@@ -220,7 +220,7 @@
 .memory-recall-entry {
   padding: var(--space-1) var(--space-1-5);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-elev-2);
   font-size: var(--fs-sm);
 }
@@ -304,7 +304,7 @@
   display: block;                        /* header stacks above the body */
   padding: var(--space-2) var(--space-2-5);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);       /* 6px — matches the chip/control radius */
+  border-radius: var(--radius-md);       /* 8px — message cards ride the card tier */
   background: var(--bg-elev-2);
   color: var(--fg);
 }
@@ -329,7 +329,7 @@
   padding: var(--space-1-5) var(--space-2-5);
   border: 1px solid var(--border);
   border-left: 3px solid var(--fg-muted);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-elev-2);
   color: var(--fg);
   font-size: var(--fs-sm);
@@ -353,7 +353,7 @@
   padding: var(--space-2) var(--space-2-5);
   border: 1px solid var(--border);
   border-left: 3px solid var(--warn);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-elev-2);
 }
 .msg.refusal-fallback .msg-header {
@@ -2749,7 +2749,7 @@
   padding: var(--space-2) var(--space-3);
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   box-shadow: var(--card-shadow);
   font-size: var(--fs-base);
   color: var(--fg);
@@ -3584,7 +3584,7 @@ details.decision-card > summary > .decision-card-header {
   padding: var(--space-1-5) var(--space-2);
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   color: var(--fg);
   font: inherit;
   font-size: var(--fs-base);
@@ -3714,7 +3714,7 @@ details.decision-card > summary > .decision-card-header {
   padding: var(--space-1-5) var(--space-2);
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   color: var(--fg);
   font: inherit;
   font-size: var(--fs-base);
@@ -3936,7 +3936,7 @@ details.question-inline-card .question-inline-body {
  *   those per-row colours. */
 .findings-card {
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-elev);
   margin: var(--space-2) 0;
   overflow: clip;
@@ -4090,7 +4090,7 @@ details.question-inline-card .question-inline-body {
 /* --- Structured /context and /usage report cards --------------------- */
 .report-card {
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-elev);
   padding: var(--space-2) var(--space-2-5);
   margin-top: var(--space-1);

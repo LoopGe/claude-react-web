@@ -32,7 +32,7 @@
   background: var(--bg-elev);
   background-image: var(--surface-gradient);
   border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   box-shadow: var(--card-shadow);
   animation: empty-state-enter var(--motion-duration-moderate) var(--motion-ease-enter) both;
 }

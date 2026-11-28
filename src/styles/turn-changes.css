@@ -378,7 +378,7 @@
   margin-left: var(--space-2);
   padding: 1px var(--space-1-5);
   border: 1px solid var(--border);
-  border-radius: var(--radius-3xs);
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--accent-text);
   font: inherit;

@@ -99,7 +99,7 @@
   overflow: hidden;
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--overlay-shadow);
 }
 .terminal-overlay[data-state='open'] > .terminal-panel {

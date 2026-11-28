@@ -1418,7 +1418,7 @@ button.chat-empty-env-chip:hover {
   flex-shrink: 1;
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background-color: var(--bg-elev-2);
 }
 /* Values stay visible at a stable width; hovering never expands a chip. */
@@ -1949,7 +1949,7 @@ button.chat-empty-env-chip:hover {
   background: color-mix(in srgb, var(--accent) 6%, var(--bg-elev));
   border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--border));
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   color: var(--fg-muted);
   align-self: stretch;
 }
@@ -2138,7 +2138,6 @@ button.chat-empty-env-chip:hover {
   background: var(--msg-user-bg);
   border-color: var(--msg-user-border);
   color: var(--msg-user-fg);
-  border-bottom-right-radius: var(--radius-3xs);
 }
 .msg.user .md a {
   color: var(--msg-user-link-fg);
@@ -2263,7 +2262,6 @@ button.chat-empty-env-chip:hover {
   width: auto;
   max-width: min(var(--chat-reading-max-width), 100%);
   background: var(--bg-elev);
-  border-bottom-left-radius: var(--radius-3xs);
 }
 /* Inline-size containers contribute zero intrinsic width, so a tool-bearing
    bubble needs a definite inline size. Text-only bubbles stay shrink-wrapped. */
@@ -2555,7 +2553,7 @@ button.file-preview-body {
   left: 2px;
   bottom: 2px;
   padding: 1px 4px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--bg) 76%, transparent);
   color: var(--fg);
   font-size: var(--fs-xs);
@@ -3213,7 +3211,7 @@ button.msg-mention-chip:hover {
   margin: var(--space-1-5) 0;
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   color: var(--fg);
   overflow: hidden;
   container-type: inline-size;
@@ -3337,7 +3335,7 @@ button.msg-mention-chip:hover {
   font-size: var(--fs-2xs);
   line-height: 1;
   padding: 2px 5px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border);
   text-transform: lowercase;
 }
@@ -4113,7 +4111,7 @@ button.msg-mention-chip:hover {
   position: relative;
   width: 56px;
   height: 56px;
-  border-radius: var(--radius-sm);
+  /* radius rides the base .image-preview-card (card tier) */
   overflow: hidden;
   border: 1px solid var(--border);
   flex-shrink: 0;

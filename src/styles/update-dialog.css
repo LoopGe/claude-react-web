@@ -28,7 +28,7 @@
  * thing that happens to the shared rule there, and harmless because both
  * --overlay-shadow and --modal-shadow are `none` in those skins. */
 .modal.update-dialog-card {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--glass-edge-highlight), var(--overlay-shadow);
 }
 

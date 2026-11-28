@@ -292,7 +292,7 @@
 .marketplace-plugin-status {
   font-size: var(--fs-sm);
   padding: 1px 6px;
-  border-radius: var(--radius-3xs);
+  border-radius: var(--radius-xs);
   border: 1px solid currentColor;
   font-weight: 500;
   display: inline-flex;

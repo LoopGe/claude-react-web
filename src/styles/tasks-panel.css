@@ -35,7 +35,7 @@
   max-height: 100%;
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--overlay-shadow);
   display: flex;
   flex-direction: column;

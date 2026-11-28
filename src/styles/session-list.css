@@ -198,7 +198,7 @@
   font-weight: 400;
   color: var(--fg-muted);
   background: var(--bg-elev-2);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xs);
   padding: 0 5px;
   min-width: var(--size-16px);
   text-align: center;
@@ -213,7 +213,7 @@
   font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 1;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xs);
   padding: var(--space-0-5) var(--space-1-5);
   min-width: var(--size-16px);
   text-align: center;
@@ -507,7 +507,7 @@
   padding: var(--space-1);
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   box-shadow: var(--card-shadow);
   z-index: var(--z-menu);
   font-size: var(--fs-base);
@@ -564,7 +564,7 @@
   color: var(--fg);
   cursor: pointer;
   text-align: left;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   font: inherit;
 }
 .ctx-menu-item:hover:not(:disabled) { background: var(--bg-elev-2); }
@@ -725,7 +725,7 @@
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-2) var(--space-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-elev-1);
   color: var(--fg-muted);
@@ -808,7 +808,7 @@
   padding: 7px 8px;
   background: transparent;
   border: none;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   color: var(--fg);
   text-align: left;
   cursor: pointer;
@@ -860,7 +860,7 @@
   overflow: hidden;
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   box-shadow: var(--card-shadow);
   z-index: var(--z-overlay);
   font-size: var(--fs-base);
@@ -893,7 +893,7 @@
   color: var(--fg);
   cursor: pointer;
   text-align: left;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   font: inherit;
 }
 .cmd-picker-item.active {
@@ -950,7 +950,7 @@
   padding: var(--space-1);
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   box-shadow: var(--card-shadow);
   z-index: var(--z-overlay);
   font-size: var(--fs-base);
@@ -966,7 +966,7 @@
   padding: var(--space-1-5) var(--space-2-5);
   color: var(--fg);
   cursor: pointer;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 .file-picker-item.active {
   background: var(--bg-elev-2);

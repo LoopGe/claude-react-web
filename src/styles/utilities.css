@@ -97,7 +97,7 @@
 .tool-card {
   margin-top: var(--space-1-5);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-elev);
   overflow: hidden; /* clip children to the rounded corners */
   container-type: inline-size;
@@ -1901,7 +1901,7 @@ button.tool-group-failed-jump:focus-visible {
 
 .settings-card {
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   margin-top: var(--space-2);
   overflow: hidden;
 }
@@ -1964,7 +1964,7 @@ button.tool-group-failed-jump:focus-visible {
   color: var(--fg-muted);
   padding: 1px 4px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-3xs);
+  border-radius: var(--radius-xs);
 }
 /* Shared status/state chip (<StatusBadge>): the single implementation for
    both the Setting-Profiles "Active" and the App-Plugin runtime-state
@@ -2238,7 +2238,7 @@ button.tool-group-failed-jump:focus-visible {
 /* Configured hook cards */
 .hooks-config-list { display: flex; flex-direction: column; gap: var(--space-1-5); }
 .hooks-config-card {
-  border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden;
 }
 .hooks-config-head {
   display: flex; align-items: center; gap: var(--space-1-5); padding: var(--space-1-5) var(--space-2-5);
@@ -2271,7 +2271,7 @@ button.tool-group-failed-jump:focus-visible {
 
 /* Hook activity cards */
 .hooks-activity-card {
-  border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden;
   margin-top: var(--space-1-5);
 }
 .hooks-activity-head {
@@ -3017,7 +3017,7 @@ button.tool-group-failed-jump:focus-visible {
   align-items: flex-start;
   gap: var(--space-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   padding: var(--space-2-5);
   background: var(--code-bg);
   cursor: pointer;

@@ -59,7 +59,7 @@
   font-size: var(--fs-xs);
   font-family: var(--mono);
   padding: 1px 6px;
-  border-radius: var(--radius-3xs);
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border);
   color: var(--fg-muted);
   background: var(--bg-elev-2);
