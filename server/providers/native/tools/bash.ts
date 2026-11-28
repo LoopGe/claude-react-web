@@ -54,8 +54,9 @@ export const bashTool: ToolDef<BashInput> = {
         type: 'boolean',
         description:
           'Set to true to run this command in the background: the call returns immediately with a task id ' +
-          'instead of waiting, and you retrieve the final output later with TaskOutput. Use for long-running ' +
-          'commands (servers, watches) so the turn can continue. Defaults to false.',
+          'instead of waiting. The command then reports its own output and exit through a completion ' +
+          'notification, so do not follow it with a sleep loop or a poll. Use for long-running commands ' +
+          '(servers, watches) so the turn can continue. Defaults to false.',
       },
     },
     required: ['command'],

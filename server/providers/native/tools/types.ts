@@ -68,7 +68,9 @@ export interface ToolDef<In = Record<string, unknown>> {
     /** The detach acknowledgement text, for a tool whose CLIENT surface parses
      *  it (Monitor: MonitorBar reads the task id out of the CLI's
      *  "Monitor started (task <id>, …)" sentence). Omitted = the manager's
-     *  generic TaskOutput pointer. Called after `validate`, before `run`. */
+     *  `genericLaunchAcknowledgement`, which carries the same "the completion
+     *  notification comes to you — do not poll" contract. Called after
+     *  `validate`, before `run`. */
     launchAcknowledgement?(input: In, taskId: string): string
   }
   /** Optional pre-execution input validation. The loop calls this BEFORE

@@ -224,7 +224,10 @@ describe('createAgentTool', () => {
 
     expect(tasks.background('tu-parent')).toBe(true)
     expect(await foreground).toEqual({
-      text: 'Task tu-parent is running in the background.\nUse TaskOutput with task_id="tu-parent" to retrieve its final output.',
+      // Pinned on the ack's LEADING shape (the client contract MonitorBar
+      // parses), not on the builder's return value: asserting equality with
+      // `genericLaunchAcknowledgement` here would restate the implementation.
+      text: expect.stringMatching(/^Task tu-parent is running in the background\./),
       isError: false,
     })
     releaseReport()

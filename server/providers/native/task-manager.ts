@@ -9,7 +9,7 @@ export interface NativeTaskMetadata {
   description: string
   subagentType?: string
   /** The tool's own detach acknowledgement (see `backgroundable`); omitted for
-   *  Bash / Agent, which get the generic TaskOutput pointer below. */
+   *  Bash / Agent, which get `genericLaunchAcknowledgement` below. */
   launchAcknowledgement?: string
   /** App-initiated runs (the auto-memory dream) set this: their settle still
    *  emits the operational task/notification frame (the TasksPanel roster +
@@ -69,6 +69,29 @@ export function taskNotificationXml(facts: TaskNotificationFacts): string {
   return `<task-notification>${parts.join('')}</task-notification>`
 }
 
+/** The generic detach acknowledgement for Bash / Agent / Task. A Monitor
+ *  supplies the CLI's own wording through `launchAcknowledgement`.
+ *
+ *  The leading sentence is a CLIENT parse contract, not prose:
+ *  `MonitorBar.parseMonitorTaskId` reads the task id out of a `task <id>`
+ *  pattern, so it stays first and keeps that shape.
+ *
+ *  The rest carries the CLI's background contract, which the old bare
+ *  TaskOutput pointer omitted. CLI parity: Bash's ack says "You will be
+ *  notified when it completes", Monitor's says "Keep working — do not poll or
+ *  sleep", and the cross-session ack adds "Events may arrive while you are
+ *  waiting for the user — an event is not their reply." "Use TaskOutput to
+ *  retrieve its final output" alone reads as "go fetch the result", and the
+ *  model complies by building its own `sleep` / blocking-`TaskOutput` wait
+ *  loop; saying the notification comes on its own is what stops that. */
+export function genericLaunchAcknowledgement(taskId: string): string {
+  return `Task ${taskId} is running in the background.\n`
+    + 'You will be notified with its result when it completes — keep working meanwhile; '
+    + 'do not poll, sleep, or end your turn waiting for it. '
+    + `Use TaskOutput with task_id="${taskId}" only if you need its output before that notification arrives. `
+    + 'The notification may arrive while you are waiting for the user — it is not their reply.'
+}
+
 type TerminalStatus = 'completed' | 'failed' | 'stopped'
 
 interface TaskRecord {
@@ -94,8 +117,18 @@ function unknownTaskOutcome(taskId: string): ToolOutcome {
   return { text: `Unknown or expired task ${taskId}`, isError: true }
 }
 
+/** The reply a poll gets, whether it asked not to block or its block timed out.
+ *  This is the single most read sentence in the polling loop — the model calls
+ *  TaskOutput, gets "still running", and retries — so it closes the loop here
+ *  rather than merely reporting state. CLI parity: the auto-backgrounded MCP
+ *  tool result says "you'll receive a notification with the result when it
+ *  completes. You can keep working in the meantime." */
 function runningTaskOutcome(taskId: string): ToolOutcome {
-  return { text: `Task ${taskId} is still running.`, isError: false }
+  return {
+    text: `Task ${taskId} is still running. Its result arrives on its own in a <task-notification> — `
+      + 'do not poll it again; keep working or answer the user, and the notification will wake you.',
+    isError: false,
+  }
 }
 
 const DEFAULT_OUTPUT_TIMEOUT = 30_000
@@ -312,13 +345,13 @@ export class NativeTaskManager {
       time: record.startedAt,
     })
     // A Monitor is the one background task whose launch the CLIENT also
-    // surfaces (MonitorBar parses the task id out of the CLI's
+    // surfaces in its own bar (MonitorBar parses the task id out of the CLI's
     // "Monitor started (task <id>, …)" sentence), so the tool supplies that
-    // wording through `launchAcknowledgement`. Bash / Agent keep the generic
-    // TaskOutput pointer.
+    // wording through `launchAcknowledgement`. Bash / Agent get the generic
+    // acknowledgement — which carries the same "the notification comes to you"
+    // contract the CLI's background acks do.
     record.resolveLoop({
-      text: record.metadata.launchAcknowledgement
-        ?? `Task ${record.metadata.toolUseId} is running in the background.\nUse TaskOutput with task_id="${record.metadata.toolUseId}" to retrieve its final output.`,
+      text: record.metadata.launchAcknowledgement ?? genericLaunchAcknowledgement(record.metadata.toolUseId),
       isError: false,
     })
     return true

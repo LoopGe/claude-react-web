@@ -518,8 +518,8 @@ export async function runTurn(
           }, execute, signal, ctx.parentToolUseId ?? undefined)
           // Model-initiated backgrounding: runForeground registers the record
           // synchronously, so detaching here — BEFORE awaiting the loop
-          // promise — resolves it with the TaskOutput launch acknowledgement
-          // while the run continues on the task's own controller.
+          // promise — resolves it with the launch acknowledgement while the run
+          // continues on the task's own controller.
           if (backgroundable.shouldBackground?.(toolInput)) deps.tasks.background(call.id)
           outcome = await running
         } else {

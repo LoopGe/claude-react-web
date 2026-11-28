@@ -1457,7 +1457,10 @@ describe('applyTasksSnapshot: isAsync authority', () => {
     expect(m.activeSubagents.get('tu_a')?.status).toBe('background')
 
     m = updateSidechainIndexMirror(m, user([toolResult('tu_a', {
-      content: 'Task tu_a is running in the background. Use TaskOutput to retrieve its final output.',
+      content: 'Task tu_a is running in the background.\n'
+        + 'You will be notified with its result when it completes — keep working meanwhile; '
+        + 'do not poll, sleep, or end your turn waiting for it. '
+        + 'Use TaskOutput with task_id="tu_a" only if you need its output before that notification arrives.',
     })], 'u-det'))
 
     expect(m.activeSubagents.get('tu_a')).toMatchObject({
@@ -1488,7 +1491,10 @@ describe('applyTasksSnapshot: isAsync authority', () => {
     m = updateSidechainIndexMirror(m, agentStart('tu_a'))
     // Mis-settle: a non-ack result that shouldn't have completed the record.
     m = updateSidechainIndexMirror(m, user([toolResult('tu_a', {
-      content: 'Task tu_a is running in the background. Use TaskOutput to retrieve its final output.',
+      content: 'Task tu_a is running in the background.\n'
+        + 'You will be notified with its result when it completes — keep working meanwhile; '
+        + 'do not poll, sleep, or end your turn waiting for it. '
+        + 'Use TaskOutput with task_id="tu_a" only if you need its output before that notification arrives.',
     })], 'u-det'))
     expect(m.activeSubagents.get('tu_a')?.status).toBe('done')
     // Rescue snapshot: isBackgrounded=true, not terminal → flip back.

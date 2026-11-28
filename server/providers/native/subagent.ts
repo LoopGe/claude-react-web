@@ -187,8 +187,9 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
           type: 'boolean',
           description:
             'Set to true to run the subagent in the background: the call returns immediately with a task id ' +
-            'instead of the final report, and you retrieve the report later with TaskOutput. Defaults to ' +
-            'false (foreground: this call waits and returns the subagent report).',
+            'instead of the final report. The subagent then delivers its report through a completion ' +
+            'notification, so do not follow it with a sleep loop or a poll. Defaults to false ' +
+            '(foreground: this call waits and returns the subagent report).',
         },
       },
       required: ['description', 'prompt'],

@@ -34,8 +34,9 @@ and one of them was a live UI defect:
   `backgroundable` gains `launchAcknowledgement?(input, taskId)`; the loop
   threads the result into the task metadata and
   `NativeTaskManager.background()` renders it (falling back to the generic
-  `Task <id> is running in the background…` TaskOutput pointer for Bash /
-  Agent, which pass nothing). Monitor renders the CLI's own
+  `genericLaunchAcknowledgement` for Bash / Agent, which pass nothing — that fallback
+  carries the CLI's anti-poll contract, not a bare TaskOutput pointer, per
+  [background ack must promise the notification](../bug-fix/2026-11-29-native-background-ack-anti-poll.md)). Monitor renders the CLI's own
   `mapToolResultToToolResultBlockParam` sentence, verified against the CLI
   binary rather than guessed: `Monitor started (task <id>, timeout 300000ms)`
   for a command watch, `…, expires in <duration> unless the source ends

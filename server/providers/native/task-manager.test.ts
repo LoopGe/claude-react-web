@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { taskNotificationFrame, taskStartedFrame } from '../native-frames.js'
 import { projectNativeEventToSdk } from '../native-host-frame-adapter.js'
 import type { OperationalFrame } from './vocabulary/live-frame.js'
-import { NativeTaskManager, taskNotificationXml, type NativeTaskMetadata, type TaskNotificationFacts } from './task-manager.js'
+import { genericLaunchAcknowledgement, NativeTaskManager, taskNotificationXml, type NativeTaskMetadata, type TaskNotificationFacts } from './task-manager.js'
 import {
   classifyTaskNotificationInjection,
   isTaskNotificationUserMessage,
@@ -200,7 +200,11 @@ describe('NativeTaskManager', () => {
     expect(manager.background('tu-detach')).toBe(true)
 
     await expect(waiting).resolves.toEqual({
-      text: 'Task tu-detach is running in the background.\nUse TaskOutput with task_id="tu-detach" to retrieve its final output.',
+      text: 'Task tu-detach is running in the background.\n'
+        + 'You will be notified with its result when it completes — keep working meanwhile; '
+        + 'do not poll, sleep, or end your turn waiting for it. '
+        + 'Use TaskOutput with task_id="tu-detach" only if you need its output before that notification arrives. '
+        + 'The notification may arrive while you are waiting for the user — it is not their reply.',
       isError: false,
     })
     expect(executionSettled).toBe(false)
@@ -455,7 +459,12 @@ describe('NativeTaskManager', () => {
     await Promise.all(waits)
 
     await expect(manager.output('tu-running', {}, new AbortController().signal)).resolves.toEqual({
-      text: 'Task tu-running is still running.',
+      // Exact text, not just the status sentence: the anti-poll clause on this
+      // reply is what closes the polling loop (the model reads "still running"
+      // and decides whether to retry), so pinning only the prefix would let the
+      // whole fix regress silently.
+      text: 'Task tu-running is still running. Its result arrives on its own in a <task-notification> — '
+        + 'do not poll it again; keep working or answer the user, and the notification will wake you.',
       isError: false,
     })
     completed.resolve({ text: 'completed output' })
@@ -507,7 +516,7 @@ describe('NativeTaskManager', () => {
       await vi.advanceTimersByTimeAsync(1)
 
       await expect(reading).resolves.toEqual({
-        text: 'Task tu-timeout is still running.',
+        text: expect.stringMatching(/^Task tu-timeout is still running\./),
         isError: false,
       })
       await expect(manager.output('tu-timeout', {}, new AbortController().signal)).resolves.toMatchObject({
@@ -589,7 +598,7 @@ describe('NativeTaskManager', () => {
       isError: false,
     })
     await expect(manager.output('tu-active-survivor', {}, new AbortController().signal)).resolves.toEqual({
-      text: 'Task tu-active-survivor is still running.',
+      text: expect.stringMatching(/^Task tu-active-survivor is still running\./),
       isError: false,
     })
 
@@ -891,5 +900,30 @@ describe('taskNotificationXml (the host parser is the oracle)', () => {
     expect(xml).toContain('<event>line one</event>')
     expect(xml).toContain('<event>line &lt;two&gt; &amp; three</event>')
     expect(classifyTaskNotificationInjection(frame)).toEqual({ foldable: false, hasPayload: true })
+  })
+})
+
+describe('generic launch acknowledgement', () => {
+  // The old ack said only "Use TaskOutput … to retrieve its final output",
+  // which reads as an instruction to go fetch the result. The model complied by
+  // spending rounds on `sleep` and blocking TaskOutput calls, so the wording is
+  // pinned here as a contract: the CLI's "you will be notified" comes first, and
+  // TaskOutput is framed as the exception.
+  it('tells the model the completion arrives on its own', () => {
+    const text = genericLaunchAcknowledgement('task-9')
+    expect(text).toContain('You will be notified with its result when it completes')
+    expect(text).toMatch(/do not poll, sleep, or end your turn waiting for it/i)
+    expect(text).toMatch(/only if you need its output before that notification/i)
+    expect(text).toMatch(/it is not their reply/i)
+  })
+
+  // MonitorBar.parseMonitorTaskId matches /task\s+([A-Za-z0-9_-]+)/i against the
+  // ack text: the id must stay in the LEADING sentence, or a detached Monitor
+  // row never settles.
+  it('keeps the leading "Task <id>" sentence the client parser reads', () => {
+    expect(genericLaunchAcknowledgement('toolu_01ABC')).toMatch(
+      /^Task toolu_01ABC is running in the background\./,
+    )
+    expect(genericLaunchAcknowledgement('toolu_01ABC').match(/task\s+([A-Za-z0-9_-]+)/i)?.[1]).toBe('toolu_01ABC')
   })
 })

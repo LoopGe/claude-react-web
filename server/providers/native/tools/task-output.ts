@@ -2,8 +2,16 @@
 import type { NativeTaskManager } from '../task-manager.js'
 import type { ToolDef } from './types.js'
 
+/** A backgrounded task's result is DELIVERED to the model as a
+ *  `<task-notification>` turn, so this tool is the exception rather than the
+ *  routine. Phrased as a gate on purpose: the old "use it when a result is
+ *  needed before deciding the next step" read as "go poll", and the model
+ *  complied by building `sleep` loops and blocking waits. */
 export const TASK_OUTPUT_GUIDANCE =
-  'Use TaskOutput when a background task result is needed before deciding the next step.'
+  'A backgrounded task reports its own result when it finishes — do not poll it with '
+  + 'TaskOutput, a sleep loop, or a blocking wait. Call TaskOutput only when this turn '
+  + 'genuinely needs the result before that notification can arrive, and prefer a '
+  + 'non-blocking call.'
 
 interface TaskOutputInput {
   task_id: string
@@ -14,7 +22,9 @@ interface TaskOutputInput {
 export function createTaskOutputTool(tasks: NativeTaskManager): ToolDef {
   return {
     name: 'TaskOutput',
-    description: 'Read a background task status and final output, optionally waiting for completion.',
+    description:
+      'Read one background task\'s status and output. A backgrounded task notifies you with its '
+      + 'result when it finishes, so use this only when you need that result earlier — not to poll.',
     guidance: TASK_OUTPUT_GUIDANCE,
     promptOrder: 82,
     readOnlyHint: true,
@@ -25,7 +35,10 @@ export function createTaskOutputTool(tasks: NativeTaskManager): ToolDef {
         block: {
           type: 'boolean',
           default: false,
-          description: 'Wait for terminal output instead of returning immediately.',
+          description:
+            'Wait for the task to finish instead of returning immediately. Usually the wrong choice — '
+            + 'the completion notification arrives on its own, so a blocked call only parks this round. '
+            + 'Use it when the very next step needs the result.',
         },
         timeout: {
           type: 'number',
