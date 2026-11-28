@@ -1182,6 +1182,30 @@ button.tool-group-failed-jump:focus-visible {
   margin-block: 0;
 }
 
+/* Inside a group the card had NO visible surface: the well that holds it is
+   --bg, the body was --bg, and the code/argument inset is --bg too (in dark,
+   --code-bg is byte-identical to --bg) — only the 1px border and header strip
+   rendered. Lifting the body to the shell's --bg-elev makes the card one
+   continuous slab and restores the insets AS recessions.
+   NOT applied to a bare .tool-card (the tool-grouping pref off): there the
+   holder is the .msg.assistant bubble, so the flat --bg body is already a
+   correct hole in a lifted surface.
+   The card SHELL needs no rule: header + body + result cover its inner box
+   entirely (measured: 0 painted pixels).
+   The :not() keeps the lift off failed results — .tool-card-result-error paints
+   a translucent danger tint that is meant to composite over the shell, and this
+   selector would otherwise out-specify it. */
+.tool-group-body .tool-card > .tool-card-body,
+.tool-group-body .tool-card .tool-card-result:not(.tool-card-result-error) .tool-card-result-inner {
+  background: var(--bg-elev);
+}
+/* These summary rows now sit ON the lifted surface, so the hover ground moves up
+   a step with them or the affordance disappears into the card. */
+.tool-group-body .tool-card .tool-result-summary:hover,
+.tool-group-body .tool-card .sendmessage-tool-summary:hover {
+  background: var(--bg-elev-2);
+}
+
 /* Wrapper around each folded tool call: the anchor the failed badge scrolls to
    and the thing it tints. Layout-neutral (a block box around a block card), so
    the member-child reset above plus the sibling `> * + *` gap supply the whole
