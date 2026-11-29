@@ -2,8 +2,9 @@
 
 import { Hono } from 'hono'
 import { existsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { serverDefaultCwd, withDefaultCwd } from '../default-cwd.js'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import type { Options, PermissionMode, Settings } from '@anthropic-ai/claude-agent-sdk'
 import { SessionManager, cwdMissing, workingDirMissingMsg } from '../session-manager.js'
 import { safeJson, safeJsonOptional, safeJsonValue } from './index.js'
@@ -1345,6 +1346,42 @@ export function buildSessionRouter(
     }
     const results = await searchFiles(info.cwd, q, limit)
     return c.json({ results })
+  })
+
+  // Existence probe for @mention file cards. Resolves each (grammar-normalized
+  // relative) path against the session cwd from meta — pure fs, NO live Query,
+  // dormant sessions answer (same resolver shape as file-search). The mention
+  // grammar forbids absolute / .. paths client-side; this is the server-side
+  // re-check (defense in depth). ENOENT/ENOTDIR — and any other stat error —
+  // report missing; a local EACCES is an operator condition, not a UI state
+  // (debug-logged, never surfaced).
+  app.post('/sessions/:id/mention-stat', async (c) => {
+    const info = sm.get(c.req.param('id')) // 404 for unknown sessions
+    if (!info?.cwd) throw new HttpError(400, 'session has no cwd — cannot stat mentions')
+    const body = await safeJson<{ paths?: unknown }>(c.req)
+    const paths = body.paths
+    if (!Array.isArray(paths) || paths.length > 200 || !paths.every((p) => typeof p === 'string')) {
+      throw new HttpError(400, 'paths must be an array of ≤200 strings')
+    }
+    for (const p of paths as string[]) {
+      if (!p || p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) || p.split(/[\\/]/).includes('..')) {
+        throw new HttpError(400, `mention paths must be relative, got ${JSON.stringify(p)}`)
+      }
+    }
+    const stats = await Promise.all((paths as string[]).map(async (path) => {
+      try {
+        // join+resolve: the validator above already blocks absolute / ..
+        // paths, so the result can never escape cwd — the resolve keeps that
+        // true (normalizing `.` segments) even if the validator is edited.
+        const s = await stat(resolve(info.cwd!, join(info.cwd!, path)))
+        return { path, exists: true, isDir: s.isDirectory() }
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') log.debug(`mention-stat ${path}: ${code ?? err}`)
+        return { path, exists: false, isDir: false }
+      }
+    }))
+    return c.json({ stats })
   })
 
   // List subagent ids persisted under this session's transcript dir (reads
