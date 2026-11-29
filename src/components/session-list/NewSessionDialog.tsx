@@ -937,7 +937,10 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                     value={additionalDirs}
                     onChange={(e) => setAdditionalDirs(e.target.value)}
                   />
-                  <span className="hint">Extra paths the agent may read/write outside the working directory.</span>
+                  <span className="hint">
+                    Extra absolute paths the agent may read/write outside the working directory
+                    (like the CLI&apos;s --add-dir). Persisted with the session across restarts.
+                  </span>
                 </div>
                 <div className="settings-field">
                   <label htmlFor={uid + '-allowed-tools'}>Allowed tools (comma-separated)</label>

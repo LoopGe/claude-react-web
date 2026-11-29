@@ -208,8 +208,10 @@ export async function startDreamRun(deps: DreamRunDeps, input: DreamRunInput): P
     tasks: deps.tasks,
     cwd: deps.cwd,
     // Dream containment: write ONLY the own root; read the own root plus the
-    // native session-log tree (the consolidation source material).
-    memoryRoots: () => ({ write: [input.ownDir], read: [input.ownDir, nativeSessionsDir] }),
+    // native session-log tree (the consolidation source material). Deliberately
+    // NOT the session's additional working directories — a dream run consolidates
+    // memory, it never edits the user's workspace.
+    extraRoots: () => ({ write: [input.ownDir], read: [input.ownDir, nativeSessionsDir] }),
     requestPermission: (toolName, toolInput, id, signal, readOnlyHint) =>
       deps.requestPermission(toolName, toolInput, id, signal, nestedPermissionMode, readOnlyHint),
     emit: (frame) => deps.emit(frame, toolUseId),

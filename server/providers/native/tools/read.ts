@@ -31,9 +31,10 @@ const NOTEBOOK_MAX_BYTES = 8 * 1024 * 1024
 
 /** Resolve a user-supplied path against the session cwd and refuse anything
  *  that escapes it. P1 keeps the sandbox closed; the sandbox setting plumbs
- *  through in P3. `extraRoots` (the auto-memory write roots) widen the lexical
- *  allowance beyond the cwd; this chain stays lexical — the realpath escape
- *  check lives in resolveNativeReadTarget on the Edit/Read chain. */
+ *  through in P3. `extraRoots` (the user's additional working directories and
+ *  the auto-memory roots) widen the lexical allowance beyond the cwd; this
+ *  chain stays lexical — the realpath escape check lives in
+ *  resolveNativeReadTarget on the Edit/Read chain. */
 export function resolveAgainstCwd(cwd: string, p: string, extraRoots?: readonly string[]): string {
   if (typeof p !== 'string' || p === '') throw new ToolInputError('path is required')
   const abs = isAbsolute(p) ? resolve(p) : resolve(join(cwd, p))
@@ -68,13 +69,13 @@ export function createReadTool(
   return {
     name: 'Read',
     description: 'Read a file and return line-numbered text, or the image / PDF content for media files.',
-    guidance: 'Read a file before editing or writing it; paths resolve inside the session working directory. Images and PDFs are returned as model-visible content, not as text.',
+    guidance: 'Read a file before editing or writing it; resolve paths against the session working directory (an absolute path inside it, or inside an additional working directory the user added, is also accepted). Images and PDFs are returned as model-visible content, not as text.',
     promptOrder: 100,
     readOnlyHint: true,
     schema: {
       type: 'object',
       properties: {
-        file_path: { type: 'string', description: 'Path to read, relative to the session working directory.' },
+        file_path: { type: 'string', description: 'Path to read: relative to the session working directory, or an absolute path inside it or an additional working directory.' },
         offset: { type: 'number', description: '1-based first line to return. Defaults to 1.' },
         limit: { type: 'number', description: `Maximum number of lines to return. Defaults to ${MAX_LINES}.` },
       },
@@ -84,7 +85,7 @@ export function createReadTool(
       const offset = Math.max(1, Math.floor(input.offset ?? 1))
       const limit = Math.min(MAX_LINES, Math.max(1, Math.floor(input.limit ?? MAX_LINES)))
       try {
-        const target = await resolveNativeReadTarget(ctx.cwd, input.file_path, ctx.memoryRoots?.read)
+        const target = await resolveNativeReadTarget(ctx.cwd, input.file_path, ctx.extraRoots?.read)
         const kind = sniffNativeMediaKind(await readNativePrefix(target, 16, ctx.signal))
         if (kind === 'image') {
           if (offset !== 1 || input.limit !== undefined) {

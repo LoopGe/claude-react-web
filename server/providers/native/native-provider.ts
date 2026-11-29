@@ -7,6 +7,7 @@
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
 import { HttpError } from '../../errors.js'
 import { claudeConfigDir } from '../../claude-config-dir.js'
+import { normalizeAdditionalDirectories } from '../../additional-directories.js'
 import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../../../shared/transcript-format.js'
 import type { SessionMeta } from '../../persistence.js'
 import type { AgentProvider, CreateSessionOptions, ListResumableOptions, ProviderCapabilities, ProviderSessionHandle, ProviderSessionRef, TasklistSource } from '../types.js'
@@ -378,6 +379,14 @@ export class NativeProvider implements AgentProvider {
     const autoCompactWindow = typeof rawAutoCompactWindow === 'number' && Number.isFinite(rawAutoCompactWindow) && rawAutoCompactWindow > 0
       ? Math.round(rawAutoCompactWindow)
       : undefined
+    // Additional working directories (SDK Options.additionalDirectories /
+    // CLI --add-dir). Normalized at the unknown boundary into absolute paths:
+    // the neutral core never resolves user path syntax itself. `undefined`
+    // keeps the closed, cwd-only containment every native tool defaults to.
+    const additionalDirectories = normalizeAdditionalDirectories(
+      opts.cwd,
+      (sdkOptions as { additionalDirectories?: unknown } | undefined)?.additionalDirectories,
+    )
     // The constructor can throw on real paths (corrupt/unsupported log, missing
     // fork log). Its initial connect pass has no owner then, so it must be torn
     // down here or it would run forever and leak its children. `closeAll` closes
@@ -434,6 +443,7 @@ export class NativeProvider implements AgentProvider {
         modelContext: this.modelContext,
         autoCompactWindow,
         hooks,
+        additionalDirectories,
         ports: this.ports,
         credentials,
         readState,

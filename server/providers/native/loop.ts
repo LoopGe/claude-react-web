@@ -92,13 +92,14 @@ export interface LoopDeps {
    *  very next tool call runs, exactly as the CLI chdirs. A plain string is
    *  the nested/one-shot runner shape. */
   cwd: string | (() => string)
-  /** Main-turn auto-memory containment roots for tool path validation
-   *  (Read/Write/Edit). A LIVE getter so a mid-turn memory-settings change
-   *  aligns with the permission broker's live exemption roots (both read the
-   *  same validated roots). Absent for nested runners — a subagent/dream run
-   *  owns its own ToolContext. Returns undefined when the session has no
-   *  validated roots (no memory access beyond cwd). */
-  memoryRoots?: () => { write: readonly string[]; read: readonly string[] } | undefined
+  /** Containment roots beyond cwd for tool path validation (Read/Write/Edit
+   *  and the search tools): the user's additional working directories plus
+   *  (main-turn only) the validated auto-memory roots. A LIVE getter so a
+   *  mid-turn memory-settings change aligns with the permission broker's live
+   *  exemption roots (both read the same validated roots). Absent for
+   *  runners that own their own ToolContext. Returns undefined when there is
+   *  no root beyond cwd (the closed sandbox). */
+  extraRoots?: () => { write: readonly string[]; read: readonly string[] } | undefined
   /** `questionResult` is the broker's internal marker for an AskUserQuestion
    *  denial that carries the user's ANSWER (answer / clarify / malformed).
    *  It is never set for aborts, session-close denials, missing handlers or
@@ -514,7 +515,7 @@ export async function runTurn(
             signal: taskSignal,
             toolUseId: call.id,
             historyKey: ctx.parentToolUseId ?? 'main',
-            memoryRoots: deps.memoryRoots?.(),
+            extraRoots: deps.extraRoots?.(),
           })
         const backgroundable = tool.backgroundable
         let outcome: ToolOutcome

@@ -3,8 +3,8 @@ import { isAutoApprovableEditPath } from './accept-edits-bash.js'
 // Conservative PowerShell counterpart to accept-edits Bash auto-approval.
 // Claude Code accepts a small set of filesystem-writing cmdlets in
 // acceptEdits mode. We only auto-approve simple, whitespace-tokenized forms
-// where every path-looking argument is inside cwd and outside sensitive config
-// paths; anything with quoting, pipelines, variables, script blocks, globbing,
+// where every path-looking argument is inside an allowed working directory
+// (cwd or an additional one) and outside sensitive config paths; anything with quoting, pipelines, variables, script blocks, globbing,
 // or attached parameter values fails closed and prompts.
 
 const SAFE_POWERSHELL_EDIT_COMMANDS: ReadonlySet<string> = new Set([
@@ -21,7 +21,12 @@ const PATH_PARAMETERS: ReadonlySet<string> = new Set([
 
 const POWERSHELL_METACHARACTERS = /[|&;<>()$`"'*?[\]{}#~\n\r\t]/
 
-export function isAutoApprovableEditPowerShell(command: unknown, cwd?: string, allowSensitive = false): boolean {
+export function isAutoApprovableEditPowerShell(
+  command: unknown,
+  cwd?: string,
+  allowSensitive = false,
+  extraRoots?: readonly string[],
+): boolean {
   if (typeof command !== 'string') return false
   const trimmed = command.trim()
   if (!trimmed) return false
@@ -34,7 +39,7 @@ export function isAutoApprovableEditPowerShell(command: unknown, cwd?: string, a
   let awaitingPath = false
   for (const token of tokens.slice(1)) {
     if (awaitingPath) {
-      if (!isAutoApprovableEditPath(token, cwd, allowSensitive)) return false
+      if (!isAutoApprovableEditPath(token, cwd, allowSensitive, extraRoots)) return false
       awaitingPath = false
       continue
     }
@@ -44,7 +49,7 @@ export function isAutoApprovableEditPowerShell(command: unknown, cwd?: string, a
       const attached = splitAttachedParameterValue(lower, token)
       if (attached) {
         if (!PATH_PARAMETERS.has(attached.name)) return false
-        if (!isAutoApprovableEditPath(attached.value, cwd, allowSensitive)) return false
+        if (!isAutoApprovableEditPath(attached.value, cwd, allowSensitive, extraRoots)) return false
         continue
       }
       if (!isSafeBareParameter(token)) return false
@@ -52,7 +57,7 @@ export function isAutoApprovableEditPowerShell(command: unknown, cwd?: string, a
       continue
     }
 
-    if (!isAutoApprovableEditPath(token, cwd, allowSensitive)) return false
+    if (!isAutoApprovableEditPath(token, cwd, allowSensitive, extraRoots)) return false
   }
 
   return !awaitingPath

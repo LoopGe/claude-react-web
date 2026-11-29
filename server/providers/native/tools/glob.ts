@@ -50,7 +50,7 @@ export const globTool: ToolDef<{ pattern: string; path?: string }> = {
     if (typeof input.pattern !== 'string' || input.pattern === '') {
       throw new ToolInputError('pattern is required')
     }
-    const root = resolveAgainstCwd(ctx.cwd, input.path ?? '.')
+    const root = resolveAgainstCwd(ctx.cwd, input.path ?? '.', ctx.extraRoots?.read)
     let rootStat
     try {
       rootStat = await stat(root)

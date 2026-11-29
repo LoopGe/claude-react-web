@@ -483,11 +483,13 @@ export class PermissionBroker {
         // sensitive config paths no longer force a prompt.
         const allowSensitive = serverConfig.allowSensitivePathEdits === true
         // File-editing tools: auto-approve ONLY when the target path is inside
-        // the working directory (official semantics — edits outside cwd still
-        // prompt). isInScopeEditTool is the single source of truth for "which
-        // tools are editing tools" (it returns false for any non-edit tool),
-        // so no separate name-set guard is needed. Fail-closed.
-        const isInScopeEdit = isInScopeEditTool(toolName, toolInput, session.cwd, allowSensitive)
+        // a working directory — cwd or one the user added via
+        // additionalDirectories (official semantics — edits outside every root
+        // still prompt). isInScopeEditTool is the single source of truth for
+        // "which tools are editing tools" (it returns false for any non-edit
+        // tool), so no separate name-set guard is needed. Fail-closed.
+        const extraRoots = session.additionalDirectories
+        const isInScopeEdit = isInScopeEditTool(toolName, toolInput, session.cwd, allowSensitive, extraRoots)
         // Bash: auto-approve ONLY the whitelisted filesystem commands operating
         // on in-scope paths (mkdir/touch/rm/rmdir/mv/cp). The check is strictly
         // fail-closed — anything unprovable (shell metacharacters, paths
@@ -497,10 +499,10 @@ export class PermissionBroker {
         const commandText = typeof command === 'string' ? command : undefined
         const isSafeBash =
           toolName === 'Bash' &&
-          isAutoApprovableEditBash(commandText, session.cwd, allowSensitive)
+          isAutoApprovableEditBash(commandText, session.cwd, allowSensitive, extraRoots)
         const isSafePowerShell =
           toolName === 'PowerShell' &&
-          isAutoApprovableEditPowerShell(commandText, session.cwd, allowSensitive)
+          isAutoApprovableEditPowerShell(commandText, session.cwd, allowSensitive, extraRoots)
         if (isInScopeEdit || isSafeBash || isSafePowerShell) {
           return {
             behavior: 'allow',
@@ -546,7 +548,7 @@ export class PermissionBroker {
         const editField = EDIT_TOOL_PATH_FIELD[toolName]
         if (editField) {
           const filePath = (toolInput as Record<string, unknown> | null)?.[editField]
-          if (typeof filePath === 'string' && filePath && isSensitiveAutoEditPath(filePath, session.cwd)) {
+          if (typeof filePath === 'string' && filePath && isSensitiveAutoEditPath(filePath, session.cwd, session.additionalDirectories)) {
             // Fall through to prompt — sensitive path.
           } else {
             return {
@@ -618,16 +620,18 @@ export class PermissionBroker {
           } satisfies PermissionResult
         }
 
-        // 2. acceptEdits fast path — mirrors SDK behaviour: in-cwd file
-        //    edits and safe Bash/PowerShell commands auto-approve without
-        //    calling the classifier.  Avoids an API round-trip for every
-        //    routine Edit/Write, which was the main source of "auto mode
-        //    still shows dialogs" complaints.
-        const isInScopeEdit = isInScopeEditTool(toolName, toolInput, session.cwd)
+        // 2. acceptEdits fast path — mirrors SDK behaviour: file edits inside
+        //    an allowed working directory (cwd or an additional one) and safe
+        //    Bash/PowerShell commands auto-approve without calling the
+        //    classifier.  Avoids an API round-trip for every routine
+        //    Edit/Write, which was the main source of "auto mode still shows
+        //    dialogs" complaints.
+        const extraRoots = session.additionalDirectories
+        const isInScopeEdit = isInScopeEditTool(toolName, toolInput, session.cwd, false, extraRoots)
         const command = (toolInput as { command?: unknown })?.command
         const commandText = typeof command === 'string' ? command : undefined
-        const isSafeBash = toolName === 'Bash' && isAutoApprovableEditBash(commandText, session.cwd)
-        const isSafePowerShell = toolName === 'PowerShell' && isAutoApprovableEditPowerShell(commandText, session.cwd)
+        const isSafeBash = toolName === 'Bash' && isAutoApprovableEditBash(commandText, session.cwd, false, extraRoots)
+        const isSafePowerShell = toolName === 'PowerShell' && isAutoApprovableEditPowerShell(commandText, session.cwd, false, extraRoots)
         if (isInScopeEdit || isSafeBash || isSafePowerShell) {
           tracker.recordAllow()
           return {

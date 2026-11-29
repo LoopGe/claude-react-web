@@ -506,6 +506,12 @@ export interface NativeSessionOptions {
    *  re-collected per dispatch, so the next event observes the new config
    *  (RS §12.3). */
   hooks?: SessionHooksConfig
+  /** Additional working directories beyond `cwd` (SDK
+   *  `Options.additionalDirectories` / CLI `--add-dir`), already normalized to
+   *  absolute paths at the provider boundary. They widen the file tools'
+   *  containment roots (for main-thread and nested runs alike) — never the
+   *  realpath escape check. Undefined = the closed, cwd-only sandbox. */
+  additionalDirectories?: string[]
   /** Host-service ports threaded from the provider (stored on opts; the
    *  per-service call sites consume them). Config reads (profile resolution,
    *  fidelity flags, auto-compact ratio, model list) go through ports.config. */
@@ -827,6 +833,11 @@ export class NativeSession implements NativeSessionCore {
    *  the validated override); `claudeDir` the read-only CLI compat root when it
    *  exists. Stored for the session's live use (the prompt section / recall). */
   private resolvedMemoryRoots: { ownDir: string; claudeDir: string | null } | null = null
+  /** Additional working directories (absolute, spawn-time). Combined with the
+   *  memory roots into the tool-layer `extraRoots` so Read/Write/Edit and the
+   *  search tools may reach them without leaving the cwd-only default for
+   *  sessions that never set them. */
+  private readonly additionalDirectories: readonly string[]
   /** The session-level auto-memory index snapshot (spec §6): the validated
    *  ownDir plus the MEMORY.md index text, loaded once at the spawn/settings
    *  seed. The per-turn render reads THIS — never a fresh readIndex — so
@@ -968,6 +979,10 @@ export class NativeSession implements NativeSessionCore {
     this.thinkingDisplay = opts.thinking && 'display' in opts.thinking ? opts.thinking.display : undefined
     this.effortLevel = this.baseEffortLevel
     this.fastMode = opts.fastMode === true
+    // Spawn-time reach, immutable for the session's lifetime (the SDK key is
+    // spawn-only). Copied so a caller's array cannot change under a running
+    // turn.
+    this.additionalDirectories = [...(opts.additionalDirectories ?? [])]
     this.memorySettings = { ...opts.memory }
     // Validate the effective memory directory through the auto-memory port's
     // realpath resolve and store the roots. Fire-and-forget here (the ctor is
@@ -1184,6 +1199,9 @@ export class NativeSession implements NativeSessionCore {
         // Live, not a snapshot: a subagent dispatched AFTER EnterWorktree must
         // inherit the worktree, not the launch checkout.
         get cwd() { return liveAgentCwd() },
+        // Nested runs share the user's additional working directories (they
+        // operate in the same workspace) but never the auto-memory roots.
+        extraRoots: () => this.nestedExtraRoots(),
         model: () => this.model,
         effortLevel: () => this.effortLevel,
         permissionMode: () => this.permissionMode,
@@ -1755,6 +1773,34 @@ export class NativeSession implements NativeSessionCore {
    *  `claudeDir` the read-only CLI compat root when present. */
   get autoMemoryRoots(): { ownDir: string; claudeDir: string | null } | null {
     return this.resolvedMemoryRoots
+  }
+
+  /** Tool-layer containment roots beyond cwd for MAIN-thread tools: the user's
+   *  additional working directories (spawn-time, write+read) plus the
+   *  validated auto-memory roots (own writable, own+claude readable). A live
+   *  getter — the caller reads it per tool call — so a mid-turn memory-settings
+   *  change stays aligned with the broker's live exemption roots. Undefined
+   *  when neither source exists: the closed, cwd-only sandbox. */
+  private mainExtraRoots(): { write: readonly string[]; read: readonly string[] } | undefined {
+    const memory = this.resolvedMemoryRoots
+    const extra = this.additionalDirectories
+    if (!memory && extra.length === 0) return undefined
+    return {
+      write: [...extra, ...(memory ? [memory.ownDir] : [])],
+      read: [
+        ...extra,
+        ...(memory ? [memory.ownDir, memory.claudeDir].filter((dir): dir is string => dir !== null) : []),
+      ],
+    }
+  }
+
+  /** Extra containment roots for a nested (Agent/Task) run: the additional
+   *  working directories ONLY. The auto-memory store stays a main-thread
+   *  allowance (a subagent's job never includes memory upkeep), matching the
+   *  pre-existing "nested tools are cwd-contained (no memory roots)" rule. */
+  private nestedExtraRoots(): { write: readonly string[]; read: readonly string[] } | undefined {
+    const extra = this.additionalDirectories
+    return extra.length > 0 ? { write: extra, read: extra } : undefined
   }
 
   /** The `# Memory` auto-memory section for the per-turn overlay, or '' when
@@ -2533,7 +2579,7 @@ export class NativeSession implements NativeSessionCore {
    *  scoped Skill section. The view reads the shared catalog at call time, so
    *  a reload reaches the next run without reviving an excluded skill. No
    *  auto-memory section: recall is main-turn-only (spec §7.1) and the nested
-   *  tools are cwd-contained (no memoryRoots), so a memory write discipline
+   *  tools are cwd-contained (no extra roots), so a memory write discipline
    *  would name a dir the run cannot reach. */
   private subagentSystem(skillView: NativeSkillView): string {
     const memory = this.memorySnapshot
@@ -3134,17 +3180,10 @@ export class NativeSession implements NativeSessionCore {
               turnStats,
               tasks: this.tasks,
               cwd: () => this.workingCwd,
-              // Main-turn tool roots (spec §5.4): the validated own root is
-              // writable, own + claude compat roots readable. Live read so a
-              // mid-turn settings change tracks the broker's exemption roots.
-              memoryRoots: () => {
-                const roots = this.resolvedMemoryRoots
-                if (!roots) return undefined
-                return {
-                  write: [roots.ownDir],
-                  read: [roots.ownDir, roots.claudeDir].filter((dir): dir is string => dir !== null),
-                }
-              },
+              // Main-turn tool roots (spec §5.4) plus the user's additional
+              // working directories: the validated memory roots are writable/
+              // readable, and every additional directory is both.
+              extraRoots: () => this.mainExtraRoots(),
               requestPermission: (toolName, input, toolUseId, signal, readOnlyHint) =>
                 this.requestPermission(toolName, input, toolUseId, signal, turnMode.mode, readOnlyHint),
               dispatchHook: async (event, input, hookCtx) => {

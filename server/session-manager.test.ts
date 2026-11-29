@@ -7196,6 +7196,26 @@ describe('SessionManager', () => {
     expect((mockHandles[1].options.settings as { autoCompactWindow?: number } | undefined)?.autoCompactWindow).toBe(500000)
   })
 
+  // --- additional working directories (Options.additionalDirectories) ---
+
+  it('create({ additionalDirectories }) forwards them and records the intent', async () => {
+    const info = await sm.create({ additionalDirectories: ['/opt/shared', '/opt/shared'] } as unknown as Parameters<typeof sm.create>[0])
+    expect(mockHandles[0].options.additionalDirectories, 'handle options').toEqual(['/opt/shared'])
+    await store.flush()
+    expect(store.get(info.id)?.additionalDirectories, 'persisted meta').toEqual(['/opt/shared'])
+    // The LIVE Session (not the wire SessionInfo) carries the same list — the
+    // permission broker reads it for acceptEdits / auto in-scope decisions.
+    const live = (sm as unknown as { sessions: Map<string, { additionalDirectories?: string[] }> })
+      .sessions.get(info.id)!
+    expect(live.additionalDirectories, 'live session').toEqual(['/opt/shared'])
+  })
+
+  it('the create-time additional directories survive a /clear respawn', async () => {
+    const info = await sm.create({ additionalDirectories: ['/opt/shared'] } as unknown as Parameters<typeof sm.create>[0])
+    await sm.clear(info.id)
+    expect(mockHandles[1].options.additionalDirectories).toEqual(['/opt/shared'])
+  })
+
   it('setTaskBudget() records the intent without contacting the SDK (no live setter exists)', async () => {
     const info = await sm.create({})
     expect(info.taskBudget).toBeUndefined()

@@ -58,8 +58,16 @@ const SAFE_ENV_PREFIX = /^[A-Z][A-Z0-9_]*=[A-Za-z0-9_.:-]*$/
  *                 path arguments that resolve INSIDE cwd are accepted (matching
  *                 official acceptEdits semantics). When omitted, only relative
  *                 in-scope paths are accepted (fail-closed).
+ * @param allowSensitive  skip the sensitive-path exclusion (global opt-in).
+ * @param extraRoots      additional working directories; path arguments inside
+ *                 any of them are in scope, same as inside cwd.
  */
-export function isAutoApprovableEditBash(command: unknown, cwd?: string, allowSensitive = false): boolean {
+export function isAutoApprovableEditBash(
+  command: unknown,
+  cwd?: string,
+  allowSensitive = false,
+  extraRoots?: readonly string[],
+): boolean {
   if (typeof command !== 'string') return false
   const trimmed = command.trim()
   if (!trimmed) return false
@@ -108,7 +116,7 @@ export function isAutoApprovableEditBash(command: unknown, cwd?: string, allowSe
       if (!isSafeBareFlag(arg)) return false
       continue
     }
-    if (!isAutoApprovableEditPath(arg, cwd, allowSensitive)) return false
+    if (!isAutoApprovableEditPath(arg, cwd, allowSensitive, extraRoots)) return false
   }
   return true
 }
@@ -133,7 +141,7 @@ function isSafeBareFlag(arg: string): boolean {
  *  Containment is checked via path.relative: the resolved target is inside
  *  cwd iff the relative path neither starts with `..` nor is itself absolute.
  *  This avoids string-prefix false positives like `/foo` vs `/foobar`. */
-export function isInScopePath(p: string, cwd?: string): boolean {
+export function isInScopePath(p: string, cwd?: string, extraRoots?: readonly string[]): boolean {
   if (!p) return false
   // `~` home expansion can't be resolved safely here — always reject.
   if (p.startsWith('~')) return false
@@ -142,16 +150,19 @@ export function isInScopePath(p: string, cwd?: string): boolean {
 
   // resolve() handles both relative (against cwd) and absolute inputs.
   const target = resolvePath(cwd, p)
-  const rel = relativePath(cwd, target)
-  // Inside cwd iff rel doesn't climb out (`..`) and isn't absolute (which
+  // Inside a root iff rel doesn't climb out (`..`) and isn't absolute (which
   // happens on Windows when target is on a different drive).
-  if (rel === '') return true // p resolves to cwd itself
-  if (rel.startsWith('..') || isAbsolute(rel)) return false
-  // On Unix, path.resolve() treats Windows drive-letter paths (C:/...) as
-  // relative segments — the resulting `rel` would contain a drive-letter
-  // prefix that can never be a valid relative path. Reject it.
-  if (/^[A-Za-z]:/.test(rel)) return false
-  return true
+  for (const root of [cwd, ...(extraRoots ?? [])]) {
+    const rel = relativePath(resolvePath(root), target)
+    if (rel === '') return true // p resolves to the root itself
+    if (rel.startsWith('..') || isAbsolute(rel)) continue
+    // On Unix, path.resolve() treats Windows drive-letter paths (C:/...) as
+    // relative segments — the resulting `rel` would contain a drive-letter
+    // prefix that can never be a valid relative path. Reject it.
+    if (/^[A-Za-z]:/.test(rel)) continue
+    return true
+  }
+  return false
 }
 
 const SENSITIVE_DIR_NAMES: ReadonlySet<string> = new Set([
@@ -186,8 +197,8 @@ const SENSITIVE_BASENAMES: ReadonlySet<string> = new Set([
  *  out of acceptEdits fast-path approval. This intentionally checks only path
  *  components (not loose substrings), so `.gitignore` and `.claude-plugin/`
  *  are not confused with `.git/` or `.claude/`. */
-export function isSensitiveAutoEditPath(p: string, cwd?: string): boolean {
-  const rel = cwd ? relativePathForInspection(p, cwd) : p
+export function isSensitiveAutoEditPath(p: string, cwd?: string, extraRoots?: readonly string[]): boolean {
+  const rel = cwd ? relativePathForInspection(p, cwd, extraRoots) : p
   if (rel == null) return false
   const segments = rel.split(/[\\/]+/).filter(Boolean)
   if (segments.length === 0) return false
@@ -197,25 +208,37 @@ export function isSensitiveAutoEditPath(p: string, cwd?: string): boolean {
   return SENSITIVE_BASENAMES.has(basename)
 }
 
-function relativePathForInspection(p: string, cwd: string): string | null {
+function relativePathForInspection(p: string, cwd: string, extraRoots?: readonly string[]): string | null {
   if (!p) return null
   if (!cwd) return p
+  // Inspect the path RELATIVE TO THE ROOT THAT CONTAINS IT: a `.git/` inside
+  // an additional working directory is just as sensitive as one inside cwd.
   const target = resolvePath(cwd, p)
-  const rel = relativePath(cwd, target)
-  if (rel === '') return ''
-  if (rel.startsWith('..') || isAbsolute(rel)) return null
-  return rel
+  for (const root of [cwd, ...(extraRoots ?? [])]) {
+    const rel = relativePath(resolvePath(root), target)
+    if (rel === '') return ''
+    if (rel.startsWith('..') || isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) continue
+    return rel
+  }
+  return null
 }
 
-/** Auto-accept path predicate: inside the session cwd and outside sensitive
+/** Auto-accept path predicate: inside the session cwd or one of the
+ *  user-added additional working directories, and outside sensitive
  *  control/config areas that should still prompt even in acceptEdits mode.
  *
  *  When `allowSensitive` is true (user opted in via the global
  *  `allowSensitivePathEdits` setting), the sensitive-path exclusion is skipped
- *  — the path still must be inside cwd (out-of-cwd edits always prompt), but
- *  `.git/`, `.claude/`, shell configs, etc. are no longer forced to prompt. */
-export function isAutoApprovableEditPath(p: string, cwd?: string, allowSensitive = false): boolean {
-  return isInScopePath(p, cwd) && (allowSensitive || !isSensitiveAutoEditPath(p, cwd))
+ *  — the path must still be inside an allowed root (out-of-root edits always
+ *  prompt), but `.git/`, `.claude/`, shell configs, etc. are no longer forced
+ *  to prompt. */
+export function isAutoApprovableEditPath(
+  p: string,
+  cwd?: string,
+  allowSensitive = false,
+  extraRoots?: readonly string[],
+): boolean {
+  return isInScopePath(p, cwd, extraRoots) && (allowSensitive || !isSensitiveAutoEditPath(p, cwd, extraRoots))
 }
 
 /** Stricter relative-only check (no cwd available): rejects absolute paths,
@@ -246,21 +269,30 @@ export const EDIT_TOOL_PATH_FIELD: Record<string, string> = {
 /**
  * Returns true iff a file-editing tool call targets a path inside `cwd`, so it
  * is safe to auto-approve under acceptEdits. Mirrors the official semantics:
- * only edits within the working directory are auto-accepted; edits outside it
- * still prompt.
+ * only edits within the working directories (cwd + additional directories) are
+ * auto-accepted; edits outside them still prompt.
  *
  * Fail-closed: an unknown tool, a missing/non-string path field, or a path
- * that resolves outside cwd all return false (→ the broker prompts).
+ * that resolves outside every allowed root all return false (→ the broker
+ * prompts).
  *
  * @param toolName  one of Edit/Write/MultiEdit/NotebookEdit
  * @param input     the tool's input object
  * @param cwd       the session working directory (required to validate; when
  *                  omitted, falls back to relative-only via isInScopePath)
+ * @param allowSensitive  skip the sensitive-path exclusion (global opt-in)
+ * @param extraRoots      additional working directories, in scope like cwd
  */
-export function isInScopeEditTool(toolName: string, input: unknown, cwd?: string, allowSensitive = false): boolean {
+export function isInScopeEditTool(
+  toolName: string,
+  input: unknown,
+  cwd?: string,
+  allowSensitive = false,
+  extraRoots?: readonly string[],
+): boolean {
   const field = EDIT_TOOL_PATH_FIELD[toolName]
   if (!field) return false
   const path = (input as Record<string, unknown> | null | undefined)?.[field]
   if (typeof path !== 'string' || !path) return false
-  return isAutoApprovableEditPath(path, cwd, allowSensitive)
+  return isAutoApprovableEditPath(path, cwd, allowSensitive, extraRoots)
 }

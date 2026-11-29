@@ -379,6 +379,47 @@ async function sendAndWait(
 }
 
 describe('native P1.6 tools end to end through SessionManager', () => {
+  it('Write reaches an additional working directory passed at create time', async () => {
+    const { project, stateDir } = await makeEnv()
+    const shared = join(root, 'shared')
+    await mkdir(shared, { recursive: true })
+    const fx = await makeFixture(stateDir)
+    const id = await createAllowedSession(fx, project, { additionalDirectories: [shared] })
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+    const target = join(shared, 'out.txt')
+
+    fx.scripts.push(
+      toolUseTurn('w1', 'Write', JSON.stringify({ file_path: target, content: 'hi' })),
+      textTurn('done'),
+    )
+    await sendAndWait(fx, id, frames, 'write into the shared dir', 1)
+
+    expect(toolResultOf(fx.requests[1], 'w1').is_error).toBe(false)
+    expect(await readFile(target, 'utf8')).toBe('hi')
+    unsubscribe()
+  })
+
+  it('still refuses a Write outside cwd when no additional directory was given', async () => {
+    const { project, stateDir } = await makeEnv()
+    const shared = join(root, 'shared')
+    await mkdir(shared, { recursive: true })
+    const fx = await makeFixture(stateDir)
+    const id = await createAllowedSession(fx, project)
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+
+    fx.scripts.push(
+      toolUseTurn('w1', 'Write', JSON.stringify({ file_path: join(shared, 'out.txt'), content: 'hi' })),
+      textTurn('done'),
+    )
+    await sendAndWait(fx, id, frames, 'write into the shared dir', 1)
+
+    const result = toolResultOf(fx.requests[1], 'w1')
+    expect(result.is_error).toBe(true)
+    expect(result.text).toMatch(/escapes/i)
+    expect(existsSync(join(shared, 'out.txt'))).toBe(false)
+    unsubscribe()
+  })
+
   it('runs Glob and LS against a real temp dir and returns their JSON results', async () => {
     const { project, stateDir } = await makeEnv()
     const fx = await makeFixture(stateDir)

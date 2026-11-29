@@ -107,7 +107,7 @@ export const notebookEditTool: ToolDef<NotebookEditInput> = {
     properties: {
       notebook_path: {
         type: 'string',
-        description: 'Path to the .ipynb file, relative to the session working directory.',
+        description: 'Path to the .ipynb file: relative to the session working directory, or an absolute path inside it or an additional working directory.',
       },
       cell_id: {
         type: 'string',
@@ -129,7 +129,7 @@ export const notebookEditTool: ToolDef<NotebookEditInput> = {
     required: ['notebook_path', 'new_source'],
   },
   async run(input, ctx) {
-    const abs = resolveAgainstCwd(ctx.cwd, input.notebook_path)
+    const abs = resolveAgainstCwd(ctx.cwd, input.notebook_path, ctx.extraRoots?.write)
     const mode = input.edit_mode ?? 'replace'
     if (!EDIT_MODES.includes(mode)) {
       throw new ToolInputError(`edit_mode must be one of ${EDIT_MODES.join(', ')}`)

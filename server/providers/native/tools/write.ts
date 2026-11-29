@@ -12,13 +12,13 @@ export const writeTool: ToolDef<{ file_path: string; content: string }> = {
   schema: {
     type: 'object',
     properties: {
-      file_path: { type: 'string', description: 'Path to write, relative to the session working directory.' },
+      file_path: { type: 'string', description: 'Path to write: relative to the session working directory, or an absolute path inside it or an additional working directory.' },
       content: { type: 'string', description: 'Full file content.' },
     },
     required: ['file_path', 'content'],
   },
   async run(input, ctx) {
-    const abs = resolveAgainstCwd(ctx.cwd, input.file_path, ctx.memoryRoots?.write)
+    const abs = resolveAgainstCwd(ctx.cwd, input.file_path, ctx.extraRoots?.write)
     await mkdir(dirname(abs), { recursive: true })
     await writeFile(abs, input.content, 'utf-8')
     return { text: `wrote ${input.file_path} (${Buffer.byteLength(input.content, 'utf-8')} bytes)` }

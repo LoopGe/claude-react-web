@@ -36,7 +36,7 @@ const ctx = (cwd: string) => ({ cwd, signal: new AbortController().signal })
 const memCtx = (cwd: string, roots: { write?: string[]; read?: string[] }) => ({
   cwd,
   signal: new AbortController().signal,
-  memoryRoots: { write: roots.write ?? [], read: roots.read ?? [] },
+  extraRoots: { write: roots.write ?? [], read: roots.read ?? [] },
 })
 const input = (old_string: string, new_string: string, replace_all?: boolean) => ({
   file_path: 'a.txt', old_string, new_string, ...(replace_all === undefined ? {} : { replace_all }),
@@ -328,7 +328,7 @@ describe('editTool', () => {
   })
 })
 
-describe('memory roots', () => {
+describe('memory roots / additional working directories (extraRoots)', () => {
   async function layout() {
     dir = await mkdtemp(join(tmpdir(), 'native-mem-'))
     const cwd = join(dir, 'cwd')
@@ -409,5 +409,51 @@ describe('memory roots', () => {
     await expect(editTool.run({ file_path: file, old_string: 'foo', new_string: 'bar' }, memCtx(cwd, { read: [memory] })))
       .rejects.toThrow(/escapes/i)
     expect(await readFile(file, 'utf-8')).toBe('foo')
+  })
+})
+
+describe('additional working directories', () => {
+  async function layout() {
+    dir = await mkdtemp(join(tmpdir(), 'native-add-dir-'))
+    const cwd = join(dir, 'cwd')
+    const extra = join(dir, 'shared')
+    const outside = join(dir, 'outside')
+    await mkdir(cwd)
+    await mkdir(extra)
+    await mkdir(outside)
+    return { cwd, extra, outside }
+  }
+
+  it('Write creates a file inside an additional directory (write+read roots)', async () => {
+    const { cwd, extra } = await layout()
+    const file = join(extra, 'note.txt')
+    await writeTool.run({ file_path: file, content: 'hello' }, memCtx(cwd, { write: [extra], read: [extra] }))
+    expect(await readFile(file, 'utf-8')).toBe('hello')
+  })
+
+  it('Read reads a file inside an additional directory', async () => {
+    const { cwd, extra } = await layout()
+    const file = join(extra, 'note.txt')
+    await writeFile(file, 'shared line\n')
+    const res = await readTool.run({ file_path: file }, memCtx(cwd, { write: [extra], read: [extra] }))
+    expect(res.text).toContain('     1\tshared line')
+  })
+
+  it('still rejects a target that escapes the additional directory through ..', async () => {
+    const { cwd, extra } = await layout()
+    const file = join(extra, '..', 'outside', 'x.txt')
+    await expect(
+      writeTool.run({ file_path: file, content: 'x' }, memCtx(cwd, { write: [extra], read: [extra] })),
+    ).rejects.toThrow(/escapes/i)
+  })
+
+  it('Edit edits an additional-directory file only after a complete read', async () => {
+    const { cwd, extra } = await layout()
+    const file = join(extra, 'note.txt')
+    await writeFile(file, 'foo bar')
+    const c = memCtx(cwd, { write: [extra], read: [extra] })
+    await readTool.run({ file_path: file }, c)
+    await editTool.run({ file_path: file, old_string: 'bar', new_string: 'baz' }, c)
+    expect(await readFile(file, 'utf-8')).toBe('foo baz')
   })
 })

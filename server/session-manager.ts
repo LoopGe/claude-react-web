@@ -24,6 +24,7 @@ import {
 import { reapRetiredJobs, type ProcessExitInfo } from './process-monitor.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd, canonicalCwd } from './cwd-equality.js'
+import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { isEmptyResultFrame } from '../shared/results.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
 import { COMPACT_SUMMARY_TIMEOUT_MS } from '../shared/compact-deadline.js'
@@ -1857,6 +1858,7 @@ export class SessionManager {
       taskBudget: s.taskBudget,
       autoCompactWindow: s.autoCompactWindow,
       hooks: s.hooks,
+      additionalDirectories: s.additionalDirectories,
       // Both rings count — parity with the old single mixed ring.
       messageCount: s.history.length + s.subagentHistory.length,
       terminated: s.terminated,
@@ -1942,7 +1944,7 @@ export class SessionManager {
   }
 
   /** Options we store and expose on SessionInfo (subset of full SDK Options). */
-  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; profileId?: string; permissionMode?: PermissionMode; title?: string; betas?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; sandbox?: SandboxSetting; cliDebug?: boolean; worktree?: WorktreeInfo } {
+  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; profileId?: string; permissionMode?: PermissionMode; title?: string; betas?: string[]; additionalDirectories?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; sandbox?: SandboxSetting; cliDebug?: boolean; worktree?: WorktreeInfo } {
     const settingsHooks = typeof opts.settings === 'object' && opts.settings && !Array.isArray(opts.settings)
       ? (opts.settings as { hooks?: SessionHooksConfig }).hooks
       : undefined
@@ -1960,6 +1962,14 @@ export class SessionManager {
       // model's context window. Must survive restart / resume / fork
       // or the user's 1M session silently downgrades to 200k.
       betas: Array.isArray(opts.betas) ? opts.betas : undefined,
+      // Additional working directories (SDK Options.additionalDirectories).
+      // Normalized here — the one place every spawn path projects meta from —
+      // so the persisted list, the live Session the broker reads, and the SDK
+      // payload all agree on absolute paths.
+      additionalDirectories: normalizeAdditionalDirectories(
+        opts.cwd,
+        (opts as { additionalDirectories?: unknown }).additionalDirectories,
+      ),
       // Memory passed at create time (app-level `memory` body field) is the
       // session's initial memory intent; coerced through the same gate as
       // persisted metadata.
@@ -2435,6 +2445,9 @@ export class SessionManager {
       autoCompactWindow: meta.autoCompactWindow,
       betas: meta.betas,
       hooks: meta.hooks,
+      // Same spawn-time reach as the source: a resumed / recreated / forked
+      // session keeps the user's additional working directories.
+      additionalDirectories: meta.additionalDirectories,
       enabledPlugins: meta.enabledPlugins,
       cliDebug: meta.cliDebug,
     })
@@ -2551,6 +2564,9 @@ export class SessionManager {
       autoCompactWindow: meta.autoCompactWindow,
       betas: meta.betas,
       hooks: meta.hooks,
+      // Same spawn-time reach as the source: a resumed / recreated / forked
+      // session keeps the user's additional working directories.
+      additionalDirectories: meta.additionalDirectories,
       enabledPlugins: meta.enabledPlugins,
       cliDebug: meta.cliDebug,
     })
@@ -2857,6 +2873,9 @@ export class SessionManager {
       // same effective window as the source. See resume() for the cast rationale.
       betas: meta.betas,
       hooks: meta.hooks,
+      // Same spawn-time reach as the source: a resumed / recreated / forked
+      // session keeps the user's additional working directories.
+      additionalDirectories: meta.additionalDirectories,
       enabledPlugins: meta.enabledPlugins,
       cliDebug: meta.cliDebug,
     }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; sandbox?: SandboxSetting; cliDebug?: boolean }
@@ -3752,6 +3771,12 @@ export class SessionManager {
       appToolsGit: prefs?.appToolsGit ?? existingMeta?.appToolsGit,
       firstPartyTools: prefs?.firstPartyTools ?? existingMeta?.firstPartyTools,
       hooks: existingMeta?.hooks ?? metaSnapshot.hooks,
+      // Additional working directories. Same-id resume keeps the persisted
+      // list (spawn opts carry it too, but the explicit fallback keeps a
+      // resume that did not walk the resume builder — e.g. a recreate chain —
+      // from clobbering the stored intent); create/fork/clear pass theirs.
+      additionalDirectories:
+        existingMeta?.additionalDirectories ?? metaSnapshot.additionalDirectories,
       // Carry lastTurnAt forward from the persisted meta on resume. The
       // pump only stamps `lastTurnAt` when a real `result` lands
       // (session-pump.ts); a bare resume emits system/init but NO result,
@@ -3871,6 +3896,18 @@ export class SessionManager {
       ...applyToolProfile(applySkillPolicyToOptions(fullOpts, skillOverride, preserveBaseSkillPolicy), session.toolProfile),
     } as Options & { provider?: string }
     delete sdkOptions.provider
+    // Normalize the spawn-time additional working directories ONCE, on the
+    // payload EVERY provider sees: relative entries resolve against the
+    // session cwd, a leading `~` expands, duplicates collapse. Without this
+    // the raw create body (e.g. a repeated path) would reach the CLI's
+    // --add-dir argv and the native roots verbatim — snapshotMeta normalizes
+    // the persisted copy, but the provider payload is built from fullOpts.
+    const normalizedAddDirs = normalizeAdditionalDirectories(
+      fullOpts.cwd,
+      (fullOpts as { additionalDirectories?: unknown }).additionalDirectories,
+    )
+    if (normalizedAddDirs) sdkOptions.additionalDirectories = normalizedAddDirs
+    else delete sdkOptions.additionalDirectories
     // Strip the app-level plugin selection so it doesn't reach the SDK:
     // Options.enabledPlugins is a {[k:string]: string[]|boolean|object} MAP
     // (plugin@marketplace → enabled flag), but we carry a string[] of keys
@@ -5746,6 +5783,9 @@ export class SessionManager {
         autoCompactWindow: s.autoCompactWindow,
         betas: s.betas,
         hooks: s.hooks,
+        // /clear resets the conversation, not the configuration: X's extra
+        // working directories carry onto Y (already normalized absolute).
+        additionalDirectories: s.additionalDirectories,
         fastMode: s.fastMode,
         enabledPlugins: s.enabledPlugins,
         // Carry X's MCP selection onto Y — a /clear must not widen the tool
@@ -5825,6 +5865,10 @@ export class SessionManager {
         autoCompactWindow: settings.autoCompactWindow,
         betas: settings.betas,
         hooks: settings.hooks,
+        // settings.additionalDirectories rides the same "reset the
+        // conversation, not the configuration" rule as hooks: /clear keeps
+        // the user's extra working directories on the new session id.
+        additionalDirectories: settings.additionalDirectories,
         enabledPlugins: settings.enabledPlugins,
         // snapshotMeta captures this — Y keeps the isolation metadata (badge,
         // delete-confirm dirty check, worktree cleanup) while running in the
@@ -12756,6 +12800,7 @@ export class SessionManager {
     autoCompactWindow?: number
     betas?: string[]
     hooks?: SessionHooksConfig
+    additionalDirectories?: string[]
     enabledPlugins?: string[]
     cliDebug?: boolean
   }): Options & { provider?: string; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
@@ -12774,6 +12819,10 @@ export class SessionManager {
       thinking: thinkingForSpawn(source.thinking),
       taskBudget: source.taskBudget,
       betas: source.betas as Options['betas'],
+      // Pure spawn-time SDK key: the CLI gets `--add-dir`, the native provider
+      // widens its containment roots. Carried on every re-spawn builder so a
+      // refreshed session keeps the same reach.
+      additionalDirectories: source.additionalDirectories,
       // The ONLY channel the CLI honors for the auto-compact window (the
       // applyFlagSettings route is inert for the key) — fold the spawn intent
       // into `settings.autoCompactWindow` alongside the hooks settings.
@@ -12804,6 +12853,10 @@ export class SessionManager {
       thinking: thinkingForSpawn(session.thinking),
       taskBudget: session.taskBudget,
       betas: session.betas as Options['betas'],
+      // Spawn-time-only reach: an in-place respawn must re-pass it or the
+      // recovered session silently loses access to the user's extra
+      // working directories.
+      additionalDirectories: session.additionalDirectories,
       settings: session.hooks || session.autoCompactWindow !== undefined
         ? ({
             ...(session.hooks ? { hooks: toSdkHooksSettings(session.hooks) } : {}),

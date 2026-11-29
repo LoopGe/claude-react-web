@@ -34,7 +34,7 @@ export const lsTool: ToolDef<{ path?: string; ignore?: string[] }> = {
     },
   },
   async run(input, ctx) {
-    const abs = resolveAgainstCwd(ctx.cwd, input.path ?? '.')
+    const abs = resolveAgainstCwd(ctx.cwd, input.path ?? '.', ctx.extraRoots?.read)
     let info
     try {
       info = await stat(abs)

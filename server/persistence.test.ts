@@ -44,6 +44,17 @@ describe('SessionStore', () => {
     expect(await store.load()).toEqual([])
   })
 
+  it('round-trips additional directories as normalized absolute paths', async () => {
+    writeFileSync(join(dir, 'sessions.json'), JSON.stringify([{
+      id: 'add-dirs', createdAt: 1, lastActivityAt: 1, cwd: '/work/app',
+      additionalDirectories: ['../lib', '/opt/shared', '/opt/shared'],
+      messageCount: 0, terminated: false,
+    }]))
+    const store = new SessionStore({ stateDir: dir })
+    const loaded = await store.load()
+    expect(loaded[0]?.additionalDirectories).toEqual(['/work/lib', '/opt/shared'])
+  })
+
   it('upsert + flush writes atomically and round-trips', async () => {
     const store = new SessionStore({ stateDir: dir })
     await store.load()

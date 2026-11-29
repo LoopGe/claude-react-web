@@ -414,6 +414,12 @@ export interface Session {
   effortLevel?: EffortLevel
   /** Structured hooks config for this session. Persisted and re-applied on resume. */
   hooks?: SessionHooksConfig
+  /** User intent: directories the session may access beyond its cwd (SDK
+   *  `Options.additionalDirectories` / CLI `--add-dir`), normalized to
+   *  absolute paths at spawn. Persisted via SessionMeta; read by the permission
+   *  broker so acceptEdits / auto treat edits there as in-scope, and by the
+   *  native provider to widen its file-tool containment roots. */
+  additionalDirectories?: string[]
   /** Effort levels the CURRENT model supports, fetched from the SDK
    *  (supportedModels) at spawn / model-change. Three-state:
    *   - undefined: capability unknown (not fetched yet, model not matched,

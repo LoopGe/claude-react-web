@@ -102,7 +102,7 @@ export function createEditTool(state: NativeReadState): ToolDef<{
     schema: {
       type: 'object',
       properties: {
-        file_path: { type: 'string', description: 'Path to edit, relative to the session working directory.' },
+        file_path: { type: 'string', description: 'Path to edit: relative to the session working directory, or an absolute path inside it or an additional working directory.' },
         old_string: { type: 'string', description: 'Literal text to replace.' },
         new_string: { type: 'string', description: 'Literal replacement text. Use an empty string to delete the match.' },
         replace_all: { type: 'boolean', description: 'Replace all matches. Defaults to false; when false, old_string must appear exactly once.' },
@@ -115,7 +115,7 @@ export function createEditTool(state: NativeReadState): ToolDef<{
         throw new ToolInputError('old_string and new_string must not contain NUL bytes')
       }
       try {
-        const target = await state.assertEditable(ctx.cwd, input.file_path, ctx.memoryRoots?.write)
+        const target = await state.assertEditable(ctx.cwd, input.file_path, ctx.extraRoots?.write)
         const { value: verifiedIdentity, observation } = await withNativeFile(
           target,
           ctx.signal,

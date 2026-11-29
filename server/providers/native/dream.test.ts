@@ -255,8 +255,8 @@ describe('startDreamRun', () => {
     const handle = await startDreamRun(h.deps, h.input)
     await handle.settled
     expect(h.writeCtx.length).toBe(1)
-    expect(h.writeCtx[0].memoryRoots?.write).toEqual([h.input.ownDir])
-    expect(h.writeCtx[0].memoryRoots?.read).toEqual([h.input.ownDir, join(h.input.stateDir, 'native-sessions')])
+    expect(h.writeCtx[0].extraRoots?.write).toEqual([h.input.ownDir])
+    expect(h.writeCtx[0].extraRoots?.read).toEqual([h.input.ownDir, join(h.input.stateDir, 'native-sessions')])
     expect(h.writeCtx[0].cwd).toBe('/work')
   })
 

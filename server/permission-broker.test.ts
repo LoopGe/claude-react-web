@@ -274,6 +274,59 @@ describe('PermissionBroker', () => {
       expect(Array.from(session.pending.values())[0].toolName).toBe('Write')
     })
 
+    it('auto-allows edit tools targeting an additional working directory in acceptEdits mode', async () => {
+      const session = makeFakeSession({
+        permissionMode: 'acceptEdits',
+        cwd: '/work/app',
+        additionalDirectories: ['/work/shared'],
+      })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const input = { file_path: '/work/shared/x.ts', content: 'hi' }
+      const result = await canUseTool('Write', input, {
+        toolUseID: 'tu-1',
+        requestId: 'req-tu-1',
+        signal: new AbortController().signal,
+        title: 'Write file',
+        displayName: 'Write',
+        description: '',
+        suggestions: [],
+      })
+      expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-1' })
+      expect(session.pending.size).toBe(0)
+    })
+
+    it('still prompts for paths outside cwd and every additional directory', () => {
+      const session = makeFakeSession({
+        permissionMode: 'acceptEdits',
+        cwd: '/work/app',
+        additionalDirectories: ['/work/shared'],
+      })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      canUseTool('Write', { file_path: '/work/other/x.ts', content: 'x' }, {
+        toolUseID: 'tu-1',
+        requestId: 'req-tu-1',
+        signal: new AbortController().signal,
+        title: 'Write file', displayName: 'Write', description: '', suggestions: [],
+      })
+      expect(session.pending.size).toBe(1)
+    })
+
+    it('keeps the sensitive-path guard for .git inside an additional directory', () => {
+      const session = makeFakeSession({
+        permissionMode: 'acceptEdits',
+        cwd: '/work/app',
+        additionalDirectories: ['/work/shared'],
+      })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      canUseTool('Write', { file_path: '/work/shared/.git/config', content: 'x' }, {
+        toolUseID: 'tu-1',
+        requestId: 'req-tu-1',
+        signal: new AbortController().signal,
+        title: 'Write file', displayName: 'Write', description: '', suggestions: [],
+      })
+      expect(session.pending.size).toBe(1)
+    })
+
     it('still prompts for edit tools targeting sensitive paths inside cwd in acceptEdits mode', () => {
       const session = makeFakeSession({ permissionMode: 'acceptEdits', cwd: '/work/app' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())

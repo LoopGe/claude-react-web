@@ -85,7 +85,7 @@ export const grepTool: ToolDef<{ pattern: string; path?: string; include?: strin
     } catch (err) {
       throw new ToolInputError(`invalid pattern: ${(err as Error).message}`)
     }
-    const root = resolveAgainstCwd(ctx.cwd, input.path ?? '.')
+    const root = resolveAgainstCwd(ctx.cwd, input.path ?? '.', ctx.extraRoots?.read)
     const includeRe = input.include ? globToRegExp(input.include) : null
     const lines: string[] = []
     let files = 0

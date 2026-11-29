@@ -33,6 +33,10 @@ import {
  *  context). */
 export interface AgentToolDeps {
   cwd: string
+  /** LIVE getter: containment roots beyond the nested run's cwd (the user's
+   *  additional working directories). The auto-memory store is deliberately
+   *  absent — memory upkeep is a main-thread concern. */
+  extraRoots?: () => { write: readonly string[]; read: readonly string[] } | undefined
   /** LIVE getter: a later `setModel` on the session must move the Agent's
    *  fallback, not leave it at the spawn-time model. */
   model: () => string
@@ -322,6 +326,11 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
         maxTurns: profile?.maxTurns,
         tasks: deps.tasks,
         cwd: deps.cwd,
+        // The nested runner owns its ToolContext, so it must receive the
+        // session's extra roots explicitly — without this a subagent could not
+        // touch a directory the user added via --add-dir even though the same
+        // tool call from the main thread is allowed.
+        extraRoots: deps.extraRoots,
         requestPermission: async (toolName, toolInput, toolUseId, signal, readOnlyHint) => {
           // Terminal guard: once a value is captured the run is complete, so
           // every further nested tool call is denied without consulting the

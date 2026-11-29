@@ -56,3 +56,17 @@ describe('grepTool', () => {
     await expect(grepTool.run({ pattern: 'target' }, ctx(dir, controller.signal))).rejects.toThrow(/abort/i)
   })
 })
+
+describe('search roots beyond cwd', () => {
+  it('grepTool searches an additional working directory via extraRoots', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-grep-extra-'))
+    const cwd = join(dir, 'cwd')
+    const extra = join(dir, 'shared')
+    await mkdir(cwd)
+    await mkdir(extra)
+    await writeFile(join(extra, 'note.txt'), 'target\n')
+    const extraCtx = { ...ctx(cwd), extraRoots: { write: [], read: [extra] } }
+    const res = await grepTool.run({ pattern: 'target', path: extra }, extraCtx)
+    expect(res.text).toContain('note.txt:1: target')
+  })
+})

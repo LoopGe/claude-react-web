@@ -234,3 +234,33 @@ describe('lsTool', () => {
     expect(lsTool.guidance).not.toBe('')
   })
 })
+
+describe('search roots beyond cwd', () => {
+  it('globTool / lsTool search an additional working directory via extraRoots', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-glob-extra-'))
+    const cwd = join(dir, 'cwd')
+    const extra = join(dir, 'shared')
+    await mkdir(cwd)
+    await mkdir(extra)
+    await writeFile(join(extra, 'note.txt'), 'x')
+
+    const extraCtx = { ...ctx(cwd), extraRoots: { write: [], read: [extra] } }
+    const glob = parse<GlobOutput>((await globTool.run({ pattern: '*.txt', path: extra }, extraCtx)).text)
+    // Filenames stay cwd-relative even when the search root is outside it.
+    expect(glob.filenames.some((name) => name.endsWith('note.txt'))).toBe(true)
+    const ls = parse<LsOutput>((await lsTool.run({ path: extra }, extraCtx)).text)
+    expect(ls.entries.map((e) => e.name)).toContain('note.txt')
+  })
+
+  it('still refuses a search root outside cwd and every extra root', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-glob-extra-'))
+    const cwd = join(dir, 'cwd')
+    const extra = join(dir, 'shared')
+    const outside = join(dir, 'outside')
+    await mkdir(cwd)
+    await mkdir(extra)
+    await mkdir(outside)
+    const extraCtx = { ...ctx(cwd), extraRoots: { write: [], read: [extra] } }
+    await expect(lsTool.run({ path: outside }, extraCtx)).rejects.toThrow(/escapes/i)
+  })
+})

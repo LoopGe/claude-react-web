@@ -18,6 +18,7 @@ import type { EffortLevel, PermissionMode } from '@anthropic-ai/claude-agent-sdk
 import { JsonFileStore, DEFAULT_DIR_NAME } from './json-file-store.js'
 import type { JsonFileStoreOptions } from './json-file-store.js'
 import { createLogger } from './log.js'
+import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { validateSessionHooksConfig, type SessionHooksConfig } from '../shared/hooks.js'
 import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import type { SandboxSetting } from '../shared/sandbox.js'
@@ -85,6 +86,13 @@ export interface SessionMeta {
   autoCompactWindow?: number
   /** Structured hook configuration applied via Query.applyFlagSettings(). */
   hooks?: SessionHooksConfig
+  /** User intent: directories the session may access beyond its cwd (SDK
+   *  `Options.additionalDirectories` / CLI `--add-dir`). Persisted as the
+   *  normalized absolute list so resume / restart / fork keep the same reach.
+   *  Pure spawn-time key — no Settings entry and no control method — so it
+   *  re-applies only on re-spawn. claude forwards it to the CLI; native widens
+   *  its file-tool containment roots with it. */
+  additionalDirectories?: string[]
   /** Monotonic counter of user turns seen; used as a rough "is there
    *  anything to resume?" hint for the UI. */
   messageCount: number
@@ -261,6 +269,13 @@ function coerceMeta(raw: unknown): SessionMeta | null {
     betas: Array.isArray(r.betas) && r.betas.every((b) => typeof b === 'string')
       ? (r.betas as string[])
       : undefined,
+    // Persisted as the normalized absolute list; re-normalized on load for the
+    // same reason every other untrusted field is — the file is editable and a
+    // relative entry must still resolve the same way it did at create time.
+    additionalDirectories: normalizeAdditionalDirectories(
+      typeof r.cwd === 'string' ? r.cwd : undefined,
+      r.additionalDirectories,
+    ),
     fastMode: typeof r.fastMode === 'boolean' ? r.fastMode : undefined,
     memory: coerceMemory(r.memory),
     sandbox: coerceSandbox(r.sandbox),
