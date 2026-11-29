@@ -33,7 +33,7 @@ describe('session task output route', () => {
   })
 
   it('accepts a zero before (the run start) and rejects malformed paging', async () => {
-    const { app, sm } = makeApp()
+    const { app } = makeApp()
     const ok = await app.request('/sessions/s1/tasks/t1/output?before=0')
     expect(ok.status).toBe(200)
     for (const query of ['before=-1', 'before=abc', 'before=1.5', 'bytes=0', 'bytes=-4', 'bytes=1e9x']) {
