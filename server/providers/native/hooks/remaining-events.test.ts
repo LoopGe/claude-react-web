@@ -284,8 +284,11 @@ describe('Notification seam — permission prompts', () => {
     }
     const { frames, canUseToolCalls } = await runBashTurn(hooks)
     expect(canUseToolCalls).toEqual(['Bash'])
-    expect(await readOrNull(marker)).toContain('fired')
-    // Detached from the prompt path: the run frame can land just after the turn.
+    // Detached from the prompt path: the command hook's file write can land
+    // after the prompt (and after the turn), so poll — a plain assert here
+    // reads a null marker whenever the runner is slow.
+    await vi.waitFor(async () => expect(await readOrNull(marker)).toContain('fired'))
+    // Same detachment for the run frame.
     await vi.waitFor(() => expect(hookResponses(frames, 'Notification')).toHaveLength(1))
   }, 20_000)
 
