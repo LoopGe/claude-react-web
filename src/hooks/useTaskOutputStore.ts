@@ -19,18 +19,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './useApi'
 import { useWsHub } from './useWsHub'
 import type { WsTaskOutput } from '../ws-types'
-import type { TaskOutputChunk, TaskOutputPage, TaskOutputRead } from '../../shared/task-output'
+import {
+  renderTaskOutputChunks,
+  type TaskOutputChunk,
+  type TaskOutputPage,
+  type TaskOutputRead,
+} from '../../shared/task-output'
 
 /** Characters the pane keeps rendered. A `<pre>` of 1 MiB is already the
  *  practical ceiling for one DOM node; live increments past it drop the head,
  *  and a requested page that would cross it is refused outright (so a user
  *  paging through history is never silently truncated mid-page). */
 export const OUTPUT_RENDER_CAP_CHARS = 1024 * 1024
-
-/** Marker inserted where a chunk does not continue the previous chunk's span:
- *  the server dropped bytes (pruned head, throttled writer), a frame coalesced
- *  a burst, or a reconnect lost the middle. */
-const OUTPUT_GAP_MARK = '\n…[output gap]…\n'
 
 export interface TaskOutputState {
   /** Ascending, deduped by `at` coverage (a chunk starting inside bytes the
@@ -167,18 +167,11 @@ export function applyTaskOutputPage(prev: TaskOutputState, page: TaskOutputPage)
   }
 }
 
-/** The `<pre>` body: chunk texts in order, with a gap marker wherever a chunk
- *  does not continue the previous span. Escape sequences are preserved
- *  verbatim — this is terminal text, never Markdown. */
+/** The `<pre>` body. The fold itself lives in `shared/task-output.ts` so a
+ *  model-facing page marks a hole exactly as this pane does; this is the
+ *  pane's name for it. */
 export function renderTaskOutput(chunks: readonly TaskOutputChunk[]): string {
-  let out = ''
-  let end: number | null = null
-  for (const chunk of chunks) {
-    if (end !== null && chunk.at !== end) out += OUTPUT_GAP_MARK
-    out += chunk.text
-    end = chunk.at + chunk.bytes
-  }
-  return out
+  return renderTaskOutputChunks(chunks)
 }
 
 export function useTaskOutputStore(

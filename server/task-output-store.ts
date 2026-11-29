@@ -32,6 +32,8 @@ import { join } from 'node:path'
 import { writeAtomic } from './json-file-store.js'
 import {
   TASK_OUTPUT_CHANNELS,
+  TASK_OUTPUT_MODEL_PAGE_BYTES,
+  TASK_OUTPUT_MODEL_PAGE_MAX_BYTES,
   TASK_OUTPUT_PAGE_BYTES,
   TASK_OUTPUT_PAGE_MAX_BYTES,
   TASK_OUTPUT_PAGE_MAX_CHUNKS,
@@ -40,8 +42,11 @@ import {
   TASK_OUTPUT_SESSION_BYTES,
   type TaskOutputChannel,
   type TaskOutputChunk,
+  type TaskOutputFacts,
   type TaskOutputPage,
   type TaskOutputRead,
+  type TaskOutputSlice,
+  type TaskOutputUnavailable,
 } from '../shared/task-output.js'
 
 /** Every id that may become a path segment must pass this. Anything else is
@@ -83,8 +88,8 @@ interface SpoolMeta {
   error?: string
 }
 
-export function isValidTaskOutputId(id: string): boolean {
-  return SAFE_ID.test(id)
+export function isValidTaskOutputId(id: unknown): boolean {
+  return typeof id === 'string' && SAFE_ID.test(id)
 }
 
 function segmentName(at: number): string {
@@ -120,6 +125,14 @@ function decodeSegment(raw: string): SpoolRecord[] {
 function clampBudget(bytes: number | undefined): number {
   if (bytes === undefined || !Number.isFinite(bytes)) return TASK_OUTPUT_PAGE_BYTES
   return Math.min(TASK_OUTPUT_PAGE_MAX_BYTES, Math.max(1, Math.floor(bytes)))
+}
+
+/** The model-facing page budget: far smaller than the panel's, clamped to both
+ *  ends so a hostile `bytes` can neither return nothing nor a transcript-filling
+ *  page. */
+function clampModelBudget(bytes: number | undefined): number {
+  if (bytes === undefined || !Number.isFinite(bytes)) return TASK_OUTPUT_MODEL_PAGE_BYTES
+  return Math.min(TASK_OUTPUT_MODEL_PAGE_MAX_BYTES, Math.max(1, Math.floor(bytes)))
 }
 
 export interface TaskOutputStoreOptions {
@@ -237,9 +250,26 @@ export class TaskOutputRunWriter {
   }
 
   private async openSegment(at: number): Promise<void> {
+    if (this.segments.length === 0) await this.clearPredecessor()
     await fs.mkdir(this.dir, { recursive: true })
     this.handle = await fs.open(join(this.dir, segmentName(at)), 'a')
     this.segments.push({ at, bytes: 0 })
+  }
+
+  /** A re-used task id (a resumed monitor, a replayed tool call after a
+   *  respawn) must not append into the previous run's segments: `at` is ONE
+   *  run's axis, and a shared file would duplicate offsets and blend two runs
+   *  into one page. This writer is the run directory's only producer, so
+   *  anything already there is a predecessor — closed, or left behind by a
+   *  crash — and is dropped before the first segment lands. */
+  private async clearPredecessor(): Promise<void> {
+    try {
+      const names = await fs.readdir(this.dir)
+      if (!names.some((name) => name === META_FILE || SEGMENT_FILE.test(name))) return
+      await fs.rm(this.dir, { recursive: true, force: true })
+    } catch {
+      /* nothing there (ENOENT), or unreadable: the mkdir below decides */
+    }
   }
 
   private async rollSegment(at: number): Promise<void> {
@@ -323,13 +353,11 @@ export class TaskOutputStore {
     const root = this.root
     if (!root || !isValidTaskOutputId(sessionId) || !isValidTaskOutputId(taskId)) return unavailable
     const dir = join(root, sessionId, taskId)
-    const files = await this.listSegments(dir)
-    if (files.length === 0) return unavailable
+    const run = await this.openRun(dir)
+    if (!run) return unavailable
 
-    const listingEarliest = files[0].start
-    const meta = await this.readMeta(dir)
-    let total = Number.isSafeInteger(meta?.total) ? (meta?.total as number) : -1
-    if (total < 0) total = await this.deriveTotal(dir, files, listingEarliest)
+    const { files, meta, total } = run
+    const listingEarliest = run.earliest
     const before = Number.isSafeInteger(opts.before) && (opts.before as number) >= 0
       ? (opts.before as number)
       : total
@@ -412,6 +440,117 @@ export class TaskOutputStore {
     return base
   }
 
+  /** The metadata half of a run's spool — `total` / `earliest` / terminal
+   *  facts without any chunk text. What the default `TaskOutput` reply reads to
+   *  say where the rest of a truncated result lives. `null` when there is no
+   *  spool (never backgrounded, disabled, or evicted). */
+  async facts(sessionId: string, taskId: string): Promise<TaskOutputFacts | null> {
+    const root = this.root
+    if (!root || !isValidTaskOutputId(sessionId) || !isValidTaskOutputId(taskId)) return null
+    const run = await this.openRun(join(root, sessionId, taskId))
+    if (!run) return null
+    return {
+      earliest: run.earliest,
+      total: run.total,
+      complete: run.meta?.closed === true,
+      ...(run.meta?.exitCode !== undefined ? { exitCode: run.meta.exitCode } : {}),
+      ...(run.meta?.droppedBytes ? { droppedBytes: run.meta.droppedBytes } : {}),
+      ...(run.meta?.error ? { error: run.meta.error } : {}),
+    }
+  }
+
+  /** A model-facing page: the window at or after an explicit cursor. Never
+   *  throws; a cursor the caller named is never relocated (see
+   *  `TaskOutputSlice`). */
+  async readFrom(
+    sessionId: string,
+    taskId: string,
+    opts: { from?: number; bytes?: number } = {},
+  ): Promise<TaskOutputSlice | TaskOutputUnavailable> {
+    const unavailable: TaskOutputUnavailable = { available: false, taskId, reason: 'none' }
+    const root = this.root
+    if (!root || !isValidTaskOutputId(sessionId) || !isValidTaskOutputId(taskId)) return unavailable
+    const dir = join(root, sessionId, taskId)
+    const run = await this.openRun(dir)
+    if (!run) return unavailable
+
+    const requested = Number.isSafeInteger(opts.from) && (opts.from as number) >= 0
+      ? (opts.from as number)
+      : 0
+    const budget = clampModelBudget(opts.bytes)
+    const from = Math.max(requested, run.earliest)
+
+    const base: TaskOutputSlice = {
+      available: true,
+      taskId,
+      earliest: run.earliest,
+      total: run.total,
+      from,
+      nextAt: from,
+      chunks: [],
+      pruned: requested < run.earliest,
+      cursorAhead: requested > run.total,
+      complete: run.meta?.closed === true,
+      ...(run.meta?.exitCode !== undefined ? { exitCode: run.meta.exitCode } : {}),
+      ...(run.meta?.droppedBytes ? { droppedBytes: run.meta.droppedBytes } : {}),
+      ...(run.meta?.error ? { error: run.meta.error } : {}),
+    }
+    if (base.cursorAhead || from >= run.total) return base
+
+    // Ascending from the segment that holds `from`. A page budget is 32 KiB
+    // against 1 MiB segments, so one segment normally covers it; the segment
+    // count stays capped so a dense 1-byte-chunk run cannot drag in more.
+    const limitAt = from + budget
+    const chosen: SegmentFile[] = []
+    for (let i = 0; i < run.files.length; i++) {
+      const file = run.files[i]
+      const next = run.files[i + 1]?.start ?? run.total
+      if (next <= from) continue
+      if (file.start >= limitAt) break
+      chosen.push(file)
+      if (chosen.length >= READ_MAX_SEGMENTS) break
+    }
+
+    const records: SpoolRecord[] = []
+    for (const file of chosen) {
+      let raw: string
+      try {
+        raw = await fs.readFile(join(dir, file.name), 'utf8')
+      } catch {
+        continue
+      }
+      for (const rec of decodeSegment(raw)) {
+        // A record straddling `from` is included whole: the text is already
+        // decoded, so there is no byte-to-character cut to make, and dropping
+        // it would lose bytes the caller asked for. The page then reports its
+        // real start, and the footer's `nextAt` is the cursor to continue from.
+        if (rec.at + rec.n <= from || rec.at >= limitAt) continue
+        records.push(rec)
+      }
+    }
+    if (records.length === 0) return base
+
+    // The window that fits the budget (always at least one chunk), with the
+    // same record-count backstop the panel page uses.
+    let kept = 0
+    let take = 0
+    for (const rec of records) {
+      if (take > 0 && (kept + rec.n > budget || take >= TASK_OUTPUT_PAGE_MAX_CHUNKS)) break
+      kept += rec.n
+      take++
+    }
+    const page: TaskOutputChunk[] = records.slice(0, take).map((rec) => ({
+      at: rec.at,
+      bytes: rec.n,
+      channel: rec.c,
+      text: rec.t,
+    }))
+    base.chunks = page
+    base.from = page[0].at
+    base.nextAt = page[page.length - 1].at + page[page.length - 1].bytes
+    return base
+  }
+
   /** Drop one run's directory (record eviction, permanent delete). */
   async removeRun(sessionId: string, taskId: string): Promise<void> {
     const root = this.root
@@ -475,6 +614,24 @@ export class TaskOutputStore {
     } catch {
       /* best effort: a spool that will not delete is bounded, not fatal */
     }
+  }
+
+  /** The run's segment listing plus its offset facts — `earliest`/`total` from
+   *  `meta.json` when the run finalized, derived from the files while it is
+   *  live. `null` when the run has no segments. */
+  private async openRun(dir: string): Promise<{
+    files: SegmentFile[]
+    meta: SpoolMeta | null
+    earliest: number
+    total: number
+  } | null> {
+    const files = await this.listSegments(dir)
+    if (files.length === 0) return null
+    const meta = await this.readMeta(dir)
+    const earliest = files[0].start
+    let total = Number.isSafeInteger(meta?.total) ? (meta?.total as number) : -1
+    if (total < 0) total = await this.deriveTotal(dir, files, earliest)
+    return { files, meta, earliest, total }
   }
 
   private async listSegments(dir: string): Promise<SegmentFile[]> {

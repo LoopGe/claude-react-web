@@ -2,14 +2,20 @@
 import { MAX_TERMINAL_TASKS } from '../../../shared/tasks.js'
 import {
   TASK_OUTPUT_FRAME_BYTES,
+  TASK_OUTPUT_MODEL_PAGE_BYTES,
   TASK_OUTPUT_SNAPSHOT_BYTES,
+  renderTaskOutputChunks,
   trimTaskOutputChunks,
   type TaskOutputChannel,
   type TaskOutputDelta,
+  type TaskOutputFacts,
+  type TaskOutputSlice,
+  type TaskOutputUnavailable,
 } from '../../../shared/task-output.js'
 import { createPushable, type Pushable } from '../../pushable.js'
 import { TaskOutputRing } from './task-output-ring.js'
 import { TaskOutputRecorder } from './task-output-recorder.js'
+import { TRUNCATION_MARK } from './tools/process-output.js'
 import type { TaskOutputRunWriter } from '../../task-output-store.js'
 import type { OperationalFrame } from './vocabulary/live-frame.js'
 import type { ToolOutcome } from './tools/types.js'
@@ -23,6 +29,12 @@ export interface TaskOutputSpoolPort {
   openWriter(taskId: string): TaskOutputRunWriter | null
   /** Drop a run's directory once its record is evicted. */
   removeRun(taskId: string): void
+  /** Model-facing page at or after an explicit cursor (Phase 3). Optional so
+   *  every Phase-1/2 fixture keeps working without a spool. */
+  readFrom?(taskId: string, opts: { from?: number; bytes?: number }): Promise<TaskOutputSlice | TaskOutputUnavailable>
+  /** `total` / `earliest` / terminal facts without chunk text — what the
+   *  default reply reads to point at the rest of a truncated result. */
+  facts?(taskId: string): Promise<TaskOutputFacts | null>
 }
 
 export interface NativeTaskMetadata {
@@ -274,11 +286,13 @@ export class NativeTaskManager {
       // End the live tail BEFORE the notification: an observer of a finished
       // run should see its last bytes and `closed` ahead of the settle event.
       this.closeOutput(record)
-      this.resolveOutputWaiters(record, this.terminalOutcome(record))
       // Seal the spool before the row turns terminal, so a read that follows
       // the notification sees the run's whole output and its terminal facts.
-      // A run that never detached discards its pre-detach buffer here.
+      // A run that never detached discards its pre-detach buffer here. A
+      // blocking read is answered after this for the same reason: it is
+      // entitled to the whole run, not a page missing the final flush.
       await record.recorder?.finalize({ exitCode: record.exitCode })
+      this.resolveOutputWaiters(record, await this.terminalOutcome(record))
       if (wasForeground) {
         record.resolveLoop(outcome)
         // A foreground subagent reports its settle too (claude parity); a
@@ -334,16 +348,34 @@ export class NativeTaskManager {
     return detached
   }
 
-  output(
+  /** `offset` switches the read to a model-facing page of the run's durable
+   *  spool (Phase 3). Everything else — the unknown/terminal/running answers,
+   *  `block` and its timeout, abort — behaves as it did before: the cursor
+   *  decides WHAT is returned, never WHEN. */
+  async output(
     taskId: string,
-    options: { block?: boolean; timeout?: number },
+    options: { block?: boolean; timeout?: number; offset?: number; limit?: number },
     signal: AbortSignal,
   ): Promise<ToolOutcome> {
     const record = this.records.get(taskId)
-    if (!record) return Promise.resolve(unknownTaskOutcome(taskId))
-    if (record.state === 'terminal') return Promise.resolve(this.terminalOutcome(record))
-    if (options.block !== true) return Promise.resolve(runningTaskOutcome(taskId))
-    if (signal.aborted) return Promise.resolve({ text: 'TaskOutput aborted', isError: true })
+    if (!record) return unknownTaskOutcome(taskId)
+    if (record.state === 'terminal') {
+      // `state` flips before the spool is sealed: a read that lands in that
+      // window waits out the last flush instead of answering a half-run.
+      await record.settled
+      return options.offset !== undefined
+        ? this.outputPage(record, options.offset, options.limit)
+        : this.terminalOutcome(record)
+    }
+    if (options.block !== true) {
+      // A page may be read while the run streams: the `at` axis is stable and
+      // the footer says whether more is coming, so this is not a poll for the
+      // RESULT (which still arrives as a notification), only a look at bytes.
+      return options.offset !== undefined
+        ? this.outputPage(record, options.offset, options.limit)
+        : runningTaskOutcome(taskId)
+    }
+    if (signal.aborted) return { text: 'TaskOutput aborted', isError: true }
 
     return new Promise((resolve) => {
       let finished = false
@@ -352,11 +384,23 @@ export class NativeTaskManager {
         finished = true
         clearTimeout(timer)
         signal.removeEventListener('abort', onAbort)
-        record.outputWaiters.delete(finish)
+        record.outputWaiters.delete(onWait)
         resolve(outcome)
       }
       const onAbort = () => finish({ text: 'TaskOutput aborted', isError: true })
-      record.outputWaiters.add(finish)
+      // The waiter is handed the terminal RESULT; a caller that asked for a
+      // page re-derives it, because a page is bytes, not the capped summary.
+      const onWait = (outcome: ToolOutcome) => {
+        if (options.offset === undefined) {
+          finish(outcome)
+          return
+        }
+        void this.outputPage(record, options.offset, options.limit).then(
+          finish,
+          (error: unknown) => finish(errorOutcome(error)),
+        )
+      }
+      record.outputWaiters.add(onWait)
       signal.addEventListener('abort', onAbort, { once: true })
       const timer = setTimeout(
         () => finish(runningTaskOutcome(taskId)),
@@ -383,11 +427,87 @@ export class NativeTaskManager {
     await Promise.all(active.map((record) => record.settled))
   }
 
-  private terminalOutcome(record: TaskRecord): ToolOutcome {
-    return {
+  private async terminalOutcome(record: TaskRecord): Promise<ToolOutcome> {
+    const base: ToolOutcome = {
       text: `Task ${record.metadata.toolUseId} ${record.status!}.\n${record.outcome!.text}`,
       isError: record.status === 'failed',
     }
+    const locator = await this.fullOutputLocator(record)
+    return locator === null ? base : { ...base, text: `${base.text}\n${locator}` }
+  }
+
+  /** One line naming the rest of a truncated result — only for a shell/monitor
+   *  run whose capped text carries the truncation marker AND whose spool holds
+   *  bytes: that is the one case where the marker is a dead end rather than the
+   *  whole story. A run that never truncated gains nothing and stays byte-
+   *  identical to Phase 2. */
+  private async fullOutputLocator(record: TaskRecord): Promise<string | null> {
+    if (record.metadata.taskType === 'subagent') return null
+    if (!record.outcome?.text.includes(TRUNCATION_MARK)) return null
+    const readFacts = this.spool?.facts
+    if (!readFacts) return null
+    let facts: TaskOutputFacts | null
+    try {
+      facts = await readFacts.call(this.spool, record.metadata.toolUseId)
+    } catch {
+      facts = null
+    }
+    if (!facts || facts.total <= 0) return null
+    return `Full output is ${facts.total} bytes: call TaskOutput with `
+      + `task_id="${record.metadata.toolUseId}" offset=0 to read it `
+      + `(${TASK_OUTPUT_MODEL_PAGE_BYTES / 1024} KiB per page).`
+  }
+
+  /** One forward page of a run's spool as tool text. Bounded by the store's
+   *  page budget, not by `capToolText`: a 8–32 KiB page is already bounded, and
+   *  re-capping it would cut the very region the caller asked for. */
+  private async outputPage(record: TaskRecord, offset: number, limit?: number): Promise<ToolOutcome> {
+    const taskId = record.metadata.toolUseId
+    const readFrom = this.spool?.readFrom
+    if (!readFrom) {
+      return { text: `Task ${taskId} has no readable output spool.`, isError: false }
+    }
+    let slice: TaskOutputSlice | TaskOutputUnavailable
+    try {
+      slice = await readFrom.call(this.spool, taskId, {
+        from: offset,
+        ...(limit !== undefined ? { bytes: limit } : {}),
+      })
+    } catch (error) {
+      return errorOutcome(error)
+    }
+    if (!slice.available) {
+      return {
+        text: `Output for task ${taskId} is no longer retained (it was never backgrounded, `
+          + 'or the run\'s spool was evicted). The capped result is in its completion notification.',
+        isError: false,
+      }
+    }
+    if (slice.cursorAhead) {
+      return {
+        text: `Task ${taskId} has ${slice.total} bytes of output; offset ${slice.from} is past `
+          + 'the end. Start again with offset=0.',
+        isError: false,
+      }
+    }
+
+    const parts: string[] = [
+      slice.complete
+        ? `Task ${taskId} completed${slice.exitCode !== undefined ? `, exit ${slice.exitCode}` : ''}.`
+        : `Task ${taskId} is still running.`,
+    ]
+    if (slice.pruned) parts.push(`The first ${slice.earliest} bytes were dropped to keep the run bounded.`)
+    if (slice.error) parts.push(`Recording stopped: ${slice.error}.`)
+    const body = renderTaskOutputChunks(slice.chunks)
+    if (body !== '') parts.push(body)
+    else if (slice.complete) parts.push(`No output from byte ${slice.from}.`)
+    const range = `bytes ${slice.from}–${slice.nextAt} of ${slice.total}`
+    parts.push(
+      slice.nextAt < slice.total
+        ? `[${range}; continue with offset=${slice.nextAt}]`
+        : `[${range}; ${slice.complete ? 'end of output' : 'end so far'}]`,
+    )
+    return { text: parts.join('\n'), isError: false }
   }
 
   private resolveOutputWaiters(record: TaskRecord, outcome: ToolOutcome): void {

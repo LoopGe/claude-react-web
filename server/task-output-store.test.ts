@@ -2,7 +2,7 @@
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TaskOutputStore } from './task-output-store.js'
 import type { TaskOutputChannel, TaskOutputChunk } from '../shared/task-output.js'
 
@@ -284,5 +284,126 @@ describe('TaskOutputStore retention', () => {
     expect(page.complete).toBe(true)
     expect(page.error).toBeTruthy()
     expect(page.chunks.map((c) => c.text)).toEqual(['aaaaaaaa'])
+  })
+})
+
+describe('TaskOutputStore model cursor', () => {
+  it('pages forward from an explicit offset and reports where the page ends', async () => {
+    const root = await tempRoot()
+    const store = new TaskOutputStore(root)
+    await writeRun(store, 's1', 't1', [
+      chunk(0, 'a'.repeat(40)),
+      chunk(40, 'b'.repeat(40)),
+      chunk(80, 'c'.repeat(40)),
+    ])
+    const slice = await store.readFrom('s1', 't1', { from: 40, bytes: 50 })
+    if (!slice.available) throw new Error('unavailable')
+    expect(slice).toMatchObject({
+      from: 40,
+      nextAt: 80,
+      total: 120,
+      earliest: 0,
+      pruned: false,
+      cursorAhead: false,
+      complete: true,
+    })
+    expect(slice.chunks.map((c) => c.at)).toEqual([40])
+  })
+
+  it('stops at a chunk boundary so the footer offset is always a real cursor', async () => {
+    const root = await tempRoot()
+    const store = new TaskOutputStore(root)
+    await writeRun(store, 's1', 't1', [chunk(0, 'a'.repeat(40)), chunk(40, 'b'.repeat(40))])
+    const slice = await store.readFrom('s1', 't1', { from: 0, bytes: 45 })
+    if (!slice.available) throw new Error('unavailable')
+    expect(slice.chunks.map((c) => c.text)).toEqual(['a'.repeat(40)])
+    expect(slice.nextAt).toBe(40)
+    expect(slice.nextAt).toBeLessThan(slice.total)
+  })
+
+  it('includes the chunk straddling the requested offset instead of clipping it', async () => {
+    const root = await tempRoot()
+    const store = new TaskOutputStore(root)
+    await writeRun(store, 's1', 't1', [chunk(0, 'a'.repeat(40)), chunk(40, 'b'.repeat(40))])
+    const slice = await store.readFrom('s1', 't1', { from: 10 })
+    if (!slice.available) throw new Error('unavailable')
+    expect(slice.chunks.map((c) => c.at)).toEqual([0, 40])
+    // The page reports its real start, not the requested one.
+    expect(slice.from).toBe(0)
+    expect(slice.nextAt).toBe(80)
+  })
+
+  it('reports a pruned head and clamps the cursor up to `earliest`', async () => {
+    const root = await tempRoot()
+    const store = new TaskOutputStore(root, { runBytes: 60, segmentBytes: 32 })
+    const chunks: TaskOutputChunk[] = []
+    for (let i = 0; i < 20; i++) chunks.push(chunk(i * 3, 'abc'))
+    await writeRun(store, 's1', 't1', chunks)
+    const slice = await store.readFrom('s1', 't1', { from: 0 })
+    if (!slice.available) throw new Error('unavailable')
+    expect(slice.pruned).toBe(true)
+    expect(slice.earliest).toBeGreaterThan(0)
+    expect(slice.from).toBe(slice.earliest)
+    expect(slice.chunks[0].at).toBe(slice.earliest)
+    expect(slice.total).toBe(60)
+  })
+
+  it('answers an empty slice past the end instead of relocating the cursor', async () => {
+    const root = await tempRoot()
+    const store = new TaskOutputStore(root)
+    await writeRun(store, 's1', 't1', [chunk(0, 'aaaa')])
+    const ahead = await store.readFrom('s1', 't1', { from: 200 })
+    if (!ahead.available) throw new Error('unavailable')
+    expect(ahead).toMatchObject({ cursorAhead: true, from: 200, nextAt: 200, chunks: [] })
+
+    const atEnd = await store.readFrom('s1', 't1', { from: 4 })
+    if (!atEnd.available) throw new Error('unavailable')
+    expect(atEnd).toMatchObject({ cursorAhead: false, from: 4, nextAt: 4, chunks: [], total: 4 })
+  })
+
+  it('reads a live run (no meta yet) and reports `complete: false`', async () => {
+    const root = await tempRoot()
+    const store = new TaskOutputStore(root)
+    const writer = store.writer('s1', 't1')
+    writer?.append([chunk(0, 'live')])
+    await vi.waitFor(async () => {
+      expect(await store.facts('s1', 't1')).toMatchObject({ total: 4, complete: false })
+    })
+    const slice = await store.readFrom('s1', 't1', { from: 0 })
+    if (!slice.available) throw new Error('unavailable')
+    expect(slice).toMatchObject({ complete: false, total: 4 })
+    expect(slice.chunks[0].text).toBe('live')
+  })
+
+  it('answers offset facts without any chunk text', async () => {
+    const root = await tempRoot()
+    const store = new TaskOutputStore(root)
+    await writeRun(store, 's1', 't1', [chunk(0, 'aaaa'), chunk(4, 'bbbb')], { exitCode: 2 })
+    await expect(store.facts('s1', 't1')).resolves.toEqual({
+      earliest: 0,
+      total: 8,
+      complete: true,
+      exitCode: 2,
+    })
+    await expect(store.facts('s1', 'missing')).resolves.toBeNull()
+    await expect(store.facts(undefined as unknown as string, 't1')).resolves.toBeNull()
+  })
+
+  it('starts a re-used task id on a clean offset axis (one run, not two)', async () => {
+    const root = await tempRoot()
+    const store = new TaskOutputStore(root)
+    await writeRun(store, 's1', 't1', [chunk(0, 'OLD')])
+    const second = store.writer('s1', 't1')
+    if (!second) throw new Error('writer unavailable')
+    second.append([chunk(0, 'NEW')])
+    await second.finalize()
+    const dir = join(root, 'task-outputs', 's1', 't1')
+    expect(await segmentNames(dir)).toEqual(['000000000000000.jsonl'])
+    const page = await store.read('s1', 't1')
+    if (!page.available) throw new Error('unavailable')
+    expect(page.chunks.map((c) => c.text)).toEqual(['NEW'])
+    expect(page.earliest).toBe(0)
+    expect(page.total).toBe(3)
+    expect(page.complete).toBe(true)
   })
 })

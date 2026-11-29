@@ -1164,6 +1164,8 @@ export class NativeSession implements NativeSessionCore {
           ? {
               openWriter: (taskId) => spoolStore.writer(opts.id, taskId),
               removeRun: (taskId) => { void spoolStore.removeRun(opts.id, taskId) },
+              readFrom: (taskId, readOpts) => spoolStore.readFrom(opts.id, taskId, readOpts),
+              facts: (taskId) => spoolStore.facts(opts.id, taskId),
             }
           : undefined,
       )

@@ -8,6 +8,10 @@ import { killTreeWin32 } from '../../../win32-job.js'
 
 export const HEAD_CHARS = 25_000
 export const TAIL_CHARS = 5_000
+/** The stand-in `capToolText` leaves between head and tail. Exported because
+ *  the task manager reads it as the fact "this result is truncated" — the one
+ *  signal that a run's full output is worth pointing the model at. */
+export const TRUNCATION_MARK = '...[truncated]...'
 // Byte caps for the bounded accumulator. HEAD_BYTES decodes to at least
 // HEAD_CHARS characters (UTF-8 encodes a character in at most 4 bytes), so
 // capToolText() still sees a full head window; the same holds for the tail.
@@ -58,6 +62,6 @@ export class CappedOutput {
     const head = decodeShellBytes(Buffer.concat(this.head))
     const tail = this.tail.length === 0 ? '' : decodeShellBytes(this.tail)
     if (!this.dropped) return head + tail
-    return `${head}\n...[truncated]...\n${tail}`
+    return `${head}\n${TRUNCATION_MARK}\n${tail}`
   }
 }

@@ -31,8 +31,60 @@ describe('TaskOutput tool', () => {
         task_id: { type: 'string' },
         block: { type: 'boolean', default: false },
         timeout: { type: 'number', default: 30_000, maximum: 600_000 },
+        offset: { type: 'number', minimum: 0 },
+        limit: { type: 'number', minimum: 1, maximum: 32_768 },
       },
     })
+  })
+
+  it('keeps the anti-poll gate and teaches the paging cursor', () => {
+    expect(TASK_OUTPUT_GUIDANCE).toMatch(/do not poll/i)
+    expect(TASK_OUTPUT_GUIDANCE).toContain('offset')
+    expect(TASK_OUTPUT_GUIDANCE).toContain('...[truncated]...')
+  })
+
+  it('rejects a negative offset and a non-positive limit before the manager sees them', async () => {
+    const tool = createTaskOutputTool(new NativeTaskManager(() => {}))
+    const ctx = { cwd: process.cwd(), signal: new AbortController().signal }
+    await expect(tool.run({ task_id: 'any', offset: -1 }, ctx))
+      .rejects.toThrow('offset must be a non-negative integer')
+    await expect(tool.run({ task_id: 'any', offset: 1.5 }, ctx))
+      .rejects.toThrow('offset must be a non-negative integer')
+    await expect(tool.run({ task_id: 'any', limit: 0 }, ctx))
+      .rejects.toThrow('limit must be a positive integer')
+  })
+
+  it('forwards the cursor to the manager untouched', async () => {
+    const reads: Array<{ from?: number; bytes?: number }> = []
+    const manager = new NativeTaskManager(() => {}, undefined, {
+      openWriter: () => null,
+      removeRun: () => {},
+      readFrom: async (_taskId, opts) => {
+        reads.push(opts)
+        return { available: false, taskId: 'tu-cursor', reason: 'none' }
+      },
+      facts: async () => null,
+    })
+    const tool = createTaskOutputTool(manager)
+    const execution = deferred<ToolOutcome>()
+    manager.runForeground(
+      { toolUseId: 'tu-cursor', taskType: 'shell', description: 'cursor' },
+      () => execution.promise,
+      new AbortController().signal,
+    )
+
+    const outcome = await tool.run(
+      { task_id: 'tu-cursor', offset: 5, limit: 100 },
+      { cwd: process.cwd(), signal: new AbortController().signal },
+    )
+    expect(outcome).toMatchObject({
+      text: expect.stringContaining('no longer retained'),
+      isError: false,
+    })
+    expect(reads).toEqual([{ from: 5, bytes: 100 }])
+
+    execution.resolve({ text: 'done' })
+    await flush()
   })
 
   it('maps task_id to the manager and returns unknown ids as errors', async () => {

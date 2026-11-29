@@ -62,6 +62,29 @@ export const TASK_OUTPUT_WRITE_BATCH_BYTES = 256 * 1024
 /** Ceiling on un-flushed chunks; past it the OLDEST pending chunk is dropped. */
 export const TASK_OUTPUT_PENDING_BYTES = 512 * 1024
 
+// ---------------------------------------------------------------------------
+// Phase 3 — the model-facing cursor.
+//
+// The page budget above is the panel's: 128 KiB into a `<pre>`. A page the
+// model reads lands in the transcript and is re-sent on every later turn of
+// the conversation, so it is two orders of magnitude smaller. 8 KiB of raw
+// text is ~2k tokens; 32 KiB (~8k) is the ceiling one call may carry, which
+// keeps "read the whole run" a decision the model makes repeatedly.
+
+/** Default raw bytes of one model-facing page (`TaskOutput` with `offset`). */
+export const TASK_OUTPUT_MODEL_PAGE_BYTES = 8 * 1024
+
+/** Hard ceiling for a caller-requested model page. A page can exceed its
+ *  budget by at most one chunk (the spool never splits a record; ≤4 KiB), so
+ *  32 KiB here is ~36 KiB of text in the worst case. */
+export const TASK_OUTPUT_MODEL_PAGE_MAX_BYTES = 32 * 1024
+
+/** Marker inserted where a chunk does not continue the previous chunk's span:
+ *  the server dropped bytes (pruned head, throttled writer), a frame coalesced
+ *  a burst, or a reconnect lost the middle. Shared by the Tasks panel and the
+ *  model-facing page so a hole reads the same on both sides. */
+export const TASK_OUTPUT_GAP_MARK = '\n…[output gap]…\n'
+
 /** One page of a run's durable spool — the answer to a "load earlier" read. */
 export interface TaskOutputPage {
   available: true
@@ -93,6 +116,45 @@ export interface TaskOutputUnavailable {
 }
 
 export type TaskOutputRead = TaskOutputPage | TaskOutputUnavailable
+
+/** A model-facing page: the window at or after an explicit cursor. Unlike
+ *  `TaskOutputPage` this never relocates a cursor the caller named — a reader
+ *  below `earliest` is told the head is gone (and where it landed), a reader
+ *  past `total` is told it is past the end. */
+export interface TaskOutputSlice {
+  available: true
+  taskId: string
+  /** First retained `at`; 0 means the head is intact. */
+  earliest: number
+  /** Next unassigned `at`. */
+  total: number
+  /** Where the page actually starts (the request clamped up to `earliest`). */
+  from: number
+  /** `at` just past the last returned span; `from` when the window is empty. */
+  nextAt: number
+  /** Ascending, each `at` at or after `from`, within the page budget. */
+  chunks: TaskOutputChunk[]
+  /** The requested `from` was below `earliest`: those bytes are gone. */
+  pruned: boolean
+  /** The requested `from` was past `total`: nothing was read. */
+  cursorAhead: boolean
+  /** The run finalized (`meta.json` was written). */
+  complete: boolean
+  exitCode?: number
+  droppedBytes?: number
+  error?: string
+}
+
+/** The metadata half of a run's spool, without any chunk text — what the
+ *  default `TaskOutput` reply needs to say where the rest of the output is. */
+export interface TaskOutputFacts {
+  earliest: number
+  total: number
+  complete: boolean
+  exitCode?: number
+  droppedBytes?: number
+  error?: string
+}
 
 export interface TaskOutputChunk {
   /** Absolute run-level byte offset of this chunk's first byte. */
@@ -144,4 +206,18 @@ export function trimTaskOutputChunks(
     start = i
   }
   return { chunks: chunks.slice(start), trimmed: start > 0 }
+}
+
+/** The rendered body of a window: chunk texts in order, with a gap marker
+ *  wherever a chunk does not continue the previous span. Escape sequences are
+ *  preserved verbatim — this is terminal text, never Markdown. */
+export function renderTaskOutputChunks(chunks: readonly TaskOutputChunk[]): string {
+  let out = ''
+  let end: number | null = null
+  for (const chunk of chunks) {
+    if (end !== null && chunk.at !== end) out += TASK_OUTPUT_GAP_MARK
+    out += chunk.text
+    end = chunk.at + chunk.bytes
+  }
+  return out
 }

@@ -1,7 +1,7 @@
 # Native provider task output (Phase 3) — a model-facing read cursor
 
 Date: 2026-11-30
-Status: proposed
+Status: implemented
 Owner: native provider
 Related: `2026-11-29-native-task-output-phase2-design.md` (Phase 2, implemented),
 `2026-11-29-native-task-live-output-design.md` (Phase 1, implemented),
@@ -263,20 +263,37 @@ constant; the tool description gains the two new fields' one-liners.
    axis, not of a React hook; moving it to `shared/` prevents the tool's pages
    and the pane's pages from drifting apart.
 
-## Left to the builder
+## Settled during implementation
 
-- Whether the default-reply "full output is N bytes" line appears for a
-  *running* run too (its spool is durable from detach, so the length exists) —
-  leaning yes, it is the same one line and the same call.
-- Whether `TASK_OUTPUT_MODEL_PAGE_BYTES` should be 8 KiB or 16 KiB. 8 KiB is
-  ~2k tokens of raw text (more once tokenised); 16 KiB halves the number of
-  calls for a large read. The test plan pins the constant either way.
-- Exact wording of the footer (`bytes a–b of total` vs `[a, b)/total`).
-- Whether the page header repeats `earliest` even when `pruned` is false
-  (redundant but useful for a model computing its own offsets).
-- Whether `TaskOutput` should answer a page for a subagent/monitor-less task
-  (subagents have no byte lane at all — today they return the report; the
-  clean answer is to keep returning the report).
+- **No locator line for a running run.** Its "result" is not in hand yet (the notification will
+  carry it), and the page itself is the way to look at bytes while it streams. Only a *terminal*
+  run whose capped text carries the truncation marker gets the line.
+- **8 KiB default page.** 32 KiB stays the ceiling; 8 KiB is ~2k tokens and the common read (one
+  failing test's neighbourhood) fits in one page.
+- **Footer shape**: `[bytes <from>–<nextAt> of <total>; continue with offset=<nextAt>]`, or
+  `; end of output` / `; end so far` when there is nothing further. En dash, no `[a, b)`.
+- **No `earliest` in the page header.** It appears only in the pruned sentence and inside the range
+  when the cursor was clamped, so a page that lost nothing stays short.
+- **A subagent keeps answering its report.** It has no byte lane, so an `offset` read there answers
+  the "no longer retained" sentence like any run with no spool.
+- **`TaskOutputSpoolPort.readFrom` / `facts` are optional.** Phase-1/2 fixtures construct ports with
+  only `openWriter`/`removeRun`; the tool degrades to the capped result when the store is absent.
+- **No `native-session.test.ts` port case.** The four-line port wiring is type-checked against
+  `TaskOutputSpoolPort` (a typo is an excess-property error) and exercised end-to-end by the
+  manager tests over a real `TaskOutputStore`; a native-session fixture would need a live provider
+  to prove the same object identity.
+
+## Deviations found while building
+
+- The predecessor wipe drops **any** segment or `meta.json` under the run directory, not only a
+  closed one: a crash leaves segments behind without a `meta.json`, and that partial run must not be
+  blended into the new one either. One writer owns the directory at a time, so anything pre-existing
+  is a predecessor.
+- The locator line is gated on `TRUNCATION_MARK` in the capped text, not on a byte comparison —
+  that marker *is* the fact "this result is truncated", and it needs no store read to decide.
+- A page can exceed the requested budget by one chunk: the spool never splits a record, and a
+  straddling chunk at an arbitrary `from` has to be included whole. The constant's doc records it.
+- `TASK_OUTPUT_PAGE_MAX_CHUNKS` doubles as the model page's record backstop.
 
 ## Test plan
 
@@ -301,8 +318,9 @@ constant; the tool description gains the two new fields' one-liners.
   layer).
 - `useTaskOutputStore.test.ts`: unchanged behaviour after the fold moves
   (the module-level marker constant is re-exported, not duplicated).
-- `native-session.test.ts`: the port is built with both members and reads hit
-  the session's own store instance.
+- `native-session`: covered by type-checking the port against
+  `TaskOutputSpoolPort` plus the manager tests over a real store (see
+  Settled during implementation).
 - Guidance pin: `TASK_OUTPUT_GUIDANCE` is asserted to still forbid polling
   and to mention `offset` (a prose snapshot is not required; the two
   invariants are).

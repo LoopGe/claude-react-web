@@ -1118,3 +1118,152 @@ describe('NativeTaskManager durable output spool', () => {
     expect(removed).toEqual(['tu-evict-0'])
   })
 })
+
+describe('NativeTaskManager output cursor', () => {
+  async function cursorSetup(opts: { runBytes?: number; segmentBytes?: number } = {}) {
+    const dir = await fs.mkdtemp(join(tmpdir(), 'task-manager-cursor-'))
+    roots.push(dir)
+    const store = new TaskOutputStore(dir, { sessionPruneDebounceMs: 0, ...opts })
+    const frames: OperationalFrame[] = []
+    const manager = new NativeTaskManager(
+      (frame) => frames.push(frame),
+      undefined,
+      {
+        openWriter: (taskId) => store.writer('cursor-session', taskId),
+        removeRun: (taskId) => { void store.removeRun('cursor-session', taskId) },
+        readFrom: (taskId, readOpts) => store.readFrom('cursor-session', taskId, readOpts),
+        facts: (taskId) => store.facts('cursor-session', taskId),
+      },
+    )
+    return { manager, frames, store }
+  }
+
+  async function settledRun(
+    manager: NativeTaskManager,
+    toolUseId: string,
+    parts: Array<{ channel?: 'stdout' | 'stderr'; text: string }>,
+    result: ToolOutcome,
+  ): Promise<void> {
+    const execution = deferred<ToolOutcome>()
+    const waiting = manager.runForeground(metadata(toolUseId), () => execution.promise, new AbortController().signal)
+    const beforeDetach = parts[0]
+    if (beforeDetach) manager.pushOutput(toolUseId, beforeDetach.channel ?? 'stdout', Buffer.from(beforeDetach.text))
+    manager.background(toolUseId)
+    await waiting
+    for (const part of parts.slice(1)) {
+      manager.pushOutput(toolUseId, part.channel ?? 'stdout', Buffer.from(part.text))
+    }
+    execution.resolve(result)
+    await vi.waitFor(() => expect(manager).toBeDefined())
+    await flush()
+  }
+
+  it('serves forward pages with a continuation cursor until the end', async () => {
+    const { manager, store } = await cursorSetup()
+    await settledRun(
+      manager,
+      'tu-page',
+      [{ text: 'a'.repeat(3000) }, { text: 'b'.repeat(3000) }, { text: 'c'.repeat(3000) }],
+      { text: 'done', exitCode: 0 },
+    )
+    await vi.waitFor(async () => {
+      expect(await store.facts('cursor-session', 'tu-page')).toMatchObject({ total: 9000, complete: true })
+    })
+    const signal = new AbortController().signal
+
+    const first = await manager.output('tu-page', { offset: 0, limit: 3000 }, signal)
+    expect(first.text).toMatch(/^Task tu-page completed, exit 0\./)
+    expect(first.text).toContain('a'.repeat(3000))
+    expect(first.text).toContain('[bytes 0–3000 of 9000; continue with offset=3000]')
+    expect(first.text).not.toContain('b'.repeat(3000))
+
+    const second = await manager.output('tu-page', { offset: 3000, limit: 3000 }, signal)
+    expect(second.text).toContain('b'.repeat(3000))
+    expect(second.text).toContain('continue with offset=6000')
+
+    const last = await manager.output('tu-page', { offset: 6000, limit: 3000 }, signal)
+    expect(last.text).toContain('c'.repeat(3000))
+    expect(last.text).toContain('end of output')
+    expect(last.text).not.toContain('continue with offset=')
+  })
+
+  it('points a truncated terminal reply at the full output, and leaves an untruncated one alone', async () => {
+    const { manager, store } = await cursorSetup()
+    await settledRun(manager, 'tu-loc', [{ text: 'x'.repeat(4000) }], {
+      text: "head\n...[truncated]...\ntail",
+    })
+    await vi.waitFor(async () => {
+      expect(await store.facts('cursor-session', 'tu-loc')).toMatchObject({ total: 4000, complete: true })
+    })
+    const truncated = await manager.output('tu-loc', {}, new AbortController().signal)
+    expect(truncated.text).toContain('Full output is 4000 bytes')
+    expect(truncated.text).toContain('offset=0')
+    expect(truncated.text).toContain('8 KiB per page')
+
+    await settledRun(manager, 'tu-short', [{ text: 'only a line' }], { text: 'done' })
+    const plain = await manager.output('tu-short', {}, new AbortController().signal)
+    expect(plain.text).toBe('Task tu-short completed.\ndone')
+  })
+
+  it('answers a retained-failure for a run that never spooled', async () => {
+    const { manager } = await cursorSetup()
+    const execution = deferred<ToolOutcome>()
+    // Never detached: the pre-detach buffer is discarded at settle, so a
+    // foreground shell leaves no spool behind.
+    manager.runForeground(metadata('tu-nospool'), () => execution.promise, new AbortController().signal)
+    manager.pushOutput('tu-nospool', 'stdout', Buffer.from('foreground only'))
+    execution.resolve({ text: 'done' })
+    const signal = new AbortController().signal
+    await vi.waitFor(async () => {
+      expect((await manager.output('tu-nospool', {}, signal)).text).toContain('completed')
+    })
+    const page = await manager.output('tu-nospool', { offset: 0 }, signal)
+    expect(page.text).toContain('no longer retained')
+    expect(page.isError).toBe(false)
+  })
+
+  it('answers past the end without relocating the cursor', async () => {
+    const { manager } = await cursorSetup()
+    await settledRun(manager, 'tu-ahead', [{ text: 'short run' }], { text: 'done' })
+    await flush()
+    const page = await manager.output('tu-ahead', { offset: 9999 }, new AbortController().signal)
+    expect(page.text).toContain('offset 9999 is past the end')
+    expect(page.text).toContain('Start again with offset=0')
+  })
+
+  it('serves a page while the run is still streaming and says it is running', async () => {
+    const { manager, store } = await cursorSetup()
+    const execution = deferred<ToolOutcome>()
+    const waiting = manager.runForeground(metadata('tu-live'), () => execution.promise, new AbortController().signal)
+    manager.pushOutput('tu-live', 'stdout', Buffer.from('live bytes'))
+    manager.background('tu-live')
+    await waiting
+    await vi.waitFor(async () => {
+      expect(await store.facts('cursor-session', 'tu-live')).toMatchObject({ total: 10 })
+    })
+    const page = await manager.output('tu-live', { offset: 0 }, new AbortController().signal)
+    expect(page.text).toMatch(/^Task tu-live is still running\./)
+    expect(page.text).toContain('live bytes')
+    expect(page.text).toContain('end so far')
+    execution.resolve({ text: 'done' })
+    await flush()
+  })
+
+  it('says the head was dropped when the page starts at a pruned boundary', async () => {
+    const { manager, store } = await cursorSetup({ runBytes: 60, segmentBytes: 64 })
+    const parts: Array<{ channel: 'stdout' | 'stderr'; text: string }> = []
+    for (let i = 0; i < 20; i++) {
+      // Alternating channels keep the recorder from merging them into one record.
+      parts.push({ channel: i % 2 === 0 ? 'stdout' : 'stderr', text: 'abc' })
+    }
+    await settledRun(manager, 'tu-pruned', parts, { text: 'done' })
+    await vi.waitFor(async () => {
+      const facts = await store.facts('cursor-session', 'tu-pruned')
+      expect(facts?.complete).toBe(true)
+      expect(facts?.earliest ?? 0).toBeGreaterThan(0)
+    })
+    const page = await manager.output('tu-pruned', { offset: 0 }, new AbortController().signal)
+    expect(page.text).toMatch(/The first \d+ bytes were dropped to keep the run bounded\./)
+    expect(page.text).toContain('[bytes ')
+  })
+})

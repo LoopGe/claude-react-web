@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { captureBirthTime } from '../../../win32-job.js'
 import { ToolInputError, type ToolDef } from './types.js'
 import { resolveBashShell } from './shell.js'
-import { CappedOutput, killTree, HEAD_CHARS, TAIL_CHARS } from './process-output.js'
+import { CappedOutput, killTree, HEAD_CHARS, TAIL_CHARS, TRUNCATION_MARK } from './process-output.js'
 
 const DEFAULT_TIMEOUT_MS = 120_000
 const MAX_TIMEOUT_MS = 600_000
@@ -21,7 +21,7 @@ function shellPath(): string {
  *  connection manager so an MCP tool result is bounded the same way. */
 export function capToolText(text: string): string {
   if (text.length <= HEAD_CHARS + TAIL_CHARS) return text
-  return text.slice(0, HEAD_CHARS) + '\n...[truncated]...\n' + text.slice(-TAIL_CHARS)
+  return text.slice(0, HEAD_CHARS) + `\n${TRUNCATION_MARK}\n` + text.slice(-TAIL_CHARS)
 }
 
 export type BashInput = { command: string; timeout_ms?: number; run_in_background?: boolean }
