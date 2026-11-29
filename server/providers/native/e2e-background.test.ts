@@ -349,7 +349,12 @@ describe('native background task acceptance through direct provider handles', ()
       // subagents appear in the panel — claude parity) but is NOT backgrounded,
       // so detaching the nested Bash did not detach it.
       expect(liveSession(fx.sm, id).tasks.get('outer-agent')).toMatchObject({ isBackgrounded: false })
-      expect(toolResultBlocks(frames, 'outer-agent')).toHaveLength(0)
+      // The foreground Agent may already have emitted its REAL report (its
+      // nested round completed while the detached Bash keeps running), but it
+      // must never have received a detach acknowledgement.
+      expect(
+        toolResultBlocks(frames, 'outer-agent').every((block) => toolResultText(block) === 'OUTER-AGENT-REPORT'),
+      ).toBe(true)
       const acknowledgements = toolResultBlocks(frames, 'nested-bash')
       expect(acknowledgements).toHaveLength(1)
       expect(toolResultText(acknowledgements[0])).toContain('TaskOutput')
