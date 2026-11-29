@@ -195,7 +195,11 @@ export function coerceStoredAgentDefinition(raw: unknown): StoredAgentDefinition
   }
   if (out.hooks !== undefined) {
     const validation = validateSessionHooksConfig(out.hooks)
-    if (!validation.ok) {
+    if (validation.ok) {
+      // Persist the normalized config (unknown nested keys dropped), the same
+      // shape the session-hook write edge stores.
+      out.hooks = validation.value
+    } else {
       strip('hooks', validation.errors.map((e) => `${e.path}: ${e.message}`).join('; '))
     }
   }
