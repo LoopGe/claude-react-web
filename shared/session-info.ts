@@ -264,6 +264,13 @@ export interface SessionInfoBase<PM = string> {
    *  UI; explicit false hides mutation controls. Not persisted — re-derived
    *  from the provider registry on every live and dormant projection. */
   taskControlSupported?: boolean
+  /** Whether this session's provider can stream a running background
+   *  shell/monitor's stdout/stderr to the Tasks panel. Three-state like the
+   *  other capability projections: undefined on legacy frames keeps the
+   *  Claude-compatible UI (gate with `!== false`), explicit false (claude)
+   *  hides the live tail. Not persisted — re-derived from the provider
+   *  registry on every projection. */
+  taskOutputStreamSupported?: boolean
   /** Locked-feature capability booleans, each mirroring its
    *  ProviderCapabilities flag for this session's provider (plugins, hooks,
    *  auto-memory, sandbox, account info). Three-state like

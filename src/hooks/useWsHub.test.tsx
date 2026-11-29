@@ -779,6 +779,46 @@ describe('useWsHub: subagent transcript channel', () => {
   })
 })
 
+// ── task output channel ────────────────────────────────────────────
+
+describe('useWsHub: task output channel', () => {
+  it('subscribes per run, dedups the second holder, resends on reconnect, unsubscribes on last release', async () => {
+    const { result } = mountHub()
+    openSocket()
+    expect(sock().framesOfKind('task-output-subscribe')).toHaveLength(0)
+
+    const release = result.current.hub.subscribeTaskOutput('s1', 't1')
+    expect(sock().framesOfKind('task-output-subscribe')).toHaveLength(1)
+    expect(sock().framesOfKind('task-output-subscribe')[0]).toMatchObject({ sessionId: 's1', taskId: 't1' })
+
+    // A second holder on the SAME run reuses the open stream.
+    const release2 = result.current.hub.subscribeTaskOutput('s1', 't1')
+    expect(sock().framesOfKind('task-output-subscribe')).toHaveLength(1)
+
+    // A different run on the same session is its own channel.
+    const releaseOther = result.current.hub.subscribeTaskOutput('s1', 't2')
+    expect(sock().framesOfKind('task-output-subscribe')).toHaveLength(2)
+
+    // Reconnect: every held key is re-asked on the fresh connection.
+    act(() => { sock().serverDrop() })
+    await flushMicrotasks()
+    act(() => { vi.advanceTimersByTime(500) })
+    openSocket()
+    const subs = sock().framesOfKind('task-output-subscribe')
+    expect(subs).toHaveLength(2)
+    expect(subs).toContainEqual(expect.objectContaining({ sessionId: 's1', taskId: 't1' }))
+    expect(subs).toContainEqual(expect.objectContaining({ sessionId: 's1', taskId: 't2' }))
+
+    release2()
+    release()
+    releaseOther()
+    const uns = sock().framesOfKind('task-output-unsubscribe')
+    expect(uns).toHaveLength(2)
+    expect(uns).toContainEqual(expect.objectContaining({ taskId: 't1' }))
+    expect(uns).toContainEqual(expect.objectContaining({ taskId: 't2' }))
+  })
+})
+
 // ── terminal channel ───────────────────────────────────────────────
 
 describe('useWsHub: terminal channel', () => {

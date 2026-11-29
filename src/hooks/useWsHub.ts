@@ -82,6 +82,11 @@ interface WsHubApi {
    *  FIRST, and that seed IS the subscription ack — a duplicate subscribe
    *  only re-pushes an idempotent snapshot. */
   subscribeTerminal: (sessionId: string) => () => void
+  /** Hold one background shell/monitor run's live output channel
+   *  (TasksPanel tail). Ref-counted per `${sessionId}::${taskId}` and
+   *  resent on every (re)open; the first holder sends one frame and the
+   *  server answers with a `reset` snapshot. */
+  subscribeTaskOutput: (sessionId: string, taskId: string) => () => void
   /** Send one client frame on the current connection. Silent no-op while
    *  the socket isn't open (same contract as the internal subscribe sends;
    *  held channels are re-subscribed on reopen). For consumer hooks that
@@ -153,6 +158,9 @@ export function WsHubProvider({ children, url }: ProviderProps) {
    *  key = sessionId. Same snapshot-seed-is-the-ack semantics: no `live`
    *  bookkeeping, a duplicate subscribe only re-pushes the snapshot. */
   const terminalChannelsRef = useRef(new Map<string, number>())
+  /** Ref-counted task-output channels, key = `${sessionId}::${taskId}`.
+   *  Same snapshot-seed-is-the-ack semantics as the terminal channel. */
+  const taskOutputChannelsRef = useRef(new Map<string, number>())
   const connRef = useRef<TransportConnection | null>(null)
   /** Monotonic id for the current connection: a later connect() bumps it, so
    *  a stale connection's late open/close events are ignored (the equivalent
@@ -267,6 +275,10 @@ export function WsHubProvider({ children, url }: ProviderProps) {
         }
         for (const sessionId of terminalChannelsRef.current.keys()) {
           sendOn(conn, { kind: 'terminal-subscribe', sessionId })
+        }
+        for (const key of taskOutputChannelsRef.current.keys()) {
+          const sep = key.indexOf('::')
+          sendOn(conn, { kind: 'task-output-subscribe', sessionId: key.slice(0, sep), taskId: key.slice(sep + 2) })
         }
         // App-level heartbeat — some reverse proxies close idle WS
         // after 30-60s. A 25s app-level ping is safely below that, and
@@ -548,6 +560,33 @@ export function WsHubProvider({ children, url }: ProviderProps) {
     [safeSend],
   )
 
+  const subscribeTaskOutput = useCallback(
+    (sessionId: string, taskId: string) => {
+      const key = `${sessionId}::${taskId}`
+      const prev = taskOutputChannelsRef.current.get(key) ?? 0
+      taskOutputChannelsRef.current.set(key, prev + 1)
+      // Only the first holder asks: the server answers with a snapshot, so a
+      // duplicate frame would only re-push one. onOpen re-asks for held keys.
+      if (prev === 0) {
+        safeSend({ kind: 'task-output-subscribe', sessionId, taskId })
+      }
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        const count = taskOutputChannelsRef.current.get(key)
+        if (count === undefined) return
+        if (count > 1) {
+          taskOutputChannelsRef.current.set(key, count - 1)
+          return
+        }
+        taskOutputChannelsRef.current.delete(key)
+        safeSend({ kind: 'task-output-unsubscribe', sessionId, taskId })
+      }
+    },
+    [safeSend],
+  )
+
   // Memoize so the controls part (addListener/subscribe) has stable
   // identity across re-renders. Status is deliberately excluded — it
   // lives in its own WsStatusContext so status flips (connecting →
@@ -555,8 +594,8 @@ export function WsHubProvider({ children, url }: ProviderProps) {
   // This prevents effect teardown/rebuild in consumers like
   // useSessionSynchronizer that have `[hub]` in their dependency arrays.
   const api = useMemo<WsHubApi>(
-    () => ({ addListener, addSessionListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, send: safeSend }),
-    [addListener, addSessionListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, safeSend],
+    () => ({ addListener, addSessionListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, subscribeTaskOutput, send: safeSend }),
+    [addListener, addSessionListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, subscribeTaskOutput, safeSend],
   )
   return createElement(
     WsHubContext.Provider,

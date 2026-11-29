@@ -11,6 +11,7 @@ import { SessionConnection, type FrameSink } from './frame-bridge.js'
 import { publishUpdateInfo, __resetUpdateInfoHubForTests } from './update-info-hub.js'
 import type { UpdateInfo } from '../shared/update-info.js'
 import { createPushable, type Pushable } from './pushable.js'
+import type { TaskOutputDelta } from '../shared/task-output.js'
 import type { SubagentTranscriptFrame } from './subagent-transcript-hub.js'
 import type { SubagentTranscriptSource } from './subagent-transcript-source.js'
 import type {
@@ -362,6 +363,10 @@ class FakeBroadcaster implements SessionBroadcaster {
   // frame-bridge.terminal.test.ts. subscribeTerminal reports "no channel";
   // a control op reaching this fake is a wiring bug and fails loudly.
   subscribeTerminal() { return null }
+  /** Task-output streaming is a native-provider concern; this fake reports
+   *  "no byte lane" by default. Its wiring is covered by the channel tests
+   *  that opt in with a pushable. */
+  subscribeTaskOutput() { return null }
   terminalCreate(): never { throw new Error('terminal ops not wired in FakeBroadcaster') }
   terminalInput(): never { throw new Error('terminal ops not wired in FakeBroadcaster') }
   terminalResize(): never { throw new Error('terminal ops not wired in FakeBroadcaster') }
@@ -1331,6 +1336,90 @@ describe('SessionConnection: subagent-transcript channel', () => {
     // Narrowed by message: pins the malformed-input guard, not the
     // default "unknown kind" fallback.
     await waitForFrame(sink, (f) => f.kind === 'error' && String(f.message).includes('sessionId/agentId required'))
+  })
+})
+
+describe('SessionConnection: task-output channel', () => {
+  function wireTaskOutput(sm: FakeBroadcaster) {
+    const pushed: Pushable<TaskOutputDelta>[] = []
+    const calls: Array<{ sessionId: string; taskId: string }> = []
+    Object.assign(sm, {
+      subscribeTaskOutput: (sessionId: string, taskId: string) => {
+        calls.push({ sessionId, taskId })
+        const p = createPushable<TaskOutputDelta>()
+        pushed.push(p)
+        return { iterable: p.iterable, unsubscribe: () => p.end() }
+      },
+    })
+    return { pushed, calls }
+  }
+
+  it('forwards the snapshot, increments and closed, then stops on unsubscribe', async () => {
+    const sm = new FakeBroadcaster()
+    const { pushed, calls } = wireTaskOutput(sm)
+    const { sink, conn } = setup(sm)
+
+    send(conn, { kind: 'task-output-subscribe', sessionId: 's1', taskId: 't1' })
+    await tick()
+    expect(calls).toEqual([{ sessionId: 's1', taskId: 't1' }])
+
+    pushed[0].push({ reset: true, earliest: 0, total: 2, chunks: [{ at: 0, bytes: 2, channel: 'stdout', text: 'hi' }] })
+    const snap = await waitForFrame(sink, (f) => f.kind === 'task-output' && f.reset === true)
+    expect(snap).toMatchObject({ kind: 'task-output', sessionId: 's1', taskId: 't1' })
+
+    pushed[0].push({ reset: false, earliest: 0, total: 3, chunks: [{ at: 2, bytes: 1, channel: 'stderr', text: '!' }] })
+    await waitForFrame(sink, (f) => f.kind === 'task-output' && f.reset === false)
+
+    pushed[0].push({ reset: false, earliest: 0, total: 3, closed: true, chunks: [] })
+    await waitForFrame(sink, (f) => f.kind === 'task-output' && f.closed === true)
+
+    // A duplicate subscribe is a no-op — one hub subscription per key.
+    send(conn, { kind: 'task-output-subscribe', sessionId: 's1', taskId: 't1' })
+    expect(calls).toHaveLength(1)
+
+    send(conn, { kind: 'task-output-unsubscribe', sessionId: 's1', taskId: 't1' })
+    const before = sink.frames.length
+    pushed[0].push({ reset: false, earliest: 0, total: 4, chunks: [] })
+    await tick()
+    expect(sink.frames.length).toBe(before)
+  })
+
+  it('answers an unavailable run with an error frame', async () => {
+    const { sink, conn } = setup() // FakeBroadcaster reports no byte lane
+    send(conn, { kind: 'task-output-subscribe', sessionId: 's1', taskId: 't1' })
+    await waitForFrame(sink, (f) => f.kind === 'error' && String(f.message).includes('task output streaming unavailable'))
+  })
+
+  it('surfaces a thrown subscribe error without registering a subscription', async () => {
+    const sm = new FakeBroadcaster()
+    Object.assign(sm, {
+      subscribeTaskOutput: () => { throw new Error('session s9 not found') },
+    })
+    const { sink, conn } = setup(sm)
+    send(conn, { kind: 'task-output-subscribe', sessionId: 's9', taskId: 't1' })
+    await waitForFrame(sink, (f) => f.kind === 'error' && String(f.message).includes('session s9 not found'))
+    send(conn, { kind: 'task-output-unsubscribe', sessionId: 's9', taskId: 't1' })
+  })
+
+  it('rejects malformed subscribe frames', async () => {
+    const { sink, conn } = setup()
+    send(conn, { kind: 'task-output-subscribe', sessionId: 's1', taskId: '' })
+    await waitForFrame(sink, (f) => f.kind === 'error' && String(f.message).includes('sessionId/taskId required'))
+  })
+
+  it('tears the channel down when the connection closes', async () => {
+    const sm = new FakeBroadcaster()
+    const { pushed } = wireTaskOutput(sm)
+    const { sink, conn } = setup(sm)
+    send(conn, { kind: 'task-output-subscribe', sessionId: 's1', taskId: 't1' })
+    await tick()
+    const p = pushed[0]
+    conn.close()
+    // The queue was ended by the unsubscribe, so a late push never reaches the
+    // closed sink (and the sink itself is closed anyway).
+    p.push({ reset: false, earliest: 0, total: 1, chunks: [] })
+    await tick()
+    expect(sink.kinds('task-output')).toHaveLength(0)
   })
 })
 

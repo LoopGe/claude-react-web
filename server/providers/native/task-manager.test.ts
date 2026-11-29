@@ -927,3 +927,86 @@ describe('generic launch acknowledgement', () => {
     expect(genericLaunchAcknowledgement('toolu_01ABC').match(/task\s+([A-Za-z0-9_-]+)/i)?.[1]).toBe('toolu_01ABC')
   })
 })
+
+describe('NativeTaskManager live output', () => {
+  async function drain(iterable: AsyncIterable<import('../../../shared/task-output.js').TaskOutputDelta>) {
+    const items: import('../../../shared/task-output.js').TaskOutputDelta[] = []
+    for await (const item of iterable) items.push(item)
+    return items
+  }
+
+  it('snapshots the retained tail then streams coalesced increments until closed', async () => {
+    vi.useFakeTimers()
+    try {
+      const { manager } = setup()
+      const execution = deferred<ToolOutcome>()
+      manager.runForeground(metadata('tu-live'), () => execution.promise, new AbortController().signal)
+
+      manager.pushOutput('tu-live', 'stdout', Buffer.from('a'))
+      const sub = manager.subscribeOutput('tu-live')!
+      const items = drain(sub.iterable)
+
+      manager.pushOutput('tu-live', 'stderr', Buffer.from('b'))
+      await vi.advanceTimersByTimeAsync(100)
+      manager.pushOutput('tu-live', 'stdout', Buffer.from('c'))
+      execution.resolve({ text: 'done' })
+
+      const frames = await items
+      expect(frames[0]).toMatchObject({ reset: true, total: 1, lossy: false })
+      expect(frames[0].chunks).toMatchObject([{ at: 0, bytes: 1, channel: 'stdout', text: 'a' }])
+      // One delta covers the two coalesced pushes; the last delta == closed.
+      expect(frames[1]).toMatchObject({ reset: false, total: 2, chunks: [{ at: 1, bytes: 1, channel: 'stderr', text: 'b' }] })
+      expect(frames.at(-1)).toMatchObject({ closed: true, total: 3 })
+      expect(frames.filter((f) => f.closed === true)).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('answers a settled run with its snapshot and a closed frame', async () => {
+    const { manager } = setup()
+    manager.runForeground(metadata('tu-after'), () => Promise.resolve({ text: 'ok' }), new AbortController().signal)
+    manager.pushOutput('tu-after', 'stdout', Buffer.from('early'))
+    await flush()
+    const items = await drain(manager.subscribeOutput('tu-after')!.iterable)
+    expect(items[0]).toMatchObject({ reset: true, total: 5 })
+    expect(items[0].chunks.map((c) => c.text).join('')).toBe('early')
+    expect(items[1]).toMatchObject({ closed: true })
+    expect(items).toHaveLength(2)
+  })
+
+  it('returns null for an unknown id and for a subagent run', async () => {
+    const { manager } = setup()
+    expect(manager.subscribeOutput('nope')).toBeNull()
+    const execution = deferred<ToolOutcome>()
+    manager.runForeground(metadata('tu-agent', 'subagent'), () => execution.promise, new AbortController().signal)
+    expect(manager.subscribeOutput('tu-agent')).toBeNull()
+    execution.resolve({ text: 'ok' })
+  })
+
+  it('ignores bytes that arrive after settle', async () => {
+    const { manager } = setup()
+    manager.runForeground(metadata('tu-late'), () => Promise.resolve({ text: 'ok' }), new AbortController().signal)
+    await flush()
+    manager.pushOutput('tu-late', 'stdout', Buffer.from('late'))
+    const items = await drain(manager.subscribeOutput('tu-late')!.iterable)
+    expect(items[0]).toMatchObject({ reset: true, total: 0, chunks: [] })
+  })
+
+  it('stops streaming when the only observer unsubscribes', async () => {
+    vi.useFakeTimers()
+    try {
+      const { manager } = setup()
+      const execution = deferred<ToolOutcome>()
+      manager.runForeground(metadata('tu-unsub'), () => execution.promise, new AbortController().signal)
+      const sub = manager.subscribeOutput('tu-unsub')!
+      const items = drain(sub.iterable)
+      sub.unsubscribe()
+      manager.pushOutput('tu-unsub', 'stdout', Buffer.from('ignored'))
+      execution.resolve({ text: 'done' })
+      expect(await items).toEqual([{ reset: true, earliest: 0, total: 0, lossy: false, chunks: [] }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

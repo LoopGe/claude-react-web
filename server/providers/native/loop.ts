@@ -536,6 +536,11 @@ export async function runTurn(
             toolUseId: call.id,
             historyKey: ctx.parentToolUseId ?? 'main',
             extraRoots: deps.extraRoots?.(),
+            // Live tail tap: the task manager keeps the bounded ring. Shell /
+            // monitor are the only tools that call it, and both are
+            // backgroundable, so `runForeground` has already registered the
+            // record by the time the first byte arrives.
+            onOutput: (channel, chunk) => deps.tasks.pushOutput(call.id, channel, chunk),
           })
         const backgroundable = tool.backgroundable
         let outcome: ToolOutcome

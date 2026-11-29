@@ -27,6 +27,7 @@
 import { createPushable, type Pushable } from '../../pushable.js'
 import { createLogger } from '../../log.js'
 import type { ProviderProfile } from '../../../shared/profile.js'
+import type { TaskOutputDelta } from '../../../shared/task-output.js'
 import { effortLevelsForModel, supportsFastModeForModel, supportsThinkingForModel } from '../../../shared/model-capability.js'
 import { isAbsolute, join, resolve } from 'node:path'
 import type {
@@ -3986,6 +3987,12 @@ export class NativeSession implements NativeSessionCore {
 
   async stopTask(taskId: string): Promise<void> {
     return this.tasks.stop(taskId)
+  }
+
+  /** Live stdout/stderr tail of one background shell / monitor run. Synchronous
+   *  on purpose: the WS frame bridge subscribes inside the frame's own turn. */
+  subscribeTaskOutput(taskId: string): { iterable: AsyncIterable<TaskOutputDelta>; unsubscribe: () => void } | null {
+    return this.tasks.subscribeOutput(taskId)
   }
 
   async interrupt(opts?: { cancelQueued?: boolean }): Promise<NativeInterruptReceipt | void> {

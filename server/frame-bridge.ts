@@ -41,6 +41,8 @@ import type {
   WsSubscribeResultReason,
   WsSubagentTranscriptSubscribe,
   WsSubagentTranscriptUnsubscribe,
+  WsTaskOutputSubscribe,
+  WsTaskOutputUnsubscribe,
   WsTasklistSnapshot,
   WsTerminalSubscribe,
   WsTerminalUnsubscribe,
@@ -224,6 +226,10 @@ export class SessionConnection {
   private readonly subs = new Map<string, SessionSub>()
   /** Live subagent-transcript subscriptions keyed by `sessionId::agentId`. */
   private readonly subagentSubs = new Map<string, { unsubscribe: () => void }>()
+  /** Live task-output subscriptions keyed by `sessionId::taskId`. Independent
+   *  of the message channel and of the subagent channel: the Tasks panel opens
+   *  the stream for one run only. */
+  private readonly taskOutputSubs = new Map<string, { unsubscribe: () => void }>()
   /** Live terminal-channel subscriptions keyed by sessionId. Independent of
    *  the message channel (`subs`): the terminal overlay attaches without a
    *  transcript subscribe, and the manager serves dormant sessions without
@@ -454,6 +460,56 @@ export class SessionConnection {
         })()
         return
       }
+      case 'task-output-subscribe': {
+        const f = frame as WsTaskOutputSubscribe
+        if (typeof f.sessionId !== 'string' || typeof f.taskId !== 'string' || !f.sessionId || !f.taskId) {
+          this.sink.send({ kind: 'error', message: 'task-output-subscribe: sessionId/taskId required' })
+          return
+        }
+        const key = `${f.sessionId}::${f.taskId}`
+        if (this.taskOutputSubs.has(key)) return // duplicate subscribe — already streaming
+        let sub: ReturnType<SessionBroadcaster['subscribeTaskOutput']>
+        try {
+          sub = this.sm.subscribeTaskOutput(f.sessionId, f.taskId)
+        } catch (err) {
+          this.sink.send({
+            kind: 'error',
+            sessionId: f.sessionId,
+            message: `task-output subscribe: ${(err as Error).message}`,
+          })
+          return
+        }
+        if (!sub) {
+          this.sink.send({
+            kind: 'error',
+            sessionId: f.sessionId,
+            message: 'task output streaming unavailable for this session',
+          })
+          return
+        }
+        this.taskOutputSubs.set(key, sub)
+        void (async () => {
+          try {
+            for await (const delta of sub.iterable) {
+              if (this.closed) return
+              this.sink.send({ kind: 'task-output', sessionId: f.sessionId, taskId: f.taskId, ...delta })
+            }
+          } catch (err) {
+            if (!this.closed) this.sink.send({ kind: 'error', message: `task-output channel: ${(err as Error).message}` })
+          }
+        })()
+        return
+      }
+      case 'task-output-unsubscribe': {
+        const f = frame as WsTaskOutputUnsubscribe
+        const key = `${f.sessionId}::${f.taskId}`
+        const sub = this.taskOutputSubs.get(key)
+        if (sub) {
+          sub.unsubscribe()
+          this.taskOutputSubs.delete(key)
+        }
+        return
+      }
       case 'subagent-transcript-unsubscribe': {
         const f = frame as WsSubagentTranscriptUnsubscribe
         const key = `${f.sessionId}::${f.agentId}`
@@ -626,6 +682,8 @@ export class SessionConnection {
     this.subscribeCapability.clear()
     for (const sub of this.subagentSubs.values()) sub.unsubscribe()
     this.subagentSubs.clear()
+    for (const sub of this.taskOutputSubs.values()) sub.unsubscribe()
+    this.taskOutputSubs.clear()
     for (const sub of this.terminalSubs.values()) sub.unsubscribe()
     this.terminalSubs.clear()
     this.globalCleanup?.()

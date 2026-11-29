@@ -108,6 +108,7 @@ const CAPS: ProviderCapabilities = {
   supportsStructuredOutput: false,
   supportsReadFile: false,
   supportsSubagentTranscripts: false,
+  supportsTaskOutputStream: false,
   supportsSteering: false,
   // 'test' provider is not 'native': preserve the pre-capability behavior
   // (every native special-case was false for it) — claude-equivalent values.

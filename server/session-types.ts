@@ -35,6 +35,7 @@ import type { CliNotification, WsMessageConsumed, WsMessageSteered, WsMessageQue
 import type { TerminalSnapshot } from '../shared/terminal.js'
 import type { UserDialogDecision, UserDialogRequestUi } from '../shared/user-dialog.js'
 import type { FirstPartyToolStatus } from '../shared/first-party.js'
+import type { TaskOutputDelta } from '../shared/task-output.js'
 
 /** CLI subprocess diagnostics for one session (SDK stderr tail + the
  *  optional per-session CLI debug log file). */
@@ -1210,6 +1211,15 @@ export interface SessionBroadcaster {
   subscribeTerminal(sessionId: string): {
     iterable: AsyncIterable<WsTerminalSnapshot | WsTerminalOutput | WsTerminalState>
     snapshot: TerminalSnapshot | null
+    unsubscribe: () => void
+  } | null
+  /** Live stdout/stderr tail of one background shell / monitor run (native
+   *  only). Null for a dormant session — a viewer must never resume an SDK
+   *  subprocess — or for a provider/run without a byte lane; unknown session
+   *  ids throw 404. Synchronous by design: the frame bridge subscribes inside
+   *  the WS frame's own turn. */
+  subscribeTaskOutput(sessionId: string, taskId: string): {
+    iterable: AsyncIterable<TaskOutputDelta>
     unsubscribe: () => void
   } | null
 }

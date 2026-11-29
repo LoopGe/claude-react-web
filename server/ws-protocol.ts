@@ -24,6 +24,8 @@ export type {
   WsPing,
   WsSubagentTranscriptSubscribe,
   WsSubagentTranscriptUnsubscribe,
+  WsTaskOutputSubscribe,
+  WsTaskOutputUnsubscribe,
   WsTerminalSubscribe,
   WsTerminalUnsubscribe,
   WsTerminalCreate,
@@ -49,7 +51,7 @@ export type WsSessionRecapUpdate = shared.WsSessionRecapUpdate<SessionRecap>
 export type WsHookRunEvent = shared.WsHookRunEvent<HookRuntimeEvent>
 export type { WsSubscribeResult, WsSubscribeResultReason } from '../shared/ws-protocol.js'
 export type { WsContextUsage, WsGitSnapshot, WsTasklistSnapshot, WsMessageConsumed, WsTurnChanges, WsMessagesWithdrawn, WsAttached, WsTranscriptRebased, WsRebuildWaiting, RebuildBlocker, WsMessagesEvicted, WsMessageSteered, WsMessageQueued, WsSessionCleared, WsCommandsChanged, WsPong, WsError, WsAppPluginsSnapshot, WsAppPluginStateChanged, WsAppPluginContributionsChanged, WsAppPluginEvent, WsSubagentTranscript, WsClientDebugRequest, WsUpdateInfo } from '../shared/ws-protocol.js'
-export type { WsTerminalSnapshot, WsTerminalOutput, WsTerminalState, WsTerminalError } from '../shared/ws-protocol.js'
+export type { WsTerminalSnapshot, WsTerminalOutput, WsTerminalState, WsTerminalError, WsTaskOutput } from '../shared/ws-protocol.js'
 
 export type WsServerFrame = shared.WsServerFrame<
   SessionInfo,

@@ -33,6 +33,11 @@ vi.mock('../hooks/useOverlayScrollbar', () => ({
   useOverlayScrollbar: () => (el: HTMLElement | null) => { scrollbarRefEls.push(el) },
 }))
 vi.mock('./SubagentTranscriptDialog', () => ({ SubagentTranscriptDialog: () => null }))
+// The tail body owns a WS subscription; the panel tests only exercise the
+// toggle and what it mounts, so the hook is replaced with a fixed tail.
+vi.mock('../hooks/useTaskOutputStore', () => ({
+  useTaskOutputStore: () => ({ text: 'hello from the tail', live: true, lossy: false, error: null }),
+}))
 
 import { TasksPanel } from './TasksPanel'
 import { countTaskActivity } from '../session-store/normalize'
@@ -261,5 +266,34 @@ describe('TasksPanel height animation', () => {
     })
     expect(box.classList.contains('auto-height-animating')).toBe(false)
     expect(box.style.height).toBe('')
+  })
+})
+
+describe('TasksPanel live output', () => {
+  it('offers a live tail on a running shell row and mounts it expanded', () => {
+    renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
+    const toggle = screen.getByRole('button', { name: 'Show live output' })
+    expect(toggle.textContent).toBe('Watch output')
+    fireEvent.click(toggle)
+    expect(screen.getByText('hello from the tail')).toBeTruthy()
+  })
+
+  it('hides the live tail when the provider has no byte lane', () => {
+    tasksRef.current = [task({ taskId: 't1', status: 'running', taskType: 'shell' })]
+    countsRef.current = countTaskActivity(tasksRef.current)
+    render(<TasksPanel sessionId="s1" liveOutputSupported={false} onClose={() => {}} />)
+    expect(screen.queryByRole('button', { name: 'Show live output' })).toBeNull()
+  })
+
+  it('opens a RUNNING subagent transcript when the provider streams live frames', () => {
+    renderTasks([task({ taskId: 'a1', status: 'running', taskType: 'subagent', subagentType: 'Explore' })])
+    expect(screen.getByRole('button', { name: 'View subagent transcript' })).toBeTruthy()
+  })
+
+  it('keeps the subagent transcript closed for a running row without live frames', () => {
+    tasksRef.current = [task({ taskId: 'a1', status: 'running', taskType: 'subagent' })]
+    countsRef.current = countTaskActivity(tasksRef.current)
+    render(<TasksPanel sessionId="s1" liveOutputSupported={false} onClose={() => {}} />)
+    expect(screen.queryByRole('button', { name: 'View subagent transcript' })).toBeNull()
   })
 })

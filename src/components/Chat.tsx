@@ -2841,6 +2841,7 @@ export const Chat = memo(function Chat({
             sessionId={session.id}
             cwd={session.cwd}
             panelVisible={panelVisible !== false}
+            liveOutputSupported={session.taskOutputStreamSupported !== false}
             onClose={() => onCloseTasksPanel?.()}
           />
           </ErrorBoundary>

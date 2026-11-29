@@ -90,6 +90,7 @@ const FAKE_CAPS: ProviderCapabilities = {
   supportsStructuredOutput: false,
   supportsReadFile: false,
   supportsSubagentTranscripts: false,
+  supportsTaskOutputStream: false,
   supportsSteering: true,
   // 'fake' provider is not 'native': claude-equivalent values preserve the
   // pre-capability behavior (every native special-case was false for it).

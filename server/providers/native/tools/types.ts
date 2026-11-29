@@ -1,5 +1,6 @@
 // server/providers/native/tools/types.ts
 import type { NativeFileAttachment } from '../../../../shared/attachment-types.js'
+import type { TaskOutputChannel } from '../../../../shared/task-output.js'
 import type { FileBlock, ImageRefBlock, TextBlock } from '../vocabulary/types.js'
 
 export class ToolInputError extends Error {}
@@ -29,6 +30,11 @@ export interface ToolContext {
    *  allowed set — the Edit/Read realpath escape check still applies to every
    *  root. Absent means cwd-only containment. */
   extraRoots?: { write: readonly string[]; read: readonly string[] }
+  /** Live output tap for a backgroundable tool's child pipes (shell /
+   *  monitor). The task manager keeps a bounded per-run ring behind it so a
+   *  Tasks panel can watch the command while it runs. Best-effort and
+   *  synchronous: a tool must never await (or fail on) a viewer. */
+  onOutput?: (channel: TaskOutputChannel, chunk: Uint8Array) => void
 }
 
 /** A neutral file occurrence in a tool result: a vocabulary FileBlock whose

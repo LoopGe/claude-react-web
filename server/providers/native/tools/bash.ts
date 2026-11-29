@@ -104,8 +104,14 @@ export const bashTool: ToolDef<BashInput> = {
         kill()
         settle({ text: 'command aborted', isError: true })
       }
-      child.stdout.on('data', (d: Buffer) => stdout.push(d))
-      child.stderr.on('data', (d: Buffer) => stderr.push(d))
+      child.stdout.on('data', (d: Buffer) => {
+        stdout.push(d)
+        ctx.onOutput?.('stdout', d)
+      })
+      child.stderr.on('data', (d: Buffer) => {
+        stderr.push(d)
+        ctx.onOutput?.('stderr', d)
+      })
       // Settle on the kill, not on 'close': at this point the command has
       // already been terminated, and waiting for the pipes to drain would let
       // a long-running child hold the tool call open past its timeout.

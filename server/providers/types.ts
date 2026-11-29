@@ -3,6 +3,7 @@ import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../history-re
 import type { SessionMeta } from '../persistence.js'
 import type { ResumableSession } from '../session-types.js'
 import type { SessionMemorySettings, ThinkingSetting } from '../../shared/session-info.js'
+import type { TaskOutputDelta } from '../../shared/task-output.js'
 import type { ProviderProfile } from '../config.js'
 import type { StructuredRunRequest, StructuredRunResult } from '../../shared/structured.js'
 import type { SandboxSetting } from '../../shared/sandbox.js'
@@ -197,6 +198,11 @@ export interface ProviderSessionHandle {
    *  queue as normal user messages can implement this as a raw queue push;
    *  SessionManager owns the UI/history bookkeeping. */
   sendControlMessage(message: AgentUserMessage): void
+  /** Live tail of a running background shell / monitor (native only). The
+   *  iterable yields one `reset` snapshot, then coalesced increments, then a
+   *  `closed` item; `null` = unknown run or no byte lane. Providers without a
+   *  byte-level process tail leave this undefined. */
+  subscribeTaskOutput?(taskId: string): { iterable: AsyncIterable<TaskOutputDelta>; unsubscribe: () => void } | null
   /** Drop queued user turns that have not yet been consumed by the provider. */
   clearQueuedInput(): number
   /** Enqueue a mid-run steering supplement (injected into the CURRENT turn at
@@ -439,6 +445,10 @@ export interface ProviderCapabilities {
   supportsStructuredOutput: boolean
   supportsReadFile: boolean
   supportsSubagentTranscripts: boolean
+  /** Live stdout/stderr tail of a running background shell / monitor. False
+   *  (claude) — the CLI's own task output is a post-hoc, decimated read, so
+   *  the panel shows the terminal result only. */
+  supportsTaskOutputStream: boolean
   /** Mid-run steering (inject mid-turn text at tool-hook boundaries). The
    *  claude provider implements it; runtime degradation on old CLIs (< 2.1.110)
    *  is handled inside the handle (supplement session absent → enqueue always

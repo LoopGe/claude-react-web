@@ -683,6 +683,7 @@ describe('SessionManager', () => {
       supportsStructuredOutput: true,
       supportsReadFile: false,
       supportsSubagentTranscripts: false,
+      supportsTaskOutputStream: false,
       supportsSteering: false,
       supportsSandbox: false,
       supportsHooks: false,

@@ -12,6 +12,7 @@
 
 import type { GitStatusResponse, GitBranch, GitStashEntry } from './git-types.js'
 import type { TerminalSnapshot, TerminalState } from './terminal.js'
+import type { TaskOutputDelta } from './task-output.js'
 import type { WsTurnChanges } from './turn-changes.js'
 
 export type { WsTurnChanges } from './turn-changes.js'
@@ -67,6 +68,24 @@ export interface WsSubagentTranscriptUnsubscribe {
   kind: 'subagent-transcript-unsubscribe'
   sessionId: string
   agentId: string
+}
+
+/** Ask the server to stream one background shell / monitor run's live
+ *  stdout/stderr tail (native provider only). Independent of the session's
+ *  message channel and ref-counted per (sessionId, taskId): the first holder
+ *  sends one frame, the last release stops it. The server answers with a
+ *  `reset: true` snapshot of the retained tail, then coalesced increments. */
+export interface WsTaskOutputSubscribe {
+  kind: 'task-output-subscribe'
+  sessionId: string
+  taskId: string
+}
+
+/** Stop streaming that run's tail. Safe to call when not subscribed. */
+export interface WsTaskOutputUnsubscribe {
+  kind: 'task-output-unsubscribe'
+  sessionId: string
+  taskId: string
 }
 
 /** Ask the server to stream this session's terminal channel (output, state,
@@ -143,6 +162,8 @@ export type WsClientFrame =
   | WsPing
   | WsSubagentTranscriptSubscribe
   | WsSubagentTranscriptUnsubscribe
+  | WsTaskOutputSubscribe
+  | WsTaskOutputUnsubscribe
   | WsTerminalSubscribe
   | WsTerminalUnsubscribe
   | WsTerminalCreate
@@ -791,6 +812,17 @@ export interface WsSubagentTranscript {
   frames: unknown[]
 }
 
+/** One item of a background run's live tail (server → client). The item carries
+ *  the subscription's `sessionId`/`taskId` (shared/TaskOutputDelta omits them).
+ *  `reset: true` replaces the client's tail; `closed: true` is the final item
+ *  (the run ended — the text stays, the live indicator stops). `chunks` are
+ *  absolute-offset spans on one run-level byte axis shared by both channels. */
+export interface WsTaskOutput extends TaskOutputDelta {
+  kind: 'task-output'
+  sessionId: string
+  taskId: string
+}
+
 /** Full terminal seed, sent on subscribe, as the direct answer to
  *  `terminal-create`, and on resync: the serialized headless screen plus the
  *  generation, seq, and state it reflects. `snapshot.terminalId` is a fresh
@@ -873,6 +905,7 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsAppPluginContributionsChanged
   | WsAppPluginEvent
   | WsSubagentTranscript
+  | WsTaskOutput
   | WsTerminalSnapshot
   | WsTerminalOutput
   | WsTerminalState

@@ -37,6 +37,7 @@ import { taskResource } from '../../shared/resource-address'
 import { useOptionalOpenResource } from '../resources/context'
 import { TaskStatusIcon, TaskTypeIcon } from './task-parts'
 import { TaskResultView } from './TaskResultView'
+import { TaskLiveOutput } from './TaskLiveOutput'
 import { formatError } from '../utils/format-error'
 
 /** Elapsed span for one task row. A row with no `endedAt` is still running and
@@ -64,6 +65,7 @@ export const TasksPanel = memo(function TasksPanel({
   sessionId,
   cwd,
   panelVisible = true,
+  liveOutputSupported = true,
   onClose,
 }: {
   sessionId: string
@@ -71,6 +73,9 @@ export const TasksPanel = memo(function TasksPanel({
    *  tool rows can resolve relative paths. */
   cwd?: string
   panelVisible?: boolean
+  /** Provider can stream a running shell/monitor's stdout/stderr. Claude
+   *  sessions pass false and keep the terminal-result-only UI. */
+  liveOutputSupported?: boolean
   onClose: () => void
 }) {
   const tasks = useSessionField(sessionId, 'tasks')
@@ -180,7 +185,7 @@ export const TasksPanel = memo(function TasksPanel({
           {active.length > 0 && (
             <section className="tasks-panel-section">
               {active.map((t) => (
-                <TaskRow key={`${t.taskId}:${t.runId ?? ''}`} sessionId={sessionId} task={t} panelVisible={panelVisible} stopping={stopping.has(t.taskId)} onStop={stopTask} onViewTranscript={openTranscript} />
+                <TaskRow key={`${t.taskId}:${t.runId ?? ''}`} sessionId={sessionId} task={t} panelVisible={panelVisible} liveOutputSupported={liveOutputSupported} stopping={stopping.has(t.taskId)} onStop={stopTask} onViewTranscript={openTranscript} />
               ))}
             </section>
           )}
@@ -188,7 +193,7 @@ export const TasksPanel = memo(function TasksPanel({
             <section className="tasks-panel-section">
               <div className="tasks-panel-section-title">Finished</div>
               {finished.map((t) => (
-                <TaskRow key={`${t.taskId}:${t.runId ?? ''}`} sessionId={sessionId} task={t} panelVisible={panelVisible} stopping={false} onStop={stopTask} onViewTranscript={openTranscript} />
+                <TaskRow key={`${t.taskId}:${t.runId ?? ''}`} sessionId={sessionId} task={t} panelVisible={panelVisible} liveOutputSupported={liveOutputSupported} stopping={false} onStop={stopTask} onViewTranscript={openTranscript} />
               ))}
             </section>
           )}
@@ -212,6 +217,7 @@ const TaskRow = memo(function TaskRow({
   sessionId,
   task,
   panelVisible,
+  liveOutputSupported,
   stopping,
   onStop,
   onViewTranscript,
@@ -219,21 +225,29 @@ const TaskRow = memo(function TaskRow({
   sessionId: string
   task: TaskRecordUi
   panelVisible: boolean
+  /** Provider can stream a running shell/monitor's stdout+stderr. */
+  liveOutputSupported: boolean
   stopping: boolean
   onStop: (taskId: string) => void
   onViewTranscript?: (task: TaskRecordUi) => void
 }) {
   const openResource = useOptionalOpenResource()
   const terminal = isTerminalTaskStatus(task.status)
-  // Only finished subagent rows can open the disk-transcript viewer: their
-  // taskId is the Agent's agentId that keys subagents/agent-<id>.jsonl.
-  const canViewTranscript = terminal && isSubagentTask(task)
+  // A subagent row opens the transcript viewer. On the native provider the
+  // taskId IS the Agent's agentId, so a RUNNING row can be watched live (the
+  // hub serves live frames; the on-disk JSONL may not exist yet). Claude only
+  // has the finished on-disk read, so it stays terminal-gated there.
+  const canViewTranscript = (terminal || liveOutputSupported) && isSubagentTask(task)
   // The expand gate uses result metadata so a paged result does not depend
   // on its inline preview being present.
   const hasResultBody = terminal && (task.resultRef?.totalChars ?? task.result?.length ?? 0) > 0
+  // Only a shell / monitor run has a byte lane; a subagent's progress rides
+  // its transcript instead.
+  const hasOutputLane = liveOutputSupported && (task.taskType === 'shell' || task.taskType === 'monitor')
   // Expand state rides the row because the toggle lives in the row-end
   // control cluster while the body nests under the row content.
   const [resultOpen, setResultOpen] = useState(false)
+  const [outputOpen, setOutputOpen] = useState(false)
   return (
     <div className={`tasks-row${terminal ? ' tasks-row-terminal' : ''}`}>
       <span className="tasks-row-icon">
@@ -276,6 +290,11 @@ const TaskRow = memo(function TaskRow({
             </span>
           </HoverHint>
         )}
+        {hasOutputLane && (
+          <AnimatedCollapse open={outputOpen} animateResize className="tasks-row-output-collapse">
+            {outputOpen && <TaskLiveOutput sessionId={sessionId} taskId={task.taskId} enabled={panelVisible} />}
+          </AnimatedCollapse>
+        )}
         {hasResultBody && (
           <AnimatedCollapse open={resultOpen} animateResize className="tasks-row-result-collapse">
             {resultOpen && <TaskResultView sessionId={sessionId} task={task} enabled={panelVisible} />}
@@ -315,6 +334,16 @@ const TaskRow = memo(function TaskRow({
             <IconFileText size={12} />
           </button>
         </HoverHint>
+      )}
+      {hasOutputLane && (
+        <button
+          type="button"
+          className="tasks-row-output-toggle"
+          aria-label={outputOpen ? 'Hide live output' : 'Show live output'}
+          onClick={() => setOutputOpen((v) => !v)}
+        >
+          {outputOpen ? 'Hide tail' : terminal ? 'Show tail' : 'Watch output'}
+        </button>
       )}
       {hasResultBody && (
         <button

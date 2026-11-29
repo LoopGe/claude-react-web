@@ -254,6 +254,10 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolDef<MonitorInput> 
         const handle = deps.spawn(target, {
           onEvent: (event) => {
             if (target.kind === 'command') {
+              // Live tail: the spawn port decodes stdout to a string, so re-encode
+              // to feed the ring's byte axis (valid UTF-8 round-trips exactly).
+              // A WS watch has no byte lane — its frames already become events.
+              if (ctx.onOutput && typeof event === 'string') ctx.onOutput('stdout', Buffer.from(event, 'utf8'))
               buffer += event as string
               // Extract complete lines FIRST (so a newline is never lost to the
               // remainder cap), then bound the partial remainder: a no-newline

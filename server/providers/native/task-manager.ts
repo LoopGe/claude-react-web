@@ -1,5 +1,14 @@
 // server/providers/native/task-manager.ts
 import { MAX_TERMINAL_TASKS } from '../../../shared/tasks.js'
+import {
+  TASK_OUTPUT_FRAME_BYTES,
+  TASK_OUTPUT_SNAPSHOT_BYTES,
+  trimTaskOutputChunks,
+  type TaskOutputChannel,
+  type TaskOutputDelta,
+} from '../../../shared/task-output.js'
+import { createPushable, type Pushable } from '../../pushable.js'
+import { TaskOutputRing } from './task-output-ring.js'
 import type { OperationalFrame } from './vocabulary/live-frame.js'
 import type { ToolOutcome } from './tools/types.js'
 
@@ -94,6 +103,14 @@ export function genericLaunchAcknowledgement(taskId: string): string {
 
 type TerminalStatus = 'completed' | 'failed' | 'stopped'
 
+/** One live-output observer. `cursor` is the run-level byte offset the
+ *  observer has already been sent; each flush reads from it, so two viewers
+ *  on the same run never share or interfere with each other's position. */
+interface TaskOutputSub {
+  cursor: number
+  queue: Pushable<TaskOutputDelta>
+}
+
 interface TaskRecord {
   metadata: NativeTaskMetadata
   parentTaskId?: string
@@ -104,10 +121,22 @@ interface TaskRecord {
   outcome?: ToolOutcome
   status?: TerminalStatus
   outputWaiters: Set<(outcome: ToolOutcome) => void>
+  /** Bounded stdout/stderr tail of this run. Allocated on the first byte and
+   *  freed with the record, so a panel opened after the command finished still
+   *  sees what it printed. */
+  output?: TaskOutputRing
+  outputSubs: Set<TaskOutputSub>
+  /** Coalescing timer for the pending tail since the last flush. Armed only
+   *  while at least one observer exists. */
+  outputTimer: ReturnType<typeof setTimeout> | null
   removeParentListener(): void
   resolveLoop(outcome: ToolOutcome): void
   settled: Promise<void>
 }
+
+/** Observers of a run's tail are coalesced: a shell may emit thousands of
+ *  chunks per second, and a tail view only needs the newest span. */
+const OUTPUT_FLUSH_MS = 100
 
 function errorOutcome(error: unknown): ToolOutcome {
   return { text: error instanceof Error ? error.message : String(error), isError: true }
@@ -178,6 +207,8 @@ export class NativeTaskManager {
       state: 'foreground',
       stopRequested: false,
       outputWaiters: new Set(),
+      outputSubs: new Set(),
+      outputTimer: null,
       removeParentListener: () => parentSignal.removeEventListener('abort', onParentAbort),
       resolveLoop,
       settled: Promise.resolve(),
@@ -215,6 +246,9 @@ export class NativeTaskManager {
       record.status = record.stopRequested ? 'stopped' : outcome.isError ? 'failed' : 'completed'
       const wasForeground = record.state === 'foreground'
       record.state = 'terminal'
+      // End the live tail BEFORE the notification: an observer of a finished
+      // run should see its last bytes and `closed` ahead of the settle event.
+      this.closeOutput(record)
       this.resolveOutputWaiters(record, this.terminalOutcome(record))
       if (wasForeground) {
         record.resolveLoop(outcome)
@@ -328,6 +362,108 @@ export class NativeTaskManager {
 
   private resolveOutputWaiters(record: TaskRecord, outcome: ToolOutcome): void {
     for (const waiter of [...record.outputWaiters]) waiter(outcome)
+  }
+
+  /** Producer tap: the loop hands every stdout/stderr byte of a backgroundable
+   *  call here. An unknown or settled record swallows the chunk — a pipe event
+   *  landing after settle must never resurrect a freed tail. */
+  pushOutput(taskId: string, channel: TaskOutputChannel, chunk: Uint8Array): void {
+    if (chunk.length === 0) return
+    const record = this.records.get(taskId)
+    if (!record || record.state === 'terminal') return
+    if (!record.output) record.output = new TaskOutputRing()
+    record.output.push(channel, chunk)
+    if (record.outputSubs.size > 0) this.armOutputFlush(record)
+  }
+
+  /** Live tail of one run: the retained tail as a `reset` snapshot, then
+   *  coalesced increments. `null` for an unknown id; a subagent run has no
+   *  byte lane (its progress rides the transcript channel). A settled run
+   *  still answers — snapshot, then `closed`, then end — so opening the panel
+   *  after the command finished behaves like opening it mid-run. */
+  subscribeOutput(taskId: string): { iterable: AsyncIterable<TaskOutputDelta>; unsubscribe: () => void } | null {
+    const record = this.records.get(taskId)
+    if (!record || record.metadata.taskType === 'subagent') return null
+    const queue = createPushable<TaskOutputDelta>(`task-output:${taskId}`, 8)
+    const snap = record.output?.readFrom()
+    const trimmed = trimTaskOutputChunks(snap?.chunks ?? [], TASK_OUTPUT_SNAPSHOT_BYTES)
+    queue.push({
+      reset: true,
+      earliest: snap?.earliest ?? 0,
+      total: snap?.total ?? 0,
+      lossy: (snap?.lossy ?? false) || trimmed.trimmed,
+      chunks: trimmed.chunks,
+    })
+    const total = snap?.total ?? 0
+    if (record.state === 'terminal') {
+      queue.push({ reset: false, earliest: snap?.earliest ?? 0, total, closed: true, chunks: [] })
+      queue.end()
+      return { iterable: queue.iterable, unsubscribe: () => {} }
+    }
+    const sub: TaskOutputSub = { cursor: total, queue }
+    record.outputSubs.add(sub)
+    return {
+      iterable: queue.iterable,
+      unsubscribe: () => {
+        record.outputSubs.delete(sub)
+        queue.end()
+      },
+    }
+  }
+
+  private armOutputFlush(record: TaskRecord): void {
+    if (record.outputTimer !== null) return
+    const timer = setTimeout(() => {
+      record.outputTimer = null
+      this.flushOutput(record)
+    }, OUTPUT_FLUSH_MS)
+    // A pending flush must never be the reason a process stays alive.
+    ;(timer as { unref?: () => void }).unref?.()
+    record.outputTimer = timer
+  }
+
+  private flushOutput(record: TaskRecord): void {
+    const ring = record.output
+    if (!ring) return
+    for (const sub of record.outputSubs) {
+      const snap = ring.readFrom(sub.cursor)
+      if (snap.cursorAhead) {
+        // Should not happen (the axis never re-bases); re-anchor rather than
+        // wait forever on a future offset.
+        sub.cursor = snap.total
+        continue
+      }
+      if (snap.chunks.length === 0 && !snap.lossy) continue
+      const trimmed = trimTaskOutputChunks(snap.chunks, TASK_OUTPUT_FRAME_BYTES)
+      const lossy = snap.lossy || trimmed.trimmed
+      sub.queue.push({
+        reset: false,
+        earliest: snap.earliest,
+        total: snap.total,
+        ...(lossy ? { lossy: true } : {}),
+        chunks: trimmed.chunks,
+      })
+      sub.cursor = snap.total
+    }
+  }
+
+  /** Settle the tail: flush the trailing decoder bytes, close the ring (later
+   *  pipe events are ignored), then hand every observer one `closed` frame and
+   *  end its stream. The text stays on screen client-side. */
+  private closeOutput(record: TaskRecord): void {
+    if (record.outputTimer !== null) {
+      clearTimeout(record.outputTimer)
+      record.outputTimer = null
+    }
+    record.output?.close()
+    this.flushOutput(record)
+    const earliest = record.output?.earliest ?? 0
+    const total = record.output?.total ?? 0
+    for (const sub of record.outputSubs) {
+      sub.queue.push({ reset: false, earliest, total, closed: true, chunks: [] })
+      sub.queue.end()
+    }
+    record.outputSubs.clear()
   }
 
   private detach(record: TaskRecord | undefined): boolean {

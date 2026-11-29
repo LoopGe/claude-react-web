@@ -212,6 +212,7 @@ import {
 import { SUPPORTED_DIALOG_KINDS } from '../shared/user-dialog.js'
 import { ONE_M_CONTEXT_BETA } from '../shared/context-steps.js'
 import { raceWithFallback, withTimeout } from './with-timeout.js'
+import type { TaskOutputDelta } from '../shared/task-output.js'
 import { COMMAND_PREVIEW_CAP, DELETE_LOCK_MAX_WAIT_MS, MODEL_SWITCH_RETRY_DELAY_MS, PERMANENT_DELETE_WAIT_MS } from './constants.js'
 
 // Re-export types so existing importers continue to work.
@@ -5314,6 +5315,18 @@ export class SessionManager {
     s.lastActivityAt = Date.now()
     this.persist(s)
     return result
+  }
+
+  /** Live stdout/stderr tail of one background shell / monitor run. Null for a
+   *  dormant session (a viewer must never resume an SDK subprocess) or a
+   *  provider without a byte lane (claude); unknown session ids throw 404. */
+  subscribeTaskOutput(id: string, taskId: string): { iterable: AsyncIterable<TaskOutputDelta>; unsubscribe: () => void } | null {
+    if (!this.sessions.has(id)) {
+      this.requireKnownSession(id)
+      return null
+    }
+    const handle = this.sessions.get(id)!.handle
+    return handle.subscribeTaskOutput?.(taskId) ?? null
   }
 
   /** Stop a running background task by id. The SDK emits a
@@ -12105,6 +12118,7 @@ export class SessionManager {
       thinking: x.thinking,
       taskBudget: x.taskBudget,
       taskControlSupported: caps.supportsTaskControl,
+      taskOutputStreamSupported: caps.supportsTaskOutputStream,
       // Locked-feature gating projection: capability-derived booleans the UI
       // reads to show-but-disable surfaces the provider cannot honor.
       pluginsSupported: caps.supportsPlugins,
