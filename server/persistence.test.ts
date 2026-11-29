@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { rmSync, writeFileSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { SessionStore, type SessionMeta } from './persistence.js'
 import { tempDir } from './__test-utils__/index.js'
 
@@ -52,7 +52,7 @@ describe('SessionStore', () => {
     }]))
     const store = new SessionStore({ stateDir: dir })
     const loaded = await store.load()
-    expect(loaded[0]?.additionalDirectories).toEqual(['/work/lib', '/opt/shared'])
+    expect(loaded[0]?.additionalDirectories).toEqual([resolve('/work/lib'), resolve('/opt/shared')])
   })
 
   it('upsert + flush writes atomically and round-trips', async () => {
