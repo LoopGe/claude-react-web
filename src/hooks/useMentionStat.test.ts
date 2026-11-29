@@ -163,6 +163,48 @@ describe('useMentionStatValue', () => {
     expect(result.current.stats.size).toBe(0)
   })
 
+  it('git-snapshot fences an in-flight batch: stale rows discarded, re-request lands fresh', async () => {
+    let settle!: (v: unknown) => void
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { settle = resolve }))
+    const { result } = renderHook(() => useMentionStatValue('s1'))
+    act(() => result.current.request(['a.md']))
+    await tick() // dispatched (generation N), response held open
+
+    fireGitSnapshot() // invalidate mid-flight — a.md was deleted pre-snapshot
+    expect(result.current.stats.size).toBe(0)
+
+    // The stale (pre-deletion) response arrives AFTER the clear.
+    await act(async () => { settle!(jsonResponse({ stats: [{ path: 'a.md', exists: true, isDir: false }] })) })
+    expect(result.current.stats.size).toBe(0) // fenced: no stale resurrection
+
+    // The path is back in requestable state: the post-snapshot re-request
+    // fetches again and the FRESH answer (file gone → exists:false) lands.
+    fetchMock.mockImplementationOnce(async () =>
+      jsonResponse({ stats: [{ path: 'a.md', exists: false, isDir: false }] }),
+    )
+    act(() => result.current.request(['a.md']))
+    await tick()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.current.stats.get('a.md')).toEqual({ exists: false, isDir: false })
+  })
+
+  it('a pre-snapshot batch failure does not park past the invalidation', async () => {
+    let reject!: (e?: unknown) => void
+    fetchMock.mockImplementationOnce(() => new Promise((_resolve, r) => { reject = r }))
+    const { result } = renderHook(() => useMentionStatValue('s1'))
+    act(() => result.current.request(['a.md']))
+    await tick() // dispatched (generation N), request held open
+
+    fireGitSnapshot() // invalidate while in flight
+    await act(async () => { reject!(new Error('down')) }) // failure belongs to gen N
+
+    // Not parked (the failure is fenced): a re-request fetches immediately.
+    act(() => result.current.request(['a.md']))
+    await tick()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.current.stats.get('a.md')).toEqual({ exists: true, isDir: false })
+  })
+
   it('result rows land keyed by the echoed path', async () => {
     fetchMock.mockImplementationOnce(async () =>
       jsonResponse({ stats: [{ path: 'a.md', exists: false, isDir: false }] }),

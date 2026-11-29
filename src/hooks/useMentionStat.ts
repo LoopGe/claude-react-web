@@ -18,6 +18,14 @@ const DEBOUNCE_MS = 50
  * follows every Bash/Edit/Write mutation — clears the map; rows re-register
  * on their next effect run. A failed batch parks its paths until the next
  * invalidation or fresh mount, so a downed endpoint never becomes a loop.
+ *
+ * Invalidation is generation-fenced: every snapshot bumps a counter and each
+ * batch stamps it at dispatch. A batch that settles after the generation
+ * advanced (success OR failure) is stale by construction — its rows describe a
+ * superseded filesystem state, so they are dropped, never merged. Clearing
+ * `inFlight` alone would not fence this: the late `.then` still merges the
+ * pre-mutation rows into the post-clear map (and can clobber a fresher
+ * re-probe that landed first).
  */
 export function useMentionStatValue(sessionId: string | undefined): MentionStatValue {
   const hub = useWsHub()
@@ -30,6 +38,9 @@ export function useMentionStatValue(sessionId: string | undefined): MentionStatV
   const parked = useRef<Set<string>>(new Set())
   const queue = useRef<Set<string>>(new Set())
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Bumped by every git-snapshot; batches stamp it at dispatch and their
+  // continuations no-op once it has advanced (see the fence in flush).
+  const generation = useRef(0)
 
   const flush = useCallback(() => {
     timer.current = null
@@ -37,26 +48,34 @@ export function useMentionStatValue(sessionId: string | undefined): MentionStatV
     queue.current.clear()
     if (batch.length === 0 || !sessionId) return
     batch.forEach((p) => inFlight.current.add(p))
+    const gen = generation.current
     void api
       .post<{ stats: Array<{ path: string; exists: boolean; isDir: boolean }> }>(
         `/sessions/${encodeURIComponent(sessionId)}/mention-stat`,
         { paths: batch },
       )
       .then((res) => {
+        for (const p of batch) inFlight.current.delete(p)
+        // Fence: a snapshot landed while this batch was in flight, so these
+        // rows are pre-mutation truth. Drop-only — no re-queue: the snapshot
+        // already returned these paths to the requestable state (stats/parked
+        // cleared, inFlight released here), and rows re-register on their next
+        // effect run, flowing through the normal queue. Merging would
+        // resurrect the stale hint until the NEXT (possibly unbounded) invalidation.
+        if (gen !== generation.current) return
         const next = new Map(statsRef.current)
-        for (const row of res.stats) {
-          inFlight.current.delete(row.path)
-          next.set(row.path, { exists: row.exists, isDir: row.isDir })
-        }
+        for (const row of res.stats) next.set(row.path, { exists: row.exists, isDir: row.isDir })
         statsRef.current = next
         setStats(next)
       })
       .catch(() => {
-        // Park: no re-render retry until the next invalidation or a fresh mount.
-        for (const p of batch) {
-          inFlight.current.delete(p)
-          parked.current.add(p)
-        }
+        for (const p of batch) inFlight.current.delete(p)
+        // Same fence on failure: parking a gen-stale failure would re-cage the
+        // paths the snapshot just freed. Only a failure at the CURRENT
+        // generation parks (no re-render retry until the next invalidation or
+        // a fresh mount).
+        if (gen !== generation.current) return
+        for (const p of batch) parked.current.add(p)
       })
   }, [sessionId])
 
@@ -78,6 +97,7 @@ export function useMentionStatValue(sessionId: string | undefined): MentionStatV
     const offSub = hub.subscribe(sessionId)
     const offListener = hub.addSessionListener(sessionId, (frame) => {
       if (frame.kind !== 'git-snapshot') return
+      generation.current += 1 // fences any batch still in flight
       parked.current.clear()
       statsRef.current = new Map()
       setStats(statsRef.current)
