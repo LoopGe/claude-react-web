@@ -188,7 +188,7 @@ export function BackgroundToolButton({
         onClick={onClick}
         aria-label={ariaLabel}
       >
-        <IconArrowDown size={12} />
+        <IconArrowDown size={14} />
         <span>background</span>
       </button>
     </HoverHint>
@@ -408,11 +408,13 @@ export const ToolCard = memo(function ToolCard({
         </span>
         {title != null && <span className="tool-card-title">{title}</span>}
         {chips}
-        {/* Every card ACTION lives in this right-aligned cluster (pill-style
-            unification follow-through): the minimized-permission reopen, the
-            background verb, the status badge, copy, and the preview eye. */}
+        {/* Right-aligned cluster: the STATE badge leads (it continues the
+            title/chips metadata), then every ACTION in one undisturbed group —
+            reopen, background, copy, preview eye. The pre-unification order
+            had the badge wedged between buttons, splitting the action zone. */}
         {(hasActions || isPermMinimized) && (
           <span className="tool-card-actions">
+            {!hideStatus && <ToolStatusBadgeResolved status={resolvedStatus} />}
             {isPermMinimized && toolUseId && (
               <button
                 type="button"
@@ -429,7 +431,6 @@ export const ToolCard = memo(function ToolCard({
                 ariaLabel="Background this task"
               />
             )}
-            {!hideStatus && <ToolStatusBadgeResolved status={resolvedStatus} />}
             {copyValue && <CopyButton getValue={copyValue} label={copyLabel} />}
             {preview && <PreviewOpenButton path={preview.path} params={preview.params} />}
           </span>

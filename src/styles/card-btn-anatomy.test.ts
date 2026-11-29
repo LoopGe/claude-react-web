@@ -77,11 +77,11 @@ describe('ghost button bases (controls.css)', () => {
     expect(d['justify-content']).toBe('center')
   })
 
-  it('.action-btn is the 22px ghost text pill (border revealed on hover, like .icon-btn)', () => {
+  it('.action-btn is the 26px ghost text pill — same box height as .icon-btn', () => {
     const blocks = bySel(controls, '.action-btn')
     expect(blocks).toHaveLength(1)
     const d = blocks[0]!.decls
-    expect(d['height']).toBe('22px')
+    expect(d['height']).toBe('26px')
     expect(d['border']).toBe('1px solid transparent')
     expect(d['border-radius']).toBe('var(--radius-xs)')
     expect(d['padding']).toBe('0 var(--space-2)')
@@ -188,19 +188,26 @@ describe('ghost button bases (controls.css)', () => {
     expect(cluster).toBeGreaterThan(-1)
     expect(cluster).toBeLessThan(toolCard.indexOf('tool-card-perm-reopen'))
     expect(cluster).toBeLessThan(toolCard.indexOf('<PreviewOpenButton'))
+    // State leads the cluster; the action buttons form one unbroken group.
+    // (Search from `cluster` — both symbols also occur earlier in the file.)
+    const badge = toolCard.indexOf('<ToolStatusBadgeResolved', cluster)
+    const reopen = toolCard.indexOf('tool-card-perm-reopen', cluster)
+    const bg = toolCard.indexOf('<BackgroundToolButton', cluster)
+    expect(badge).toBeLessThan(reopen)
+    expect(badge).toBeLessThan(bg)
     const shared = readFileSync(new URL('../components/tool-views/shared.tsx', import.meta.url), 'utf8')
     const titleStart = shared.indexOf('export function FilePathTitle')
     const nextExport = shared.indexOf('export', titleStart + 10)
     expect(shared.slice(titleStart, nextExport)).not.toContain('tool-card-filepath-open')
   })
 
-  it('semantic deltas survived: stop=danger fill, background=accent hover, code copy=opacity reveal', () => {
+  it('semantic deltas survived: stop=danger fill, code copy=opacity reveal; the verb has NONE left', () => {
     const stop = bySel(memberSheets, '.tasks-row-stop:hover:not(:disabled)')
     expect(stop[0]!.decls['background']).toBe('var(--danger)')
     expect(stop[0]!.decls['color']).toBe('var(--bg)')
-    const bg = bySel(memberSheets, '.tool-card-bg-btn:hover:not(:disabled)')
-    expect(bg[0]!.decls['color']).toBe('var(--accent-text)')
-    expect(bg[0]!.decls['border-color']).toBe('var(--accent)')
+    // The background verb is the copy button's twin — no member rules at all
+    // (its former accent hover was the last visible difference and dropped).
+    expect(ruleBlocks(memberSheets, 'tool-card-bg-btn')).toHaveLength(0)
     const code = ruleBlocks(memberSheets, 'code-block-copy')
     expect(code[0]!.decls['opacity']).toBe('0')
     expect(code[0]!.decls['border-color']).toBe('var(--code-block-border)')

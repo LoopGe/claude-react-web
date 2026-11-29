@@ -478,18 +478,14 @@
  * defines the anatomy, hover ground, press and the .copied state now). The
  * class stays in the DOM as the component/e2e hook; it owns no styles. */
 
-/* Background-this-task action pill — shared by RUNNING tool cards
- * (Bash/PowerShell, rendered in the ToolCard header before the status
- * badge) and synchronous subagent cards (rendered in their sibling actions
- * row). Only rendered while the card is live — the tool_result that
- * backgrounding itself produces settles the card and removes the button.
- * Anatomy is the .action-btn base (controls.css); the verb keeps only its
- * accent hover — the one semantic color delta that says "this does
- * something" next to the quiet status badge. */
-.tool-card-bg-btn:hover:not(:disabled) {
-  color: var(--accent-text);
-  border-color: var(--accent);
-}
+/* Background-this-task action button — shared by RUNNING tool cards
+ * (Bash/PowerShell, in the ToolCard header actions cluster) and synchronous
+ * subagent cards (their sibling actions row). Only rendered while the card
+ * is live — the tool_result that backgrounding itself produces settles the
+ * card and removes the button. The verb is now the copy button's twin:
+ * .action-btn supplies the whole look (26 tall, ghost rest, neutral hover)
+ * and this class owns NO rules — the earlier accent hover was the last
+ * visual difference from its icon siblings and got dropped. */
 
 /* --- Per-tool body adaptations -------------------------------------------
  *

@@ -149,12 +149,14 @@
   height: auto;
   padding: 1px var(--space-1);
 }
+/* 26px tall — the SAME box height as .icon-btn, so a text action and its
+   icon siblings line up as one button family in the cluster. */
 .action-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  height: 22px;
+  height: 26px;
   padding: 0 var(--space-2);
   background: transparent;
   /* Ghost, exactly like .icon-btn: no resting border, hover reveals one.
