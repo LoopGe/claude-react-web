@@ -26,6 +26,23 @@
   font-variant-numeric: tabular-nums;
   border: none;
 }
+/* THREE message bands, separated by GROUND and not only by border:
+     · PROSE   .msg.assistant — --bg-elev, the human-facing bubble.
+     · MACHINE — whatever the runtime emitted rather than a person wrote
+       (tool_result, system, memory_recall, local-command output, tool_use
+       summary, monitor event) — all one ground, --msg-tool-result-bg.
+     · NOTICE  plugin_install / refusal_fallback / informational levels —
+       --bg-elev-2, each with a 3px accent rail.
+   Measured in Lab dE across the eight skin/theme contexts that INHERIT these
+   tokens (soft-hc, glow and anthropic ship no --msg-* override of their own):
+   PROSE↔MACHINE is 4.8–11.1 (tightest in glow light), MACHINE↔NOTICE 1.9–12.5
+   (tightest in glow light, where the two nearly coincide). The notice band is
+   deliberately the tighter pair: those cards always carry a 3px accent rail, so
+   the ground is not their only cue. The hc skin sets --msg-tool-result-bg equal
+   to its own --bg-elev-2 in both themes and drops to zero there, labelling the
+   frame by rim colour instead; brutalist collapses it in dark and keeps a step
+   in light. Both own that call, so message-bands.test.ts exempts SKIN contexts
+   from the separation claim and never from the AA claim. */
 .msg.tool { background: var(--msg-tool-bg); color: var(--msg-tool-fg); border-style: dashed; border-color: var(--msg-tool-border); }
 .msg.tool-result { background: var(--msg-tool-result-bg); border-color: var(--msg-tool-result-border); }
 /* Subagent assistant turns — same silhouette as a regular assistant card
@@ -41,7 +58,7 @@
    "Switch model" button (see MessageList assistant branch). */
 .msg.msg-error-card { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 .msg-switch-model-btn { margin-top: var(--space-2); }
-.msg.system { background: var(--msg-system-bg); border-color: var(--msg-system-border); font-family: var(--mono); font-size: var(--fs-sm); }
+.msg.system { background: var(--msg-tool-result-bg); border-color: var(--msg-system-border); font-family: var(--mono); font-size: var(--fs-sm); }
 /* Turn-complete marker. NOT a card — a centered hairline divider with a
    success tick and de-emphasised tabular metadata. Shares the .msg.recap
    divider vocabulary so a turn boundary reads consistently with a recap /
@@ -123,7 +140,11 @@
    body is assistant-style Markdown. Reuses the .msg.system silhouette but
    with a readable (non-mono, non-muted) body so tables / lists in /usage
    output land properly. */
-.msg.local-command-output { padding: var(--space-2) var(--space-2-5); }
+.msg.local-command-output {
+  padding: var(--space-2) var(--space-2-5);
+  background: var(--msg-tool-result-bg);
+  border-color: var(--msg-tool-result-border);
+}
 .msg.local-command-output .msg-header {
   font-family: var(--mono);
   font-size: var(--fs-xs);
@@ -200,7 +221,11 @@
    filename + scope badge (no body — the CLI lazy-loads content);
    synthesized summaries and organization-scope entries render their body
    as Markdown. */
-.msg.memory-recall { padding: var(--space-2) var(--space-2-5); }
+.msg.memory-recall {
+  padding: var(--space-2) var(--space-2-5);
+  background: var(--msg-tool-result-bg);
+  border-color: var(--msg-tool-result-border);
+}
 .msg.memory-recall .msg-header {
   font-family: var(--mono);
   font-size: var(--fs-xs);
@@ -388,6 +413,8 @@
   font-size: var(--fs-sm);
   color: var(--fg-muted);
   word-wrap: break-word;
+  background: var(--msg-tool-result-bg);
+  border-color: var(--msg-tool-result-border);
 }
 .tool-use-summary-mark {
   font-family: var(--mono);

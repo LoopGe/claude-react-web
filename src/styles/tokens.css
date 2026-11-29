@@ -271,10 +271,16 @@
   --msg-tool-bg: #101820;
   --msg-tool-fg: var(--fg);
   --msg-tool-border: #1c2a36;
-  --msg-tool-result-bg: #14202a;
+  /* MACHINE band (see the band note in messages.css): the ground every
+     runtime-emitted card sits on. It used to be within dE 2.4 of --bg-elev
+     (as little as 1.7 in the glow light skin), i.e. indistinguishable from a
+     prose bubble, so this band moved one step deeper AND cooler. Hue carries
+     the separation because luminance is AA-capped here: these cards put
+     --fg-muted copy on their own ground, which drops under 4.5:1 well before
+     the colour drifts far enough to read as a separate band. */
+  --msg-tool-result-bg: #17232f;
   --msg-tool-result-border: #1f3240;
-  --msg-system-bg: #1a1a1a;
-  --msg-system-border: #2a2a2a;
+  --msg-system-border: #24313f;
   --msg-error-bg: #2b1616;
   --msg-error-border: #5a2525;
   --msg-error-fg: #ffb1b1;
@@ -476,10 +482,9 @@
   --msg-tool-bg: #f0f4f8;
   --msg-tool-fg: var(--fg);
   --msg-tool-border: #c8d4e0;
-  --msg-tool-result-bg: #eef3f8;
+  --msg-tool-result-bg: #e6eef8;
   --msg-tool-result-border: #c0d0e0;
-  --msg-system-bg: #f5f5f5;
-  --msg-system-border: #d4d4d4;
+  --msg-system-border: #c8d2de;
   --msg-error-bg: #fdf0f0;
   --msg-error-border: #e8b4b4;
   --msg-error-fg: #a82020;
@@ -607,7 +612,6 @@
   --msg-tool-border: #00ffff;
   --msg-tool-result-bg: #1a1a1a;
   --msg-tool-result-border: #00ffff;
-  --msg-system-bg: #1a1a1a;
   --msg-system-border: #ffffff;
   --msg-error-bg: #1a0000;
   --msg-error-border: #ff4040;
@@ -722,7 +726,6 @@
   --msg-tool-border: #0000cc;
   --msg-tool-result-bg: #e8e8e8;
   --msg-tool-result-border: #0000cc;
-  --msg-system-bg: #e8e8e8;
   --msg-system-border: #000000;
   --msg-error-bg: #ffe8e8;
   --msg-error-border: #cc0000;
@@ -936,6 +939,7 @@
      family, readable with the inherited --fg. */
   --msg-tool-result-bg: #26231f;
   --msg-tool-result-border: #f2ede0;
+  --msg-system-border: #f2ede0;
   /* Brutalist zeroes every corner — including the pill/circle exceptions
      hc keeps; square spinners and square dots are the point here. */
   --radius-3xs: 0;
@@ -1027,6 +1031,7 @@
      family, readable with the inherited --fg. */
   --msg-tool-result-bg: #e5e0d0;
   --msg-tool-result-border: #111111;
+  --msg-system-border: #111111;
   /* Brutalist zeroes every corner — including the pill/circle exceptions
      hc keeps; square spinners and square dots are the point here. */
   --radius-3xs: 0;
@@ -1615,7 +1620,6 @@ button { cursor: pointer; }
   --bg-elev-3-solid: var(--bg-elev-3);
   --msg-tool-bg-solid: var(--msg-tool-bg);
   --msg-tool-result-bg-solid: var(--msg-tool-result-bg);
-  --msg-system-bg-solid: var(--msg-system-bg);
   --msg-error-bg-solid: var(--msg-error-bg);
   /* Interaction-state fills. A hover tint is a fixed hex per theme/skin, so
      nothing else makes it track the Content slider — but the surfaces painting

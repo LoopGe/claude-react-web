@@ -2162,7 +2162,6 @@ body.resizing-col .app {
     --bg-elev-3: color-mix(in srgb, var(--bg-elev-3-solid) var(--effective-app-surface-alpha), transparent);
     --msg-tool-bg: color-mix(in srgb, var(--msg-tool-bg-solid) var(--effective-app-surface-alpha), transparent);
     --msg-tool-result-bg: color-mix(in srgb, var(--msg-tool-result-bg-solid) var(--effective-app-surface-alpha), transparent);
-    --msg-system-bg: color-mix(in srgb, var(--msg-system-bg-solid) var(--effective-app-surface-alpha), transparent);
     --msg-error-bg: color-mix(in srgb, var(--msg-error-bg-solid) var(--effective-app-surface-alpha), transparent);
     /* Interaction-state fills. Their source is a fixed hex, so unlike the fills
        above nothing else would make them track the slider — without these a

@@ -91,8 +91,10 @@ describe('wallpaper fill remap covers every frozen token', () => {
   )
 
   it('reads both halves out of the source (guard against a silent regex miss)', () => {
-    expect(aliases.length).toBeGreaterThanOrEqual(14)
-    expect(remapped.size).toBeGreaterThanOrEqual(14)
+    // Floor, not an exact count: the parity assertions below are what keep the
+    // two halves in step. This only proves the regexes FOUND the family.
+    expect(aliases.length).toBeGreaterThanOrEqual(13)
+    expect(remapped.size).toBeGreaterThanOrEqual(13)
   })
 
   it('names every alias after the token it freezes', () => {
