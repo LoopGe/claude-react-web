@@ -238,7 +238,8 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
     token: MICRO,
     selectors: [
       '.icon-btn',
-      '.action-btn',
+      // .action-btn LEFT this role when the labeled verb capsule went
+      // full-round with .tool-status (card-button unification follow-up).
       '.search-panel-icon-btn',
       '.subagent-card-open',
       '.git-action-btn',

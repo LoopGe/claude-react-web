@@ -2743,8 +2743,9 @@ button.file-card-main:hover {
 
 /* Live tool status (running / done / failed) rides the shared
    .tool-status dot at the card's tail: the old ToolCard badge, kept so a
-   failed Write cannot read as a success. */
-.file-card .tool-status {
+   failed Write cannot read as a success. The SLOT is the row item —
+   margin-left:auto pushes the 26px footprint to the tail. */
+.file-card .tool-status-slot {
   flex: none;
   margin-left: auto;
 }
@@ -3535,6 +3536,8 @@ button.msg-mention-chip:hover {
   align-items: center;
   font-family: var(--sans);
 }
+/* The background verb is icon-only at every width (the utilities.css dense
+   tier that used to hide its label is gone with it). */
 @container (max-width: 470px) {
   .subagent-card-title,
   .subagent-card-tools-full {

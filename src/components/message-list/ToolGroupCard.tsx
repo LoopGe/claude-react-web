@@ -516,22 +516,26 @@ function ToolGroupCardInner({
 
   const badge = summary.anyRunning ? (
     <HoverHint label="A tool in this group is still running." side="top">
-      <span className="tool-status tool-status-running">
-        <IconLoader size={12} />
+      <span className="tool-status-slot">
+        <span className="tool-status tool-status-running" aria-label="Tool group status: running">
+          <IconLoader size={12} />
+        </span>
       </span>
     </HoverHint>
   ) : summary.anyError ? (
     // Clickable: knowing the group failed is only half an answer when the body
     // holds a dozen cards. This takes the user to the one that did.
     <HoverHint label="A tool in this group failed — show it." side="top">
-      <button
-        type="button"
-        className="tool-status tool-status-error tool-group-failed-jump"
-        aria-label="Show the tool call that failed"
-        onClick={revealFirstError}
-      >
-        <IconAlertCircle size={12} />
-      </button>
+      <span className="tool-status-slot">
+        <button
+          type="button"
+          className="tool-status tool-status-error tool-group-failed-jump"
+          aria-label="Show the tool call that failed"
+          onClick={revealFirstError}
+        >
+          <IconAlertCircle size={12} />
+        </button>
+      </span>
     </HoverHint>
   ) : null
 

@@ -84,14 +84,17 @@ describe('ghost button bases (controls.css)', () => {
     expect(d['justify-content']).toBe('center')
   })
 
-  it('.action-btn is the 26px ghost text pill — same box height as .icon-btn', () => {
+  it('.action-btn is the full-round LABELED capsule — sibling silhouette of .tool-status', () => {
     const blocks = bySel(controls, '.action-btn')
     expect(blocks).toHaveLength(1)
     const d = blocks[0]!.decls
-    expect(d['height']).toBe('26px')
+    // Shape follows content: text capsule = pill (like the done/running
+    // badge beside it), bare icon = xs square (.icon-btn). Padding sizes it;
+    // no fixed height (that is what made the verb a slab).
+    expect(d['height']).toBeUndefined()
+    expect(d['padding']).toBe('var(--space-0-5) var(--space-2)')
     expect(d['border']).toBe('1px solid transparent')
-    expect(d['border-radius']).toBe('var(--radius-xs)')
-    expect(d['padding']).toBe('0 var(--space-2)')
+    expect(d['border-radius']).toBe('var(--radius-pill)')
     expect(d['gap']).toBe('var(--space-1)')
     expect(d['font-size']).toBe('var(--fs-xs)')
     expect(d['line-height']).toBe('1')

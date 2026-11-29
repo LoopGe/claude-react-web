@@ -98,9 +98,13 @@ const STATUS_LABEL: Record<ToolStatus, string> = {
  *  The caller has already resolved the value (ToolCard computes it for the
  *  background-button gate and passes it down), so rendering here must not
  *  re-subscribe to ToolStatusContext. Keeping this split makes the badge a
- *  leaf that only re-renders when its own status actually changes. Icon-only
- *  permanently: the glyph + colour carry the state, the running/done/failed
- *  word lives in the aria-label and HoverHint. */
+ *  leaf that only re-renders when its own status actually changes.
+ *
+ *  Icon-only everywhere: the running/done/failed WORD was dropped along
+ *  with the `compact` escape hatch — a labeled capsule next to a row of
+ *  icon ghosts was the shape drift, and the status family now has exactly
+ *  one form (the 18px colored dot circle). The words survive as the
+ *  HoverHint title and the aria-label. */
 const ToolStatusBadgeResolved = memo(function ToolStatusBadgeResolved({
   status,
 }: {
@@ -110,12 +114,17 @@ const ToolStatusBadgeResolved = memo(function ToolStatusBadgeResolved({
     status === 'success' ? IconCheck : status === 'error' ? IconAlertCircle : IconLoader
   return (
     <HoverHint label={STATUS_TITLE[status]} side="top">
-      <span
-        className={`tool-status tool-status-${status}`}
-        aria-live="polite"
-        aria-label={`Tool status: ${STATUS_LABEL[status]}`}
-      >
-        <Icon size={12} />
+      {/* The slot is the LAYOUT box (26px, matching .icon-btn siblings so
+          the cluster's uniform --gap-actions lands as uniform VISUAL
+          spacing); the painted circle stays 18px inside it. */}
+      <span className="tool-status-slot">
+        <span
+          className={`tool-status tool-status-${status}`}
+          aria-live="polite"
+          aria-label={`Tool status: ${STATUS_LABEL[status]}`}
+        >
+          <Icon size={12} />
+        </span>
       </span>
     </HoverHint>
   )
@@ -158,12 +167,12 @@ export const ToolStatusBadge = memo(function ToolStatusBadge({
 // BackgroundToolButton
 // ---------------------------------------------------------------------------
 
-/** The shared "background this task" icon button — rendered on a RUNNING
- *  generic tool card (in the header actions cluster, after the status badge)
- *  and on a synchronous subagent card (beside its metadata). One component +
- *  one CSS class so the two surfaces can't drift apart. Icon-only, the exact
- *  twin of the copy button (`.icon-btn` ghost square, 14px arrow): the verb
- *  label is gone permanently, meaning rides the HoverHint + aria-label. No
+/** The shared "background this task" button — rendered on a RUNNING generic
+ *  tool card (right-aligned actions cluster) and on a synchronous subagent
+ *  card (its metadata row's sibling). One component + one CSS class so the
+ *  two surfaces can't drift apart. Icon-only by design: the exact twin of
+ *  the copy button (same .icon-btn ghost, same 14px glyph, same hover
+ *  triad) — the words live in the HoverHint and aria-label. No
  *  stopPropagation needed: neither the ToolCard header nor any ancestor up
  *  to the document root carries a click handler. */
 export function BackgroundToolButton({
