@@ -51,6 +51,16 @@ const dE = (a: string, b: string) => {
   const B = lab(b)
   return Math.sqrt(A.reduce((s, v, i) => s + (v - B[i]) ** 2, 0))
 }
+/** WCAG contrast ratio between two #rrggbb colours. */
+const wcag = (a: string, b: string) => {
+  const lum = (h: string) =>
+    [0, 2, 4]
+      .map((i) => parseInt(h.replace('#', '').slice(i, i + 2), 16) / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * v, 0)
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
 const hex = (v: string | undefined) => {
   if (!v || !/^#[0-9a-fA-F]{6}$/.test(v.trim())) return null
   return v.trim().toLowerCase()
@@ -83,6 +93,34 @@ describe('message card bands', () => {
     }
   })
 
+  it('gives the NOTICE band its own knob, lazily', () => {
+    // The four notice sites must read --msg-notice-bg, never --bg-elev-2
+    // directly: the generic token also paints table headers, chips and badges
+    // (136 consumers), so without the alias a skin could not retune its notice
+    // cards alone (compare: --msg-tool-result-bg, which always had its knob).
+    const msgs = parseBlocks(readCss('messages.css'))
+    const notice = [
+      '.msg.informational.informational--warning',
+      '.msg.informational.informational--suggestion',
+      '.msg.plugin-install',
+      '.msg.refusal-fallback',
+    ]
+    for (const sel of notice) {
+      const rule = msgs.find((b) => b.sel.split(',').map((x) => x.trim()).includes(sel))
+      expect(rule, `${sel} missing`).toBeTruthy()
+      expect(rule!.decls.background, `${sel} left the notice band`).toBe('var(--msg-notice-bg)')
+    }
+    // The alias MUST stay a lazy var() reference. A fixed hex here would freeze
+    // every skin to the default value — the skin blocks all target <html>, so
+    // var(--bg-elev-2) re-resolves per skin (verified live: brutalist #26231f,
+    // hc #1a1a1a, anthropic #2c2b28 each track their own ground).
+    // tokens.css has several :root blocks (the opaque-alias list is its own), so
+    // look for the block that DECLARES the token, not the last one.
+    const declared = blocks.filter((b) => b.sel === ':root' && b.tokens['--msg-notice-bg'])
+    expect(declared.length, '--msg-notice-bg must be declared at :root').toBe(1)
+    expect(declared[0].tokens['--msg-notice-bg']).toBe('var(--bg-elev-2)')
+  })
+
   it('separates the machine band from the prose ground wherever it is inherited', () => {
     const checked = CONTEXTS.filter((c) => !OVERRIDERS.has(c))
     // :root + [data-theme="light"] + the three skin pairs that ship no --msg-*
@@ -96,22 +134,48 @@ describe('message card bands', () => {
     }
   })
 
+  // Every band card paints .msg-header in --fg-muted ON ITS OWN ground, so the
+  // ground cannot drift past what that copy survives. 11px uppercase still has
+  // to clear the 4.5:1 body floor — it is not large text.
   it('keeps AA on the muted header copy of every band, in every skin', () => {
-    // Contrast on the machine ground, per context, using the repo's shared math.
+    const bands = ['--msg-tool-result-bg', '--msg-notice-bg', '--bg-elev']
     for (const ctx of CONTEXTS) {
-      const machine = hex(effectiveToken(blocks, ctx, '--msg-tool-result-bg'))
       const muted = hex(effectiveToken(blocks, ctx, '--fg-muted'))
-      if (!machine || !muted) continue
-      const lum = (h: string) => {
-        const c = h.replace('#', '')
-        return [0, 2, 4]
-          .map((i) => parseInt(c.slice(i, i + 2), 16) / 255)
-          .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-          .reduce((s, v, i) => s + [0.2126, 0.7152, 0.0722][i] * v, 0)
+      expect(muted, `${ctx}: --fg-muted must resolve to a hex`).toBeTruthy()
+      for (const band of bands) {
+        const ground = hex(effectiveToken(blocks, ctx, band))
+        if (!ground) continue
+        const ratio = wcag(muted!, ground)
+        expect(ratio, `${ctx}: muted copy on ${band} ${ground} = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
       }
-      const [hi, lo] = [lum(machine), lum(muted)].sort((a, b) => b - a)
-      const ratio = (hi + 0.05) / (lo + 0.05)
-      expect(ratio, `${ctx}: muted header copy on the machine ground = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('separates the NOTICE band from the prose ground in every skin', () => {
+    // Unlike MACHINE, the notice band is NOT allowed to collapse: the accent
+    // rail is its secondary cue, so the ground has to carry it too. Measured
+    // floor 3.2 dE (default light); the ~2.3 just-noticeable threshold leaves
+    // only that much headroom, so this is a real pin, not a rounding buffer.
+    for (const ctx of CONTEXTS) {
+      const notice = hex(effectiveToken(blocks, ctx, '--msg-notice-bg'))
+      const prose = hex(effectiveToken(blocks, ctx, '--bg-elev'))
+      if (!notice || !prose) continue
+      expect(dE(notice, prose), `${ctx}: notice band too close to prose`).toBeGreaterThanOrEqual(3.0)
+    }
+  })
+
+  it('never uses the control-fill step as a band ground', () => {
+    // --bg-elev-1 is the control FILL layer (checkboxes, inputs, segmented
+    // tracks). Measured --bg-elev -> --bg-elev-1 is 1.4-2.9 dE across the
+    // contexts that inherit the ladder (hc and brutalist alias it to a
+    // neighbour outright), every step under the 3.0 the band pins require — so
+    // a band built on it would not read as a band. See the declaration's
+    // comment in tokens.css.
+    for (const ctx of CONTEXTS) {
+      for (const band of ['--msg-tool-result-bg', '--msg-notice-bg']) {
+        const raw = (blocks.filter((b) => b.sel === ctx).pop()?.tokens[band] ?? '').trim()
+        expect(raw, `${ctx}: ${band} references --bg-elev-1`).not.toContain('--bg-elev-1')
+      }
     }
   })
 })

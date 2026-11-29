@@ -116,6 +116,35 @@ cannot be pushed further in the same direction without dropping the header copy
 below 4.5:1, so any future widening must come from the rim or the rail, not from
 more ground.
 
+## Follow-up: the NOTICE knob and the control-fill step
+
+Two band tokens now own their ground, one does not by design:
+
+- **NOTICE** got `--msg-notice-bg`, a LAZY alias (`var(--bg-elev-2)` declared once
+  at `:root`) consumed by the four notice sites and paired with a
+  `--msg-notice-bg-solid` alias + `body.has-bg` remap row (the wallpaper pair
+  `floating-surface-anchor.test.ts` enforces). Lazy rather than a fixed hex
+  because every theme/skin block targets `<html>`, so one declaration resolves to
+  each skin's own `--bg-elev-2` (measured live: brutalist `#26231f`, hc
+  `#1a1a1a`, anthropic `#2c2b28`) with zero visual change; a fixed hex would
+  have frozen all twelve contexts to `#1c2029`. A skin can now retune its notice
+  cards without dragging `--bg-elev-2` (136 consumers: table headers, chips,
+  badges).
+- **`--bg-elev-1` is NOT a band step** and stays the CONTROL-FILL layer: its
+  neighbours are 1.4–2.6 dE away (under the ~2.3 just-noticeable threshold),
+  while its 32 real consumers (checkboxes, inputs, segmented/stepper tracks,
+  git-panel fields) sit ON cards where a hair of difference plus the control's
+  own border reads fine. The declaration now says so, and a pin keeps
+  `--bg-elev-1` out of every band token.
+
+The band audit turned up a pre-existing AA miss: anthropic/light `--fg-muted`
+(`#6b6862`) sat 4.44:1 on the NOTICE ground and 4.08:1 on `--bg-elev-3` — small
+uppercase labels, so the 4.5 body floor applies. The ink is now `#62605a`
+(5.02 / 4.62); every surface in that warm light palette is lighter, so the
+darkening only raises ratios. The band AA pin covers PROSE, MACHINE and NOTICE
+grounds in all twelve contexts, and was verified non-vacuous by mutation
+(reverting the ink reproduces the 4.44 failure).
+
 Pins: `src/styles/message-bands.test.ts` (4 assertions — band membership, the
 deleted token, the inherited-context separation floor, and AA on every skin).
 Verified non-vacuous: reverting `--msg-tool-result-bg` to its old values fails

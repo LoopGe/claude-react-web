@@ -281,6 +281,13 @@
   --msg-tool-result-bg: #17232f;
   --msg-tool-result-border: #1f3240;
   --msg-system-border: #24313f;
+  /* NOTICE band ground: a LAZY alias, not a fixed hex. Every theme / skin block
+     targets <html>, so var(--bg-elev-2) resolves to THAT block's value — one
+     declaration covers all twelve contexts with zero visual change, and a skin
+     that wants its notice cards on their own ground overrides --msg-notice-bg
+     instead of dragging --bg-elev-2 (136 consumers: table headers, chips,
+     badges) along with it. */
+  --msg-notice-bg: var(--bg-elev-2);
   --msg-error-bg: #2b1616;
   --msg-error-border: #5a2525;
   --msg-error-fg: #ffb1b1;
@@ -309,6 +316,15 @@
      fades out — stronger than a static tint so the fade reads. Light theme tunes
      the percentage down (its accent is darker/more saturated). */
   --code-nav-band: color-mix(in srgb, var(--accent) 26%, transparent);
+  /* CONTROL FILL, not a card step. The step from --bg-elev here (and on to
+     --bg-elev-2) spans 1.4-2.9 dE across the contexts that inherit the ladder
+     (2.1 / 2.1 here; hc and brutalist alias it to a neighbour, 0 dE) — every
+     step under the 3.0 the band pins require, so it cannot separate two card
+     surfaces at a glance. What it does carry is controls sitting ON a
+     card: checkboxes, inputs, segmented/stepper tracks, git-panel fields (32
+     sites), where a hair of difference plus the control's own border reads
+     fine. Card faces use --bg-elev / --bg-elev-2 / --bg-elev-3 or the --msg-*
+     band tokens; message-bands.test.ts pins the floors. */
   --bg-elev-1: #181c24;
   /* Syntax-highlighting token colours (atom-one-dark palette) */
   --hljs-fg: #abb2bf;
@@ -1426,7 +1442,12 @@
   --bg-elev-3: #e0ddd0;
   --border: #e3e0d6;
   --fg: #141413;
-  --fg-muted: #6b6862;
+  /* Darkened from #6b6862 (4.44:1) so the muted label copy clears AA on the
+     NOTICE band ground (--bg-elev-2 #e8e6dc -> 5.02:1) and on --bg-elev-3
+     (4.08 -> 4.62:1) — both were pre-existing misses the band pins now guard.
+     Every muted surface in this warm palette is light, so the shift only ever
+     raises ratios. */
+  --fg-muted: #62605a;
   --accent: #d97757;
   --accent-strong: #c25e3f;
   --on-accent: #ffffff;
@@ -1620,6 +1641,7 @@ button { cursor: pointer; }
   --bg-elev-3-solid: var(--bg-elev-3);
   --msg-tool-bg-solid: var(--msg-tool-bg);
   --msg-tool-result-bg-solid: var(--msg-tool-result-bg);
+  --msg-notice-bg-solid: var(--msg-notice-bg);
   --msg-error-bg-solid: var(--msg-error-bg);
   /* Interaction-state fills. A hover tint is a fixed hex per theme/skin, so
      nothing else makes it track the Content slider — but the surfaces painting

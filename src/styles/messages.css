@@ -32,7 +32,13 @@
        (tool_result, system, memory_recall, local-command output, tool_use
        summary, monitor event) — all one ground, --msg-tool-result-bg.
      · NOTICE  plugin_install / refusal_fallback / informational levels —
-       --bg-elev-2, each with a 3px accent rail.
+       --msg-notice-bg, a LAZY alias of --bg-elev-2, each with a 3px accent rail.
+       Both runtime bands therefore own a --msg-* knob, so a skin can retune
+       MACHINE or NOTICE alone instead of dragging --bg-elev-2 (136 consumers:
+       table headers, chips, badges) with it. Lazy rather than a fixed hex
+       because every theme/skin block targets <html>, so one var() reference
+     resolves to that block's own --bg-elev-2 — twelve contexts, zero copies,
+     zero visual change on landing.
    Measured in Lab dE across the eight skin/theme contexts that INHERIT these
    tokens (soft-hc, glow and anthropic ship no --msg-* override of their own):
    PROSE↔MACHINE is 4.8–11.1 (tightest in glow light), MACHINE↔NOTICE 1.9–12.5
@@ -330,7 +336,7 @@
   padding: var(--space-2) var(--space-2-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);       /* 8px — message cards ride the card tier */
-  background: var(--bg-elev-2);
+  background: var(--msg-notice-bg);
   color: var(--fg);
 }
 .msg.informational.informational--warning { border-left: 3px solid var(--warn); }
@@ -355,7 +361,7 @@
   border: 1px solid var(--border);
   border-left: 3px solid var(--fg-muted);
   border-radius: var(--radius-md);
-  background: var(--bg-elev-2);
+  background: var(--msg-notice-bg);
   color: var(--fg);
   font-size: var(--fs-sm);
 }
@@ -379,7 +385,7 @@
   border: 1px solid var(--border);
   border-left: 3px solid var(--warn);
   border-radius: var(--radius-md);
-  background: var(--bg-elev-2);
+  background: var(--msg-notice-bg);
 }
 .msg.refusal-fallback .msg-header {
   font-family: var(--mono);
