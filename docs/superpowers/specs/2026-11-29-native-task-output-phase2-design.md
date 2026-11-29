@@ -93,7 +93,8 @@ The byte stream exists and is thrown away at settle:
 
 - **No model-facing cursor.** `TaskOutput` keeps its shape and still returns
   the capped result. A `cursor` / `pages` mode for the model, plus the CLI
-  host-bridge parity it implies, is Phase 3.
+  host-bridge parity it implies, is
+  [`2026-11-30-native-task-output-phase3-design.md`](./2026-11-30-native-task-output-phase3-design.md).
 - **No streaming read protocol.** Paging is `GET` request/response over the
   spool. No ACK, no credit window, no `output` frames, no display reset,
   no pause/resume.
