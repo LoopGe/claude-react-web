@@ -15,7 +15,7 @@ import {
 import { createPushable, type Pushable } from '../../pushable.js'
 import { TaskOutputRing } from './task-output-ring.js'
 import { TaskOutputRecorder } from './task-output-recorder.js'
-import { TRUNCATION_MARK } from './tools/process-output.js'
+import { HEAD_CHARS, TAIL_CHARS, TRUNCATION_MARK } from './tools/process-output.js'
 import type { TaskOutputRunWriter } from '../../task-output-store.js'
 import type { OperationalFrame } from './vocabulary/live-frame.js'
 import type { ToolOutcome } from './tools/types.js'
@@ -444,6 +444,10 @@ export class NativeTaskManager {
   private async fullOutputLocator(record: TaskRecord): Promise<string | null> {
     if (record.metadata.taskType === 'subagent') return null
     if (!record.outcome?.text.includes(TRUNCATION_MARK)) return null
+    // Only a result AT the cap can have been trimmed. A command that prints the
+    // marker itself (`grep '...[truncated]...'` over a log) would otherwise get
+    // a locator pointing at bytes the model already has.
+    if (record.outcome.text.length <= HEAD_CHARS + TAIL_CHARS) return null
     const readFacts = this.spool?.facts
     if (!readFacts) return null
     let facts: TaskOutputFacts | null

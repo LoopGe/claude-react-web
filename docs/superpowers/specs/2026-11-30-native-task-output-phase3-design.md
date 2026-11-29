@@ -176,10 +176,10 @@ plus, when `nextAt < total`, `Continue with offset=<nextAt>.`
   output" a decision the model makes repeatedly rather than one call that
   consumes the context.
 - A page is returned as tool result text: header line (`Task <id> completed,
-  exit <n>.` when known), the rendered chunks, the footer from §B. `capToolText`
-  is still applied to the rendered body (a page can contain a single 4 KiB
-  chunk plus gaps; trimming is a no-op in practice and keeps the invariant
-  "every tool result is bounded by the same rule").
+  exit <n>.` when known), the rendered chunks, the footer from §B. The page
+  budget (≤32 KiB, +at most one 4 KiB record) **is** the bound: `capToolText`
+  is deliberately not applied, because re-capping a 25 000-character head onto
+  a requested 32 KiB page would cut the very region that was asked for.
 - `isError` stays false for every readable page; only an abort is an error.
 
 ### D. Shared render fold
@@ -289,8 +289,9 @@ constant; the tool description gains the two new fields' one-liners.
   closed one: a crash leaves segments behind without a `meta.json`, and that partial run must not be
   blended into the new one either. One writer owns the directory at a time, so anything pre-existing
   is a predecessor.
-- The locator line is gated on `TRUNCATION_MARK` in the capped text, not on a byte comparison —
-  that marker *is* the fact "this result is truncated", and it needs no store read to decide.
+- The locator line is gated on `TRUNCATION_MARK` **and** `text.length > HEAD_CHARS + TAIL_CHARS`,
+  not on a byte comparison — the marker is the fact "this result was trimmed", and the length guard
+  drops the false positive where the command merely printed the marker.
 - A page can exceed the requested budget by one chunk: the spool never splits a record, and a
   straddling chunk at an arbitrary `from` has to be included whole. The constant's doc records it.
 - `TASK_OUTPUT_PAGE_MAX_CHUNKS` doubles as the model page's record backstop.

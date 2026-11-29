@@ -108,8 +108,10 @@ sentence saying why.
 
 ## Deviations from the spec
 
-- The locator line is gated on the truncation marker rather than on "spool has more bytes than the
-  capped string could carry" — the marker *is* that fact, and it needs no store read to decide.
+- The locator line is gated on the truncation marker **and** on the capped text being at the cap
+  length (25 000 + 5 000 chars), not on a byte comparison: the marker is the fact "this result was
+  trimmed", and the length guard keeps a command that prints the marker itself from collecting a
+  locator it does not need.
 - The clean-start wipe drops any predecessor in the run directory, not only a closed one (a crash
   can leave segments without `meta.json`, and refusing to wipe would blend that partial run into
   the new one).

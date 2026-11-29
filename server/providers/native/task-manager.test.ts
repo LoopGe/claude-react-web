@@ -1189,8 +1189,9 @@ describe('NativeTaskManager output cursor', () => {
 
   it('points a truncated terminal reply at the full output, and leaves an untruncated one alone', async () => {
     const { manager, store } = await cursorSetup()
+    // A real capped result: `capToolText` only trims past 25 000 + 5 000 chars.
     await settledRun(manager, 'tu-loc', [{ text: 'x'.repeat(4000) }], {
-      text: "head\n...[truncated]...\ntail",
+      text: `${'h'.repeat(25_000)}\n...[truncated]...\n${'t'.repeat(5_000)}`,
     })
     await vi.waitFor(async () => {
       expect(await store.facts('cursor-session', 'tu-loc')).toMatchObject({ total: 4000, complete: true })
@@ -1203,6 +1204,13 @@ describe('NativeTaskManager output cursor', () => {
     await settledRun(manager, 'tu-short', [{ text: 'only a line' }], { text: 'done' })
     const plain = await manager.output('tu-short', {}, new AbortController().signal)
     expect(plain.text).toBe('Task tu-short completed.\ndone')
+
+    // A command that prints the marker itself is not a truncated result.
+    await settledRun(manager, 'tu-literal', [{ text: 'printed by the command' }], {
+      text: 'grep matched ...[truncated]... in my log',
+    })
+    const literal = await manager.output('tu-literal', {}, new AbortController().signal)
+    expect(literal.text).not.toContain('Full output is')
   })
 
   it('answers a retained-failure for a run that never spooled', async () => {
@@ -1229,6 +1237,27 @@ describe('NativeTaskManager output cursor', () => {
     const page = await manager.output('tu-ahead', { offset: 9999 }, new AbortController().signal)
     expect(page.text).toContain('offset 9999 is past the end')
     expect(page.text).toContain('Start again with offset=0')
+  })
+
+  it('answers a blocking page read with the whole run, after the last flush', async () => {
+    const { manager } = await cursorSetup()
+    const execution = deferred<ToolOutcome>()
+    const waiting = manager.runForeground(metadata('tu-block-page'), () => execution.promise, new AbortController().signal)
+    manager.background('tu-block-page')
+    await waiting
+    manager.pushOutput('tu-block-page', 'stdout', Buffer.from('a'.repeat(3000)))
+    const reading = manager.output('tu-block-page', { block: true, offset: 0 }, new AbortController().signal)
+    // These bytes are still in the recorder's pending batch when the read starts:
+    // the waiter must not be answered before the spool is sealed.
+    manager.pushOutput('tu-block-page', 'stdout', Buffer.from('b'.repeat(3000)))
+    execution.resolve({ text: 'done', exitCode: 0 })
+
+    const page = await reading
+    expect(page.text).toContain('b'.repeat(3000))
+    expect(page.text).toContain('end of output')
+    expect(page.text).not.toContain('still running')
+    expect(page.isError).toBe(false)
+    await flush()
   })
 
   it('serves a page while the run is still streaming and says it is running', async () => {
