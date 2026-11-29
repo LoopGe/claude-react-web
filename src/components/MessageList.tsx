@@ -32,6 +32,8 @@ import { useWorkflowContext } from '../hooks/useWorkflowContext'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ErrorBoundary } from './ErrorBoundary'
 import { ResultConsumedCtx } from './message-list/result-consumed-context'
+import { MentionStatCtx } from './message-list/mention-stat-context'
+import { useMentionStatValue } from '../hooks/useMentionStat'
 import { extractUserText, makeResultConsumed, toolResultConsumedKey } from './message-list/rendering'
 import { MessageView } from './message-list/MessageView'
 import { userBodyFoldKey } from './message-list/fold-key'
@@ -631,6 +633,13 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
   // payload (content-generation match). Version-stable subscription: a
   // task_progress refresh doesn't rebuild.
   const taskResultVersions = useTaskResultVersions(sessionId)
+  // Session-level mention-existence cache for the card rows under sent user
+  // messages (git-snapshot-invalidated, coalesced batches). One instance per
+  // Chat panel, so the cache survives row unmount/remount from Virtuoso
+  // scrolling. Lives on MessageList — the same per-panel instance the memo'd
+  // rows hang under; a session SWITCH resets it inside the hook (the panel is
+  // memo'd and does NOT remount on swap).
+  const mentionStat = useMentionStatValue(sessionId)
   const builtRows = useMemo(
     () => buildTranscriptRows({
       items,
@@ -1796,6 +1805,7 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
     <TaskInfoProvider value={taskInfoMap}>
     <McpAppsProvider sessionId={sessionId}>
     <ResultConsumedCtx.Provider value={resultConsumedCtx}>
+    <MentionStatCtx.Provider value={mentionStat}>
     {/* data-following mirrors the follow gate for the test suite's
         FOLLOWING/AWAY assertions (see useTranscriptScroll's setFollowing) —
         no runtime CSS or JS reads it; drop it with the tests if the
@@ -1912,6 +1922,7 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
       </div>
       </div>
     </div>
+    </MentionStatCtx.Provider>
     </ResultConsumedCtx.Provider>
     </McpAppsProvider>
     </TaskInfoProvider>

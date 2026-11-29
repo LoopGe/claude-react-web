@@ -2663,6 +2663,67 @@ button.msg-file-chip {
   font-variant-numeric: tabular-nums;
 }
 
+/* --- Mention card row (compact file cards under a sent message) --------
+   Display duplication of the inline chips: this text is NOT in the search
+   space and is excluded from the selection projection (the component sets
+   data-text-interaction-exclude). Cards are fit-content, capped like
+   .msg-file-chip, so several sit side by side and wrap. The .file-card-*
+   / .file-glyph classes are the Write-card family below — this block only
+   adds the row geometry, the card face (radius role: card md, re-declared
+   for the role table in radius-roles.test.ts), and the missing state. */
+.msg-mention-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1);
+}
+
+.mention-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  max-width: 320px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elev);
+  color: var(--fg);
+  text-align: left;
+  font-family: inherit;
+}
+
+.mention-card .file-glyph {
+  width: 22px;
+  height: 22px;
+  font-size: var(--fs-sm);
+}
+
+button.mention-card {
+  cursor: pointer;
+}
+
+button.mention-card:hover {
+  background: var(--btn-hover-bg);
+}
+
+.mention-card-missing .file-card-name {
+  color: var(--fg-muted);
+}
+
+.mention-card-missing .file-glyph {
+  background: color-mix(in srgb, var(--fg-muted) 16%, transparent);
+  color: var(--fg-muted);
+}
+
+.mention-card-missing {
+  border-color: color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.mention-card .file-card-name {
+  font-size: var(--fs-sm);
+}
+
 /* --- Compact file card (the Write tool's transcript card) --------------
    Two-line file card: type glyph + basename over a static size line; the
    whole card is the open-in-preview affordance (see WriteFileCard). The

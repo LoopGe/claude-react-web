@@ -29,6 +29,7 @@ import { quoteTextOf } from '../../utils/quote-text'
 import { QuotePreview } from '../QuotePreview'
 import { UserFileAttachments } from './UserFileAttachments'
 import { UserMentionChip } from './UserMentionChip'
+import { MentionCardRow, type MentionRef } from './MentionCardRow'
 import { UserProseRun, type ProseRunItem } from './UserProseRun'
 import { HoverHint } from '../HoverHint'
 import { FoldableBody } from './FoldableBody'
@@ -517,6 +518,16 @@ export const MessageView = memo(function MessageView({
     // (deliveryStatus === 'queued') and not still in the optimistic pre-ack
     // 'sending' state.
     const showQueued = !sending && deliveryStatus === 'queued'
+    // The live-state card row (Task 4): every mention SEGMENT of this message,
+    // deduped by MentionCardRow itself. Quote-internal `@tokens` never reach
+    // here — they are inside an opaque quote segment, not a mention one — and
+    // the bash branch returned above never builds this list. The row is
+    // transcript chrome: the inline prose chips stay the searchable surface,
+    // and the row carries data-text-interaction-exclude.
+    const mentionRefs: MentionRef[] = []
+    for (const seg of userSegments) {
+      if (seg.type === 'mention') mentionRefs.push({ path: seg.path, dir: seg.dir })
+    }
     return (
       <HoverHint label={formatFullTimestamp(msg.receivedAt)} side="top" disabled={msg.receivedAt == null}>
         <div className={`msg user${sending ? ' msg-sending' : ''}${showQueued ? ' msg-queued' : ''}`}>
@@ -531,6 +542,7 @@ export const MessageView = memo(function MessageView({
             >
               {renderUserBody(userSegments)}
             </FoldableBody>
+            {mentionRefs.length > 0 && <MentionCardRow mentions={mentionRefs} />}
           </div>
         </div>
       </HoverHint>

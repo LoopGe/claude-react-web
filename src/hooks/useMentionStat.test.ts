@@ -16,17 +16,25 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useMentionStatValue } from './useMentionStat'
 
-const hubState = vi.hoisted(() => ({
-  listeners: new Map<string, (frame: { kind: string }) => void>(),
-}))
-vi.mock('./useWsHub', () => ({
-  useWsHub: () => ({
+// The hub object is a STABLE identity (built once), mirroring the real
+// useWsHub contract (useWsHub.ts:597 memoizes exactly so status flips don't
+// change the hub's identity and churn subscribers).
+const hubState = vi.hoisted(() => {
+  const listeners = new Map<string, (frame: { kind: string }) => void>()
+  const hub = {
     subscribe: () => () => {},
     addSessionListener: (id: string, cb: (frame: { kind: string }) => void) => {
-      hubState.listeners.set(id, cb)
-      return () => hubState.listeners.delete(id)
+      listeners.set(id, cb)
+      return () => listeners.delete(id)
     },
-  }),
+  }
+  return { listeners, hub }
+})
+// Mirrors the real module's primary export shape (both accessors; the hook's
+// compat shim prefers useOptionalWsHub).
+vi.mock('./useWsHub', () => ({
+  useOptionalWsHub: () => hubState.hub,
+  useWsHub: () => hubState.hub,
 }))
 
 function jsonResponse(body: unknown) {
@@ -213,6 +221,42 @@ describe('useMentionStatValue', () => {
     act(() => result.current.request(['a.md']))
     await tick()
     expect(result.current.stats.get('a.md')).toEqual({ exists: false, isDir: false })
+  })
+
+  it('session switch resets ALL state: cached stats drop, an in-flight s1 batch is fenced, and the same paths re-probe under s2', async () => {
+    // MessageList is memo'd per-panel and does NOT remount when the panel
+    // swaps sessions (panel-cache keys are bare paths — cross-cwd same-name
+    // paths would otherwise carry stale state across the switch).
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string }) => useMentionStatValue(id),
+      { initialProps: { id: 's1' } },
+    )
+    act(() => result.current.request(['a.md']))
+    await tick()
+    expect(result.current.stats.get('a.md')).toEqual({ exists: true, isDir: false })
+
+    // A second batch under s1 stays IN FLIGHT across the switch.
+    let settle!: (v: unknown) => void
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { settle = resolve }))
+    act(() => result.current.request(['b.md']))
+    await tick() // dispatched (held response)
+
+    rerender({ id: 's2' })
+    expect(result.current.stats.size).toBe(0) // cached stats reset
+
+    // The stale s1 response lands AFTER the switch — fenced, never merged.
+    await act(async () => { settle!(jsonResponse({ stats: [{ path: 'b.md', exists: true, isDir: false }] })) })
+    expect(result.current.stats.size).toBe(0)
+
+    // Same paths under s2 must fetch FRESH — no dedupe against s1's known or
+    // in-flight entries.
+    act(() => result.current.request(['a.md', 'b.md']))
+    await tick()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    const [url] = fetchMock.mock.calls[2] as [string, RequestInit]
+    expect(url).toContain('/api/sessions/s2/mention-stat')
+    expect(sentPaths(2)).toEqual(['a.md', 'b.md'])
+    expect(result.current.stats.get('a.md')).toEqual({ exists: true, isDir: false })
   })
 
   it('request identity is stable across re-renders (rerender twice → one window)', () => {

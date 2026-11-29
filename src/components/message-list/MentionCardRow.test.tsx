@@ -58,12 +58,21 @@ describe('MentionCardRow', () => {
       ['a.md', { exists: true, isDir: false }],
       ['docs/deep', { exists: true, isDir: true }],
       ['gone.md', { exists: false, isDir: false }],
+      ['dead-dir.md', { exists: false, isDir: true }],
     ])
     const { container } = render(
-      wrap([{ path: 'a.md', dir: false }, { path: 'docs/deep', dir: false }, { path: 'gone.md', dir: false }], stat),
+      wrap(
+        [
+          { path: 'a.md', dir: false },
+          { path: 'docs/deep', dir: false },
+          { path: 'gone.md', dir: false },
+          { path: 'dead-dir.md', dir: true },
+        ],
+        stat,
+      ),
     )
     const cards = container.querySelectorAll('.mention-card')
-    expect(cards.length).toBe(3)
+    expect(cards.length).toBe(4)
     // a.md sits at the cwd root (no dir segment) → '.' fallback subtitle,
     // letter glyph, no state classes.
     expect(cards[0]!.querySelector('.file-card-sub')!.textContent).toBe('.')
@@ -81,6 +90,14 @@ describe('MentionCardRow', () => {
     expect(cards[2]!.className).not.toContain('mention-card-dir')
     expect(cards[2]!.querySelector('.file-card-sub')!.textContent).toBe('Not found')
     expect(cards[2]!.querySelector('.file-glyph')!.textContent).toBe('M')
+    // The Task 3 deferred combo: probed { exists: false, isDir: true } on a
+    // dir-marked mention must render NOT-FOUND behavior, not the folder glyph
+    // — the dir suppression branches on `!missing`.
+    expect(cards[3]!.className).toContain('mention-card-missing')
+    expect(cards[3]!.className).not.toContain('mention-card-dir')
+    expect(cards[3]!.querySelector('.file-glyph svg')).toBeNull()
+    expect(cards[3]!.querySelector('.file-glyph')!.textContent).toBe('M')
+    expect(cards[3]!.querySelector('.file-card-sub')!.textContent).toBe('Not found')
   })
 
   it('unknown paths request() themselves once per path-key and show the dir fallback', () => {
