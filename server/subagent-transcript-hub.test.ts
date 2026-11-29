@@ -306,8 +306,10 @@ describe('SubagentTranscriptHub', () => {
     await writeFile(p, [assistantLine('a1', 'recomposed'), userLine('u2', 'after rebuild')].join('\n') + '\n')
 
     // 重挂后的尾巴必须是一次 reset:true 全量(不能从旧 offset 中间续读,
-    // 否则丢 a1;也不能把 u1 当已消费)。
-    const reset = await nextFrames(sub, (f) => f.reset && f.frames.some((x) => (x as { uuid?: string }).uuid === 'a1'), 8000)
+    // 否则丢 a1;也不能把 u1 当已消费)。重新挂载依赖 POSIX 异步的 watch
+    // 'error'(目录被删)→ teardown → 退避重试,所以这里的等待要覆盖退避
+    // 上限:负载高的 runner 上 error 事件可能比本地晚数秒,8s 会偶发超时。
+    const reset = await nextFrames(sub, (f) => f.reset && f.frames.some((x) => (x as { uuid?: string }).uuid === 'a1'), 20_000)
     expect(reset.frames.map((x) => (x as { uuid?: string }).uuid)).toEqual(['a1', 'u2'])
-  }, 15000)
+  }, 30_000)
 })
