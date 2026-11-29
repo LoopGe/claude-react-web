@@ -187,7 +187,18 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       '.settings-skill-mode-card',
       '.msg-file-chip',
       '.bash-msg',
+      // The compact Write card re-declares the card md for the role pin;
+      // its main row is square-cornered by design — the shell's overflow
+      // clip (inherited from the .tool-card family) owns the rounding.
+      '.file-card',
     ],
+  },
+  // Decorative letter tiles inside a card (the compact file card's type
+  // glyph): not interactive rows, not status capsules — one step down from
+  // the card's md by the nesting rule, same token as row/control (sm).
+  tile: {
+    token: ROW,
+    selectors: ['.file-glyph'],
   },
   row: {
     token: ROW,

@@ -6,6 +6,7 @@ import type { Block } from '../../types'
 import type { ActiveSubagent, ToolResultEntry, ToolStatus, WorkflowRecord } from '../../session-store/types'
 import { extractToolUseId, TOOL_STATUS_EXCLUDE } from '../../session-store/normalize'
 import { toolResultTextRuns } from '../../../shared/tool-result-text.js'
+import { splitFilePath } from '../../utils/file-display'
 import { toolTargetLabel } from './tool-target'
 
 /** One tool NAME in a folded group, with the target of its first call and a
@@ -198,7 +199,7 @@ export function groupMayMatchSearch(
     const name = (block as { name?: string }).name
     if (name && name.toLowerCase().includes(needle)) return true
     const input = (block as { input?: Record<string, unknown> }).input
-    if (input && matchesInput(input, needle)) return true
+    if (input && matchesInput(input, needle, name)) return true
     if (toolResults) {
       const id = extractToolUseId(block)
       const entry = id ? toolResults.get(id) : undefined
@@ -212,8 +213,19 @@ export function groupMayMatchSearch(
   return false
 }
 
-function matchesInput(input: Record<string, unknown>, needle: string): boolean {
-  for (const val of Object.values(input)) {
+function matchesInput(input: Record<string, unknown>, needle: string, name?: string): boolean {
+  for (const [key, val] of Object.entries(input)) {
+    if (name === 'Write') {
+      // Mirror the compact card's rendered surface: content is never
+      // drawn (and never indexed — extractToolUseDiffText), and the
+      // file_path is drawn as its BASENAME only (dir text left the card
+      // with FilePathTitle). Everything else keeps matching.
+      if (key === 'content') continue
+      if (key === 'file_path') {
+        if (typeof val === 'string' && splitFilePath(val).base.toLowerCase().includes(needle)) return true
+        continue
+      }
+    }
     if (typeof val === 'string' && val.toLowerCase().includes(needle)) return true
     if (Array.isArray(val)) {
       for (const item of val) {

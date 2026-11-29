@@ -1,6 +1,9 @@
 // Edit / MultiEdit / Write / NotebookEdit tool_use views — the "file
-// change" family. All three lean on the shared diff-rendering engine
-// (diff-shared.tsx) and the FilePathTitle header (shared.tsx).
+// change" family. Edit/MultiEdit/NotebookEdit lean on the shared
+// diff-rendering engine (diff-shared.tsx) and the FilePathTitle header
+// (shared.tsx); Write renders a compact two-line file card instead — its
+// full-content diff reads as noise in the transcript, and the card's click
+// opens the same preview the eye button used to.
 //
 // Extracted from ToolUseBlock.tsx for modularity.
 
@@ -8,12 +11,19 @@ import { memo, useMemo } from 'react'
 import { useSessionCwd } from '../../hooks/useSessionCwd'
 import { useEditDiffInfo, type EditAnchor } from '../../hooks/useEditDiffInfo'
 import { AnimatedDetails } from '../AnimatedCollapse'
-import { ToolCard } from '../ToolCard'
-import { IconAlertCircle, IconFileCode, IconFileText, IconNotebook } from '../icons/ToolIcons'
-import { formatJson } from '../../utils/format'
+import { ToolCard, ToolResultSection, ToolStatusBadge } from '../ToolCard'
+import { useToolResult } from '../../hooks/usePlanStatus'
+import { useEnterOnArrival } from '../../hooks/useEnterOnArrival'
+import { useReopenQuestion } from '../../hooks/useReopenQuestion'
+import { FileGlyph } from '../FileGlyph'
+import { IconAlertCircle, IconFileCode, IconNotebook } from '../icons/ToolIcons'
+import { formatBytes, formatJson } from '../../utils/format'
+import { splitFilePath } from '../../utils/file-display'
+import { useResourceLinkContext } from '../../resources/ResourceLinkContext'
+import { fileResource } from '../../../shared/resource-address'
 import { extractToolUseDiffText } from '../../search'
 import type { ToolViewProps } from './shared'
-import { FilePathTitle } from './shared'
+import { FilePathTitle, useCopyablePath } from './shared'
 import { countDiffDelta, countHunkDelta, DiffChunk, ExpandableDiff, locateActiveSegment } from './diff-shared'
 
 // ---------------------------------------------------------------------------
@@ -185,38 +195,159 @@ export const EditToolView = memo(function EditToolView({ input, toolUseId, searc
 // Write
 // ---------------------------------------------------------------------------
 
-export const WriteToolView = memo(function WriteToolView({ input, toolUseId, searchQuery, activeMatchIdx, diffActiveMatchIdx }: ToolViewProps) {
-  if (!input || typeof input !== 'object') {
-    return <div className="tool-input">{formatJson(input)}</div>
+/**
+ * Compact two-line file card: type glyph + basename over a STATIC size
+ * line computed from the tool input (lines · UTF-8 bytes — a fact about
+ * this write, never re-probed against the disk). The written CONTENT does
+ * not render inline any more — the card's click opens the file preview,
+ * resolving exactly like PreviewOpenButton (useCopyablePath → fileResource
+ * → link.openResource), so dormant panels and unwired hosts degrade the
+ * same way the eye button did: an inert div.
+ *
+ * The card still OWNS its tool_result (shared ToolResultSection, exactly
+ * like the old ToolCard footer): MessageView suppresses the standalone
+ * result bubble for ids the tool card consumed, and the search ordinal
+ * walks index the result text — so dropping it here would orphan failure
+ * reasons AND make counted matches unrenderable. Same story for the
+ * minimized-permission reopen chip (WriteReopenRow) and for the JSON
+ * fallback (WriteRawView): both were ToolCard behaviours the view must
+ * not silently lose.
+ *
+ * The card carries the `tool-card` class deliberately — the transcript's
+ * width (`:has`), inter-card rhythm, corner clipping and grouped-surface
+ * lifts all hang off that family contract; the compact card is a tool
+ * card that paints its own innards (no header/body/diff), with the
+ * surface background overridden to the flat hole (chat.css).
+ */
+export const WriteToolView = memo(function WriteToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
+  const filePath =
+    input && typeof input === 'object' && typeof input.file_path === 'string' && input.file_path
+      ? input.file_path
+      : null
+  const content = input && typeof input === 'object' && typeof input.content === 'string' ? input.content : ''
+
+  // A write without a usable path (or a malformed input) has no file to
+  // point the card at — the raw-JSON fallback SHOWS the content, so it
+  // stays indexed too (shared/search/extract.ts lockstep).
+  if (!filePath) {
+    return <WriteRawView input={input} toolUseId={toolUseId} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />
   }
 
-  const filePath = typeof input.file_path === 'string' ? input.file_path : null
-  const content = typeof input.content === 'string' ? input.content : ''
-  const lines = content.split('\n')
-  const totalLines = lines.length
-
   return (
-    <ToolCard
-      icon={<IconFileText />}
-      title={filePath ? <FilePathTitle path={filePath} badge="new file" /> : 'write'}
-      preview={filePath ? { path: filePath } : undefined}
-      chips={<span className="pill tool-chip">{totalLines} line{totalLines === 1 ? '' : 's'}</span>}
+    <WriteFileCard
+      path={filePath}
+      content={content}
       toolUseId={toolUseId}
-      copyValue={() => content}
-      copyLabel="Copy file content"
-      className="tool-card-diff"
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
-    >
-      <div className="diff-block-inner">
-        <ExpandableDiff
-          lines={lines}
-          filePath={filePath ?? undefined}
-          searchQuery={searchQuery}
-          activeMatchIdx={diffActiveMatchIdx}
-        />
+    />
+  )
+})
+
+/**
+ * Not memo'd — it forwards searchQuery/activeMatchIdx into the result
+ * section, so search navigation must re-render it. The expensive part
+ * (the content scan for the size line) lives in FileSizeLine, memoised
+ * on the content string: search keystrokes change only the query props,
+ * so the split + full UTF-8 encode never re-runs for unchanged content.
+ * During streaming content genuinely changes per flush and the size line
+ * recomputes — the same cadence the old line-count chip and per-line
+ * diff rendering ran at.
+ */
+function WriteFileCard({ path, content, toolUseId, searchQuery, activeMatchIdx }: {
+  path: string
+  content: string
+  toolUseId?: string
+  searchQuery?: string
+  activeMatchIdx?: number
+}) {
+  const link = useResourceLinkContext()
+  // absPath rides useCopyablePath — the same resolver the open-eye and the
+  // path tooltips use, so the hover title and the preview target can never
+  // disagree. (The copy behaviour itself is intentionally not wired here:
+  // a click on this card opens the preview.)
+  const { absPath } = useCopyablePath(path)
+  const { base } = splitFilePath(path)
+  const result = useToolResult(toolUseId)
+  const resultEntering = useEnterOnArrival(result)
+
+  const open = () => {
+    if (link && absPath) link.openResource(link.sessionId, fileResource(link.sessionId, absPath))
+  }
+
+  const main = (
+    <>
+      <FileGlyph path={path} />
+      <span className="file-card-text">
+        <span className="file-card-name">{base || path}</span>
+        <FileSizeLine content={content} />
+      </span>
+      {toolUseId && <ToolStatusBadge toolUseId={toolUseId} compact />}
+    </>
+  )
+
+  const title = absPath || path
+  return (
+    <div className="file-card tool-card">
+      {link && absPath ? (
+        <button type="button" className="file-card-main" title={title} onClick={open}>
+          {main}
+        </button>
+      ) : (
+        <div className="file-card-main" title={title}>{main}</div>
+      )}
+      <WriteReopenRow toolUseId={toolUseId} />
+      {result && <ToolResultSection result={result} entering={resultEntering} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />}
+    </div>
+  )
+}
+
+/** The path-less / malformed-input fallback: raw JSON on the tool-card
+ *  surface — and like every Write render, it owns its tool_result (the
+ *  SDK InputValidationError text is the whole point of a failed
+ *  parameterless Write). */
+function WriteRawView({ input, toolUseId, searchQuery, activeMatchIdx }: {
+  input?: Record<string, unknown>
+  toolUseId?: string
+  searchQuery?: string
+  activeMatchIdx?: number
+}) {
+  const result = useToolResult(toolUseId)
+  const resultEntering = useEnterOnArrival(result)
+  return (
+    <div className="tool-card file-card-raw">
+      <div className="file-card-raw-body">
+        <div className="tool-input">{formatJson(input)}</div>
       </div>
-    </ToolCard>
+      <WriteReopenRow toolUseId={toolUseId} />
+      {result && <ToolResultSection result={result} entering={resultEntering} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />}
+    </div>
+  )
+}
+
+/** Self-gating "Review permission" row — the only path back to a parked
+ *  permission dialog after it has been minimized. ToolCard renders the
+ *  same chip in its actions cluster; the Write card owns its innards, so
+ *  it mirrors that behaviour here. Renders nothing otherwise. */
+function WriteReopenRow({ toolUseId }: { toolUseId?: string }) {
+  const { minimizedPermissionToolUseIds, onReopenPermission } = useReopenQuestion()
+  if (!toolUseId || !minimizedPermissionToolUseIds.has(toolUseId)) return null
+  return (
+    <div className="file-card-reopen">
+      <button type="button" className="tool-card-perm-reopen" onClick={() => onReopenPermission(toolUseId)}>
+        Review permission
+      </button>
+    </div>
+  )
+}
+
+const FileSizeLine = memo(function FileSizeLine({ content }: { content: string }) {
+  const lines = content.split('\n').length
+  const bytes = new TextEncoder().encode(content).length
+  return (
+    <span className="file-card-sub">
+      {lines} line{lines === 1 ? '' : 's'} · {formatBytes(bytes)}
+    </span>
   )
 })
 

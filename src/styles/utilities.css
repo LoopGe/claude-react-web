@@ -508,8 +508,9 @@
 }
 /* The one content wrapper under the horizontally-scrolling
    `.tool-card-diff .tool-card-body` in every shape (direct child for
-   Write/NotebookEdit; inside .edit-diff-details for Edit). `min-width:
-   max-content` stretches it to the full scroll width so the chunk label's
+   NotebookEdit; inside .edit-diff-details for Edit — the Write tool left
+   this system with the compact file card and renders no diff body).
+   `min-width: max-content` stretches it to the full scroll width so the chunk label's
    dashed rule and the truncation block's dashed border follow wide
    `.diff-line` rows past the original viewport edge (the same hard-edge
    artifact .diff-line's own min-width: max-content fixes for the rows).

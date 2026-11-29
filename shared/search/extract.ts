@@ -134,8 +134,11 @@ function editDiffText(oldString: string, newString: string): string {
  *  this per-block to rebase the active-match index, so the two MUST stay
  *  aligned: same text, same order. Edit/MultiEdit index only del+add lines
  *  (the modifications) because the rendered Edit diff's context lines come
- *  from async server hunks not available at ingest; Write/NotebookEdit are
- *  pure additions so their full content is indexed. */
+ *  from async server hunks not available at ingest; NotebookEdit renders its
+ *  new_source as a pure-additions diff, so its full content is indexed.
+ *  Write renders the compact file card — no content on screen — so it
+ *  indexes nothing (indexing it would count matches the renderer can never
+ *  reach; the card's click opens the live file preview instead). */
 export function extractToolUseDiffText(input: unknown, name: unknown): string {
   if (!input || typeof input !== 'object') return ''
   const i = input as Record<string, unknown>
@@ -161,7 +164,14 @@ export function extractToolUseDiffText(input: unknown, name: unknown): string {
     return parts.join('\n\n')
   }
   if (name === 'Write') {
-    return typeof i.content === 'string' ? i.content : ''
+    // Neither render branch draws searchable content: the compact card
+    // (usable path) shows no text, and the path-less fallback shows
+    // formatJson — escaped JSON, not the raw string — so matching it
+    // against indexed raw text could never light up either. Counted-but-
+    // unreachable is the failure this exclusion prevents; the fallback's
+    // visible-uncounted direction matches the non-object branch's
+    // long-standing contract.
+    return ''
   }
   if (name === 'NotebookEdit') {
     // delete-mode carries no new content to search.

@@ -157,11 +157,12 @@ describe('message search segments', () => {
   })
 
   it('keeps existing tool diff and system error sources', () => {
-    const diff = extractMessageSearchSegments({
+    // A compact-card Write (usable file_path) drops out of the input-diff
+    // sources; its content no longer renders (extractToolUseDiffText → '').
+    expect(extractMessageSearchSegments({
       type: 'assistant',
-      message: { content: [{ type: 'tool_use', name: 'Write', input: { content: 'const answer = 42' } }] },
-    })
-    expect(diff).toEqual([{ type: 'text', text: 'const answer = 42' }])
+      message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: 'a.ts', content: 'const answer = 42' } }] },
+    })).toEqual([])
     expect(extractMessageSearchSegments({ type: 'system', subtype: 'error', error: 'boom' })).toEqual([
       { type: 'text', text: 'boom' },
     ])

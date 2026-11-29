@@ -404,7 +404,7 @@ describe('routeSplitItemOrdinal', () => {
     input: { old_string: 'alpha needle', new_string: 'beta needle' },
   })
   const write = (id: string, content: string) => ({
-    type: 'tool_use', id, name: 'Write', input: { content },
+    type: 'tool_use', id, name: 'Write', input: { file_path: `w-${id}.md`, content },
   })
   const read = (id: string) => ({ type: 'tool_use', id, name: 'Read', input: {} })
 
@@ -439,9 +439,18 @@ describe('routeSplitItemOrdinal', () => {
   })
 
   it('thinking blocks contribute zero matches (ordinal skips to the tool run)', () => {
-    const msg = mixedMsg('m', [thinking('needle needle'), write('w1', 'needle')])
+    const msg = mixedMsg('m', [thinking('needle needle'), edit('e1')])
     const runs = splitMixedAssistantMessage(msg)!
     expect(routeSplitItemOrdinal(msg, runs, new Map(), 0, 'needle')).toEqual({ runIndex: 1, localOrdinal: 0 })
+  })
+
+  it('Write content contributes zero matches (the compact card renders none)', () => {
+    // Indexer/renderer alignment: WriteToolView draws no content, so
+    // extractToolUseDiffText yields nothing for Write — a match here is
+    // not addressable and must not occupy an ordinal slot.
+    const msg = mixedMsg('m', [text('intro'), write('w1', 'needle')])
+    const runs = splitMixedAssistantMessage(msg)!
+    expect(routeSplitItemOrdinal(msg, runs, new Map(), 0, 'needle')).toBeNull()
   })
 
   it('accumulates result offsets across several tools within one run', () => {

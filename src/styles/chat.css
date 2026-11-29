@@ -2670,6 +2670,154 @@ button.msg-file-chip {
   font-variant-numeric: tabular-nums;
 }
 
+/* --- Compact file card (the Write tool's transcript card) --------------
+   Two-line file card: type glyph + basename over a static size line; the
+   whole card is the open-in-preview affordance (see WriteFileCard). The
+   DOM element carries the .tool-card class ON PURPOSE — the bubble-width
+   `:has` rule, the inter-card margin rhythm, the overflow corner clip and
+   the grouped-surface lifts all hang off that family contract — the
+   compact card is a tool card that paints its own innards (no
+   header/body/diff). Its one override is the flat --bg ground: the mock
+   reads as a hole in the lifted --bg-elev assistant bubble, the same
+   polarity bare .tool-card bodies keep (tool-card-polarity.test.ts),
+   lifted again inside the .tool-group-body (rule below). Radius role:
+   card face md (re-declared for the role table); glyph = in-card tile sm.
+   Glyph tints are the established hue-over-transparent mix (controls.css
+   pattern) and the *-text inks already clear 4.5:1 on every flat surface
+   the tint composites onto — no new colour tokens. */
+.file-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--radius-md);
+  text-align: left;
+}
+
+.file-card.tool-card {
+  background: var(--bg);
+}
+
+/* The two-line area is the open-in-preview hit target: a button when a
+   resource-link context exists, an inert div otherwise. Square corners
+   are fine — the shell's overflow clip owns the rounding. */
+.file-card-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+button.file-card-main {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+button.file-card-main:hover {
+  background: var(--btn-hover-bg);
+}
+
+/* Row tail: the minimized-permission reopen chip (both render branches).
+   The card-action convention right-aligns every action; the compact card
+   has no header cluster to host one, so the chip rides its own row at the
+   trailing edge instead — same visual contract as .tool-card-actions. */
+.file-card-reopen {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+/* JSON fallback (path-less / malformed input): raw body on the tool-card
+   surface, result section below it. */
+.file-card-raw-body {
+  padding: var(--space-1-5) var(--space-2-5);
+  min-width: 0;
+}
+
+/* Lift the compact card INSIDE a group the way bare tool-card bodies lift.
+   Three-class selector so it out-specifies the .file-card.tool-card hole
+   override structurally — tool-card-polarity.test.ts pins this, order in
+   this file must not decide it. */
+.tool-group-body .file-card.tool-card {
+  background: var(--bg-elev);
+}
+
+/* Live tool status (running / done / failed) rides the shared
+   .tool-status dot at the card's tail: the old ToolCard badge, kept so a
+   failed Write cannot read as a success. */
+.file-card .tool-status-compact {
+  flex: none;
+  margin-left: auto;
+}
+
+.file-glyph {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.file-glyph-doc {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-text);
+}
+
+.file-glyph-code {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok-text);
+}
+
+.file-glyph-data {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn-text);
+}
+
+.file-glyph-style {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger-text);
+}
+
+.file-glyph-shell,
+.file-glyph-other {
+  background: color-mix(in srgb, var(--fg-muted) 16%, transparent);
+  color: var(--fg-muted);
+}
+
+.file-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.file-card-name {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-card-sub {
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* --- Shared inline prose chip (T1) -------------------------------------
    The text-flow chip family: sent mentions / quotes + the composer's paste /
    mention / quote chips. Surface only (tight square-ish radius, hairline

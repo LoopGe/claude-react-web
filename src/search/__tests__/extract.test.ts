@@ -187,8 +187,13 @@ describe('extractToolUseDiffText', () => {
     )).toBe('x\ny\n\nq\nQ')
   })
 
-  it('Write: full content', () => {
-    expect(extractToolUseDiffText({ content: 'line1\nline2' }, 'Write')).toBe('line1\nline2')
+  it('Write: nothing indexed in either render branch', () => {
+    expect(extractToolUseDiffText({ file_path: 'a.ts', content: 'line1\nline2' }, 'Write')).toBe('')
+    // The path-less fallback shows formatJson — escaped JSON text, not the
+    // raw content — so it is NOT searchable text either (visible-but-
+    // uncounted, the same contract the non-object fallback has always had;
+    // counted-but-unreachable is the direction that must never happen).
+    expect(extractToolUseDiffText({ content: 'line1\nline2' }, 'Write')).toBe('')
   })
 
   it('NotebookEdit: new_source (replace/insert)', () => {
@@ -226,13 +231,15 @@ describe('extractMessagePlainText tool_use integration', () => {
     expect(extractMessagePlainText(msg)).toBe('editing now\n\nbar\nBAR\n\ndone')
   })
 
-  it('Write tool_use contributes its content', () => {
+  it('Write tool_use contributes nothing (indexer/renderer alignment)', () => {
+    // The compact file card never renders content — indexing it would
+    // produce counted-but-unreachable search matches.
     const msg = {
       type: 'assistant',
       message: { content: [
         { type: 'tool_use', name: 'Write', input: { file_path: 'a.ts', content: 'export const x = 1' } },
       ] },
     } as unknown as SdkMessage
-    expect(extractMessagePlainText(msg)).toBe('export const x = 1')
+    expect(extractMessagePlainText(msg)).toBe(null)
   })
 })

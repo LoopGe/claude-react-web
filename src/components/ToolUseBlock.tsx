@@ -1,10 +1,16 @@
 // Structured rendering for tool_use blocks.
 //
 // Dispatches by tool name to provide rich views for Edit/Write/Bash/Read
-// /etc., falling back to raw JSON for unknown tools.  Every concrete view
-// is wrapped in <ToolCard> (see ToolCard.tsx) so they share the same
+// /etc., falling back to raw JSON for unknown tools.  Nearly every concrete
+// view is wrapped in <ToolCard> (see ToolCard.tsx) so they share the same
 // chrome — icon, title, chip row, status badge, copy button — and the UI
-// stays consistent across the dispatch table.
+// stays consistent across the dispatch table.  The exception is Write,
+// which paints its own innards as the compact file card (EditWriteViews
+// .tsx): no header/body/diff, the card itself opens the file preview —
+// but its root still carries the .tool-card class, so the family's width,
+// rhythm, clip and grouped-lift rules apply, and it keeps the shared
+// ToolStatusBadge + ToolResultSection so tool status and results stay
+// visible.
 //
 // Three tools have their *own* card wrappers because they carry their own
 // lifecycle that doesn't map onto the generic running/success/error model

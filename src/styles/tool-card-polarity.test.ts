@@ -37,4 +37,20 @@ describe('tool-card ground polarity', () => {
     expect(rule, 'grouped hover rule missing').toBeTruthy()
     expect(rule!.decls.background).toBe('var(--bg-elev-2)')
   })
+
+  it('keeps the compact Write card ground polarity order-proof', () => {
+    // The Write card joins the .tool-card family in the DOM but paints the
+    // flat --bg hole (chat.css). Its grouped lift must OUT-SPECIFY the hole
+    // override structurally (three classes), not win by source order in
+    // chat.css — a re-sort of that file would otherwise silently
+    // re-flatten the card into the group well (the same failure this whole
+    // file exists to stop, one file over).
+    const chat = parseBlocks(readCss('chat.css'))
+    const hole = chat.find((b) => b.sel === '.file-card.tool-card')
+    expect(hole, '.file-card.tool-card hole rule missing').toBeTruthy()
+    expect(hole!.decls.background).toBe('var(--bg)')
+    const lift = chat.find((b) => b.sel === '.tool-group-body .file-card.tool-card')
+    expect(lift, '.tool-group-body .file-card.tool-card lift rule missing').toBeTruthy()
+    expect(lift!.decls.background).toBe('var(--bg-elev)')
+  })
 })

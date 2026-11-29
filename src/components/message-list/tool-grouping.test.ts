@@ -218,4 +218,24 @@ describe('groupMayMatchSearch', () => {
     const strBlock = toolBlock('c', 'Edit', { old_string: 'hello', new_string: 'world' })
     expect(groupMayMatchSearch([strBlock], 'hello')).toBe(true)
   })
+
+  it('Write content does NOT expand the group (the compact card renders none)', () => {
+    const write = toolBlock('w1', 'Write', { file_path: 'a.md', content: 'needle only in content' })
+    // Indexer/renderer alignment: content that no longer renders must not
+    // force a group open onto nothing.
+    expect(groupMayMatchSearch([write], 'needle')).toBe(false)
+    // …while the still-rendered basename keeps matching. The DIR text is
+    // gone from the compact card too — a dir-only query must not expand.
+    expect(groupMayMatchSearch([write], 'a.md')).toBe(true)
+    const deep = toolBlock('w2', 'Write', { file_path: '/repo/docs/a.md', content: 'x' })
+    expect(groupMayMatchSearch([deep], 'docs')).toBe(false)
+    expect(groupMayMatchSearch([deep], 'a.md')).toBe(true)
+    expect(groupMayMatchSearch([write], 'write')).toBe(true)
+    const withResult = new Map([['w1', { content: 'File created successfully at /repo/a.md — needle', isError: false }]])
+    expect(groupMayMatchSearch([write], 'needle', withResult)).toBe(true)
+    // Neither branch indexes content: the path-less fallback shows escaped
+    // JSON (not searchable text), matching extractToolUseDiffText exactly.
+    const pathless = toolBlock('w3', 'Write', { content: 'needle only in content' })
+    expect(groupMayMatchSearch([pathless], 'needle')).toBe(false)
+  })
 })
