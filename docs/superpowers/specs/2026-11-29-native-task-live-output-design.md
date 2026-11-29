@@ -88,7 +88,8 @@ Two existing patterns this design reuses verbatim:
   cannot serve it. The 2026-11-14 upstream probes are still the gate there.
 - **No uncapped terminal result.** A finished shell still reports its
   head+tail `CappedOutput` text; the ring does not replace the canonical
-  result. Extending the paged result to a spool file is Phase 2.
+  result. Extending the paged result to a spool file is Phase 2
+  ([design](./2026-11-29-native-task-output-phase2-design.md)).
 - **No foreground tool-card peek.** A running foreground Bash card in the
   transcript does not grow an output area in this phase.
 - **No Workflow output** — native has no Workflow tool (separate gap).
@@ -112,9 +113,11 @@ New `server/providers/native/task-output-ring.ts`:
   regresses and offsets are never re-based, so a client can always tell
   "before earliest = lost" from "between at and earliest = contiguous".
 - Chunk granularity: adjacent same-channel bytes merge into chunks of up to
-  4 KiB; a hard cap of 2048 chunks merges the oldest same-channel chunk into
-  its neighbour rather than growing the count. This keeps a byte-at-a-time
-  writer (`yes`, `dd` progress ticks) from creating one object per byte.
+  4 KiB; a hard cap of 4096 chunks drops the oldest chunk and advances
+  `earliest` (merging across a gap would be dishonest). This keeps a
+  byte-at-a-time writer (`yes`, `dd` progress ticks) from creating one object
+  per byte, and bounds the case where alternating one-byte channels never
+  merge.
 - Decoding: one streaming `TextDecoder('utf-8', { fatal: false })` per
   channel so multi-byte characters split across pipe chunks are not
   mangled. A chunk's `text` may be empty (partial code point) while the
@@ -242,7 +245,7 @@ New `src/hooks/useTaskOutputStore.ts` (framework-free model, hook wrapper):
 - `hasOutputLane = liveOutputSupported && (shell | monitor)`, where
   `liveOutputSupported` is `SessionInfo.taskOutputStreamSupported !== false`
   passed down from `Chat.tsx`. The row gets its own output toggle beside the
-  result toggle: "Watch output" while running, "Show output" once terminal
+  result toggle: "Watch output" while running, "Show tail" once terminal
   (a settled run still serves its retained tail).
 - Body: `TaskLiveOutput` — a leaf component that owns the store subscription
   (mounted only while its toggle is open) so the row never re-renders per
@@ -286,48 +289,60 @@ New `src/hooks/useTaskOutputStore.ts` (framework-free model, hook wrapper):
 6. **Keep `CappedOutput` untouched.** The model-facing result and the 30k
    cap stay exactly as they are; the live channel is observational only.
 
-## Left to the builder
+## Settled during implementation
 
-- Exact `TaskOutputRing` API shape (`push/readFrom/close`) and whether the
-  flush scheduler lives in the manager or the ring.
-- Whether `channels` on the reset frame is worth carrying (it lets the UI
-  label stdout/stderr tabs later); if unused, drop it.
-- Metrics: an optional `native_task_output_bytes` gauge and subscriber count,
-  or none.
-- Whether a monitor's WS-target frames should ever feed the ring (currently
-  no byte lane).
+The draft left four choices open; the build decided them:
+
+- **Ring API**: `push(channel, bytes)` / `readFrom(from?)` / `close()`, with
+  `total` / `earliest` / `isClosed` getters. The flush scheduler lives in
+  `NativeTaskManager` (`armOutputFlush` / `flushOutput` / `closeOutput`), not
+  in the ring — the ring stays a passive neutral core.
+- **`channels` on the frame**: dropped. The wire carries per-chunk `channel`
+  only; no consumer needed a channel list, and a reset frame's `channels` is
+  derivable from its chunks.
+- **Metrics**: none. No gauge, no subscriber count.
+- **Monitor**: only command-target stdout feeds the ring (re-encoded to
+  UTF-8 bytes); a WS-target monitor has no byte lane and pushes nothing.
 
 ## Test plan
 
-- `task-output-ring.test.ts` (unit): offset monotonicity across channels;
-  overflow advances `earliest` without re-basing `total`; `from` below
-  `earliest` → `lossy`; `from` above `total` → `cursorAhead`; multi-byte
-  character split across two pushes decodes once, at the later `at`;
-  chunk-count cap merges instead of growing.
-- `task-manager.test.ts`: pushOutput stores; subscribe returns reset then
-  increments; no subscribers → no timer armed; flush coalescing caps at
-  32 KiB and marks `lossy`; settle flushes + `closed` frame + iterable end;
-  unknown/agent task → null; ring freed on terminal prune, retained until
-  then.
-- `frame-bridge.test.ts`: subscribe validation (missing `taskId` → error),
-  duplicate subscribe re-pushes the snapshot, unsubscribe stops the channel,
-  unknown task surfaces as an `error` frame, and the message channel is
-  unaffected.
-- `task-output-source.test.ts`: provider dispatch (native ok, claude →
-  unavailable), dormant session → null without resuming.
-- `useTaskOutputStore.test.tsx`: reset replaces, increments append, 128 KiB
-  tail drop sets `truncatedHead`, out-of-order/duplicate `at` ignored, gap
-  sets `lossy`.
-- `TasksPanel` tests: running shell row shows "Live output"; hidden panel
-  unsubscribes (no subscribe frame while `panelVisible=false`); terminal
-  switches to "Show output"; running subagent row shows the transcript button.
-- Native e2e (`e2e-background.test.ts`): a backgrounded command emitting
-  lines over time, subscribed through `SessionManager`, receives chunks
-  before the process exits; after settle the final frame is `closed` and the
-  tool result is unchanged.
+- `server/providers/native/task-output-ring.test.ts` (9 cases): one
+  run-level byte axis across channels; merge only within a channel and only
+  up to 4 KiB; overflow advances `earliest` without re-basing `total` (and
+  needs alternating channels to overflow, since same-channel pushes merge);
+  `from` above `total` → `cursorAhead`; a code point split across two pushes
+  decodes once, on the later chunk; handed-out snapshots are never mutated;
+  the chunk-count cap drops instead of merging across a gap; `close()` drains
+  each decoder and refuses later pushes (a residual that ends mid-code-point
+  becomes U+FFFD — pinned).
+- `task-manager.test.ts` (5 added cases): snapshot → increment → `closed`
+  under fake timers; subscribing after settle yields snapshot + `closed` +
+  end; unknown id and subagent run → `null`; bytes after settle are ignored;
+  unsubscribe stops delivery.
+- `server/frame-bridge.test.ts` (`SessionConnection: task-output channel`):
+  forwards subscribe → reset / increment / closed, duplicate subscribe is a no-op,
+  unsubscribe stops the channel, close() releases every channel, an
+  unavailable source and a throwing source each surface as `error` frames.
+- `src/hooks/useWsHub.test.tsx`: ref-counted per `(session, task)` — one
+  frame for two holders, re-asked on reconnect, released per run.
+- `src/hooks/useTaskOutputStore.test.ts` (5 pure-fold cases): increments
+  append; `reset` replaces; a server `lossy` inserts the gap marker and
+  latches; `closed` ends the live dot without dropping text; the 128 KiB cap
+  head-drops.
+- `TasksPanel.test.tsx` (4 cases): "Watch output" mounts the pane
+  subscription; `liveOutputSupported: false` hides the lane; a RUNNING
+  subagent row can open the transcript; a claude-shaped session cannot.
+- No native e2e was added: the wire path is covered by the frame-bridge and
+  manager suites, and `record.result` is untouched by construction.
 
 ## Files touched
 
+- `shared/task-output.ts` (new) — channel vocabulary, three budgets,
+  `TaskOutputChunk` / `TaskOutputDelta` / `TaskOutputSnapshot`,
+  `trimTaskOutputChunks`.
+- `shared/ws-protocol.ts`, `server/ws-protocol.ts`, `src/ws-types.ts` — the
+  two subscribe frames and `task-output`.
+- `shared/session-info.ts` — `taskOutputStreamSupported` (three-state).
 - `server/providers/native/task-output-ring.ts` (new) + test.
 - `server/providers/native/tools/types.ts` — `ToolContext.onOutput`.
 - `server/providers/native/loop.ts` — ctx wiring.
@@ -335,18 +350,15 @@ New `src/hooks/useTaskOutputStore.ts` (framework-free model, hook wrapper):
 - `server/providers/native/task-manager.ts` — ring lifecycle, subscribe,
   flush scheduler.
 - `server/providers/native/native-session.ts` — `subscribeTaskOutput`.
-- `server/task-output-source.ts` (new, dispatcher) +
-  `server/providers/native-task-output-source.ts` (new).
-- `server/session-manager.ts` — `subscribeLiveTaskOutput`,
-  `resolveTaskOutputProvider`.
-- `shared/ws-protocol.ts`, `server/ws-protocol.ts` — two subscribe frames,
-  one server frame.
-- `server/frame-bridge.ts` — channel cases.
-- `server/cli.ts` — wire the dispatcher into `attachWebSocket` deps.
-- `src/hooks/useWsHub.ts` — ref-counted `subscribeTaskOutput`.
+- `server/providers/types.ts`, `server/providers/claude/claude-provider.ts`
+  — handle method + `supportsTaskOutputStream`.
+- `server/session-manager.ts` (+ 3 test fixtures) — `subscribeTaskOutput`,
+  capability projection.
+- `server/frame-bridge.ts` + test — channel cases and per-connection release.
+- `src/hooks/useWsHub.ts` + test — ref-counted `subscribeTaskOutput`.
 - `src/hooks/useTaskOutputStore.ts` (new) + test.
-- `src/components/TasksPanel.tsx` — live toggle, `TaskLiveOutput`,
-  transcript gate.
-- `src/styles/chat.css` — tail view + truncation band (theme variables).
-- Decision record on implementation:
+- `src/components/TaskLiveOutput.tsx` (new), `TasksPanel.tsx` + test,
+  `Chat.tsx` (capability prop).
+- `src/styles/tasks-panel.css` — `.task-output*`, `.tasks-row-output-toggle`.
+- Decision record:
   `.agents/notes/implemented/feature/2026-11-29-native-task-live-output.md`.
