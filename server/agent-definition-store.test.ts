@@ -40,6 +40,24 @@ describe('AgentDefinitionStore', () => {
     expect(defs.reviewer).toHaveProperty('prompt', 'You are a reviewer.')
   })
 
+  it('keeps native-only hooks on disk but strips them from the SDK payload', () => {
+    const hooks = { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo hi' }] }] }
+    store.upsert(baseDef({ hooks }))
+    expect(store.get('reviewer')?.hooks).toEqual(hooks)
+    expect(store.getEnabledDefinitions().reviewer).not.toHaveProperty('hooks')
+    const coerced = coerceStoredAgentDefinition(baseDef({ hooks }))
+    expect(coerced?.hooks).toEqual(hooks)
+  })
+
+  it('coerceStoredAgentDefinition strips invalid hooks but keeps the agent', () => {
+    const bad = coerceStoredAgentDefinition(baseDef({ hooks: { PreToolUse: 'nope' } }))
+    expect(bad).not.toBeNull()
+    expect(bad).not.toHaveProperty('hooks')
+    const unknown = coerceStoredAgentDefinition(baseDef({ hooks: { MadeUpEvent: [] } }))
+    expect(unknown).not.toBeNull()
+    expect(unknown).not.toHaveProperty('hooks')
+  })
+
   it('coerceStoredAgentDefinition rejects malformed entries', () => {
     expect(coerceStoredAgentDefinition({ name: 'x' })).toBeNull() // missing prompt/description
     expect(coerceStoredAgentDefinition(baseDef({ prompt: '' }))).toBeNull()

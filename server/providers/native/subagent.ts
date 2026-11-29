@@ -347,6 +347,23 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
         attachmentProjection: deps.attachmentProjection,
         system: nestedSystem,
         emitResult: false,
+        // The nested tool loop now reaches the session's hook engine: session
+        // hooks apply inside a subagent (as they do in the CLI), stamped with
+        // this run's agent identity and sidechain parent. The main-thread Stop
+        // hook is suppressed — the Agent runner dispatches SubagentStop after
+        // runTurn returns.
+        agent: { id: ctx.toolUseId, type: agentType },
+        suppressStopHook: true,
+        ...(deps.dispatchHook
+          ? {
+              dispatchHook: (event, input, hookCtx) => deps.dispatchHook!(event, input, {
+                ...hookCtx,
+                parentToolUseId: ctx.toolUseId,
+                transcript: nestedHistory,
+                ...(profile?.hooks ? { agentHooks: profile.hooks } : {}),
+              }),
+            }
+          : {}),
       }
       let turn: Awaited<ReturnType<typeof runTurn>>
       try {
@@ -366,7 +383,12 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
             toolName,
             label: description || requested || 'Subagent',
             depth: 1,
-            profile: profile ? structuredClone(profile) : null,
+            // Hooks are runtime scope, not part of the durable descriptor:
+            // the session-log parser's profile schema has no hooks slot and
+            // the config already lives on the agent definition.
+            profile: profile
+              ? structuredClone({ ...profile, hooks: undefined })
+              : null,
             timestamp,
           },
         })
@@ -419,7 +441,13 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
             agent_id: ctx.toolUseId,
             agent_type: agentType,
             last_assistant_message: lastReport(assistantTexts),
-          }, { signal: ctx.signal, hasContext: true, parentToolUseId: ctx.toolUseId, transcript: nestedHistory })
+          }, {
+            signal: ctx.signal,
+            hasContext: true,
+            parentToolUseId: ctx.toolUseId,
+            transcript: nestedHistory,
+            ...(profile?.hooks ? { agentHooks: profile.hooks } : {}),
+          })
           // continue:false overrides exit-2 (RS §2.3); a maxTurns-capped turn
           // ends regardless (the Stop seam's maxTurns precedence).
           if (turn.isError || stopDecision.continue === false) break

@@ -7,6 +7,7 @@ import {
 import { api } from '../../hooks/useApi'
 import type { StoredAgentDefinition } from '../../types'
 import { formatError } from '../../utils/format-error'
+import { validateSessionHooksConfig } from '../../../shared/hooks'
 
 const EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 const MEMORY_OPTIONS = ['user', 'project', 'local'] as const
@@ -73,6 +74,8 @@ interface FormState {
   observer: string
   observerMessage: string
   criticalSystemReminder_EXPERIMENTAL: string
+  /** JSON text; parsed + schema-validated on submit. */
+  hooks: string
 }
 
 function emptyForm(): FormState {
@@ -95,6 +98,7 @@ function emptyForm(): FormState {
     observer: '',
     observerMessage: '',
     criticalSystemReminder_EXPERIMENTAL: '',
+    hooks: '',
   }
 }
 
@@ -118,6 +122,7 @@ function fromDef(def: StoredAgentDefinition): FormState {
     observer: def.observer ?? '',
     observerMessage: def.observerMessage ?? '',
     criticalSystemReminder_EXPERIMENTAL: def.criticalSystemReminder_EXPERIMENTAL ?? '',
+    hooks: def.hooks ? JSON.stringify(def.hooks, null, 2) : '',
   }
 }
 
@@ -148,6 +153,23 @@ function buildData(f: FormState): Record<string, unknown> {
   if (f.maxTurns !== '') data.maxTurns = Number(f.maxTurns)
   data.background = f.background
   data.omitClaudeMd = f.omitClaudeMd
+  if (f.hooks.trim()) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(f.hooks)
+    } catch {
+      throw new Error('Hooks must be valid JSON')
+    }
+    const validation = validateSessionHooksConfig(parsed)
+    if (!validation.ok) {
+      throw new Error(`Hooks: ${validation.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`)
+    }
+    data.hooks = parsed
+  } else {
+    // Blank explicitly clears on PUT (the server treats JSON null as delete);
+    // omit would leave a previously stored config in place.
+    data.hooks = null
+  }
   return data
 }
 
@@ -222,7 +244,13 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
     // Validate the assembled payload (empty optionals omitted), not the raw
     // form state — otherwise unset optional strings (`''`) would be rejected
     // as invalid even though they're dropped from the payload.
-    const data = buildData(form)
+    let data: Record<string, unknown>
+    try {
+      data = buildData(form)
+    } catch (e) {
+      setError(formatError(e))
+      return
+    }
     const err = validateAgentDefinition(data)
     if (err) {
       setError(err)
@@ -390,6 +418,17 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
             rows={3}
             value={form.criticalSystemReminder_EXPERIMENTAL}
             onChange={(e) => set('criticalSystemReminder_EXPERIMENTAL', e.target.value)}
+          />
+        </label>
+        <label className="settings-field">
+          <span title="Hooks run only while this subagent is active. Native provider only — the Claude CLI programmatic agent schema has no hooks slot, so this field is ignored there.">
+            Hooks (native only)
+          </span>
+          <textarea
+            rows={8}
+            placeholder={'{\n  "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "..." }] }]\n}'}
+            value={form.hooks}
+            onChange={(e) => set('hooks', e.target.value)}
           />
         </label>
       </details>

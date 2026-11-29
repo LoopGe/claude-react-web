@@ -27,6 +27,8 @@ export interface NativeAgentProfile {
   permissionMode?: StoredAgentDefinition['permissionMode']
   maxTurns?: StoredAgentDefinition['maxTurns']
   effort?: NativeAgentEffortLevel
+  /** Native-only hook config scoped to this agent's runs. */
+  hooks?: StoredAgentDefinition['hooks']
 }
 
 export interface NativeAgentBase {

@@ -15,9 +15,11 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NativeProvider } from '../native-provider.js'
+import { AgentDefinitionStore } from '../../../agent-definition-store.js'
 import { makeNativePorts } from '../../native-host-adapters.js'
 import type { CanonicalEvent } from '../canonical.js'
 import type { SessionHooksConfig } from '../../../../shared/hooks.js'
+import type { StoredAgentDefinition } from '../../../../shared/agent-definitions.js'
 import type { Frame } from '../../native-frames.js'
 
 const AGENT_TOOL_ID = 'agent-call-1'
@@ -124,9 +126,16 @@ interface TurnOutcome {
 
 /** Drive one Agent launch through the real provider + nested runner with the
  *  given hooks config and scripted rounds. */
-async function runAgentTurn(opts: { hooks?: SessionHooksConfig; scripts: CanonicalEvent[][] }): Promise<TurnOutcome> {
+async function runAgentTurn(opts: {
+  hooks?: SessionHooksConfig
+  scripts: CanonicalEvent[][]
+  agentDef?: StoredAgentDefinition
+}): Promise<TurnOutcome> {
   const dir = await tempDir('subagent-hooks-')
-  const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+  const agentStore = new AgentDefinitionStore({ stateDir: dir })
+  await agentStore.load()
+  if (opts.agentDef) agentStore.upsert(opts.agentDef)
+  const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }), agentStore })
   const requests: RecordedRequest[] = []
   const scripts = [...opts.scripts]
   ;(provider as unknown as { _testStream: unknown })._testStream = async function* (
@@ -341,5 +350,116 @@ describe('sidechain parent attribution (T7 carry-forward)', () => {
     const stopFrames = hookFrames.filter((f) => f.hook_event === 'Stop')
     expect(stopFrames).toHaveLength(2)
     expect(stopFrames.every((f) => f.parent_tool_use_id == null)).toBe(true)
+  }, 30_000)
+})
+
+describe('nested tool hook dispatch', () => {
+  it('runs session tool hooks inside a subagent with agent identity and suppresses Stop', async () => {
+    const hooks: SessionHooksConfig = {
+      PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: recordCommand('pre.jsonl'), shell: 'bash' }] }],
+      Stop: [{ matcher: '', hooks: [{ type: 'command', command: recordCommand('stop.jsonl'), shell: 'bash' }] }],
+    }
+    const { dir, frames } = await runAgentTurn({
+      hooks,
+      scripts: [
+        toolUseTurn(AGENT_TOOL_ID, 'Agent', JSON.stringify({ description: 'd', prompt: 'nested-task' })),
+        toolUseTurn('nested-bash-1', 'Bash', JSON.stringify({ command: 'echo hi', description: 'echo' })),
+        textTurn('nested-report'),
+        textTurn('parent-done'),
+      ],
+    })
+    const pre = await recordedInputs(dir, 'pre.jsonl')
+    expect(pre).toHaveLength(1)
+    expect(pre[0]).toMatchObject({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      agent_id: AGENT_TOOL_ID,
+      agent_type: 'general-purpose',
+    })
+    // The nested run must not dispatch the main-thread Stop; only the parent's
+    // own turn-end Stop runs, and its activity stays on the main thread.
+    const stop = await recordedInputs(dir, 'stop.jsonl')
+    expect(stop).toHaveLength(1)
+    const stopFrames = frames.filter(
+      (f) => (f as { subtype?: string }).subtype === 'hook_started' && (f as { hook_event?: string }).hook_event === 'Stop',
+    ) as Array<{ parent_tool_use_id?: string | null }>
+    expect(stopFrames.every((f) => f.parent_tool_use_id == null)).toBe(true)
+  }, 30_000)
+})
+
+describe('agent-definition hooks', () => {
+  const agentDef: StoredAgentDefinition = {
+    name: 'hooked-reviewer',
+    description: 'Reviewer with its own hooks',
+    prompt: 'Review carefully.',
+    enabled: true,
+    createdAt: 1,
+    updatedAt: 1,
+    hooks: {
+      PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: recordCommand('agent-pre.jsonl'), shell: 'bash' }] }],
+      Stop: [{ matcher: '', hooks: [{ type: 'command', command: recordCommand('agent-stop.jsonl'), shell: 'bash' }] }],
+    },
+  }
+
+  it('runs definition hooks only in that subagent, with Stop firing as SubagentStop', async () => {
+    const hooks: SessionHooksConfig = {
+      PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: recordCommand('session-pre.jsonl'), shell: 'bash' }] }],
+    }
+    const { dir, frames } = await runAgentTurn({
+      hooks,
+      agentDef,
+      scripts: [
+        toolUseTurn(AGENT_TOOL_ID, 'Agent', JSON.stringify({
+          description: 'd', prompt: 'nested-task', subagent_type: 'hooked-reviewer',
+        })),
+        toolUseTurn('nested-bash-1', 'Bash', JSON.stringify({ command: 'echo hi', description: 'echo' })),
+        textTurn('nested-report'),
+        textTurn('parent-done'),
+      ],
+    })
+    const agentPre = await recordedInputs(dir, 'agent-pre.jsonl')
+    expect(agentPre).toHaveLength(1)
+    expect(agentPre[0]).toMatchObject({ agent_id: AGENT_TOOL_ID, agent_type: 'hooked-reviewer', tool_name: 'Bash' })
+    // Session-level hooks keep firing in the same run.
+    expect(await recordedInputs(dir, 'session-pre.jsonl')).toHaveLength(1)
+    // The agent's Stop is its completion hook and runs under SubagentStop.
+    const agentStop = await recordedInputs(dir, 'agent-stop.jsonl')
+    expect(agentStop).toHaveLength(1)
+    expect(agentStop[0]).toMatchObject({ hook_event_name: 'SubagentStop', agent_type: 'hooked-reviewer' })
+    const subagentStopFrames = frames.filter(
+      (f) => (f as { subtype?: string }).subtype === 'hook_started'
+        && (f as { hook_event?: string }).hook_event === 'SubagentStop'
+        && (f as { parent_tool_use_id?: string | null }).parent_tool_use_id === AGENT_TOOL_ID,
+    )
+    expect(subagentStopFrames).toHaveLength(1)
+  }, 30_000)
+
+  it('does not leak agent hooks into a sibling subagent', async () => {
+    const sessionHooks: SessionHooksConfig = {
+      PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: recordCommand('session-pre.jsonl'), shell: 'bash' }] }],
+    }
+    const { dir, frames } = await runAgentTurn({
+      hooks: sessionHooks,
+      agentDef,
+      scripts: [
+        toolUseTurn('agent-a', 'Agent', JSON.stringify({
+          description: 'a', prompt: 'task-a', subagent_type: 'hooked-reviewer',
+        })),
+        toolUseTurn('bash-a', 'Bash', JSON.stringify({ command: 'echo a', description: 'a' })),
+        textTurn('report-a'),
+        toolUseTurn('agent-b', 'Agent', JSON.stringify({ description: 'b', prompt: 'task-b' })),
+        toolUseTurn('bash-b', 'Bash', JSON.stringify({ command: 'echo b', description: 'b' })),
+        textTurn('report-b'),
+        textTurn('parent-done'),
+      ],
+    })
+    expect(await recordedInputs(dir, 'agent-pre.jsonl')).toHaveLength(1)
+    expect(await recordedInputs(dir, 'session-pre.jsonl')).toHaveLength(2)
+    // Only agent A's completion dispatches its Stop-as-SubagentStop hook.
+    expect(await recordedInputs(dir, 'agent-stop.jsonl')).toHaveLength(1)
+    const stopFrames = frames.filter(
+      (f) => (f as { subtype?: string }).subtype === 'hook_started' && (f as { hook_event?: string }).hook_event === 'SubagentStop',
+    ) as Array<{ parent_tool_use_id?: string | null }>
+    expect(stopFrames.every((f) => f.parent_tool_use_id === 'agent-a')).toBe(true)
   }, 30_000)
 })

@@ -5,6 +5,7 @@
 import type { SessionInfoBase } from '../shared/session-info'
 import type { SupportedImageMediaType } from '../shared/image-media'
 import type { ImageAttachmentRef } from '../shared/image-attachment'
+import type { SessionHooksConfig } from '../shared/hooks'
 import {
   USER_SELECTABLE_PERMISSION_MODES,
   type SdkAgentPermissionMode,
@@ -678,4 +679,6 @@ export interface StoredAgentDefinition {
   observer?: string
   observerMessage?: string
   criticalSystemReminder_EXPERIMENTAL?: string
+  /** Native-provider-only hooks; ignored by the Claude CLI provider. */
+  hooks?: SessionHooksConfig
 }

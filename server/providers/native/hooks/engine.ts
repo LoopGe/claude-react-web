@@ -25,6 +25,7 @@ import type {
   HookRunRecord,
   HookRunStatus,
   HookRuntimeEvent,
+  SessionHooksConfig,
   HookType,
 } from '../../../../shared/hooks.js'
 import type { LoopDeps } from '../loop.js'
@@ -81,6 +82,11 @@ export interface HookDispatchContext {
    *  subagent dispatch seam passes its own nested history; main-thread seams
    *  omit it (the session wiring uses the live model history). */
   transcript?: readonly RequestMessage[]
+  /** The running subagent's own hook config. Built into a per-dispatch `agent`
+   *  source (lowest precedence), never stored on the engine, so concurrent
+   *  subagents cannot leak hooks into each other. Present only inside that
+   *  agent's run; absent on the main thread. */
+  agentHooks?: SessionHooksConfig
 }
 
 export interface HookEngineOptions {
@@ -429,8 +435,29 @@ export class HookEngine {
    *  event (matcher-agnostic superset). The session uses it to skip transcript
    *  materialization entirely on the common hook-less path; a group that exists
    *  but matches nothing only costs one cheap no-op materialize. */
-  hasConfiguredHooks(event: HookEvent): boolean {
-    return collectForEvent(this.opts.sources(), event).some((group) => group.hooks.length > 0)
+  hasConfiguredHooks(event: HookEvent, ctx?: HookDispatchContext): boolean {
+    return collectForEvent(this.sourcesFor(ctx), event).some((group) => group.hooks.length > 0)
+  }
+
+  /** Session sources plus, inside a subagent run, that agent's own config as
+   *  the lowest-precedence `agent` source. Per-dispatch construction keeps the
+   *  agent scope isolated across concurrent subagents. */
+  private sourcesFor(ctx: HookDispatchContext | undefined): readonly HookSource[] {
+    const base = this.opts.sources()
+    const hooks = ctx?.agentHooks
+    if (!hooks) return base
+    const agentSource: HookSource = {
+      kind: 'agent',
+      collect: (event) => {
+        const groups = [...(hooks[event] ?? [])]
+        // CLI semantics: an agent's `Stop` hook is its completion hook and
+        // fires as SubagentStop for that agent (the main-thread Stop stays
+        // session-scoped and never fires inside a subagent).
+        if (event === 'SubagentStop') groups.push(...(hooks.Stop ?? []))
+        return groups
+      },
+    }
+    return [...base, agentSource]
   }
 
   async dispatch(
@@ -439,7 +466,7 @@ export class HookEngine {
     ctx: HookDispatchContext,
   ): Promise<HookDecision> {
     // Fresh per-event collection (RS §12.3) — never a cached snapshot.
-    const groups = collectForEvent(this.opts.sources(), event)
+    const groups = collectForEvent(this.sourcesFor(ctx), event)
     const target = matcherTarget(event, input)
     const isToolEvent = TOOL_HOOK_EVENTS.has(event)
     const toolName = typeof input.tool_name === 'string' ? input.tool_name : ''

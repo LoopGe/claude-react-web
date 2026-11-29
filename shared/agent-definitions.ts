@@ -3,6 +3,7 @@
 // session pickers cannot diverge.
 
 import type { SdkAgentPermissionMode } from './permission-modes.js'
+import type { SessionHooksConfig } from './hooks.js'
 
 export {
   USER_SELECTABLE_PERMISSION_MODES as SDK_AGENT_PERMISSION_MODES,
@@ -118,4 +119,9 @@ export interface StoredAgentDefinition {
   permissionMode?: SdkAgentPermissionMode
   observer?: string
   observerMessage?: string
+  /** Native-provider-only hook config. NOT part of the SDK `AgentDefinition`
+   *  (neither `Options.agents` nor the CLI frontmatter schema has a hooks
+   *  slot), so the host store strips it from the SDK payload and only the
+   *  native agent scope dispatches it. The Claude CLI provider ignores it. */
+  hooks?: SessionHooksConfig
 }

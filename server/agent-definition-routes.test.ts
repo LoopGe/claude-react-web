@@ -51,6 +51,35 @@ describe('agent-definition routes', () => {
     const miss = await app.request(`${BASE}/nope`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: { prompt: 'x' } }) })
     expect(miss.status).toBe(404)
   })
+  it('persists native-only hooks and rejects invalid hook shapes', async () => {
+    const { app, store } = makeApp()
+    const hooks = { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command' as const, command: 'echo hi' }] }] }
+    let res = await app.request(BASE, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ data: { ...def('hooked'), hooks } }),
+    })
+    expect(res.status).toBe(201)
+    expect(store.get('hooked')?.hooks).toEqual(hooks)
+    res = await app.request(BASE, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ data: { ...def('bad'), hooks: { PreToolUse: 'nope' } } }),
+    })
+    expect(res.status).toBe(400)
+  })
+
+  it('clears hooks when the client sends JSON null', async () => {
+    const { app, store } = makeApp()
+    store.upsert(def('hooked'))
+    const withHooks = { PreToolUse: [{ matcher: '', hooks: [{ type: 'command' as const, command: 'echo hi' }] }] }
+    store.upsert({ ...store.get('hooked')!, hooks: withHooks })
+    const res = await app.request(`${BASE}/hooked`, {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ data: { hooks: null } }),
+    })
+    expect(res.status).toBe(200)
+    expect(store.get('hooked')).not.toHaveProperty('hooks')
+  })
+
   it('deletes a definition', async () => {
     const { app, store } = makeApp()
     store.upsert(def('reviewer'))

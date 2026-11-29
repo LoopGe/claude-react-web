@@ -8,6 +8,7 @@
 import { Hono } from 'hono'
 import { isSdkAgentPermissionMode, permissionModeList } from '../shared/agent-definitions.js'
 import { AgentDefinitionStore, coerceStoredAgentDefinition, type StoredAgentDefinition } from './agent-definition-store.js'
+import { validateSessionHooksConfig } from '../shared/hooks.js'
 import { HttpError, createErrorHandler } from './errors.js'
 import { safeJson } from './routes/index.js'
 
@@ -34,6 +35,15 @@ function applyUpdate(base: StoredAgentDefinition, patch: Record<string, unknown>
  *  load to preserve the agent; the write path must tell the client instead of
  *  silently saving a definition without the field they sent. */
 function coerceDef(def: StoredAgentDefinition): StoredAgentDefinition {
+  // A JSON `null` is the client's explicit "clear this field" (an omitted key
+  // leaves the base value in a PUT). Drop it before shape validation.
+  if ((def as { hooks?: unknown }).hooks === null) delete (def as { hooks?: unknown }).hooks
+  if (def.hooks !== undefined) {
+    const validation = validateSessionHooksConfig(def.hooks)
+    if (!validation.ok) {
+      throw new HttpError(400, `hooks: ${validation.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`)
+    }
+  }
   if (def.permissionMode !== undefined && !isSdkAgentPermissionMode(def.permissionMode)) {
     throw new HttpError(400, `permissionMode must be one of ${permissionModeList()}`)
   }

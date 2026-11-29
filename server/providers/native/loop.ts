@@ -29,6 +29,7 @@ import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
 import type { NativeProjectionOptions } from './attachment-projection.js'
 import type { HookDecision, HookEvent } from './hooks/types.js'
+import type { HookDispatchContext } from './hooks/engine.js'
 import type { ThinkingSetting } from '../../../shared/session-info.js'
 import type { RequestOutputFormat } from './anthropic-stream.js'
 import { isPlainObject } from '../../../shared/type-guards.js'
@@ -107,10 +108,18 @@ export interface LoopDeps {
   requestPermission(toolName: string, input: Record<string, unknown>, toolUseId: string, signal: AbortSignal, readOnlyHint?: boolean): Promise<{ allowed: boolean; input: Record<string, unknown>; message?: string; questionResult?: boolean; interrupt?: boolean }>
   /** Hook decision point (T8). The per-call tool block dispatches PreToolUse
    *  BEFORE requestPermission (RS §5): allow/deny short-circuit the permission
-   *  request, ask/defer/no-decision enter it. Absent = no hook engine wired
-   *  (the nested Agent runner until its own seam lands), so the permission
-   *  flow runs unchanged. The session owns the engine + config re-collection. */
-  dispatchHook?: (event: HookEvent, input: Record<string, unknown>, ctx: { signal: AbortSignal; hasContext: boolean }) => Promise<HookDecision>
+   *  request, ask/defer/no-decision enter it. Absent = no hook engine wired.
+   *  The session owns the engine + config re-collection; a nested Agent runner
+   *  supplies a scoped wrapper that stamps its sidechain parent and agent
+   *  identity. */
+  dispatchHook?: (event: HookEvent, input: Record<string, unknown>, ctx: HookDispatchContext) => Promise<HookDecision>
+  /** The running subagent's identity (`agent_id` / `agent_type` on every hook
+   *  input). Absent on the main thread. */
+  agent?: { id: string; type: string }
+  /** A nested Agent turn must NOT dispatch the main-thread `Stop` hook: its
+   *  completion is the parent's `SubagentStop`, dispatched by the Agent runner
+   *  after runTurn returns. */
+  suppressStopHook?: boolean
   emit(frame: NativeLoopFrame): void
   /** Append the canonical result exactly once. The same UUID is passed to the
    * text-only UI frame, so disk replay and live rendering share identity. */
@@ -338,7 +347,7 @@ export async function runTurn(
       // API round; additionalContext is the non-error feedback continuation
       // channel (same capped path). An aborted turn is an interrupt, not a
       // model stop — no Stop dispatch (the CLI cancels its stop hooks on abort).
-      if (deps.dispatchHook && !signal.aborted) {
+      if (deps.dispatchHook && !deps.suppressStopHook && !signal.aborted) {
         const stopDecision = await deps.dispatchHook('Stop', {
           session_id: ctx.sessionId,
           cwd: liveCwd(deps),
@@ -435,6 +444,7 @@ export async function runTurn(
           tool_name: call.name,
           tool_input: input,
           tool_use_id: call.id,
+          ...(deps.agent ? { agent_id: deps.agent.id, agent_type: deps.agent.type } : {}),
         }, { signal, hasContext: true })
         for (const context of hookDecision.additionalContext) {
           if (context.trim() !== '') hookContext.push(context)
@@ -555,6 +565,7 @@ export async function runTurn(
           tool_input: toolInput,
           tool_use_id: call.id,
           ...(toolThrew ? { error: text } : { tool_response: text }),
+          ...(deps.agent ? { agent_id: deps.agent.id, agent_type: deps.agent.type } : {}),
         }, { signal, hasContext: true })
         for (const context of postDecision.additionalContext) {
           if (context.trim() !== '') hookContext.push(context)

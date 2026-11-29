@@ -6,6 +6,7 @@ import {
   AGENT_FIELDS,
 } from '../shared/agent-definitions.js'
 import type { StoredAgentDefinition } from '../shared/agent-definitions.js'
+import { validateSessionHooksConfig } from '../shared/hooks.js'
 import { JsonFileStore, DEFAULT_DIR_NAME } from './json-file-store.js'
 import type { JsonFileStoreOptions } from './json-file-store.js'
 import { createLogger } from './log.js'
@@ -33,7 +34,9 @@ export type { StoredAgentDefinition } from '../shared/agent-definitions.js'
  *  Resolves to `true` while the shapes match — any drift breaks the Assert
  *  constraint at this declaration instead of silently resolving to false. */
 type AgentBookkeeping = { name: string; enabled: boolean; createdAt: number; updatedAt: number }
-type SdkStoredShape = AgentDefinition & AgentBookkeeping
+/** App-only fields that ride on a stored definition but have no SDK slot. */
+type AgentAppFields = { hooks?: StoredAgentDefinition['hooks'] }
+type SdkStoredShape = AgentDefinition & AgentBookkeeping & AgentAppFields
 type Assert<T extends true> = T
 export type StoredAgentDefinitionSdkLockstep = Assert<[
   StoredAgentDefinition extends SdkStoredShape ? true : false,
@@ -81,7 +84,7 @@ export class AgentDefinitionStore extends JsonFileStore<StoredAgentDefinition> {
     const out: Record<string, AgentDefinition> = {}
     for (const def of this.list()) {
       if (!def.enabled) continue
-      const { name: _n, enabled: _e, createdAt: _c, updatedAt: _u, ...rest } = def
+      const { name: _n, enabled: _e, createdAt: _c, updatedAt: _u, hooks: _h, ...rest } = def
       out[def.name] = rest as AgentDefinition
     }
     return out
@@ -113,7 +116,7 @@ const MEMORY_VALUES = ['user', 'project', 'local']
 const EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max']
 
 /** App bookkeeping keys that ride alongside AGENT_FIELDS on a stored def. */
-const BOOKKEEPING_FIELDS = ['name', 'enabled', 'createdAt', 'updatedAt'] as const
+const BOOKKEEPING_FIELDS = ['name', 'enabled', 'createdAt', 'updatedAt', 'hooks'] as const
 const KNOWN_KEYS = new Set<string>([...BOOKKEEPING_FIELDS, ...AGENT_FIELDS])
 
 /** Defensive parse of one stored definition; structurally malformed → null
@@ -189,6 +192,12 @@ export function coerceStoredAgentDefinition(raw: unknown): StoredAgentDefinition
   }
   if (out.omitClaudeMd !== undefined && typeof out.omitClaudeMd !== 'boolean') {
     strip('omitClaudeMd', 'must be a boolean')
+  }
+  if (out.hooks !== undefined) {
+    const validation = validateSessionHooksConfig(out.hooks)
+    if (!validation.ok) {
+      strip('hooks', validation.errors.map((e) => `${e.path}: ${e.message}`).join('; '))
+    }
   }
   return out as unknown as StoredAgentDefinition
 }

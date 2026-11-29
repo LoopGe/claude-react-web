@@ -56,6 +56,38 @@ describe('AgentDefinitionForm', () => {
     expect(typeof data.effort).toBe('number')
   })
 
+  it('submits native hooks from JSON and rejects malformed JSON', async () => {
+    render(<AgentDefinitionForm onSaved={() => {}} onCancel={() => {}} />)
+    fireEvent.change(screen.getByLabelText(/name/i), { target: { value: 'reviewer' } })
+    fireEvent.change(screen.getByLabelText(/description/i), { target: { value: 'Reviews' } })
+    fireEvent.change(screen.getByLabelText(/prompt/i), { target: { value: 'You are a reviewer.' } })
+    const hooks = { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo hi' }] }] }
+    fireEvent.change(screen.getByLabelText(/hooks/i), { target: { value: JSON.stringify(hooks) } })
+    fireEvent.click(screen.getByRole('button', { name: /create/i }))
+    const { data } = mocks.post.mock.calls.at(-1)![1] as { data: Record<string, unknown> }
+    expect(data.hooks).toEqual(hooks)
+  })
+
+  it('rejects malformed hook JSON client-side', () => {
+    mocks.post.mockClear()
+    render(<AgentDefinitionForm onSaved={() => {}} onCancel={() => {}} />)
+    fireEvent.change(screen.getByLabelText(/name/i), { target: { value: 'reviewer' } })
+    fireEvent.change(screen.getByLabelText(/description/i), { target: { value: 'Reviews' } })
+    fireEvent.change(screen.getByLabelText(/prompt/i), { target: { value: 'You are a reviewer.' } })
+    fireEvent.change(screen.getByLabelText(/hooks/i), { target: { value: '{bad' } })
+    fireEvent.click(screen.getByRole('button', { name: /create/i }))
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(screen.getByText(/hooks must be valid json/i)).toBeTruthy()
+  })
+
+  it('sends an explicit null when hooks are blank so editing can clear them', () => {
+    render(<AgentDefinitionForm initial={makeDef({ hooks: { Stop: [] } })} onSaved={() => {}} onCancel={() => {}} />)
+    fireEvent.change(screen.getByLabelText(/hooks/i), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+    const { data } = mocks.put.mock.calls.at(-1)![1] as { data: Record<string, unknown> }
+    expect(data.hooks).toBeNull()
+  })
+
   it('validateAgentDefinition rejects the legacy non-SDK mode disabled and accepts dontAsk/auto', () => {
     const base = { name: 'a', description: 'd', prompt: 'p' }
     expect(validateAgentDefinition({ ...base, permissionMode: 'disabled' })).toMatch(/permissionMode/)

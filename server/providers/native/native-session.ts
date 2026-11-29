@@ -4432,7 +4432,7 @@ export class NativeSession implements NativeSessionCore {
     // failure degrades to the CLI's empty-string shape (served/remote sessions,
     // RS §3) rather than blocking the turn on an auxiliary artifact write.
     let stamped = input
-    if (this.hookEngine.hasConfiguredHooks(event)) {
+    if (this.hookEngine.hasConfiguredHooks(event, ctx)) {
       const path = await this.refreshTranscriptArtifact()
       stamped = { ...input, transcript_path: path ?? '' }
       // SubagentStop also carries the subagent's own sidechain transcript

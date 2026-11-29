@@ -44,7 +44,7 @@ const UNSUPPORTED_FIELDS = [
   'omitClaudeMd',
 ] as const
 
-const SUPPORTED_FIELDS = 'prompt, model, tools, disallowedTools, mcpServers, skills, permissionMode, maxTurns, effort (string)'
+const SUPPORTED_FIELDS = 'prompt, model, tools, disallowedTools, mcpServers, skills, permissionMode, maxTurns, effort (string), hooks'
 
 export function unsupportedAgentFields(def: StoredAgentDefinition): string[] {
   const fields = UNSUPPORTED_FIELDS.filter((field) => def[field] !== undefined) as string[]
@@ -74,6 +74,7 @@ export function profileFromDefinition(def: StoredAgentDefinition): NativeAgentPr
     ...(def.permissionMode !== undefined ? { permissionMode: def.permissionMode } : {}),
     ...(def.maxTurns !== undefined ? { maxTurns: def.maxTurns } : {}),
     ...(typeof def.effort === 'string' ? { effort: def.effort } : {}),
+    ...(def.hooks !== undefined ? { hooks: def.hooks } : {}),
   }
 }
 
