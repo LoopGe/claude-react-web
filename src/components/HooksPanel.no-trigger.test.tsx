@@ -91,14 +91,19 @@ describe('HooksPanel native no-trigger note', () => {
   })
 
   it('does not mark an event the native provider now triggers as no-trigger', async () => {
-    // Notification / InstructionsLoaded / Elicitation / ElicitationResult all
-    // dispatch on native; listing them here would tell the user their hook is
-    // dead when it is not.
+    // Notification / InstructionsLoaded / Elicitation / ElicitationResult, the
+    // tool-internal TaskCreated / TaskCompleted, and the tool-internal
+    // WorktreeCreate / WorktreeRemove all dispatch on native; listing them
+    // here would tell the user their hook is dead when it is not.
     const { container } = await renderPanel('native', {
       Notification: [{ hooks: [commandHook] }],
       InstructionsLoaded: [{ hooks: [commandHook] }],
       Elicitation: [{ hooks: [commandHook] }],
       ElicitationResult: [{ hooks: [commandHook] }],
+      TaskCreated: [{ hooks: [commandHook] }],
+      TaskCompleted: [{ hooks: [commandHook] }],
+      WorktreeCreate: [{ hooks: [commandHook] }],
+      WorktreeRemove: [{ hooks: [commandHook] }],
     })
     expect(noteText(container)).toBeNull()
   })

@@ -31,20 +31,25 @@ const EVENT_CATEGORIES: EventCategory[] = [
 ]
 
 /** Layer-2 events: accepted in a native session's hooks config but with no
- *  native trigger mechanism, so hooks on them never fire (native-hook-engine
- *  design, "Excluded events"). Surfaced as a passive note, NOT a validation
- *  rejection — the same config stays valid on both providers. */
+ *  native trigger mechanism, so hooks on them never fire. Surfaced as a
+ *  passive note, NOT a validation rejection — the same config stays valid on
+ *  both providers.
+ *
+ *  This list must track the engine, not the original "Excluded events" table:
+ *  TaskCreated / TaskCompleted (tool-internal Task* seams), WorktreeCreate /
+ *  WorktreeRemove (tool-internal worktree seams), Notification,
+ *  InstructionsLoaded and Elicitation / ElicitationResult all dispatch now, so
+ *  listing one here would tell the user a live hook is dead. The remaining
+ *  six: SessionEnd (the claude SDK never fires it either), ConfigChange /
+ *  FileChanged / CwdChanged (native watches no settings file, no file tree,
+ *  no cwd), Setup / TeammateIdle (no native mechanism). */
 const NATIVE_NO_TRIGGER_EVENTS: readonly HookEvent[] = [
   'SessionEnd',
   'ConfigChange',
-  'TaskCreated',
-  'TaskCompleted',
   'Setup',
   'TeammateIdle',
   'CwdChanged',
   'FileChanged',
-  'WorktreeCreate',
-  'WorktreeRemove',
 ]
 
 // Status → dot color and CSS class mapping
@@ -292,7 +297,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
         <div className="settings-group-body">
           {session.provider === 'native' && (
             <div className="settings-note hooks-native-source-note">
-              Native executes hooks from this session's config only. Hooks defined in settings files (claude settings.json / settings.local.json), plugins, or agent frontmatter are not run yet.
+              Native runs hooks from this session's config, enabled plugins, and app-defined agents. Hooks in settings files (.claude/settings.json / settings.local.json) and agent frontmatter are not read.
             </div>
           )}
           {noTriggerEvents.length > 0 && (

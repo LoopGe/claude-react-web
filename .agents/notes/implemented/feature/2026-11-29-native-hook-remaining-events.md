@@ -80,10 +80,18 @@ worktree tools existed).
   no user-facing end-of-session moment to mirror (existing parity ruling).
 - `ConfigChange` — native has no settings-file watcher; `applyFlagSettings`
   changes runtime flags, which is not a config-file change.
-- `Elicitation` / `ElicitationResult` — native MCP has no elicitation handling,
-  so there is nothing to elicit.
 - `Setup`, `TeammateIdle`, `CwdChanged`, `FileChanged` — no corresponding
   mechanism (no setup phase, no teammates, no cwd-watch, no file-watch).
+
+`Elicitation` / `ElicitationResult` were on this list only because native MCP had
+no elicitation flow at the time. The same-day [MCP elicitation note](2026-11-29-native-mcp-elicitation.md)
+added one, and `NativeSession.handleMcpElicitation` now dispatches both events
+around the dialog (`Elicitation` before, `ElicitationResult` after, with the
+result-override merge), so neither is a gap any more. The Hooks panel's
+no-trigger list must keep tracking the engine rather than this historical
+section: it still named `TaskCreated` / `TaskCompleted` / `WorktreeCreate` /
+`WorktreeRemove` as dead after those seams landed, and that has been corrected
+in `src/components/HooksPanel.tsx`.
 
 ## Alternatives considered
 
@@ -128,7 +136,7 @@ worktree tools existed).
   can inject a fake port, and the session remains the single place that stamps
   dispatch facts.
 - These six close the "layer-2, no native seam" entries for Task and worktree;
-  the eight above stay documented deviations rather than silent gaps.
+  the six above stay documented deviations rather than silent gaps.
 
 ## Verification
 
@@ -146,6 +154,10 @@ worktree tools existed).
   `port.create`; WorktreeRemove fires before removal and cannot block it.
 - `npx vitest run server/providers/native` (141 files, 2621 passed / 11 skipped),
   both `tsc` configs, `eslint` on the changed files, `npm run verify:agent-notes`.
+- `src/components/HooksPanel.no-trigger.test.tsx` — the panel's no-trigger list
+  pins every implemented event out of it (Notification, InstructionsLoaded,
+  Elicitation / ElicitationResult, TaskCreated / TaskCompleted, WorktreeCreate /
+  WorktreeRemove) and still lists the configured no-mechanism ones.
 
 ## Related
 

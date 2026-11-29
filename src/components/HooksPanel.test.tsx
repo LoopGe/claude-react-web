@@ -70,7 +70,7 @@ describe('HooksPanel native source note', () => {
     const { container } = render(<HooksPanel session={native} onSessionUpdate={() => {}} />)
     await screen.findByText('Configured Hooks')
     expect(container.querySelector('.hooks-native-source-note')?.textContent).toContain(
-      "this session's config only",
+      'Hooks in settings files',
     )
   })
 

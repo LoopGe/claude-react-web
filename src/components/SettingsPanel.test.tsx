@@ -1346,9 +1346,9 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     const { container } = renderPanel({ session: nativeSession, tab: 'hooks' })
     await waitFor(() => expect(container.textContent).toContain('Configured Hooks'))
     expect(notice(container)).toBeNull()
-    // Source coverage (settings files / plugins / agent frontmatter) is a
-    // panel note instead of a locked surface.
-    expect(container.textContent).toContain("this session's config only")
+    // Source coverage (settings files / agent frontmatter) is a panel note
+    // instead of a locked surface.
+    expect(container.textContent).toContain('Hooks in settings files')
     const hooksCalls = (api.get as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) =>
       String(url).endsWith('/hooks'),
     )
