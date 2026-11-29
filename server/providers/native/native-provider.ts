@@ -353,7 +353,20 @@ export class NativeProvider implements AgentProvider {
     // user half of its two-map MCP composition (user ∪ plugin, user-wins) and
     // starts the initial connect pass in its constructor; connections are
     // awaited per turn, so spawn never blocks on a slow server.
-    const mcp = new NativeMcpConnections({ transportPort: this.ports.mcpTransport, authFor: this.authFor, registry: this.mcpRegistry })
+    // The core is constructed just below; the connections layer only needs a
+    // forwarder, and an elicitation request can arrive only after a tool call
+    // (never during construction), so the deferred binding is safe.
+    let core: NativeSession | undefined
+    const hostElicitation = opts.onElicitation
+    const mcp = new NativeMcpConnections({
+      transportPort: this.ports.mcpTransport,
+      authFor: this.authFor,
+      registry: this.mcpRegistry,
+      ...(hostElicitation
+        ? { onElicitation: (request: Parameters<NativeSession['handleMcpElicitation']>[0], ctx: { signal: AbortSignal }) =>
+            core ? core.handleMcpElicitation(request, ctx) : Promise.resolve({ action: 'cancel' as const }) }
+        : {}),
+    })
     // Spawn skill policy and the auto-compact window pin ride the SDK-shaped
     // create body the manager already forwards through providerExtras
     // (`Options.skills`, `Options.settings.autoCompactWindow`). The pin is
@@ -398,7 +411,7 @@ export class NativeProvider implements AgentProvider {
       // projection). The host lease callbacks ride the WRAPPER, never the core
       // opts (R1). The pre-fidelity path projects structured files to handle
       // text before the neutral input projection; the fidelity path keeps them.
-      const core = new NativeSession({
+      core = new NativeSession({
         id: opts.id,
         cwd: opts.cwd ?? process.cwd(),
         stateDir: this.stateDir,
@@ -442,6 +455,7 @@ export class NativeProvider implements AgentProvider {
         canUseTool: opts.canUseTool,
         requestPermissionModeChange: opts.requestPermissionModeChange,
         requestCompact: opts.requestCompact,
+        onElicitation: hostElicitation,
         streamSupplier: () => this._testStream,
       })
       const hostCallbacks: NativeHostCallbacks = {

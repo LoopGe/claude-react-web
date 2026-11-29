@@ -56,7 +56,12 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
-import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import {
+  CallToolResultSchema,
+  ElicitRequestSchema,
+  type CallToolResult,
+  type ElicitResult,
+} from '@modelcontextprotocol/sdk/types.js'
 import type { McpTransportTarget } from '../../../../shared/mcp-transport.js'
 import { mcpToolFqn } from '../../../../shared/mcp-fqn.js'
 import type { NativeMcpTransportPort } from '../ports.js'
@@ -64,6 +69,13 @@ import { createLogger } from '../../../log.js'
 import { capToolText } from '../tools/bash.js'
 import { sharingKey, type SharedRecord } from './shared-record.js'
 import type { SharedRegistry } from './shared-registry.js'
+import {
+  mapMcpElicitationRequest,
+  mcpElicitationCapabilities,
+  normalizeMcpElicitationResult,
+  type NativeMcpElicitationHandler,
+  type NativeMcpElicitationView,
+} from './elicitation.js'
 
 const log = createLogger('native-mcp')
 
@@ -171,6 +183,10 @@ export interface NativeMcpConnectionsOptions {
   /** Host-global shared registry for external stdio entries. Absent → legacy
    *  per-session behavior (every entry local), so standalone tests still work. */
   registry?: SharedRegistry
+  /** MCP elicitation (server-initiated form / url input) for this session.
+   *  Absent → the client advertises no elicitation capability, so servers are
+   *  told up front that this connection cannot ask the user. */
+  onElicitation?: NativeMcpElicitationHandler
 }
 
 /** A per-session connection (sdk / sse / http, and stdio without a registry). */
@@ -211,6 +227,10 @@ interface SharedEntry {
   /** Bounds THIS view's in-flight calls only; aborted on toggle-off / closeAll
    *  so one view's teardown never cancels a sibling's calls on the record. */
   abort: AbortController
+  /** In-flight tool calls routed through this view (elicitation attribution). */
+  inflight: number
+  /** The view registered on the shared record while this ref is held. */
+  view?: NativeMcpElicitationView
 }
 
 type Entry = ServerRecord | SharedEntry
@@ -221,6 +241,7 @@ export class NativeMcpConnections {
   private readonly connectTimeoutMs: number
   private readonly toolTimeoutMs: number
   private readonly registry?: SharedRegistry
+  private readonly onElicitation?: NativeMcpElicitationHandler
 
   private readonly records = new Map<string, Entry>()
   private queue: Promise<void> = Promise.resolve()
@@ -232,6 +253,7 @@ export class NativeMcpConnections {
     this.connectTimeoutMs = opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
     this.toolTimeoutMs = opts.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS
     this.registry = opts.registry
+    this.onElicitation = opts.onElicitation
   }
 
   /** Start connecting the map. Returns immediately; the connects run on the
@@ -288,16 +310,27 @@ export class NativeMcpConnections {
     // a shared record, the record's own abort inside `callTool`), so one view's
     // teardown cancels its own in-flight call without touching a sibling's.
     const callSignal = AbortSignal.any([signal, entry.abort.signal])
-    const result = entry.kind === 'local'
+    let result: CallToolResult
+    if (entry.kind === 'local') {
       // The declared return type is the union of the parsed result and the
       // legacy compatibility shape regardless of the schema passed; asking for
       // CallToolResultSchema means the former is what actually comes back.
-      ? ((await entry.client!.callTool(
-          { name: tool.rawName, arguments: args },
-          CallToolResultSchema,
-          { timeout: this.toolTimeoutMs, signal: callSignal },
-        )) as CallToolResult)
-      : await entry.record.callTool(tool.rawName, args, callSignal)
+      result = (await entry.client!.callTool(
+        { name: tool.rawName, arguments: args },
+        CallToolResultSchema,
+        { timeout: this.toolTimeoutMs, signal: callSignal },
+      )) as CallToolResult
+    } else {
+      // Count the call on the view so a server-initiated elicitation can be
+      // attributed to the session that is actually talking to the shared
+      // record (see selectElicitationView).
+      entry.inflight++
+      try {
+        result = await entry.record.callTool(tool.rawName, args, callSignal)
+      } finally {
+        entry.inflight--
+      }
+    }
     const parts: string[] = []
     for (const block of result.content) {
       // Text blocks are the payload; anything else (image / audio / embedded
@@ -604,11 +637,13 @@ export class NativeMcpConnections {
           name,
           config: entry.config,
           identity: entry.identity as string,
-          record: this.registry.acquire(entry.config),
+          record: this.registry.acquire(entry.config, { elicitation: this.onElicitation !== undefined }),
           enabled: true,
           abort: new AbortController(),
+          inflight: 0,
         }
         this.records.set(name, shared)
+        this.registerSharedView(shared)
         result.added.push(name)
         connecting.push(shared.record.ready.then(() => {
           if (shared.enabled && (shared.record.status === 'failed' || shared.record.status === 'needs-auth')) {
@@ -675,8 +710,9 @@ export class NativeMcpConnections {
    *  connect. Used by toggle(true) / reconnect on a disabled entry. */
   private async acquireShared(entry: SharedEntry): Promise<void> {
     entry.abort = new AbortController()
-    entry.record = this.registry!.acquire(entry.config)
+    entry.record = this.registry!.acquire(entry.config, { elicitation: this.onElicitation !== undefined })
     entry.enabled = true
+    this.registerSharedView(entry)
     await entry.record.ready
   }
 
@@ -686,7 +722,31 @@ export class NativeMcpConnections {
     if (!entry.enabled) return
     entry.enabled = false
     entry.abort.abort()
+    this.unregisterSharedView(entry)
     await this.registry!.release(entry.record)
+  }
+
+  /** Register this view's elicitation target on the record while the ref is
+   *  held. The record routes a server-initiated request here only when the
+   *  attribution is unambiguous (sole view / sole in-flight call). */
+  private registerSharedView(entry: SharedEntry): void {
+    const handler = this.onElicitation
+    if (!handler) return
+    if (entry.view) entry.record.unregisterElicitationView(entry.view)
+    const view: NativeMcpElicitationView = {
+      name: entry.name,
+      signal: entry.abort.signal,
+      inFlight: () => entry.inflight,
+      handle: (request, signal) => handler(request, { signal }),
+    }
+    entry.view = view
+    entry.record.registerElicitationView(view)
+  }
+
+  private unregisterSharedView(entry: SharedEntry): void {
+    if (!entry.view) return
+    entry.record.unregisterElicitationView(entry.view)
+    entry.view = undefined
   }
 
   private async closeEntry(entry: Entry): Promise<void> {
@@ -747,8 +807,16 @@ export class NativeMcpConnections {
     rec.serverInfo = undefined
     rec.tools = []
     rec.prompts = []
-    const client = new Client(CLIENT_INFO, { capabilities: {} })
+    const client = new Client(CLIENT_INFO, {
+      // Capability negotiation happens in the initialize handshake: a server
+      // reads `_clientCapabilities` and refuses `elicitInput` without them.
+      capabilities: this.onElicitation ? mcpElicitationCapabilities() : {},
+    })
     rec.client = client
+    if (this.onElicitation) {
+      client.setRequestHandler(ElicitRequestSchema, (request, extra) =>
+        this.localElicitation(rec, request.params, extra.signal))
+    }
     try {
       await this.raceConnect(rec, this.openConnection(rec, client))
       // A resource-only server advertises NO `tools` capability, and asking
@@ -775,6 +843,27 @@ export class NativeMcpConnections {
       rec.tools = []
       rec.status = this.transportPort.isAuthError(err) ? 'needs-auth' : 'failed'
       log.warn(`[${rec.name}] ${rec.status}: ${rec.error}`)
+    }
+  }
+
+  /** MCP `elicitation/create` from a local connection (incl. in-process sdk
+   *  servers). The session handler owns the dialog; this layer only binds the
+   *  server name and composes the cancel signals. */
+  private async localElicitation(
+    rec: ServerRecord,
+    params: unknown,
+    requestSignal: AbortSignal,
+  ): Promise<ElicitResult> {
+    const handler = this.onElicitation
+    if (!handler) return { action: 'cancel' }
+    const signal = AbortSignal.any([requestSignal, rec.abort.signal])
+    if (signal.aborted) return { action: 'cancel' }
+    const request = mapMcpElicitationRequest(rec.name, params)
+    try {
+      return normalizeMcpElicitationResult(await handler(request, { signal })) as ElicitResult
+    } catch (err) {
+      log.warn(`[${rec.name}] elicitation handler failed: ${errorMessage(err)}`)
+      return { action: 'cancel' }
     }
   }
 

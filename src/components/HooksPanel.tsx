@@ -41,14 +41,10 @@ const NATIVE_NO_TRIGGER_EVENTS: readonly HookEvent[] = [
   'TaskCompleted',
   'Setup',
   'TeammateIdle',
-  'InstructionsLoaded',
   'CwdChanged',
   'FileChanged',
   'WorktreeCreate',
   'WorktreeRemove',
-  'Notification',
-  'Elicitation',
-  'ElicitationResult',
 ]
 
 // Status → dot color and CSS class mapping

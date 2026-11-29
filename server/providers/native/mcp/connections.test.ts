@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { NativeMcpConnections, type NativeMcpServerConfig } from './connections.js'
+import type { NativeMcpElicitationRequest } from './elicitation.js'
 import { SharedRegistry } from './shared-registry.js'
 import { childIdentity, sharingKey } from './shared-record.js'
 import { makeNativePorts } from '../../native-host-adapters.js'
@@ -723,4 +724,131 @@ describe('NativeMcpConnections over a shared registry', () => {
     expect(reg.size).toBe(0)
     await expectChildGone(rec2.pid!)
   }, 15_000)
+})
+
+/** A real in-memory MCP server whose `ask` tool elicits a form answer
+ *  through the client. A server refuses the call at the SDK level when the
+ *  client did not declare the capability, which is exactly what the
+ *  no-handler case asserts. */
+function elicitingServer(mode: 'form' | 'url' = 'form'): McpServer {
+  const server = new McpServer({ name: 'asker', version: '1.0.0' })
+  server.registerTool(
+    'ask',
+    { description: 'Ask the user for input.' },
+    async () => {
+      const result = mode === 'url'
+        ? await server.server.elicitInput({
+            mode: 'url',
+            message: 'Authorize Acme',
+            url: 'https://example.com/oauth',
+            elicitationId: 'elicit-1',
+            _meta: { 'anthropic/permissionDisplay': { title: 'Sign in', displayName: 'Acme' } },
+          } as never)
+        : await server.server.elicitInput({
+            message: 'Your name?',
+            requestedSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+          } as never)
+      return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+    },
+  )
+  return server
+}
+
+describe('local MCP elicitation', () => {
+  it('maps a form request to the session handler and returns its answer', async () => {
+    const seen: NativeMcpElicitationRequest[] = []
+    const conns = new NativeMcpConnections({
+      transportPort,
+      onElicitation: async (request) => {
+        seen.push(request)
+        return { action: 'accept', content: { name: 'Ada' } }
+      },
+    })
+    conns.load({ asker: { type: 'sdk', instance: elicitingServer() } })
+    await conns.whenReady()
+
+    const result = await conns.call('mcp__asker__ask', {}, abortSignal())
+    expect(result.isError).toBeUndefined()
+    expect(result.text).toContain('"action":"accept"')
+    expect(result.text).toContain('"name":"Ada"')
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({
+      serverName: 'asker',
+      mode: 'form',
+      message: 'Your name?',
+      requestedSchema: { type: 'object' },
+    })
+    await conns.closeAll()
+  })
+
+  it('maps a url request with its id and permission-display header', async () => {
+    const seen: NativeMcpElicitationRequest[] = []
+    const conns = new NativeMcpConnections({
+      transportPort,
+      onElicitation: async (request) => {
+        seen.push(request)
+        return { action: 'accept' }
+      },
+    })
+    conns.load({ asker: { type: 'sdk', instance: elicitingServer('url') } })
+    await conns.whenReady()
+
+    const result = await conns.call('mcp__asker__ask', {}, abortSignal())
+    expect(result.text).toContain('"action":"accept"')
+    expect(seen[0]).toMatchObject({
+      serverName: 'asker',
+      mode: 'url',
+      url: 'https://example.com/oauth',
+      elicitationId: 'elicit-1',
+      title: 'Sign in',
+      displayName: 'Acme',
+    })
+    await conns.closeAll()
+  })
+
+  it('returns decline and drops content for it', async () => {
+    const conns = new NativeMcpConnections({
+      transportPort,
+      onElicitation: async () => ({ action: 'decline', content: { name: 'nope' } }),
+    })
+    conns.load({ asker: { type: 'sdk', instance: elicitingServer() } })
+    await conns.whenReady()
+
+    const result = await conns.call('mcp__asker__ask', {}, abortSignal())
+    expect(result.text).toContain('"action":"decline"')
+    expect(result.text).not.toContain('"name":"nope"')
+    await conns.closeAll()
+  })
+
+  it('does not advertise elicitation without a handler', async () => {
+    const conns = new NativeMcpConnections({ transportPort })
+    conns.load({ asker: { type: 'sdk', instance: elicitingServer() } })
+    await conns.whenReady()
+
+    const result = await conns.call('mcp__asker__ask', {}, abortSignal())
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('does not support form elicitation')
+    await conns.closeAll()
+  })
+
+  it('aborts a pending dialog when the connection closes', async () => {
+    let seenSignal: AbortSignal | undefined
+    const conns = new NativeMcpConnections({
+      transportPort,
+      onElicitation: (_request, { signal }) => {
+        seenSignal = signal
+        return new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve({ action: 'cancel' }), { once: true })
+        })
+      },
+    })
+    conns.load({ asker: { type: 'sdk', instance: elicitingServer() } })
+    await conns.whenReady()
+
+    const call = conns.call('mcp__asker__ask', {}, abortSignal())
+    await waitFor(() => seenSignal !== undefined, 2000, 'the elicitation handler to be called')
+    await conns.closeAll()
+    expect(seenSignal!.aborted).toBe(true)
+    await expect(call).rejects.toThrow()
+  })
 })

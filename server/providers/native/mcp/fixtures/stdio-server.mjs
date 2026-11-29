@@ -172,6 +172,25 @@ if (mode === '--hang') {
     },
     async ({ text }) => ({ content: [{ type: 'text', text }] }),
   )
+  if (mode === '--elicit') {
+    // Form-mode elicitation: a shared connection's request must be routed to
+    // the session whose call triggered it.
+    server.registerTool(
+      'ask',
+      { description: 'Ask the user their name.', inputSchema: {} },
+      async () => {
+        const result = await server.server.elicitInput({
+          message: 'Your name?',
+          requestedSchema: {
+            type: 'object',
+            properties: { name: { type: 'string' } },
+            required: ['name'],
+          },
+        })
+        return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+      },
+    )
+  }
   if (mode === '--crash' || mode === '--flaky') {
     server.registerTool(
       'slow',

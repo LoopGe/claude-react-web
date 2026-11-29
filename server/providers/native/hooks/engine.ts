@@ -311,6 +311,15 @@ function foldEventFields(merged: HookDecision, hso: Record<string, unknown>, eve
         merged.worktreePath = hso.worktreePath.trim()
       }
       break
+    case 'Elicitation':
+    case 'ElicitationResult':
+      if (hso.action === 'accept' || hso.action === 'decline' || hso.action === 'cancel') {
+        merged.elicitation = { ...merged.elicitation, action: hso.action }
+      }
+      if (isPlainObject(hso.content)) {
+        merged.elicitation = { ...merged.elicitation, content: hso.content }
+      }
+      break
     default:
       break
   }

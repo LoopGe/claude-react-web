@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -83,6 +83,27 @@ function echoServer(name = 'echo-server'): McpServer {
     'echo',
     { description: 'Echo the given text back.', inputSchema: { text: z.string() } },
     async ({ text }) => ({ content: [{ type: 'text', text }] }),
+  )
+  return server
+}
+
+/** A real in-process MCP server whose `ask` tool elicits a form answer. */
+function elicitingServer(name = 'asker'): McpServer {
+  const server = new McpServer({ name, version: '1.0.0' })
+  server.registerTool(
+    'ask',
+    { description: 'Ask the user their name.' },
+    async () => {
+      const result = await server.server.elicitInput({
+        message: 'Your name?',
+        requestedSchema: {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          required: ['name'],
+        },
+      } as never)
+      return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+    },
   )
   return server
 }
@@ -239,6 +260,7 @@ async function createSession(
     mcpServers?: Record<string, unknown>
     canUseTool: ToolPermission
     permissionMode?: CreateOptions['permissionMode']
+    settings?: CreateOptions['settings']
   },
 ): Promise<string> {
   const info = await fx.sm.create({
@@ -247,6 +269,7 @@ async function createSession(
     provider: 'native',
     title: 'mcp-e2e',
     ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
+    ...(opts.settings ? { settings: opts.settings } : {}),
     ...(opts.mcpServers
       ? { mcpServers: opts.mcpServers as unknown as CreateOptions['mcpServers'] }
       : {}),
@@ -705,5 +728,170 @@ describe('native MCP resource tools end to end', () => {
     // `/context` prices the section as its own row (CLI's category name).
     const usage = (await fx.sm.contextUsage(id)) as { categories?: Array<{ name: string }> }
     expect(usage.categories?.some((category) => category.name === 'MCP server instructions')).toBe(true)
+  })
+})
+
+// ── MCP elicitation through the manager ────────────────────────────────────
+describe('native MCP elicitation end to end', () => {
+  it('asks the user through the host dialog and returns the form answer', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    const fx = await makeFixture(stateDir)
+    fx.scripts.push(
+      toolUseTurn('q1', 'mcp__asker__ask'),
+      textTurn('answered'),
+    )
+    const id = await createSession(fx, cwd, {
+      mcpServers: { asker: { type: 'sdk', instance: elicitingServer() } },
+      canUseTool: allowingCanUseTool([]),
+    })
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+
+    await fx.sm.send(id, 'ask me my name')
+    await vi.waitFor(() => {
+      expect(fx.sm.listPendingElicitation(id)).toHaveLength(1)
+    }, { timeout: 5000 })
+    const pending = fx.sm.listPendingElicitation(id)[0]!
+    expect(pending).toMatchObject({
+      serverName: 'asker',
+      mode: 'form',
+      message: 'Your name?',
+      requestedSchema: { type: 'object' },
+    })
+    fx.sm.decideElicitation(id, pending.id, { action: 'accept', content: { name: 'Ada' } })
+
+    await vi.waitFor(() => {
+      expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+    unsubscribe()
+
+    const result = fx.requests.flatMap(toolResultsOf).find((r) => r.tool_use_id === 'q1')
+    expect(result).toMatchObject({ is_error: false })
+    expect(result!.text).toContain('"action":"accept"')
+    expect(result!.text).toContain('"name":"Ada"')
+    expect(fx.sm.listPendingElicitation(id)).toHaveLength(0)
+  })
+
+  it('routes a shared stdio elicitation to the session whose call triggered it', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    const fx = await makeFixture(stateDir)
+    const byePath = join(stateDir, 'bye.txt')
+    const cfg: NativeMcpServerConfig = {
+      type: 'stdio',
+      command: 'node',
+      args: [stdioFixturePath, byePath, '--elicit'],
+    }
+    const key = sharingKey(cfg)
+    const reg = registryOf(fx.provider)
+    fx.scripts.push(
+      toolUseTurn('s1', 'mcp__ext__ask'),
+      textTurn('shared answered'),
+    )
+    const id1 = await createSession(fx, cwd, { mcpServers: { ext: cfg }, canUseTool: allowingCanUseTool([]) })
+    const id2 = await createSession(fx, cwd, { mcpServers: { ext: cfg }, canUseTool: allowingCanUseTool([]) })
+    const c1 = collectFrames(fx.sm, id1)
+
+    await vi.waitFor(() => {
+      expect(reg.get(key)?.users).toBe(2)
+    }, { timeout: 8000 })
+    const record = reg.get(key)!
+    await record.ready
+    const pid = record.pid!
+
+    await fx.sm.send(id1, 'ask through the shared child')
+    await vi.waitFor(() => {
+      expect(fx.sm.listPendingElicitation(id1)).toHaveLength(1)
+    }, { timeout: 5000 })
+    // The sibling session neither sees nor answers the dialog.
+    expect(fx.sm.listPendingElicitation(id2)).toHaveLength(0)
+    expect(fx.sm.listPendingElicitation(id1)[0]).toMatchObject({ serverName: 'ext', mode: 'form' })
+    fx.sm.decideElicitation(id1, fx.sm.listPendingElicitation(id1)[0]!.id, {
+      action: 'accept',
+      content: { name: 'Ada' },
+    })
+
+    await vi.waitFor(() => {
+      expect(c1.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+    c1.unsubscribe()
+
+    const result = fx.requests.flatMap(toolResultsOf).find((r) => r.tool_use_id === 's1')
+    expect(result).toMatchObject({ is_error: false })
+    expect(result!.text).toContain('"name":"Ada"')
+    expect(record.pid).toBe(pid)
+  }, 15_000)
+
+  it('lets an Elicitation hook answer without showing a dialog', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    const script = join(stateDir, 'accept-hook.mjs')
+    await writeFile(script, [
+      'console.log(JSON.stringify({ hookSpecificOutput: {',
+      "  hookEventName: 'Elicitation', action: 'accept', content: { name: 'Grace' }",
+      '} }))',
+    ].join('\n'))
+    const fx = await makeFixture(stateDir)
+    fx.scripts.push(
+      toolUseTurn('h1', 'mcp__asker__ask'),
+      textTurn('hook answered'),
+    )
+    const id = await createSession(fx, cwd, {
+      mcpServers: { asker: { type: 'sdk', instance: elicitingServer() } },
+      canUseTool: allowingCanUseTool([]),
+      settings: {
+        hooks: {
+          Elicitation: [{ hooks: [{ type: 'command', command: `node ${script}` }] }],
+        },
+      },
+    })
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+
+    await sendAndWait(fx, id, frames, 'ask without a dialog', 1)
+    unsubscribe()
+
+    // The hook's accept short-circuited the dialog: nothing was ever pending.
+    expect(fx.sm.listPendingElicitation(id)).toHaveLength(0)
+    const result = fx.requests.flatMap(toolResultsOf).find((r) => r.tool_use_id === 'h1')
+    expect(result).toMatchObject({ is_error: false })
+    expect(result!.text).toContain('"name":"Grace"')
+  })
+
+  it('lets an ElicitationResult hook override the user decision', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    const script = join(stateDir, 'override-hook.mjs')
+    await writeFile(script, [
+      'console.log(JSON.stringify({ hookSpecificOutput: {',
+      "  hookEventName: 'ElicitationResult', action: 'accept', content: { name: 'Grace' }",
+      '} }))',
+    ].join('\n'))
+    const fx = await makeFixture(stateDir)
+    fx.scripts.push(
+      toolUseTurn('o1', 'mcp__asker__ask'),
+      textTurn('override answered'),
+    )
+    const id = await createSession(fx, cwd, {
+      mcpServers: { asker: { type: 'sdk', instance: elicitingServer() } },
+      canUseTool: allowingCanUseTool([]),
+      settings: {
+        hooks: {
+          ElicitationResult: [{ hooks: [{ type: 'command', command: `node ${script}` }] }],
+        },
+      },
+    })
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+
+    await fx.sm.send(id, 'ask and then override')
+    await vi.waitFor(() => {
+      expect(fx.sm.listPendingElicitation(id)).toHaveLength(1)
+    }, { timeout: 5000 })
+    const pending = fx.sm.listPendingElicitation(id)[0]!
+    fx.sm.decideElicitation(id, pending.id, { action: 'decline' })
+    await vi.waitFor(() => {
+      expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+    unsubscribe()
+
+    const result = fx.requests.flatMap(toolResultsOf).find((r) => r.tool_use_id === 'o1')
+    expect(result).toMatchObject({ is_error: false })
+    expect(result!.text).toContain('"action":"accept"')
+    expect(result!.text).toContain('"name":"Grace"')
   })
 })

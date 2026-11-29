@@ -58,11 +58,18 @@
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import {
+  CallToolResultSchema,
+  ElicitationCompleteNotificationSchema,
+  ElicitRequestSchema,
+  type CallToolResult,
+  type ElicitResult,
+} from '@modelcontextprotocol/sdk/types.js'
 import type { McpTransportTarget } from '../../../../shared/mcp-transport.js'
 import { mcpToolFqn } from '../../../../shared/mcp-fqn.js'
 import type { NativeMcpTransportPort } from '../ports.js'
 import { createLogger } from '../../../log.js'
+import { mapMcpElicitationRequest, mcpElicitationCapabilities, normalizeMcpElicitationResult, selectElicitationView, type NativeMcpElicitationView } from './elicitation.js'
 import { captureBirthTime, processIdentity } from '../../../win32-job.js'
 import type {
   NativeMcpPrompt,
@@ -177,6 +184,10 @@ export interface SharedRecordOptions {
    *  probe's read cost is unknown, so the exit confirmation treats it as
    *  BLOCKING (the coarse two-read cadence, never the fast poll). */
   identityProbe?: (pid: number) => string | null
+  /** Advertise MCP elicitation on the handshake. Fixed for the record's life:
+   *  a server caches the client capabilities at initialize, so a later session
+   *  cannot turn it on without a reconnect (deliberately not attempted). */
+  elicitation?: boolean
 }
 
 export class SharedRecord {
@@ -249,6 +260,8 @@ export class SharedRecord {
    *  one-way hash of the key, which keeps distinct configs — including ones that
    *  differ only in env — distinguishable without revealing any secret. */
   private readonly label: string
+  private readonly elicitationEnabled: boolean
+  private readonly elicitationViews = new Set<NativeMcpElicitationView>()
   private client?: Client
   private connectTimer?: ReturnType<typeof setTimeout>
   private settleReady: () => void = noop
@@ -258,6 +271,7 @@ export class SharedRecord {
     this.config = config
     this.label = `${config.command ?? 'mcp'}#${shortHash(key)}`
     this.transportPort = opts.transportPort
+    this.elicitationEnabled = opts.elicitation === true
     this.connectTimeoutMs = opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
     this.toolTimeoutMs = opts.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS
     this.closeTimeoutMs = opts.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS
@@ -267,6 +281,44 @@ export class SharedRecord {
     this.ready = new Promise<void>((resolve) => {
       this.settleReady = resolve
     })
+  }
+
+  /** Register one session's elicitation target. Callers hold a ref and unregister
+   *  before releasing it; requests route through `selectElicitationView`. */
+  registerElicitationView(view: NativeMcpElicitationView): void {
+    this.elicitationViews.add(view)
+  }
+
+  unregisterElicitationView(view: NativeMcpElicitationView): void {
+    this.elicitationViews.delete(view)
+  }
+
+  /** MCP `elicitation/create` on this shared connection. A request carries no
+   *  session identity, so an ambiguous one is cancelled rather than handed to
+   *  the wrong session (see `selectElicitationView`). */
+  private async handleElicitation(params: unknown, requestSignal: AbortSignal): Promise<ElicitResult> {
+    const views = [...this.elicitationViews]
+    if (!this.elicitationEnabled || views.length === 0) {
+      log.warn(`[${this.label}] elicitation cancelled: no session view holds this connection`)
+      return { action: 'cancel' }
+    }
+    const view = selectElicitationView(views)
+    if (!view) {
+      log.warn(
+        `[${this.label}] elicitation cancelled: ${views.length} views, ` +
+          `${views.filter((v) => v.inFlight() > 0).length} with an in-flight call (ambiguous attribution)`,
+      )
+      return { action: 'cancel' }
+    }
+    const signal = AbortSignal.any([requestSignal, this.abort.signal, view.signal])
+    if (signal.aborted) return { action: 'cancel' }
+    const request = mapMcpElicitationRequest(view.name, params)
+    try {
+      return normalizeMcpElicitationResult(await view.handle(request, signal)) as ElicitResult
+    } catch (err) {
+      log.warn(`[${this.label}] elicitation for ${view.name} failed: ${errorMessage(err)}`)
+      return { action: 'cancel' }
+    }
   }
 
   /** Connect + discover tools. Never rejects: every failure is recorded on the
@@ -538,9 +590,21 @@ export class SharedRecord {
     this.status = 'pending'
     this.pid = null
     this.birthTime = null
-    const client = new Client(CLIENT_INFO, { capabilities: {} })
+    const client = new Client(CLIENT_INFO, {
+      // Fixed at the initialize handshake; every view joining later inherits it.
+      capabilities: this.elicitationEnabled ? mcpElicitationCapabilities() : {},
+    })
     this.client = client
     client.onclose = () => this.handleLoss(client)
+    if (this.elicitationEnabled) {
+      client.setRequestHandler(ElicitRequestSchema, (request, extra) =>
+        this.handleElicitation(request.params, extra.signal))
+      // URL mode completes out of band; the host dialog already resolved on
+      // accept, so this is diagnostic only (parity note: no transcript row).
+      client.setNotificationHandler(ElicitationCompleteNotificationSchema, (notification) => {
+        log.debug(`[${this.label}] elicitation complete ${String(notification.params.elicitationId)}`)
+      })
+    }
     try {
       await this.raceConnect(this.openConnection(client))
       // A resource-only stdio server declares no `tools` capability; skip

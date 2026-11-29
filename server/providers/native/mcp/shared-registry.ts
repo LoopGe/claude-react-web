@@ -52,8 +52,10 @@ export class SharedRegistry {
 
   /** Register one user of `config`'s shared connection and return its record.
    *  The first user spawns the connection (fire-and-forget, like
-   *  `connections.load`); await `record.ready` for the initial connect. */
-  acquire(config: NativeMcpServerConfig): SharedRecord {
+   *  `connections.load`); await `record.ready` for the initial connect.
+   *  `elicitation` is fixed at creation (the handshake advertises it or not);
+   *  an existing record keeps the declaration it connected with. */
+  acquire(config: NativeMcpServerConfig, opts?: { elicitation?: boolean }): SharedRecord {
     const key = sharingKey(config)
     let rec = this.records.get(key)
     if (rec) {
@@ -68,7 +70,10 @@ export class SharedRegistry {
         )
       }
     } else {
-      rec = new SharedRecord(key, config, this.opts)
+      const recordOpts = opts?.elicitation === undefined
+        ? this.opts
+        : { ...this.opts, elicitation: opts.elicitation }
+      rec = new SharedRecord(key, config, recordOpts)
       rec.users = 1
       this.records.set(key, rec)
       void rec.connect()

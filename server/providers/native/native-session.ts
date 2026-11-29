@@ -61,6 +61,11 @@ import { nativeSessionLogPath } from './session-log/paths.js'
 import type { NativeFileAttachment, NativeTurnEndReason } from './session-log/format.js'
 import { mcpToolDefs } from './mcp/tools.js'
 import type { NativeMcpConnections, NativeMcpSetServersResult } from './mcp/connections.js'
+import {
+  normalizeMcpElicitationResult,
+  type NativeMcpElicitationRequest,
+  type NativeMcpElicitationResult,
+} from './mcp/elicitation.js'
 import type { ToolDef } from './tools/types.js'
 import { createAgentTool, type AgentToolDeps } from './subagent.js'
 import { EXPLORE_AGENT_DESCRIPTION, EXPLORE_AGENT_NAME } from './explore.js'
@@ -571,6 +576,12 @@ export interface NativeSessionOptions {
    *  the core without a host manager (the control turn then simply completes
    *  with no compaction). */
   requestCompact?: () => Promise<void>
+  /** Host MCP elicitation callback (the manager's broker). Absent → the
+   *  connections layer advertises no elicitation capability. */
+  onElicitation?: (
+    request: NativeMcpElicitationRequest,
+    ctx: { signal: AbortSignal; requestId?: string },
+  ) => Promise<unknown>
   /** Test seam: evaluated PER TURN; a non-undefined return replaces the real
    *  network streamer for that turn. Per-turn evaluation lets tests swap the
    *  script between turns. */
@@ -4431,6 +4442,73 @@ export class NativeSession implements NativeSessionCore {
       }
     }
     return this.hookEngine.dispatch(event, stamped, ctx)
+  }
+
+  /** Answer one MCP `elicitation/create` (form or URL) for this session.
+   *
+   *  Order mirrors the CLI: the `Elicitation` hook first (a programmatic
+   *  accept/decline/cancel short-circuits the dialog; a block result declines),
+   *  then the host broker's dialog, then the `ElicitationResult` hook, which
+   *  may override the answer before it leaves for the server. The composed
+   *  signal covers turn interrupt, session teardown, and the connection /
+   *  request cancellation handed down by the MCP layer. */
+  async handleMcpElicitation(
+    request: NativeMcpElicitationRequest,
+    ctx: { signal: AbortSignal },
+  ): Promise<NativeMcpElicitationResult> {
+    const signal = AbortSignal.any([
+      ctx.signal,
+      this.abortSignal,
+      ...(this.turnAbort ? [this.turnAbort.signal] : []),
+    ])
+    // An already-aborted signal never fires its listener, so the broker would
+    // park a dialog that nobody can answer; refuse before asking.
+    if (signal.aborted) return { action: 'cancel' }
+    const base = {
+      session_id: this.opts.id,
+      cwd: this.workingCwd,
+      mcp_server_name: request.serverName,
+      message: request.message,
+      ...(request.mode ? { mode: request.mode } : {}),
+      ...(request.url ? { url: request.url } : {}),
+      ...(request.elicitationId ? { elicitation_id: request.elicitationId } : {}),
+      ...(request.requestedSchema ? { requested_schema: request.requestedSchema } : {}),
+    }
+    const pre = await this.dispatchHook('Elicitation', {
+      ...base,
+      hook_event_name: 'Elicitation',
+    }, { signal, hasContext: true })
+    const answer = pre.elicitation
+    if (answer?.action) {
+      return normalizeMcpElicitationResult({ action: answer.action, content: answer.content })
+    }
+    if (pre.action === 'block') return { action: 'decline' }
+    const host = this.opts.onElicitation
+    if (!host) return { action: 'cancel' }
+    // The broker may have settled while the hook ran.
+    if (signal.aborted) return { action: 'cancel' }
+    let result = normalizeMcpElicitationResult(
+      await host(request, { signal, requestId: this.ctx.uuid() }),
+    )
+    if (signal.aborted) result = { action: 'cancel' }
+    const post = await this.dispatchHook('ElicitationResult', {
+      session_id: this.opts.id,
+      cwd: this.workingCwd,
+      hook_event_name: 'ElicitationResult',
+      mcp_server_name: request.serverName,
+      ...(request.elicitationId ? { elicitation_id: request.elicitationId } : {}),
+      ...(request.mode ? { mode: request.mode } : {}),
+      action: result.action,
+      ...(result.content ? { content: result.content } : {}),
+    }, { signal, hasContext: true })
+    const override = post.elicitation
+    if (override?.action !== undefined || override?.content !== undefined) {
+      result = normalizeMcpElicitationResult({
+        action: override.action ?? result.action,
+        content: override.content ?? result.content,
+      })
+    }
+    return result
   }
 
   /** Materialize the main artifact from the current neutral log; return its

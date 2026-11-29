@@ -147,6 +147,14 @@ export interface HookDecision {
    *  WorktreeCreate seam treats a failed creator as "creation failed", which is
    *  the CLI's any-non-zero rule for that event; every other seam ignores it. */
   failure?: string
+  /** Elicitation / ElicitationResult: the hook's programmatic answer. On
+   *  Elicitation an `action` short-circuits the dialog; on ElicitationResult it
+   *  overrides the answer on its way to the MCP server. `content` is form data
+   *  (accept only). */
+  elicitation?: {
+    action?: 'accept' | 'decline' | 'cancel'
+    content?: Record<string, unknown>
+  }
 }
 
 export type HookRunStatus = 'started' | 'progress' | 'success' | 'error' | 'cancelled'
