@@ -81,13 +81,26 @@ describe('HooksPanel native no-trigger note', () => {
       PreToolUse: [{ hooks: [commandHook] }],
       FileChanged: [{ hooks: [commandHook] }],
       SessionEnd: [{ hooks: [commandHook] }],
-      Notification: [{ hooks: [commandHook] }],
+      TeammateIdle: [{ hooks: [commandHook] }],
     })
     const note = noteText(container)
     expect(note).toContain('FileChanged')
     expect(note).toContain('SessionEnd')
-    expect(note).toContain('Notification')
+    expect(note).toContain('TeammateIdle')
     expect(note).not.toContain('PreToolUse')
+  })
+
+  it('does not mark an event the native provider now triggers as no-trigger', async () => {
+    // Notification / InstructionsLoaded / Elicitation / ElicitationResult all
+    // dispatch on native; listing them here would tell the user their hook is
+    // dead when it is not.
+    const { container } = await renderPanel('native', {
+      Notification: [{ hooks: [commandHook] }],
+      InstructionsLoaded: [{ hooks: [commandHook] }],
+      Elicitation: [{ hooks: [commandHook] }],
+      ElicitationResult: [{ hooks: [commandHook] }],
+    })
+    expect(noteText(container)).toBeNull()
   })
 
   it('shows no note when a layer-2 event holds only an empty matcher placeholder', async () => {
