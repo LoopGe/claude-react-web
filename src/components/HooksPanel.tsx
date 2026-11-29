@@ -297,7 +297,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
         <div className="settings-group-body">
           {session.provider === 'native' && (
             <div className="settings-note hooks-native-source-note">
-              Native runs hooks from this session's config, enabled plugins, and app-defined agents. Hooks in settings files (.claude/settings.json / settings.local.json) and agent frontmatter are not read.
+              Native runs hooks from this session's config, enabled plugins, and app-defined agents. Hooks in settings files (.claude/settings.json / settings.local.json) and agent frontmatter are not read — those are CLI-only files.
             </div>
           )}
           {noTriggerEvents.length > 0 && (

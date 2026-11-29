@@ -201,11 +201,12 @@ export class NativeProvider implements AgentProvider {
     supportsSubagentTranscripts: true,
     supportsSteering: true,
     supportsSandbox: false,
-    // Session-scoped hooks run on the native engine (the flag/session config
-    // source the Settings Hooks tab edits). File-based (settings.json),
-    // plugin and agent-frontmatter hook sources are NOT wired yet, and the
-    // events without a native trigger are called out in the Hooks panel
-    // instead of locking the surface.
+    // Session-scoped hooks (the flag/config source the Settings Hooks tab
+    // edits), plugin hooks and app-agent hooks all run on the native engine.
+    // Claude CLI settings-file hooks (user / project / local / managed) are
+    // deliberately NOT read — they are another provider's config surface (see
+    // the rejected note) — and the events without a native trigger are called
+    // out in the Hooks panel instead of locking the surface.
     supportsHooks: true,
     supportsMemory: true,
     tasksSurviveRestart: false,
