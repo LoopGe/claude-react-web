@@ -2089,7 +2089,7 @@ export class NativeSession implements NativeSessionCore {
       maxTokens?: number
       forkProfile?: boolean
     },
-    opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; fastMode?: boolean },
+    opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; fastMode?: boolean; supportsRestart?: boolean },
   ): AsyncIterable<CanonicalEvent> {
     return streamAnthropicMessages(
       {
@@ -2105,6 +2105,7 @@ export class NativeSession implements NativeSessionCore {
         fastMode: req.forkProfile ? undefined : (opts?.fastMode ?? this.fastMode),
         ...(req.appendMessages ? { appendMessages: req.appendMessages } : {}),
         ...(req.outputFormat !== undefined ? { outputFormat: req.outputFormat } : {}),
+        ...(opts?.supportsRestart ? { supportsRestart: true } : {}),
         signal: req.signal,
       },
       async (info) => {
@@ -2136,7 +2137,7 @@ export class NativeSession implements NativeSessionCore {
       maxTokens?: number
       forkProfile?: boolean
     },
-    opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; fastMode?: boolean },
+    opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; fastMode?: boolean; supportsRestart?: boolean },
   ): AsyncIterable<CanonicalEvent> {
     // The test seam ignores opts: scripted streams have no retry path. A
     // fork tail is flattened into messages (runSuggestionFork's seam
@@ -3173,7 +3174,13 @@ export class NativeSession implements NativeSessionCore {
                 const system = this.permissionMode === 'plan'
                   ? `${req.system}\n\n${PLAN_MODE_GUIDANCE}`
                   : req.system
-                return this.streamFor({ ...req, system }, { effortLevel: () => turnEffortLevel })
+                // supportsRestart: a mid-stream drop of THIS round's response
+                // (transient upstream close) is re-requested and replayed via the
+                // restart marker rather than ending the turn — runTurn rewinds the
+                // round. Rounds are the idempotency unit (history is committed only
+                // after a round completes, tools run after that), so a dropped round
+                // never executed a tool. api_retry frames ride the existing affordance.
+                return this.streamFor({ ...req, system }, { effortLevel: () => turnEffortLevel, supportsRestart: true })
               },
               tools: [...turnTools],
               maxTurns: turnProfile?.maxTurns,

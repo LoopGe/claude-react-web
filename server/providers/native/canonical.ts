@@ -30,4 +30,11 @@ export type CanonicalEvent = (
   | { kind: 'block_delta'; index: number; delta: CanonicalDelta }
   | { kind: 'block_end'; index: number }
   | { kind: 'message_end'; stopReason: string | null; usage?: CanonicalUsagePartial }
+  /** Emitted by a restart-capable adapter when the response body is dropped
+   *  mid-stream (after some events were already yielded) and the request is
+   *  re-issued: it tells the sole streaming consumer (runTurn) to DISCARD the
+   *  partial round's accumulators before the replayed `message_start` arrives.
+   *  It is never a content event and must never reach the client as a
+   *  raw-stream-event. Adapters only emit it when the caller opted in. */
+  | { kind: 'restart' }
 ) & { raw?: unknown }

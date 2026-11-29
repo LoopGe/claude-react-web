@@ -60,6 +60,14 @@ function messageStopMsg(uuid: string): SdkMessage {
   } as unknown as SdkMessage
 }
 
+function messageStartMsg(uuid: string): SdkMessage {
+  return {
+    type: 'stream_event',
+    uuid,
+    event: { type: 'message_start', message: { id: uuid, usage: {} } },
+  } as unknown as SdkMessage
+}
+
 function asstMsg(uuid: string, text: string): SdkMessage {
   return {
     type: 'assistant',
@@ -641,6 +649,79 @@ describe('flushLiveTurn: thinking fold', () => {
     m = flushLiveTurn(m)
     expect(m.liveTurn?.dirty).toBe(false)
     expect(m.liveTurn?.flushedText).toBe(flushedRef)
+  })
+})
+
+describe('updateLiveTurnMirror: message_start resets the round draft (mid-stream round replay)', () => {
+  // A round that drops mid-stream is re-requested by the server; the replayed
+  // message_start is the boundary that must discard the aborted round's partial
+  // draft so the replay does not append onto it (→ doubled text on screen).
+  it('clears the in-place text draft and its main-thread live-turn segments', () => {
+    let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-0', 'text'))
+    m = updateLiveTurnMirror(m, streamEventMsg('se-0', 'partial'))
+    m = flushLiveTurn(m)
+    expect(m.draft?.text).toBe('partial')
+
+    m = updateLiveTurnMirror(m, messageStartMsg('se-1'))
+    expect(m.draft).toBeNull()
+    expect(m.liveTurn?.textChunks).toEqual([])
+    expect(m.liveTurn?.flushedText).toEqual([])
+
+    // replay streams the real content fresh — NOT appended to the dropped round
+    m = updateLiveTurnMirror(m, blockStartMsg('se-1', 'text'))
+    m = updateLiveTurnMirror(m, streamEventMsg('se-1', 'done'))
+    m = flushLiveTurn(m)
+    expect(m.draft?.text).toBe('done')
+  })
+
+  it('clears the thinking draft on a round replay', () => {
+    let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-0', 'thinking'))
+    m = updateLiveTurnMirror(m, thinkingDeltaMsg('se-0', 'ponder'))
+    m = flushLiveTurn(m)
+    expect(m.thinkingDraft?.text).toBe('ponder')
+
+    m = updateLiveTurnMirror(m, messageStartMsg('se-1'))
+    expect(m.thinkingDraft).toBeNull()
+  })
+
+  it('keeps sidechain (subagent) live-turn text across a main-thread round replay', () => {
+    let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-0', 'child'))
+    m = updateLiveTurnMirror(m, streamEventMsg('se-0', 'main-partial'))
+    m = flushLiveTurn(m)
+    expect(m.draft?.text).toBe('main-partial')
+
+    m = updateLiveTurnMirror(m, messageStartMsg('se-1'))
+    expect(m.draft).toBeNull()
+    // the running subagent's text is untouched — a main message_start is not a
+    // subagent turn boundary (it lives in flushedText after the flush)
+    expect(m.liveTurn?.flushedText).toEqual([{ text: 'child', sidechain: true }])
+    expect(m.liveTurn?.textChunks).toEqual([])
+  })
+
+  it('is a no-op on an already-clean mirror (a normal next round finds nothing to drop)', () => {
+    const m = fresh()
+    const out = updateLiveTurnMirror(m, messageStartMsg('se-0'))
+    expect(out.draft).toBeNull()
+    expect(out.thinkingDraft).toBeNull()
+  })
+
+  it('a sidechain (subagent) message_start does NOT wipe the main draft', () => {
+    // A running subagent entering its next round emits a message_start carrying
+    // parent_tool_use_id; the main thread is mid-answer. That must be inert for
+    // the main draft — otherwise every multi-round subagent blanks the live card.
+    let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-0', 'text'))
+    m = updateLiveTurnMirror(m, streamEventMsg('se-0', 'main answer'))
+    m = flushLiveTurn(m)
+    expect(m.draft?.text).toBe('main answer')
+
+    const sideStart = {
+      type: 'stream_event',
+      uuid: 'se-1',
+      parent_tool_use_id: 'toolu_sub_1',
+      event: { type: 'message_start', message: { id: 'm1', usage: {} } },
+    } as unknown as SdkMessage
+    const after = updateLiveTurnMirror(m, sideStart)
+    expect(after.draft?.text).toBe('main answer') // untouched
   })
 })
 

@@ -107,6 +107,44 @@ export function updateLiveTurnMirror(mirror: ServerMirror, message: SdkMessage):
     }
   }
 
+  // Gated to the MAIN thread: a sidechain (subagent/workflow/forked-skill)
+  // round's message_start is NOT a main-thread turn boundary and must never
+  // wipe the main draft — exactly the discipline every other branch here keeps
+  // (see the content_block_start gate on parent_tool_use_id). A replayed
+  // SUBAGENT round therefore does not rewind its sidechain segments here: the
+  // replayed text appends to the cumulative side-chat buffer until the turn
+  // settles (liveTurn is nulled at `result`). Sidechain segments are a single
+  // boolean-tagged bucket, not keyed per agent, so a scoped rewind would need
+  // re-keying every sidechain consumer — a larger change deliberately left out.
+  if (event.type === 'message_start' && message.parent_tool_use_id == null) {
+    // A new main-thread API response is starting. In a normal next round the
+    // prior assistant finalize already superseded the draft to null and pruned
+    // the main-thread segments, so there is nothing to reset (fall through to
+    // the identity path). The case that DOES need handling is a mid-stream ROUND
+    // REPLAY: the server re-issued a dropped round and its partial main-thread
+    // text is still here — discard it so the replayed content does not append
+    // onto it (→ doubled). Sidechain (subagent) text is preserved regardless.
+    const hasMainThread =
+      liveTurn.flushedText.some((s) => !s.sidechain) ||
+      liveTurn.textChunks.some((s) => !s.sidechain) ||
+      liveTurn.thinkingChunks.some((s) => !s.sidechain)
+    if (hasMainThread || mirror.draft || mirror.thinkingDraft) {
+      return {
+        ...mirror,
+        liveTurn: {
+          ...liveTurn,
+          flushedText: liveTurn.flushedText.filter((s) => s.sidechain),
+          textChunks: liveTurn.textChunks.filter((s) => s.sidechain),
+          thinkingChunks: liveTurn.thinkingChunks.filter((s) => s.sidechain),
+          thinkingBlockIndex: null,
+          thinkingDone: false,
+        },
+        draft: null,
+        thinkingDraft: null,
+      }
+    }
+  }
+
   if (event.type === 'message_delta') {
     const usage = (event as { usage?: Record<string, unknown> }).usage
     const outputTokens = usage?.output_tokens

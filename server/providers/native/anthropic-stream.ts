@@ -65,7 +65,25 @@ export interface StreamRequest {
    *  into `output_config.format` alongside any effort level. */
   outputFormat?: RequestOutputFormat
   signal: AbortSignal
+  /** When true, a mid-stream body drop that already yielded events is retried by
+   *  re-issuing the request and emitting a `{kind:'restart'}` marker, so the
+   *  caller can rewind its per-round assembler before the replay. A drop before
+   *  any event is ALWAYS retried transparently (the consumer saw nothing) whether
+   *  or not this is set. Non-opting consumers keep the old surface-the-error
+   *  behavior for an already-yielded drop. Set only by the runTurn round stream. */
+  supportsRestart?: boolean
+  /** Wall-clock budget across ALL retries of ONE request. Bounds the
+   *  pathological "hard connection ceiling × many attempts" stall (e.g. a
+   *  gateway that kills a stream at ~6 min, so 10 attempts ≈ 60 min). When the
+   *  budget is spent the failure is surfaced, not retried. Defaults to
+   *  RETRY_BUDGET_MS. */
+  retryBudgetMs?: number
 }
+
+/** Default wall-clock cap on all retries of one request. Generous enough that
+ *  the attempt cap normally binds first; tight enough to end a turn rather than
+ *  stall it for an hour on a persistently-dropping upstream. */
+export const RETRY_BUDGET_MS = 900_000
 
 /** One decision point for fast mode: both the `speed: 'fast'` body field and
  *  the `anthropic-beta` header follow this answer, so a model switch can never
@@ -91,6 +109,26 @@ export function apiError(status: number, body: string, retryAfterHeader?: string
   err.retryable = retryable
   if (Number.isFinite(headerMs)) err.retryDelayMs = headerMs
   return err
+}
+
+/** Is this a thrown-from-body-read TRANSIENT network drop (the upstream closed
+ *  a started response stream), as opposed to a genuine parse/logic error?
+ *  undici surfaces a remote close as `TypeError: terminated` (cause: a socket
+ *  error); the same event also appears as 'other side closed', ECONNRESET, or
+ *  'socket hang up'. A bad-SSE `invalid sse data` is NOT a drop and stays
+ *  fail-visible — never silently retried. Checks message AND cause (undici
+ *  nests the real socket reason under `cause`). */
+export function isRetryableStreamDrop(err: unknown): boolean {
+  if (!(err instanceof Error)) return false
+  const cause = (err as { cause?: unknown }).cause
+  const causeMsg = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : ''
+  const blob = `${err.message} ${causeMsg}`.toLowerCase()
+  return blob.includes('terminated')
+    || blob.includes('other side closed')
+    || blob.includes('econnreset')
+    || blob.includes('socket hang up')
+    || blob.includes('premature close')
+    || blob.includes('network')
 }
 
 export type RetryCallback = (info: { attempt: number; maxRetries: number; delayMs: number }) => Promise<void>
@@ -249,11 +287,42 @@ function translate(ev: SseEvent): CanonicalEvent | null {
   }
 }
 
-/** Stream one Anthropic Messages response as canonical events. Retries
- *  retryable failures (429/5xx/network) up to MAX_API_RETRIES with
- *  exponential backoff; `onRetry` fires before each backoff wait. */
+/** Stream one Anthropic Messages response as canonical events. Every retryable
+ *  failure funnels through ONE decision point (`shouldRetry` + `doRetry`) so the
+ *  attempt cap, the wall-clock budget, the backoff formula and the `onRetry`
+ *  affordance can never diverge between cases:
+ *
+ *  - fetch-establishment error (DNS/connect/TLS) → retry
+ *  - non-OK retryable status (429/5xx) → retry, honoring `retry-after`
+ *  - transient response-BODY drop after the stream started (the upstream closed
+ *    the TLS connection → undici `TypeError: terminated`) → retry, with two
+ *    guards:
+ *      • before ANY canonical event was yielded it is transparent for EVERY
+ *        caller (the consumer saw nothing, so a re-request is invisible and
+ *        safe);
+ *      • after events were yielded it retries ONLY for a caller that set
+ *        `supportsRestart`, emitting a `{kind:'restart'}` marker so the round
+ *        owner can rewind its assembler before the replayed request lands. A
+ *        non-opting caller surfaces the error (unchanged).
+ *
+ *  A genuine parse error (bad SSE) is never a "drop" — surfaced fail-visible.
+ *  `retryBudgetMs` bounds total wall-clock across ALL retries so a persistently
+ *  stalling upstream ends the request instead of stalling the turn for an hour. */
 export async function* streamAnthropicMessages(req: StreamRequest, onRetry: RetryCallback): AsyncIterable<CanonicalEvent> {
   let attempt = 0
+  const budgetMs = req.retryBudgetMs ?? RETRY_BUDGET_MS
+  const startedAt = Date.now()
+  // The single "may I try again?" gate shared by every retryable failure.
+  const shouldRetry = (): boolean => attempt < MAX_API_RETRIES && Date.now() - startedAt < budgetMs
+  // The single "try again" action: bump the counter, compute the backoff (a
+  // `retry-after` override wins when supplied), fire the affordance, wait.
+  const doRetry = async (reason: string, delayOverride?: number): Promise<void> => {
+    attempt++
+    const delayMs = Math.min(BACKOFF_CAP_MS, delayOverride ?? BACKOFF_BASE_MS * 2 ** (attempt - 1))
+    log.warn(`${reason}, retry ${attempt}/${MAX_API_RETRIES} in ${delayMs}ms`)
+    await onRetry({ attempt, maxRetries: MAX_API_RETRIES, delayMs })
+    await sleep(delayMs, req.signal)
+  }
   for (;;) {
     let res: Response
     try {
@@ -269,32 +338,41 @@ export async function* streamAnthropicMessages(req: StreamRequest, onRetry: Retr
         signal: req.signal,
       })
     } catch (err) {
-      if (req.signal.aborted) throw err
-      if (attempt < MAX_API_RETRIES) {
-        attempt++
-        const delayMs = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** (attempt - 1))
-        log.warn(`network error, retry ${attempt}/${MAX_API_RETRIES} in ${delayMs}ms`)
-        await onRetry({ attempt, maxRetries: MAX_API_RETRIES, delayMs })
-        await sleep(delayMs, req.signal)
-        continue
-      }
-      throw err
+      if (req.signal.aborted || !shouldRetry()) throw err
+      await doRetry('network error')
+      continue
     }
     if (res.ok && res.body) {
-      for await (const ev of parseSseStream(res.body)) {
-        const canonical = translate(ev)
-        if (canonical) yield canonical
+      // The body read is inside the retry scope: a transient socket close after
+      // the response started is undici's `TypeError: terminated`; a genuine parse
+      // error is surfaced untouched.
+      let yieldedAny = false
+      try {
+        for await (const ev of parseSseStream(res.body)) {
+          const canonical = translate(ev)
+          if (canonical) {
+            yieldedAny = true
+            yield canonical
+          }
+        }
+        return
+      } catch (err) {
+        if (req.signal.aborted || !isRetryableStreamDrop(err)) throw err
+        // An already-yielded drop needs a restart-capable caller; a zero-yield
+        // drop is transparent for everyone (nothing downstream to rewind).
+        if (yieldedAny && !req.supportsRestart) throw err
+        if (!shouldRetry()) throw err
+        // Signal the rewind BEFORE the backoff, so the re-issued request's events
+        // replay onto a clean assembler.
+        if (yieldedAny) yield { kind: 'restart' }
+        await doRetry(`stream dropped (${(err as Error).message})`)
+        continue
       }
-      return
     }
     const body = await res.text().catch(() => '')
     const err = apiError(res.status, body, res.headers.get('retry-after'))
-    if (err.retryable && attempt < MAX_API_RETRIES) {
-      attempt++
-      const delayMs = Math.min(BACKOFF_CAP_MS, err.retryDelayMs ?? BACKOFF_BASE_MS * 2 ** (attempt - 1))
-      log.warn(`api ${res.status}, retry ${attempt}/${MAX_API_RETRIES} in ${delayMs}ms`)
-      await onRetry({ attempt, maxRetries: MAX_API_RETRIES, delayMs })
-      await sleep(delayMs, req.signal)
+    if (err.retryable && shouldRetry()) {
+      await doRetry(`api ${res.status}`, err.retryDelayMs)
       continue
     }
     throw err

@@ -106,6 +106,71 @@ function wireToolResults(request: unknown): WireToolResultBlock[] {
   )
 }
 
+describe('runTurn — mid-stream round replay (restart marker)', () => {
+  // A round whose API stream is dropped mid-flight (upstream closed the TLS
+  // socket → undici TypeError: terminated) is re-requested by the wire layer,
+  // which yields a `restart` marker before replaying. runTurn owns the rewind:
+  // discard the aborted round's assembler so only the replayed content commits.
+  // history is untouched (committed only after the round completes), so the
+  // replayed request is identical and no tool of the dropped round has run.
+  it('discards the aborted partial round and commits only the replayed content', async () => {
+    const s = scriptedStreamer([
+      [
+        startStop, ...textBlock(0, 'partial'),
+        { kind: 'restart' },
+        startStop, ...textBlock(0, 'final'), deltaStop('end_turn'),
+      ],
+    ])
+    const emitted: NativeLoopFrame[] = []
+    const history: RequestMessage[] = []
+    const stats: TurnStats = { startedAt: Date.now(), rounds: 0, phase: 'streaming', usage: { inputTokens: 0, outputTokens: 0 } }
+    const res = await runTurn(
+      baseDeps({ stream: s.stream.bind(s), emit: (f) => emitted.push(f), turnStats: stats }),
+      defaultFrameContext('sess-1'), history, userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(res.finalText).toBe('final') // NOT 'partialfinal'
+    expect(res.isError).toBe(false)
+    expect(res.numTurns).toBe(1)
+    // exactly one assistant committed, carrying ONLY the replayed text block
+    expect(emitted.filter(isAssistant)).toHaveLength(1)
+    expect(assistantOf(emitted).message.content).toEqual([{ type: 'text', text: 'final' }])
+    // history got exactly one assistant message — no doubled partial
+    expect(history.filter((h) => (h as { role?: string }).role === 'assistant')).toHaveLength(1)
+    // the restart marker is NEVER forwarded to the client, but the replayed
+    // message_start IS (so the client resets the growing draft)
+    const raws = emitted.filter(isRaw) as Array<{ event: { kind?: string; type?: string } }>
+    expect(raws.some((r) => r.event?.kind === 'restart')).toBe(false)
+    expect(raws.filter((r) => r.event?.kind === 'message_start' || r.event?.type === 'message_start')).toHaveLength(2)
+    // the dropped attempt was billed — its usage is folded into the turn total,
+    // while the committed assistant-frame reports only the replayed round
+    expect(res.usage).toEqual({ inputTokens: 10, outputTokens: 5 })
+    expect(stats.usage).toEqual({ inputTokens: 20, outputTokens: 6 }) // dropped (10/1) + final (10/5)
+  })
+
+  it('a tool_use emitted before the restart is discarded — it never runs', async () => {
+    // t0 streams, then the round drops (restart). The aborted round committed
+    // nothing, so its tool_use (t0) is gone and its tool never executes. Only
+    // the replayed round's tool_use (t1) runs → exactly ONE tool_result, and it
+    // carries t1's callId.
+    const s = scriptedStreamer([
+      [
+        startStop, ...toolUseBlock(0, 't0', 'Read', '{"file_path":"a.txt"}'),
+        { kind: 'restart' },
+        startStop, ...toolUseBlock(0, 't1', 'Read', '{"file_path":"b.txt"}'), deltaStop('tool_use'),
+      ],
+      [startStop, ...textBlock(0, 'after'), deltaStop('end_turn')],
+    ])
+    const emitted: NativeLoopFrame[] = []
+    const res = await runTurn(
+      baseDeps({ stream: s.stream.bind(s), emit: (f) => emitted.push(f) }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    const results = toolResultsOf(emitted)
+    expect(results).toHaveLength(1) // t0 never executed
+    expect(res.finalText).toBe('after')
+  })
+})
+
 describe('runTurn — neutral emission + neutral history', () => {
   it('single text response: emits raw passthrough, neutral assistant frame, result frame', async () => {
     const s = scriptedStreamer([

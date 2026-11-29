@@ -80,7 +80,7 @@ export interface AgentToolDeps {
       maxTokens?: number
       forkProfile?: boolean
     },
-    opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined },
+    opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; supportsRestart?: boolean },
   ): AsyncIterable<CanonicalEvent>
   requestPermission(
     toolName: string,
@@ -318,9 +318,14 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
         signal: ctx.signal,
       })
       const turnDeps: LoopDeps = {
+        // supportsRestart mirrors the main turn: a subagent round dropped
+        // mid-stream is re-requested + replayed (shared runTurn rewinds it).
+        // suppressRetryFrames keeps its backoff off the main-thread pill, but
+        // the retry still happens.
         stream: (req) => deps.streamFor(req, {
           suppressRetryFrames: true,
           effortLevel: () => nestedEffort,
+          supportsRestart: true,
         }),
         tools: nestedTools,
         maxTurns: profile?.maxTurns,

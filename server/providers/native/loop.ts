@@ -288,8 +288,8 @@ export async function runTurn(
         history.push({ role: 'user', content: [{ type: 'text', text: entry.text }] })
       }
     }
-    const assembler = new BlockAssembler()
-    const bridge = new CanonicalBridge()
+    let assembler = new BlockAssembler()
+    let bridge = new CanonicalBridge()
     let stopReason: string | null = null
     // Per-API-round usage: each assistant frame reports only the usage of the
     // round that produced it. Carrying fields over from the previous round
@@ -299,6 +299,26 @@ export async function runTurn(
       model, system: deps.system, tools: deps.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema })),
       messages: await projectNativeHistoryToWire(history, deps.attachmentProjection, signal), signal,
     })) {
+      // Mid-stream round replay: the wire layer dropped the response after
+      // yielding some events and re-issued the request, signalling rewind.
+      // Discard the aborted round's accumulators so the replayed content commits
+      // exactly once — `history` was never touched for this round (pushed only
+      // after the round completes), so the replayed request is byte-identical and
+      // no tool of the dropped round has run. Do NOT forward the marker to the
+      // client; the replayed message_start resets the growing draft.
+      if (ev.kind === 'restart') {
+        // Discard the aborted round's CONTENT, but NOT its billing fact: the
+        // upstream charged for the dropped attempt, so fold its usage into the
+        // turn total before the rewind. The committed assistant-frame keeps only
+        // the replayed round's usage (set fresh below); the turn-level
+        // accumulator is the cost-bearing one.
+        if (deps.turnStats) deps.turnStats.usage = addUsage(deps.turnStats.usage, roundUsage)
+        assembler = new BlockAssembler()
+        bridge = new CanonicalBridge()
+        stopReason = null
+        roundUsage = { inputTokens: 0, outputTokens: 0 }
+        continue
+      }
       if ((ev.kind === 'message_start' || ev.kind === 'message_end') && ev.usage) {
         roundUsage = mergeUsage(roundUsage, ev.usage)
         assembler.push({ type: 'usage', usage: roundUsage })

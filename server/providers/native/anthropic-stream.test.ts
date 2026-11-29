@@ -23,6 +23,27 @@ function sseResponse(events: string[]): Response {
   return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
 }
 
+/** A 200 response whose body hands out `events` one per pull, THEN errors the
+ *  stream with `err` — the undici mid-stream drop (`TypeError: terminated`
+ *  when a remote closes a started TLS response). Pull-based on purpose:
+ *  `controller.error()` discards a synchronously-enqueued buffer, so the
+ *  chunks must be delivered to reads before the error, exactly as a stream that
+ *  already started and then died. */
+function sseResponseDrop(events: string[], err: Error): Response {
+  const enc = new TextEncoder()
+  let i = 0
+  const body = new ReadableStream({
+    pull(c) {
+      if (i < events.length) {
+        c.enqueue(enc.encode(events[i++]))
+        return
+      }
+      c.error(err)
+    },
+  })
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+}
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe('streamAnthropicMessages translation', () => {
@@ -384,5 +405,131 @@ describe('streamAnthropicMessages retry', () => {
     expect(apiError(500, 'x').retryable).toBe(true)
     expect(apiError(401, 'x').retryable).toBe(false)
     expect(apiError(429, 'x').retryable).toBe(true)
+  })
+})
+
+const MS = 'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}\n\n'
+const CBS = 'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+const CBD = 'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\n\n'
+const CBE = 'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n'
+const MDELTA = 'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}\n\n'
+const FULL = [MS, CBS, CBD, CBE, MDELTA]
+
+/** Drive a fake-timer-paced stream consumer to completion, advancing the
+ *  retry backoff between attempts. */
+async function drain(gen: AsyncIterable<{ kind: string }>): Promise<string[]> {
+  const out: string[] = []
+  const done = (async () => { for await (const ev of gen) out.push(ev.kind) })()
+  for (let i = 0; i < MAX_API_RETRIES + 3; i++) await vi.advanceTimersByTimeAsync(60_000)
+  await done
+  return out
+}
+
+describe('streamAnthropicMessages mid-stream drop', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('supportsRestart + events already yielded: yields a restart, then replays the round', async () => {
+    vi.useFakeTimers()
+    let call = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      call++
+      if (call === 1) return sseResponseDrop([MS, CBS, CBD], new TypeError('terminated'))
+      return sseResponse(FULL)
+    }))
+    const onRetry = vi.fn(async () => {})
+    const out = await drain(streamAnthropicMessages({ ...baseReq, supportsRestart: true }, onRetry))
+    // the partial round's message_start/block_start/block_delta, then the restart
+    // marker, then the FULL replay — no duplicated tail from the dropped attempt
+    expect(out).toEqual([
+      'message_start', 'block_start', 'block_delta',
+      'restart',
+      'message_start', 'block_start', 'block_delta', 'block_end', 'message_end',
+    ])
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
+  })
+
+  it('drop BEFORE any canonical event: retries transparently, no restart marker', async () => {
+    vi.useFakeTimers()
+    let call = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      call++
+      if (call === 1) return sseResponseDrop([], new TypeError('terminated')) // errored before first line
+      return sseResponse(FULL)
+    }))
+    const onRetry = vi.fn(async () => {})
+    const out = await drain(streamAnthropicMessages({ ...baseReq, supportsRestart: true }, onRetry))
+    expect(out).not.toContain('restart') // nothing was ever yielded to rewind
+    expect(out).toEqual(['message_start', 'block_start', 'block_delta', 'block_end', 'message_end'])
+    expect(onRetry).toHaveBeenCalledTimes(1)
+  })
+
+  it('transparency holds for a consumer that did NOT opt into restart (zero-yield case)', async () => {
+    vi.useFakeTimers()
+    let call = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      call++
+      if (call === 1) return sseResponseDrop([], new TypeError('other side closed'))
+      return sseResponse(FULL)
+    }))
+    const out = await drain(streamAnthropicMessages({ ...baseReq /* no supportsRestart */ }, async () => {}))
+    expect(out).toEqual(['message_start', 'block_start', 'block_delta', 'block_end', 'message_end'])
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
+  })
+
+  it('events already yielded + NO supportsRestart: surfaces the drop (no retry) — today behavior', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponseDrop([MS], new TypeError('terminated'))))
+    const onRetry = vi.fn(async () => {})
+    await expect(async () => {
+      for await (const _ of streamAnthropicMessages({ ...baseReq }, onRetry)) { /* drain */ }
+    }).rejects.toThrow('terminated')
+    expect(onRetry).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborted signal during a drop: never retries', async () => {
+    const ac = new AbortController()
+    ac.abort()
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('aborted') }))
+    const onRetry = vi.fn(async () => {})
+    await expect(async () => {
+      for await (const _ of streamAnthropicMessages({ ...baseReq, signal: ac.signal, supportsRestart: true }, onRetry)) { /* drain */ }
+    }).rejects.toBeTruthy()
+    expect(onRetry).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  it('caps retries at MAX_API_RETRIES on a persistently-dropping stream', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponseDrop([MS], new TypeError('terminated'))))
+    const onRetry = vi.fn(async () => {})
+    const done = (async () => {
+      for await (const _ of streamAnthropicMessages({ ...baseReq, supportsRestart: true }, onRetry)) { /* drain */ }
+    })()
+    const assertion = expect(done).rejects.toThrow('terminated')
+    for (let i = 0; i < MAX_API_RETRIES + 3; i++) await vi.advanceTimersByTimeAsync(60_000)
+    await assertion
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(MAX_API_RETRIES + 1)
+    expect(onRetry).toHaveBeenCalledTimes(MAX_API_RETRIES)
+  })
+
+  it('stops retrying once the wall-clock budget is spent', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponseDrop([MS], new TypeError('terminated'))))
+    const onRetry = vi.fn(async () => {})
+    // budget 0 → the very first mid-stream drop cannot retry (elapsed >= budget)
+    await expect(async () => {
+      for await (const _ of streamAnthropicMessages({ ...baseReq, supportsRestart: true, retryBudgetMs: 0 }, onRetry)) { /* drain */ }
+    }).rejects.toThrow('terminated')
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+    expect(onRetry).not.toHaveBeenCalled()
+  })
+
+  it('a non-network body error (bad SSE) is never treated as a drop', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponseDrop(['data: {not json}\n\n'], new Error('invalid sse data'))))
+    await expect(async () => {
+      for await (const _ of streamAnthropicMessages({ ...baseReq, supportsRestart: true }, async () => {})) { /* drain */ }
+    }).rejects.toThrow('invalid sse data')
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
   })
 })
