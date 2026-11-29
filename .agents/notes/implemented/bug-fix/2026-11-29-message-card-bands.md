@@ -130,25 +130,45 @@ Two band tokens now own their ground, one does not by design:
   have frozen all twelve contexts to `#1c2029`. A skin can now retune its notice
   cards without dragging `--bg-elev-2` (136 consumers: table headers, chips,
   badges).
-- **`--bg-elev-1` is NOT a band step** and stays the CONTROL-FILL layer: its
-  neighbours are 1.4–2.6 dE away (under the ~2.3 just-noticeable threshold),
-  while its 32 real consumers (checkboxes, inputs, segmented/stepper tracks,
-  git-panel fields) sit ON cards where a hair of difference plus the control's
-  own border reads fine. The declaration now says so, and a pin keeps
-  `--bg-elev-1` out of every band token.
+- **`--bg-elev-1` is NOT a band step** and stays the CONTROL-FILL layer: measured
+  `--bg-elev` → `--bg-elev-1` is 1.4–2.9 dE across the contexts that inherit the
+  ladder (hc and brutalist alias it to a neighbour outright, 0 dE), every step
+  under the 3.0 the band pins require, while its 32 real consumers (checkboxes,
+  inputs, segmented/stepper tracks, git-panel fields) sit ON cards where a hair
+  of difference plus the control's own border reads fine. The declaration now
+  says so, and a pin compares each band ground to that context's RESOLVED
+  `--bg-elev-1`. The first version of that pin scanned the declaration TEXT for
+  `--bg-elev-1` and passed forever without checking anything (see Testing) — a
+  band can reach the fill token through a context override or an alias chain,
+  which a text scan cannot see.
 
 The band audit turned up a pre-existing AA miss: anthropic/light `--fg-muted`
 (`#6b6862`) sat 4.44:1 on the NOTICE ground and 4.08:1 on `--bg-elev-3` — small
 uppercase labels, so the 4.5 body floor applies. The ink is now `#62605a`
 (5.02 / 4.62); every surface in that warm light palette is lighter, so the
 darkening only raises ratios. The band AA pin covers PROSE, MACHINE and NOTICE
-grounds in all twelve contexts, and was verified non-vacuous by mutation
-(reverting the ink reproduces the 4.44 failure).
+grounds in all twelve contexts.
 
-Pins: `src/styles/message-bands.test.ts` (4 assertions — band membership, the
-deleted token, the inherited-context separation floor, and AA on every skin).
-Verified non-vacuous: reverting `--msg-tool-result-bg` to its old values fails
-it with `default/light: machine band too close to prose: 2.41`. Also lowered the
+## Testing
+
+`src/styles/message-bands.test.ts` — 7 assertions: band membership (machine +
+notice sites), the deleted `--msg-system-bg`, notice laziness, the inherited
+machine/prose separation floor, the notice/prose floor in every context, AA on
+the muted copy of all three grounds in every skin, and the control-fill step
+never being a band ground.
+
+Every pin is verified non-vacuous by mutation, and that discipline earned its
+keep twice: reverting `--msg-tool-result-bg` fails at `default/light: 2.41`,
+reverting the anthropic ink reproduces `4.44:1`, and hardcoding the notice alias
+or pointing a notice site back at `--bg-elev-2` each fail. The control-fill pin
+passed vacuously the first time it was written (`.pop()` on a file with TWO
+`:root` blocks reads the opaque-alias block, which declares no band token, so
+the scanned string was always empty) — it was caught only by the mutation, never
+by the green run. The `.pop()`-over-multiple-`:root`-blocks trap had already
+bitten once in this same file's history, where it failed LOUDLY (a `tokens.css`
+comment even records the fix: look for the block that DECLARES the token, not the
+last one) — reusing the broken idiom elsewhere is what made it silent. A passing
+test is not a checking test; only the mutation distinguishes them. Also lowered the
 wallpaper-alias floor in `floating-surface-anchor.test.ts` from 14 to 13 (one
 alias was deleted); its parity assertions are what actually guard the pair, the
 number was only a "the regex found the family" check.

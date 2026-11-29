@@ -164,18 +164,33 @@ describe('message card bands', () => {
     }
   })
 
-  it('never uses the control-fill step as a band ground', () => {
+  it('never puts the control-fill step under a band', () => {
     // --bg-elev-1 is the control FILL layer (checkboxes, inputs, segmented
     // tracks). Measured --bg-elev -> --bg-elev-1 is 1.4-2.9 dE across the
     // contexts that inherit the ladder (hc and brutalist alias it to a
     // neighbour outright), every step under the 3.0 the band pins require — so
     // a band built on it would not read as a band. See the declaration's
     // comment in tokens.css.
+    //
+    // Compared as RESOLVED colours, not as source text: the declaration the
+    // engine uses may live in any theme/skin block, so a band can land on the
+    // fill ground WITHOUT --bg-elev-1 appearing in the :root line at all (a skin
+    // overriding --msg-notice-bg with the fill value does exactly that). A text
+    // scan of one block passes there while the wrong ground paints.
+    // NOTE: a per-block `.pop()` here would silently read the LAST :root block —
+    // the opaque-alias list, which declares no band token — and make this pin
+    // vacuous. effectiveToken walks the cascade the way the engine does.
+    let checked = 0
     for (const ctx of CONTEXTS) {
+      const fill = hex(effectiveToken(blocks, ctx, '--bg-elev-1'))
+      if (!fill) continue
       for (const band of ['--msg-tool-result-bg', '--msg-notice-bg']) {
-        const raw = (blocks.filter((b) => b.sel === ctx).pop()?.tokens[band] ?? '').trim()
-        expect(raw, `${ctx}: ${band} references --bg-elev-1`).not.toContain('--bg-elev-1')
+        const ground = hex(effectiveToken(blocks, ctx, band))
+        if (!ground) continue
+        checked++
+        expect(ground, `${ctx}: ${band} resolves to the --bg-elev-1 fill ${fill}`).not.toBe(fill)
       }
     }
+    expect(checked, 'no band ground resolved anywhere — the pin is vacuous').toBeGreaterThanOrEqual(24)
   })
 })
