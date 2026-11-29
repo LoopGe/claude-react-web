@@ -1,5 +1,10 @@
 // server/providers/native/task-manager.test.ts
-import { describe, expect, it, vi } from 'vitest'
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MAX_TERMINAL_TASKS } from '../../../shared/tasks.js'
+import { TaskOutputStore } from '../../task-output-store.js'
 import { taskNotificationFrame, taskStartedFrame } from '../native-frames.js'
 import { projectNativeEventToSdk } from '../native-host-frame-adapter.js'
 import type { OperationalFrame } from './vocabulary/live-frame.js'
@@ -23,6 +28,12 @@ function deferred<T>() {
   })
   return { promise, resolve, reject }
 }
+
+const roots: string[] = []
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })))
+})
 
 async function flush(): Promise<void> {
   for (let i = 0; i < 6; i++) await Promise.resolve()
@@ -1008,5 +1019,102 @@ describe('NativeTaskManager live output', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('NativeTaskManager durable output spool', () => {
+  async function spoolSetup() {
+    const dir = await fs.mkdtemp(join(tmpdir(), 'task-manager-spool-'))
+    roots.push(dir)
+    const store = new TaskOutputStore(dir, { sessionPruneDebounceMs: 0 })
+    const frames: OperationalFrame[] = []
+    const manager = new NativeTaskManager(
+      (frame) => frames.push(frame),
+      undefined,
+      {
+        openWriter: (taskId) => store.writer('spool-session', taskId),
+        removeRun: (taskId) => { void store.removeRun('spool-session', taskId) },
+      },
+    )
+    return { manager, frames, store }
+  }
+
+  it('spools a backgrounded shell run and seals it with the exit code', async () => {
+    const { manager, frames, store } = await spoolSetup()
+    const execution = deferred<ToolOutcome>()
+    const waiting = manager.runForeground(metadata('tu-spool'), () => execution.promise, new AbortController().signal)
+    manager.pushOutput('tu-spool', 'stdout', Buffer.from('before detach\n'))
+    expect(manager.background('tu-spool')).toBe(true)
+    await waiting
+    manager.pushOutput('tu-spool', 'stderr', Buffer.from('after detach\n'))
+    execution.resolve({ text: 'done', exitCode: 2 })
+
+    await vi.waitFor(async () => {
+      const page = await store.read('spool-session', 'tu-spool')
+      expect(page).toMatchObject({ available: true, complete: true, exitCode: 2 })
+    })
+    const page = await store.read('spool-session', 'tu-spool')
+    if (page.available !== true) throw new Error('unavailable')
+    expect(page.chunks.map((chunk) => chunk.text).join('')).toBe('before detach\nafter detach\n')
+    // The model-facing result is untouched — the spool is an observation surface.
+    expect(notifications(frames)[0]).toMatchObject({
+      status: 'completed',
+      result: 'done',
+      exitCode: 2,
+    })
+  })
+
+  it('writes nothing for a foreground shell that never detaches', async () => {
+    const { manager, store } = await spoolSetup()
+    const execution = deferred<ToolOutcome>()
+    manager.runForeground(metadata('tu-fg'), () => execution.promise, new AbortController().signal)
+    manager.pushOutput('tu-fg', 'stdout', Buffer.from('foreground only\n'))
+    execution.resolve({ text: 'done', exitCode: 0 })
+    await vi.waitFor(() => expect(store.enabled).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await expect(store.read('spool-session', 'tu-fg')).resolves.toMatchObject({ available: false })
+  })
+
+  it('never spools a subagent run (its progress rides the transcript)', async () => {
+    const { manager, store } = await spoolSetup()
+    const execution = deferred<ToolOutcome>()
+    const meta: NativeTaskMetadata = { toolUseId: 'tu-agent', taskType: 'subagent', description: 'research' }
+    const waiting = manager.runForeground(meta, () => execution.promise, new AbortController().signal)
+    manager.pushOutput('tu-agent', 'stdout', Buffer.from('ignored'))
+    manager.background('tu-agent')
+    await waiting
+    execution.resolve({ text: 'report' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await expect(store.read('spool-session', 'tu-agent')).resolves.toMatchObject({ available: false })
+  })
+
+  it('omits the exit code from the frame when the run has none', async () => {
+    const { manager, frames } = await spoolSetup()
+    const execution = deferred<ToolOutcome>()
+    const waiting = manager.runForeground(metadata('tu-no-code'), () => execution.promise, new AbortController().signal)
+    manager.background('tu-no-code')
+    await waiting
+    execution.resolve({ text: 'done' })
+    await flush()
+    expect('exitCode' in notifications(frames)[0]).toBe(false)
+  })
+
+  it('drops the run directory when the record is evicted past the cap', async () => {
+    const removed: string[] = []
+    const frames: OperationalFrame[] = []
+    const manager = new NativeTaskManager(
+      (frame) => frames.push(frame),
+      undefined,
+      { openWriter: () => null, removeRun: (taskId) => removed.push(taskId) },
+    )
+    for (let i = 0; i <= MAX_TERMINAL_TASKS; i++) {
+      const execution = deferred<ToolOutcome>()
+      const waiting = manager.runForeground(metadata(`tu-evict-${i}`), () => execution.promise, new AbortController().signal)
+      manager.background(`tu-evict-${i}`)
+      await waiting
+      execution.resolve({ text: 'done' })
+    }
+    await flush()
+    expect(removed).toEqual(['tu-evict-0'])
   })
 })

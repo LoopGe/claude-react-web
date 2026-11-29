@@ -235,6 +235,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     status?: unknown
     result?: unknown
     reason?: unknown
+    exit_code?: unknown
     resource_links?: unknown
     receivedAt?: unknown
     run_id?: unknown
@@ -360,6 +361,11 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
       // SDK 0.3.273: present only when the task did not end through an
       // ordinary completion/failure/stop (currently 'worker_restart').
       reason: raw.reason === 'worker_restart' ? 'worker_restart' : rec.reason,
+      // Process exit code of a shell run (native provider). Absent where no
+      // code exists; a numeric frame always wins over the prior value.
+      exitCode: typeof raw.exit_code === 'number' && Number.isFinite(raw.exit_code)
+        ? raw.exit_code
+        : rec.exitCode,
       // SDK 0.3.257: files a backgrounded MCP task returned by reference.
       resourceLinks: normalizeResourceLinks(raw.resource_links) ?? rec.resourceLinks,
       // Same ledger as the task_updated patch: the terminal frame says the

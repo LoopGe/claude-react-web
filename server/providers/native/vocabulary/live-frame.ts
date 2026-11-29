@@ -113,6 +113,9 @@ export type OperationalFrame =
       status: 'completed' | 'failed' | 'stopped'
       result?: string
       reason?: 'worker_restart'
+      /** Process exit code of a shell run; absent where no code exists
+       *  (monitor, signal kill, timeout, spawn failure). */
+      exitCode?: number
       time: number
     }
   | ({

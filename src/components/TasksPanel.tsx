@@ -37,8 +37,14 @@ import { taskResource } from '../../shared/resource-address'
 import { useOptionalOpenResource } from '../resources/context'
 import { TaskStatusIcon, TaskTypeIcon } from './task-parts'
 import { TaskResultView } from './TaskResultView'
-import { TaskLiveOutput } from './TaskLiveOutput'
+import { TaskOutputPane } from './TaskOutputPane'
 import { formatError } from '../utils/format-error'
+
+/** A run with a byte lane: only shell / monitor produce stdout+stderr; a
+ *  subagent's progress rides its transcript instead. */
+function isShellLane(task: TaskRecordUi): boolean {
+  return task.taskType === 'shell' || task.taskType === 'monitor'
+}
 
 /** Elapsed span for one task row. A row with no `endedAt` is still running and
  *  ticks; a terminal row freezes at its recorded delta. The shared
@@ -238,12 +244,17 @@ const TaskRow = memo(function TaskRow({
   // hub serves live frames; the on-disk JSONL may not exist yet). Claude only
   // has the finished on-disk read, so it stays terminal-gated there.
   const canViewTranscript = (terminal || liveOutputSupported) && isSubagentTask(task)
-  // The expand gate uses result metadata so a paged result does not depend
-  // on its inline preview being present.
-  const hasResultBody = terminal && (task.resultRef?.totalChars ?? task.result?.length ?? 0) > 0
+  // The expand gate uses result metadata so a paged result does not depend on
+  // its inline preview being present. On a native row with a byte lane the
+  // OUTPUT pane is the richer surface (whole spool + exit code) and the capped
+  // model string is already in the transcript as the completion injection, so
+  // the result toggle is dropped there. Claude rows are untouched. The lane
+  // needs `liveOutputSupported`, which claude never declares.
+  const resultBodyPresent = (task.resultRef?.totalChars ?? task.result?.length ?? 0) > 0
+  const hasResultBody = terminal && !(liveOutputSupported && isShellLane(task)) && resultBodyPresent
   // Only a shell / monitor run has a byte lane; a subagent's progress rides
   // its transcript instead.
-  const hasOutputLane = liveOutputSupported && (task.taskType === 'shell' || task.taskType === 'monitor')
+  const hasOutputLane = liveOutputSupported && isShellLane(task)
   // Expand state rides the row because the toggle lives in the row-end
   // control cluster while the body nests under the row content.
   const [resultOpen, setResultOpen] = useState(false)
@@ -292,7 +303,14 @@ const TaskRow = memo(function TaskRow({
         )}
         {hasOutputLane && (
           <AnimatedCollapse open={outputOpen} animateResize className="tasks-row-output-collapse">
-            {outputOpen && <TaskLiveOutput sessionId={sessionId} taskId={task.taskId} enabled={panelVisible} />}
+            {outputOpen && (
+              <TaskOutputPane
+                sessionId={sessionId}
+                taskId={task.taskId}
+                {...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {})}
+                enabled={panelVisible}
+              />
+            )}
           </AnimatedCollapse>
         )}
         {hasResultBody && (
@@ -339,10 +357,10 @@ const TaskRow = memo(function TaskRow({
         <button
           type="button"
           className="tasks-row-output-toggle"
-          aria-label={outputOpen ? 'Hide live output' : 'Show live output'}
+          aria-label={outputOpen ? 'Hide output' : 'Show output'}
           onClick={() => setOutputOpen((v) => !v)}
         >
-          {outputOpen ? 'Hide tail' : terminal ? 'Show tail' : 'Watch output'}
+          {outputOpen ? 'Hide output' : terminal ? 'Show output' : 'Watch output'}
         </button>
       )}
       {hasResultBody && (

@@ -136,6 +136,12 @@ export interface TaskRecordUi {
    *  set only when the task did not end through an ordinary completion /
    *  failure / stop. Currently only 'worker_restart'. */
   reason?: 'worker_restart'
+  /** Process exit code of a shell run (native `task/notification.exitCode`).
+   *  Absent when no code exists — a signal kill, a timeout, a monitor, or any
+   *  provider that never reports one. The prose result keeps its
+   *  `[exit code: N]` marker; this field is what the Tasks panel's output
+   *  header shows once the pane stands in for the capped result. */
+  exitCode?: number
   /** The completion's output body. Sources: harness `<task-notification>`
    *  `<result>`, native inline results, a foreground shell's tool_result, or
    *  a background task's output_file (read by the pump before the task fold). */

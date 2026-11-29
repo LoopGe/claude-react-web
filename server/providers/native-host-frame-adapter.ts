@@ -367,6 +367,7 @@ export function projectNativeEventToSdk(event: NativeSessionEvent | OperationalF
         status: event.status,
         ...(event.result ? { result: event.result } : {}),
         ...(event.reason !== undefined ? { reason: event.reason } : {}),
+        ...(event.exitCode !== undefined ? { exit_code: event.exitCode } : {}),
         receivedAt: event.time,
       } as unknown as AgentMessage
     case 'result': {

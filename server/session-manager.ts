@@ -48,6 +48,7 @@ import { TurnAnchorStore, type TurnAnchorEntry } from './turn-anchor-store.js'
 import { SessionOpLock } from './session-op-lock.js'
 import { ResultFrameStore, type ResultFrameEntry } from './result-frame-store.js'
 import { TaskResultStore } from './task-result-store.js'
+import { TaskOutputStore } from './task-output-store.js'
 import { SnapshotStore } from './snapshot/snapshot-store.js'
 import { SnapshotService, type RewindPreview } from './snapshot/snapshot-service.js'
 import { McpConfigStore } from './mcp-config.js'
@@ -212,7 +213,7 @@ import {
 import { SUPPORTED_DIALOG_KINDS } from '../shared/user-dialog.js'
 import { ONE_M_CONTEXT_BETA } from '../shared/context-steps.js'
 import { raceWithFallback, withTimeout } from './with-timeout.js'
-import type { TaskOutputDelta } from '../shared/task-output.js'
+import type { TaskOutputDelta, TaskOutputRead } from '../shared/task-output.js'
 import { COMMAND_PREVIEW_CAP, DELETE_LOCK_MAX_WAIT_MS, MODEL_SWITCH_RETRY_DELAY_MS, PERMANENT_DELETE_WAIT_MS } from './constants.js'
 
 // Re-export types so existing importers continue to work.
@@ -1107,6 +1108,11 @@ export class SessionManager {
    *  manager, one JSON file per session, full-replace snapshots. Without it a
    *  server restart wipes the panel's completed-task history. */
   private taskResultStore: TaskResultStore
+  /** Durable per-run spool of a background shell/monitor's decoded output
+   *  (`<stateDir>/task-outputs/<sessionId>/<taskId>/`). The native provider
+   *  gets the same instance through `createDefaultProviders`, so the writer's
+   *  tombstone view and this manager's delete/read paths never disagree. */
+  private taskOutputStore: TaskOutputStore
   /** Fork pre-seed snapshot + spawn markers (spec §11): canonical fallback for
    *  a fork whose CLI never copied the target log, and source-lost fail-closed
    *  once spawn started but the log was never observed / is now lost. */
@@ -1317,6 +1323,7 @@ export class SessionManager {
     this.turnAnchorStore = new TurnAnchorStore(this.store.getDir(), this.historyCap)
     this.resultFrameStore = new ResultFrameStore(this.store.getDir(), this.historyCap)
     this.taskResultStore = new TaskResultStore(this.store.getDir())
+    this.taskOutputStore = new TaskOutputStore(this.store.getDir())
     this.terminalStore = new TerminalScreenStore(this.store.getDir())
     this.forkSeedStore = new ForkSeedStore(this.store.getDir())
     // Shadow-repo file snapshots: build the store and service against the
@@ -1344,6 +1351,7 @@ export class SessionManager {
       logsDir: join(this.store.getDir(), 'logs'),
       stateDir: this.store.getDir(),
       uploadStore: this.uploadStore,
+      taskOutputStore: this.taskOutputStore,
     })
     this.defaultProviderOverride = opts.defaultProvider
     // Stuck-session monitor — periodic GC tick with auto-interrupt.
@@ -3149,6 +3157,7 @@ export class SessionManager {
       await this.turnAnchorStore.remove(id)
       await this.resultFrameStore.remove(id)
       await this.taskResultStore.remove(id)
+      await this.taskOutputStore.removeSession(id)
       await this.snapshotStore.remove(id)
       await this.promptUuidStore.remove(id)
       await this.clientOperationStore.remove(id)
@@ -4067,6 +4076,7 @@ export class SessionManager {
     this.turnAnchorStore.revive(id)
     this.resultFrameStore.revive(id)
     this.taskResultStore.revive(id)
+    this.taskOutputStore.revive(id)
     this.promptUuidStore.revive(id)
     this.clientOperationStore.revive(id)
     this.steeredStore.revive(id)
@@ -8280,6 +8290,62 @@ export class SessionManager {
     return { available: true, anchors }
   }
 
+  /** Resolve one task record: live state is authoritative, a non-live
+   *  session may read its durable sidecar, and this deliberately never
+   *  resumes a provider process. Shared by the capped-result reader and the
+   *  durable output reader so both obey the same identity rules. */
+  private async resolveTaskRecord(id: string, taskId: string): Promise<TaskRecordUi | undefined> {
+    for (;;) {
+      const live = this.sessions.get(id)
+      if (live) {
+        const current = live.tasks.get(taskId)
+        if (current) {
+          // Hydration only fills missing keys; an already-live canonical record
+          // is independent of the sidecar read and must not wait behind it.
+          return current
+        }
+        await live.tasksHydration
+        // Hydration may outlive sleep/unload or a respawn. Only the session
+        // still registered after the await owns the authoritative task map.
+        if (this.sessions.get(id) === live) return live.tasks.get(taskId)
+        continue
+      }
+      const records = await this.taskResultStore.load(id)
+      // A resume may have landed while the sidecar read was in flight.
+      if (this.sessions.has(id)) continue
+      return records?.find((candidate) => candidate.taskId === taskId)
+    }
+  }
+
+  /** Read a bounded page of one run's durable output spool (Phase 2). Same
+   *  lifecycle guards as {@link readTaskResult}: unknown session/task 404, a
+   *  named run that does not match 409, dormant sessions answer from disk and
+   *  are never resumed. `available: false` means the run never spooled
+   *  anything (or was evicted) — a foreground command, a silent run. */
+  async readTaskOutput(
+    id: string,
+    taskId: string,
+    opts: { runId?: string; before?: number; bytes?: number } = {},
+  ): Promise<TaskOutputRead> {
+    this.requireKnownSession(id)
+    const record = await this.resolveTaskRecord(id, taskId)
+    if (!record) throw new HttpError(404, `task ${taskId} not found`)
+    if (opts.runId !== undefined && record.runId !== opts.runId) {
+      throw new HttpError(409, `task ${taskId} run does not match`)
+    }
+    // First spool touch of a session is where orphans get swept: the id set
+    // here is authoritative (live task map, or the sidecar when dormant).
+    await this.taskOutputStore.reconcile(id, await this.knownTaskOutputIds(id, record))
+    return this.taskOutputStore.read(id, taskId, { before: opts.before, bytes: opts.bytes })
+  }
+
+  private async knownTaskOutputIds(id: string, record: TaskRecordUi): Promise<ReadonlySet<string>> {
+    const live = this.sessions.get(id)
+    if (live) return new Set([...live.tasks.keys(), record.taskId])
+    const records = await this.taskResultStore.load(id)
+    return new Set([...(records ?? []).map((candidate) => candidate.taskId), record.taskId])
+  }
+
   /** Read a bounded task-result page. Live task state is authoritative;
    *  only a non-live session may read its durable sidecar, and this method
    *  deliberately never resumes a provider process. */
@@ -8289,32 +8355,7 @@ export class SessionManager {
     opts: { runId?: string; resultVersion?: number; offset: number; limit: number },
   ): Promise<TaskResultPage | TaskResultUnavailable> {
     this.requireKnownSession(id)
-    let record: TaskRecordUi | undefined
-    for (;;) {
-      const live = this.sessions.get(id)
-      if (live) {
-        const current = live.tasks.get(taskId)
-        if (current) {
-          // Hydration only fills missing keys; an already-live canonical record
-          // is independent of the sidecar read and must not wait behind it.
-          record = current
-          break
-        }
-        await live.tasksHydration
-        // Hydration may outlive sleep/unload or a respawn. Only the session
-        // still registered after the await owns the authoritative task map.
-        if (this.sessions.get(id) === live) {
-          record = live.tasks.get(taskId)
-          break
-        }
-        continue
-      }
-      const records = await this.taskResultStore.load(id)
-      // A resume may have landed while the sidecar read was in flight.
-      if (this.sessions.has(id)) continue
-      record = records?.find((candidate) => candidate.taskId === taskId)
-      break
-    }
+    const record = await this.resolveTaskRecord(id, taskId)
     if (!record) throw new HttpError(404, `task ${taskId} not found`)
     if (opts.runId !== undefined && record.runId !== opts.runId) {
       throw new HttpError(409, `task ${taskId} run does not match`)
@@ -11228,6 +11269,7 @@ export class SessionManager {
             this.turnAnchorStore.remove(id, { strict: true }),
             this.resultFrameStore.remove(id, { strict: true }),
             this.taskResultStore.remove(id, { strict: true }),
+            this.taskOutputStore.removeSession(id),
             this.snapshotStore.remove(id, { strict: true }),
             this.removeTranscriptState(id, { strict: true, sidecar: transcriptSidecar }),
             // The fork-seed snapshot holds the FULL inherited transcript and
@@ -11313,6 +11355,7 @@ export class SessionManager {
         void this.turnAnchorStore.remove(id)
         void this.resultFrameStore.remove(id)
         void this.taskResultStore.remove(id)
+        void this.taskOutputStore.removeSession(id)
         void this.snapshotStore.remove(id)
         void this.removeTranscriptState(id)
         void this.removeResetJournal(id)

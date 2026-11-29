@@ -801,6 +801,27 @@ export function buildSessionRouter(
     }))
   })
 
+  // Durable output spool of one background shell/monitor run (Phase 2).
+  // Backwards-only paging from the newest retained byte: `before` is an
+  // exclusive absolute byte offset on the run's single axis, `bytes` the page
+  // budget. A run that never spooled anything answers `available: false`
+  // (a foreground command, or an evicted run), never an error.
+  app.get('/sessions/:id/tasks/:taskId/output', async (c) => {
+    const before = c.req.query('before')
+    const bytes = c.req.query('bytes')
+    if (before !== undefined && (!Number.isSafeInteger(Number(before)) || Number(before) < 0)) {
+      return c.json({ error: 'before must be a non-negative safe integer' }, 400)
+    }
+    if (bytes !== undefined && (!Number.isSafeInteger(Number(bytes)) || Number(bytes) < 1)) {
+      return c.json({ error: 'bytes must be a positive safe integer' }, 400)
+    }
+    return c.json(await sm.readTaskOutput(c.req.param('id'), c.req.param('taskId'), {
+      runId: c.req.query('runId'),
+      ...(before !== undefined ? { before: Number(before) } : {}),
+      ...(bytes !== undefined ? { bytes: Number(bytes) } : {}),
+    }))
+  })
+
   app.post('/sessions/:id/tasks/:taskId/stop', async (c) => {
     await sm.stopTask(c.req.param('id'), c.req.param('taskId'))
     return c.json({ ok: true })

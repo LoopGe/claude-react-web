@@ -9,8 +9,21 @@ import {
 } from '../../../shared/task-output.js'
 import { createPushable, type Pushable } from '../../pushable.js'
 import { TaskOutputRing } from './task-output-ring.js'
+import { TaskOutputRecorder } from './task-output-recorder.js'
+import type { TaskOutputRunWriter } from '../../task-output-store.js'
 import type { OperationalFrame } from './vocabulary/live-frame.js'
 import type { ToolOutcome } from './tools/types.js'
+
+/** Where one session's durable output spools live (see
+ *  `server/task-output-store.ts`), scoped by the session that owns this
+ *  manager. Absent when the state dir is (standalone builds, unit fixtures):
+ *  no recorder is created and the feature degrades to Phase 1 exactly. */
+export interface TaskOutputSpoolPort {
+  /** A run's writer, or null when the spool is disabled / the id is unsafe. */
+  openWriter(taskId: string): TaskOutputRunWriter | null
+  /** Drop a run's directory once its record is evicted. */
+  removeRun(taskId: string): void
+}
 
 export interface NativeTaskMetadata {
   toolUseId: string
@@ -125,6 +138,11 @@ interface TaskRecord {
    *  freed with the record, so a panel opened after the command finished still
    *  sees what it printed. */
   output?: TaskOutputRing
+  /** Durable spool of the same bytes (shell / monitor only). Buffered in RAM
+   *  until `detach`, then written to segment files; finalized at settle. */
+  recorder?: TaskOutputRecorder
+  /** Process exit code, when one exists (see `ToolOutcome.exitCode`). */
+  exitCode?: number
   outputSubs: Set<TaskOutputSub>
   /** Coalescing timer for the pending tail since the last flush. Armed only
    *  while at least one observer exists. */
@@ -184,6 +202,9 @@ export class NativeTaskManager {
   constructor(
     private readonly emit: (frame: OperationalFrame) => void,
     private readonly inject?: (notification: TaskNotificationFacts) => void,
+    /** Durable spool of a shell/monitor run's decoded output (§C of the Phase 2
+     *  spec). Optional so every standalone fixture keeps Phase 1 behaviour. */
+    private readonly spool?: TaskOutputSpoolPort,
   ) {}
 
   runForeground(
@@ -206,6 +227,9 @@ export class NativeTaskManager {
       startedAt: Date.now(),
       state: 'foreground',
       stopRequested: false,
+      ...(metadata.taskType !== 'subagent' && this.spool
+        ? { recorder: new TaskOutputRecorder(() => this.spool!.openWriter(metadata.toolUseId)) }
+        : {}),
       outputWaiters: new Set(),
       outputSubs: new Set(),
       outputTimer: null,
@@ -240,9 +264,10 @@ export class NativeTaskManager {
       (outcome) => outcome,
       (error: unknown) => errorOutcome(error),
     )
-    record.settled = observed.then((outcome) => {
+    record.settled = observed.then(async (outcome) => {
       record.removeParentListener()
       record.outcome = outcome
+      if (outcome.exitCode !== undefined) record.exitCode = outcome.exitCode
       record.status = record.stopRequested ? 'stopped' : outcome.isError ? 'failed' : 'completed'
       const wasForeground = record.state === 'foreground'
       record.state = 'terminal'
@@ -250,6 +275,10 @@ export class NativeTaskManager {
       // run should see its last bytes and `closed` ahead of the settle event.
       this.closeOutput(record)
       this.resolveOutputWaiters(record, this.terminalOutcome(record))
+      // Seal the spool before the row turns terminal, so a read that follows
+      // the notification sees the run's whole output and its terminal facts.
+      // A run that never detached discards its pre-detach buffer here.
+      await record.recorder?.finalize({ exitCode: record.exitCode })
       if (wasForeground) {
         record.resolveLoop(outcome)
         // A foreground subagent reports its settle too (claude parity); a
@@ -275,6 +304,7 @@ export class NativeTaskManager {
           description: record.metadata.description,
           status: record.status,
           result: outcome.text,
+          ...(record.exitCode !== undefined ? { exitCode: record.exitCode } : {}),
           time: Date.now(),
         })
         // The operational frame above always feeds the TasksPanel. The model-
@@ -373,6 +403,7 @@ export class NativeTaskManager {
     if (!record || record.state === 'terminal') return
     if (!record.output) record.output = new TaskOutputRing()
     record.output.push(channel, chunk)
+    record.recorder?.push(channel, chunk)
     if (record.outputSubs.size > 0) this.armOutputFlush(record)
   }
 
@@ -470,6 +501,10 @@ export class NativeTaskManager {
     if (!record || record.state !== 'foreground') return false
     record.state = 'background'
     record.removeParentListener()
+    // Detach is the one point the spool becomes durable: the pre-detach tail
+    // is written out (no decode boundary — the decoders never restart) and
+    // every later chunk streams to disk.
+    record.recorder?.startDurable()
     this.emit({
       type: 'task/started',
       taskId: record.metadata.toolUseId,
@@ -504,6 +539,9 @@ export class NativeTaskManager {
       if (record.state === 'terminal') {
         this.resolveOutputWaiters(record, unknownTaskOutcome(taskId))
         this.records.delete(taskId)
+        // The record was the spool's only index entry; leaving the directory
+        // behind would be an orphan nothing can ever name again.
+        this.spool?.removeRun(taskId)
         terminals--
       }
     }

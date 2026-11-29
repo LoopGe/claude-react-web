@@ -28,6 +28,7 @@ import { createPushable, type Pushable } from '../../pushable.js'
 import { createLogger } from '../../log.js'
 import type { ProviderProfile } from '../../../shared/profile.js'
 import type { TaskOutputDelta } from '../../../shared/task-output.js'
+import type { TaskOutputStore } from '../../task-output-store.js'
 import { effortLevelsForModel, supportsFastModeForModel, supportsThinkingForModel } from '../../../shared/model-capability.js'
 import { isAbsolute, join, resolve } from 'node:path'
 import type {
@@ -454,6 +455,10 @@ export interface NativeSessionOptions {
   cwd: string
   /** Resolved native state dir (`<stateDir>/native-sessions/<id>/session.v1.jsonl`). */
   stateDir: string
+  /** Host-owned durable spool of a background shell/monitor run's decoded
+   *  output (`<stateDir>/task-outputs/<id>/<taskId>/`). Absent in fixtures and
+   *  standalone builds: no recorder is created, Phase 1 behaviour exactly. */
+  taskOutputStore?: TaskOutputStore
   /** Shared upload registry, injected by the provider for authorized byte
    * projections. Plain handle-only sessions do not read it. */
   uploadStore?: UploadStore
@@ -1151,9 +1156,16 @@ export class NativeSession implements NativeSessionCore {
       // One merged read-only resolution surface for the Agent tool and the
       // persona path: the user store plus the live qualified plugin defs.
       this.agentLookup = new PluginAgentLookup(opts.agentStore, () => this.pluginAgentDefs)
+      const spoolStore = opts.taskOutputStore
       this.tasks = new NativeTaskManager(
         (frame) => this.output.push(frame),
         (notification) => this.enqueueTaskNotification(notification),
+        spoolStore
+          ? {
+              openWriter: (taskId) => spoolStore.writer(opts.id, taskId),
+              removeRun: (taskId) => { void spoolStore.removeRun(opts.id, taskId) },
+            }
+          : undefined,
       )
       this.taskOutputTool = createTaskOutputTool(this.tasks)
       this.taskStopTool = createTaskStopTool(this.tasks)

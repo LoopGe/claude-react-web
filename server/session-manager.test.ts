@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
+import type { TaskOutputStore } from './task-output-store.js'
 import type { ProcessExitInfo } from './process-monitor.js'
 import type { AgentProvider, ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
 import { ProviderRegistry } from './providers/registry.js'
@@ -14390,6 +14391,105 @@ describe('SessionManager', () => {
         const recs = await new TaskResultStore(dir).load(info.id)
         expect(recs?.find((r) => r.taskId === 'tc')?.status).toBe('stopped')
       }, { timeout: 15_000 })
+    })
+
+    // --- Phase 2: durable output spool -------------------------------------
+    // The spool is a per-session/run directory tree next to the task-results
+    // sidecar. These pin the SessionManager end of it: pages, identity guards,
+    // dormant reads, and the first-touch orphan sweep.
+
+    const spoolStore = (manager: SessionManager) =>
+      (manager as unknown as { taskOutputStore: TaskOutputStore }).taskOutputStore
+
+    const seedRun = async (
+      manager: SessionManager,
+      sessionId: string,
+      taskId: string,
+      texts: readonly string[],
+      meta: { exitCode?: number } = {},
+    ): Promise<void> => {
+      const writer = spoolStore(manager).writer(sessionId, taskId)
+      if (!writer) throw new Error('writer unavailable')
+      let at = 0
+      writer.append(texts.map((text) => {
+        const chunk = { at, bytes: Buffer.byteLength(text, 'utf8'), channel: 'stdout' as const, text }
+        at += chunk.bytes
+        return chunk
+      }))
+      await writer.finalize(meta)
+    }
+
+    it("pages a live run's spool and guards task/run identity", async () => {
+      const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
+      const live = (sm as unknown as {
+        sessions: Map<string, { tasks: Map<string, TaskRecordUi> }>
+      }).sessions.get(info.id)!
+      live.tasks.set('t1', {
+        taskId: 't1', description: 'bg shell', taskType: 'local_bash', status: 'completed',
+        isBackgrounded: true, runId: 'run-a', exitCode: 2, updatedAt: 10,
+      })
+      await seedRun(sm, info.id, 't1', ['first\n', 'second\n'], { exitCode: 2 })
+
+      const page = await sm.readTaskOutput(info.id, 't1', { runId: 'run-a' })
+      expect(page).toMatchObject({
+        available: true, taskId: 't1', earliest: 0, complete: true, exitCode: 2, pruned: false,
+      })
+      if (page.available !== true) throw new Error('expected a live page')
+      expect(page.chunks.map((chunk) => chunk.text).join('')).toBe('first\nsecond\n')
+
+      // `before` pages backwards: only the head fits.
+      const head = await sm.readTaskOutput(info.id, 't1', { before: 6, bytes: 6 })
+      if (head.available !== true) throw new Error('expected a head page')
+      expect(head.chunks.map((chunk) => chunk.text)).toEqual(['first\n'])
+      expect(head.pageStart).toBe(0)
+
+      await expect(sm.readTaskOutput(info.id, 't1', { runId: 'run-b' })).rejects.toMatchObject({ status: 409 })
+      await expect(sm.readTaskOutput(info.id, 'missing')).rejects.toMatchObject({ status: 404 })
+      await expect(sm.readTaskOutput('unknown-session', 't1')).rejects.toMatchObject({ status: 404 })
+    })
+
+    it('answers available:false for a run that never spooled', async () => {
+      const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
+      const live = (sm as unknown as {
+        sessions: Map<string, { tasks: Map<string, TaskRecordUi> }>
+      }).sessions.get(info.id)!
+      live.tasks.set('fg', { taskId: 'fg', description: 'foreground', status: 'completed', updatedAt: 1 })
+      await expect(sm.readTaskOutput(info.id, 'fg')).resolves.toEqual({
+        available: false, taskId: 'fg', reason: 'none',
+      })
+    })
+
+    it('reads a dormant spool from disk without resuming the session', async () => {
+      const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
+      await seedRun(sm, info.id, 't1', ['restart\n'], { exitCode: 0 })
+      await sm.shutdown()
+      // The dormant record comes from the sidecar; the spool is independent.
+      const { TaskResultStore } = await import('./task-result-store.js')
+      await new TaskResultStore(dir).save(info.id, [{
+        taskId: 't1', description: 'bg shell', taskType: 'local_bash', status: 'completed',
+        isBackgrounded: true, runId: 'run-a', updatedAt: 10,
+      }])
+      const resume = vi.spyOn(sm, 'resume')
+      const page = await sm.readTaskOutput(info.id, 't1', { runId: 'run-a' })
+      expect(page).toMatchObject({ available: true, complete: true })
+      if (page.available !== true) throw new Error('expected a dormant page')
+      expect(page.chunks.map((chunk) => chunk.text)).toEqual(['restart\n'])
+      expect(resume).not.toHaveBeenCalled()
+    })
+
+    it('sweeps a run directory the session no longer knows on first spool touch', async () => {
+      const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
+      const live = (sm as unknown as {
+        sessions: Map<string, { tasks: Map<string, TaskRecordUi> }>
+      }).sessions.get(info.id)!
+      live.tasks.set('t1', { taskId: 't1', description: 'bg', status: 'completed', updatedAt: 1 })
+      await seedRun(sm, info.id, 't1', ['kept\n'])
+      await seedRun(sm, info.id, 'orphan', ['gone\n'])
+
+      await sm.readTaskOutput(info.id, 't1')
+
+      const runs = await nodeFs.readdir(join(dir, 'task-outputs', info.id))
+      expect(runs).toEqual(['t1'])
     })
   })
 })

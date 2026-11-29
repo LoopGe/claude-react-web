@@ -410,11 +410,57 @@
   color: var(--danger-text);
 }
 
-/* --- Live output tail (native background shell / monitor) ------------------ */
-/* The tail is a scrolling monospace block capped in height so a chatty
-   command cannot push the rest of the panel out of view. */
-.task-output {
+/* --- Output pane (native background shell / monitor) ---------------------- */
+/* The pane is a bounded monospace block plus a header (exit code, live dot,
+   paging) so a chatty command cannot push the rest of the panel out of view.
+   `.task-output` is the scroller; the header sits OUTSIDE it so the exit chip
+   and the paging button stay reachable at the top of a long body. */
+.task-output-pane {
   margin-top: var(--space-1-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.task-output-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--fs-xs);
+}
+.task-output-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.task-output-exit {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 0 var(--space-1);
+}
+.task-output-exit[data-exit='failed'] {
+  color: var(--danger-text);
+  border-color: currentColor;
+}
+.task-output-earlier {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  padding: 0;
+  cursor: pointer;
+}
+.task-output-earlier:hover { text-decoration: underline; }
+.task-output-earlier:disabled {
+  color: var(--fg-muted);
+  cursor: default;
+  text-decoration: none;
+}
+.task-output {
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
   background: var(--bg-elev);
@@ -432,17 +478,23 @@
   word-break: break-all;
   color: var(--fg-muted);
 }
+/* The live indicator is a header chip now (it used to float inside the
+   scroller, where "Load earlier" would have scrolled out of reach). */
 .task-output-live {
-  position: sticky;
-  bottom: 0;
-  float: right;
-  padding: 0 var(--space-1);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   font-size: var(--fs-xs);
   color: var(--accent);
-  background: var(--bg-elev);
+}
+.task-output-live::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-circle);
+  background: var(--accent);
 }
 .task-output-note {
-  margin-top: var(--space-1);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
 }

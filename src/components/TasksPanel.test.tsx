@@ -33,11 +33,31 @@ vi.mock('../hooks/useOverlayScrollbar', () => ({
   useOverlayScrollbar: () => (el: HTMLElement | null) => { scrollbarRefEls.push(el) },
 }))
 vi.mock('./SubagentTranscriptDialog', () => ({ SubagentTranscriptDialog: () => null }))
-// The tail body owns a WS subscription; the panel tests only exercise the
-// toggle and what it mounts, so the hook is replaced with a fixed tail.
-vi.mock('../hooks/useTaskOutputStore', () => ({
-  useTaskOutputStore: () => ({ text: 'hello from the tail', live: true, lossy: false, error: null }),
+// The pane body owns a WS subscription and a paged read; the panel tests only
+// exercise the toggle and what it mounts, so the hook is swapped for a fixed
+// window. `importActual` keeps the REAL `renderTaskOutput` — the pane formats
+// chunks through it, and a hand-rolled copy here would drift from the wire.
+const outputRef = vi.hoisted(() => ({
+  current: { state: {} as Record<string, unknown>, loadEarlier: () => {} },
 }))
+const loadEarlierMock = vi.fn()
+const tailState = (over: Record<string, unknown> = {}) => ({
+  chunks: [{ at: 0, bytes: 19, channel: 'stdout' as const, text: 'hello from the tail' }],
+  headAt: 0,
+  total: 19,
+  live: false,
+  pruned: false,
+  truncatedHead: false,
+  capReached: false,
+  loadingEarlier: false,
+  exhausted: false,
+  error: null,
+  ...over,
+})
+vi.mock('../hooks/useTaskOutputStore', async () => {
+  const actual = await vi.importActual<typeof import('../hooks/useTaskOutputStore')>('../hooks/useTaskOutputStore')
+  return { ...actual, useTaskOutputStore: () => outputRef.current }
+})
 
 import { TasksPanel } from './TasksPanel'
 import { countTaskActivity } from '../session-store/normalize'
@@ -269,20 +289,91 @@ describe('TasksPanel height animation', () => {
   })
 })
 
-describe('TasksPanel live output', () => {
-  it('offers a live tail on a running shell row and mounts it expanded', () => {
+describe('TasksPanel output lane', () => {
+  beforeEach(() => {
+    loadEarlierMock.mockReset()
+    outputRef.current = { state: tailState({ live: true }), loadEarlier: loadEarlierMock }
+  })
+
+  it('watches a running shell row live and hides it again', () => {
     renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
-    const toggle = screen.getByRole('button', { name: 'Show live output' })
+    const toggle = screen.getByRole('button', { name: 'Show output' })
     expect(toggle.textContent).toBe('Watch output')
     fireEvent.click(toggle)
     expect(screen.getByText('hello from the tail')).toBeTruthy()
+    expect(screen.getByLabelText('Streaming')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Hide output' }))
+    expect(screen.queryByText('hello from the tail')).toBeNull()
   })
 
-  it('hides the live tail when the provider has no byte lane', () => {
+  it('hides the output lane when the provider has no byte lane', () => {
     tasksRef.current = [task({ taskId: 't1', status: 'running', taskType: 'shell' })]
     countsRef.current = countTaskActivity(tasksRef.current)
     render(<TasksPanel sessionId="s1" liveOutputSupported={false} onClose={() => {}} />)
-    expect(screen.queryByRole('button', { name: 'Show live output' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show output' })).toBeNull()
+  })
+
+  it('replaces the capped result toggle with the output pane on a terminal shell row', () => {
+    // The spool is the richer surface and the capped model string already rides
+    // the transcript's completion injection, so the row offers ONE toggle.
+    // The run's final frame already closed the stream, so the window is static.
+    outputRef.current = { state: tailState({ live: false }), loadEarlier: loadEarlierMock }
+    const { container } = renderTasks([{
+      taskId: 't1', description: 'build', status: 'completed', taskType: 'shell',
+      exitCode: 2, result: 'THE-CAPPED-RESULT', updatedAt: 1, startedAt: 0, endedAt: 5,
+    }] as TaskRecordUi[])
+    expect(screen.getAllByRole('button', { name: 'Show output' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Show output' }))
+    expect(container.textContent).toContain('hello from the tail')
+    expect(container.textContent).toContain('exit 2')
+    expect(container.textContent).not.toContain('THE-CAPPED-RESULT')
+    // Terminal → no live chip.
+    expect(screen.queryByLabelText('Streaming')).toBeNull()
+  })
+
+  it('offers Load earlier only when the window starts past byte 0', () => {
+    outputRef.current = { state: tailState({ headAt: 100, total: 200 }), loadEarlier: loadEarlierMock }
+    renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Show output' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Load earlier' }))
+    expect(loadEarlierMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops the Load earlier button at the run start, at the pane cap and once exhausted', () => {
+    for (const state of [tailState(), tailState({ headAt: 5, capReached: true, exhausted: true })]) {
+      outputRef.current = { state, loadEarlier: loadEarlierMock }
+      const { unmount } = renderTasks([task({ taskId: 't1', status: 'running', taskType: 'shell' })])
+      fireEvent.click(screen.getByRole('button', { name: 'Show output' }))
+      expect(screen.queryByRole('button', { name: 'Load earlier' })).toBeNull()
+      unmount()
+    }
+  })
+
+  it('renders the pane notes: dropped head, pruned start, pane cap and write error', () => {
+    outputRef.current = {
+      state: tailState({ truncatedHead: true, pruned: true, exhausted: true, capReached: true, error: 'ENOSPC' }),
+      loadEarlier: loadEarlierMock,
+    }
+    const { container } = renderTasks([task({ taskId: 't1', status: 'running', taskType: 'shell' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Show output' }))
+    expect(container.textContent).toContain('The head of this view was dropped to keep it bounded.')
+    expect(container.textContent).toContain('Earlier output was dropped to keep the run bounded.')
+    expect(container.textContent).toContain('Older output not loaded — the pane keeps 1 MiB.')
+    expect(container.querySelector('.task-output-error')?.textContent).toBe('ENOSPC')
+  })
+
+  it('shows the empty state that matches the run lifecycle', () => {
+    outputRef.current = { state: tailState({ chunks: [], live: true }), loadEarlier: loadEarlierMock }
+    const live = renderTasks([task({ taskId: 't1', status: 'running', taskType: 'shell' })])
+    fireEvent.click(live.getByRole('button', { name: 'Show output' }))
+    expect(live.getByText('Waiting for output…')).toBeTruthy()
+    live.unmount()
+
+    outputRef.current = { state: tailState({ chunks: [], live: false }), loadEarlier: loadEarlierMock }
+    const done = renderTasks([task({ taskId: 't2', status: 'completed', taskType: 'monitor' })])
+    fireEvent.click(done.getByRole('button', { name: 'Show output' }))
+    expect(done.getByText('No output was captured.')).toBeTruthy()
+    done.unmount()
   })
 
   it('opens a RUNNING subagent transcript when the provider streams live frames', () => {

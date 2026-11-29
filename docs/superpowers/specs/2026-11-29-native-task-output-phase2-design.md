@@ -1,7 +1,7 @@
 # Native provider task output (Phase 2) — durable spool + paged read
 
 Date: 2026-11-29
-Status: proposed
+Status: implemented
 Owner: native provider
 Related: `2026-11-29-native-task-live-output-design.md` (Phase 1, implemented),
 `2026-11-14-task-output-architecture-design.md` (the full model this is a
@@ -136,12 +136,19 @@ New `server/task-output-store.ts` owns every disk path. Layout:
   readers cut at the last `\n` and skip it. Every record carries its own
   `at`, so a gap from a dropped batch is visible from the data itself and
   needs no repair pass.
-- **`meta.json`** (`{closed, finalizedAt, exitCode?, droppedBytes?, error?}`)
-  is advisory: it is written atomically once at finalize. Readers derive
-  `total` and `earliest` from segments, so a missing or stale meta only costs
-  the terminal facts (`closed` defaults false, `exitCode` unknown).
-- **Size accounting**: raw `n` bytes are what count; the JSONL overhead and
-  the file system are ignored (§C uses span bytes, not file sizes).
+- **`meta.json`** (`{closed, finalizedAt, exitCode?, droppedBytes?, error?,
+  total?, earliest?}`) is written atomically once at finalize. Besides the
+  terminal facts it records `total` (the run's final raw length) and
+  `earliest` (the first retained `at`), which turns a read on a finalized run
+  into an O(1) answer instead of re-deriving both from the last segment. A
+  missing meta still reads correctly (derived from segments, `closed` defaults
+  false, `exitCode` unknown) — the fields are a cache, not a second source of
+  truth.
+- **Size accounting**: the caps count **segment file bytes** (`stat` size),
+  not the raw span `n`. The budget exists to bound what the session directory
+  spends on disk, and the JSONL envelope (offsets, channel names, quotes) is a
+  real cost — ~4× on short lines. `n` stays the authoritative byte axis for
+  offsets and pages; only the retention arithmetic reads file sizes.
 
 ### B. Recorder: buffered while foreground, durable after detach
 
@@ -196,9 +203,9 @@ Caps are named constants in `shared/task-output.ts`:
 
 | constant | value | meaning |
 | --- | ---: | --- |
-| `TASK_OUTPUT_RUN_BYTES` | 16 MiB | retained raw span per run |
-| `TASK_OUTPUT_SESSION_BYTES` | 64 MiB | retained raw span per session |
-| `TASK_OUTPUT_SEGMENT_BYTES` | 1 MiB | raw span per segment file |
+| `TASK_OUTPUT_RUN_BYTES` | 16 MiB | retained file bytes per run |
+| `TASK_OUTPUT_SESSION_BYTES` | 64 MiB | retained file bytes per session |
+| `TASK_OUTPUT_SEGMENT_BYTES` | 1 MiB | raw span per segment file (rollover) |
 | `TASK_OUTPUT_PAGE_BYTES` | 128 KiB | default page budget |
 | `TASK_OUTPUT_PAGE_MAX_BYTES` | 512 KiB | max page budget |
 | `TASK_OUTPUT_PAGE_MAX_CHUNKS` | 2048 | per-page chunk backstop |
@@ -211,13 +218,13 @@ ran. They are constants, so Phase 3 can raise them with the ledger.
 
 Rules:
 
-- **Per run**: after a segment closes, if the run's retained span exceeds
-  16 MiB, delete the oldest segments until it fits. The newest segment is
+- **Per run**: after a segment closes, if the run's retained file bytes
+  exceed 16 MiB, delete the oldest segments until it fits. The newest segment is
   never deleted, and `total` never regresses — the first retained segment's
   first `at` *is* `earliest`, so a prune is visible as `pruned: true` on the
   next read without any marker row.
-- **Per session**: on finalize, if the session's retained span exceeds
-  64 MiB, delete whole run directories oldest-finalized-first. Only finalized
+- **Per session**: on finalize (debounced), if the session's retained file
+  bytes exceed 64 MiB, delete whole run directories oldest-finalized-first. Only finalized
   runs are candidates; an active run can therefore push the session over its
   cap transiently (each run is still bounded by 16 MiB). Deletion is
   `rm -rf` of the run directory — no partial-run surgery.
@@ -257,7 +264,6 @@ Response:
 {
   available: true,
   taskId: string,
-  runId?: string,
   earliest: number,     // first retained `at`
   total: number,        // next unassigned `at`
   pageStart: number,    // `at` of the first returned chunk (== before when empty)
@@ -270,6 +276,10 @@ Response:
 }
 ```
 
+- The route accepts an optional `runId` and `readTaskOutput` compares it with
+  the resolved record (409 on mismatch). The page deliberately does **not**
+  echo it back: the guard lives where the record is known, and a client
+  comparing a value the store never owned would only re-derive the same check.
 - Identity/lifecycle guards mirror `readTaskResult`: unknown session 404,
   unknown task 404, `runId` mismatch 409. Dormant and slept sessions answer
   from disk and are never resumed; a session deleted mid-read 404s. No run
@@ -277,6 +287,11 @@ Response:
   `available: false` with `reason: 'none'` (the store cannot distinguish
   "never spooled" from "already evicted" — the directory is the only
   evidence), never an error.
+- `before > total` (the spool trails the ring by up to one flush interval) is
+  **not** an empty page: the newest window is returned with today's
+  `pageStart`. An empty page there would strand a pane that is already at the
+  live edge, and the client has no way to tell "not written yet" from "gone".
+  Reaching the actual start is what answers empty (`exhausted`).
 - Page assembly: pick the segments overlapping `[before - budget, before)`,
   read them, cut at the last newline, parse lines, keep records whose `at` is
   below `before` **plus** the zero-byte trailing record at `at === before`
@@ -302,7 +317,7 @@ hook):
 ```ts
 interface TaskOutputState {
   chunks: TaskOutputChunk[]   // ascending, deduped by `at` coverage
-  headAt: number              // at of chunks[0]; `total` when empty
+  headAt: number              // at of chunks[0]; a reset's `earliest` when empty
   total: number
   live: boolean
   pruned: boolean             // server bytes below the retained boundary
@@ -310,7 +325,7 @@ interface TaskOutputState {
   capReached: boolean         // a requested page was refused at the cap
   loadingEarlier: boolean
   exhausted: boolean
-  error: string | null
+  error: string | null       // fetch/channel failure, or a page's meta.error
 }
 ```
 
@@ -320,8 +335,10 @@ interface TaskOutputState {
   Increments append with `at`-coverage dedupe (a chunk overlapping bytes the
   client already holds is skipped, never duplicated).
 - `applyTaskOutputPage(state, page)`: prepend the page's chunks (all older
-  than `headAt`), update `pruned`, clear `loadingEarlier`, set `exhausted`
-  when the page is empty or its `pageStart` did not move.
+  than `headAt`; a chunk straddling `headAt` is skipped, never clipped), update
+  `pruned`/`total`, surface `page.error` into `state.error`, clear
+  `loadingEarlier`, and set `exhausted` when the page holds nothing older.
+  A page whose text would cross the render cap is refused whole (`capReached`).
 - `renderTaskOutput(state)` produces the `<pre>` body: chunk texts in order,
   a gap marker wherever `chunk.at` does not continue the previous chunk's
   span (server prune, writer drop, or a reconnect gap), all escape sequences
@@ -342,8 +359,10 @@ interface TaskOutputState {
 - `TaskLiveOutput` is renamed `TaskOutputPane` and grows a small header:
   `exit N` chip when `task.exitCode != null` (muted for 0, danger otherwise),
   the live dot, and `Load earlier` while `!exhausted && !capReached`. Notes
-  for `pruned` ("Earlier output was dropped to keep the run bounded") and
-  `capReached` ("Older output not loaded — panel keeps 1 MiB"). Toggling the
+  for `pruned` when the spool is exhausted ("Earlier output was dropped to
+  keep the run bounded"), `capReached` ("Older output not loaded — the pane
+  keeps 1 MiB"), a live head drop ("The head of this view was dropped to keep
+  it bounded"), and `page.error` rendered as-is. Toggling the
   row still mounts/unmounts the pane, so a closed pane holds no chunks.
 
 `TasksPanel.tsx`:
@@ -428,18 +447,16 @@ knows the code and currently throws it away into prose:
    needs the SDK host bridge. Phase 2 stays UI-only so it can land fast and
    be reviewed as an observation feature.
 
-## Left to the builder
+## Settled during implementation
 
-- Whether `task-output-store.ts` also owns the recorder, or the recorder
-  stays in `providers/native/` and the store is only the read/retention half.
-  (Leaning store-owns-writes: retention and path safety are one concern.)
-- Whether the segment record keeps `bytes` as a number or derives it from
-  `t`'s decoded length — it must be the **raw** span either way.
-- Whether `meta.json` should also carry `earliest` as a fast anchor for
-  large run directories (15 stat-free reads); unnecessary at ≤16 segments.
-- Whether `Load earlier` also offers a "jump to start" (single `before=0`
-  page) — nice for short runs, not needed for the gate.
-- Exact copy for the three notes (pruned / capReached / write error).
+- The store owns writes (`TaskOutputRunWriter`); the recorder stays in
+  `providers/native/` and feeds it. Retention, path safety and the meta write
+  are one concern, and the recorder keeps the decoder/flush policy.
+- A segment record keeps `n` (the raw span) — `t`'s decoded length can differ
+  from it (a multi-byte code point, an empty chunk at a seam).
+- `meta.json` carries `total` and `earliest` (see §A), not only terminal facts.
+- `Load earlier` is the only paging affordance; no "jump to start".
+- Note copy is as §E, plus the live head-drop note.
 
 ## Test plan
 
@@ -455,8 +472,10 @@ knows the code and currently throws it away into prose:
   switch decodes whole); settle-while-buffered leaves no directory; pending
   overflow drops the oldest batch and counts bytes.
 - `read` unit: `before` absent → newest page; window intersect `earliest` →
-  `pruned`; `before` past `total` → empty page with today's `pageStart`;
-  chunk backstop; page never splits a line.
+  `pruned`; `before` past `total` → the newest window (never an empty page,
+  so a spool trailing the ring cannot strand the pane); chunk backstop; page
+  never splits a line; a failed write (EISDIR on the next segment) finalizes
+  with `error` while the segments already written stay readable.
 - `session-manager.test.ts`: `readTaskOutput` identity guards (404 unknown
   task, 409 run mismatch), dormant session served without resume, capability
   absent → `available: false`.
@@ -469,12 +488,12 @@ knows the code and currently throws it away into prose:
   appears only when more history exists; the result toggle is gone on a
   native shell row and still present on a claude one; exit-code chip renders;
   claude/native gating unchanged from Phase 1.
-- Native e2e (`e2e-background.test.ts`): a background command printing lines
-  over time — detach seeds the pre-detach tail into the spool, a read during
-  the run returns earlier bytes, the finalized meta carries `exitCode` and
-  `complete: true`, and `record.result` is still the capped string. Restart
-  simulation (fresh store over the same stateDir): reads still succeed; a
-  spool whose run was reconciled to `worker_restart` reads as incomplete.
+- Manager-level coverage instead of a native e2e (none added in this phase):
+  `task-manager.test.ts` drives a real store through
+  foreground→detach→settle, and asserts a foreground or subagent run leaves no
+  directory, `exitCode` rides the notification, and the record cap deletes the
+  run directory. Dormancy is covered at the `SessionManager` level (read from
+  disk after shutdown, `resume` never called) rather than by a restart e2e.
 - Regression: with `stateDir` undefined the whole feature is inert — Phase 1
   tests must pass unmodified except where the pane/store contract changed.
 

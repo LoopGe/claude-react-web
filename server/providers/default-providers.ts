@@ -2,6 +2,7 @@ import type { MpStore } from '../mp-store.js'
 import type { AgentDefinitionStore } from '../agent-definition-store.js'
 import { createMcpOAuthProvider, type McpConfigStore } from '../mcp-config.js'
 import type { ProcessExitInfo } from '../process-monitor.js'
+import type { TaskOutputStore } from '../task-output-store.js'
 import type { UploadStore } from '../upload-store.js'
 import { ClaudeProvider } from './claude/claude-provider.js'
 import { NativeProvider } from './native/native-provider.js'
@@ -23,6 +24,10 @@ export interface DefaultProvidersOptions {
   stateDir?: string
   /** The process-wide registry shared with upload routes and SessionManager. */
   uploadStore?: UploadStore
+  /** Durable shell/monitor output spool, one instance per host so tombstones
+   *  and retention state are shared with SessionManager's read/delete paths.
+   *  Omitted (fixtures) = no spool, Phase 1 behaviour. */
+  taskOutputStore?: TaskOutputStore
 }
 
 export function createDefaultProviders(opts: DefaultProvidersOptions = {}): ProviderRegistry {
@@ -53,6 +58,7 @@ export function createDefaultProviders(opts: DefaultProvidersOptions = {}): Prov
     authFor,
     agentStore: opts.agentStore,
     uploadStore: opts.uploadStore,
+    taskOutputStore: opts.taskOutputStore,
     ports: createNativeHostPorts({ stateDir: opts.stateDir, uploadStore: opts.uploadStore, authFor, mpStore: opts.mpStore }),
   }))
   return registry

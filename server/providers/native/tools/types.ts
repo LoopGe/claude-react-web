@@ -55,6 +55,12 @@ export interface ToolOutcome {
    *  tool_result shape is built here. */
   content?: Array<TextBlock | ToolFileBlock | ImageRefBlock>
   isError?: boolean
+  /** Process exit code, when the tool ran one (Bash). Omitted where no code
+   *  exists: a timeout, an abort, or a spawn failure. The prose result keeps
+   *  its `[exit code: N]` line — this field is the structured twin the task
+   *  record / notification frame / output pane's header read, so nothing has
+   *  to parse that prose back out. */
+  exitCode?: number
 }
 
 export interface ToolDef<In = Record<string, unknown>> {

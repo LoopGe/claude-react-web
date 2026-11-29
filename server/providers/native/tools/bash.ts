@@ -86,7 +86,7 @@ export const bashTool: ToolDef<BashInput> = {
       const stderr = new CappedOutput()
       let timedOut = false
       let settled = false
-      const settle = (result: { text: string; isError?: boolean }) => {
+      const settle = (result: { text: string; isError?: boolean; exitCode?: number }) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
@@ -127,7 +127,7 @@ export const bashTool: ToolDef<BashInput> = {
       child.on('close', (code) => {
         if (timedOut) return
         const combined = capToolText((stdout.text() + (stderr.text() ? '\n' + stderr.text() : '')).trimEnd())
-        settle({ text: `${combined}\n[exit code: ${code ?? -1}]` })
+        settle({ text: `${combined}\n[exit code: ${code ?? -1}]`, exitCode: code ?? -1 })
       })
     })
   },

@@ -30,6 +30,7 @@ import {
 } from './prompt/environment.js'
 import { unsupportedAgentFields } from './agent-profile.js'
 import { NativeSession, DEFAULT_MODEL } from './native-session.js'
+import type { TaskOutputStore } from '../../task-output-store.js'
 import { runStructuredOnce } from './structured-run.js'
 import type { StructuredRunRequest, StructuredRunResult } from '../../../shared/structured.js'
 import { wrapNativeCore, projectFileBlocksForProvider, type NativeHostCallbacks } from '../native-host-frame-adapter.js'
@@ -170,6 +171,9 @@ export class NativeProvider implements AgentProvider {
   readonly name = 'native'
   /** Native session logs live under `<stateDir>/native-sessions/`. */
   readonly stateDir: string
+  /** Host-owned durable spool of background shell/monitor output. Absent in
+   *  fixtures / standalone builds: every run stays in-memory (Phase 1). */
+  private readonly taskOutputStore?: TaskOutputStore
   readonly capabilities: ProviderCapabilities = {
     supportsFineGrainedPermissions: true,
     supportsMcp: true,
@@ -265,7 +269,10 @@ export class NativeProvider implements AgentProvider {
     uploadStore?: UploadStore
     modelContext?: NativeModelContextResolver
     ports: NativeHostPorts
+    /** Host-owned spool of background shell output (server/task-output-store). */
+    taskOutputStore?: TaskOutputStore
   }) {
+    this.taskOutputStore = opts.taskOutputStore
     this.stateDir = resolveNativeStateDir(opts.stateDir)
     this.authFor = opts.authFor
     this.mcpRegistry = new SharedRegistry({ transportPort: opts.ports.mcpTransport })
@@ -426,6 +433,7 @@ export class NativeProvider implements AgentProvider {
         id: opts.id,
         cwd: opts.cwd ?? process.cwd(),
         stateDir: this.stateDir,
+        taskOutputStore: this.taskOutputStore,
         uploadStore: this.uploadStore,
         attachmentReferences: this.attachmentReferences,
         pdfBudgets,

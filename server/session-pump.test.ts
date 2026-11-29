@@ -1683,6 +1683,23 @@ describe('applyTaskEvent', () => {
     expect(session.tasks.get('t1')?.runId).toBe('run-b')
   })
 
+  it('folds the run exit code onto the record and keeps the last known one', () => {
+    const { session } = makeTaskSession()
+    applyTaskEvent(session, sysFrame('task_notification', {
+      task_id: 't1', status: 'completed', result: 'OUT', exit_code: 2,
+    }))
+    expect(session.tasks.get('t1')?.exitCode).toBe(2)
+
+    // A later frame without a code (a monitor notification, an older producer)
+    // must not erase it.
+    applyTaskEvent(session, sysFrame('task_notification', { task_id: 't1', status: 'completed' }))
+    expect(session.tasks.get('t1')?.exitCode).toBe(2)
+
+    // A non-numeric value is ignored rather than folded as `undefined`.
+    applyTaskEvent(session, sysFrame('task_notification', { task_id: 't2', status: 'failed', exit_code: 'killed' }))
+    expect(session.tasks.get('t2')?.exitCode).toBeUndefined()
+  })
+
   it('passes frames without run_id through (older CLIs, watcher-synthesized notifications)', () => {
     const { session } = makeTaskSession()
     applyTaskEvent(session, sysFrame('task_started', { task_id: 't1', description: 'd', run_id: 'run-b' }))
