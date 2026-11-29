@@ -126,6 +126,7 @@ const hub = {
 }
 vi.mock('../hooks/useWsHub', () => ({
   useWsHub: () => hub,
+  useOptionalWsHub: () => hub,
   useWsHubStatus: () => 'online' as const,
 }))
 vi.mock('../hooks/useApi', () => {

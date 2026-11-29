@@ -30,8 +30,8 @@ const hubState = vi.hoisted(() => {
   }
   return { listeners, hub }
 })
-// Mirrors the real module's primary export shape (both accessors; the hook's
-// compat shim prefers useOptionalWsHub).
+// Mirrors the real module's primary export shape (both accessors; the hook
+// consumes useOptionalWsHub).
 vi.mock('./useWsHub', () => ({
   useOptionalWsHub: () => hubState.hub,
   useWsHub: () => hubState.hub,

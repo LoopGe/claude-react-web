@@ -50,17 +50,23 @@ vi.mock('react-virtuoso', async () => {
 
 // useSessionStreamError calls useWsHubStatus — keep the channel "online" so a
 // real store error passes through unchanged.
-vi.mock('../hooks/useWsHub', () => ({
-  useWsHub: () => ({
+vi.mock('../hooks/useWsHub', () => {
+  // One shape, both accessors — MessageList's mention-stat hook reads the
+  // optional one; useWsHub keeps its original call-time-identity behavior.
+  const shape = () => ({
     addListener: () => () => {},
     addSessionListener: () => () => {},
     subscribe: () => () => {},
     setLastMessageUuid: vi.fn(),
     isReplayBurstOpen: () => false,
     send: vi.fn(),
-  }),
-  useWsHubStatus: () => 'online' as const,
-}))
+  })
+  return {
+    useWsHub: shape,
+    useOptionalWsHub: shape,
+    useWsHubStatus: () => 'online' as const,
+  }
+})
 
 // api.post is the send endpoint. api.get is unused by the drawer itself but
 // imported transitively; keep it a no-op stub.

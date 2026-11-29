@@ -1,46 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api } from './useApi'
-import * as wsHub from './useWsHub'
-
-// WsHubApi itself is module-private in useWsHub.ts — derive it from the
-// accessors' return type instead of widening the hub module's export surface.
-type MentionHub = Exclude<ReturnType<typeof wsHub.useOptionalWsHub>, null>
-
-/**
- * Pick the hub accessor ONCE per module instance. Three host shapes must all
- * work:
- *  1. Production — WsHubProvider wraps the shell, so useOptionalWsHub returns
- *     the live hub; a bare provider-less mount (MessageList.test) returns null
- *     → fetch-only cache, no git-snapshot feed. Never a production
- *     degradation: the app always provides the hub.
- *  2. ~17 test files wholesale-mock ../hooks/useWsHub with only the narrow
- *     exports; against such a mock a MISSING-export proxy throws on property
- *     READ, so the capability probe happens HERE, not in the render path.
- *  3. vi.mock factories hoist above imports, so the namespace object is already
- *     settled when this module evaluates.
- * The selected accessor is called UNCONDITIONALLY inside useHubCompat — one
- * hook path per module instance, hook-order stable by construction; choosing
- * at render time would be a conditional hook call.
- */
-function resolveHubAccessor(): () => MentionHub | null {
-  try {
-    const accessor = wsHub.useOptionalWsHub
-    if (typeof accessor === 'function') return () => accessor()
-  } catch {
-    /* narrow mock lacks the optional accessor — fall through */
-  }
-  try {
-    const accessor = wsHub.useWsHub
-    if (typeof accessor === 'function') return () => accessor()
-  } catch {
-    /* even the strict accessor is unmocked */
-  }
-  return () => null
-}
-const hubAccessor = resolveHubAccessor()
-function useHubCompat(): MentionHub | null {
-  return hubAccessor()
-}
+import { useOptionalWsHub } from './useWsHub'
 
 export type MentionStat = { exists: boolean; isDir: boolean }
 
@@ -68,7 +28,9 @@ const DEBOUNCE_MS = 50
  * re-probe that landed first).
  */
 export function useMentionStatValue(sessionId: string | undefined): MentionStatValue {
-  const hub = useHubCompat()
+  // Optional: production always runs under WsHubProvider (the real hub);
+  // provider-less harnesses get null → fetch-only cache, no git-snapshot feed.
+  const hub = useOptionalWsHub()
   const [stats, setStats] = useState<ReadonlyMap<string, MentionStat>>(() => new Map())
   // Mirrors the LAST value passed to setStats, updated at every write site
   // before the setState — so request() never dedupes against a stale map, and
@@ -146,8 +108,18 @@ export function useMentionStatValue(sessionId: string | undefined): MentionStatV
   // state is keyed to sessionId, not to the hub — a hub identity blip must
   // not fence fresh results. The setStats is gated on a non-empty map so the
   // mount pass and empty-cache switches never churn a render.
+  //
+  // LAYOUT phase, and that is load-bearing: React flushes PASSIVE effects
+  // child-first, so in the passive phase this parent's reset would run AFTER
+  // the MentionCardRow effects of the same commit had already enqueued their
+  // paths — clearing queue + cancelling the timer would silently swallow the
+  // first (often only) probe batch of every mount and every switch commit.
+  // All layout effects complete before any passive effect of the commit, so
+  // the reset lands BEFORE the children register.
+  // MentionCardRow.integration.test.tsx pins exactly this (fresh mount →
+  // one fetch, not zero).
   const prevSessionRef = useRef<string | undefined>(undefined)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevSessionRef.current !== sessionId) {
       prevSessionRef.current = sessionId
       generation.current += 1
