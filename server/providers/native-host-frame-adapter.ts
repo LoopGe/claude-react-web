@@ -944,6 +944,7 @@ export function wrapNativeCore(
   if (core.steeringActive !== undefined) {
     Object.defineProperty(handle, 'steeringActive', { get: () => core.steeringActive })
   }
+  if (core.queueStartupContext) handle.queueStartupContext = (text) => core.queueStartupContext!(text)
   if (core.enqueueSupplement) handle.enqueueSupplement = (entry) => core.enqueueSupplement!(entry)
   if (core.drainSupplements) handle.drainSupplements = () => core.drainSupplements!()
   if (core.noteTurnSettled) handle.noteTurnSettled = () => core.noteTurnSettled!()

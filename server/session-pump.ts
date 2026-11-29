@@ -292,6 +292,10 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
       // same run (or an untagged older-CLI start) keeps any already-folded
       // tool_result, while a restarted task can never show the prior run's.
       result: nextRunId !== existing?.runId ? undefined : existing?.result,
+      // A new run is a new delivery life: the prior run's terminal never
+      // speaks for this one, so the restart ledger starts clean.
+      deliveredToModel: nextRunId !== existing?.runId ? undefined : existing?.deliveredToModel,
+      restartNoticedAt: nextRunId !== existing?.runId ? undefined : existing?.restartNoticedAt,
       endedAt: undefined,
       updatedAt: now,
     })
@@ -310,6 +314,12 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
       runId: nextRunId,
       status: isTaskRecordStatus(patch.status) ? patch.status : rec.status,
       isBackgrounded: typeof patch.is_backgrounded === 'boolean' ? patch.is_backgrounded : rec.isBackgrounded,
+      // A terminal patch opens the "did the model hear about it?" question
+      // only when it has no answer yet; a fold of the real injection later
+      // (or earlier) owns the final value.
+      deliveredToModel: isTaskRecordStatus(patch.status) && isTerminalTaskStatus(patch.status)
+        ? (rec.deliveredToModel ?? false)
+        : rec.deliveredToModel,
       endedAt: typeof patch.end_time === 'number' ? patch.end_time : rec.endedAt,
       updatedAt: now,
     })
@@ -352,6 +362,10 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
       reason: raw.reason === 'worker_restart' ? 'worker_restart' : rec.reason,
       // SDK 0.3.257: files a backgrounded MCP task returned by reference.
       resourceLinks: normalizeResourceLinks(raw.resource_links) ?? rec.resourceLinks,
+      // Same ledger as the task_updated patch: the terminal frame says the
+      // result EXISTS, not that the model has seen it. applyTaskNotificationInjection
+      // flips this once the transcript row carrying it is folded.
+      deliveredToModel: isTerminalTaskStatus(status) ? (rec.deliveredToModel ?? false) : rec.deliveredToModel,
       endedAt: frameTime ?? rec.endedAt,
       updatedAt: now,
     })
@@ -465,6 +479,7 @@ export function applyTaskNotificationInjection(session: Session, msg: SDKMessage
           ...existing,
           status: completion.status,
           result: completion.result,
+          deliveredToModel: true,
           endedAt: now,
           updatedAt: now,
         }
@@ -475,6 +490,7 @@ export function applyTaskNotificationInjection(session: Session, msg: SDKMessage
           status: completion.status,
           isBackgrounded: true,
           result: completion.result,
+          deliveredToModel: true,
           endedAt: now,
           updatedAt: now,
         })
@@ -511,6 +527,11 @@ export function applyTaskNotificationInjection(session: Session, msg: SDKMessage
     reason: existing?.reason,
     result: inj.result ?? existing?.result,
     resourceLinks: existing?.resourceLinks,
+    // This row IS the model-visible notice: folding it settles the restart
+    // ledger's question for this task (and keeps any already-queued restart
+    // reminder marker so a later respawn does not repeat it).
+    deliveredToModel: true,
+    restartNoticedAt: existing?.restartNoticedAt,
     runId: existing?.runId,
     startedAt: existing?.startedAt,
     endedAt: now,

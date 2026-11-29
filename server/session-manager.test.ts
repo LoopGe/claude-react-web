@@ -14163,8 +14163,16 @@ describe('SessionManager', () => {
         taskType: 'subagent', status: 'completed', result: 'final output',
         startedAt: 10, endedAt: 20, updatedAt: 20,
       }
+      // Finished, but the model never saw the result: the restart reminder's
+      // second list, marked so a later respawn does not repeat it.
+      const undelivered: TaskRecordUi = {
+        taskId: 'native-undelivered', toolUseId: 'native-unread', description: 'finished, unread',
+        taskType: 'subagent', status: 'completed', isBackgrounded: true,
+        result: 'NEVER-SEEN', deliveredToModel: false,
+        startedAt: 30, endedAt: 40, updatedAt: 40,
+      }
       const beforeRestart = Date.now()
-      const { id, restarted } = await respawnWithTasks('native', [running, terminal])
+      const { id, restarted } = await respawnWithTasks('native', [running, terminal, undelivered])
       try {
         const subscription = restarted.subscribeTasks(id)!
         const nextBroadcast = subscription.iterable[Symbol.asyncIterator]().next()
@@ -14185,11 +14193,21 @@ describe('SessionManager', () => {
           status: 'stopped',
           reason: 'worker_restart',
           endedAt: expect.any(Number),
+          // A dead task has no live progress to report any more, and the
+          // restart reminder marker is what keeps the notice one-shot.
+          progressSummary: undefined,
+          restartNoticedAt: reconciled.endedAt,
+          updatedAt: reconciled.endedAt,
           resultRef: expect.objectContaining({ projection: 'full' }),
         }))
         expect(reconciled.endedAt!).toBeGreaterThanOrEqual(beforeRestart)
         expect(snapshot.find((task) => task.taskId === terminal.taskId)).toEqual(expect.objectContaining({
           ...terminal,
+          resultRef: expect.objectContaining({ projection: 'full' }),
+        }))
+        expect(snapshot.find((task) => task.taskId === undelivered.taskId)).toEqual(expect.objectContaining({
+          ...undelivered,
+          restartNoticedAt: reconciled.endedAt,
           resultRef: expect.objectContaining({ projection: 'full' }),
         }))
 
@@ -14201,8 +14219,13 @@ describe('SessionManager', () => {
         const { TaskResultStore } = await import('./task-result-store.js')
         await vi.waitFor(async () => {
           expect(await new TaskResultStore(dir).load(id)).toEqual([
-            { ...running, status: 'stopped', reason: 'worker_restart', endedAt: reconciled.endedAt },
+            {
+              ...running, status: 'stopped', reason: 'worker_restart',
+              endedAt: reconciled.endedAt, restartNoticedAt: reconciled.endedAt,
+              progressSummary: undefined, updatedAt: reconciled.endedAt,
+            },
             terminal,
+            { ...undelivered, restartNoticedAt: reconciled.endedAt },
           ])
         }, { timeout: 15_000 })
         const broadcast = await Promise.race([

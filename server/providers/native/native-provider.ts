@@ -200,10 +200,10 @@ export class NativeProvider implements AgentProvider {
     supportsSubagentTranscripts: true,
     supportsSteering: true,
     supportsSandbox: false,
-    // Session-scoped hooks run on the native engine (13 layer-1 events, the
-    // flag/session config source the Settings Hooks tab edits). File-based
-    // (settings.json), plugin and agent-frontmatter hook sources are NOT wired
-    // yet, and 14 layer-2 events have no trigger — the Hooks panel says both
+    // Session-scoped hooks run on the native engine (the flag/session config
+    // source the Settings Hooks tab edits). File-based (settings.json),
+    // plugin and agent-frontmatter hook sources are NOT wired yet, and the
+    // events without a native trigger are called out in the Hooks panel
     // instead of locking the surface.
     supportsHooks: true,
     supportsMemory: true,

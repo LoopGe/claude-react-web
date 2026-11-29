@@ -155,6 +155,17 @@ export interface TaskRecordUi {
    *  written from frames without the field (older CLIs, the watcher's
    *  synthesized notifications). */
   runId?: string
+  /** Whether the model-visible `<task-notification>` for this task reached the
+   *  conversation. Set false when a terminal task frame lands and true when the
+   *  injection is folded into the transcript, so a host restart can name tasks
+   *  whose results the model never saw. Undefined on records written before
+   *  this field existed (treated as delivered — never replay a result the model
+   *  may already have). */
+  deliveredToModel?: boolean
+  /** When the host queued this task in a restart reminder (once per task). A
+   *  restart notice is model context, not a durable row, so the marker is what
+   *  keeps a later respawn from repeating it. */
+  restartNoticedAt?: number
   /** Server receive time of the task_started frame (stampReceivedAt). */
   startedAt?: number
   endedAt?: number

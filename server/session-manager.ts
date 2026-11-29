@@ -95,6 +95,7 @@ import {
   liteContextUsageFromSdkUsage,
   type PumpDeps,
 } from './session-pump.js'
+import { planTaskRestartNotice } from './task-restart-notice.js'
 import {
   type Subscriber,
   type SessionLiveFrame,
@@ -1787,7 +1788,9 @@ export class SessionManager {
    *  behaviour) but never blocks spawn. Only fills MISSING keys so a live
    *  task frame that already landed wins (spec review focus #3). Native
    *  execution cannot survive its host process, so hydrated active records
-   *  are settled before the snapshot is persisted and broadcast. */
+   *  are settled before the snapshot is persisted and broadcast — and, like
+   *  the CLI's own restart notice, the task loss is handed to the model as
+   *  startup context (see task-restart-notice.ts). */
   private hydrateTasks(id: string, session: Session): void {
     session.tasksHydration = (async () => {
       let records: TaskRecordUi[] | null = null
@@ -1801,12 +1804,17 @@ export class SessionManager {
       if (!records || records.length === 0) return
       let reconciled = false
       if (!this.capsOf(session.provider).tasksSurviveRestart) {
-        const endedAt = Date.now()
-        records = records.map((rec) => {
-          if (isTerminalTaskStatus(rec.status)) return rec
-          reconciled = true
-          return { ...rec, status: 'stopped' as const, reason: 'worker_restart' as const, endedAt }
-        })
+        const plan = planTaskRestartNotice(records, Date.now())
+        records = plan.records
+        reconciled = plan.changed
+        // The CLI injects this as a `<system-reminder>` and wakes the session
+        // once. Native cannot wake a turn by itself, so the reminder rides the
+        // next user turn as startup context; providers whose own process
+        // already reports the restart (claude) leave the handle member absent.
+        if (plan.notice) {
+          try { session.handle.queueStartupContext?.(plan.notice) }
+          catch (err) { log.warn(`[${id}] queueing the task restart notice failed: ${err}`) }
+        }
       }
       for (const rec of records) {
         if (!session.tasks.has(rec.taskId)) session.tasks.set(rec.taskId, rec)

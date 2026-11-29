@@ -1597,6 +1597,51 @@ describe('applyTaskEvent', () => {
     expect(session.tasks.get('t1')?.result).toHaveLength(100_000)
   })
 
+  it('opens the delivery ledger on a terminal frame and lets the injection settle it', () => {
+    const { session } = makeTaskSession()
+    applyTaskEvent(session, sysFrame('task_started', {
+      task_id: 't1', tool_use_id: 'tu1', description: 'bg agent', task_type: 'local_agent',
+      is_backgrounded: true,
+    }))
+    applyTaskEvent(session, sysFrame('task_notification', {
+      task_id: 't1', tool_use_id: 'tu1', status: 'completed', result: 'OUT', is_backgrounded: true,
+    }))
+    // The terminal frame proves the result EXISTS, not that the model saw it.
+    expect(session.tasks.get('t1')!.deliveredToModel).toBe(false)
+
+    applyTaskNotificationInjection(session, {
+      type: 'user', parent_tool_use_id: null,
+      message: { content: [{ type: 'text', text:
+        '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
+        '<status>completed</status><result>OUT</result></task-notification>' }] },
+    } as unknown as SDKMessage)
+    expect(session.tasks.get('t1')!.deliveredToModel).toBe(true)
+  })
+
+  it('treats a terminal task_updated patch as unread until an injection folds it', () => {
+    const { session } = makeTaskSession()
+    applyTaskEvent(session, sysFrame('task_started', {
+      task_id: 't1', description: 'bg agent', is_backgrounded: true,
+    }))
+    applyTaskEvent(session, sysFrame('task_updated', {
+      task_id: 't1', patch: { status: 'failed', end_time: 5 }, is_backgrounded: true,
+    }))
+    expect(session.tasks.get('t1')!.deliveredToModel).toBe(false)
+  })
+
+  it('resets the delivery ledger on a new run of the same task', () => {
+    const { session } = makeTaskSession()
+    applyTaskEvent(session, sysFrame('task_started', { task_id: 't1', description: 'd', run_id: 'run-a', is_backgrounded: true }))
+    applyTaskEvent(session, sysFrame('task_notification', {
+      task_id: 't1', status: 'completed', result: 'OLD', run_id: 'run-a', is_backgrounded: true,
+    }))
+    session.tasks.set('t1', { ...session.tasks.get('t1')!, deliveredToModel: true, restartNoticedAt: 7 })
+    applyTaskEvent(session, sysFrame('task_started', { task_id: 't1', description: 'd2', run_id: 'run-b', is_backgrounded: true }))
+    const rec = session.tasks.get('t1')!
+    expect(rec.deliveredToModel).toBeUndefined()
+    expect(rec.restartNoticedAt).toBeUndefined()
+  })
+
   it('carries run_id (SDK 0.3.295) onto the record and advances it on a newer run', () => {
     const { session } = makeTaskSession()
     applyTaskEvent(session, sysFrame('task_started', { task_id: 't1', description: 'd', run_id: 'run-b' }))
@@ -2008,6 +2053,19 @@ describe('applyTaskNotificationInjection', () => {
     const rec = session.tasks.get('t1')!
     expect(rec.description).toBe('bg cmd')
     expect(rec.progressSummary).toBeUndefined()
+  })
+
+  it('keeps the restart-notice marker the host already wrote', () => {
+    const { session } = makeTaskSession()
+    applyTaskEvent(session, sysFrame('task_notification', {
+      task_id: 't1', tool_use_id: 'tu1', status: 'completed', result: 'R', is_backgrounded: true,
+    }))
+    session.tasks.set('t1', { ...session.tasks.get('t1')!, deliveredToModel: false, restartNoticedAt: 11 })
+    applyTaskNotificationInjection(session, xml(
+      '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
+      '<status>completed</status><result>R</result></task-notification>'))
+    expect(session.tasks.get('t1')!.restartNoticedAt).toBe(11)
+    expect(session.tasks.get('t1')!.deliveredToModel).toBe(true)
   })
 
   it('keys the record by tool-use-id when task-id is absent', () => {

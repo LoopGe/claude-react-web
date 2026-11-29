@@ -3336,6 +3336,18 @@ export class NativeSession implements NativeSessionCore {
     this.startPump()
   }
 
+  /** Host-supplied model context that leads the NEXT turn, e.g. the restart
+   *  reminder for tasks the previous process left behind. Same channel and
+   *  same lifetime as SessionStart additionalContext (live history only, never
+   *  persisted), and deliberately does NOT start a turn — the CLI wakes its
+   *  session once for this, native has no reason to spend a model round before
+   *  the user speaks again. */
+  queueStartupContext(text: string): void {
+    if (this._closed) return
+    if (text.trim() === '') return
+    this.pendingSessionStartContext.push(text)
+  }
+
   /** T23 (RS §4.4): an asyncRewake exit-2 wake joins the idle-injection queue.
    *  When the session is idle the pump starts and delivers it as a system turn;
    *  mid-turn (or behind queued user input / a parked durable head) it waits —

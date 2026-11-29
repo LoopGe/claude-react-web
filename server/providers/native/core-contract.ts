@@ -89,6 +89,9 @@ export interface NativeSessionCore {
   /** Enqueue a neutral control message (joins the conversation without starting
    *  a turn — the compact hand-off seed). */
   enqueueControl(msg: RequestMessage): void
+  /** Queue host-supplied startup context for the NEXT turn (the task restart
+   *  reminder). Never starts a turn. */
+  queueStartupContext?(text: string): void
   /** Remove and return queued neutral user turns not yet consumed. The drain
    *  MODE decides the terminal outcome (T10 fix Q1):
    *  - `'withdrawal'` (default): the prompts are ABANDONED (interrupt cancelQueued

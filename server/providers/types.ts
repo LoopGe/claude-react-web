@@ -187,6 +187,11 @@ export interface ProviderSessionHandle {
   readonly echoesUserPrompts?: boolean
   readonly messages: AsyncIterable<AgentMessage>
   enqueueUserMessage(message: AgentUserMessage): void
+  /** Queue host-supplied model context that leads the next turn WITHOUT
+   *  starting one (the task restart reminder a host emits for a provider whose
+   *  own process cannot report the restart). Providers whose runtime already
+   *  delivers that notice themselves leave it undefined. */
+  queueStartupContext?(text: string): void
   /** Enqueue a provider control command without treating it as a visible
    *  user turn in this app's history. Providers that use the same SDK input
    *  queue as normal user messages can implement this as a raw queue push;
@@ -452,9 +457,13 @@ export interface ProviderCapabilities {
    *  accept the memory keys in applyFlagSettings; native validates the directory
    *  override through its auto-memory port's realpath resolve. */
   supportsMemory: boolean
-  /** Background tasks survive a server restart (the claude CLI resumes its
-   *  own). When false, the host reconciles non-terminal task records to
-   *  'stopped' on hydrate — the provider's workers died with the process. */
+  /** Background tasks survive a server restart. True for a runtime that
+   *  settles its own orphans and tells the model (the claude CLI settles them,
+   *  wakes once and injects a restart reminder — it does NOT resume the work).
+   *  When false, the host owns both halves on hydrate: non-terminal records
+   *  become 'stopped', and an equivalent reminder is queued as startup
+   *  context (task-restart-notice.ts), because the workers died with the
+   *  process. */
   tasksSurviveRestart: boolean
   /** The provider's history log interleaves main-thread and subagent frames
    *  in one stream (native), so a resume seed page must budget both rings;

@@ -276,6 +276,45 @@ describe('native background-completion notification injection', () => {
     }
   }, 30000)
 
+  it('delivers host startup context ahead of the next user turn, exactly once, without waking a turn', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'native-startup-context-'))
+    dirs.push(dir)
+    const fx = await makeFixture(dir)
+    fx.setStream((_req, round) => textTurn(`ROUND-${round}`))
+    const id = await createSession(fx, dir, 'startup-context')
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+    const handle = liveSession(fx.sm, id).handle
+    try {
+      // Hydration itself must not spend a model round: the reminder waits for
+      // the user to speak (the deviation from the CLI's own wake documented
+      // in task-restart-notice.ts).
+      handle.queueStartupContext!('<system-reminder>\nRESTART-NOTICE\n</system-reminder>')
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(fx.requests).toHaveLength(0)
+
+      await fx.sm.send(id, 'continue please')
+      await vi.waitFor(() => expect(fx.requests).toHaveLength(1), { timeout: 5000 })
+      const first = fx.requests[0].messages
+      // The environment preamble opens every native turn; the reminder is
+      // startup context and must still sit AHEAD of the user's own prompt.
+      const text = (index: number) => JSON.stringify(first[index].content)
+      const noticeIndex = first.findIndex((_, index) => text(index).includes('RESTART-NOTICE'))
+      const promptIndex = first.findIndex((_, index) => text(index).includes('continue please'))
+      expect(noticeIndex).toBeGreaterThan(-1)
+      expect(promptIndex).toBeGreaterThan(noticeIndex)
+
+      // Cleared at the turn's no-return point: the reminder is part of the
+      // conversation now (history carries it), but it is never INJECTED twice.
+      await vi.waitFor(() => expect(topLevelResults(frames)).toHaveLength(1), { timeout: 5000 })
+      await fx.sm.send(id, 'second turn')
+      await vi.waitFor(() => expect(fx.requests).toHaveLength(2), { timeout: 5000 })
+      const second = JSON.stringify(fx.requests[1].messages)
+      expect(second.split('RESTART-NOTICE').length - 1).toBe(1)
+    } finally {
+      unsubscribe()
+    }
+  }, 30000)
+
   it('a hook-rewake wake in the same session stays banner-only; the Stop guards differ per injection kind', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'native-notif-vs-wake-'))
     dirs.push(dir)
