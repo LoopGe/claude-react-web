@@ -1396,8 +1396,12 @@ describe('SessionSynchronizer message-queued routing (T7b-4)', () => {
     const ph = store.getState().intent.pendingPlaceholders.get('u2')
     expect(ph).toBeDefined()
     expect(ph!.deliveryStatus).toBe('queued')
-    // Rendered (buildSnapshot merges placeholders): the queued bubble is visible.
-    expect(store.getSnapshot().messages.some((m) => (m as { uuid?: string }).uuid === 'u2')).toBe(true)
+    // Docked, not in the transcript: the render pair excludes queued
+    // placeholders; queuedItems carries them for the composer dock, and
+    // fullMessages keeps them for export/count.
+    expect(store.getSnapshot().queuedItems.some((it) => it.id === 'u2')).toBe(true)
+    expect(store.getSnapshot().messages.some((m) => (m as { uuid?: string }).uuid === 'u2')).toBe(false)
+    expect(store.getSnapshot().fullMessages.some((m) => (m as { uuid?: string }).uuid === 'u2')).toBe(true)
 
     // Materialization: the seq-carrying message frame replaces the bubble by uuid.
     dispatchToSession(sid, { kind: 'message', sessionId: sid, seq: 0, generation: 0, message: queuedUser('u2', 200) } as WsServerFrame)

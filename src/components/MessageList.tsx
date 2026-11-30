@@ -691,8 +691,15 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
   // row of a session that does have history (e.g. a spawn-failure footer) —
   // keying the empty state on `renderableItems` alone would paint "Start a
   // conversation" over a failed session and arm the easter-egg prefetch there.
+  // A docked queued prompt is data too: between the REST ack and the
+  // consumed/materialization frames the render pair can be empty while the
+  // user's send waits above the composer. The empty-state must not flash
+  // "Start a conversation" over it (optional: static/subagent lists have no
+  // session store).
+  const dockedQueued = useOptionalSessionField(sessionId, 'queuedItems')
+  const hasDockedQueued = (dockedQueued?.length ?? 0) > 0
   const showsDefaultEmptyState =
-    items.length === 0 && renderableItems.length === 0 && (!expectHistory || replayReady) && emptyStateContent == null
+    items.length === 0 && renderableItems.length === 0 && !hasDockedQueued && (!expectHistory || replayReady) && emptyStateContent == null
   useEffect(() => {
     // A failed prefetch is ignored here: opening the game runs the lazy
     // import itself.
@@ -1848,6 +1855,7 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
             paint "Start a conversation" over real history and arm the
             easter-egg prefetch on it. */}
         {renderableItems.length === 0 &&
+          !hasDockedQueued &&
           (!expectHistory || replayReady) &&
           (emptyStateContent != null || items.length === 0) && (
           <div

@@ -18,6 +18,10 @@ const LIVE_TURN_FLUSH_MS = 80
  *  segment array's identity only changes on LIVE_TURN_FLUSH / pruning, so a
  *  WeakMap keyed by the array keeps the common case O(1) while the join
  *  itself stays bounded by in-flight (un-pruned) text. */
+/** Shared stable empty projection for `snapshot.queuedItems` — subscribers
+ *  compare by reference, so the no-queued case must not allocate per build. */
+const EMPTY_QUEUED_ITEMS: TranscriptItem[] = []
+
 const streamedTextMemo = new WeakMap<LiveTurnSegment[], string>()
 function joinLiveTurnSegments(segments: LiveTurnSegment[]): string {
   const memoed = streamedTextMemo.get(segments)
@@ -44,7 +48,7 @@ export class SessionStore {
   private cachedMergeItems: ServerMirror['items'] | null = null
   private cachedMergeMessages: ServerMirror['messages'] | null = null
   private cachedMergePlaceholders: ClientIntent['pendingPlaceholders'] | null = null
-  private cachedMerged: { items: TranscriptItem[]; messages: SdkMessage[] } | null = null
+  private cachedMerged: { items: TranscriptItem[]; messages: SdkMessage[]; queuedItems: TranscriptItem[]; fullMessages: SdkMessage[] } | null = null
 
   constructor(sessionId: string) {
     registerStoreForDebug(sessionId, this)
@@ -121,17 +125,21 @@ export class SessionStore {
   private buildSnapshot(state: SessionState): SessionSnapshot {
     const mirror = state.mirror
     const intent = state.intent
-    // Render-time merge: optimistic placeholders live in intent (so server
-    // frame handlers can't wipe them); components see them placed at their
-    // chronological send-time position (placeholder-placement.ts), not the tail
-    // — a mid-turn queued bubble stays pinned while the reply streams. Memoized
-    // on the input refs so streaming flushes reuse the merged arrays.
-    const { items, messages } = this.mergePlaceholders(mirror, intent)
+    // Render-time merge + partition: optimistic placeholders live in intent
+    // (so server frame handlers can't wipe them); the render pair places them
+    // at their chronological send-time position (placeholder-placement.ts),
+    // MINUS queued-not-published prompts — those render above the composer
+    // (queuedItems) until materialization. fullMessages keeps the unfiltered
+    // merge for export/count. Memoized on the input refs so streaming flushes
+    // reuse every projected array.
+    const { items, messages, queuedItems, fullMessages } = this.mergePlaceholders(mirror, intent)
     const win = mirror.window
     return {
       replayReady: mirror.replayReady,
       items,
       messages,
+      queuedItems,
+      fullMessages,
       streamingContent: mirror.liveTurn ? joinLiveTurnSegments(mirror.liveTurn.flushedText) : null,
       draft: mirror.draft,
       draftKey: mirror.draft?.key ?? null,
@@ -190,12 +198,15 @@ export class SessionStore {
    *  remains, so the user sees that background work is still in flight after
    *  the parent turn ended. A `pending` subagent is dismissible (via the × in
    *  SubagentOverlay — not from the bar itself, whose pill only drills in). */
-  /** Merge placeholders into items/messages at their send-time position, cached
-   *  on the three input refs. The size-0 common case returns the mirror arrays
-   *  by reference (allocation-free); a LIVE_TURN_FLUSH leaves all three refs
-   *  unchanged, so the merged arrays are reused and snapshot.items identity is
-   *  stable across streaming flushes. */
-  private mergePlaceholders(mirror: ServerMirror, intent: ClientIntent): { items: TranscriptItem[]; messages: SdkMessage[] } {
+  /** Merge placeholders into items/messages at their send-time position, then
+   *  partition the merge: queued-not-published placeholders (deliveryStatus
+   *  'queued') leave the render pair for the composer dock (queuedItems) while
+   *  fullMessages keeps them for export/count. Cached on the three input refs.
+   *  The size-0 common case returns the mirror arrays by reference
+   *  (allocation-free); a LIVE_TURN_FLUSH leaves all three refs unchanged, so
+   *  every projected array is reused and snapshot identity is stable across
+   *  streaming flushes. */
+  private mergePlaceholders(mirror: ServerMirror, intent: ClientIntent): { items: TranscriptItem[]; messages: SdkMessage[]; queuedItems: TranscriptItem[]; fullMessages: SdkMessage[] } {
     if (intent.pendingPlaceholders.size === 0) {
       // Drop the cached merge so a materialized transcript copy (and the mirror
       // array refs it pins) isn't retained after the placeholders clear.
@@ -203,7 +214,7 @@ export class SessionStore {
       this.cachedMergeItems = null
       this.cachedMergeMessages = null
       this.cachedMergePlaceholders = null
-      return { items: mirror.items, messages: mirror.messages }
+      return { items: mirror.items, messages: mirror.messages, queuedItems: EMPTY_QUEUED_ITEMS, fullMessages: mirror.messages }
     }
     if (
       this.cachedMerged &&
@@ -212,11 +223,35 @@ export class SessionStore {
       intent.pendingPlaceholders === this.cachedMergePlaceholders
     ) return this.cachedMerged
     const merged = mergePlaceholdersChronologically(mirror.items, mirror.messages, intent.pendingPlaceholders)
+    // Partition: only acked-queued INTENT placeholders move to the dock. A
+    // mirror item deriving 'queued' (a requeued steered message) is published
+    // history and stays in the render pair; sending/consumed placeholders stay
+    // too. Map iteration order is send order — the dock's FIFO.
+    const queuedItems: TranscriptItem[] = []
+    const queuedIds = new Set<string>()
+    for (const ph of intent.pendingPlaceholders.values()) {
+      if (ph.deliveryStatus === 'queued') {
+        queuedItems.push(ph)
+        queuedIds.add(ph.id)
+      }
+    }
+    let items = merged.items
+    let messages = merged.messages
+    if (queuedIds.size > 0) {
+      items = []
+      messages = []
+      for (let i = 0; i < merged.items.length; i++) {
+        if (queuedIds.has(merged.items[i]!.id)) continue
+        items.push(merged.items[i]!)
+        messages.push(merged.messages[i]!)
+      }
+    }
+    const partitioned = { items, messages, queuedItems: queuedItems.length > 0 ? queuedItems : EMPTY_QUEUED_ITEMS, fullMessages: merged.messages }
     this.cachedMergeItems = mirror.items
     this.cachedMergeMessages = mirror.messages
     this.cachedMergePlaceholders = intent.pendingPlaceholders
-    this.cachedMerged = merged
-    return merged
+    this.cachedMerged = partitioned
+    return partitioned
   }
 
   private getRunningSubagents(map: ServerMirror['activeSubagents']): SessionSnapshot['activeSubagents'] {

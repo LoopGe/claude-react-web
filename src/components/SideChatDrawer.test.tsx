@@ -91,7 +91,7 @@ vi.mock('../hooks/useToast', () => ({
 import { SideChatDrawer } from './SideChatDrawer'
 import { getSessionStore } from '../session-store/selectors'
 import { sessionStoreRegistry } from '../session-store/registry'
-import type { SessionInfo } from '../types'
+import type { SessionInfo, SdkMessage } from '../types'
 import type { TranscriptPaging } from '../session-sync/useSessionSynchronizer'
 import type { UsePermissionChannel } from '../hooks/usePermissionChannel'
 
@@ -262,18 +262,56 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
       await sleep(50)
     })
 
-    // The optimistic insert dispatched OPTIMISTIC_USER_MESSAGE → items grew.
-    expect(store.getSnapshot().items.length).toBeGreaterThan(0)
     // The POST hit /sessions/:id/messages.
     expect(postMock).toHaveBeenCalledWith(
       `/sessions/${props.session.id}/messages`,
       expect.anything(),
     )
-    // After the await, ack fired: the optimistic placeholder's uuid is
-    // rewritten to the server uuid in the messages snapshot (the placeholder
-    // is re-keyed from pendingId → serverUuid in intent.pendingPlaceholders).
-    const messages = store.getSnapshot().messages
-    expect(messages.some((m: { uuid?: string }) => m.uuid === 'server-uuid-1')).toBe(true)
+    // After the await, ack fired: the placeholder is re-keyed pendingId →
+    // serverUuid in intent. Acked-queued (receivedAt, no consumedAt) is docked
+    // above the editor (queuedItems + a .queued-msg card), NOT in the
+    // transcript render pair.
+    expect(store.getSnapshot().queuedItems.some((it) => it.id === 'server-uuid-1')).toBe(true)
+    expect(store.getSnapshot().items.length).toBe(0)
+    expect(container.querySelector('.side-chat-drawer-footer .queued-msg')!.textContent).toContain('send me')
+  })
+
+  it('suppresses the side empty state while a queued prompt is docked', async () => {
+    const props = makeProps()
+    seedPage(props.session.id, [])
+    const store = getSessionStore(props.session.id)
+    const { container } = render(<SideChatDrawer {...props} />)
+    await act(() => sleep(50))
+    expect(container.querySelector('.chat-messages-empty-side')).toBeTruthy()
+    act(() => {
+      store.dispatch({
+        type: 'MESSAGE_QUEUED',
+        uuid: 'q-side-empty',
+        message: { ...userMsg('q-side-empty', 'waiting'), receivedAt: 100 } as SdkMessage,
+      })
+    })
+    await act(() => sleep(20))
+    expect(container.querySelector('.chat-messages-empty-side')).toBeNull()
+  })
+
+  it('renders queued dock cards from MESSAGE_QUEUED and none when nothing is queued', async () => {
+    const props = makeProps()
+    seedPage(props.session.id, [])
+    const store = getSessionStore(props.session.id)
+    const { container } = render(<SideChatDrawer {...props} />)
+    await act(() => sleep(50))
+    expect(container.querySelector('.queued-messages')).toBeNull()
+    act(() => {
+      store.dispatch({
+        type: 'MESSAGE_QUEUED',
+        uuid: 'q-side',
+        message: { ...userMsg('q-side', 'queued side'), receivedAt: 100 } as SdkMessage,
+      })
+    })
+    await act(() => sleep(20))
+    const card = container.querySelector('.side-chat-drawer-footer .queued-msg')
+    expect(card).toBeTruthy()
+    expect(card!.textContent).toContain('queued side')
   })
 
   it('sends clientOperationId matching the optimistic placeholder (queued-bubble dedup)', async () => {

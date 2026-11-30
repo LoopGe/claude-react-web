@@ -477,11 +477,67 @@ describe('SessionStore: queued placeholder chronological placement', () => {
   const queue = (store: SessionStore, receivedAt: number) =>
     store.dispatch({ type: 'MESSAGE_QUEUED', uuid: 'q', message: { ...userMsg('q', 'queued'), receivedAt } as SdkMessage })
 
-  it('places a queued placeholder at its send-time position, not the tail', () => {
+  it('queued placeholder is excluded from the render merge but kept in queuedItems/fullMessages', () => {
     const store = new SessionStore('s-place-pos')
     seed(store)
     queue(store, 200) // mid-turn: between u1(100) and u2(300)
-    expect(store.getSnapshot().items.map((i) => i.id)).toEqual(['u1', 'q', 'u2', 'u3'])
+    const snap = store.getSnapshot()
+    // Render pair: the queued prompt lives above the composer, not in the list.
+    expect(snap.items.map((i) => i.id)).toEqual(['u1', 'u2', 'u3'])
+    expect(snap.messages.map((m) => m.uuid)).toEqual(['u1', 'u2', 'u3'])
+    expect(snap.queuedItems.map((i) => i.id)).toEqual(['q'])
+    // Full merge keeps the chronological send-time position for export/count.
+    expect(snap.fullMessages.map((m) => m.uuid)).toEqual(['u1', 'q', 'u2', 'u3'])
+  })
+
+  it('pre-ack sending placeholder stays in the render merge', () => {
+    const store = new SessionStore('s-place-sending')
+    seed(store)
+    store.dispatch({ type: 'OPTIMISTIC_USER_MESSAGE', message: userMsg('opt', 'sending') })
+    const snap = store.getSnapshot()
+    expect(snap.items.map((i) => i.id)).toEqual(['u1', 'u2', 'u3', 'opt'])
+    expect(snap.queuedItems).toEqual([])
+  })
+
+  it('consumed placeholder (echo pending) stays in the render merge', () => {
+    const store = new SessionStore('s-place-consumed')
+    seed(store)
+    queue(store, 200)
+    store.dispatch({ type: 'MESSAGE_CONSUMED', uuid: 'q', consumedAt: 250 })
+    const snap = store.getSnapshot()
+    expect(snap.items.map((i) => i.id)).toEqual(['u1', 'q', 'u2', 'u3'])
+    expect(snap.queuedItems).toEqual([])
+  })
+
+  it('requeued steered mirror item stays in the render merge and in fullMessages', () => {
+    const store = new SessionStore('s-place-requeued')
+    const requeued = { ...userMsg('rq', 'steered'), receivedAt: 150, steeredAt: 150, requeuedAt: 180 } as SdkMessage
+    store.dispatch({
+      type: 'WINDOW_PAGE', at: 'tail', generation: 0, headSeq: 1,
+      messages: [{ seq: 1, msg: requeued }], hasMore: false, tombstones: [],
+    })
+    const snap = store.getSnapshot()
+    // A mirror member deriving 'queued' is published history — it stays put.
+    expect(snap.items.map((i) => i.id)).toEqual(['rq'])
+    expect(snap.items[0]!.deliveryStatus).toBe('queued')
+    expect(snap.fullMessages.map((m) => m.uuid)).toEqual(['rq'])
+    expect(snap.queuedItems).toEqual([])
+  })
+
+  it('EVICT_MESSAGES clears the dock card', () => {
+    const store = new SessionStore('s-place-evict')
+    seed(store)
+    queue(store, 200)
+    store.dispatch({ type: 'EVICT_MESSAGES', uuids: ['q'] })
+    expect(store.getSnapshot().queuedItems).toEqual([])
+  })
+
+  it('SESSION_TERMINATED clears the dock card', () => {
+    const store = new SessionStore('s-place-terminated')
+    seed(store)
+    queue(store, 200)
+    store.dispatch({ type: 'SESSION_TERMINATED' })
+    expect(store.getSnapshot().queuedItems).toEqual([])
   })
 
   it('snapshot.items identity is stable across LIVE_TURN_FLUSH (memoized merge)', () => {
@@ -501,9 +557,35 @@ describe('SessionStore: queued placeholder chronological placement', () => {
     const store = new SessionStore('s-place-mat')
     seed(store)
     queue(store, 200)
-    expect(store.getSnapshot().items.map((i) => i.id)).toEqual(['u1', 'q', 'u2', 'u3'])
+    expect(store.getSnapshot().queuedItems.map((i) => i.id)).toEqual(['q'])
+    expect(store.getSnapshot().items.map((i) => i.id)).toEqual(['u1', 'u2', 'u3'])
     store.dispatch({ type: 'WINDOW_LIVE', seq: 4, generation: 0, message: { ...userMsg('q', 'queued'), receivedAt: 200 } as SdkMessage })
     expect(store.getState().intent.pendingPlaceholders.size).toBe(0)
+    expect(store.getSnapshot().queuedItems).toEqual([])
     expect(store.getSnapshot().items.map((i) => i.id)).toEqual(['u1', 'u2', 'u3', 'q'])
+  })
+
+  it('queuedItems/fullMessages identity is stable across LIVE_TURN_FLUSH', () => {
+    const store = new SessionStore('s-place-flush-fields')
+    seed(store)
+    queue(store, 200)
+    store.dispatch({ type: 'MESSAGE', message: textDelta('se-1', 'a') })
+    store.dispatch({ type: 'LIVE_TURN_FLUSH' })
+    const queued1 = store.getSnapshot().queuedItems
+    const full1 = store.getSnapshot().fullMessages
+    store.dispatch({ type: 'MESSAGE', message: textDelta('se-2', 'b') })
+    store.dispatch({ type: 'LIVE_TURN_FLUSH' })
+    expect(store.getSnapshot().queuedItems).toBe(queued1)
+    expect(store.getSnapshot().fullMessages).toBe(full1)
+  })
+
+  it('no placeholders: queuedItems is a stable empty array and fullMessages === messages', () => {
+    const a = new SessionStore('s-place-empty-a')
+    const b = new SessionStore('s-place-empty-b')
+    seed(a)
+    seed(b)
+    expect(a.getSnapshot().queuedItems).toBe(b.getSnapshot().queuedItems)
+    expect(a.getSnapshot().queuedItems).toEqual([])
+    expect(a.getSnapshot().fullMessages).toBe(a.getSnapshot().messages)
   })
 })

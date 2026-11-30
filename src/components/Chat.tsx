@@ -735,6 +735,11 @@ export const Chat = memo(function Chat({
   // mutates only liveTurn / draft) does NOT re-render Chat.
   const items = useSessionField(session.id, 'items')
   const messages = useSessionField(session.id, 'messages')
+  // The render pair above excludes queued-not-published placeholders (they
+  // render as dock cards via queuedItems). fullMessages is the unfiltered
+  // chronological merge — the export and queue-count source only.
+  const queuedItems = useSessionField(session.id, 'queuedItems')
+  const fullMessages = useSessionField(session.id, 'fullMessages')
   const subagentIndex = useSessionField(session.id, 'subagentIndex')
   const workflowIndex = useSessionField(session.id, 'workflowIndex')
   const skillIndex = useSessionField(session.id, 'skillIndex')
@@ -757,8 +762,11 @@ export const Chat = memo(function Chat({
   // inside `send` reads CURRENT messages/title without recreating `send` on
   // every message (adding them to the deps would churn the composer submit
   // handler — `messages` changes on every streamed message).
-  const messagesRef = useRef(messages)
-  messagesRef.current = messages
+  // fullMessages, NOT the render pair: the first-turn auto-title guard must
+  // see a docked queued prompt (a first send still awaiting consumption), or
+  // a second send would re-trigger the title call from the wrong message.
+  const messagesRef = useRef(fullMessages)
+  messagesRef.current = fullMessages
   const sessionTitleRef = useRef(session.title)
   sessionTitleRef.current = session.title
   // Top-level user turns queued behind the in-flight turn (server-acked, not
@@ -766,7 +774,7 @@ export const Chat = memo(function Chat({
   // is cheap: `messages` is reference-stable during token streaming
   // (deltas fold into the live-turn mirror, not the durable list), so this
   // recomputes only when a durable message lands.
-  const queuedCount = useMemo(() => countQueuedUserTurns(messages), [messages])
+  const queuedCount = useMemo(() => countQueuedUserTurns(fullMessages), [fullMessages])
 
   // Clear the optimistic turn bridge once the real turn is confirmed
   // (session.working rose OR the first stream phase arrived). The old fixed 4s
@@ -2192,7 +2200,7 @@ export const Chat = memo(function Chat({
               label: 'Export as Markdown',
               icon: <IconFileText size={14} />,
               onClick: () => {
-                exportConversation(messages, sessionTitleOrFallback(session))
+                exportConversation(fullMessages, sessionTitleOrFallback(session))
                 toast.success('Exported as Markdown')
               },
             },
@@ -2200,7 +2208,7 @@ export const Chat = memo(function Chat({
               label: 'Export as JSON',
               icon: <IconFileCode size={14} />,
               onClick: () => {
-                exportConversationJson(messages, sessionTitleOrFallback(session))
+                exportConversationJson(fullMessages, sessionTitleOrFallback(session))
                 toast.success('Exported as JSON')
               },
             },
@@ -2559,6 +2567,7 @@ export const Chat = memo(function Chat({
               canInterrupt={session.working}
               backgroundTasksSupported={session.taskControlSupported !== false}
               queuedCount={queuedCount}
+              queuedMessages={queuedItems}
               focusSignal={effectiveComposerFocusSignal}
               onRecap={recap.refresh}
               canRecap={!!session.lastTurnAt}

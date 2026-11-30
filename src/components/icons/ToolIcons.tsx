@@ -75,6 +75,7 @@ import {
   GitBranch,
   GitFork,
   Globe,
+  Image,
   Info,
   Layers,
   ListTodo,
@@ -182,6 +183,7 @@ export const IconExternalLink = L(ExternalLink)
 export const IconShield = L(ShieldAlert)
 export const IconX = L(X)
 export const IconPaperclip = L(Paperclip)
+export const IconImage = L(Image)
 export const IconDownload = L(Download)
 export const IconArrowDown = L(ArrowDown)
 export const IconArrowDownToLine = L(ArrowDownToLine)

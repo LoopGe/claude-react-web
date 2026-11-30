@@ -848,8 +848,22 @@ export type SessionAction =
 
 export interface SessionSnapshot {
   replayReady: boolean
+  /** Render pair (index-aligned): the chronological placeholder merge MINUS
+   *  queued-not-published intent placeholders — those render above the
+   *  composer (QueuedMessages), not in the transcript. Pre-ack `sending`
+   *  placeholders, consumed placeholders awaiting their echo, and ALL mirror
+   *  items (including requeued steered messages deriving 'queued') stay in. */
   items: TranscriptItem[]
   messages: SdkMessage[]
+  /** Queued-not-published user prompts excluded from the render pair, in Map
+   *  send order — the composer dock's data source. A stable empty array when
+   *  nothing is queued. */
+  queuedItems: TranscriptItem[]
+  /** The FULL chronological merge including queued placeholders — the export
+   *  and queue-count source (countQueuedUserTurns). Rendering reads the
+   *  filtered items/messages pair; only these two consumers read the full
+   *  merge, so the render/export split forks at a single point. */
+  fullMessages: SdkMessage[]
   /** Joined in-flight streamed text (main + sidechain). Sole consumer: the
    *  Side Chat's SideChatAutoScroll, which uses its growth as a scroll signal.
    *  The main transcript's live text renders through `draft` instead. */

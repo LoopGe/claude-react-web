@@ -6,6 +6,7 @@ import { Composer } from './Composer'
 import { ToastProvider } from './ToastProvider'
 import type { PastedImage, SlashCommand } from '../types'
 import type { ScheduledSend } from '../../shared/scheduled-send'
+import type { TranscriptItem } from '../session-store/types'
 import type { ComposerSnippetsApi } from '../hooks/useComposerSnippets'
 import type { InputHistoryApi } from '../hooks/useInputHistory'
 
@@ -1433,5 +1434,51 @@ describe('Composer rebuild-waiting banner (spec §8.1, Task 6)', () => {
   it('no rebuild-waiting renders no waiting banner', () => {
     const { container } = render(<Composer {...defaultProps} rebuildWaiting={null} />)
     expect(container.querySelector('.transcript-recovery-waiting')).toBeNull()
+  })
+})
+
+describe('Composer queued messages row', () => {
+  const queuedItem = (id: string, text: string): TranscriptItem => ({
+    id,
+    msg: {
+      type: 'user',
+      uuid: id,
+      parent_tool_use_id: null,
+      message: { role: 'user', content: text },
+    } as unknown as TranscriptItem['msg'],
+    plainText: null,
+    isCompactSummary: false,
+    hiddenByDefault: false,
+    deliveryStatus: 'queued',
+  })
+  const pendingSchedule: ScheduledSend = {
+    id: 'sch1',
+    sessionId: 's1',
+    fireAt: Date.now() + 10 * 60_000,
+    body: { text: 'later' },
+    status: 'pending',
+    createdAt: Date.now(),
+  }
+
+  it('renders queued cards above the scheduled-sends row', () => {
+    const { container } = render(
+      <Composer
+        {...defaultProps}
+        queuedMessages={[queuedItem('q1', 'hello')]}
+        scheduled={{ schedules: [pendingSchedule], now: Date.now(), cancel: noop, dismiss: noop }}
+      />,
+    )
+    const cards = container.querySelectorAll('.queued-msg')
+    expect(cards).toHaveLength(1)
+    expect(cards[0]!.textContent).toContain('hello')
+    const queuedRow = container.querySelector('.queued-messages')!
+    const scheduledRow = container.querySelector('.scheduled-sends')!
+    // DOCUMENT_POSITION_FOLLOWING: scheduledRow comes after queuedRow.
+    expect(queuedRow.compareDocumentPosition(scheduledRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('renders no queued row when the prop is empty/absent', () => {
+    const { container } = render(<Composer {...defaultProps} />)
+    expect(container.querySelector('.queued-messages')).toBeNull()
   })
 })
