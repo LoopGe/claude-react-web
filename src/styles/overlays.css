@@ -213,6 +213,13 @@
    width the shared .panel-overlay-card defaults to. min-height:0 lets the
    inner session list scroll within the max-height:100% card. Glass surface
    comes from the broadened glass selectors in glass.css. */
+.panel-overlay > .panel-overlay-card.session-preview-panel {
+  width: 100%;
+  max-width: var(--chat-reading-max-width);
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
 .panel-overlay > .panel-overlay-card.resume-overlay-panel {
   width: 100%;
   max-width: var(--chat-reading-max-width);
