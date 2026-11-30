@@ -36,8 +36,7 @@ import { FoldableBody } from './FoldableBody'
 import { userBodyFoldKey } from './fold-key'
 import {
   BashMessage,
-  CompactBoundary,
-  CompactSummary,
+  RecapCard,
   InformationalView,
   LocalCommandOutputView,
   MemoryRecallView,
@@ -80,6 +79,7 @@ const STARTUP_FAILURE_LABELS: Record<string, string> = {
 export const MessageView = memo(function MessageView({
   msg,
   isCompactSummary,
+  compactBoundary,
   searchQuery,
   activeMatchInItem,
   activeResultIdxByBlock,
@@ -97,6 +97,9 @@ export const MessageView = memo(function MessageView({
 }: {
   msg: SdkMessage
   isCompactSummary?: boolean
+  /** The compact_boundary frame whose metadata the fused recap card shows
+   *  (row model pairs it with this summary frame). */
+  compactBoundary?: SdkMessage
   searchQuery?: string
   /** Local match index inside this message —when set, the Markdown
    *  renderer marks the Nth `<mark>` as the active navigation target.
@@ -416,9 +419,18 @@ export const MessageView = memo(function MessageView({
     // Synthetic "conversation summary" frame that the SDK injects right
     // after compact_boundary. It has role=user because the model will
     // consume it as the next turn's input, but the human never type it.
-    // Render it collapsed, wired to the preceding Recap divider.
+    // Renders the fused recap card; the boundary row above it is dropped
+    // by the row model when this frame is in the window.
     if (isCompactSummary) {
-      return <CompactSummary text={userContent ?? ''} />
+      return (
+        <RecapCard
+          msg={msg}
+          boundary={compactBoundary}
+          summaryText={userContent ?? ''}
+          searchQuery={searchQuery}
+          activeMatchIdx={activeMatchInItem}
+        />
+      )
     }
 
     // A `user` frame is synthetic (i.e. NOT type by the human) in two
@@ -833,7 +845,7 @@ export const MessageView = memo(function MessageView({
   }
 
   if (type === 'system' && msg.subtype === 'compact_boundary') {
-    return <CompactBoundary msg={msg} />
+    return <RecapCard msg={msg} />
   }
 
   if (type === 'system' && msg.subtype === 'local_command_output') {

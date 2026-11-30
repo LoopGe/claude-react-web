@@ -13,7 +13,7 @@ import { AnsiText } from '../../AnsiText'
 import { HoverHint } from '../../HoverHint'
 import type { SdkMessage } from '../../../types'
 import { formatClockTime, formatTokens } from '../../../utils/format'
-import { IconBrain, IconCircleDot, IconSquare, IconTerminal } from '../../icons/ToolIcons'
+import { IconBrain, IconCircleDot, IconScissors, IconSquare, IconTerminal } from '../../icons/ToolIcons'
 import { ToolCard } from '../../ToolCard'
 import { AnimatedDetails } from '../../AnimatedCollapse'
 import { countMatches } from '../../../search'
@@ -166,15 +166,31 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
   )
 }
 
-/** Recap / compact-boundary marker.
+/** Recap card — the compact event's two frames fused into ONE ToolCard.
  *
- *  The SDK emits this when it has just summarised a chunk of the transcript to
- *  keep the context window in bounds. Rendered as a horizontal rule with a
- *  short "Recap" label and token savings; the underlying summary string lives
- *  on the next SDK turn's system prompt, not in this message, but the metadata
- *  here is enough to signal that the preceding transcript was compressed. */
-export function CompactBoundary({ msg }: { msg: SdkMessage }) {
-  const msgShape = msg as { handoff?: boolean; compact_metadata?: {
+ *  `system/compact_boundary` carries the metadata (trigger, token counts,
+ *  duration); the user-role `isCompactSummary` frame that follows carries
+ *  the prose summary. The divider row is gone (user decision 2026-11-30):
+ *  the boundary renders the card with its stats chips and no body, and the
+ *  summary frame renders the same card with the body — the boundary row
+ *  is dropped whenever its summary is in the window (transcript-rows.ts),
+ *  so the pair reads as one event. A boundary whose summary is paged out
+ *  keeps its stats-only card: fail-visible, never dropped.
+ *
+ *  The body folds with the SAME AnimatedDetails affordance as tool results
+ *  (peek summary line, click to expand) — no bespoke Show/Hide button. */
+/** The fused recap card. Named for the compact event it renders: the
+ *  boundary frame's metadata + the summary frame's body, one ToolCard. */
+export function RecapCard({ msg, summaryText, boundary, searchQuery, activeMatchIdx }: {
+  msg: SdkMessage
+  summaryText?: string
+  boundary?: SdkMessage
+  searchQuery?: string
+  activeMatchIdx?: number
+}) {
+  // The metadata lives on the boundary frame; when the summary frame
+  // renders the fused card, MessageView hands the boundary in explicitly.
+  const msgShape = (boundary ?? msg) as { handoff?: boolean; compact_metadata?: {
     trigger?: 'manual' | 'auto'
     pre_tokens?: number
     post_tokens?: number
@@ -183,37 +199,62 @@ export function CompactBoundary({ msg }: { msg: SdkMessage }) {
   const meta = msgShape.compact_metadata ?? {}
   // App-level marker the server sets on the SYNTHETIC boundary it fabricates
   // for /handoff (SessionManager.seedCompactSummary) — the CLI never emits it.
-  // A handoff is not an in-place compaction: the label + copy say what
-  // actually happened instead of borrowing the CLI-compact sentence.
   const handoff = msgShape.handoff === true
   const pre = typeof meta.pre_tokens === 'number' ? meta.pre_tokens : undefined
   const post = typeof meta.post_tokens === 'number' ? meta.post_tokens : undefined
   const trigger = meta.trigger === 'manual' ? 'manual' : 'auto'
-  const savings =
-    pre !== undefined && post !== undefined && pre > 0
-      ? ` · saved ${Math.round(((pre - post) / pre) * 100)}%`
-      : ''
-  const duration =
-    typeof meta.duration_ms === 'number' ? ` · ${Math.round(meta.duration_ms)}ms` : ''
+  const title = handoff ? 'Handoff' : `Recap (${trigger})`
+  const hasPair = pre !== undefined && pre > 0 && post !== undefined
+  const chips = (
+    <>
+      {hasPair && (
+        <span className="pill tool-chip" title="Context tokens before → after compaction">
+          {formatTokens(pre)} → {formatTokens(post)}
+        </span>
+      )}
+      {handoff && pre !== undefined && pre > 0 && post === undefined && (
+        <span className="pill tool-chip" title="Context tokens carried into the new session">
+          {formatTokens(pre)} carried
+        </span>
+      )}
+      {hasPair && (
+        <span className="pill tool-chip tool-chip-accent">saved {Math.round(((pre - post!) / pre!) * 100)}%</span>
+      )}
+      {typeof meta.duration_ms === 'number' && (
+        <span className="pill tool-chip">{Math.round(meta.duration_ms)}ms</span>
+      )}
+    </>
+  )
+  const text = summaryText ?? ''
+  const peek = text.slice(0, 140).replace(/\s+/g, ' ').trim()
+  // Search parity with ToolResultDetails: a query force-opens the fold and
+  // the BODY carries the marks + active ordinal (the index segments the
+  // full markdown text once). The peek summary stays unmarked, exactly like
+  // a tool result's collapsed summary line.
+  const q = searchQuery?.trim()
   return (
-    <div
-      className="msg recap"
-      role="separator"
-      aria-label={handoff ? 'Conversation handoff boundary' : 'Conversation recap / compact boundary'}
+    <ToolCard
+      icon={<IconScissors size={14} />}
+      title={title}
+      chips={chips}
+      hideStatus
+      copyValue={text ? () => text : undefined}
+      copyLabel="Copy recap"
+      className="tool-card-recap"
     >
-      <span className="recap-label">
-        <span aria-hidden>↘</span> {handoff ? 'Handoff' : `Recap (${trigger})`}
-      </span>
-      <span className="recap-meta">
-        {handoff
-          ? pre !== undefined && pre > 0
-            ? `Conversation handed off to a new session — summary below. ${formatTokens(pre)} tokens carried.`
-            : 'Conversation handed off to a new session — summary below.'
-          : pre !== undefined && post !== undefined
-            ? `${formatTokens(pre)} -> ${formatTokens(post)} tokens${savings}${duration}`
-            : 'Conversation compacted to fit the context window.'}
-      </span>
-    </div>
+      {text ? (
+        <AnimatedDetails
+          className="tool-result-details recap-details"
+          summaryClassName="tool-result-summary"
+          summary={peek || 'Show recap'}
+          open={q ? true : undefined}
+        >
+          <div className="recap-body">
+            <Markdown text={text} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />
+          </div>
+        </AnimatedDetails>
+      ) : null}
+    </ToolCard>
   )
 }
 
@@ -638,48 +679,6 @@ export function RateLimitView({ msg }: { msg: SdkMessage }) {
     <div className={`msg result rate-limit-card rate-limit-card--${tone}`} aria-label="rate limit status">
       <span className="result-mark" aria-hidden="true">{mark}</span>
       {parts.length > 0 && <span className="result-meta">{parts.join(' · ')}</span>}
-    </div>
-  )
-}
-
-/** The "continuation" half of a compact event.
- *
- *  After `system/compact_boundary`, the SDK pushes a synthetic user-role
- *  frame whose content is a prose summary of the previous conversation
- *  —it's the next turn's input prompt, but it wasn't type by the
- *  human. Rendering it as a "YOU" bubble is the behaviour this
- *  component exists to prevent: users see a huge wall of AI-authored
- *  text attributed to themselves and rightly get confused.
- *
- *  Collapsed by default (peek + expand) since the body is typically
- *  thousands of chars and the Recap divider above already told the user
- *  everything actionable. */
-export function CompactSummary({ text }: { text: string }) {
-  const [expanded, setExpanded] = useState(false)
-  const charCount = text.length
-  // Grab the first "Summary:" headline as a peek if we can — the SDK
-  // template usually starts with boilerplate, then a Summary header.
-  const peek = text.slice(0, 140).replace(/\s+/g, ' ').trim()
-  return (
-    <div className="msg compact-summary" role="note" aria-label="Conversation recap (context injected by SDK)">
-      <div className="msg-header">
-        <span>recap context · {charCount.toLocaleString()} chars</span>
-        <button
-          type="button"
-          className="compact-summary-toggle"
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-        >
-          {expanded ? 'Hide' : 'Show'}
-        </button>
-      </div>
-      <div className="msg-body">
-        {expanded ? (
-          <Markdown text={text} />
-        ) : (
-          <div className="compact-summary-peek">{peek}</div>
-        )}
-      </div>
     </div>
   )
 }

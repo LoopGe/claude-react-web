@@ -121,7 +121,7 @@ export function willRenderEmpty(
   const blocks = getBlocks(msg)
 
   if (type === 'user') {
-    // Compact summary always renders a CompactSummary card.
+    // Compact summary always renders the fused recap card.
     if (isCompactSummary) return false
     const userContent = extractUserText(msg)
     const allToolBlocks = blocks.filter((b) => b.type === 'tool_result')

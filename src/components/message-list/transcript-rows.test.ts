@@ -1568,3 +1568,64 @@ describe('buildTranscriptRows: monitor event fold', () => {
     expect(rows[2]!.toolGroup!.memberIds).toEqual(['m2', 'e2'])
   })
 })
+
+describe('buildTranscriptRows: fused recap pairing', () => {
+  function boundaryItem(id: string): TranscriptItem {
+    return {
+      id,
+      msg: {
+        type: 'system',
+        subtype: 'compact_boundary',
+        uuid: id,
+        compact_metadata: { trigger: 'auto', pre_tokens: 150000, post_tokens: 24000 },
+      } as unknown as SdkMessage,
+      plainText: null,
+      isCompactSummary: false,
+      hiddenByDefault: false,
+    } as TranscriptItem
+  }
+  function summaryItem(id: string): TranscriptItem {
+    return {
+      id,
+      msg: {
+        type: 'user',
+        uuid: id,
+        parent_tool_use_id: null,
+        isCompactSummary: true,
+        message: { role: 'user', content: [{ type: 'text', text: 'Summary: so far.' }] },
+      } as unknown as SdkMessage,
+      plainText: 'Summary: so far.',
+      isCompactSummary: true,
+      hiddenByDefault: false,
+    } as TranscriptItem
+  }
+
+  it('drops the boundary row and rides its metadata on the summary row', () => {
+    const { rows } = buildTranscriptRows({
+      items: [boundaryItem('b1'), summaryItem('s1')],
+      isResultConsumed: never,
+    })
+    expect(ids(rows)).toEqual(['s1'])
+    expect(rows[0]!.compactBoundary).toBeDefined()
+    expect(rows[0]!.compactBoundary!.uuid).toBe('b1')
+  })
+
+  it('keeps a boundary whose summary is outside the window (stats-only card)', () => {
+    const { rows } = buildTranscriptRows({
+      items: [boundaryItem('b1')],
+      isResultConsumed: never,
+    })
+    expect(ids(rows)).toEqual(['b1'])
+    expect(rows[0]!.compactBoundary).toBeUndefined()
+  })
+
+  it('pairs each summary with its NEAREST unclaimed preceding boundary', () => {
+    const { rows } = buildTranscriptRows({
+      items: [boundaryItem('b1'), summaryItem('s1'), boundaryItem('b2'), summaryItem('s2')],
+      isResultConsumed: never,
+    })
+    expect(ids(rows)).toEqual(['s1', 's2'])
+    expect(rows[0]!.compactBoundary!.uuid).toBe('b1')
+    expect(rows[1]!.compactBoundary!.uuid).toBe('b2')
+  })
+})

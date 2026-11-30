@@ -32,7 +32,7 @@
  *      stable `TranscriptItem`s for them; a fresh object per flush defeats
  *      both the row memo and the front-anchor bookkeeping.
  *
- *  I3  Rows are NOT append-only. Two independent filters can remove a row
+ *  I3  Rows are NOT append-only. Three independent filters can remove a row
  *      that was previously rendered:
  *      (a) `willRenderEmpty(…, isResultConsumed)` drops a row once its
  *          tool_result has been merged into the owning card, and
@@ -40,7 +40,9 @@
  *      (b) the orphan-`result` guard in `pushRow` drops a turn's result
  *          footer when that turn's user/assistant rows vanish (EVICT_MESSAGES,
  *          trimFront, messages-withdrawn) — including the TAIL row, which also
- *          moves `lastItemId` (edge-padding classes).
+ *          moves `lastItemId` (edge-padding classes);
+ *      (c) the fused-recap pairing drops a compact_boundary row once its
+ *          summary frame is in the window (the summary row renders both).
  *      Both are deliberate (they keep the transcript from accumulating blank
  *      gaps), and both are why I1 is mandatory: Virtuoso's size cache is
  *      index-keyed and cannot be told about a middle removal, so the only
@@ -75,6 +77,10 @@ export interface TranscriptRow {
   id: string
   msg: SdkMessage
   isCompactSummary: boolean
+  /** On a compact-summary row: the `system/compact_boundary` frame whose
+   *  metadata (trigger, tokens, duration) the fused recap card renders.
+   *  The boundary's own row is dropped when its summary is in the window. */
+  compactBoundary?: SdkMessage
   renderableIndex: number
   itemIndex: number
   /** Optimistic placeholder still in flight — drives the user bubble's
@@ -325,8 +331,13 @@ function pushRow(
   itemIndex: number,
   isResultConsumed: (id: string) => boolean,
   taskResultVersions?: ReadonlyMap<string, number>,
+  compactContext?: { boundaryForSummary: ReadonlyMap<number, SdkMessage>; summarizedBoundaries: ReadonlySet<number> },
 ): void {
   if (item.hiddenByDefault) return
+  // The fused recap card: a boundary whose summary frame is in this window
+  // has no row of its own — the summary row renders both (one event, one
+  // card). A boundary with no summary in the window keeps its stats card.
+  if (compactContext?.summarizedBoundaries.has(itemIndex)) return
   // An unroutable completion whose payload already lives in a task record
   // (the server folded it into session.tasks) has no transcript row — the
   // TasksPanel is its render surface. The generation match ensures the
@@ -414,6 +425,7 @@ function pushRow(
     id: item.id,
     msg: item.msg,
     isCompactSummary: item.isCompactSummary,
+    compactBoundary: item.isCompactSummary ? compactContext?.boundaryForSummary.get(itemIndex) : undefined,
     monitorEvent: item.msg.type === 'user' && parseMonitorEventBatch(item.msg) != null ? true : undefined,
     // Delegate rather than copy: `item.plainText` is a lazy memoised getter
     // (see toTranscriptItem) and `buildTranscriptRows` runs on every transcript
@@ -664,6 +676,29 @@ export function buildTranscriptRows({
 }: BuildTranscriptRowsInput): TranscriptRowsResult {
   const out: TranscriptRow[] = []
 
+  // Fused recap pairing: each compact-summary item claims the NEAREST
+  // preceding compact_boundary (the SDK emits them adjacent; a scan back
+  // tolerates interleaved frames). The claimed boundary's row is dropped
+  // and its metadata rides the summary row's card. Root transcript only —
+  // overlays never carry compact frames.
+  const boundaryForSummary = new Map<number, SdkMessage>()
+  const summarizedBoundaries = new Set<number>()
+  if (parentToolUseIdFilter == null) {
+    for (let i = 0; i < items.length; i++) {
+      if (!items[i]!.isCompactSummary || !isRootTranscriptItem(items[i]!)) continue
+      for (let j = i - 1; j >= 0; j--) {
+        if (!isRootTranscriptItem(items[j]!)) continue
+        const m = items[j]!.msg
+        if (m.type === 'system' && m.subtype === 'compact_boundary' && !summarizedBoundaries.has(j)) {
+          boundaryForSummary.set(i, m)
+          summarizedBoundaries.add(j)
+          break
+        }
+      }
+    }
+  }
+  const compactContext = { boundaryForSummary, summarizedBoundaries }
+
   if (leadingItems) {
     // Negative sentinel itemIndex: these rows have no position in `items[]`,
     // and the values must not collide with real indices or with the trailing
@@ -681,7 +716,7 @@ export function buildTranscriptRows({
     } else {
       if (item.msg.parent_tool_use_id !== parentToolUseIdFilter) continue
     }
-    pushRow(out, item, i, isResultConsumed, taskResultVersions)
+    pushRow(out, item, i, isResultConsumed, taskResultVersions, compactContext)
   }
 
   if (trailingItems) {

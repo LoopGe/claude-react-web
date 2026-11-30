@@ -1542,6 +1542,7 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
           <MessageView
             msg={item.msg}
             isCompactSummary={item.isCompactSummary}
+            compactBoundary={item.compactBoundary}
             searchQuery={searchQueryForRow}
             activeMatchInItem={activeMatchInItem}
             activeResultIdxByBlock={activeResultIdxByBlock}

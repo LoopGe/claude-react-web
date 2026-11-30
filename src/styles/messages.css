@@ -68,10 +68,10 @@
 .msg-switch-model-btn { margin-top: var(--space-2); }
 .msg.system { background: var(--msg-tool-result-bg); border-color: var(--msg-system-border); font-family: var(--mono); font-size: var(--fs-sm); }
 /* Turn-complete marker. NOT a card — a centered hairline divider with a
-   success tick and de-emphasised tabular metadata. Shares the .msg.recap
-   divider vocabulary so a turn boundary reads consistently with a recap /
-   plan-mode boundary. Green is reduced to the tick alone (was a full fill)
-   so it signals "done" without competing with real message content. */
+   success tick and de-emphasised tabular metadata. Green is reduced to the
+   tick alone (was a full fill) so it signals "done" without competing with
+   real message content. (The recap boundary left the divider family for a
+   fused ToolCard; this is the last divider standing.) */
 .msg.result {
   display: flex;
   align-items: center;
