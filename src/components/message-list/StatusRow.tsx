@@ -16,18 +16,23 @@ export function StatusRow({
   tone,
   mark,
   text,
+  hoverText,
   ariaLabel,
 }: {
   tone: 'ok' | 'warn' | 'danger'
   mark: string
   text?: string
+  /** Full text for the hover card when it differs from the visible copy
+   *  (rate-limit canned guidance vs the raw SDK body, API-error resend hint
+   *  vs the raw disconnect text). Defaults to `text`. */
+  hoverText?: string
   ariaLabel: string
 }): ReactNode {
   return (
     <div className="turn-tail" aria-label={ariaLabel}>
       <span className={TONE_CLASS[tone]}>{mark}</span>
       {text && (
-        <HoverHint label={text} side="top">
+        <HoverHint label={hoverText ?? text} side="top">
           <span className="turn-tail-text">{text}</span>
         </HoverHint>
       )}

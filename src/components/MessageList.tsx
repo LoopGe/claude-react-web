@@ -1548,6 +1548,7 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
             activeResultIdxByBlock={activeResultIdxByBlock}
             sending={item.sending}
             deliveryStatus={item.deliveryStatus}
+            turnAnchors={item.turnAnchors}
             sessionId={sessionId}
             onSwitchModel={onSwitchModel}
             onAbortBash={onAbortBash}

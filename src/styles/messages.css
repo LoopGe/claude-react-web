@@ -148,82 +148,6 @@
 .msg.msg-error-card { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 .msg-switch-model-btn { margin-top: var(--space-2); }
 .msg.system { background: var(--msg-tool-result-bg); border-color: var(--msg-system-border); font-family: var(--mono); font-size: var(--fs-sm); }
-/* Turn-complete marker. NOT a card — a centered hairline divider with a
-   success tick and de-emphasised tabular metadata. Green is reduced to the
-   tick alone (was a full fill) so it signals "done" without competing with
-   real message content. (The recap boundary left the divider family for a
-   fused ToolCard; this is the last divider standing.) */
-.msg.result {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  border: none;
-  background: none;
-  padding: var(--space-0-5) 0;
-  color: var(--fg-muted);
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-}
-.msg.result::before,
-.msg.result::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--border);
-  min-width: var(--size-12px);
-}
-.result-mark {
-  color: var(--ok-text, var(--accent-text));
-  font-weight: 700;
-  flex-shrink: 0;
-}
-.result-meta {
-  white-space: nowrap;
-  /* Tabular figures so cost/duration digits share a fixed width. */
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-/* Interrupted: tint the tick + divider + metadata with the warn color
-   instead of green, so an aborted turn is distinguishable without relying
-   on the glyph alone (color-not-only). */
-.msg.result.interrupted { color: var(--msg-rate-limit-fg); }
-.msg.result.interrupted::before,
-.msg.result.interrupted::after { background: color-mix(in srgb, var(--warn, var(--danger)) 45%, var(--border)); }
-.msg.result.interrupted .result-mark { color: var(--warn-text, var(--danger)); }
-
-/* Fatal system error: red divider. Replaces the old filled .msg.error /
-   .msg.error.rate-limit cards. The meta carries the raw error string,
-   which is unbounded — so it shrinks and ellipsis-truncates, with the
-   full text in the container's title attribute. */
-.msg.result.error { color: var(--msg-error-fg); }
-.msg.result.error::before,
-.msg.result.error::after { background: color-mix(in srgb, var(--danger) 45%, var(--border)); }
-.msg.result.error .result-mark { color: var(--danger-text); }
-.msg.result.error .result-meta {
-  flex-shrink: 1;            /* override .result-meta's flex-shrink:0 so it can truncate */
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;   /* .result-meta already sets white-space: nowrap */
-}
-
-/* rate_limit_event: a plan rate-limit state transition. Same divider
-   vocabulary as retry/error; tone follows the event status — ok (within
-   limit) / warn (near limit) / danger (rejected, requests blocked). */
-.msg.result.rate-limit-card--ok .result-mark { color: var(--ok-text, var(--accent-text)); }
-.msg.result.rate-limit-card--warn { color: var(--msg-rate-limit-fg); }
-.msg.result.rate-limit-card--warn::before,
-.msg.result.rate-limit-card--warn::after { background: color-mix(in srgb, var(--warn) 45%, var(--border)); }
-.msg.result.rate-limit-card--warn .result-mark { color: var(--warn-text); }
-.msg.result.rate-limit-card--danger { color: var(--msg-error-fg); }
-.msg.result.rate-limit-card--danger::before,
-.msg.result.rate-limit-card--danger::after { background: color-mix(in srgb, var(--danger) 45%, var(--border)); }
-.msg.result.rate-limit-card--danger .result-mark { color: var(--danger-text); }
-.msg.result.rate-limit-card .result-meta {
-  flex-shrink: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 /* CLI-local command output (/usage, /voice, …): a ToolCard-anatomy card
    (header/copy come from .tool-card). The body is assistant-style Markdown
@@ -327,10 +251,6 @@
 }
 .memory-recall-more:hover { color: var(--fg); text-decoration: underline; }
 
-/* system/permission_denied: tool call auto-denied without an interactive
-   prompt (dontAsk / deny rule / auto-mode classifier). Rides the shared
-   `.msg.result` divider row — only the mark + meta text are ours. */
-.msg.result.permission-denied .result-mark { color: var(--warn-text); }
 
 /* system/informational: loop text banner (hook block reason, slash-command
    output, status line). 'info'/'notice' are muted single lines with no card

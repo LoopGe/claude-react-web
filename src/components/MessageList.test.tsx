@@ -1244,7 +1244,7 @@ describe('MessageList', () => {
     expect(text).toContain('rule: denied by settings')
     // Not the bare "system · permission_denied" fallback header.
     expect(text).not.toContain('permission_denied\n')
-    expect(container.querySelector('.permission-denied')).not.toBeNull()
+    expect(container.querySelector('.turn-tail-danger')).not.toBeNull()
   })
 
   it('renders system/informational at the given level', () => {
@@ -4057,7 +4057,7 @@ describe('MessageList', () => {
     expect(container.querySelector('[data-message-id="server-1"]')!.classList.contains('msg-enter')).toBe(false)
   })
 
-  it('renders result stats with clean separators', () => {
+  it('renders the turn-tail row: usage pill, no cost/turns/divider', () => {
     // Turn content first \u2014 a lone result is an orphan footer and is
     // suppressed (see the `orphan result rows` block below).
     const msgs = [
@@ -4078,7 +4078,11 @@ describe('MessageList', () => {
       <MessageList items={toItems(msgs as SdkMessage[])} />,
     )
 
-    expect(container.querySelector('.result-meta')?.textContent).toBe('3 turns \u00b7 129.1s \u00b7 337k in \u00b7 3.1k out \u00b7 $18.8910')
+    expect(container.querySelector('.turn-tail')).toBeTruthy()
+    expect(container.querySelector('.msg.result')).toBeNull()
+    expect(container.textContent).toContain('340k tok')
+    expect(container.textContent).not.toContain('$')
+    expect(container.textContent).not.toContain('3 turns')
   })
 
   describe('orphan result rows', () => {
@@ -4087,8 +4091,7 @@ describe('MessageList', () => {
       const { container } = render(
         <MessageList items={toItems(msgs as SdkMessage[])} />,
       )
-      expect(container.querySelector('.msg.result')).toBeNull()
-      expect(container.querySelector('.result-meta')).toBeNull()
+      expect(container.querySelector('.turn-tail')).toBeNull()
     })
 
     it('renders the result footer when turn content precedes it', () => {
@@ -4100,7 +4103,7 @@ describe('MessageList', () => {
       const { container } = render(
         <MessageList items={toItems(msgs as SdkMessage[])} />,
       )
-      expect(container.querySelector('.msg.result')).not.toBeNull()
+      expect(container.querySelector('.turn-tail')).not.toBeNull()
     })
 
     it('drops only the leading orphan, keeping the turn-end footer', () => {
@@ -4108,17 +4111,17 @@ describe('MessageList', () => {
         makeMsg('result', { num_turns: 1, duration_ms: 900 }),
         makeMsg('user', { message: { content: [{ type: 'text', text: 'go' }] } }),
         makeMsg('assistant', { message: { content: [{ type: 'text', text: 'done' }] } }),
-        makeMsg('result', { num_turns: 1, duration_ms: 1200 }),
+        makeMsg('result', { num_turns: 1, duration_ms: 1200, usage: { input_tokens: 5000, output_tokens: 100 } }),
       ]
       const { container } = render(
         <MessageList items={toItems(msgs as SdkMessage[])} />,
       )
       // Assert WHICH footer survived, not just how many — a count of 1 would
-      // also pass if the keep/drop decision were inverted (the 900ms orphan
-      // kept, the 1200ms turn-end footer dropped).
-      const footers = container.querySelectorAll('.msg.result')
+      // also pass if the keep/drop decision were inverted. The turn-end result
+      // carries usage, so its pill discriminates it from the bare orphan.
+      const footers = container.querySelectorAll('.turn-tail')
       expect(footers.length).toBe(1)
-      expect(footers[0]?.querySelector('.result-meta')?.textContent).toContain('1.2s')
+      expect(footers[0]?.textContent).toContain('5.1k tok')
     })
   })
 
@@ -4808,19 +4811,17 @@ describe('system error divider', () => {
     ])
     const { container } = render(<MessageList items={items} />)
 
-    const divider = container.querySelector('.msg.result.error')
-    expect(divider).toBeTruthy()
-
-    const mark = divider?.querySelector('.result-mark')
+    const mark = container.querySelector('.turn-tail-danger')
+    expect(mark).toBeTruthy()
     expect(mark?.textContent).toContain('✕')
     expect(mark?.textContent).toContain('rate limited')
 
-    const meta = divider?.querySelector('.result-meta')
+    const meta = container.querySelector('.turn-tail-text')
     expect(meta?.textContent).toContain('send again')
 
     // Full message preserved in the hover card.
-    expect(divider?.getAttribute('title')).toBeNull()
-    expect(hoverText(divider!)).toContain('send again')
+    expect(mark?.getAttribute('title')).toBeNull()
+    expect(hoverText(meta!)).toContain('send again')
   })
 
   it('renders a synthetic isApiErrorMessage assistant message as an interrupted-style divider', () => {
@@ -4836,21 +4837,19 @@ describe('system error divider', () => {
     const { container } = render(<MessageList items={items} />)
 
     // Uses the interrupted (amber `!`) vocabulary, NOT a normal assistant bubble.
-    const divider = container.querySelector('.msg.result.interrupted')
-    expect(divider).toBeTruthy()
+    const mark = container.querySelector('.turn-tail-warn')
+    expect(mark).toBeTruthy()
     expect(container.querySelector('.msg.assistant')).toBeNull()
-
-    const mark = divider?.querySelector('.result-mark')
     expect(mark?.textContent).toBe('!')
 
     // Friendly resend hint, not the raw SDK English.
-    const meta = divider?.querySelector('.result-meta')
+    const meta = container.querySelector('.turn-tail-text')
     expect(meta?.textContent).toContain('resend')
     expect(meta?.textContent).not.toContain('mid-response')
 
     // Raw SDK text preserved in the hover card for debugging.
-    expect(divider?.getAttribute('title')).toBeNull()
-    expect(hoverText(divider!)).toContain('Connection closed mid-response')
+    expect(mark?.getAttribute('title')).toBeNull()
+    expect(hoverText(meta!)).toContain('Connection closed mid-response')
   })
 
   it('renders a live-stream API error (no isApiErrorMessage flag, error=server_error) as an interrupted divider', () => {
@@ -4867,13 +4866,13 @@ describe('system error divider', () => {
     ])
     const { container } = render(<MessageList items={items} />)
 
-    const divider = container.querySelector('.msg.result.interrupted')
-    expect(divider).toBeTruthy()
+    const mark = container.querySelector('.turn-tail-warn')
+    expect(mark).toBeTruthy()
     expect(container.querySelector('.msg.assistant')).toBeNull()
-    // The raw server_error code must NOT leak into the divider text.
+    // The raw server_error code must NOT leak into the row text.
     expect(container.textContent).not.toContain('server_error')
-    expect(divider?.getAttribute('title')).toBeNull()
-    expect(hoverText(divider!)).toContain('Connection closed mid-response')
+    expect(mark?.getAttribute('title')).toBeNull()
+    expect(hoverText(container.querySelector('.turn-tail-text')!)).toContain('Connection closed mid-response')
   })
 
   it('does NOT mis-render a normal assistant reply that merely quotes "connection closed mid-response"', () => {
@@ -4892,7 +4891,7 @@ describe('system error divider', () => {
     ])
     const { container } = render(<MessageList items={items} />)
 
-    expect(container.querySelector('.msg.result.interrupted')).toBeNull()
+    expect(container.querySelector('.turn-tail')).toBeNull()
     const bubble = container.querySelector('.msg.assistant')
     expect(bubble).toBeTruthy()
     expect(bubble?.textContent).toContain('rest of my normal explanation')
@@ -4908,19 +4907,17 @@ describe('system error divider', () => {
     ])
     const { container } = render(<MessageList items={items} />)
 
-    const divider = container.querySelector('.msg.result.error')
-    expect(divider).toBeTruthy()
-
-    const mark = divider?.querySelector('.result-mark')
+    const mark = container.querySelector('.turn-tail-danger')
+    expect(mark).toBeTruthy()
     expect(mark?.textContent).toContain('✕')
     expect(mark?.textContent).toContain('error')
 
     // Meta carries the raw text (may be ellipsis-truncated in the DOM, but
     // textContent holds the full string); the hover card holds it verbatim too.
-    const meta = divider?.querySelector('.result-meta')
+    const meta = container.querySelector('.turn-tail-text')
     expect(meta?.textContent).toContain('API error 500')
-    expect(divider?.getAttribute('title')).toBeNull()
-    expect(hoverText(divider!)).toContain('API error 500')
+    expect(mark?.getAttribute('title')).toBeNull()
+    expect(hoverText(meta!)).toContain('API error 500')
   })
 
   it('falls back to "unknown error" when msg.error is missing', () => {
@@ -4929,7 +4926,7 @@ describe('system error divider', () => {
     ])
     const { container } = render(<MessageList items={items} />)
 
-    const meta = container.querySelector('.msg.result.error .result-meta')
+    const meta = container.querySelector('.turn-tail-text')
     expect(meta?.textContent).toContain('unknown error')
   })
 
@@ -4948,24 +4945,22 @@ describe('system error divider', () => {
     ])
     const { container } = render(<MessageList items={items} />)
 
-    const divider = container.querySelector('.msg.result.error')
-    expect(divider).toBeTruthy()
+    const mark = container.querySelector('.turn-tail-danger')
+    expect(mark).toBeTruthy()
     // NOT a normal assistant bubble, and the bare `rate_limit` code must not
     // leak into the rendered text.
     expect(container.querySelector('.msg.assistant')).toBeNull()
     expect(container.textContent).not.toContain('rate_limit')
-
-    const mark = divider?.querySelector('.result-mark')
     expect(mark?.textContent).toContain('✕')
     expect(mark?.textContent).toContain('rate limited')
 
-    const meta = divider?.querySelector('.result-meta')
+    const meta = container.querySelector('.turn-tail-text')
     expect(meta?.textContent).toContain('send again')
 
     // Raw SDK text preserved in the hover card; the raw 429 body must NOT
     // leak into the visible meta.
-    expect(divider?.getAttribute('title')).toBeNull()
-    expect(hoverText(divider!)).toContain('Request rejected')
+    expect(mark?.getAttribute('title')).toBeNull()
+    expect(hoverText(meta!)).toContain('Request rejected')
     expect(meta?.textContent).not.toContain('Request rejected')
   })
 
@@ -4982,12 +4977,12 @@ describe('system error divider', () => {
     ])
     const { container } = render(<MessageList items={items} />)
 
-    const divider = container.querySelector('.msg.result.error')
-    expect(divider).toBeTruthy()
-    expect(divider?.getAttribute('title')).toBeNull()
-    expect(hoverText(divider!)).toContain('rate_limit')
+    const mark = container.querySelector('.turn-tail-danger')
+    expect(mark).toBeTruthy()
+    expect(mark?.getAttribute('title')).toBeNull()
+    expect(hoverText(container.querySelector('.turn-tail-text')!)).toContain('rate_limit')
     // Still the canned resend guidance, not an empty meta.
-    const meta = divider?.querySelector('.result-meta')
+    const meta = container.querySelector('.turn-tail-text')
     expect(meta?.textContent).toContain('send again')
   })
 
@@ -5007,7 +5002,7 @@ describe('system error divider', () => {
     ])
     const { container } = render(<MessageList items={items} />)
 
-    expect(container.querySelector('.msg.result.error')).toBeNull()
+    expect(container.querySelector('.turn-tail')).toBeNull()
     const bubble = container.querySelector('.msg.assistant')
     expect(bubble).toBeTruthy()
     expect(bubble?.textContent).toContain('rest of my normal explanation')
@@ -5036,11 +5031,11 @@ describe('rate_limit_event inline card', () => {
     ])
     const { container } = render(<MessageList items={items} />)
 
-    const card = container.querySelector(`.msg.result.rate-limit-card--${tone}`)
-    expect(card).toBeTruthy()
-    expect(card?.querySelector('.result-mark')?.textContent).toContain(markText)
+    const mark = container.querySelector(`.turn-tail-${tone}`)
+    expect(mark).toBeTruthy()
+    expect(mark?.textContent).toContain(markText)
     // Meta carries the mapped window label + utilization.
-    const meta = card?.querySelector('.result-meta')
+    const meta = container.querySelector('.turn-tail-text')
     expect(meta?.textContent).toContain('5-hour window')
     expect(meta?.textContent).toContain('84% used')
   })
@@ -5052,7 +5047,8 @@ describe('rate_limit_event inline card', () => {
       }),
     ])
     const { container, rerender } = render(<MessageList items={rejected} />)
-    expect(container.querySelector('.rate-limit-card--danger .result-meta')?.textContent).toContain('blocked until')
+    expect(container.querySelector('.turn-tail-danger')).toBeTruthy()
+    expect(container.querySelector('.turn-tail-text')?.textContent).toContain('blocked until')
 
     const warning = toItems([
       makeMsg('rate_limit_event', {
@@ -5060,7 +5056,8 @@ describe('rate_limit_event inline card', () => {
       }),
     ])
     rerender(<MessageList items={warning} />)
-    expect(container.querySelector('.rate-limit-card--warn .result-meta')?.textContent).toContain('resets')
+    expect(container.querySelector('.turn-tail-warn')).toBeTruthy()
+    expect(container.querySelector('.turn-tail-text')?.textContent).toContain('resets')
   })
 
   it('surfaces unknown rateLimitType values via the raw string', () => {
@@ -5070,7 +5067,8 @@ describe('rate_limit_event inline card', () => {
       }),
     ])
     const { container } = render(<MessageList items={items} />)
-    expect(container.querySelector('.rate-limit-card--ok .result-meta')?.textContent).toContain('some_new_window')
+    expect(container.querySelector('.turn-tail-ok')).toBeTruthy()
+    expect(container.querySelector('.turn-tail-text')?.textContent).toContain('some_new_window')
   })
 
   it('no longer falls into the bare-type fallback branch', () => {
@@ -5080,7 +5078,7 @@ describe('rate_limit_event inline card', () => {
     const { container } = render(<MessageList items={items} />)
     // The fallback renders `.msg.system` with the raw type string as header.
     expect(container.querySelector('.msg.system')).toBeNull()
-    expect(container.querySelector('.rate-limit-card')).toBeTruthy()
+    expect(container.querySelector('.turn-tail-ok')).toBeTruthy()
   })
 })
 

@@ -15,6 +15,31 @@ import { IconCopy, IconGitFork, IconRotateCcw } from '../icons/ToolIcons'
 
 const exact = (n: number): string => n.toLocaleString('en-US')
 
+/** Human explanations for `SDKStartupFailureReason` — why Claude Code refused
+ *  to start. Moved here from the retired result footer (turn-tail spec); the
+ *  startup pill shows the cause on hover instead of a bare error subtype. */
+const STARTUP_FAILURE_LABELS: Record<string, string> = {
+  org_pin_api_key_conflict: 'an API key conflicts with the organization sign-in policy',
+  provider_not_allowed: 'the API provider is not allowed by managed settings',
+  org_verify_failed: 'the sign-in organization could not be verified',
+  org_pin_mismatch: 'the sign-in belongs to a disallowed organization',
+  managed_settings_invalid: 'managed policy settings could not be read',
+  remote_settings_required_unavailable: 'required managed settings were unavailable',
+  org_config_required_unavailable: 'required organization policy settings could not be loaded',
+  org_config_refused: 'organization policy settings were refused for this sign-in',
+  gateway_signin_required: 'the gateway requires sign-in',
+  gateway_access_denied: 'the gateway denied access',
+  proxy_invalid: 'a proxy setting is not a valid URL',
+  temp_dir_unusable: 'the temp directory is unusable',
+  cwd_unavailable: 'the working directory is unavailable',
+  shell_tool_missing: 'no shell tool is available',
+  session_held_by_background: 'the conversation is running in the background',
+  worktree_resume_refused: 'the worktree resume was refused',
+  worktree_unverified: 'the worktree could not be verified',
+  cli_version_too_old: 'this Claude Code version is below the minimum required',
+  bypass_root: 'bypass permissions cannot run as root',
+}
+
 interface ResultUsage {
   input_tokens?: number
   output_tokens?: number
@@ -144,7 +169,7 @@ export function TurnTailRow({
         {localCommand && <span className="pill turn-tail-provenance">/{localCommand}</span>}
         {resumeReason && <span className="pill turn-tail-provenance">resumed</span>}
         {startupReason && (
-          <HoverHint label={startupReason} side="top">
+          <HoverHint label={STARTUP_FAILURE_LABELS[startupReason] ?? startupReason} side="top">
             <span className="pill turn-tail-warn">startup failed</span>
           </HoverHint>
         )}

@@ -20,7 +20,7 @@ function rateLimitEvent(info: Record<string, unknown>): SdkMessage {
 
 function metaText(info: Record<string, unknown>): string {
   const { container } = render(<RateLimitView msg={rateLimitEvent(info)} />)
-  return container.querySelector('.result-meta')?.textContent ?? ''
+  return container.querySelector('.turn-tail-text')?.textContent ?? ''
 }
 
 describe('RateLimitView — overage fields (SDK 0.3.295)', () => {

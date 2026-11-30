@@ -11,8 +11,7 @@
 import { memo, useMemo } from 'react'
 import { Markdown } from '../Markdown'
 import type { SdkMessage } from '../../types'
-import { formatTokens, formatFullTimestamp } from '../../utils/format'
-import { localCommandOf } from '../../../shared/results.js'
+import { formatFullTimestamp } from '../../utils/format'
 import { toolResultTextRuns } from '../../../shared/tool-result-text.js'
 import { countMatches, extractPlainText, extractMessagePlainText, extractToolUseDiffText } from '../../search'
 import { getBlocks, isHumanUserMessage, userMessageOriginKind } from '../../session-store/normalize'
@@ -45,36 +44,12 @@ import {
   MonitorEventView,
   PermissionDeniedView,
   PluginInstallView,
-  RateLimitErrorDivider,
   RateLimitView,
   ToolUseSummaryView,
 } from './views/frame-views'
 import { ContextUsageReportCard, UsageReportCard } from './views/structured-reports'
-
-/** Human explanations for `SDKStartupFailureReason` — why Claude Code refused
- *  to start, so the result footer can offer the cause instead of a bare
- *  "error_during_execution". */
-const STARTUP_FAILURE_LABELS: Record<string, string> = {
-  org_pin_api_key_conflict: 'an API key conflicts with the organization sign-in policy',
-  provider_not_allowed: 'the API provider is not allowed by managed settings',
-  org_verify_failed: 'the sign-in organization could not be verified',
-  org_pin_mismatch: 'the sign-in belongs to a disallowed organization',
-  managed_settings_invalid: 'managed policy settings could not be read',
-  remote_settings_required_unavailable: 'required managed settings were unavailable',
-  org_config_required_unavailable: 'required organization policy settings could not be loaded',
-  org_config_refused: 'organization policy settings were refused for this sign-in',
-  gateway_signin_required: 'the gateway requires sign-in',
-  gateway_access_denied: 'the gateway denied access',
-  proxy_invalid: 'a proxy setting is not a valid URL',
-  temp_dir_unusable: 'the temp directory is unusable',
-  cwd_unavailable: 'the working directory is unavailable',
-  shell_tool_missing: 'no shell tool is available',
-  session_held_by_background: 'the conversation is running in the background',
-  worktree_resume_refused: 'the worktree resume was refused',
-  worktree_unverified: 'the worktree could not be verified',
-  cli_version_too_old: 'this Claude Code version is below the minimum required',
-  bypass_root: 'bypass permissions cannot run as root',
-}
+import { TurnTailRow } from './TurnTailRow'
+import { StatusRow } from './StatusRow'
 
 export const MessageView = memo(function MessageView({
   msg,
@@ -85,6 +60,7 @@ export const MessageView = memo(function MessageView({
   activeResultIdxByBlock,
   sending,
   deliveryStatus,
+  turnAnchors,
   sessionId,
   onSwitchModel,
   onAbortBash,
@@ -130,6 +106,10 @@ export const MessageView = memo(function MessageView({
    *  with `sending` in practice (sending is the pre-ack optimistic state,
    *  deliveryStatus is post-ack). */
   deliveryStatus?: 'queued' | 'consumed' | 'injecting' | 'injected'
+  /** Result rows only: the turn's rewind/fork/copy anchors from the row model
+   *  (transcript-rows' backward scan). Absent → the tail row hides its
+   *  anchor-dependent actions. */
+  turnAnchors?: { userUuid: string | null; assistantUuid: string | null }
   /** Session store id — used only by the draft branch (isDraft messages) to
    *  read the live `draft.text` from the store; harmless elsewhere. */
   sessionId?: string
@@ -165,17 +145,6 @@ export const MessageView = memo(function MessageView({
   consumedKey: string
 }) {
   const type = msg.type
-
-  // Whether this turn ended because the user interrupted it. Read directly
-  // from the SDK result message's `terminal_reason` — the subprocess's
-  // authoritative report of why the turn stopped (`aborted_streaming` /
-  // `aborted_tools` are the two user-interrupt reasons). Because it lives on
-  // `msg` itself, it survives Virtuoso unmount/remount; the old approach
-  // stored it in transient component state seeded from a one-shot ref, so a
-  // re-mounted result row lost the flag and flipped back to normal
-  const isInterrupted =
-    type === 'result' &&
-    (msg.terminal_reason === 'aborted_streaming' || msg.terminal_reason === 'aborted_tools')
 
   // Memoise the block list so the child `BlockView` / `ToolResultBlock`
   // memos actually hit. `getBlocks(msg)` returns a *fresh* array (and
@@ -590,22 +559,28 @@ export const MessageView = memo(function MessageView({
         // body — extractMessagePlainText only falls back to `msg.error` for
         // `system` frames (not assistant), so an empty body would otherwise
         // yield an empty tooltip and drop the only debugging clue.
-        return <RateLimitErrorDivider title={apiErrText || msg.error || 'rate limit'} />
+        return (
+          <StatusRow
+            tone="danger"
+            mark="✕ rate limited"
+            text="too many requests — message saved, send again"
+            hoverText={apiErrText || msg.error || 'rate limit'}
+            ariaLabel="rate limit error"
+          />
+        )
       }
       const isDisconnected =
         msg.isApiErrorMessage === true ||
         /connection closed mid-response/i.test(apiErrText)
       if (isDisconnected) {
         return (
-          <HoverHint label={apiErrText} side="top" disabled={!apiErrText}>
-            <div
-              className="msg result interrupted"
-              aria-label="connection interrupted"
-            >
-              <span className="result-mark" aria-hidden="true">!</span>
-              <span className="result-meta">connection interrupted · reply may be incomplete, resend to continue</span>
-            </div>
-          </HoverHint>
+          <StatusRow
+            tone="warn"
+            mark="!"
+            text="connection interrupted · reply may be incomplete, resend to continue"
+            hoverText={apiErrText || undefined}
+            ariaLabel="connection interrupted"
+          />
         )
       }
     }
@@ -766,64 +741,15 @@ export const MessageView = memo(function MessageView({
   }
 
   if (type === 'result') {
-    const cost = typeof msg.total_cost_usd === 'number' ? `$${msg.total_cost_usd.toFixed(4)}` : ''
-    const durMs = typeof msg.duration_ms === 'number' ? Math.round(msg.duration_ms) : null
-    // Render sub-second durations as ms, —s as one-decimal seconds — a
-    // bare "1234ms" reads slower than "1.2s" at a glance.
-    const dur = durMs == null ? '' : durMs >= 1000 ? `${(durMs / 1000).toFixed(1)}s` : `${durMs}ms`
-    const turns =
-      typeof msg.num_turns === 'number' ? `${msg.num_turns} turn${msg.num_turns === 1 ? '' : 's'}` : ''
-    // Token usage from the SDK's result payload. `input_tokens` is the
-    // turn-accumulated prompt total and —per the Anthropic API —does NOT
-    // include cache tokens, so the true input volume sums all three input
-    // buckets. `output_tokens` is what the model actually generated.
-    const usage = (msg as {
-      usage?: {
-        input_tokens?: number
-        output_tokens?: number
-        cache_read_input_tokens?: number | null
-        cache_creation_input_tokens?: number | null
-      }
-    }).usage
-    const inTok = usage
-      ? (usage.input_tokens ?? 0) +
-        (usage.cache_read_input_tokens ?? 0) +
-        (usage.cache_creation_input_tokens ?? 0)
-      : 0
-    const outTok = usage?.output_tokens ?? 0
-    const tokens = inTok > 0 || outTok > 0 ? `${formatTokens(inTok)} in \u00b7 ${formatTokens(outTok)} out` : ''
-    // SDK 0.3.268/0.3.273/0.3.277 wrapper fields on the result frame.
-    const wrapper = msg as unknown as {
-      resume_reason?: unknown
-      startup_failure_reason?: unknown
-    }
-    const localCommand = localCommandOf(msg) ?? ''
-    const resumeReason = typeof wrapper.resume_reason === 'string' ? wrapper.resume_reason : ''
-    const startupReason = typeof wrapper.startup_failure_reason === 'string' ? wrapper.startup_failure_reason : ''
-    const meta = [
-      localCommand ? `/${localCommand}` : '',
-      resumeReason ? 'resumed after restart' : '',
-      turns,
-      dur,
-      tokens,
-      cost,
-    ].filter(Boolean).join(' \u00b7 ')
     return (
       <>
-        <div
-          className={`msg result${isInterrupted ? ' interrupted' : ''}`}
-          aria-label={isInterrupted ? 'turn interrupted' : 'turn complete'}
-        >
-          <span className="result-mark" aria-hidden="true">{isInterrupted ? '!' : 'ok'}</span>
-          {meta && <span className="result-meta">{meta}</span>}
-          {startupReason && (
-            <HoverHint label={startupReason} side="top">
-              <span className="result-meta">
-                startup failed: {STARTUP_FAILURE_LABELS[startupReason] ?? startupReason}
-              </span>
-            </HoverHint>
-          )}
-        </div>
+        <TurnTailRow
+          sessionId={sessionId ?? ''}
+          msg={msg}
+          anchors={turnAnchors ?? { userUuid: null, assistantUuid: null }}
+          forkAnchorUuid={null}
+          forkIsTurnEnd={false}
+        />
         <TurnChangesCard sessionId={sessionId} resultUuid={String(msg.uuid ?? '')} />
       </>
     )
@@ -832,16 +758,16 @@ export const MessageView = memo(function MessageView({
   if (type === 'system' && msg.subtype === 'error') {
     const raw = String(msg.error ?? 'unknown error')
     if (/429|rate.?limit/i.test(raw)) {
-      return <RateLimitErrorDivider title="too many requests — message saved, send again" />
+      return (
+        <StatusRow
+          tone="danger"
+          mark="✕ rate limited"
+          text="too many requests — message saved, send again"
+          ariaLabel="rate limit error"
+        />
+      )
     }
-    return (
-      <HoverHint label={raw} side="top">
-        <div className="msg result error" aria-label="system error">
-          <span className="result-mark" aria-hidden="true">✕ error</span>
-          <span className="result-meta">{raw}</span>
-        </div>
-      </HoverHint>
-    )
+    return <StatusRow tone="danger" mark="✕ error" text={raw} ariaLabel="system error" />
   }
 
   if (type === 'system' && msg.subtype === 'compact_boundary') {

@@ -78,12 +78,6 @@
   border-width: 2px;
   box-shadow: 3px 3px 0 var(--bt-shadow-color);
 }
-/* Turn dividers (.msg.result) are hairline rows, not bubbles — no card
-   shadow on them. (The recap divider became a ToolCard; it takes the
-   family's sticker shadow like every other card.) */
-[data-skin="brutalist"] .msg.result {
-  box-shadow: none;
-}
 [data-skin="brutalist"] .composer-card {
   border-width: 3px;
   box-shadow: 4px 4px 0 var(--bt-shadow-color);

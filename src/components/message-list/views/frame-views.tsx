@@ -11,6 +11,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Markdown } from '../../Markdown'
 import { AnsiText } from '../../AnsiText'
 import { HoverHint } from '../../HoverHint'
+import { StatusRow } from '../StatusRow'
 import type { SdkMessage } from '../../../types'
 import { formatClockTime, formatTokens } from '../../../utils/format'
 import { IconBrain, IconCircleDot, IconScissors, IconSquare, IconTerminal } from '../../icons/ToolIcons'
@@ -258,26 +259,6 @@ export function RecapCard({ msg, summaryText, boundary, searchQuery, activeMatch
   )
 }
 
-/** Fatal rate-limit / 429-rejection divider. Shared by the two paths that
- *  render a "you were rate limited — resend" cue so the mark, canned meta
- *  copy, and `.msg.result.error` styling can't drift apart:
- *    • `system/error` frames whose body matches `/429|rate.?limit/i`
- *    • assistant messages with `error: 'rate_limit'` (hard account-level 429
- *      that the SDK did NOT auto-retry — the auto-retry path surfaces as the
- *      transient `api_retry` retry label in the WorkingBubble instead).
- *  `title` carries the raw error text for the hover card; each caller
- *  decides what that should be (the system path uses the canned copy; the
- *  assistant path uses the extracted body, falling back to the `error` enum). */
-export function RateLimitErrorDivider({ title }: { title: string }) {
-  return (
-    <HoverHint label={title} side="top">
-      <div className="msg result error" aria-label="rate limit error">
-        <span className="result-mark" aria-hidden="true">✕ rate limited</span>
-        <span className="result-meta">too many requests — message saved, send again</span>
-      </div>
-    </HoverHint>
-  )
-}
 
 /** Renders `system/local_command_output` — the text output of CLI-local
  *  commands typed by the user in the composer (`/usage`, `/voice`, …).
@@ -327,15 +308,13 @@ export function PermissionDeniedView({ msg }: { msg: SdkMessage }) {
   // 'rule' / 'mode' / 'classifier' / 'asyncAgent' — the deciding component.
   const reasonParts = [reasonType, reason].filter(Boolean).join(': ')
   return (
-    <div className="msg result permission-denied" aria-label="tool call denied">
-      <span className="result-mark" aria-hidden="true">✕ denied</span>
-      <HoverHint label={detail} side="top" disabled={!detail}>
-        <span className="result-meta">
-          {tool}
-          {reasonParts ? ` — ${reasonParts}` : ''}
-        </span>
-      </HoverHint>
-    </div>
+    <StatusRow
+      tone="danger"
+      mark="✕ denied"
+      text={`${tool}${reasonParts ? ` — ${reasonParts}` : ''}`}
+      hoverText={detail}
+      ariaLabel="tool call denied"
+    />
   )
 }
 
@@ -676,10 +655,12 @@ export function RateLimitView({ msg }: { msg: SdkMessage }) {
   if (overageResets) parts.push(`extra usage resets ${overageResets}`)
 
   return (
-    <div className={`msg result rate-limit-card rate-limit-card--${tone}`} aria-label="rate limit status">
-      <span className="result-mark" aria-hidden="true">{mark}</span>
-      {parts.length > 0 && <span className="result-meta">{parts.join(' · ')}</span>}
-    </div>
+    <StatusRow
+      tone={tone}
+      mark={mark}
+      text={parts.length > 0 ? parts.join(' · ') : undefined}
+      ariaLabel="rate limit status"
+    />
   )
 }
 
