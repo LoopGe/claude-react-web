@@ -98,7 +98,7 @@ export function exportConversation(messages: SdkMessage[], title?: string): void
   URL.revokeObjectURL(url)
 }
 
-function extractText(msg: SdkMessage): string | null {
+export function extractText(msg: SdkMessage): string | null {
   const content = msg.message?.content
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {

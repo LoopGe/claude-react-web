@@ -22,6 +22,12 @@ const T2_MEMBERS = [
   'findings-level-badge',
   'task-mutation-verb',
   'task-mutation-status',
+  'turn-tail-usage',
+  'turn-tail-ctx',
+  'turn-tail-provenance',
+  'turn-tail-ok',
+  'turn-tail-warn',
+  'turn-tail-danger',
 ]
 const T3_MEMBERS = ['working-timer', 'working-rate', 'working-retry-pill', 'subagent-swarm']
 const T1_MEMBERS = ['msg-mention-chip', 'quote-chip', 'file-mention-chip', 'pasted-text-chip']

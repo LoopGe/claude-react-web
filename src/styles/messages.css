@@ -26,6 +26,87 @@
   font-variant-numeric: tabular-nums;
   border: none;
 }
+/* Turn-tail row (turn-tail spec, 2026-11-30): the left-aligned action row that
+   replaced the result divider, and the pure status rows for the retired
+   divider family's non-turn members. The row owns layout; the capsule members
+   below carry ONLY color deltas on the .pill base (pill-anatomy pins). */
+.turn-tail {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-actions);
+  padding: var(--space-0-5) 0;
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+.turn-tail-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.turn-tail-usage { color: var(--fg-muted); cursor: pointer; }
+.turn-tail-usage:hover { color: var(--fg); border-color: var(--btn-hover-border); }
+.turn-tail-ctx { color: var(--fg-muted); }
+.turn-tail-provenance { color: var(--fg-muted); }
+.turn-tail-ok { color: var(--ok-text); font-weight: 700; }
+.turn-tail-warn {
+  color: var(--warn-text);
+  border-color: color-mix(in srgb, var(--warn) var(--pill-border-tint), var(--border));
+  background: color-mix(in srgb, var(--warn) var(--pill-tint), transparent);
+  font-weight: 700;
+}
+.turn-tail-danger {
+  color: var(--danger-text);
+  border-color: color-mix(in srgb, var(--danger) var(--pill-border-tint), var(--border));
+  background: color-mix(in srgb, var(--danger) var(--pill-tint), transparent);
+  font-weight: 700;
+}
+/* The status row's message: unbounded error text shrinks and ellipsis-truncates;
+   the full string rides the HoverHint (the retired error divider's contract). */
+.turn-tail-text {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Usage hover card (portalled by HoverPopover). Exact values, tabular figures;
+   cache rows are optional — a non-caching transport omits them. */
+.turn-tail-detail { width: 264px; }
+.turn-tail-detail-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding-bottom: var(--space-1-5);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--space-1-5);
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
+.turn-tail-detail-title > span:last-child {
+  color: var(--fg);
+  font-family: var(--mono);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.turn-tail-detail dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  row-gap: var(--space-1);
+  column-gap: var(--space-3);
+}
+.turn-tail-detail dt { color: var(--fg-muted); font-size: var(--fs-xs); }
+.turn-tail-detail dd {
+  margin: 0;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 /* THREE message bands, separated by GROUND and not only by border:
      · PROSE   .msg.assistant — --bg-elev, the human-facing bubble.
      · MACHINE — whatever the runtime emitted rather than a person wrote

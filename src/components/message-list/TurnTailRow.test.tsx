@@ -1,0 +1,164 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { SdkMessage } from '../../types'
+import { TurnTailRow } from './TurnTailRow'
+import { StatusRow } from './StatusRow'
+
+// HoverPopover reads matchMedia + ResizeObserver at mount (same stubs as its
+// own suite).
+vi.stubGlobal('matchMedia', () => ({
+  matches: false, media: '', onchange: null,
+  addEventListener: () => {}, removeEventListener: () => {},
+  addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+}))
+class ResizeObserverMock {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+vi.stubGlobal('ResizeObserver', ResizeObserverMock)
+
+afterEach(cleanup)
+
+const FULL_USAGE = {
+  input_tokens: 12431,
+  output_tokens: 717,
+  cache_read_input_tokens: 254000,
+  cache_creation_input_tokens: 8214,
+}
+
+function resultMsg(extra: Record<string, unknown> = {}): SdkMessage {
+  return {
+    type: 'result', subtype: 'success', uuid: 'r1', session_id: 's1',
+    is_error: false, num_turns: 10, duration_ms: 87700, result: 'done',
+    usage: FULL_USAGE,
+    context_usage_lite: { percentage: 45, totalTokens: 450000, maxTokens: 1000000 },
+    ...extra,
+  } as unknown as SdkMessage
+}
+
+const ANCHORS = { userUuid: 'u1', assistantUuid: 'a1' }
+const noop = () => {}
+
+function renderTail(msg: SdkMessage, over: Partial<Parameters<typeof TurnTailRow>[0]> = {}) {
+  return render(
+    <TurnTailRow
+      sessionId="s1" msg={msg} anchors={ANCHORS}
+      forkAnchorUuid="a1" forkIsTurnEnd={true}
+      onCopyTurn={noop} onForkTurn={noop} onRewindTurn={noop}
+      isRewindable={() => true}
+      {...over}
+    />,
+  )
+}
+
+describe('TurnTailRow', () => {
+  it('renders the action row: copy/fork/rewind + usage pill + ctx pill, no divider/status/cost', () => {
+    const { container } = renderTail(resultMsg({ total_cost_usd: 0.0123 }))
+    expect(screen.getByTitle('Copy reply')).toBeTruthy()
+    expect(screen.getByTitle('Fork from here')).toBeTruthy()
+    expect(screen.getByTitle('Rewind files to this turn')).toBeTruthy()
+    expect(screen.getByText('275k tok')).toBeTruthy()
+    expect(screen.getByText('ctx 45%')).toBeTruthy()
+    expect(container.querySelector('.msg.result')).toBeNull()
+    expect(screen.queryByText('ok')).toBeNull()
+    expect(container.textContent).not.toContain('$')
+    expect(container.textContent).not.toContain('turns')
+  })
+
+  it('hover on the usage pill opens the exact-value detail card', () => {
+    vi.useFakeTimers()
+    try {
+      renderTail(resultMsg())
+      fireEvent.pointerEnter(screen.getByText('275k tok').closest('button')!)
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(screen.getByText('Turn usage')).toBeTruthy()
+      expect(screen.getByText('275,362')).toBeTruthy()
+      expect(screen.getByText('12,431')).toBeTruthy()
+      expect(screen.getByText('254,000')).toBeTruthy()
+      expect(screen.getByText('8,214')).toBeTruthy()
+      expect(screen.getByText('87.7s')).toBeTruthy()
+      expect(screen.getByText('92%')).toBeTruthy()
+      // API round-trips row: the num_turns value under its label.
+      expect(screen.getByText('API round-trips').nextElementSibling?.textContent).toBe('10')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('non-caching transport: pill shows input+output total, detail omits cache rows and hit rate', () => {
+    vi.useFakeTimers()
+    try {
+      renderTail(resultMsg({ usage: { input_tokens: 1000, output_tokens: 50 } }))
+      expect(screen.getByText('1.1k tok')).toBeTruthy()
+      fireEvent.pointerEnter(screen.getByText('1.1k tok').closest('button')!)
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(screen.getByText('1,050')).toBeTruthy()
+      expect(screen.queryByText('Cache read')).toBeNull()
+      expect(screen.queryByText('Cache write')).toBeNull()
+      expect(screen.queryByText('Cache hit')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('fail-closed: no usage → no usage pill; no stamp → no ctx pill; buttons stay', () => {
+    const { container } = renderTail(resultMsg({ usage: undefined, context_usage_lite: undefined }))
+    expect(container.textContent).not.toContain('tok')
+    expect(container.textContent).not.toContain('ctx')
+    expect(screen.getByTitle('Copy reply')).toBeTruthy()
+  })
+
+  it('interrupted turn: warn status pill, buttons retained', () => {
+    renderTail(resultMsg({ terminal_reason: 'aborted_streaming', subtype: 'error_during_execution', is_error: true }))
+    expect(screen.getByText('! interrupted')).toBeTruthy()
+    expect(screen.getByTitle('Copy reply')).toBeTruthy()
+    expect(screen.getByTitle('Fork from here')).toBeTruthy()
+  })
+
+  it('anchor gating: missing anchors / unavailable rewind hide the dependent buttons', () => {
+    const { unmount } = renderTail(resultMsg(), { anchors: { userUuid: null, assistantUuid: null }, forkAnchorUuid: null })
+    expect(screen.queryByTitle('Copy reply')).toBeNull()
+    expect(screen.queryByTitle('Fork from here')).toBeNull()
+    expect(screen.queryByTitle('Rewind files to this turn')).toBeNull()
+    unmount()
+    renderTail(resultMsg(), { isRewindable: () => false })
+    expect(screen.queryByTitle('Rewind files to this turn')).toBeNull()
+    expect(screen.getByTitle('Copy reply')).toBeTruthy()
+  })
+
+  it('provenance pills: local command and resume reason', () => {
+    renderTail(resultMsg({ local_command: 'compact', resume_reason: 'restart' }))
+    expect(screen.getByText('/compact')).toBeTruthy()
+    expect(screen.getByText('resumed')).toBeTruthy()
+  })
+
+  it('empty bookend result renders nothing', () => {
+    const { container } = renderTail(resultMsg({ num_turns: 0, result: '', usage: { input_tokens: 0, output_tokens: 0 } }))
+    expect(container.innerHTML).toBe('')
+  })
+
+  it('fork tooltip degrades when the anchor is a previous safe turn', () => {
+    renderTail(resultMsg({ terminal_reason: 'aborted_tools', is_error: true }), { forkIsTurnEnd: false })
+    expect(screen.getByTitle('Fork from last completed turn')).toBeTruthy()
+  })
+})
+
+describe('StatusRow', () => {
+  it('renders a tone pill + truncated text with the full text on hover', () => {
+    const { container } = render(
+      <StatusRow tone="danger" mark="✕ error" text="API Error: 529 Overloaded" ariaLabel="system error" />,
+    )
+    expect(screen.getByText('✕ error')).toBeTruthy()
+    expect(screen.getByText('API Error: 529 Overloaded')).toBeTruthy()
+    expect(container.querySelector('.msg.result')).toBeNull()
+    expect(container.querySelector('.turn-tail-danger')).toBeTruthy()
+  })
+  it('ok and warn tones map to their semantic classes', () => {
+    const { container: ok } = render(<StatusRow tone="ok" mark="✓" ariaLabel="ok" />)
+    expect(ok.querySelector('.turn-tail-ok')).toBeTruthy()
+    cleanup()
+    const { container: warn } = render(<StatusRow tone="warn" mark="!" ariaLabel="warn" />)
+    expect(warn.querySelector('.turn-tail-warn')).toBeTruthy()
+  })
+})
