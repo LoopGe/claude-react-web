@@ -32,7 +32,8 @@ import { useCountUp } from '../hooks/useCountUp'
 import { IconPaperclip, IconX, IconScissors, IconCopy, IconDownload, IconPencil, IconSettings, IconArrowUp, IconSquare, IconLoader, IconFileText, IconClock, IconAlertTriangle, IconListTodo, IconTerminal } from './icons/ToolIcons'
 import type { ScheduledSendsApi } from '../hooks/useScheduledSends'
 import type { TranscriptRecovery } from '../session-sync/session-synchronizer'
-import type { RebuildWaitingState } from '../session-store/types'
+import type { RebuildWaitingState, TranscriptItem } from '../session-store/types'
+import { QueuedMessages } from './QueuedMessages'
 import { PANEL_SELECTOR } from '../theme'
 import { SchedulePicker } from './SchedulePicker'
 import { HoverHint } from './HoverHint'
@@ -152,6 +153,10 @@ interface Props {
    *  interrupt the parent fires also withdraws them (cancelQueued) — the
    *  tooltip says so instead of leaving the queued messages' fate ambiguous. */
   queuedCount?: number
+  /** Queued-not-published prompts (store `queuedItems`), rendered as dock
+   *  cards above the editor instead of transcript bubbles. No per-card
+   *  cancel — withdrawal is the Stop button's cancelQueued affordance. */
+  queuedMessages?: TranscriptItem[]
   /** Bump this number whenever the parent wants the textarea refocused
    *  (e.g. after a successful send, where the click on the Send button
    *  would otherwise leave focus on the button). */
@@ -262,6 +267,7 @@ export const Composer = memo(function Composer({
   canInterrupt,
   backgroundTasksSupported = true,
   queuedCount,
+  queuedMessages = [],
   focusSignal,
   onRecap,
   canRecap,
@@ -983,6 +989,12 @@ export const Composer = memo(function Composer({
         <span>{recovery.message ?? 'Transcript rebuild is waiting for an older tab to reload.'}</span>
       </div>,
     )
+  }
+  // Queued-not-published prompts wait here (above the editor) until the SDK
+  // consumes them — closer to sending than a scheduled future send, so the
+  // row precedes the scheduled-sends chips.
+  if (queuedMessages.length > 0) {
+    composerRows.push(<QueuedMessages key="queued-messages" items={queuedMessages} />)
   }
   if ((pendingScheduled.length > 0 || deferredScheduled.length > 0 || failedScheduled.length > 0) && scheduled) {
     composerRows.push(
