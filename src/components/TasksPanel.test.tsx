@@ -298,11 +298,15 @@ describe('TasksPanel output lane', () => {
   it('watches a running shell row live and hides it again', () => {
     renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
     const toggle = screen.getByRole('button', { name: 'Show output' })
-    expect(toggle.textContent).toBe('Watch output')
+    // Icon-only ghost button: state rides aria-pressed, never button text.
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle.classList.contains('icon-btn')).toBe(true)
     fireEvent.click(toggle)
     expect(screen.getByText('hello from the tail')).toBeTruthy()
     expect(screen.getByLabelText('Streaming')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Hide output' }))
+    const hide = screen.getByRole('button', { name: 'Hide output' })
+    expect(hide.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(hide)
     expect(screen.queryByText('hello from the tail')).toBeNull()
   })
 

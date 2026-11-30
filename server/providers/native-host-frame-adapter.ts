@@ -1044,6 +1044,7 @@ export function wrapNativeCore(
   if (core.generateTitle) handle.generateTitle = (description) => core.generateTitle!(description)
   if (core.backgroundTasks) handle.backgroundTasks = (toolUseId) => core.backgroundTasks!(toolUseId)
   if (core.stopTask) handle.stopTask = (taskId) => core.stopTask!(taskId)
+  if (core.subscribeTaskOutput) handle.subscribeTaskOutput = (taskId) => core.subscribeTaskOutput!(taskId)
   if (core.setModel) handle.setModel = (model) => core.setModel!(model)
   if (core.setPermissionMode) handle.setPermissionMode = (mode) => core.setPermissionMode!(mode)
   if (core.applyFlagSettings) handle.applyFlagSettings = (settings) => core.applyFlagSettings!(settings)

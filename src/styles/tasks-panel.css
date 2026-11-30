@@ -137,9 +137,13 @@
 /* --- task row ---------------------------------------------------------- */
 
 .tasks-row {
+  /* Two lanes: the header flex row (icons + main + actions) and the expanded
+     output body below it, spanning the row's FULL inner width — inside the
+     main column the body was boxed into the title width, ~80px short of the
+     row's right edge. */
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
+  flex-direction: column;
+  gap: var(--space-1);
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-sm);
   background: var(--bg);
@@ -156,6 +160,12 @@
   .tasks-row {
     animation: none;
   }
+}
+
+.tasks-row-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
 }
 
 .tasks-row-terminal { opacity: 0.7; animation: none; }
@@ -217,13 +227,9 @@
   overflow: hidden;
 }
 
-.tasks-row-timer-wrap { flex-shrink: 0; padding-top: 1px; }
-.tasks-row-timer {
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--fg-muted);
-}
-.tasks-row-timer-final { color: var(--fg-muted); }
+/* Elapsed readout (.tasks-row-timer / -final) rides INSIDE .tasks-row-meta
+   after the type/flags run and inherits its mono/xs/muted typography —
+   the classes are render hooks only, no own rules. */
 
 /* Stop rides the .icon-btn base (26×26 now, was 24 — a larger hit target);
    the danger solid-invert hover is the destructive-action semantic the
@@ -247,39 +253,13 @@
   gap: var(--space-1);
   margin-top: var(--space-1);
 }
-.tasks-row-result-toggle {
-  align-self: flex-start;
-  border: none;
-  background: transparent;
-  color: var(--fg-muted);
-  cursor: pointer;
-  font-size: var(--fs-xs);
-  padding: 0;
-  height: var(--size-24px);
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-.tasks-row-result-toggle:hover {
-  color: var(--fg);
-}
-/* Live-tail toggle reuses the result toggle's anatomy — one "see more"
-   affordance beside another, in the row-end control cluster. */
-.tasks-row-output-toggle {
-  align-self: flex-start;
-  border: none;
-  background: transparent;
-  color: var(--fg-muted);
-  cursor: pointer;
-  font-size: var(--fs-xs);
-  padding: 0;
-  height: var(--size-24px);
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-.tasks-row-output-toggle:hover {
-  color: var(--fg);
+/* Both output toggles ride the .icon-btn ghost base (controls.css) — same
+   26×26 square as the stop button beside them. The only member rule is the
+   expanded-state INK delta (the code-block-wrap precedent); it out-specifies
+   the base hover so an open toggle keeps its accent while hovered. */
+.icon-btn.tasks-row-output-toggle[aria-pressed='true'],
+.icon-btn.tasks-row-result-toggle[aria-pressed='true'] {
+  color: var(--accent-text);
 }
 .tasks-row-result-body {
   margin: 0;
@@ -316,27 +296,9 @@
   max-width: 260px;
 }
 
-/* --- per-row "view disk transcript" action ------------------------------ */
-
-.tasks-row-view,
-.tasks-row-open {
-  border: none;
-  background: transparent;
-  color: var(--fg-muted);
-  width: var(--size-24px);
-  height: var(--size-24px);
-  flex-shrink: 0;
-  border-radius: var(--radius-xs);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.tasks-row-view:hover,
-.tasks-row-open:hover {
-  background: var(--btn-hover-bg);
-  color: var(--fg);
-}
+/* --- per-row preview / disk-transcript actions --------------------------- */
+/* Both ride the .icon-btn ghost base (controls.css) — pure hooks, zero
+   member rules, the copy button's exact twins. */
 
 /* --- subagent disk-transcript dialog ------------------------------------ */
 

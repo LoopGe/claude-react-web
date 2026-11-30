@@ -12,6 +12,7 @@
 //
 
 import { renderTaskOutput, useTaskOutputStore } from '../hooks/useTaskOutputStore'
+import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 
 export function TaskOutputPane({
   sessionId,
@@ -29,6 +30,7 @@ export function TaskOutputPane({
   enabled: boolean
 }) {
   const { state, loadEarlier } = useTaskOutputStore(sessionId, taskId, enabled)
+  const setOutputOs = useOverlayScrollbar({ autoHide: 'leave' })
   const text = renderTaskOutput(state.chunks)
   // `headAt > 0` is the only truthful "there may be more" signal the pane has:
   // byte 0 means the window already reaches the run's first byte.
@@ -64,7 +66,7 @@ export function TaskOutputPane({
           {state.live ? 'Waiting for output…' : 'No output was captured.'}
         </div>
       ) : (
-        <div className="task-output">
+        <div className="task-output" ref={setOutputOs}>
           <pre className="task-output-text">{text}</pre>
         </div>
       )}

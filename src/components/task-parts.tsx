@@ -14,6 +14,7 @@ import {
   IconWorkflow,
 } from './icons/ToolIcons'
 import type { TaskRecordUi } from '../types'
+import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 
 export function TaskStatusIcon({ status }: { status: TaskRecordUi['status'] }) {
   if (status === 'running' || status === 'pending') {
@@ -39,9 +40,10 @@ export function TaskTypeIcon({ task }: { task: TaskRecordUi }) {
 
 /** On-demand body for a task's completion output. */
 export function TaskResultBlock({ result }: { result: string }) {
+  const setResultOs = useOverlayScrollbar({ autoHide: 'leave' })
   return (
     <span className="tasks-row-result">
-      <pre className="tasks-row-result-body">{result}</pre>
+      <pre className="tasks-row-result-body" ref={setResultOs}>{result}</pre>
     </span>
   )
 }

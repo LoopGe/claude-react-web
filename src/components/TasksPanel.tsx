@@ -32,7 +32,7 @@ import { formatElapsed } from '../utils/format'
 import type { TaskRecordUi } from '../types'
 import { isSubagentTask, isTerminalTaskStatus } from '../../shared/tasks.js'
 import { SubagentTranscriptDialog } from './SubagentTranscriptDialog'
-import { IconEye, IconFileText, IconLoader, IconX } from './icons/ToolIcons'
+import { IconChevronsUpDown, IconEye, IconFileText, IconLoader, IconX } from './icons/ToolIcons'
 import { taskResource } from '../../shared/resource-address'
 import { useOptionalOpenResource } from '../resources/context'
 import { TaskStatusIcon, TaskTypeIcon } from './task-parts'
@@ -46,18 +46,11 @@ function isShellLane(task: TaskRecordUi): boolean {
   return task.taskType === 'shell' || task.taskType === 'monitor'
 }
 
-/** Elapsed span for one task row. A row with no `endedAt` is still running and
- *  ticks; a terminal row freezes at its recorded delta. The shared
+/** Live elapsed span for a running row, rendered inside the meta line.
+ *  Terminal rows render a static formatElapsed span instead. The shared
  *  <ElapsedTimer> owns the isolation (only its own text node re-renders). */
-const RowTimer = memo(function RowTimer({ startedAt, endedAt }: { startedAt?: number; endedAt?: number }) {
-  return (
-    <ElapsedTimer
-      startedAt={startedAt}
-      endedAt={endedAt}
-      live={endedAt == null}
-      className="tasks-row-timer"
-    />
-  )
+const RowTimer = memo(function RowTimer({ startedAt }: { startedAt?: number }) {
+  return <ElapsedTimer startedAt={startedAt} live className="tasks-row-timer" />
 })
 
 /** On-demand body for a task's completion output. Mounted only while the
@@ -259,131 +252,145 @@ const TaskRow = memo(function TaskRow({
   // control cluster while the body nests under the row content.
   const [resultOpen, setResultOpen] = useState(false)
   const [outputOpen, setOutputOpen] = useState(false)
+  // Elapsed readout for the meta line: running rows tick live; terminal rows
+  // freeze at the recorded delta (a terminal row without endedAt shows none).
+  const elapsedNode = task.startedAt == null ? null
+    : terminal
+      ? (task.endedAt != null
+          ? <span className="tasks-row-timer tasks-row-timer-final">{formatElapsed(Math.max(0, task.endedAt - task.startedAt))}</span>
+          : null)
+      : <RowTimer startedAt={task.startedAt} />
   return (
     <div className={`tasks-row${terminal ? ' tasks-row-terminal' : ''}`}>
-      <span className="tasks-row-icon">
-        <TaskStatusIcon status={task.status} />
-      </span>
-      <HoverHint
-        label={task.subagentType ?? task.workflowName ?? task.taskType}
-        side="top"
-        disabled={!(task.subagentType ?? task.workflowName ?? task.taskType)}
-      >
-        <span className="tasks-row-type">
-          <TaskTypeIcon task={task} />
+      <div className="tasks-row-head">
+        <span className="tasks-row-icon">
+          <TaskStatusIcon status={task.status} />
         </span>
-      </HoverHint>
-      <span className="tasks-row-main">
-        <HoverHint label={task.description} side="top" disabled={!task.description}>
-          <span className="tasks-row-desc">
-            {task.description || task.taskId}
+        <HoverHint
+          label={task.subagentType ?? task.workflowName ?? task.taskType}
+          side="top"
+          disabled={!(task.subagentType ?? task.workflowName ?? task.taskType)}
+        >
+          <span className="tasks-row-type">
+            <TaskTypeIcon task={task} />
           </span>
         </HoverHint>
-        {(task.subagentType || task.workflowName || task.taskType) && (
-          <span className="tasks-row-meta">
-            {[task.subagentType ?? task.workflowName ?? task.taskType, task.isBackgrounded ? 'background' : null, task.skipTranscript || task.ambient ? 'ambient' : null, task.reason === 'worker_restart' ? 'worker restarted' : null]
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
-        )}
-        {task.progressSummary && <span className="tasks-row-summary">{task.progressSummary}</span>}
-        {task.resourceLinks && task.resourceLinks.length > 0 && (
-          <HoverHint
-            label={(
-              <div className="hover-pop-stack">
-                {task.resourceLinks.map((r) => <div key={r.uri}>{r.uri}</div>)}
-              </div>
-            )}
-            side="top"
-          >
-            <span className="tasks-row-summary">
-              {task.resourceLinks.map((r) => r.title ?? r.name).join(', ')}
+        <span className="tasks-row-main">
+          <HoverHint label={task.description} side="top" disabled={!task.description}>
+            <span className="tasks-row-desc">
+              {task.description || task.taskId}
             </span>
+          </HoverHint>
+          {((task.subagentType || task.workflowName || task.taskType) || elapsedNode) && (
+            <span className="tasks-row-meta">
+              {[task.subagentType ?? task.workflowName ?? task.taskType, task.isBackgrounded ? 'background' : null, task.skipTranscript || task.ambient ? 'ambient' : null, task.reason === 'worker_restart' ? 'worker restarted' : null]
+                .filter(Boolean)
+                .join(' · ')}
+              {elapsedNode && (task.subagentType || task.workflowName || task.taskType) && ' · '}
+              {elapsedNode}
+            </span>
+          )}
+          {task.progressSummary && <span className="tasks-row-summary">{task.progressSummary}</span>}
+          {task.resourceLinks && task.resourceLinks.length > 0 && (
+            <HoverHint
+              label={(
+                <div className="hover-pop-stack">
+                  {task.resourceLinks.map((r) => <div key={r.uri}>{r.uri}</div>)}
+                </div>
+              )}
+              side="top"
+            >
+              <span className="tasks-row-summary">
+                {task.resourceLinks.map((r) => r.title ?? r.name).join(', ')}
+              </span>
+            </HoverHint>
+          )}
+        </span>
+        {openResource && (
+          <HoverHint label={`Open preview: ${task.description || task.taskId}`} side="top">
+            <button
+              type="button"
+              className="icon-btn tasks-row-open"
+              aria-label="Open task preview"
+              onClick={() => openResource(sessionId, taskResource(sessionId, task.taskId))}
+            >
+              <IconEye size={12} />
+            </button>
+          </HoverHint>
+        )}
+        {canViewTranscript && onViewTranscript && (
+          <HoverHint label={`View on-disk transcript: ${task.description || task.taskId}`} side="top">
+            <button
+              type="button"
+              className="icon-btn tasks-row-view"
+              aria-label="View subagent transcript"
+              onClick={() => onViewTranscript(task)}
+            >
+              <IconFileText size={12} />
+            </button>
           </HoverHint>
         )}
         {hasOutputLane && (
-          <AnimatedCollapse open={outputOpen} animateResize className="tasks-row-output-collapse">
-            {outputOpen && (
-              <TaskOutputPane
-                sessionId={sessionId}
-                taskId={task.taskId}
-                {...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {})}
-                enabled={panelVisible}
-              />
-            )}
-          </AnimatedCollapse>
+          <HoverHint
+            label={outputOpen ? 'Hide output' : terminal ? 'Show output' : 'Watch output'}
+            side="top"
+          >
+            <button
+              type="button"
+              className="icon-btn tasks-row-output-toggle"
+              aria-label={outputOpen ? 'Hide output' : 'Show output'}
+              aria-pressed={outputOpen}
+              onClick={() => setOutputOpen((v) => !v)}
+            >
+              <IconChevronsUpDown size={12} />
+            </button>
+          </HoverHint>
         )}
         {hasResultBody && (
-          <AnimatedCollapse open={resultOpen} animateResize className="tasks-row-result-collapse">
-            {resultOpen && <TaskResultView sessionId={sessionId} task={task} enabled={panelVisible} />}
-          </AnimatedCollapse>
+          <HoverHint label={resultOpen ? 'Hide output' : 'Show output'} side="top">
+            <button
+              type="button"
+              className="icon-btn tasks-row-result-toggle"
+              aria-label={resultOpen ? 'Hide output' : 'Show output'}
+              aria-pressed={resultOpen}
+              onClick={() => setResultOpen((v) => !v)}
+            >
+              <IconChevronsUpDown size={12} />
+            </button>
+          </HoverHint>
         )}
-      </span>
-      {!terminal && (
-        <span className="tasks-row-timer-wrap">
-          <RowTimer startedAt={task.startedAt} />
-        </span>
-      )}
-      {terminal && task.endedAt != null && task.startedAt != null && (
-        <span className="tasks-row-timer tasks-row-timer-final">
-          {formatElapsed(Math.max(0, task.endedAt - task.startedAt))}
-        </span>
-      )}
-      {openResource && (
-        <HoverHint label={`Open preview: ${task.description || task.taskId}`} side="top">
-          <button
-            type="button"
-            className="tasks-row-open"
-            aria-label="Open task preview"
-            onClick={() => openResource(sessionId, taskResource(sessionId, task.taskId))}
-          >
-            <IconEye size={12} />
-          </button>
-        </HoverHint>
-      )}
-      {canViewTranscript && onViewTranscript && (
-        <HoverHint label={`View on-disk transcript: ${task.description || task.taskId}`} side="top">
-          <button
-            type="button"
-            className="tasks-row-view"
-            aria-label="View subagent transcript"
-            onClick={() => onViewTranscript(task)}
-          >
-            <IconFileText size={12} />
-          </button>
-        </HoverHint>
-      )}
+        {!terminal && (
+          <HoverHint label={`Stop ${task.description || task.taskId}`} side="top">
+            <button
+              type="button"
+              className="icon-btn tasks-row-stop"
+              disabled={stopping}
+              onClick={() => onStop(task.taskId)}
+            >
+              {stopping ? <IconLoader size={12} className="tasks-row-spin" /> : <IconX size={12} />}
+            </button>
+          </HoverHint>
+        )}
+      </div>
+      {/* Expanded bodies live BELOW the header row and span the row's full
+          inner width — inside .tasks-row-main they were boxed into the title
+          column, ~80px short of the row's right edge. */}
       {hasOutputLane && (
-        <button
-          type="button"
-          className="tasks-row-output-toggle"
-          aria-label={outputOpen ? 'Hide output' : 'Show output'}
-          onClick={() => setOutputOpen((v) => !v)}
-        >
-          {outputOpen ? 'Hide output' : terminal ? 'Show output' : 'Watch output'}
-        </button>
+        <AnimatedCollapse open={outputOpen} animateResize className="tasks-row-output-collapse">
+          {outputOpen && (
+            <TaskOutputPane
+              sessionId={sessionId}
+              taskId={task.taskId}
+              {...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {})}
+              enabled={panelVisible}
+            />
+          )}
+        </AnimatedCollapse>
       )}
       {hasResultBody && (
-        <button
-          type="button"
-          className="tasks-row-result-toggle"
-          aria-label={resultOpen ? 'Hide output' : 'Show output'}
-          onClick={() => setResultOpen((v) => !v)}
-        >
-          {resultOpen ? 'Hide output' : 'Show output'}
-        </button>
-      )}
-      {!terminal && (
-        <HoverHint label={`Stop ${task.description || task.taskId}`} side="top">
-          <button
-            type="button"
-            className="icon-btn tasks-row-stop"
-            disabled={stopping}
-            onClick={() => onStop(task.taskId)}
-          >
-            {stopping ? <IconLoader size={12} className="tasks-row-spin" /> : <IconX size={12} />}
-          </button>
-        </HoverHint>
+        <AnimatedCollapse open={resultOpen} animateResize className="tasks-row-result-collapse">
+          {resultOpen && <TaskResultView sessionId={sessionId} task={task} enabled={panelVisible} />}
+        </AnimatedCollapse>
       )}
     </div>
   )

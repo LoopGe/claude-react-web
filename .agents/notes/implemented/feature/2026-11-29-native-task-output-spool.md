@@ -114,6 +114,19 @@ this feature does not have).
 - The model still sees 30 000 characters. A user can now read the rest; the model cannot ask for it
   until Phase 3.
 
+## Follow-up (2026-11-30): the adapter never forwarded subscribeTaskOutput
+
+Live verification of the pane surfaced that EVERY native subscribe answered
+"task output streaming unavailable for this session": `NativeSession`
+implements `subscribeTaskOutput` and `SessionManager` calls
+`handle.subscribeTaskOutput?.(...)`, but `wrapNativeCore` never copied the
+method onto the handle and `NativeSessionCore` never declared it — the
+optional-chain silently read undefined. The frame-bridge tests mock the
+manager surface, so the gap was invisible to them. Fix: declare the method
+on the core contract (neutral `shared/task-output` delta type) and forward
+it in the adapter beside `stopTask`. Lesson recorded: an optional handle
+method needs a wiring pin at the adapter, not just provider-side tests.
+
 ## Files
 
 - `server/task-output-store.ts` (+ `task-output-store.test.ts`)

@@ -67,6 +67,32 @@ against Copy — height mismatch and Copy's hover-only visibility.
   Markdown code fences and the file preview share the class, so both
   surfaces changed together.
 
+## Follow-up (2026-11-30): the TasksPanel row joins the tier
+
+The user flagged the TasksPanel output toggle ("Show/Hide output" text
+button) as inconsistent with the icon actions beside it. All four row-end
+controls are now `.icon-btn` members:
+
+- `tasks-row-output-toggle` / `tasks-row-result-toggle` — text labels ->
+  a 12px `IconChevronsUpDown` glyph; meaning rides HoverHint ("Watch
+  output" while running, "Show/Hide output" otherwise) + aria-label, and
+  the expanded state rides `aria-pressed` with the wrap toggle's exact
+  pressed-ink delta (`[aria-pressed='true'] { color: var(--accent-text) }`,
+  0,3,0 so hover cannot mute an open toggle). Their bespoke 24px
+  borderless-text anatomy is deleted.
+- `tasks-row-open` / `tasks-row-view` — the last two hand-rolled 24x24
+  ghost squares in the panel became pure hooks (zero member rules), so
+  the whole cluster shares one 26x26 geometry and the base hover triad
+  (their old `--btn-hover-bg` hover was the pre-unification dialect).
+
+`card-btn-anatomy.test.ts` ICON_MEMBERS gains all four. Same change,
+same row: the elapsed readout moved from a fixed right-side slot into
+the meta line (`shell · 21s`), and the expanded output/result bodies
+moved out of `.tasks-row-main` into a second row lane spanning the
+row's full inner width (they were boxed ~80px short of the right edge);
+both output bodies attach the shared overlay scrollbar instead of the
+native one.
+
 ## Alternatives considered
 
 - **`--btn-hover-bg` hover + grounded copied state** — built, looked heavy next to the status pills, reverted (see above). Recorded because the token-consistency argument will resurface.

@@ -55,6 +55,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  ChevronsUpDown,
   Circle,
   CircleAlert,
   CircleCheck,
@@ -210,6 +211,7 @@ export const IconChevronRight = L(ChevronRight)
 export const IconChevronDown = L(ChevronDown)
 export const IconChevronUp = L(ChevronUp)
 export const IconChevronLeft = L(ChevronLeft)
+export const IconChevronsUpDown = L(ChevronsUpDown)
 export const IconPlus = L(Plus)
 export const IconMinus = L(Minus)
 export const IconArrowUp = L(ArrowUp)

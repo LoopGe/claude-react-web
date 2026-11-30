@@ -22,6 +22,7 @@ import type { SupplementOutcome } from '../steering-format.js'
 import type { HookEvent } from '../../../shared/hooks.js'
 import type { HookDecision } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
+import type { TaskOutputDelta as NativeTaskOutputDelta } from '../../../shared/task-output.js'
 
 /** The durable raw-user persistence outcome the core reports per prompt.
  *  `appended` converts an attachment deletion lease to a log reference;
@@ -175,6 +176,10 @@ export interface NativeSessionCore {
 
   backgroundTasks?(toolUseId?: string): Promise<boolean>
   stopTask?(taskId: string): Promise<void>
+  /** Live stdout/stderr tail of one background shell / monitor run (the
+   *  TasksPanel output pane's channel). One `reset` snapshot, coalesced
+   *  increments, then `closed`; null = unknown run or no byte lane. */
+  subscribeTaskOutput?(taskId: string): { iterable: AsyncIterable<NativeTaskOutputDelta>; unsubscribe: () => void } | null
   setModel?(model?: string): Promise<void>
   setPermissionMode?(mode: string): Promise<void>
   /** Plan-mode entry signal: routes the mode change through the host-bound
