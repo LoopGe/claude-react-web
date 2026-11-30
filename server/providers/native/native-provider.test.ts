@@ -23,7 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { NativeProvider } from './native-provider.js'
+import { NativeProvider, TASK_MANAGEMENT_GUIDANCE } from './native-provider.js'
 import { NativeSession } from './native-session.js'
 import { makeNativePorts } from '../native-host-adapters.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
@@ -32,7 +32,6 @@ import { projectNeutralEventToLegacy, serializeEvent, serializeHeader } from './
 import type { NativeLogEvent, NativeSessionHeader } from './session-log/format.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 import { createUserMessage } from './vocabulary/message.js'
-import { TODO_WRITE_GUIDANCE } from './tools/todo-write.js'
 import { TASK_CREATE_GUIDANCE } from './tools/task-create.js'
 import { TASK_UPDATE_GUIDANCE } from './tools/task-update.js'
 import { TASK_GET_GUIDANCE } from './tools/task-get.js'
@@ -286,8 +285,9 @@ describe('NativeProvider core + adapter composition (T14)', () => {
     await waitForResult(frames, 'PARENT-DONE')
 
     // The parent request and the nested (Agent-less) request each render the
-    // full Task* family beside TodoWrite — the sections ride the unconditional
-    // registration block, so a subagent sees the same guidance.
+    // full Task* family plus the planning nudge — the sections ride the
+    // unconditional registration block, so a subagent sees the same guidance.
+    // TodoWrite is retired.
     const nested = requests.find((r) => !r.tools.some((t) => t.name === 'Agent'))
     expect(nested).toBeDefined()
     for (const system of [requests[0].system, nested!.system]) {
@@ -296,7 +296,8 @@ describe('NativeProvider core + adapter composition (T14)', () => {
       expect(system).toContain(TASK_GET_GUIDANCE)
       expect(system).toContain(TASK_LIST_GUIDANCE)
       expect(system).toContain(TASK_STOP_GUIDANCE)
-      expect(system).toContain(TODO_WRITE_GUIDANCE)
+      expect(system).toContain(TASK_MANAGEMENT_GUIDANCE)
+      expect(system).not.toContain('TodoWrite')
     }
   })
 

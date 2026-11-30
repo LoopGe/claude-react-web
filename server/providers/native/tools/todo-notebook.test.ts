@@ -3,7 +3,6 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createTodoWriteTool, type TodoItem } from './todo-write.js'
 import { notebookEditTool } from './notebook-edit.js'
 import type { ToolContext } from './types.js'
 
@@ -14,57 +13,6 @@ const ctx = (cwd: string): ToolContext => ({ cwd, signal: new AbortController().
 function parse<T>(text: string): T {
   return JSON.parse(text) as T
 }
-
-interface TodoWriteOutput {
-  oldTodos: TodoItem[]
-  newTodos: TodoItem[]
-  warning?: string
-}
-
-const todo = (content: string, status: TodoItem['status'] = 'pending', activeForm = `Doing ${content}`): TodoItem =>
-  ({ content, status, activeForm })
-
-describe('createTodoWriteTool', () => {
-  it('replaces the full list and reports the before/after snapshots', async () => {
-    const tool = createTodoWriteTool({ todos: [todo('first')] })
-    const result = await tool.run(
-      { todos: [todo('first', 'completed'), todo('second', 'in_progress')] },
-      ctx(process.cwd()),
-    )
-    const out = parse<TodoWriteOutput>(result.text)
-    expect(out.oldTodos).toEqual([todo('first')])
-    expect(out.newTodos).toEqual([todo('first', 'completed'), todo('second', 'in_progress')])
-    expect(out.warning).toBeUndefined()
-  })
-
-  it('rejects empty and duplicate content', async () => {
-    const tool = createTodoWriteTool({ todos: [] })
-    await expect(tool.run({ todos: [todo('   ')] }, ctx(process.cwd())))
-      .rejects.toThrow('content must be a non-empty string')
-    await expect(tool.run({ todos: [todo('same'), todo(' same ')] }, ctx(process.cwd())))
-      .rejects.toThrow('duplicate todo content: same')
-  })
-
-  it('accepts multiple in_progress items with a warning inside the JSON result', async () => {
-    const tool = createTodoWriteTool({ todos: [] })
-    const todos = [todo('a', 'in_progress'), todo('b', 'in_progress')]
-    const result = await tool.run({ todos }, ctx(process.cwd()))
-    // Not a hard rejection: the new list is returned intact, and the complete
-    // result remains JSON-parseable when the planning warning fires.
-    const out = parse<TodoWriteOutput>(result.text)
-    expect(out.newTodos).toEqual(todos)
-    expect(out.warning).toBe('2 todos are in_progress; keep only one task in progress at a time.')
-  })
-
-  it('keeps state per session — two tool instances do not share the list', async () => {
-    const a = createTodoWriteTool({ todos: [] })
-    const b = createTodoWriteTool({ todos: [] })
-    await a.run({ todos: [todo('only in a')] }, ctx(process.cwd()))
-    const out = parse<TodoWriteOutput>((await b.run({ todos: [todo('only in b')] }, ctx(process.cwd()))).text)
-    expect(out.oldTodos).toEqual([])
-    expect(out.newTodos).toEqual([todo('only in b')])
-  })
-})
 
 function notebook(cells: Array<Record<string, unknown>>): Record<string, unknown> {
   return {

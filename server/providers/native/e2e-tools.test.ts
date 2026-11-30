@@ -1,7 +1,7 @@
 // server/providers/native/e2e-tools.test.ts
 //
 // End-to-end proof of P1.6 through SessionManager: the extra tools (Glob, LS,
-// WebFetch, WebSearch, TodoWrite, NotebookEdit, AskUserQuestion), auto-title
+// WebFetch, WebSearch, NotebookEdit, AskUserQuestion), auto-title
 // and the honest accountInfo all ride the same manager → provider → turn-loop
 // path the HTTP routes use. Fixture shape copied from e2e-skills.test.ts
 // (temp-dir SessionStore + custom ProviderRegistry + scripted `_testStream`),
@@ -431,7 +431,7 @@ describe('native P1.6 tools end to end through SessionManager', () => {
     fx.scripts.push(toolUseTurn('g1', 'Glob', JSON.stringify({ pattern: '**/*.ts' })), textTurn('globbed'))
     await sendAndWait(fx, id, frames, 'find the typescript files', 1)
     expect(fx.requests[0].tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(['Glob', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'NotebookEdit', 'AskUserQuestion']),
+      expect.arrayContaining(['Glob', 'LS', 'WebFetch', 'WebSearch', 'NotebookEdit', 'AskUserQuestion']),
     )
 
     const glob = parseToolResult<{
@@ -538,52 +538,20 @@ describe('native P1.6 tools end to end through SessionManager', () => {
     unsubscribe()
   })
 
-  it('TodoWrite returns its JSON snapshots (warning inside the JSON) and NotebookEdit edits one cell', async () => {
+  it('NotebookEdit edits one cell and reports only the changed cell', async () => {
     const { project, stateDir } = await makeEnv()
     const fx = await makeFixture(stateDir)
     const id = await createAllowedSession(fx, project)
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
-
-    const firstTodos = [
-      { content: 'Step one', status: 'in_progress', activeForm: 'Doing step one' },
-      { content: 'Step two', status: 'pending', activeForm: 'Doing step two' },
-    ]
-    fx.scripts.push(toolUseTurn('t1', 'TodoWrite', JSON.stringify({ todos: firstTodos })), textTurn('todos'))
-    await sendAndWait(fx, id, frames, 'track the work', 1)
-
-    const first = parseToolResult<{ oldTodos: unknown[]; newTodos: unknown[]; warning?: string }>(
-      fx.requests[1],
-      't1',
-    )
-    expect(first.oldTodos).toEqual([])
-    expect(first.newTodos).toEqual(firstTodos)
-    expect(first.warning).toBeUndefined()
-
-    // Two in_progress items are accepted; the planning warning rides INSIDE
-    // the JSON payload, so the whole result stays parseable.
-    const secondTodos = [
-      { content: 'Step one', status: 'in_progress', activeForm: 'Doing step one' },
-      { content: 'Step two', status: 'in_progress', activeForm: 'Doing step two' },
-    ]
-    fx.scripts.push(toolUseTurn('t2', 'TodoWrite', JSON.stringify({ todos: secondTodos })), textTurn('warned'))
-    await sendAndWait(fx, id, frames, 'update the work', 2)
-
-    const second = parseToolResult<{ oldTodos: unknown[]; newTodos: unknown[]; warning?: string }>(
-      fx.requests[3],
-      't2',
-    )
-    expect(second.oldTodos).toEqual(firstTodos)
-    expect(second.newTodos).toEqual(secondTodos)
-    expect(second.warning).toBe('2 todos are in_progress; keep only one task in progress at a time.')
 
     // NotebookEdit reports the changed cell only (no whole-file bodies).
     fx.scripts.push(
       toolUseTurn('n1', 'NotebookEdit', JSON.stringify({ notebook_path: 'work.ipynb', cell_id: 'code1', new_source: 'print(2)\n' })),
       textTurn('edited'),
     )
-    await sendAndWait(fx, id, frames, 'edit the code cell', 3)
+    await sendAndWait(fx, id, frames, 'edit the code cell', 1)
 
-    const edited = parseToolResult<Record<string, unknown>>(fx.requests[5], 'n1')
+    const edited = parseToolResult<Record<string, unknown>>(fx.requests[1], 'n1')
     expect(edited).toEqual({
       new_source: 'print(2)\n',
       old_source: 'print(1)\n',
@@ -607,9 +575,9 @@ describe('native P1.6 tools end to end through SessionManager', () => {
       toolUseTurn('n2', 'NotebookEdit', JSON.stringify({ notebook_path: 'work.ipynb', cell_id: 'raw1', new_source: 'raw updated\n' })),
       textTurn('raw edited'),
     )
-    await sendAndWait(fx, id, frames, 'edit the raw cell', 4)
+    await sendAndWait(fx, id, frames, 'edit the raw cell', 2)
 
-    const rawEdited = parseToolResult<Record<string, unknown>>(fx.requests[7], 'n2')
+    const rawEdited = parseToolResult<Record<string, unknown>>(fx.requests[3], 'n2')
     expect(rawEdited).toMatchObject({
       cell_id: 'raw1',
       cell_type: 'raw',

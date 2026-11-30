@@ -98,7 +98,6 @@ import {
 } from './tools/mcp-resources.js'
 import { createWebFetchTool } from './tools/web-fetch.js'
 import { createWebSearchTool } from './tools/web-search.js'
-import { createTodoWriteTool } from './tools/todo-write.js'
 import { NativeTaskStore } from './task-store.js'
 import { createTaskCreateTool } from './tools/task-create.js'
 import type { ToolHookPort } from './tools/hook-port.js'
@@ -723,9 +722,6 @@ export class NativeSession implements NativeSessionCore {
   /** WebSearch is per-session so its `searchCount` counter is scoped to one
    *  conversation instead of being shared process-wide. */
   private readonly webSearchTool: ToolDef
-  /** TodoWrite is per-session because the tool instance owns the live todo
-   *  list; two sessions must never share tasks. */
-  private readonly todoWriteTool: ToolDef
   /** The Task* family's per-session store: the FULL task records (the client
    *  fold keeps only checklist fields). Rebuilt from the neutral log on
    *  resume/fork beside the pdf-budget rebuild; the four tools share it. */
@@ -1114,7 +1110,6 @@ export class NativeSession implements NativeSessionCore {
       auxLlm: opts.ports.auxLlm,
     })
     this.webSearchTool = createWebSearchTool()
-    this.todoWriteTool = createTodoWriteTool({ todos: [] })
     // Everything from here on is wrapped: the async startup passes below
     // (skill/command reload, MCP load) launch in-flight work, so any later
     // ctor throw must mark the stillborn session CLOSED — their in-flight
@@ -1122,8 +1117,8 @@ export class NativeSession implements NativeSessionCore {
     // ctor-throw closeAll guard. Opening the try ABOVE those launches makes
     // the closed-on-throw invariant structural, not comment-enforced.
     try {
-      // The Task* family rides alongside TodoWrite (the CLI carries both). The
-      // store is per-session; resume/fork rebuild it from the log below.
+      // The Task* family is the session's task-tracking surface (TodoWrite is
+      // retired). The store is per-session; resume/fork rebuild it from the log below.
       this.taskStore = new NativeTaskStore()
       // The CLI fires TaskCreated/TaskCompleted and WorktreeCreate/Remove from
       // INSIDE the tool implementations, not from the generic tool loop. The
@@ -2659,7 +2654,6 @@ export class NativeSession implements NativeSessionCore {
       ...this.opts.tools,
       this.webFetchTool,
       this.webSearchTool,
-      this.todoWriteTool,
       this.taskCreateTool,
       this.taskUpdateTool,
       this.taskGetTool,

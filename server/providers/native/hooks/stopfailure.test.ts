@@ -235,8 +235,8 @@ describe('StopFailure fires on a turn error (RS §3 / §9.1)', () => {
   it('last_assistant_message carries the last assistant text when a round preceded the error', async () => {
     const { dir } = await runErrorTurn({
       hooks: stopFailureHooks('', RECORD_INPUT),
-      rounds: [textAndToolTurn('assistant-round-1-text', 'tu-1', 'TodoWrite', {
-        todos: [{ content: 'task', status: 'pending', activeForm: 'Doing task' }],
+      rounds: [textAndToolTurn('assistant-round-1-text', 'tu-1', 'Glob', {
+        pattern: '**/*.ts',
       })],
     })
     const inputs = await recordedInputs(dir)

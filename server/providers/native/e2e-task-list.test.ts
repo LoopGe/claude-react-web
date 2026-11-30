@@ -163,12 +163,13 @@ describe('native Task* tools through the live client fold', () => {
       h.send('create a task')
       await vi.waitFor(() => expect(topLevelResults(h.frames)).toHaveLength(1), { timeout: 10_000 })
 
-      // Registration: the whole family rides the request tool list, and the
-      // legacy TodoWrite family stays registered alongside it.
+      // Registration: the whole Task* family rides the request tool list.
+      // TodoWrite is retired — it must NOT be registered.
       const toolNames = h.requests[0].tools.map((t) => t.name)
-      for (const name of ['TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TodoWrite']) {
+      for (const name of ['TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList']) {
         expect(toolNames).toContain(name)
       }
+      expect(toolNames).not.toContain('TodoWrite')
 
       // The real tool ran: the create's tool_result carries the assigned id.
       const createResult = toolResultBlock(h.frames, 'create-1')

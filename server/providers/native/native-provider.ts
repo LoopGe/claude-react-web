@@ -54,7 +54,6 @@ import { globTool } from './tools/glob.js'
 import { lsTool } from './tools/ls.js'
 import { notebookEditTool } from './tools/notebook-edit.js'
 import { askUserQuestionTool } from './tools/ask-user-question.js'
-import { TODO_WRITE_GUIDANCE } from './tools/todo-write.js'
 import { TASK_CREATE_GUIDANCE } from './tools/task-create.js'
 import { TASK_UPDATE_GUIDANCE } from './tools/task-update.js'
 import { TASK_GET_GUIDANCE } from './tools/task-get.js'
@@ -109,15 +108,19 @@ const SKILL_SECTION: PromptSection = { name: 'tool:Skill', order: 85, text: SKIL
 const WEB_FETCH_SECTION: PromptSection = { name: 'tool:WebFetch', order: 160, text: WEB_FETCH_GUIDANCE }
 const WEB_SEARCH_SECTION: PromptSection = { name: 'tool:WebSearch', order: 170, text: WEB_SEARCH_GUIDANCE }
 
-/** TodoWrite is a per-session factory too (the list lives in the session's
- *  tool instance), so its section rides the same explicit registration. */
-const TODO_WRITE_SECTION: PromptSection = { name: 'tool:TodoWrite', order: 180, text: TODO_WRITE_GUIDANCE }
+/** The Task* family's cross-tool planning nudge — the CLI's "# Using your
+ *  tools" wording, naming TaskCreate (the superior task-tracking surface that
+ *  replaced the retired TodoWrite). Registered in BOTH prompt variants beside
+ *  the Task* tool sections. */
+export const TASK_MANAGEMENT_GUIDANCE =
+  'Break down and manage your work with the TaskCreate tool. These tools are helpful for planning your work and helping the user track your progress. Mark each task as completed as soon as you are done with the task. Do not batch up multiple tasks before marking them as completed.'
+const TASK_MANAGEMENT_SECTION: PromptSection = { name: 'behavior:task-management', order: 180, text: TASK_MANAGEMENT_GUIDANCE }
 
-/** The Task* family is session-owned as well (the store lives in the session),
- *  so its four sections ride the same explicit registration as TodoWrite, in
- *  BOTH prompt variants — a subagent creates and updates tasks in the same
- *  session store. Order 180 matches the tools' promptOrder; the registry's
- *  name tie-break sequences the family deterministically beside TodoWrite. */
+/** The Task* family is session-owned (the store lives in the session), so its
+ *  four sections ride the same explicit registration, in BOTH prompt variants
+ *  — a subagent creates and updates tasks in the same session store. Order 180
+ *  matches the tools' promptOrder; the registry's name tie-break sequences the
+ *  family deterministically. */
 const TASK_CREATE_SECTION: PromptSection = { name: 'tool:TaskCreate', order: 180, text: TASK_CREATE_GUIDANCE }
 const TASK_UPDATE_SECTION: PromptSection = { name: 'tool:TaskUpdate', order: 180, text: TASK_UPDATE_GUIDANCE }
 const TASK_GET_SECTION: PromptSection = { name: 'tool:TaskGet', order: 180, text: TASK_GET_GUIDANCE }
@@ -154,7 +157,7 @@ function renderSystem(
   }
   registry.register(WEB_FETCH_SECTION)
   registry.register(WEB_SEARCH_SECTION)
-  registry.register(TODO_WRITE_SECTION)
+  registry.register(TASK_MANAGEMENT_SECTION)
   registry.register(TASK_CREATE_SECTION)
   registry.register(TASK_UPDATE_SECTION)
   registry.register(TASK_GET_SECTION)
