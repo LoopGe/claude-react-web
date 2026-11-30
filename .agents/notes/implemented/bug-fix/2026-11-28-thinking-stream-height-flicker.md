@@ -31,16 +31,25 @@ shift). Diagnosing it required a ResizeObserver probe registered AFTER the
 machinery's observer (so it reads post-pin, pre-paint geometry) — a rAF probe
 alone reads pre-pin state and misleads.
 
+A residual ±0.5px shimmer remained after the big dip was gone, and it had a
+third cause: **`scrollHeight` is integer-rounded while the content height is
+fractional** (line heights). Measured: the card-bottom drift equalled
+`fractionalCardHeightDelta − integerScrollHeightDelta` exactly on every clean
+growth step. The browser also rounds `scrollTop` to whole pixels at dpr=1
+(verified: setting `scrollTop = 1018.234` lands at `1018`), so a fractional pin
+cannot align the fractional card bottom — the height itself must be integer.
+
 ## Decision
 
 Two changes, both required together:
 
 - `AnimatedCollapse.nativeSnapHeight` (default false; threaded through
-  `AnimatedDetails`; `ThinkingBody` passes `live`): a snap-mode open body tracks
-  content height NATIVELY (auto) instead of pinning a copy, so the row grows in
-  the SAME commit as its content. The open/close fold still pins explicitly
-  (`animateHeight`); `animateResize` and the default snap pin are unchanged. Same
-  contract as the existing nested-collapse auto path.
+  `AnimatedDetails`; `ThinkingBody` passes `live`): a synchronous `useLayoutEffect`
+  keyed on `children` re-pins the open body to `content.offsetHeight`
+  (device-snapped) in the SAME commit that changes the content, instead of waiting
+  for the ResizeObserver snap-follow (one broadcast late). The open/close fold
+  still owns the height while animating; `animateResize` and the default
+  observer-only pin are unchanged.
 - The item-list growth pin no longer stands down during a follow owner: it calls
   `pinToBottom(scroller, { allowDuringAnimation: true, delivery:
   'next-observation' })`, exactly like the synchronous append pin. Safe for the
@@ -52,14 +61,21 @@ Two changes, both required together:
 
 - Fixing only the follow-pin stand-down: the pinned body still grows a rendering
   step late, so the observer fires after the growth painted — dip remains.
-- Fixing only the body height (auto): the observer fires same-frame but stands
-  down during the follow owner — dip remains.
+- An AUTO body (the first iteration of `nativeSnapHeight`): removed the observer
+  lag so the big dip went away, but the fractional auto height left the ±0.5px
+  `scrollHeight`-rounding shimmer. Replaced by the synchronous INTEGER pin.
+- Fractional pinning (pin `scrollTop` to the fractional content bottom): verified
+  impossible at dpr=1 — the browser rounds `scrollTop` to whole pixels, so the
+  fractional card bottom cannot be aligned; the height must be integer instead.
 - A bottom-stack spacer debounce (an earlier hypothesis): the spacer transient
   misread is a separate turn-boundary phenomenon, not this per-flush growth dip.
 
 ## Consequences
 
-A `nativeSnapHeight` body carries no explicit height pin while open, so anything
-that previously read its `style.height` as the content height must read the used
-box instead (the fold already does, via `currentBodyHeight`). Scoped to the
-streaming thinking row to keep the default pin contract everywhere else.
+A `nativeSnapHeight` body is re-pinned on every children commit (a layout effect
+per streaming flush), scoped to the streaming thinking row so the default
+observer-only pin contract holds everywhere else. The pin is device-snapped, so
+the card height is integer and matches the integer `scrollHeight` pin (no
+sub-pixel wobble); a one-off ±0.5px step can still appear at the `max-height` cap
+boundary where the card stops growing. The fold reads the used box
+(`currentBodyHeight`), unchanged.

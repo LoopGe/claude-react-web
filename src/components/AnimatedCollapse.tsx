@@ -125,16 +125,17 @@ interface AnimatedCollapseProps {
    *  Default false: for the ordinary content stretched to the body, the
    *  measured height IS the clamp and must never be adopted. */
   remeasureWhileClamped?: boolean
-  /** Track open-state content height NATIVELY (auto) instead of pinning a copy
-   *  via the ResizeObserver. A pin lands one observer broadcast after the content
-   *  grows, so the box — and the transcript row wrapping it — grows in a later
-   *  rendering step than the content commit; the transcript's item-list observer
-   *  then fires a frame after the growth painted, and the follow pin lands yet
-   *  another frame later (the streaming thinking block dips one growth-step low
-   *  each flush before snapping back). An auto box grows in the SAME commit as
-   *  its content, so the row height is current when the follow pin reads it. Only
-   *  for snap-mode bodies whose height churns while open (streaming thinking);
-   *  the open/close fold still pins explicitly. Default false keeps the pin. */
+  /** Re-pin the open body to its content's used height in the SAME commit that
+   *  changes the children (a synchronous layout effect), instead of waiting for
+   *  the ResizeObserver snap-follow. The observer pin lands one broadcast after
+   *  the content grows, so the wrapping transcript row grows a rendering step
+   *  late and the follow pin paints the streaming thinking block one growth-step
+   *  low each flush before snapping back. The pin stays device-snapped (integer
+   *  at dpr=1): an auto box would carry the content's fractional line height, and
+   *  the browser rounds scrollTop to whole pixels, so the card's fractional bottom
+   *  would wobble ±0.5px against the integer scrollHeight pin. Only for snap-mode
+   *  bodies whose height churns while open (streaming thinking); the open/close
+   *  fold still pins explicitly. Default false keeps the observer-only pin. */
   nativeSnapHeight?: boolean
 }
 
@@ -459,11 +460,7 @@ export function AnimatedCollapse({
       lastHeightRef.current = open ? nextHeight : 0
       const shouldAnimateInitialOpen = open && (appear || (!initiallyOpenRef.current && unmountOnExit))
       if (shouldAnimateInitialOpen) body.style.height = '0px'
-      else if (open && !nativeSnapHeight) pinBodyPx(body, nextHeight)
-      // nativeSnapHeight mounts open auto so the box tracks content in the same
-      // commit from the first flush (a mount pin would lag the first growth by one
-      // observer broadcast — see the snap-follow auto path).
-      else if (open) body.style.height = ''
+      else if (open) pinBodyPx(body, nextHeight)
       else body.style.height = '0px'
       body.style.opacity = open && !shouldAnimateInitialOpen ? '' : '0'
       if (shouldAnimateInitialOpen) animateHeight(0, nextHeight, true, true)
@@ -496,7 +493,26 @@ export function AnimatedCollapse({
 
     const startHeight = body.offsetHeight || lastHeightRef.current || content.scrollHeight
     animateHeight(startHeight, 0, false, true)
-  }, [animateHeight, appear, nativeSnapHeight, open, rendered, standDown, unmountOnExit])
+  }, [animateHeight, appear, open, rendered, standDown, unmountOnExit])
+
+  // nativeSnapHeight: re-pin the body to the content's used height in the SAME
+  // commit that changes the children (every streaming flush), not from the
+  // ResizeObserver below — that lands one broadcast late, so the wrapping
+  // transcript row grows a rendering step after the content and the follow pin
+  // paints a stale frame (the big per-flush dip). The pin is device-snapped
+  // (integer at dpr=1): an auto box would carry the content's fractional line
+  // height, and since the browser rounds scrollTop to whole pixels the card's
+  // fractional bottom would wobble ±0.5px against the integer scrollHeight pin
+  // (the residual 1–2px shimmer). Integer height + synchronous commit removes
+  // both. The open/close fold still owns the height while animating.
+  useLayoutEffect(() => {
+    if (!nativeSnapHeight || !open || !rendered) return
+    if (animatingRef.current) return
+    const body = bodyRef.current
+    const content = contentRef.current
+    if (!body || !content || !isRendered(content)) return
+    pinBodyPx(body, content.offsetHeight)
+  }, [children, nativeSnapHeight, open, rendered])
 
   // Apply / drop aria-hidden AFTER the height effect above, so `animatingRef`
   // already reflects a fold that just started. See hideClosedBody for why the
@@ -592,10 +608,8 @@ export function AnimatedCollapse({
         // difference on the next growth, and an animateResize body needs a pin
         // to tween FROM (the ToolGroupCard's member-append glide). So a body
         // left unpinned by a release — or by standDown, in the rendered case
-        // that let this measurement through — gets its pin back here. A
-        // nativeSnapHeight body stays auto so its box keeps tracking content in
-        // the SAME commit (see below).
-        if (!nativeSnapHeight && body.style.height === '' && measured.height > 0) pinBodyPx(body, measured.height)
+        // that let this measurement through — gets its pin back here.
+        if (body.style.height === '' && measured.height > 0) pinBodyPx(body, measured.height)
         return
       }
       lastHeightRef.current = measured.height
@@ -619,20 +633,12 @@ export function AnimatedCollapse({
         // natural height. fade=false — opacity belongs to the open/close beat,
         // not layout motion.
         animateHeight(currentHeight, measured.height, true, false, 'resize')
-      } else if (nativeSnapHeight) {
-        // nativeSnapHeight: track the content NATIVELY (auto) rather than pinning
-        // a copy of its height. A pin is written by THIS observer, one broadcast
-        // after the content grew, so the wrapping transcript row grows a rendering
-        // step late and the follow pin paints the streaming thinking block one
-        // growth-step low each flush before it snaps back. An auto box grows in
-        // the SAME commit as its content. The open/close fold still pins
-        // explicitly (animateHeight) — same contract as the nested-collapse auto
-        // path above.
-        body.style.transition = 'none'
-        if (body.style.height !== '') body.style.height = ''
       } else {
         // Snap-follow. Clear any transition the torn-down tween left on the
-        // element so the jump is truly instant.
+        // element so the jump is truly instant. (A nativeSnapHeight body is
+        // normally already pinned to this height by the synchronous children
+        // effect, so this branch is reached only for a content change that did
+        // not change the children identity — still device-snapped integer.)
         body.style.transition = 'none'
         pinBodyPx(body, measured.height)
       }
@@ -644,7 +650,7 @@ export function AnimatedCollapse({
     // post-reopen observation read as "continuous".
     lastResizeAtRef.current = -Infinity
     return () => observer.disconnect()
-  }, [animateHeight, animateResize, cleanupAnimation, nativeSnapHeight, open, remeasureWhileClamped, rendered, unmountOnExit])
+  }, [animateHeight, animateResize, cleanupAnimation, open, remeasureWhileClamped, rendered, unmountOnExit])
 
   useEffect(() => () => cleanupAnimation(), [cleanupAnimation])
 
@@ -675,8 +681,9 @@ interface AnimatedDetailsProps extends Omit<DetailsHTMLAttributes<HTMLDetailsEle
   contentClassName?: string
   durationMs?: number
   onOpenChange?: (open: boolean) => void
-  /** See AnimatedCollapse.nativeSnapHeight — track open content height natively
-   *  (auto) so a streaming row grows in the same commit as its content. */
+  /** See AnimatedCollapse.nativeSnapHeight — re-pin open content height
+   *  synchronously in the children commit so a streaming row grows in the same
+   *  frame as its content (integer height, no observer lag). */
   nativeSnapHeight?: boolean
 }
 
