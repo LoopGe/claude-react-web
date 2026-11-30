@@ -141,7 +141,8 @@ server API for a marginal gain over the existing Stop affordance.
   mid-turn image send docks as a card ("queued image note · 1 image · Queued")
   with zero `.msg-queued` transcript bubbles; at turn end the card leaves and
   the bubble lands at the transcript tail as the next turn starts. Zero
-  uncaught page errors. Screenshots kept in the plan workspace during review.
+  uncaught page errors. Screenshots were captured in the plan workspace
+  during review.
 
 ## Related
 
