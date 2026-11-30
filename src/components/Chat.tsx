@@ -1659,7 +1659,7 @@ export const Chat = memo(function Chat({
     // immediately instead of text-only until materialization. Pure; refs are
     // ready past the pending/failed gates above. Reused for the POST below.
     const outgoing = buildOutgoingBody(full, pastedImages.images, fileDrafts.ready)
-    const pendingId = insertUserMessage('content' in outgoing ? outgoing.content : outgoing.text)
+    const pendingId = insertUserMessage('content' in outgoing ? outgoing.content : outgoing.text, workingRef.current)
     // Idempotency key for the POST (spec §8.3): the optimistic placeholder id.
     // Every send now inserts a placeholder (a text-less images/files-only send
     // carries the attachment array), so the key is always the placeholder id.

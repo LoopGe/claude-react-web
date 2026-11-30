@@ -990,12 +990,6 @@ export const Composer = memo(function Composer({
       </div>,
     )
   }
-  // Queued-not-published prompts wait here (above the editor) until the SDK
-  // consumes them — closer to sending than a scheduled future send, so the
-  // row precedes the scheduled-sends chips.
-  if (queuedMessages.length > 0) {
-    composerRows.push(<QueuedMessages key="queued-messages" items={queuedMessages} />)
-  }
   if ((pendingScheduled.length > 0 || deferredScheduled.length > 0 || failedScheduled.length > 0) && scheduled) {
     composerRows.push(
       <div className="scheduled-sends" key="scheduled-sends">
@@ -1119,6 +1113,12 @@ export const Composer = memo(function Composer({
     >
       <div className="composer-card">
       <div className="composer-main">
+        {/* Queued prompts mount/unmount INSTANTLY, outside the collapse: the
+            card and the materialized transcript bubble must swap in one
+            commit — an exit tween here would keep the card mounted (prompt
+            visible in both places) for the tween's duration. Per-card
+            chip-enter still animates the entrance. */}
+        {queuedMessages.length > 0 && <QueuedMessages items={queuedMessages} />}
         {/* Rows above the editor. One AnimatedCollapse owns their height, so a
             row appearing or disappearing tweens instead of jumping the card —
             and it renders the same `composerRows` array its `open` is derived

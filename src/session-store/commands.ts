@@ -29,7 +29,7 @@ export interface SessionCommands {
    *  block array (text + image refs + files) from `buildOutgoingBody`. Carrying
    *  the array means the placeholder renders its images/files immediately,
    *  including through the queued-not-published window before materialization. */
-  insertUserMessage(content: string | OutgoingContentBlock[]): string
+  insertUserMessage(content: string | OutgoingContentBlock[], midTurn?: boolean): string
   /** Mark an optimistic user message as accepted by the REST send endpoint.
    *  Clears the local "sending" spinner using the server-side uuid; the
    *  later WS echo/replay/result still performs final reconciliation. */
@@ -50,7 +50,7 @@ export interface SessionCommands {
  *  mutation, so this factory introduces no new state path. */
 export function createSessionCommands(store: SessionStore): SessionCommands {
   return {
-    insertUserMessage(content: string | OutgoingContentBlock[]): string {
+    insertUserMessage(content: string | OutgoingContentBlock[], midTurn?: boolean): string {
       const pendingId = `optimistic:${randomId()}`
       const message: SdkMessage = {
         type: 'user',
@@ -59,7 +59,7 @@ export function createSessionCommands(store: SessionStore): SessionCommands {
       }
       // Clear any prompt suggestion when the user sends a new message
       store.dispatch({ type: 'PROMPT_SUGGESTION', suggestion: null })
-      store.dispatch({ type: 'OPTIMISTIC_USER_MESSAGE', message })
+      store.dispatch({ type: 'OPTIMISTIC_USER_MESSAGE', message, midTurn })
       return pendingId
     },
 

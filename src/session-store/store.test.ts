@@ -499,6 +499,24 @@ describe('SessionStore: queued placeholder chronological placement', () => {
     expect(snap.queuedItems).toEqual([])
   })
 
+  it('mid-turn sending placeholder docks; idle sending placeholder stays in the render merge', () => {
+    // A send made while a turn runs will not be consumed synchronously — its
+    // optimistic bubble must wait above the composer, not flash in the list
+    // for the POST round-trip. An idle send keeps the instant bubble.
+    const mid = new SessionStore('s-place-midturn-sending')
+    seed(mid)
+    mid.dispatch({ type: 'OPTIMISTIC_USER_MESSAGE', message: userMsg('opt-mid', 'hi'), midTurn: true })
+    const midSnap = mid.getSnapshot()
+    expect(midSnap.queuedItems.map((i) => i.id)).toEqual(['opt-mid'])
+    expect(midSnap.items.some((i) => i.id === 'opt-mid')).toBe(false)
+    const idle = new SessionStore('s-place-idle-sending')
+    seed(idle)
+    idle.dispatch({ type: 'OPTIMISTIC_USER_MESSAGE', message: userMsg('opt-idle', 'hi') })
+    const idleSnap = idle.getSnapshot()
+    expect(idleSnap.items.some((i) => i.id === 'opt-idle')).toBe(true)
+    expect(idleSnap.queuedItems).toEqual([])
+  })
+
   it('consumed placeholder (echo pending) stays in the render merge', () => {
     const store = new SessionStore('s-place-consumed')
     seed(store)

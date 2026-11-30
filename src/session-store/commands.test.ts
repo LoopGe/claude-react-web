@@ -89,6 +89,15 @@ describe('createSessionCommands', () => {
     expect(store.getState().intent.pendingPlaceholders.has('server-uuid-1')).toBe(true)
   })
 
+  it('insertUserMessage(content, midTurn) docks the sending placeholder', () => {
+    const store = new SessionStore('s-cmds-midturn')
+    const cmds = createSessionCommands(store)
+    const pid = cmds.insertUserMessage('hello', true)
+    const snap = store.getSnapshot()
+    expect(snap.queuedItems.some((it) => it.id === pid)).toBe(true)
+    expect(snap.items.some((it) => it.id === pid)).toBe(false)
+  })
+
   it('insertUserMessage carries a multimodal array through insert and ack (queued bubble shows images)', () => {
     const store = new SessionStore('s-cmds-multimodal')
     const cmds = createSessionCommands(store)

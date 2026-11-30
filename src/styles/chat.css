@@ -1255,6 +1255,12 @@ button.chat-empty-env-chip:hover {
 .composer-main .composer-expanded-tabs {
   padding-top: var(--space-2);
 }
+/* The queued slot lives OUTSIDE the rows collapse (instant unmount), so it
+   owns its own gap to whatever follows — the collapse content's padding
+   tweens to zero when no other row is open. */
+.composer-main .queued-messages {
+  margin-bottom: var(--space-2);
+}
 /* The rows are one AnimatedCollapse, so they are a single flex item. This
    content box owns BOTH spacings: `gap` between rows, and `padding-bottom` for
    the gap to the editor (the latter would otherwise be .composer-main's flex

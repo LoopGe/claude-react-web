@@ -67,6 +67,13 @@ describe('QueuedMessages', () => {
     expect(container.querySelectorAll('.queued-msg-badge')).toHaveLength(0)
   })
 
+  it('labels a still-sending dock card Sending', () => {
+    const { container } = render(
+      <QueuedMessages items={[{ ...queuedItem('q1', 'hi'), sending: true }]} />,
+    )
+    expect(container.querySelector('.queued-msg-status')!.textContent).toBe('Sending')
+  })
+
   it('attachment-only summary names every attachment kind', () => {
     const { container } = render(
       <QueuedMessages items={[queuedItem('q1', [imageBlock, fileBlock, fileBlock])]} />,

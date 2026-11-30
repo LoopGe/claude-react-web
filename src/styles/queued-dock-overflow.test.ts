@@ -8,7 +8,9 @@ import { readFileSync } from 'node:fs'
 const css = readFileSync(new URL('./chat.css', import.meta.url), 'utf8')
 
 function block(sel: string): string {
-  const m = css.match(new RegExp(`\\${sel}\\s*\\{([^}]*)\\}`))
+  // Anchor at line start: scoped variants (`.composer-main .queued-messages`)
+  // must not shadow the base rule.
+  const m = css.match(new RegExp(`(?:^|\\n)\\${sel}\\s*\\{([^}]*)\\}`))
   expect(m, `${sel} rule exists`).not.toBeNull()
   return m![1]!
 }

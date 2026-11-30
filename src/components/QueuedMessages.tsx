@@ -56,7 +56,7 @@ export const QueuedMessages = memo(function QueuedMessages({ items }: { items: T
             {summary === null && files > 0 && (
               <span className="queued-msg-badge"><IconPaperclip size={12} aria-hidden />{files}</span>
             )}
-            <span className="queued-msg-status">Queued</span>
+            <span className="queued-msg-status">{item.sending ? 'Sending' : 'Queued'}</span>
           </div>
         )
       })}

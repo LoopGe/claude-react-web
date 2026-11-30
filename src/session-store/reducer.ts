@@ -64,7 +64,7 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
     case 'MESSAGE':
       return applyMessage(state, action.message)
     case 'OPTIMISTIC_USER_MESSAGE':
-      return applyOptimisticUserMessage(state, action.message)
+      return applyOptimisticUserMessage(state, action.message, action.midTurn)
     case 'ACK_USER_MESSAGE':
       return ackUserMessage(state, action.pendingId, action.serverUuid, action.receivedAt)
     case 'ROLLBACK_OPTIMISTIC_USER_MESSAGE': {

@@ -41,12 +41,22 @@ then splits it on one predicate — an INTENT placeholder whose
   re-trigger the title call from a second send while the first is still
   docked. The render/export fork is a single point, not per-consumer guards.
 
-**Only acked-queued intent placeholders move.** Pre-ack `sending` optimistics,
-acked-`consumed` placeholders awaiting their materialization echo, and ALL
-mirror items stay in the transcript — including a requeued steered message,
-which derives `queued` but is published history with a seq. This keeps the
-consumed→echo window gap-free (the bubble is already in the list when the
-echo lands) and leaves steering semantics untouched.
+**Only intent placeholders awaiting model intake move.** Acked-`consumed`
+placeholders awaiting their materialization echo and ALL mirror items stay in
+the transcript — including a requeued steered message, which derives `queued`
+but is published history with a seq. This keeps the consumed→echo window
+gap-free (the bubble is already in the list when the echo lands) and leaves
+steering semantics untouched.
+
+**A mid-turn send's pre-ack `sending` placeholder docks too.** The first cut
+docked only acked-`queued` placeholders, and a frame-level browser probe
+measured the consequence: the optimistic bubble flashed in the transcript for
+the POST round-trip (7–16 ms) before jumping to the dock. The insert now
+stamps `sentMidTurn` from the sender's turn state (`workingRef` /
+`session.working`), and the partition docks `sending && sentMidTurn`
+placeholders as well — an idle send keeps its instant bubble because its
+placeholder is un-stamped. The dock card labels a still-sending entry
+`Sending` and an acked-queued one `Queued`.
 
 **`QueuedMessages` is a composer row, not a transcript row.** A compact card
 per prompt (clock icon, two-line raw-text clamp, image/file count badges,
@@ -57,7 +67,14 @@ radius role (`--radius-md`, pinned in `radius-roles.test.ts`), theme vars only.
 The column caps at 240px and scrolls (`overflow-y: auto`, pinned in
 `queued-dock-overflow.test.ts`): the dock never shrinks inside the bottom
 stack's 45% cap, so a deep queue must scroll in place instead of clipping its
-oldest cards above the panel top. The dock's height rides the existing
+oldest cards above the panel top. **The slot mounts and unmounts INSTANTLY,
+outside the `composerRows` AnimatedCollapse**: the probe measured a ~210 ms
+window where the materialized transcript bubble and the dock card were both
+on screen, because the collapse's exit tween keeps its children mounted for
+the tween. As a direct child of `.composer-main` the card swaps with the
+bubble in one commit (per-card `chip-enter` still animates the entrance);
+`Composer.test.tsx` pins the structure, since happy-dom never runs the tween.
+The dock's height rides the existing
 `bottomStackHeight` ResizeObserver → scroll-padding machinery, so no new
 scroll coupling. The Side Chat drawer (its own session/store, same optimistic
 send commands) renders the same component in its footer. No per-card cancel:

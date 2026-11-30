@@ -42,7 +42,7 @@ import { stampMessageConsumed, stampMessageSteered } from './transcript-log'
  *
  *  Stamps `sending: true` (drives the bubble spinner) and `receivedAt` (so
  *  the timestamp shows immediately, before the server broadcast). */
-export function applyOptimisticUserMessage(state: SessionState, message: SdkMessage): SessionState {
+export function applyOptimisticUserMessage(state: SessionState, message: SdkMessage, midTurn?: boolean): SessionState {
   const mirror = state.mirror
   // Build the placeholder TranscriptItem. Compact-summary identity comes
   // from the frame marker alone, so no predecessor context is needed.
@@ -74,6 +74,7 @@ export function applyOptimisticUserMessage(state: SessionState, message: SdkMess
     ...item,
     sending: true,
     receivedAt: item.receivedAt ?? Date.now(),
+    ...(midTurn ? { sentMidTurn: true } : {}),
   }
   const next = new Map(state.intent.pendingPlaceholders)
   next.set(placeholder.id, placeholder)

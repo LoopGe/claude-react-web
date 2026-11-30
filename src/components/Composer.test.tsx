@@ -1481,4 +1481,22 @@ describe('Composer queued messages row', () => {
     const { container } = render(<Composer {...defaultProps} />)
     expect(container.querySelector('.queued-messages')).toBeNull()
   })
+
+  it('unmounts the queued row immediately when the queue clears (no exit tween)', () => {
+    // The dock card and the materialized transcript bubble must swap in ONE
+    // commit: a collapse exit tween keeping the card mounted would render the
+    // prompt in both places for the tween's duration.
+    const { container, rerender } = render(
+      <Composer {...defaultProps} queuedMessages={[queuedItem('q1', 'hello')]} />,
+    )
+    expect(container.querySelector('.queued-msg')).toBeTruthy()
+    // Structural pin: the collapse's exit tween keeps its CHILDREN mounted for
+    // the tween, so the queued slot must not be one of them (happy-dom never
+    // runs the tween, so only the structure discriminates here; the browser
+    // probe pins the timing).
+    expect(container.querySelector('.composer-rows .queued-messages')).toBeNull()
+    expect(container.querySelector('.composer-main > .queued-messages')).toBeTruthy()
+    rerender(<ToastProvider><Composer {...defaultProps} queuedMessages={[]} /></ToastProvider>)
+    expect(container.querySelector('.queued-msg')).toBeNull()
+  })
 })

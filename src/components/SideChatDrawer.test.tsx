@@ -276,6 +276,32 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
     expect(container.querySelector('.side-chat-drawer-footer .queued-msg')!.textContent).toContain('send me')
   })
 
+  it('docks a mid-turn send before the ack (no transcript flash)', async () => {
+    const session = makeSession({ working: true, workingSince: Date.now() })
+    const props = makeProps({ session })
+    seedPage(session.id, [])
+    const { container } = render(<SideChatDrawer {...props} />)
+    await act(() => sleep(50))
+    const editor = container.querySelector('[contenteditable="true"]') as HTMLElement
+    await act(() => {
+      editor.textContent = 'mid turn send'
+      editor.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    let resolvePost!: (v: unknown) => void
+    postMock.mockImplementationOnce(() => new Promise((r) => { resolvePost = r }))
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter', bubbles: true })
+      await sleep(30)
+    })
+    // Pre-ack: the sending placeholder waits in the dock, not in the list.
+    expect(container.querySelector('.side-chat-drawer-footer .queued-msg')!.textContent).toContain('mid turn send')
+    expect(getSessionStore(session.id).getSnapshot().items.length).toBe(0)
+    await act(async () => {
+      resolvePost({ ok: true, message: { uuid: 'srv-mid', receivedAt: 1 } })
+      await sleep(30)
+    })
+  })
+
   it('suppresses the side empty state while a queued prompt is docked', async () => {
     const props = makeProps()
     seedPage(props.session.id, [])

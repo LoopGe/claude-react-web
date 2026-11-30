@@ -48,6 +48,11 @@ export interface TranscriptItem {
    *  Derived purely from the message's receivedAt/consumedAt in
    *  toTranscriptItem so it stays correct across replay without extra state. */
   deliveryStatus?: 'queued' | 'consumed' | 'injecting' | 'injected'
+  /** Stamped at optimistic insert when a turn was already running: the send
+   *  cannot be consumed synchronously, so its `sending` placeholder waits in
+   *  the composer dock instead of flashing in the transcript for the POST
+   *  round-trip. Idle sends leave it unset (instant bubble). */
+  sentMidTurn?: boolean
 }
 
 export type SubagentStatus = 'running' | 'background' | 'pending' | 'dismissed' | 'done' | 'rejected' | 'interrupted'
@@ -697,7 +702,7 @@ export interface SessionState {
 export type SessionAction =
   | { type: 'REPLAY_REPLACE'; messages: SdkMessage[]; permissions: PermissionRequest[] }
   | { type: 'MESSAGE'; message: SdkMessage }
-  | { type: 'OPTIMISTIC_USER_MESSAGE'; message: SdkMessage }
+  | { type: 'OPTIMISTIC_USER_MESSAGE'; message: SdkMessage; midTurn?: boolean }
   /** The REST send endpoint accepted an optimistic user message and returned
    *  the server-side uuid. Clears the local sending spinner immediately while
    *  keeping the id in pendingUserMessageIds until the WS echo/replay/result

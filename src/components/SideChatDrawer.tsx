@@ -202,7 +202,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
     // the full outgoing content (text + image refs) so a queued mid-turn send
     // renders its images before materialization (no text-only '(image)' stand-in).
     const outgoing = buildOutgoingBody(text, pastedImages.images)
-    const pendingId = insertUserMessage('content' in outgoing ? outgoing.content : outgoing.text)
+    const pendingId = insertUserMessage('content' in outgoing ? outgoing.content : outgoing.text, session.working)
     try {
       const res: SendMessageResponse = await api.post<SendMessageResponse>(
         `/sessions/${session.id}/messages`,

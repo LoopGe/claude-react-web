@@ -230,7 +230,10 @@ export class SessionStore {
     const queuedItems: TranscriptItem[] = []
     const queuedIds = new Set<string>()
     for (const ph of intent.pendingPlaceholders.values()) {
-      if (ph.deliveryStatus === 'queued') {
+      // A mid-turn send's pre-ack `sending` placeholder docks too: the model
+      // cannot take it synchronously, so listing it for the POST round-trip
+      // would flash a bubble that then jumps to the dock.
+      if (ph.deliveryStatus === 'queued' || (ph.sending === true && ph.sentMidTurn === true)) {
         queuedItems.push(ph)
         queuedIds.add(ph.id)
       }
