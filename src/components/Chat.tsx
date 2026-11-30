@@ -52,6 +52,7 @@ import { snapshotDiffResource } from '../../shared/resource-address'
 import { openMentionResource } from '../utils/mention-resource'
 import { PinnedUserMessageHeader } from './PinnedUserMessageHeader'
 import { PinnedMessageStore } from '../utils/pinned-message-store'
+import { mergeOutlineRows, type LoadedUserRow } from '../utils/outline-merge'
 import { api } from '../hooks/useApi'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { useSessionStreamError } from '../session-sync/useSessionStreamError'
@@ -600,10 +601,20 @@ export const Chat = memo(function Chat({
   // Full list of rendered user messages, lifted from MessageList for the
   // pinned-header dropdown. Dedup is done in MessageList (length+ids), so a
   // setState here only fires when the set genuinely changed.
-  const [userMessages, setUserMessages] = useState<{ id: string; text: string; index: number }[]>([])
-  const handleUserMessagesChange = useCallback((msgs: { id: string; text: string; index: number }[]) => {
+  const [userMessages, setUserMessages] = useState<LoadedUserRow[]>([])
+  const handleUserMessagesChange = useCallback((msgs: LoadedUserRow[]) => {
     setUserMessages(msgs)
   }, [])
+  // The pinned dropdown is the SERVER outline merged with the loaded rows:
+  // the outline carries every prompt in the session (plus each span's
+  // bounded answer), the loaded rows supply the navigator id/index. When the
+  // outline is absent (fetch failed / not yet landed) this degrades to
+  // today's loaded-window list.
+  const outline = useSessionField(session.id, 'outline')
+  const pinnedMessageRows = useMemo(
+    () => mergeOutlineRows(outline, userMessages),
+    [outline, userMessages],
+  )
   // In-panel resume picker (variant="panel"). Only renders when this panel
   // is the resume target; the global / empty-state flow uses the App-root
   // modal instead. Mounted conditionally like the git overlay, so the
@@ -2981,7 +2992,8 @@ export const Chat = memo(function Chat({
               key="pinned"
               store={pinnedStore}
               clearing={effectiveClearing}
-              userMessages={userMessages}
+              userMessages={pinnedMessageRows}
+              omittedCount={outline?.omittedCount ?? 0}
               onJumpTo={(id) => {
                 const msg = userMessages.find((m) => m.id === id)
                 if (msg) scrollNavRef.current?.to(msg.index)

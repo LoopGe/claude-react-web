@@ -6,19 +6,25 @@ import { useRef } from 'react'
 import { useSyncExternalStore } from 'react'
 import { useIsPresent } from 'motion/react'
 import type { PinnedMessageStore, PinnedSnapshot } from '../utils/pinned-message-store'
-import { PinnedUserMessage, type PinnedUserMessageInfo } from './PinnedUserMessage'
+import { PinnedUserMessage } from './PinnedUserMessage'
+import type { PinnedMessageRow } from '../utils/outline-merge'
 
 export function PinnedUserMessageHeader({
   store,
   clearing,
   userMessages,
   onJumpTo,
+  onPreview,
+  omittedCount,
   onClick,
 }: {
   store: PinnedMessageStore
   clearing?: boolean
-  userMessages: PinnedUserMessageInfo[]
+  userMessages: PinnedMessageRow[]
   onJumpTo: (id: string) => void
+  onPreview?: (uuid: string) => void
+  /** Questions dropped from the outline's tail window (oldest first). */
+  omittedCount?: number
   onClick: () => void
 }) {
   const isPresent = useIsPresent()
@@ -40,6 +46,8 @@ export function PinnedUserMessageHeader({
       userMessages={userMessages}
       activeId={current.info.id}
       onJumpTo={onJumpTo}
+      onPreview={onPreview}
+      omittedCount={omittedCount}
       onClick={onClick}
     />
   )

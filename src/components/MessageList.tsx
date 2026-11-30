@@ -277,7 +277,7 @@ interface Props {
    *  pinned-header dropdown to list every question for direct jump. Fires
    *  only when the list identity changes (length + every id), not on every
    *  render. */
-  onUserMessagesChange?: (msgs: { id: string; text: string; index: number }[]) => void
+  onUserMessagesChange?: (msgs: { id: string; text: string; index: number; uuid: string | null }[]) => void
   /** Override the empty-state content shown when there are no messages and
    *  replay is ready. Defaults to a generic "Type a message below to start
    *  the conversation." prompt. Side Chat overrides this to communicate the
@@ -1198,7 +1198,7 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
   }, [turnFinalAssistantIndices])
   // Cache of the last lifted user-message list, for dedup (see the effect
   // below). Declared before the effect that reads it.
-  const userMsgListRef = useRef<{ id: string; text: string; index: number }[]>([])
+  const userMsgListRef = useRef<{ id: string; text: string; index: number; uuid: string | null }[]>([])
 
   // Lift the full user-message list {id, text} to the parent for the
   // pinned-header dropdown. Dedup by length + ids so we only re-emit when the
@@ -1208,10 +1208,16 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
     if (!onUserMessagesChange) return
     const msgs = userMsgIndices.map((idx) => {
       const it = renderableItems[idx]
-      return { id: it.id, text: extractUserText(it.msg) ?? '', index: idx }
+      const uuid = (it.msg as { uuid?: unknown }).uuid
+      return {
+        id: it.id,
+        text: extractUserText(it.msg) ?? '',
+        index: idx,
+        uuid: typeof uuid === 'string' ? uuid : null,
+      }
     })
     const prev = userMsgListRef.current
-    if (prev.length === msgs.length && prev.every((p, i) => p.id === msgs[i].id && p.text === msgs[i].text && p.index === msgs[i].index)) {
+    if (prev.length === msgs.length && prev.every((p, i) => p.id === msgs[i].id && p.text === msgs[i].text && p.index === msgs[i].index && p.uuid === msgs[i].uuid)) {
       return
     }
     userMsgListRef.current = msgs

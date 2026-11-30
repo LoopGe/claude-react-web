@@ -1,0 +1,102 @@
+// Merge the server outline (whole-session, the ONLY source of a span's
+// response) with the rows currently loaded in the transcript (the only source
+// of a navigable item id + Virtuoso index). Exactly one row per prompt:
+//   · outline entry + loaded row with the same uuid → the loaded id/index;
+//   · outline entry alone → listed but not navigable (preview overlay path);
+//   · loaded row the outline does not know (snapshot lag) → appended, so a
+//     just-sent question never disappears for the length of one fetch;
+//   · no outline at all → today's behaviour (loaded rows only).
+
+import { buildPreview, OUTLINE_PREVIEW_LIMIT, type SessionOutlineSnapshot } from '../../shared/session-outline'
+
+/** A rendered user row lifted out of MessageList. */
+export interface LoadedUserRow {
+  /** TranscriptItem id — the ScrollNavigator target. */
+  id: string
+  uuid: string | null
+  text: string
+  /** Renderable-item index, passable to ScrollNavigator.to. */
+  index: number
+}
+
+export interface PinnedMessageRow {
+  /** Stable list key + navigator id. */
+  id: string
+  uuid: string | null
+  seq: number | null
+  /** Bounded prompt preview (80 chars). */
+  text: string
+  /** Bounded response preview (120 chars); '' when the span has no answer. */
+  response: string
+  /** Null when the row is not on screen (outline-only). */
+  index: number | null
+  /** True when the transcript holds the row (click → scroll, not preview). */
+  loaded: boolean
+}
+
+function previewOf(text: string): string {
+  return buildPreview([text], OUTLINE_PREVIEW_LIMIT).text
+}
+
+export function mergeOutlineRows(
+  outline: SessionOutlineSnapshot | null,
+  loaded: readonly LoadedUserRow[],
+): PinnedMessageRow[] {
+  const entries = outline?.entries ?? []
+  if (entries.length === 0) {
+    return loaded.map((row) => ({
+      id: row.id,
+      uuid: row.uuid,
+      seq: null,
+      text: previewOf(row.text),
+      response: '',
+      index: row.index,
+      loaded: true,
+    }))
+  }
+
+  const byUuid = new Map<string, LoadedUserRow>()
+  for (const row of loaded) if (row.uuid) byUuid.set(row.uuid, row)
+  const used = new Set<LoadedUserRow>()
+
+  const rows: PinnedMessageRow[] = entries.map((entry) => {
+    const matched = entry.uuid ? byUuid.get(entry.uuid) : undefined
+    if (matched) used.add(matched)
+    return {
+      id: matched?.id ?? entry.uuid ?? `seq:${entry.seq}`,
+      uuid: entry.uuid,
+      seq: entry.seq,
+      text: entry.preview,
+      response: entry.response,
+      index: matched?.index ?? null,
+      loaded: matched !== undefined,
+    }
+  })
+
+  // Uuid-less rows cannot be joined by identity; match a loaded row to the
+  // first unused outline entry carrying the same preview, so a prompt without
+  // an SDK uuid does not render twice.
+  for (const row of loaded) {
+    if (row.uuid || used.has(row)) continue
+    const idx = rows.findIndex((r, i) => !r.loaded && r.uuid === null && r.text === previewOf(row.text) && entries[i]?.uuid == null)
+    if (idx >= 0) {
+      rows[idx] = { ...rows[idx], id: row.id, index: row.index, loaded: true }
+      used.add(row)
+    }
+  }
+
+  // Snapshot lag: a question the outline has not folded yet still shows.
+  for (const row of loaded) {
+    if (used.has(row)) continue
+    rows.push({
+      id: row.id,
+      uuid: row.uuid,
+      seq: null,
+      text: previewOf(row.text),
+      response: '',
+      index: row.index,
+      loaded: true,
+    })
+  }
+  return rows
+}
