@@ -91,6 +91,12 @@ const writeTree = async (root, files) => {
 }
 await writeTree(repoCwd, {
   '.gitignore': 'ignored.txt\nskipdir/\n',
+  // ---- mention-card E2E (file-reference.spec.ts "mention card" case) ----
+  // The file the MENTION session's second turn Bash-rms: the card row probes
+  // it live (subtitle 'docs'), the git-snapshot invalidation re-probes it
+  // after the rm (subtitle 'Not found'). Fresh mkdtemp repo per fixture
+  // process, so the deletion never poisons a rerun.
+  'docs/kept.md': 'keep me mentioned\n',
   'alpha.ts': "export const alpha = 'e2e-alpha-content'\n",
   'gamma.ts': 'export const gamma = 3\n',
   'src/beta.ts': 'export const beta = 2\n',
@@ -271,6 +277,23 @@ sessions.upsert({
   }])
   await sidecar.close({ strict: true })
 }
+// ---- mention-card E2E (file-reference.spec.ts "mention card" case) ----
+// A dedicated session (same rationale as the PDF/quote sessions: the default
+// handle never settles, so card tests need their own turn behavior). Its
+// handle settles every turn like the quote session AND, on the SECOND turn,
+// emits a Bash `rm docs/kept.md` tool_use + matching tool_result before the
+// result frame — the pump's mutating-tool detection then fires
+// scheduleGitBroadcast, and the spec proves the client's git-snapshot
+// invalidation chain (card flips to 'Not found' with no reload).
+const MENTION_SESSION_ID = '33333333-3333-4333-8333-333333333333'
+sessions.upsert({
+  id: MENTION_SESSION_ID,
+  provider: 'claude',
+  title: 'Mention cards',
+  cwd: repoCwd,
+  createdAt: now - 200,
+  lastActivityAt: now - 200,
+})
 await sessions.flush()
 
 // The select-to-quote spec reads the sent text back from the server's seq store
@@ -286,6 +309,8 @@ class FixtureHandle {
     this.cwd = opts.cwd ?? process.cwd()
     this.sessionId = opts.id
     this.autoSettle = opts.id === QUOTE_SESSION_ID
+    this.rmOnSecondTurn = opts.id === MENTION_SESSION_ID
+    this.turns = 0
     this.input = createPushable('fixture-input')
     this.output = createPushable('fixture-output')
     this.abortController = new AbortController()
@@ -301,12 +326,55 @@ class FixtureHandle {
   }
   enqueueUserMessage(message) {
     this.input.push(message)
-    if (this.autoSettle) {
+    if (this.rmOnSecondTurn) this.turns += 1
+    if (this.autoSettle || this.rmOnSecondTurn) {
       // Nothing iterates this input queue (no real SDK loop), so drain it to
       // simulate the prompt being read — otherwise queueDepth stays > 0 and the
       // pump's `moreQueued` keeps the session permanently working, stranding
       // every later send as queued-not-published (no seq for the oracle).
       this.input.clearQueue()
+      if (this.rmOnSecondTurn && this.turns === 2) {
+        // The frame pair the mention-card spec is built to react to: an
+        // assistant Bash tool_use (name ∈ MUTATING_TOOL_NAMES, `rm` fails the
+        // fail-closed isReadOnlyBash classifier) followed by the matching
+        // top-level tool_result (origin 'tool-result' — NOT dropped as a
+        // host-echo). The pump records the id from the assistant frame and,
+        // when the tool_result lands, fires scheduleGitBroadcast → debounced
+        // git-snapshot frame → the client's mention-stat invalidation.
+        // There is no real shell here, so the fake handle performs the
+        // mutation itself: the file must be gone BEFORE the invalidation's
+        // re-probe lands (deleting synchronously at emit time is strictly
+        // earlier than the debounced broadcast + fetch round-trip).
+        rmSync(join(this.cwd, 'docs', 'kept.md'), { force: true })
+        this.output.push({
+          type: 'assistant',
+          uuid: `rm-assistant-${this.sessionId}`,
+          parent_tool_use_id: null,
+          message: {
+            role: 'assistant',
+            content: [{
+              type: 'tool_use',
+              id: 'tu-e2e-rm',
+              name: 'Bash',
+              input: { command: 'rm docs/kept.md', description: 'Delete the mentioned file' },
+            }],
+          },
+        })
+        this.output.push({
+          type: 'user',
+          uuid: `rm-tool-result-${this.sessionId}`,
+          parent_tool_use_id: null,
+          message: {
+            role: 'user',
+            content: [{
+              type: 'tool_result',
+              tool_use_id: 'tu-e2e-rm',
+              content: 'deleted',
+              is_error: false,
+            }],
+          },
+        })
+      }
       // A non-empty success result (num_turns != 0) settles the turn; the pump
       // processes it on its next iteration, after the synchronous dispatch has
       // recorded the prompt's seq + broadcast.

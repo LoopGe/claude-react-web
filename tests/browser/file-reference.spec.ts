@@ -25,6 +25,11 @@ import { expect, test, type Page } from '@playwright/test'
 
 const E = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const F = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+// Mention-card session (app-panel-state-server.mjs MENTION_SESSION_ID): its
+// handle settles every turn and, on the SECOND turn, really deletes
+// docs/kept.md and emits the Bash tool_use + tool_result pair that drives the
+// pump's scheduleGitBroadcast — the invalidation feed this spec proves.
+const M = '33333333-3333-4333-8333-333333333333'
 
 async function openSession(page: Page, id: string) {
   const panel = page.locator(`[data-panel-id="${id}"]`)
@@ -443,6 +448,60 @@ test('reference: inline-flow visuals — paragraphs, long chip, indented code', 
     editorBox!.x + editorBox!.width + 1,
   )
   await clearEditor(page, F)
+
+  expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
+})
+
+test('reference: mention card row shows dir, flips to Not found after a Bash rm turn', async ({
+  page,
+}) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (err) => pageErrors.push(String(err)))
+
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  const showSidebar = page.getByRole('button', { name: 'Show sidebar' })
+  if (await showSidebar.isVisible()) await showSidebar.click()
+  await openSession(page, M)
+  const panel = page.locator(`[data-panel-id="${M}"]`)
+
+  // ---- turn 1: prose ending in the @docs/kept.md mention → live card row ----
+  await typeQuery(page, M, 'see ')
+  await page.keyboard.type('@kept')
+  await expect(pickerItem(page, 'docs/kept.md')).toBeVisible({ timeout: 10_000 })
+  await page.keyboard.press('Enter')
+  const chip = editor(page, M).locator('.file-mention-chip')
+  await expect(chip).toHaveText('@docs/kept.md')
+  // The pick closed the picker, so the next Enter is a SEND, not another pick.
+  await expect(picker(page)).toHaveCount(0)
+  await page.keyboard.press('Enter')
+
+  const sent = panel.locator('.msg.user', { hasText: 'see' })
+  await expect(sent).toBeVisible()
+  const card = page.locator('.msg-mention-row .mention-card')
+  await expect(card).toHaveCount(1)
+  await expect(card.locator('.file-card-name')).toHaveText('kept.md')
+  // The coalesced POST /mention-stat settles the subtitle to the real dir
+  // (proven end-to-end here; the card's geometry/classes are unit-pinned).
+  await expect.poll(
+    async () => (await card.locator('.file-card-sub').textContent()),
+    'probe settles to dir subtitle',
+  ).toBe('docs')
+
+  // ---- turn 2: the fixture handle emits Bash rm docs/kept.md + tool_result.
+  // The pump fires scheduleGitBroadcast; the git-snapshot frame must clear the
+  // hook's cache, re-register the row, and re-probe WITHOUT a reload. This is
+  // the whole invalidation chain the feature rests on. ----
+  await typeQuery(page, M, 'delete it')
+  await page.keyboard.press('Enter')
+  await expect(panel.locator('.msg.user', { hasText: 'delete it' })).toBeVisible()
+
+  await expect(card, 'git-snapshot invalidation flips the card with no reload')
+    .toHaveClass(/mention-card-missing/, { timeout: 10_000 })
+  await expect(card.locator('.file-card-sub')).toHaveText('Not found')
+
+  // Double display survives: the inline prose chip is still the sent message's
+  // searchable surface.
+  await expect(sent.locator('button.msg-mention-chip')).toHaveText('@docs/kept.md')
 
   expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
 })
