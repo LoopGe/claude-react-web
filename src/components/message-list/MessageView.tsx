@@ -62,7 +62,7 @@ export const MessageView = memo(function MessageView({
   sending,
   deliveryStatus,
   turnAnchors,
-  onCopyTurn,
+  copyTextForTurn,
   onForkTurn,
   onRewindTurn,
   isRewindable,
@@ -117,7 +117,7 @@ export const MessageView = memo(function MessageView({
    *  anchor-dependent actions. */
   turnAnchors?: { userUuid: string | null; assistantUuid: string | null }
   /** Turn-tail action callbacks (forwarded to TurnTailRow on result rows). */
-  onCopyTurn?: (assistantUuid: string) => void
+  copyTextForTurn?: (assistantUuid: string) => string | null
   onForkTurn?: (assistantUuid: string) => void
   onRewindTurn?: (userUuid: string) => void
   isRewindable?: (userUuid: string) => boolean
@@ -762,7 +762,7 @@ export const MessageView = memo(function MessageView({
           anchors={turnAnchors ?? { userUuid: null, assistantUuid: null }}
           forkAnchorUuid={fork?.anchorUuid ?? null}
           forkIsTurnEnd={fork?.isTurnEnd ?? false}
-          onCopyTurn={onCopyTurn}
+          copyTextForTurn={copyTextForTurn}
           onForkTurn={onForkTurn}
           onRewindTurn={onRewindTurn}
           isRewindable={isRewindable}

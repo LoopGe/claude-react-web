@@ -5,15 +5,12 @@ import type { Block, SdkMessage } from '../types'
 import { splitUserContentSegments } from './file-blocks'
 import { formatBytes } from './format'
 
-/** Convert the SDK message array into Markdown and trigger a download. */
-export function exportConversation(messages: SdkMessage[], title?: string): void {
+/** The per-message Markdown body of a transcript export (no header). Pure —
+ *  the download wrapper below adds the title/timestamp and triggers the save.
+ *  Result frames contribute NOTHING: the retired divider's turns/duration/cost
+ *  meta line is gone from every render surface (turn-tail spec, 2026-11-30). */
+export function conversationMarkdownLines(messages: SdkMessage[]): string[] {
   const lines: string[] = []
-  lines.push(`# ${title || 'Conversation'}`)
-  lines.push('')
-  lines.push(`_Exported ${new Date().toISOString()}_`)
-  lines.push('---')
-  lines.push('')
-
   for (const msg of messages) {
     // Skip stream_event partials — the final assistant message has the
     // complete content.
@@ -74,19 +71,21 @@ export function exportConversation(messages: SdkMessage[], title?: string): void
       lines.push('')
       lines.push(String(msg.error ?? 'unknown error'))
       lines.push('')
-    } else if (msg.type === 'result') {
-      const parts: string[] = []
-      if (typeof msg.num_turns === 'number') parts.push(`${msg.num_turns} turns`)
-      if (typeof msg.duration_ms === 'number') parts.push(`${Math.round(msg.duration_ms)}ms`)
-      if (typeof msg.total_cost_usd === 'number') parts.push(`$${msg.total_cost_usd.toFixed(4)}`)
-      if (parts.length > 0) {
-        lines.push('---')
-        lines.push(`_${parts.join(' · ')}_`)
-        lines.push('')
-      }
     }
   }
+  return lines
+}
 
+/** Convert the SDK message array into Markdown and trigger a download. */
+export function exportConversation(messages: SdkMessage[], title?: string): void {
+  const lines: string[] = [
+    `# ${title || 'Conversation'}`,
+    '',
+    `_Exported ${new Date().toISOString()}_`,
+    '---',
+    '',
+    ...conversationMarkdownLines(messages),
+  ]
   const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

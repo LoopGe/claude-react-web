@@ -9,6 +9,7 @@ import { useRef } from 'react'
 import type { SdkMessage } from '../../types'
 import { formatTokens } from '../../utils/format'
 import { isEmptyResultFrame, localCommandOf } from '../../../shared/results.js'
+import { useCopy } from '../../hooks/useCopy'
 import { HoverHint } from '../HoverHint'
 import { HoverPopover } from '../HoverPopover'
 import { IconCopy, IconGitFork, IconRotateCcw } from '../icons/ToolIcons'
@@ -63,7 +64,7 @@ export function TurnTailRow({
   anchors,
   forkAnchorUuid,
   forkIsTurnEnd,
-  onCopyTurn,
+  copyTextForTurn,
   onForkTurn,
   onRewindTurn,
   isRewindable,
@@ -75,16 +76,24 @@ export function TurnTailRow({
    *  turn, the previous completed turn's anchor on an interrupted one. */
   forkAnchorUuid: string | null
   forkIsTurnEnd: boolean
-  onCopyTurn?: (assistantUuid: string) => void
+  /** Resolves the turn's last assistant text for the copy button. The row
+   *  owns the clipboard affordance (useCopy: copied ink + failure toast). */
+  copyTextForTurn?: (assistantUuid: string) => string | null
   onForkTurn?: (assistantUuid: string) => void
   onRewindTurn?: (userUuid: string) => void
   isRewindable?: (userUuid: string) => boolean
 }) {
   const usageRef = useRef<HTMLButtonElement>(null)
+  const { copied, copy } = useCopy()
   if (isEmptyResultFrame(msg)) return null
 
   const isInterrupted =
     msg.terminal_reason === 'aborted_streaming' || msg.terminal_reason === 'aborted_tools'
+  // A failed turn (native reason:'error', error_max_turns, …) is NOT a quiet
+  // success: with the green ok tick retired, silence would actively mislabel
+  // it. Danger pill + truncated error text, full text on hover.
+  const isError = msg.is_error === true && !isInterrupted
+  const errorText = isError && typeof msg.result === 'string' ? msg.result : ''
 
   const usage = (msg as { usage?: ResultUsage }).usage
   const input = usage?.input_tokens ?? 0
@@ -108,15 +117,29 @@ export function TurnTailRow({
     ? String((msg as { startup_failure_reason?: unknown }).startup_failure_reason)
     : null
 
-  const showCopy = anchors.assistantUuid != null && onCopyTurn != null
+  const showCopy = anchors.assistantUuid != null && copyTextForTurn != null
   const showFork = forkAnchorUuid != null && onForkTurn != null
   const showRewind = anchors.userUuid != null && onRewindTurn != null && (isRewindable?.(anchors.userUuid) ?? false)
 
   return (
-    <div className="turn-tail" data-session-id={sessionId} aria-label={isInterrupted ? 'turn interrupted' : 'turn complete'}>
+    <div className="turn-tail" data-session-id={sessionId} aria-label={isInterrupted ? 'turn interrupted' : isError ? 'turn failed' : 'turn complete'}>
       {isInterrupted && <span className="pill turn-tail-warn">! interrupted</span>}
+      {isError && <span className="pill turn-tail-danger">✕ error</span>}
+      {errorText && (
+        <HoverHint label={errorText} side="top">
+          <span className="turn-tail-text">{errorText}</span>
+        </HoverHint>
+      )}
       {showCopy && (
-        <button type="button" className="icon-btn" title="Copy reply" onClick={() => onCopyTurn!(anchors.assistantUuid!)}>
+        <button
+          type="button"
+          className={`icon-btn${copied ? ' copied' : ''}`}
+          title="Copy reply"
+          onClick={() => {
+            const text = copyTextForTurn!(anchors.assistantUuid!)
+            if (text) void copy(() => text)
+          }}
+        >
           <IconCopy size={15} aria-hidden />
         </button>
       )}

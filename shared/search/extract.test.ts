@@ -7,7 +7,6 @@
 
 import { describe, expect, it } from 'vitest'
 import { extractMessagePlainText, extractMessageSearchSegments } from './extract.js'
-import { extractText } from '../../src/utils/exportConversation'
 import type { SdkMessage } from '../../src/types'
 
 const resultFrame = {
@@ -25,10 +24,6 @@ describe('result-frame search/export parity', () => {
   it('result frames contribute no search segments and no plain text', () => {
     expect(extractMessageSearchSegments(resultFrame)).toEqual([])
     expect(extractMessagePlainText(resultFrame)).toBeNull()
-  })
-
-  it('export skips result frames (extractText has no content to join)', () => {
-    expect(extractText(resultFrame)).toBeNull()
   })
 
   it('system/error still indexes its raw error text', () => {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { SdkMessage } from '../../types'
 import { TurnTailRow } from './TurnTailRow'
@@ -17,8 +17,6 @@ class ResizeObserverMock {
   disconnect() {}
 }
 vi.stubGlobal('ResizeObserver', ResizeObserverMock)
-
-afterEach(cleanup)
 
 const FULL_USAGE = {
   input_tokens: 12431,
@@ -45,7 +43,7 @@ function renderTail(msg: SdkMessage, over: Partial<Parameters<typeof TurnTailRow
     <TurnTailRow
       sessionId="s1" msg={msg} anchors={ANCHORS}
       forkAnchorUuid="a1" forkIsTurnEnd={true}
-      onCopyTurn={noop} onForkTurn={noop} onRewindTurn={noop}
+      copyTextForTurn={() => 'the reply text'} onForkTurn={noop} onRewindTurn={noop}
       isRewindable={() => true}
       {...over}
     />,
@@ -136,6 +134,27 @@ describe('TurnTailRow', () => {
   it('empty bookend result renders nothing', () => {
     const { container } = renderTail(resultMsg({ num_turns: 0, result: '', usage: { input_tokens: 0, output_tokens: 0 } }))
     expect(container.innerHTML).toBe('')
+  })
+
+  it('error result: danger status pill + truncated error text, buttons retained', () => {
+    renderTail(resultMsg({
+      subtype: 'error_during_execution', is_error: true,
+      result: 'API Error: 529 Overloaded — the model is currently overloaded',
+    }))
+    expect(screen.getByText('✕ error')).toBeTruthy()
+    expect(screen.getByText(/529 Overloaded/)).toBeTruthy()
+    expect(screen.getByTitle('Copy reply')).toBeTruthy()
+    expect(screen.getByTitle('Fork from here')).toBeTruthy()
+  })
+
+  it('copy click writes the resolved text and flips the copied ink', async () => {
+    const written: string[] = []
+    navigator.clipboard.writeText = async (t: string) => { written.push(t) }
+    renderTail(resultMsg())
+    const btn = screen.getByTitle('Copy reply')
+    await act(async () => { fireEvent.click(btn) })
+    expect(written).toEqual(['the reply text'])
+    expect(btn.classList.contains('copied')).toBe(true)
   })
 
   it('fork tooltip degrades when the anchor is a previous safe turn', () => {

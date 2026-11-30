@@ -4085,8 +4085,10 @@ describe('MessageList', () => {
     expect(container.textContent).not.toContain('3 turns')
   })
 
-  it('turn-tail action clicks fire the callbacks with the turn anchors', () => {
-    const onCopyTurn = vi.fn()
+  it('turn-tail action clicks fire the callbacks with the turn anchors', async () => {
+    const written: string[] = []
+    navigator.clipboard.writeText = async (t: string) => { written.push(t) }
+    const copyTextForTurn = vi.fn(() => 'the reply text')
     const onForkTurn = vi.fn()
     const onRewindTurn = vi.fn()
     const msgs = [
@@ -4097,15 +4099,16 @@ describe('MessageList', () => {
     const { container } = render(
       <MessageList
         items={toItems(msgs as SdkMessage[])}
-        onCopyTurn={onCopyTurn}
+        copyTextForTurn={copyTextForTurn}
         onForkTurn={onForkTurn}
         onRewindTurn={onRewindTurn}
         isRewindable={() => true}
         resolveForkAnchor={() => ({ anchorUuid: 'a1', isTurnEnd: true })}
       />,
     )
-    fireEvent.click(container.querySelector('[title="Copy reply"]')!)
-    expect(onCopyTurn).toHaveBeenCalledWith('a1')
+    await act(async () => { fireEvent.click(container.querySelector('[title="Copy reply"]')!) })
+    expect(copyTextForTurn).toHaveBeenCalledWith('a1')
+    expect(written).toEqual(['the reply text'])
     fireEvent.click(container.querySelector('[title="Fork from here"]')!)
     expect(onForkTurn).toHaveBeenCalledWith('a1')
     fireEvent.click(container.querySelector('[title="Rewind files to this turn"]')!)
