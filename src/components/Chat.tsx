@@ -622,6 +622,8 @@ export const Chat = memo(function Chat({
   // it. The target is held by UUID (not index) because the landing row's
   // index is only known after the pages are applied.
   const [pendingOutlineJump, setPendingOutlineJump] = useState<string | null>(null)
+  /** Monotonic jump attempt; only the latest one may write jump state. */
+  const outlineJumpAttemptRef = useRef(0)
   const [outlineJumpError, setOutlineJumpError] = useState<string | null>(null)
   const outlinePreviewPresence = usePresenceValue(outlinePreviewUuid)
   // Stable target identity: `useMessagePreview` refetches on target identity,
@@ -1980,12 +1982,29 @@ export const Chat = memo(function Chat({
       return
     }
     setOutlineJumpError(null)
+    // A second click supersedes the first: the loser's result must not write
+    // state (its 'generation-changed' is OUR cancellation, not a stale
+    // snapshot), and its uuid must not stay parked waiting to land.
+    const attempt = ++outlineJumpAttemptRef.current
     const result = await paging.loadThroughSeq(row.seq, row.uuid)
-    if (result === 'loaded') setPendingOutlineJump(row.uuid)
-    else if (result === 'not-found') setOutlineJumpError('This question is no longer in the transcript.')
-    else if (result === 'exhausted-guard') setOutlineJumpError('Too much history to load — open the preview instead.')
-    else if (result === 'generation-changed') setOutlineJumpError('The transcript was reset — try again.')
-  }, [paging])
+    if (outlineJumpAttemptRef.current !== attempt) return
+    if (result === 'loaded') {
+      // The seq is inside the window, but the ROW can still be missing: a
+      // question the server tombstoned keeps its seq slot, so a covering page
+      // lands without it and the landing effect would wait forever.
+      if (seqForUuid(row.uuid) == null) {
+        setOutlineJumpError('This question is no longer in the transcript.')
+        return
+      }
+      setPendingOutlineJump(row.uuid)
+    } else if (result === 'not-found') {
+      setOutlineJumpError('This question is no longer in the transcript.')
+    } else if (result === 'exhausted-guard') {
+      setOutlineJumpError('Too much history to load — open the preview instead.')
+    } else if (result === 'generation-changed') {
+      setOutlineJumpError('The transcript was reset — try again.')
+    }
+  }, [paging, seqForUuid])
 
   // Land on the jumped row once it exists in the render log. The index is
   // read from the CURRENT list (paging prepends shift it), and the rAF lets

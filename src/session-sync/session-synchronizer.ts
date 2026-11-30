@@ -993,20 +993,6 @@ export class SessionSynchronizer {
 
   // ── Private: validated fetch ────────────────────────────────────
 
-  /** Every transcript page read — tail, gap-fill, AND loadOlder — funnels
-   *  through this validation. Returns null when the run was invalidated
-   *  (stop/start), so every caller can bail without dispatching.
-   *
-   *  TWO stale signals guard a page served before the server's reset landed
-   *  (pre-clear content that must never be applied):
-   *  · clear epoch — a monotonic counter bumped by session-cleared. Each
-   *    attempt captures the epoch at request time; a result under an
-   *    advanced epoch was REQUESTED before the clear.
-   *  · generation floor (minGeneration) — a page at a LOWER generation is
-   *    stale even when this client's own request raced nothing (another
-   *    tab's clear moved the universe between our attach and our read).
-   *  Retry on either signal; the cap turns a server that never resets into
-   *  a loud error instead of a spin. */
   // ── loadThroughSeq (jump) ─────────────────────────────────────
 
   /** Pull older pages until `targetSeq` is inside the rendered window, so the
@@ -1108,6 +1094,20 @@ export class SessionSynchronizer {
     }
   }
 
+  /** Every transcript page read — tail, gap-fill, AND loadOlder — funnels
+   *  through this validation. Returns null when the run was invalidated
+   *  (stop/start), so every caller can bail without dispatching.
+   *
+   *  TWO stale signals guard a page served before the server's reset landed
+   *  (pre-clear content that must never be applied):
+   *  · clear epoch — a monotonic counter bumped by session-cleared. Each
+   *    attempt captures the epoch at request time; a result under an
+   *    advanced epoch was REQUESTED before the clear.
+   *  · generation floor (minGeneration) — a page at a LOWER generation is
+   *    stale even when this client's own request raced nothing (another
+   *    tab's clear moved the universe between our attach and our read).
+   *  Retry on either signal; the cap turns a server that never resets into
+   *  a loud error instead of a spin. */
   private async fetchValidatedPage(
     run: SyncRunState,
     url: string,
