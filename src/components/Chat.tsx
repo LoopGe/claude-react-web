@@ -102,7 +102,7 @@ import { useScheduledSends } from '../hooks/useScheduledSends'
 import { useTaskList } from '../hooks/useTaskList'
 import { SessionSearchPanel } from './SessionSearchPanel'
 import type { MessagePreviewTarget } from '../hooks/useMessagePreview'
-import { useSessionTaskCounts, useSessionField, useSessionSelector, getSessionStore, selectHasActivePhase, selectHasTranscriptBackground, selectHasLiveSyncSubagent } from '../session-store/selectors'
+import { useSessionTaskCounts, useSessionField, useSessionSeqForUuid, useSessionSelector, getSessionStore, selectHasActivePhase, selectHasTranscriptBackground, selectHasLiveSyncSubagent } from '../session-store/selectors'
 import { isTerminalTaskStatus } from '../../shared/tasks'
 import { computeWaiting, computeTurnActive, autoTitleDescription, isHumanUserMessage, countQueuedUserTurns } from '../session-store/normalize'
 import { createDedupGuard, shouldMountWorkingBubble, shouldOfferBackgroundAction } from '../utils/task-actions'
@@ -626,9 +626,18 @@ export const Chat = memo(function Chat({
       : null),
     [outlinePreviewPresence.value],
   )
+  // Seq for every loaded row: the window's seq is the same space the outline
+  // indexes, so the dropdown can talk seq to the transcript protocol (jump
+  // target resolution) without trusting a uuid→seq guess. Placeholder rows
+  // that never entered the seq space stay null.
+  const seqForUuid = useSessionSeqForUuid(session.id)
+  const loadedUserRows = useMemo(
+    () => userMessages.map((row) => (row.uuid ? { ...row, seq: seqForUuid(row.uuid) } : row)),
+    [userMessages, seqForUuid],
+  )
   const pinnedMessageRows = useMemo(
-    () => mergeOutlineRows(outline, userMessages),
-    [outline, userMessages],
+    () => mergeOutlineRows(outline, loadedUserRows),
+    [outline, loadedUserRows],
   )
   // In-panel resume picker (variant="panel"). Only renders when this panel
   // is the resume target; the global / empty-state flow uses the App-root

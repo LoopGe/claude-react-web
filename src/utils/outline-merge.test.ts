@@ -34,6 +34,14 @@ describe('mergeOutlineRows', () => {
     expect(rows[1]).toMatchObject({ id: 'u4', loaded: false, index: null })
   })
 
+  it("carries the loaded row's window seq, falling back to the outline seq", () => {
+    const rows = mergeOutlineRows(outline([e(0, 'u0', 'q1'), e(4, 'u4', 'q2')]), [
+      { ...loaded(1, 'item-1', 'u0', 'q1'), seq: 0 },
+      { ...loaded(2, 'item-2', 'u4', 'q2'), seq: null },
+    ])
+    expect(rows.map((r) => r.seq)).toEqual([0, 4])
+  })
+
   it('never lets a loaded row overwrite the outline response', () => {
     const rows = mergeOutlineRows(outline([e(0, 'u0', 'q1', 'server answer')]), [loaded(1, 'item-1', 'u0', 'q1')])
     expect(rows[0].response).toBe('server answer')

@@ -19,6 +19,11 @@ export interface LoadedUserRow {
   /** TranscriptItem id — the ScrollNavigator target. */
   id: string
   uuid: string | null
+  /** Seq of this message in the rendered window (`seqForUuid`), null when the
+   *  row is a local placeholder that never entered the seq space. Only used as
+   *  a cross-check against the outline entry's seq: the outline stays the
+   *  ordering authority. */
+  seq?: number | null
   text: string
   /** Renderable-item index, passable to ScrollNavigator.to. */
   index: number
@@ -70,7 +75,9 @@ export function mergeOutlineRows(
     return {
       id: matched?.id ?? entry.uuid ?? `seq:${entry.seq}`,
       uuid: entry.uuid,
-      seq: entry.seq,
+      // The outline owns the seq; a loaded row's window seq is the same value
+      // (same transcript), so it only serves as a defensive fallback.
+      seq: matched?.seq ?? entry.seq,
       text: entry.preview,
       response: entry.response,
       index: matched?.index ?? null,
