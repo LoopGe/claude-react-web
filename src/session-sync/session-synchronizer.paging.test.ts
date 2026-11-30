@@ -134,9 +134,14 @@ const noopHandlers: SessionSyncHandlers = {
   onResolved: vi.fn(),
 }
 
-/** All `?limit=200`-only (no `before`) fetches — the tail-page requests. */
+/** All tail-page requests: `/messages?…` with no `before` cursor. Scoped to
+ *  the messages path because the attach-time outline refetch (synchronizer,
+ *  enhancement-only) also carries no `before=` — filtering on the cursor
+ *  alone would race its arrival into this list (CI flake on main @ b5322c61). */
 function tailFetchUrls(): string[] {
-  return mockApiGet.mock.calls.map((c) => c[0] as string).filter((u) => !u.includes('before='))
+  return mockApiGet.mock.calls
+    .map((c) => c[0] as string)
+    .filter((u) => u.includes('/messages?') && !u.includes('before='))
 }
 
 /** All fetches with a `before` cursor (gap-fill + loadOlder). */
