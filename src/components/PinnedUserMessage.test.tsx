@@ -92,8 +92,9 @@ describe('PinnedUserMessage question list (session outline rows)', () => {
     expect(items[0].getAttribute('title')).toBe('first')
   })
 
-  it('routes a loaded row to the navigator and an unloaded one to the preview', () => {
+  it('jumps a loaded row and a not-loaded one, keeping the preview as the secondary action', () => {
     const onJumpTo = vi.fn()
+    const onJump = vi.fn()
     const onPreview = vi.fn()
     const rows = [
       row({ id: 'r0', text: 'loaded q', loaded: true }),
@@ -101,20 +102,53 @@ describe('PinnedUserMessage question list (session outline rows)', () => {
       row({ id: 'seq:9', uuid: null, seq: 9, text: 'no uuid', loaded: false, index: null }),
     ]
     const { container } = render(
-      <PinnedUserMessage text="loaded q" userMessages={rows} onJumpTo={onJumpTo} onPreview={onPreview} onClick={() => {}} />,
+      <PinnedUserMessage text="loaded q" userMessages={rows} onJumpTo={onJumpTo} onJump={onJump} onPreview={onPreview} onClick={() => {}} />,
     )
     openList(container)
     const items = container.querySelectorAll<HTMLButtonElement>('.pinned-user-message-list-item')
     fireEvent.click(items[0])
     expect(onJumpTo).toHaveBeenCalledWith('r0')
-    expect(onPreview).not.toHaveBeenCalled()
+    expect(onJump).not.toHaveBeenCalled()
+    // A loaded row closes the list (nothing to wait for).
+    expect(container.querySelector('.pinned-user-message-dropdown-toggle')?.getAttribute('aria-expanded')).toBe('false')
+    openList(container) // re-open (loaded row closed it)
 
-    fireEvent.click(items[0]) // list closed after the first click; re-open
-    openList(container)
+    // Unloaded row: primary click is the JUMP and the list stays open so the
+    // progress / failure footer has somewhere to render.
     const again = container.querySelectorAll<HTMLButtonElement>('.pinned-user-message-list-item')
     fireEvent.click(again[1])
+    expect(onJump).toHaveBeenCalledTimes(1)
+    expect(onJump.mock.calls[0][0]).toMatchObject({ uuid: 'u1', seq: 7, loaded: false })
+    // …and the unloaded one keeps it open for the progress footer.
+    expect(container.querySelector('.pinned-user-message-dropdown-toggle')?.getAttribute('aria-expanded')).toBe('true')
+
+    // The eye is the preview path for the same row.
+    const peek = container.querySelectorAll<HTMLButtonElement>('.pinned-user-message-list-peek')
+    expect(peek).toHaveLength(1)
+    fireEvent.click(peek[0])
     expect(onPreview).toHaveBeenCalledWith('u1')
     expect(again[2].disabled).toBe(true)
+  })
+
+  it('shows a spinner on the jumping row and the progress footer', () => {
+    const rows = [row({ id: 'r1', uuid: 'u1', seq: 7, text: 'unloaded q', loaded: false, index: null })]
+    const { container } = render(
+      <PinnedUserMessage text="q" userMessages={rows} jumpingUuid="u1" jumpLoaded={1200} onClick={() => {}} />,
+    )
+    openList(container)
+    expect(container.querySelector('.pinned-user-message-list-peek')).toBeNull()
+    expect(container.querySelector('[aria-label="Loading earlier messages"]')).not.toBeNull()
+    expect(container.querySelector('.pinned-user-message-list-status')?.textContent).toContain('1,200')
+  })
+
+  it('shows the jump failure line', () => {
+    const rows = [row({ id: 'r1', uuid: 'u1', seq: 7, text: 'unloaded q', loaded: false, index: null })]
+    const { container } = render(
+      <PinnedUserMessage text="q" userMessages={rows} jumpError="This question is no longer in the transcript." onClick={() => {}} />,
+    )
+    openList(container)
+    const status = container.querySelector('.pinned-user-message-list-status-error')
+    expect(status?.textContent).toContain('no longer in the transcript')
   })
 
   it('does not render the list when there are no rows', () => {

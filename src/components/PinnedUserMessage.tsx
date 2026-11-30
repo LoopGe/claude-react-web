@@ -17,7 +17,7 @@ import { motionSuppressed } from '../utils/reduced-motion'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { useTopBannerMotion } from '../utils/transitions'
-import { IconChevronDown, IconUser } from './icons/ToolIcons'
+import { IconChevronDown, IconEye, IconUser } from './icons/ToolIcons'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
 import { useExitPresence } from '../hooks/useExitPresence'
@@ -44,15 +44,24 @@ interface Props {
   activeId?: string
   /** Jump to a specific user message by id (used by the list; loaded rows). */
   onJumpTo?: (id: string) => void
-  /** Open a read-only preview for a row the transcript page has not loaded.
-   *  Deliberately NOT a transcript jump: that is the window-reanchor work. */
+  /** Load older pages until this row's seq is on screen, then land on it.
+   *  The primary action for an unloaded row (DSH `loadThrough(seq)`). */
+  onJump?: (row: PinnedMessageRow) => void
+  /** Open a read-only snapshot of a row without loading it (the secondary
+   *  eye action; also the only path when the jump cannot run). */
   onPreview?: (uuid: string) => void
+  /** Row currently being paged in — renders a spinner in its action slot. */
+  jumpingUuid?: string | null
+  /** Messages pulled in so far; renders the footer progress line. */
+  jumpLoaded?: number | null
+  /** One-line failure shown under the list when a jump could not land. */
+  jumpError?: string | null
   /** Questions dropped from the tail window (rendered as a list hint). */
   omittedCount?: number
   onClick: () => void
 }
 
-export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearing, userMessages, activeId, onJumpTo, onPreview, omittedCount = 0, onClick }: Props) {
+export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearing, userMessages, activeId, onJumpTo, onJump, onPreview, jumpingUuid, jumpLoaded, jumpError, omittedCount = 0, onClick }: Props) {
   // Under reduced motion, snap (duration:0) instead of fading — see
   // useMotionTransition.
   const { banner } = useTopBannerMotion()
@@ -181,10 +190,15 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
   }, [])
 
   const handleJump = useCallback((row: PinnedMessageRow) => {
-    if (row.loaded) onJumpTo?.(row.id)
-    else if (row.uuid) onPreview?.(row.uuid)
-    setExpanded(false)
-  }, [onJumpTo, onPreview])
+    if (row.loaded) {
+      onJumpTo?.(row.id)
+      setExpanded(false)
+      return
+    }
+    // An unloaded row stays open on purpose: the list is where the progress
+    // footer ("Loading N earlier messages…") and the failure line render.
+    onJump?.(row)
+  }, [onJumpTo, onJump])
 
   const hasList = !!userMessages && userMessages.length > 0
 
@@ -235,21 +249,52 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
               {omittedCount} earlier {omittedCount === 1 ? 'question' : 'questions'} hidden
             </div>
           )}
-          {userMessages!.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              className={`pinned-user-message-list-item${m.id === activeId ? ' active' : ''}`}
-              title={m.loaded || m.uuid ? m.text : 'Load the transcript to jump'}
-              disabled={!m.loaded && !m.uuid}
-              onClick={() => handleJump(m)}
-            >
-              <span className="pinned-user-message-list-question">{m.text || '(empty)'}</span>
-              {m.response !== '' && (
-                <span className="pinned-user-message-list-response">{m.response}</span>
-              )}
-            </button>
-          ))}
+          {userMessages!.map((m) => {
+            const jumping = m.uuid != null && m.uuid === jumpingUuid
+            const canPeek = !m.loaded && m.uuid != null
+            return (
+              <div className="pinned-user-message-list-row" key={m.id}>
+                <button
+                  type="button"
+                  className={`pinned-user-message-list-item${m.id === activeId ? ' active' : ''}`}
+                  title={m.loaded || m.uuid ? m.text : 'This question is no longer in the transcript'}
+                  disabled={!m.loaded && !m.uuid}
+                  onClick={() => handleJump(m)}
+                >
+                  <span className="pinned-user-message-list-question">{m.text || '(empty)'}</span>
+                  {m.response !== '' && (
+                    <span className="pinned-user-message-list-response">{m.response}</span>
+                  )}
+                </button>
+                {jumping ? (
+                  <span className="spinner pinned-user-message-list-spinner" role="status" aria-label="Loading earlier messages" />
+                ) : canPeek ? (
+                  <button
+                    type="button"
+                    className="pinned-user-message-list-peek"
+                    aria-label="Preview question"
+                    title="Preview without loading the transcript"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onPreview?.(m.uuid!)
+                    }}
+                  >
+                    <IconEye size={13} />
+                  </button>
+                ) : null}
+              </div>
+            )
+          })}
+          {jumpLoaded != null && (
+            <div className="pinned-user-message-list-status" role="status">
+              Loading {jumpLoaded.toLocaleString()} earlier messages…
+            </div>
+          )}
+          {jumpError != null && (
+            <div className="pinned-user-message-list-status pinned-user-message-list-status-error">
+              {jumpError}
+            </div>
+          )}
         </div>
       )}
       </motion.div>

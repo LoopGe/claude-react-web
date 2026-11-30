@@ -53,7 +53,7 @@ import { openMentionResource } from '../utils/mention-resource'
 import { PinnedUserMessageHeader } from './PinnedUserMessageHeader'
 import { SessionSearchPreview } from './SessionSearchPreview'
 import { PinnedMessageStore } from '../utils/pinned-message-store'
-import { mergeOutlineRows, type LoadedUserRow } from '../utils/outline-merge'
+import { mergeOutlineRows, type LoadedUserRow, type PinnedMessageRow } from '../utils/outline-merge'
 import { api } from '../hooks/useApi'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { useSessionStreamError } from '../session-sync/useSessionStreamError'
@@ -617,6 +617,12 @@ export const Chat = memo(function Chat({
   // into an arbitrary sequence is the window-reanchor work, so this state
   // never touches the live store or the scroll invariants.
   const [outlinePreviewUuid, setOutlinePreviewUuid] = useState<string | null>(null)
+  // Unloaded-row jump (loadThrough): the uuid to land on once the pages land,
+  // and the one-line failure shown under the list when the jump cannot reach
+  // it. The target is held by UUID (not index) because the landing row's
+  // index is only known after the pages are applied.
+  const [pendingOutlineJump, setPendingOutlineJump] = useState<string | null>(null)
+  const [outlineJumpError, setOutlineJumpError] = useState<string | null>(null)
   const outlinePreviewPresence = usePresenceValue(outlinePreviewUuid)
   // Stable target identity: `useMessagePreview` refetches on target identity,
   // so an inline object would abort/reload the page on every Chat render.
@@ -1959,6 +1965,41 @@ export const Chat = memo(function Chat({
   // lockstep; the disposer ref plus the unmount effect below keep the
   // registry free of entries for closed panels.
   const scrollNavRef = useRef<ScrollNavigator | null>(null)
+
+  /** Pinned-dropdown primary action for a row the transcript has never
+   *  loaded: page backwards until its seq is on screen, then land on it.
+   *  Loaded rows never reach here (they scroll directly). Failures fall back
+   *  to the preview eye instead of a transcript re-anchor. */
+  const handleOutlineJump = useCallback(async (row: PinnedMessageRow) => {
+    if (row.seq == null || row.uuid == null) return
+    // A degraded (un-reconciled) session serves a read-only old-generation
+    // snapshot — paging into it would land on content the server no longer
+    // considers authoritative.
+    if (paging.recovery?.kind === 'degraded') {
+      setOutlineJumpError('Read-only recovery snapshot — open the preview instead.')
+      return
+    }
+    setOutlineJumpError(null)
+    const result = await paging.loadThroughSeq(row.seq, row.uuid)
+    if (result === 'loaded') setPendingOutlineJump(row.uuid)
+    else if (result === 'not-found') setOutlineJumpError('This question is no longer in the transcript.')
+    else if (result === 'exhausted-guard') setOutlineJumpError('Too much history to load — open the preview instead.')
+    else if (result === 'generation-changed') setOutlineJumpError('The transcript was reset — try again.')
+  }, [paging])
+
+  // Land on the jumped row once it exists in the render log. The index is
+  // read from the CURRENT list (paging prepends shift it), and the rAF lets
+  // Virtuoso finish measuring the newly inserted rows before the scroll.
+  useEffect(() => {
+    if (!pendingOutlineJump) return
+    const row = loadedUserRows.find((m) => m.uuid === pendingOutlineJump)
+    if (!row) return
+    const raf = requestAnimationFrame(() => {
+      scrollNavRef.current?.to(row.index)
+      setPendingOutlineJump(null)
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [pendingOutlineJump, loadedUserRows])
   const scrollNavDisposeRef = useRef<(() => void) | null>(null)
   const registerNavigate = useCallback((nav: ScrollNavigator) => {
     scrollNavRef.current = nav
@@ -3044,6 +3085,10 @@ export const Chat = memo(function Chat({
               userMessages={pinnedMessageRows}
               omittedCount={outline?.omittedCount ?? 0}
               onPreview={(uuid) => setOutlinePreviewUuid(uuid)}
+              onJump={(row) => void handleOutlineJump(row)}
+              jumpingUuid={paging.jump?.uuid ?? null}
+              jumpLoaded={paging.jump?.loaded ?? null}
+              jumpError={outlineJumpError}
               onJumpTo={(id) => {
                 const msg = userMessages.find((m) => m.id === id)
                 if (msg) scrollNavRef.current?.to(msg.index)

@@ -511,6 +511,54 @@
   transition: background var(--motion-duration-fast) var(--motion-ease-standard),
               color var(--motion-duration-fast) var(--motion-ease-standard);
 }
+.pinned-user-message-list-row {
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+}
+/* Inside the row the item shrinks to leave the action slot; the two-line
+   clamp still lives on the item itself. */
+.pinned-user-message-list-row .pinned-user-message-list-item {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+/* Secondary action — a read-only preview of a question the transcript has
+   not loaded. Primary action (clicking the row) is the jump. */
+.pinned-user-message-list-peek {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-standard),
+              color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.pinned-user-message-list-spinner {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 7px;
+}
+.pinned-user-message-list-peek:hover {
+  background: var(--btn-hover-bg);
+  color: var(--fg);
+}
+/* Jump progress / failure line under the list. */
+.pinned-user-message-list-status {
+  padding: 6px 10px 4px;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  text-align: center;
+}
+.pinned-user-message-list-status-error {
+  color: var(--danger);
+}
 .pinned-user-message-list-omitted {
   padding: 6px 10px 4px;
   font-size: var(--fs-xs);

@@ -14,7 +14,11 @@ export function PinnedUserMessageHeader({
   clearing,
   userMessages,
   onJumpTo,
+  onJump,
   onPreview,
+  jumpingUuid,
+  jumpLoaded,
+  jumpError,
   omittedCount,
   onClick,
 }: {
@@ -22,7 +26,11 @@ export function PinnedUserMessageHeader({
   clearing?: boolean
   userMessages: PinnedMessageRow[]
   onJumpTo: (id: string) => void
+  onJump?: (row: PinnedMessageRow) => void
   onPreview?: (uuid: string) => void
+  jumpingUuid?: string | null
+  jumpLoaded?: number | null
+  jumpError?: string | null
   /** Questions dropped from the outline's tail window (oldest first). */
   omittedCount?: number
   onClick: () => void
@@ -46,7 +54,11 @@ export function PinnedUserMessageHeader({
       userMessages={userMessages}
       activeId={current.info.id}
       onJumpTo={onJumpTo}
+      onJump={onJump}
       onPreview={onPreview}
+      jumpingUuid={jumpingUuid}
+      jumpLoaded={jumpLoaded}
+      jumpError={jumpError}
       omittedCount={omittedCount}
       onClick={onClick}
     />
