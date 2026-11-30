@@ -30,7 +30,7 @@ import {
 import { setWebAuth } from './auth.js'
 import { HttpError } from './errors.js'
 import { DEFAULT_MAX_UNTRACKED_BYTES } from './constants.js'
-import { coerceProfiles, profileDefaultModel, profileFromLegacyFields, resolveActiveProfile, type LegacyProfileFields } from './profiles.js'
+import { coerceProfiles, findProfile, profileDefaultModel, profileFromLegacyFields, resolveActiveProfile, type LegacyProfileFields } from './profiles.js'
 import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from '../shared/first-party.js'
 
 const log = createLogger('config')
@@ -472,6 +472,18 @@ export function __setConfigForTest(overrides: Partial<ServerConfig>): void {
  *  SessionManager `defaultProvider` override still wins over this. */
 export function effectiveDefaultProvider(): 'native' | 'claude' {
   return config.authToken ? 'native' : 'claude'
+}
+
+/** The profile a session should use: its pinned profile when present, else the
+ *  active profile. A dangling pin self-heals to the active profile. Lives with
+ *  the config it reads (formerly exported from session-manager). */
+export function effectiveProfileFor(profileId: string | undefined): ProviderProfile {
+  if (profileId) {
+    const found = findProfile(config.profiles, profileId)
+    if (found) return found
+    log.warn(`[profile] ${profileId} no longer exists — falling back to active profile`)
+  }
+  return resolveActiveProfile(config.profiles, config.activeProfileId, DEFAULT_PROFILE)
 }
 
 /** Explicit config.json path set by the CLI `--config` flag. Module-level so
