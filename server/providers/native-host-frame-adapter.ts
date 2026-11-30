@@ -382,6 +382,7 @@ export function projectNativeEventToSdk(event: NativeSessionEvent | OperationalF
         is_error: event.isError,
         ...(terminalReason !== undefined ? { terminal_reason: terminalReason } : {}),
         ...(event.fastMode !== undefined ? { fast_mode_state: event.fastMode ? 'on' : 'off' } : {}),
+        ...(event.localCommand !== undefined ? { local_command: event.localCommand } : {}),
       } as unknown as AgentMessage
     }
     case 'prompt/suggestion':

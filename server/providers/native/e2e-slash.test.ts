@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { SessionStore } from '../../persistence.js'
 import { SessionManager } from '../../session-manager.js'
 import { summarizeForCompact } from '../../compact-summary.js'
+import { isEmptyResultFrame } from '../../../shared/results.js'
 import { ProviderRegistry } from '../registry.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
@@ -615,6 +616,13 @@ describe('native /compact control action', () => {
       // reason (the host callback held the turn for ≥100ms).
       expect(result.duration_ms).toBeGreaterThanOrEqual(100)
       expect(result.terminal_reason).toBe('completed')
+      // The control result is an EMPTY local-command frame (CLI 2.1.278 shape):
+      // localCommandOf !== null makes the pump settle it (queued-input
+      // materialization runs), while isEmptyResultFrame suppresses the turn
+      // footer client-side. No 'Compaction requested.' prose row.
+      expect(result.local_command).toBe('compact')
+      expect(result.result).toBe('')
+      expect(isEmptyResultFrame(result)).toBe(true)
       // The raw typed turn is durable; no hidden instruction was expanded.
       expect(rawUserEvents(stateDir, 'compact-cb').map((e) => e.text)).toEqual(['/compact'])
       expect(instructionEvents(stateDir, 'compact-cb')).toEqual([])

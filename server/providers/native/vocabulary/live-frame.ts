@@ -136,6 +136,15 @@ export type OperationalFrame =
        *  streaming). Only set with reason 'interrupted'. */
       abortPhase?: TurnPhase
       fastMode?: boolean
+      /** The slash command that produced this result, when it is a local
+       *  control action rather than a model turn (e.g. 'compact' for the
+       *  /compact control turn). The adapter projects it to the SDK
+       *  `local_command` field. Two independent roles: the frame's empty SHAPE
+       *  (zero turns, empty text, completed) is what isEmptyResultFrame reads
+       *  to suppress the turn footer, while localCommandOf reading this field
+       *  is what keeps the pump settling the frame as a real turn end. Absent
+       *  on ordinary model-turn results. */
+      localCommand?: string
     } & OperationalEnvelope)
   // Live-only next-prompt prediction (R6: never persisted); parentToolUseId always null — main turn only.
   | ({ type: 'prompt/suggestion'; suggestion: string } & OperationalEnvelope)

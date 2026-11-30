@@ -288,9 +288,11 @@ and adds no new threshold policy or presentation.
   trailing arguments now ride the control action to the host summarizer as
   focus instructions (CLI Ryt merge with PreCompact stdout); see
   [native compact focus instructions](2026-11-30-native-compact-focus-instructions.md).
-- **Control-result footer nuance.** Eliminating the `ok · 0 turns` footer /
-  `TurnChangesCard` re-show needs a neutral `local_command`-equivalent result
-  marker (vocabulary + adapter + pump change).
+- ~~**Control-result footer nuance.**~~ RESOLVED — the control turn ends with
+  an empty `local_command: 'compact'` result (neutral `localCommand` field +
+  adapter projection); the existing empty-result machinery suppresses the
+  footer while settling the turn. See
+  [native compact local-command result](../bug-fix/2026-11-30-native-compact-local-command-result.md).
 - **No fs-watcher freshness for custom commands.** Discovery is reload-driven,
   like skills. Command discovery-failure / generation-fence / mid-turn reload
   snapshot e2e coverage gaps remain (they mirror the pinned skill pattern).

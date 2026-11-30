@@ -1976,9 +1976,11 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             // it at the first send of a long queue painted a multi-dozen-hour
             // "Working" elapsed on back-to-back turns (90 queued inputs over
             // 38h). Empty results are background-task completions, not turns —
-            // re-anchoring there would snap a live turn's age back to ~0.
+            // re-anchoring there would snap a live turn's age back to ~0. An
+            // empty LOCAL-COMMAND result (manual /compact) is the exception: it
+            // settles as a real turn end, so it re-anchors like a non-empty one.
             session.pendingTurns = 1
-            if (!emptyResult) session.workingSince = Date.now()
+            if (!emptyResult || localCommandOf(msg) !== null) session.workingSince = Date.now()
           } else {
             // Every queue-empty result clears the turn state — INCLUDING empty
             // bookends. An empty bookend landing between the micro-turns of a

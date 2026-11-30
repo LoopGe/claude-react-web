@@ -517,6 +517,24 @@ describe('projectNativeEventToSdk — operational reconstruction (R6)', () => {
     expect('terminal_reason' in unclassified).toBe(false)
   })
 
+  it('result: neutral localCommand projects to SDK local_command; omitted when absent', () => {
+    // The /compact control turn ends with an empty local-command result (CLI
+    // 2.1.278 shape): the pump settles it via localCommandOf while the client
+    // suppresses the turn footer (isEmptyResultFrame).
+    const event: OperationalFrame = {
+      type: 'result', sessionId: SESSION, uuid: UUID, parentToolUseId: null,
+      result: '', usage: { inputTokens: 0, outputTokens: 0 }, numTurns: 0, durationMs: 0, isError: false,
+      reason: 'completed', localCommand: 'compact',
+    }
+    const golden = { ...resultFrame(ctx(), {
+      result: '', usage: { input_tokens: 0, output_tokens: 0 }, numTurns: 0, durationMs: 0, isError: false, terminalReason: 'completed',
+    }), local_command: 'compact' }
+    expect(projectNativeEventToSdk(event)).toEqual(golden)
+    // An ordinary model-turn result carries no local_command field.
+    const ordinary = projectNativeEventToSdk({ ...event, result: 'done', numTurns: 2, localCommand: undefined }) as Record<string, any>
+    expect('local_command' in ordinary).toBe(false)
+  })
+
   it('prompt_suggestion: exact SDK shape — no subtype, no parent_tool_use_id', () => {
     // SDKPromptSuggestionMessage is a top-level message type carrying only
     // type/suggestion/uuid/session_id — the operationalEnvelope helper (which

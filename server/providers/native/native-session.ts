@@ -3113,12 +3113,15 @@ export class NativeSession implements NativeSessionCore {
         if (compactControl) {
           // Control turn: no model round for the literal text. Request the
           // host's in-place compaction BEFORE the terminal result so the
-          // manager's request flag is set before the pump settles this turn;
+          // manager's request is recorded before the pump settles this turn;
           // the flow itself runs at the settle trigger point, where the
           // session reads idle (compactInPlace refuses an in-flight turn or
-          // queued input). The result carries text so the pump classifies a
-          // REAL turn settlement — an empty bookend would skip queued-input
-          // materialization and strand a prompt queued behind this one.
+          // queued input). The result is an EMPTY local-command frame (CLI
+          // 2.1.278 shape): `localCommand` makes localCommandOf non-null, so
+          // the pump settles it as a real turn end (queued-input
+          // materialization runs) while isEmptyResultFrame classifies it empty
+          // and the client suppresses the turn footer — the compact boundary +
+          // summary are the visible outcome, not an `ok · 0 turns` row.
           await this.opts.requestCompact?.(compactInstructions)
           // A Stop can land while the host callback is in flight. Throw into
           // the shared catch so the control turn settles as the interrupted
@@ -3129,13 +3132,14 @@ export class NativeSession implements NativeSessionCore {
             sessionId: this.opts.id,
             uuid: this.ctx.uuid(),
             parentToolUseId: this.ctx.parentToolUseId ?? null,
-            result: 'Compaction requested.',
+            result: '',
             usage: neutralUsageOf({ input_tokens: 0, output_tokens: 0 }),
             numTurns: turnStats.rounds,
             durationMs: Date.now() - turnStats.startedAt,
             isError: false,
             reason: 'completed',
             fastMode: this.fastMode,
+            localCommand: 'compact',
           })
           endReason = 'completed'
         } else {

@@ -3538,6 +3538,37 @@ describe('pump: onTurnSettling settlesTurn classification', () => {
     // queueDepth. Without the await, no persist would ever observe 1.
     expect(persistSnapshots).toContain(1)
   })
+
+  // workingSince re-anchor: an empty local-command result IS a real turn
+  // boundary (it settles), so with input queued behind it the next turn's
+  // timer must re-anchor here — not inherit the stale /compact-send anchor.
+  const anchorSnapshots = async (result: SDKMessage) => {
+    const { session } = makePumpSession([result])
+    session.workingSince = 1000 // stale anchor from the control turn's send
+    const anchors: Array<number | undefined> = []
+    await pump(session, makePumpDeps({
+      persist: (s) => { anchors.push(s.workingSince) },
+      onTurnSettling: async (s) => {
+        await Promise.resolve()
+        ;(s.handle as { queueDepth: number }).queueDepth = 1 // input queued behind
+      },
+    }))
+    return anchors
+  }
+
+  it('an empty local-command result re-anchors workingSince when input is queued behind', async () => {
+    const anchors = await anchorSnapshots(
+      { type: 'result', subtype: 'success', uuid: 'r1', num_turns: 0, result: '', local_command: 'compact' } as unknown as SDKMessage,
+    )
+    expect(anchors.some((a) => a !== undefined && a > 1000)).toBe(true)
+  })
+
+  it('an empty background bookend does NOT re-anchor workingSince (not a turn boundary)', async () => {
+    const anchors = await anchorSnapshots(
+      { type: 'result', subtype: 'success', uuid: 'r1', num_turns: 0, result: '' } as unknown as SDKMessage,
+    )
+    expect(anchors.every((a) => a === undefined || a === 1000)).toBe(true)
+  })
 })
 
 describe('pump: empty result frames', () => {
