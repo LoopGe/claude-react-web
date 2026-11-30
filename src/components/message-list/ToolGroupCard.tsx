@@ -11,7 +11,8 @@
 // renders inside the member's card, so a result-only hit must open the
 // group too; ToolResultDetails force-expands its own body on the query).
 // Children are existing BlockView / ToolUseBlock cards — no tool view is
-// rewritten.
+// rewritten. A Monitor EVENT batch member (user-role injection, attributed
+// here by the row model) renders as its MonitorEventView card instead.
 //
 // Collapsed header still surfaces running / failed so a failure is never
 // hidden. (A pending decision can no longer be buried either — AskUserQuestion
@@ -39,6 +40,7 @@ import { AnimatedCollapse } from '../AnimatedCollapse'
 import { HoverHint } from '../HoverHint'
 import { useRevealClass } from '../../hooks/useRevealClass'
 import { BlockView } from './blocks'
+import { MonitorEventView } from './views/frame-views'
 import { useToolStatuses, useToolResults } from '../../hooks/usePlanStatus'
 import { groupMayMatchSearch, summarizeToolGroup } from './tool-grouping'
 import { memberBlockOrdinals } from './search-addressing'
@@ -49,6 +51,8 @@ import {
   IconChevronRight,
   IconLoader,
 } from '../icons/ToolIcons'
+import { monitorBatchMatchCount, parseMonitorEventBatch, type MonitorEventBatch } from '../../../shared/user-frames'
+import { countMatches } from '../../../shared/search/match'
 import type { Block, SdkMessage } from '../../types'
 import type { ActiveSubagent, WorkflowRecord } from '../../session-store/types'
 
@@ -236,6 +240,39 @@ function ToolGroupMember({
   )
 }
 
+/** One rendered card in the group body: a tool_use block (bi = its position
+ *  within the member, indexing memberBlockOrdinals) or a whole Monitor event
+ *  batch (its match space is the batch's own parts, routed whole). */
+type FlatMember =
+  | { kind: 'tool'; block: Block; mi: number; bi: number }
+  | { kind: 'monitor'; monitor: MonitorEventBatch; mi: number }
+
+/** Monitor-event sibling of ToolGroupMember: same entrance/anchor wrapper,
+ *  but the card is MonitorEventView (the batch owns its own match space, so
+ *  no per-block ordinal split). No flash anchor — the failed badge only
+ *  ever points at tool members. */
+function ToolGroupMonitorMember({
+  batch,
+  entering,
+  searchQuery,
+  activeMatchIdx,
+}: {
+  batch: MonitorEventBatch
+  entering: boolean
+  searchQuery?: string
+  activeMatchIdx?: number
+}) {
+  const { revealing, handleAnimationEnd } = useRevealClass(entering, 'item-enter')
+  return (
+    <div
+      className={'tool-group-member' + (revealing ? ' tool-group-member-enter' : '')}
+      onAnimationEnd={handleAnimationEnd}
+    >
+      <MonitorEventView batch={batch} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />
+    </div>
+  )
+}
+
 function ToolGroupCardInner({
   members,
   memberItemIndices,
@@ -258,23 +295,43 @@ function ToolGroupCardInner({
   // One pass over the members' content: the per-member split renders the body,
   // the flattened list feeds the header summary / search probe. `getBlocks`
   // allocates a fresh array per call, so this must not run in render twice.
-  const perMember = useMemo<Block[][]>(
-    () => members.map((m) => getBlocks(m).filter((b) => b.type === 'tool_use')),
+  // A Monitor EVENT batch member (user-role injection) has no tool_use
+  // blocks; it renders as one MonitorEventView entry instead.
+  const perMember = useMemo<Array<{ blocks: Block[]; monitor: MonitorEventBatch | null }>>(
+    () => members.map((m) => {
+      const monitor = m.type === 'user' ? parseMonitorEventBatch(m) : null
+      return {
+        blocks: monitor ? [] : getBlocks(m).filter((b) => b.type === 'tool_use'),
+        monitor,
+      }
+    }),
     [members],
   )
-  // One entry per rendered tool card, carrying the member message's index (mi)
-  // AND the block's position within that member (bi) for the search-active join.
-  // The entrance gate and the body render both work on this flat list so a
-  // message with several tool_use blocks is gated per-card, not per-message; bi
-  // indexes the member's per-block ordinal array (memberBlockOrdinals).
+  // One entry per rendered card, carrying the member message's index (mi);
+  // a tool entry also carries the block's position within that member (bi)
+  // for the search-active join (a monitor entry's ordinal space is the
+  // batch's own parts, routed whole). The entrance gate and the body render
+  // both work on this flat list so a message with several tool_use blocks
+  // is gated per-card, not per-message; bi indexes the member's per-block
+  // ordinal array (memberBlockOrdinals).
   const flatMembers = useMemo(
-    () => perMember.flatMap((blocks, mi) => blocks.map((b, bi) => ({ block: b, mi, bi }))),
+    () => perMember.flatMap(({ blocks, monitor }, mi): FlatMember[] =>
+      monitor
+        ? [{ kind: 'monitor', monitor, mi }]
+        : blocks.map((b, bi) => ({ kind: 'tool', block: b, mi, bi }))),
     [perMember],
   )
-  // Block projection of flatMembers — the header summary / search probe read
-  // this. Deriving it (rather than flattening perMember a second time) keeps
-  // the two views row-order-aligned by construction.
-  const toolBlocks = useMemo(() => flatMembers.map((e) => e.block), [flatMembers])
+  // Block projection of the TOOL entries — the header summary / search probe
+  // read this. Deriving it (rather than flattening perMember a second time)
+  // keeps the two views row-order-aligned by construction.
+  const toolBlocks = useMemo(
+    () => flatMembers.flatMap((e) => (e.kind === 'tool' ? [e.block] : [])),
+    [flatMembers],
+  )
+  const monitorMembers = useMemo(
+    () => flatMembers.flatMap((e) => (e.kind === 'monitor' ? [e.monitor] : [])),
+    [flatMembers],
+  )
 
   // Live-arrival gate for member entrances (see ToolGroupMember): seeded with
   // the card count at mount, so a group that mounts with its members already
@@ -294,14 +351,16 @@ function ToolGroupCardInner({
   }, [flatMembers.length])
 
   const summary = useMemo(
-    () => summarizeToolGroup(toolBlocks, toolStatuses, subagentStatuses, workflowStatuses),
-    [toolBlocks, toolStatuses, subagentStatuses, workflowStatuses],
+    () => summarizeToolGroup(toolBlocks, toolStatuses, subagentStatuses, workflowStatuses, monitorMembers),
+    [toolBlocks, toolStatuses, subagentStatuses, workflowStatuses, monitorMembers],
   )
 
-  const hasSearchHit = useMemo(
-    () => groupMayMatchSearch(toolBlocks, searchQuery, toolResults),
-    [toolBlocks, searchQuery, toolResults],
-  )
+  const hasSearchHit = useMemo(() => {
+    if (groupMayMatchSearch(toolBlocks, searchQuery, toolResults)) return true
+    const q = searchQuery?.trim()
+    if (!q) return false
+    return monitorMembers.some((b) => monitorBatchMatchCount(b, (part) => countMatches(part, q)) > 0)
+  }, [toolBlocks, searchQuery, toolResults, monitorMembers])
 
   // Route the active navigation ordinal into the one CARD that owns it. The
   // ordinal is member-local; memberBlockOrdinals walks that member's
@@ -315,8 +374,18 @@ function ToolGroupCardInner({
     const mi = memberItemIndices.indexOf(activeMemberItemIndex)
     const member = mi >= 0 ? members[mi] : undefined
     if (!member) return undefined
+    // A monitor member's match space IS the batch's parts (the cached
+    // search segments) — the whole ordinal routes to its card.
+    if (perMember[mi]?.monitor) return undefined
     return memberBlockOrdinals(member, toolResults, activeMatchInItem, q)
-  }, [members, memberItemIndices, activeMemberItemIndex, activeMatchInItem, searchQuery, toolResults])
+  }, [members, memberItemIndices, activeMemberItemIndex, activeMatchInItem, searchQuery, toolResults, perMember])
+  const activeMonitorMatchIdx = useMemo(() => {
+    const q = searchQuery?.trim()
+    if (!q || activeMatchInItem == null || activeMatchInItem < 0 || activeMemberItemIndex == null) return undefined
+    const mi = memberItemIndices.indexOf(activeMemberItemIndex)
+    if (mi < 0 || !perMember[mi]?.monitor) return undefined
+    return activeMatchInItem
+  }, [memberItemIndices, activeMemberItemIndex, activeMatchInItem, searchQuery, perMember])
   // `live` is the signal that force-opens the group AND (via the turn latch
   // in the reducer) keeps it pinned through the turn + triggers the
   // post-turn settle fold. The pref gates the running half: with the pref
@@ -539,10 +608,23 @@ function ToolGroupCardInner({
         animateResize
       >
         {bodyMounted
-          ? flatMembers.map(({ block, mi, bi }, i) => {
-              const toolUseId = extractToolUseId(block)
+          ? flatMembers.map((entry, i) => {
+              const { mi } = entry
               const isActive =
                 activeMemberItemIndex != null && memberItemIndices[mi] === activeMemberItemIndex
+              if (entry.kind === 'monitor') {
+                return (
+                  <ToolGroupMonitorMember
+                    key={members[mi]?.uuid ?? `mon${i}`}
+                    batch={entry.monitor}
+                    entering={enteringFlags[i]}
+                    searchQuery={searchQuery}
+                    activeMatchIdx={isActive ? activeMonitorMatchIdx : undefined}
+                  />
+                )
+              }
+              const { block, bi } = entry
+              const toolUseId = extractToolUseId(block)
               // Index the active member's per-block array by this card's position
               // within that member; non-active members get undefined.
               const ordinals = isActive ? activeMemberOrdinals?.[bi] : undefined

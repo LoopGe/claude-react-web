@@ -42,6 +42,7 @@ import { useLocalStorage } from '../hooks/useLocalStorage'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useRotor } from '../hooks/useRotor'
 import { isTaskNotificationUserMessage } from '../session-store/normalize'
+import { parseMonitorTaskId } from '../../shared/user-frames'
 import { extractTags } from './message-list/rendering'
 import { MonitorDetailPopover, type MonitorDetail } from './MonitorDetailPopover'
 import type { AnchorRect } from './AnchoredPopover'
@@ -404,16 +405,6 @@ function extractRunningMonitors(messages: SdkMessage[], now: number): MonitorInf
     const { timeoutEnd: _drop, ...info } = c
     return [info]
   })
-}
-
-/** Parse the background task id out of a launch acknowledgement. Two grammars
- *  reach this: the CLI's "Monitor started (task <id>, …)" and the native
- *  provider's generic "Task <id> is running in the background." Native ids are
- *  tool_use ids (`toolu_…`), so the charset keeps `_` / `-`; the match is
- *  case-insensitive so both sentences correlate identically. */
-function parseMonitorTaskId(text: string): string | undefined {
-  const m = text.match(/task\s+([A-Za-z0-9_-]+)/i)
-  return m ? m[1] : undefined
 }
 
 /** Coerce a tool_result `content` field (string | array of text blocks |

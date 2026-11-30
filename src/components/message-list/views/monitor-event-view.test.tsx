@@ -26,14 +26,16 @@ describe('MonitorEventView', () => {
     expect(Array.from(pres).map((p) => p.textContent)).toEqual(['line a', 'line b'])
     expect(container.textContent).not.toContain('<task-notification>')
     expect(container.textContent).not.toContain('<event>')
-    expect(container.querySelector('.monitor-event-count')?.textContent).toBe('2 events')
+    expect(container.querySelector('.tool-card-monitor-event .pill.tool-chip')?.textContent).toBe('2 events')
+    expect(container.querySelector('.tool-card')).toBeTruthy()
+    expect(container.querySelector('.tool-copy-btn')).toBeTruthy()
   })
 
   it('renders the native shape (bare description, single event, no count badge)', () => {
     const { container } = render(<MonitorEventView batch={batchOf(NATIVE_BATCH)} />)
     expect(container.querySelector('.monitor-event-title')?.textContent).toBe('watch the feed')
     expect(container.querySelectorAll('.monitor-event-pre')).toHaveLength(1)
-    expect(container.querySelector('.monitor-event-count')).toBeNull()
+    expect(container.querySelector('.tool-card-monitor-event .pill.tool-chip')).toBeNull()
   })
 
   it('keeps multi-line stdout intact inside one pre', () => {

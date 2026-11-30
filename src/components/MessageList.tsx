@@ -628,8 +628,9 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
       trailingItems,
       toolGroupCards,
       taskResultVersions,
+      toolResults,
     }),
-    [items, parentToolUseIdFilter, isResultConsumed, leadingItems, trailingItems, toolGroupCards, taskResultVersions],
+    [items, parentToolUseIdFilter, isResultConsumed, leadingItems, trailingItems, toolGroupCards, taskResultVersions, toolResults],
   )
 
   // In-place draft rows (the growing card + frozen interrupted half-cards).

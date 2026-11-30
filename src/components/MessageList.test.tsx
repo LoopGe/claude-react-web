@@ -4425,7 +4425,9 @@ describe('MessageList', () => {
         ])} />,
       )
       expect(container.textContent).toContain('Monitor expired after 15m with no events delivered')
-      expect(container.querySelector('.monitor-event')).toBeTruthy()
+      // ToolCard anatomy now, folded into its own length-1 group when no
+      // launching Monitor call is in the window.
+      expect(container.querySelector('.tool-card-monitor-event')).toBeTruthy()
       expect(container.querySelector('.monitor-event-title')?.textContent).toBe('push retry outcome')
       expect(container.textContent).not.toContain('<task-notification>')
     })

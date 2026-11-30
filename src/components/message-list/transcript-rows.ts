@@ -48,14 +48,15 @@
  *      measurement.
  */
 import type { SdkMessage } from '../../types'
-import type { ActiveSubagent, TranscriptItem } from '../../session-store/types'
+import type { ActiveSubagent, ToolResultEntry, TranscriptItem } from '../../session-store/types'
 import type { DraftState, FrozenDraft, ThinkingDraftState } from '../../session-store/draft-state'
-import { getBlocks, userMessageHasToolResult } from '../../session-store/normalize'
+import { extractToolUseId, getBlocks, userMessageHasToolResult } from '../../session-store/normalize'
 import { extractMessagePlainText } from '../../search'
 import { isToolRun, splitMixedAssistantMessage } from './message-split'
 import { QUESTION_TOOL_NAME } from '../../utils/question-answers'
 import { MARKER_TOOL_NAMES, PLAN_TOOL_NAMES } from '../../constants/toolNames'
-import { parseUnroutableCompletion } from '../../../shared/user-frames'
+import { parseMonitorEventBatch, parseMonitorTaskId, parseUnroutableCompletion } from '../../../shared/user-frames'
+import { toolResultTextRuns } from '../../../shared/tool-result-text'
 import { taskResultVersionForText } from '../../../shared/tasks'
 import { willRenderEmpty } from './rendering'
 
@@ -113,6 +114,12 @@ export interface TranscriptRow {
     memberItemIndices: number[]
     memberIds: string[]
   }
+  /** This row is a Monitor EVENT batch (user-role `<task-notification>` with
+   *  `<event>` lines). Eligible for tool-group folding: attributed to the
+   *  group holding its launching Monitor call, else to an adjacent group.
+   *  ToolGroupCard renders it as a MonitorEventView member instead of a
+   *  BlockView card. */
+  monitorEvent?: boolean
 }
 
 /** Rows for the LIVE in-place draft card (inline streaming): synthetic
@@ -274,6 +281,11 @@ export interface BuildTranscriptRowsInput {
    *  keeps every such card visible. Monitor `<event>`-only notifications are
    *  not completions and are never dropped here. */
   taskResultVersions?: ReadonlyMap<string, number>
+  /** Merged tool_result payloads (ToolResultProvider's map). The fold reads
+   *  Monitor launch acks from it to attribute event batches to the group
+   *  that launched the watch. Omit it (static transcripts) and attribution
+   *  falls back to adjacency. */
+  toolResults?: ReadonlyMap<string, ToolResultEntry>
 }
 
 export interface TranscriptRowsResult {
@@ -402,6 +414,7 @@ function pushRow(
     id: item.id,
     msg: item.msg,
     isCompactSummary: item.isCompactSummary,
+    monitorEvent: item.msg.type === 'user' && parseMonitorEventBatch(item.msg) != null ? true : undefined,
     // Delegate rather than copy: `item.plainText` is a lazy memoised getter
     // (see toTranscriptItem) and `buildTranscriptRows` runs on every transcript
     // render. Copying the value here would force the markdown extraction for
@@ -420,8 +433,11 @@ function pushRow(
 }
 
 /** A row eligible for tool-group folding: a root assistant message whose
- *  only visible content is one or more tool_use blocks. Thinking, text,
- *  and anything else break the run (SDK emits those as separate messages).
+ *  only visible content is one or more tool_use blocks — or a Monitor EVENT
+ *  batch row (see `monitorEvent`), which folds into the group that launched
+ *  the watch so a chatty monitor doesn't flood the transcript with cards.
+ *  Thinking, text, and anything else break the run (SDK emits those as
+ *  separate messages).
  *
  *  AskUserQuestion is also a boundary — like thinking, it always renders
  *  as its own QuestionCard so the prompt is never buried in a fold.
@@ -437,6 +453,7 @@ function pushRow(
  *  separates the work done before it from the work done after it — so they
  *  stand alone AND split the run. */
 export function isToolGroupEligible(row: TranscriptRow): boolean {
+  if (row.monitorEvent) return true
   if (row.msg.type !== 'assistant') return false
   if (row.isCompactSummary) return false
   if (row.msg.parent_tool_use_id != null) return false
@@ -459,22 +476,123 @@ export function isToolGroupEligible(row: TranscriptRow): boolean {
   return hasToolUse
 }
 
+/** taskId → the id of the group holding that Monitor's launching tool_use.
+ *  Built per fold from each group's Monitor tool_use blocks joined against
+ *  the launch-ack tool_result (`Monitor started (task <id>, …)`) — the same
+ *  correlation the MonitorBar uses. Only groups that actually launched a
+ *  Monitor contribute; the result text is read through the shared
+ *  tool-result view so the ack sentence is found in both wire shapes. */
+function monitorGroupOwners(
+  groups: readonly (readonly TranscriptRow[])[],
+  toolResults: ReadonlyMap<string, ToolResultEntry>,
+): Map<string, string> {
+  const owners = new Map<string, string>()
+  for (const members of groups) {
+    for (const m of members) {
+      if (m.msg.type !== 'assistant') continue
+      for (const b of getBlocks(m.msg)) {
+        if (b.type !== 'tool_use' || b.name !== 'Monitor') continue
+        const id = extractToolUseId(b)
+        const entry = id ? toolResults.get(id) : undefined
+        if (!entry) continue
+        for (const run of toolResultTextRuns(entry.content)) {
+          const taskId = parseMonitorTaskId(run)
+          if (taskId) {
+            owners.set(taskId, members[0]!.id)
+            break
+          }
+        }
+      }
+    }
+  }
+  return owners
+}
+
 /** Fold consecutive eligible runs — including length-1 — into one group
  *  row. A lone tool still gets the collapsible chrome so settled history
  *  stays scannable; live 1→2 growth keeps the first row's id (same-key
- *  height change + mid-list removal of the second). */
-export function foldToolGroupRows(rows: readonly TranscriptRow[]): TranscriptRow[] {
-  const out: TranscriptRow[] = []
+ *  height change + mid-list removal of the second).
+ *
+ *  Monitor EVENT rows fold too, with attribution: a batch whose `<task-id>`
+ *  matches a group's launching Monitor call joins THAT group (appended at
+ *  its tail — events read chronologically under their watch); a batch with
+ *  no resolvable launch (native batches are task-id-free by design, or the
+ *  launch is paged out) joins the nearest ADJACENT group, preferring the
+ *  preceding one. With no group anywhere in the window it stays its own
+ *  card — fail-visible, never dropped.
+ *
+ *  The group head is the first TOOL member: monitor rows only ever append
+ *  to a group's tool-seeded member list, so a leading batch can never
+ *  become the head that head-only consumers render. */
+export function foldToolGroupRows(
+  rows: readonly TranscriptRow[],
+  toolResults?: ReadonlyMap<string, ToolResultEntry>,
+): TranscriptRow[] {
+  // Pass 1 — the ordinary consecutive eligible runs, kept as index ranges
+  // so pass 2 can re-attribute monitor rows without rebuilding row objects.
+  const runs: Array<{ start: number; end: number }> = []
   let i = 0
   while (i < rows.length) {
     if (!isToolGroupEligible(rows[i]!)) {
-      out.push(rows[i]!)
       i += 1
       continue
     }
     let j = i + 1
     while (j < rows.length && isToolGroupEligible(rows[j]!)) j += 1
-    const members = rows.slice(i, j)
+    runs.push({ start: i, end: j })
+    i = j
+  }
+
+  // Pass 2 — attribute each run's members. Tool members always stay with
+  // their own run; monitor rows may migrate to their launching group.
+  const memberRows: TranscriptRow[][] = runs.map(({ start, end }) =>
+    rows.slice(start, end).filter((r) => !r.monitorEvent),
+  )
+  const owners = toolResults
+    ? monitorGroupOwners(memberRows, toolResults)
+    : new Map<string, string>()
+  // Keyed by the EMITTED head id (first tool member) — monitorGroupOwners
+  // records owners under that same id, and a run whose leading rows are
+  // monitor-only would otherwise key a row that never becomes a head.
+  const groupIdxById = new Map<string, number>()
+  memberRows.forEach((members, gi) => {
+    if (members.length > 0) groupIdxById.set(members[0]!.id, gi)
+  })
+  const orphanAt = new Map<number, TranscriptRow[]>()
+  runs.forEach(({ start, end }, gi) => {
+    for (let k = start; k < end; k++) {
+      const row = rows[k]!
+      if (!row.monitorEvent) continue
+      const taskId = parseMonitorEventBatch(row.msg)?.taskId
+      const ownerGroup = taskId ? owners.get(taskId) : undefined
+      const ownerIdx = ownerGroup !== undefined ? groupIdxById.get(ownerGroup) : undefined
+      if (ownerIdx !== undefined) {
+        memberRows[ownerIdx]!.push(row)
+        continue
+      }
+      if (memberRows[gi]!.length > 0) {
+        memberRows[gi]!.push(row)
+        continue
+      }
+      // Monitor-only run with no task-id match: join the nearest adjacent
+      // group (prefer the preceding one — the watch was usually launched
+      // just above), else stay a standalone card at its original position.
+      const prev = gi > 0 && memberRows[gi - 1]!.length > 0 ? gi - 1 : undefined
+      const next = gi + 1 < runs.length && memberRows[gi + 1]!.length > 0 ? gi + 1 : undefined
+      const target = prev ?? next
+      if (target !== undefined) memberRows[target]!.push(row)
+      else {
+        const list = orphanAt.get(k)
+        if (list) list.push(row)
+        else orphanAt.set(k, [row])
+      }
+    }
+  })
+
+  const out: TranscriptRow[] = []
+  const emitGroup = (members: readonly TranscriptRow[]) => {
+    // memberRows seeds each group with its TOOL members and only ever
+    // APPENDS monitor rows, so members[0] is always the first tool member.
     const first = members[0]!
     // Build the group head by hand rather than `{ ...first, toolGroup }`:
     // `plainText` is a lazy memoised getter and an object spread EVALUATES it,
@@ -507,7 +625,19 @@ export function foldToolGroupRows(rows: readonly TranscriptRow[]): TranscriptRow
         memberIds: members.map((m) => m.id),
       },
     })
-    i = j
+  }
+  // Pass 3 — emit in original order. A group sits at its run's original
+  // position; orphan monitors and non-eligible rows keep theirs.
+  let ri = 0
+  for (let k = 0; k <= rows.length; k++) {
+    const orphans = orphanAt.get(k)
+    if (orphans) out.push(...orphans)
+    if (ri < runs.length && runs[ri]!.start === k) {
+      const members = memberRows[ri]!
+      if (members.length > 0) emitGroup(members)
+      ri += 1
+    }
+    if (k < rows.length && !isToolGroupEligible(rows[k]!)) out.push(rows[k]!)
   }
   return out
 }
@@ -530,6 +660,7 @@ export function buildTranscriptRows({
   trailingItems,
   toolGroupCards = true,
   taskResultVersions,
+  toolResults,
 }: BuildTranscriptRowsInput): TranscriptRowsResult {
   const out: TranscriptRow[] = []
 
@@ -562,7 +693,7 @@ export function buildTranscriptRows({
   // Fold tool-only assistant runs. Must run before nextItemTypeMap so the
   // map keys on the surviving (group) ids. The `toolGroupCards` pref skips
   // the fold entirely — every tool row stays its own card.
-  const folded = toolGroupCards ? foldToolGroupRows(out) : out
+  const folded = toolGroupCards ? foldToolGroupRows(out, toolResults) : out
 
   const nextItemTypeMap = new Map<string, string>()
   for (let i = 0; i < folded.length - 1; i++) {

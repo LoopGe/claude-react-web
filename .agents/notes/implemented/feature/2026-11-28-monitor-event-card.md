@@ -32,6 +32,40 @@ identity, event-count badge when >1; body = each `<event>` verbatim in its
 own `<pre>` (raw stdout, never markdown), bash-msg-pre's scroll discipline
 (320px cap, overlay-scrollbar hidden-native treatment).
 
+**2026-11-30 update — ToolCard anatomy + tool-group folding.** The bespoke
+`.msg.monitor-event` shell was the last tool-adjacent card outside the
+ToolCard family, and every batch stood alone outside the tool-group fold,
+so a chatty watch flooded the transcript with off-style cards. Now:
+
+- The card IS a `ToolCard` (icon + stripped-title + `pill tool-chip` event
+  count + copy-events action, `hideStatus` — a batch has no lifecycle);
+  only the verbatim-`<pre>` body stays bespoke. The warn icon accent rides
+  `.tool-card-monitor-event .tool-card-icon`.
+- The row model marks batch rows (`TranscriptRow.monitorEvent`) and treats
+  them as fold-eligible. `foldToolGroupRows` attributes each batch to the
+  group holding its launching Monitor call — `<task-id>` joined against the
+  launch-ack tool_result through the shared `parseMonitorTaskId` (lifted
+  from MonitorBar so both correlations read one grammar). Native batches
+  are task-id-free by design, so the fallback is the nearest ADJACENT group
+  (preceding preferred); with no group in the window the batch stays a
+  standalone card — fail-visible, never dropped. The group head is the
+  first TOOL member, never a leading batch.
+- `ToolGroupCard` renders a batch member as `MonitorEventView` inside the
+  ordinary member wrapper. The header summary takes the batches as a
+  `summarizeToolGroup` input, so they merge into the Monitor entry by name
+  (`Monitor ci watch +2`) and ride the SAME budget/overflow/spoken-summary
+  machinery as tool calls — no second entry-format implementation in the
+  component. Search force-open + active-ordinal routing cover the batch's
+  own parts (the whole member ordinal routes to the card — no per-block
+  split); the force-open probe counts per part through
+  `monitorBatchMatchCount`, the same order the card's marks walk.
+- `toolGroupCards: false` keeps every batch its own card, like tools.
+
+Known trade: a batch that arrives after a text boundary migrates back to
+its launching group ABOVE the boundary, so strict chronological reading
+order bends for attributed events (the events still carry their own
+order inside the group). Adjacent-fallback batches keep position.
+
 - **Parser**: `parseMonitorEventBatch` (shared/user-frames.ts) beside the
   sibling parsers — same one-pass `readTaskNotification`, gates on
   no-tool-use-id + no-result + ≥1 non-empty event. Collects EVERY event body

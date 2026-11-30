@@ -14,6 +14,7 @@ import { HoverHint } from '../../HoverHint'
 import type { SdkMessage } from '../../../types'
 import { formatClockTime, formatTokens } from '../../../utils/format'
 import { IconCircleDot, IconSquare } from '../../icons/ToolIcons'
+import { ToolCard } from '../../ToolCard'
 import { countMatches } from '../../../search'
 import { renderMatchMarks } from '../../../utils/highlight-matches'
 import { monitorEventTitle, type MonitorEventBatch } from '../../../../shared/user-frames.js'
@@ -640,15 +641,18 @@ export const BottomOverlaySpacer = memo(function BottomOverlaySpacer({ height }:
   return <div className="virtuoso-bottom-spacer" style={{ height }} aria-hidden />
 })
 
-/** Compact card for a monitor EVENT batch — the visible leftover class of
- *  the task-notification visibility gate (no tool-use-id, `<event>` payload;
- *  both the CLI's disk-replayed batches and native's mid-turn injections).
- *  Header: the watch description (CLI `Monitor event: "…"` framing stripped)
- *  + an event-count badge; body: each event verbatim in a <pre> (raw stdout,
- *  never markdown). Search marks rebase onto the SAME per-part strings the
- *  search index segments on (monitorEventSearchText's parts), so ordinals
- *  agree end to end; a query spanning a part boundary counts server-side
- *  but has no client mark (the accepted mention-boundary exception class). */
+/** ToolCard-anatomy card for a monitor EVENT batch — the visible leftover
+ *  class of the task-notification visibility gate (no tool-use-id, `<event>`
+ *  payload; both the CLI's disk-replayed batches and native's mid-turn
+ *  injections). Folds into the launching Monitor's ToolGroupCard when the
+ *  row model can attribute it (transcript-rows.ts); renders standalone
+ *  otherwise. Header: the watch description (CLI `Monitor event: "…"`
+ *  framing stripped) + an event-count chip; body: each event verbatim in a
+ *  <pre> (raw stdout, never markdown). Search marks rebase onto the SAME
+ *  per-part strings the search index segments on (monitorEventSearchText's
+ *  parts), so ordinals agree end to end; a query spanning a part boundary
+ *  counts server-side but has no client mark (the accepted mention-boundary
+ *  exception class). */
 export const MonitorEventView = memo(function MonitorEventView({ batch, searchQuery, activeMatchIdx }: {
   batch: MonitorEventBatch
   searchQuery?: string
@@ -682,16 +686,21 @@ export const MonitorEventView = memo(function MonitorEventView({ batch, searchQu
     if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [q, activeMatchIdx])
   return (
-    <div className="msg monitor-event" role="note" aria-label={`Monitor event: ${title || 'watch'}`}>
-      <div className="monitor-event-header" data-text-interaction-exclude="">
-        <span className="monitor-event-icon" aria-hidden><IconCircleDot size={12} /></span>
-        <span className="monitor-event-title">
+    <ToolCard
+      icon={<IconCircleDot size={14} />}
+      title={
+        <span className="monitor-event-title" aria-label={`Monitor event: ${title || 'watch'}`}>
           {q ? renderMatchMarks(title, q, { activeIdx: titleActive }) : title || 'monitor event'}
         </span>
-        {batch.events.length > 1 && (
-          <span className="monitor-event-count">{batch.events.length} events</span>
-        )}
-      </div>
+      }
+      chips={batch.events.length > 1
+        ? <span className="pill tool-chip">{batch.events.length} events</span>
+        : undefined}
+      hideStatus
+      copyValue={() => batch.events.join('\n')}
+      copyLabel="Copy events"
+      className="tool-card-monitor-event"
+    >
       <div className="monitor-event-body" ref={bodyRef} data-text-interaction-source="">
         {batch.events.map((event, i) => (
           <pre key={i} className="monitor-event-pre">
@@ -699,6 +708,6 @@ export const MonitorEventView = memo(function MonitorEventView({ batch, searchQu
           </pre>
         ))}
       </div>
-    </div>
+    </ToolCard>
   )
 })

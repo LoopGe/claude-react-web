@@ -8,6 +8,7 @@ import { extractToolUseId, TOOL_STATUS_EXCLUDE } from '../../session-store/norma
 import { toolResultTextRuns } from '../../../shared/tool-result-text.js'
 import { splitFilePath } from '../../utils/file-display'
 import { toolTargetLabel } from './tool-target'
+import { monitorEventTitle, type MonitorEventBatch } from '../../../shared/user-frames'
 
 /** One tool NAME in a folded group, with the target of its first call and a
  *  tally of the repeats folded behind it. */
@@ -108,6 +109,12 @@ export function summarizeToolGroup(
    *  them and such a call simply never counts as in flight. */
   subagentStatuses?: ReadonlyMap<string, ActiveSubagent>,
   workflowStatuses?: ReadonlyMap<string, WorkflowRecord>,
+  /** Monitor EVENT batches folded into the group (see transcript-rows.ts).
+   *  They join the entries as `Monitor <watch description>` calls — merged
+   *  with a Monitor launch of the same name — so the budget maths, overflow
+   *  tally and spoken summary all count them through the SAME machinery.
+   *  They carry no lifecycle: running/error stay the tool members' facts. */
+  monitorBatches: readonly MonitorEventBatch[] = [],
 ): ToolGroupSummary {
   // First-seen order, one entry per tool NAME. Repeats fold into `extra`
   // rather than adding entries: `Read App.tsx +2` beats three near-identical
@@ -169,11 +176,22 @@ export function summarizeToolGroup(
     }
   }
 
+  for (const batch of monitorBatches) {
+    const target = monitorEventTitle(batch)
+    const existing = byName.get('Monitor')
+    if (existing) {
+      existing.extra += 1
+      if (!existing.target) existing.target = target
+    } else {
+      byName.set('Monitor', { name: 'Monitor', target, extra: 0 })
+    }
+  }
+
   const all = Array.from(byName.values())
   const { entries, overflow } = fitEntries(all)
 
   return {
-    count: toolBlocks.length,
+    count: toolBlocks.length + monitorBatches.length,
     entries,
     overflow,
     fullSummary: buildFullSummary(all),

@@ -239,3 +239,32 @@ describe('groupMayMatchSearch', () => {
     expect(groupMayMatchSearch([pathless], 'needle')).toBe(false)
   })
 })
+
+describe('summarizeToolGroup: monitor event batches', () => {
+  const batch = (title: string) => ({ summary: `Monitor event: "${title}"`, events: ['tick'] })
+
+  it('merges batches into the Monitor launch entry and counts them in the tally', () => {
+    const blocks = [toolBlock('m', 'Monitor', { command: 'gh run watch 745' })]
+    const result = summarizeToolGroup(blocks, new Map([['m', 'success']]), undefined, undefined, [batch('ci'), batch('ci')])
+    expect(result.count).toBe(3)
+    expect(result.entries).toEqual([{ name: 'Monitor', target: 'gh run watch 745', extra: 2 }])
+    expect(result.fullSummary).toBe('Monitor gh run watch 745 +2')
+    expect(result.anyRunning).toBe(false)
+  })
+
+  it('adds a Monitor entry when the launch is outside the window', () => {
+    const result = summarizeToolGroup([toolBlock('a', 'Read')], new Map([['a', 'success']]), undefined, undefined, [batch('ci')])
+    expect(result.count).toBe(2)
+    expect(result.entries.map((e) => e.name)).toEqual(['Read', 'Monitor'])
+    expect(result.entries[1]).toEqual({ name: 'Monitor', target: 'ci', extra: 0 })
+  })
+
+  it('runs monitor entries through the SAME budget/overflow machinery', () => {
+    const names = ['Read', 'Grep', 'Edit', 'Write', 'Glob', 'Bash', 'WebFetch', 'NotebookEdit']
+    const blocks = names.map((n, i) => toolBlock(`t${i}`, n, { file_path: `src/very/deep/path/File${i}Name.tsx` }))
+    const result = summarizeToolGroup(blocks, new Map(), undefined, undefined, [batch('a very long watch description that never fits'), batch('x')])
+    // Every dropped CALL — batches included — is accounted for exactly once.
+    expect(result.entries.reduce((n, e) => n + e.extra + 1, 0) + result.overflow).toBe(result.count)
+    expect(result.count).toBe(names.length + 2)
+  })
+})

@@ -165,46 +165,12 @@
   word-wrap: break-word;
 }
 
-/* Monitor event batch card (MonitorEventView) — the compact render for a
-   <task-notification> monitor event injection (CLI disk replay + native
-   mid-turn delivery). Warn accent matches the MonitorBar's identity; body
-   is verbatim stdout in a <pre>, bash-msg-pre's scroll discipline. */
-.msg.monitor-event {
-  padding: 0;
-  overflow: hidden;
-  background: var(--msg-tool-result-bg);
-  border-color: var(--msg-tool-result-border);
-}
-.monitor-event-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1-5) var(--space-2-5);
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-elev-3) 50%, transparent);
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-}
-.monitor-event-icon {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  color: var(--warn);
-}
-.monitor-event-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--fg);
-}
-.monitor-event-count {
-  flex-shrink: 0;
-  font-size: var(--fs-xs);
-  color: var(--fg-muted);
-  white-space: nowrap;
-}
+/* Monitor event batch card (MonitorEventView) — a ToolCard-anatomy member
+   (header/badge/copy come from .tool-card; folds into the launching
+   Monitor's ToolGroupCard). Only the body is bespoke: verbatim stdout in a
+   <pre>, bash-msg-pre's scroll discipline. The warn icon accent matches the
+   MonitorBar's identity. */
+.tool-card-monitor-event .tool-card-icon { color: var(--warn); }
 .monitor-event-body { padding: var(--space-2) var(--space-2-5); }
 .monitor-event-pre {
   margin: 0;

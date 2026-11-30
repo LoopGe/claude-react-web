@@ -39,6 +39,18 @@ function toolMsg(id: string, name = 'Read', input: Record<string, unknown> = {})
   } as unknown as SdkMessage
 }
 
+function monitorEventMsg(id: string, taskId = 'ci-task'): SdkMessage {
+  const xml =
+    '<task-notification><task-id>' + taskId + '</task-id>' +
+    '<summary>Monitor event: "ci watch"</summary><event>jobs: verify=in_progress</event></task-notification>'
+  return {
+    type: 'user',
+    uuid: id,
+    parent_tool_use_id: null,
+    message: { role: 'user', content: [{ type: 'text', text: xml }] },
+  } as unknown as SdkMessage
+}
+
 function renderGroup({
   members,
   toolStatus,
@@ -1250,5 +1262,52 @@ describe('ToolGroupCard — a member fold inside the group body', () => {
     fireEvent.click(container.querySelector('.tool-result-summary')!)
 
     expect(groupBody.style.height).toBe('0px')
+  })
+})
+
+describe('ToolGroupCard: monitor event members', () => {
+  const settled = new Map<string, ToolStatus>([['t1-tu', 'success']])
+
+  it('renders a monitor member as its ToolCard-anatomy card inside the group body', () => {
+    const { container } = renderGroup({
+      members: [toolMsg('t1', 'Monitor'), monitorEventMsg('e1')],
+      toolStatus: settled,
+      closed: true,
+      working: false,
+    })
+    // Settled group folds; the header still reports the monitor entry.
+    expect(container.textContent).toContain('Monitor')
+    fireEvent.click(container.querySelector('.tool-group-toggle')!)
+    expect(container.querySelector('.tool-card-monitor-event')).toBeTruthy()
+    expect(container.querySelector('.monitor-event-pre')?.textContent).toBe('jobs: verify=in_progress')
+  })
+
+  it('counts monitor batches in the header tally and folds repeats by title', () => {
+    const { container } = renderGroup({
+      members: [toolMsg('t1', 'Monitor'), monitorEventMsg('e1'), monitorEventMsg('e2')],
+      toolStatus: settled,
+      closed: true,
+      working: false,
+    })
+    // 1 tool + 2 batches = 3; the two same-title batches fold into one entry.
+    expect(container.querySelector('.tool-group-count')?.textContent).toBe('3')
+    const names = container.querySelector('.tool-group-names')?.textContent ?? ''
+    expect(names).toContain('Monitor ci watch +2')
+  })
+
+  it('force-opens on a search hit inside an event body and lights the active ordinal', () => {
+    const { container } = renderGroup({
+      members: [toolMsg('t1', 'Monitor'), monitorEventMsg('e1')],
+      toolStatus: settled,
+      closed: true,
+      working: false,
+      searchQuery: 'verify',
+      activeMemberItemIndex: 1,
+      activeMatchInItem: 0,
+    })
+    expect(isOpen(container)).toBe(true)
+    const active = container.querySelectorAll('.monitor-event-pre mark.search-hl-active')
+    expect(active).toHaveLength(1)
+    expect(active[0]!.textContent).toBe('verify')
   })
 })

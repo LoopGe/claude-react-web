@@ -662,6 +662,32 @@ describe('advanceRowAnchor', () => {
   })
 })
 
+/** A Monitor EVENT batch injection (user-role, no tool-use-id, <event> lines). */
+function monitorEventItem(id: string, taskId?: string, events: string[] = ['tick']): TranscriptItem {
+  const xml =
+    '<task-notification>' +
+    (taskId ? `<task-id>${taskId}</task-id>` : '') +
+    '<summary>Monitor event: "ci watch"</summary>' +
+    events.map((e) => `<event>${e}</event>`).join('') +
+    '</task-notification>'
+  return {
+    id,
+    msg: {
+      type: 'user',
+      uuid: id,
+      parent_tool_use_id: null,
+      message: { role: 'user', content: [{ type: 'text', text: xml }] },
+    } as unknown as SdkMessage,
+    plainText: xml,
+    isCompactSummary: false,
+    hiddenByDefault: false,
+  } as TranscriptItem
+}
+
+const monitorAck = (taskId: string) => new Map([
+  ['m1-tu', { content: `Monitor started (task ${taskId}, timeout 300000ms). You will be notified on each event.`, isError: false }],
+])
+
 describe('buildTranscriptRows: tool-group fold', () => {
   it('folds ≥2 consecutive tool-only assistant rows into one group keyed by the first id', () => {
     const { rows } = buildTranscriptRows({
@@ -1449,5 +1475,96 @@ describe('buildTranscriptRows: mixed assistant message split', () => {
     // halves are plain rows, but the split still separates text from tools.
     expect(rows[0]!.toolGroup).toBeUndefined()
     expect(rows[1]!.toolGroup).toBeUndefined()
+  })
+})
+
+describe('buildTranscriptRows: monitor event fold', () => {
+  it('attributes a task-id batch to the group holding its launching Monitor call', () => {
+    const { rows } = buildTranscriptRows({
+      items: [
+        toolOnlyAssistant('m1', 'Monitor'),
+        assistant('a1', 'watching CI'),
+        toolOnlyAssistant('t2', 'Read'),
+        monitorEventItem('e1', 'ci-task'),
+      ],
+      isResultConsumed: () => true,
+      toolResults: monitorAck('ci-task'),
+    })
+    // The batch migrates BACK to the Monitor's group; the Read group keeps
+    // only its tool. Group ids stay the first TOOL member's id.
+    expect(ids(rows)).toEqual(['m1', 'a1', 't2'])
+    expect(rows[0]!.toolGroup!.memberIds).toEqual(['m1', 'e1'])
+    expect(rows[0]!.msg.uuid).toBe('m1')
+    expect(rows[2]!.toolGroup!.memberIds).toEqual(['t2'])
+  })
+
+  it('folds an adjacent batch into the preceding group when no launch correlates', () => {
+    const { rows } = buildTranscriptRows({
+      items: [
+        toolOnlyAssistant('m1', 'Monitor'),
+        monitorEventItem('e1'),
+        monitorEventItem('e2'),
+      ],
+      isResultConsumed: () => true,
+    })
+    expect(ids(rows)).toEqual(['m1'])
+    expect(rows[0]!.toolGroup!.memberIds).toEqual(['m1', 'e1', 'e2'])
+    expect(rows[0]!.msg.uuid).toBe('m1')
+  })
+
+  it('keeps the first TOOL member as head when a monitor-only run adopts a following group', () => {
+    const { rows } = buildTranscriptRows({
+      items: [
+        monitorEventItem('e1'),
+        toolOnlyAssistant('t1', 'Read'),
+      ],
+      isResultConsumed: () => true,
+    })
+    expect(ids(rows)).toEqual(['t1'])
+    expect(rows[0]!.msg.uuid).toBe('t1')
+    expect(rows[0]!.toolGroup!.memberIds).toEqual(['t1', 'e1'])
+  })
+
+  it('keeps a batch standalone when no group exists in the window', () => {
+    const { rows } = buildTranscriptRows({
+      items: [assistant('a1', 'text'), monitorEventItem('e1', 'unknown-task')],
+      isResultConsumed: () => true,
+    })
+    expect(ids(rows)).toEqual(['a1', 'e1'])
+    expect(rows[1]!.toolGroup).toBeUndefined()
+    expect(rows[1]!.monitorEvent).toBe(true)
+  })
+
+  it('does not fold monitor batches when toolGroupCards is off', () => {
+    const { rows } = buildTranscriptRows({
+      items: [toolOnlyAssistant('m1', 'Monitor'), monitorEventItem('e1')],
+      isResultConsumed: () => true,
+      toolGroupCards: false,
+    })
+    expect(ids(rows)).toEqual(['m1', 'e1'])
+    for (const r of rows) expect(r.toolGroup).toBeUndefined()
+  })
+
+  it('a task-id batch joins its own launching group even across a text boundary', () => {
+    // Two monitors, two groups: each batch must land under ITS watch, not
+    // merely the nearest group above it.
+    const toolResults = new Map([
+      ['m1-tu', { content: 'Monitor started (task alpha, timeout 300000ms).', isError: false }],
+      ['m2-tu', { content: 'Monitor started (task beta, timeout 300000ms).', isError: false }],
+    ])
+    const { rows } = buildTranscriptRows({
+      items: [
+        toolOnlyAssistant('m1', 'Monitor'),
+        assistant('a1', 'first'),
+        toolOnlyAssistant('m2', 'Monitor'),
+        monitorEventItem('e1', 'alpha'),
+        monitorEventItem('e2', 'beta'),
+      ],
+      isResultConsumed: () => true,
+      toolResults,
+    })
+    expect(ids(rows)).toEqual(['m1', 'a1', 'm2'])
+    expect(rows[0]!.toolGroup!.memberIds).toEqual(['m1', 'e1'])
+    expect(rows[2]!.toolGroup!.memberIds).toEqual(['m2', 'e2'])
   })
 })

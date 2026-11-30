@@ -352,6 +352,30 @@ export function monitorEventTitle(batch: MonitorEventBatch): string {
   return m ? m[1] : summary
 }
 
+/** The background task id inside a Monitor launch acknowledgement — the
+ *  CLI's `Monitor started (task <id>, …)` sentence and the native provider's
+ *  CLI-shaped twin (a generic `Task <id> …` ack correlates too). Native ids
+ *  are tool_use ids (`toolu_…`), so the charset keeps `_`/`-`; the match is
+ *  case-insensitive. ONE grammar for both correlation consumers: the
+ *  MonitorBar's running-row settle and the row model's Monitor-event group
+ *  attribution — they must never read different ids from the same ack. */
+export function parseMonitorTaskId(text: string): string | undefined {
+  const m = text.match(/task\s+([A-Za-z0-9_-]+)/i)
+  return m ? m[1] : undefined
+}
+
+/** Per-part match count for a monitor batch — title first (skipped when
+ *  empty), then each event body, in the SAME order monitorEventSearchText
+ *  joins and MonitorEventView's ordinal walk counts. One grammar for the
+ *  group's search force-open probe and the card's marks; counting per part
+ *  (not the joined text) is what keeps ordinals aligned. */
+export function monitorBatchMatchCount(batch: MonitorEventBatch, countPart: (part: string) => number): number {
+  const title = monitorEventTitle(batch)
+  let n = title ? countPart(title) : 0
+  for (const e of batch.events) n += countPart(e)
+  return n
+}
+
 /** ONE search-index segment text for a monitor event batch — the exact
  *  visible strings (title, then each event body) joined by newlines. The
  *  card's match-ordinal walk counts the SAME parts in the same order, so

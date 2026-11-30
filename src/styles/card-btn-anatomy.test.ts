@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseBlocks, readCss } from './contrast-test-utils'
 
 /** Pins for the card-button ghost-tier unification (decision record:
@@ -237,7 +238,7 @@ describe('DOM composition (every button site carries its base class)', () => {
 
   it('every render site composes its ghost base', () => {
     const violations: string[] = []
-    for (const file of sourceFiles(new URL('../', import.meta.url).pathname)) {
+    for (const file of sourceFiles(fileURLToPath(new URL('../', import.meta.url)))) {
       const text = readFileSync(file, 'utf8')
       for (const m of text.matchAll(/(["'`])([^"'`\n]*)\1/g)) {
         const literal = m[2]!.replace(/\$\{[^}]*\}/g, ' ').replace(/[?:]/g, ' ')
