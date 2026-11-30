@@ -450,13 +450,28 @@ export const MessageView = memo(function MessageView({
       // to show; everything else (orphan results, or a merged-only
       // tool-result frame carrying stray text) reads as 'tool result'.
       const label = isSubagent && !hasOrphanResults ? 'subagent' : 'tool result'
+      // The text portion owns the first N matches (same walk order as
+      // toolResultActiveMatchIdx above); light its mark only when the active
+      // hit lands in the text, not in an orphan tool result below it.
+      let textActiveIdx: number | undefined
+      if (userQuery && activeMatchInItem != null && activeMatchInItem >= 0) {
+        let textMatches = 0
+        for (const b of blocks) {
+          if (b.type === 'text' && typeof b.text === 'string') textMatches += countMatches(extractPlainText(b.text), userQuery)
+        }
+        if (activeMatchInItem < textMatches) textActiveIdx = activeMatchInItem
+      }
       return (
         <div className={`msg tool-result${isSubagent && !hasOrphanResults ? ' subagent' : ''}`}>
           <div className="msg-header">
             <span>{label}</span>
           </div>
           <div className="msg-body">
-            {userContent && <div style={{ marginBottom: 6, opacity: 0.8 }}>{userContent}</div>}
+            {userContent && (
+              <div style={{ marginBottom: 6, opacity: 0.8 }}>
+                <Markdown text={userContent} searchQuery={searchQuery} activeMatchIdx={textActiveIdx} />
+              </div>
+            )}
             {toolBlocks.map((b, i) => (
               <ToolResultBlock key={i} block={b} searchQuery={searchQuery} activeMatchIdx={toolResultActiveMatchIdx} />
             ))}
