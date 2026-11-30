@@ -104,15 +104,17 @@ describe('SessionManager.getSessionOutline', () => {
     expect(snap.ownerSeq).toBe(2)
   })
 
-  it('caps at the newest 1000 entries and counts the rest', async () => {
+  it('returns every entry (whole-value, no tail cap)', async () => {
     const store = new TranscriptStore('s1')
     for (let i = 0; i < 1100; i++) store.record(`u${i}`, HUMAN(`question ${i}`))
     const sm = makeManager(store)
     const snap = await outline(sm)
-    expect(snap.entries).toHaveLength(1000)
-    expect(snap.entries[0].preview).toBe('question 100')
+    expect(snap.entries).toHaveLength(1100)
+    expect(snap.entries[0].preview).toBe('question 0')
+    expect(snap.entries[1099].preview).toBe('question 1099')
     expect(snap.totalCount).toBe(1100)
-    expect(snap.omittedCount).toBe(100)
+    // Deprecated field: complete snapshot never omits.
+    expect(snap.omittedCount).toBe(0)
   })
 
   it('re-folds only when generation/headSeq/tombstoneEpoch move', async () => {

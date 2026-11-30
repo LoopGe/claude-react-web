@@ -1,6 +1,7 @@
 # 会话问答清单（Session Outline）设计：服务端权威的用户问题 + 回复预览索引
 
 - 状态：implemented
+- 修订：2026-12-01 取消尾部截断（见 §11），`/outline` 现为全量整值；原 `OUTLINE_MAX_ENTRIES = 1000` 仅作为历史决策保留在正文中
 - 日期：2026-11-30
 - 关联：`docs/borrowable-from-deepseek-harness.md` §9；`2026-10-13-transcript-seq-refactor-design.md`；`2026-11-09-session-search-dialog-design.md`
 
@@ -497,3 +498,14 @@ assistant 行，等价于「最终答案的开头」。DSH 的 `turn/end` commit
 7. **冷会话请求放大**：`getSessionOutline` 进入 holder 获取路径，可能触发一次
    transcript load。必须复用 `/messages` 的并发去重（`getTranscriptWindow` 已有的
    reconcile in-flight 机制），否则首屏会多一次 hydrate。
+
+## 11. 修订（2026-12-01）：取消尾部截断
+
+实现后复盘（对照 DSH）：DSH 的 `turnOutline` 是**完整整值数组**，没有 cap；200/500 是 transcript 事件页的预算，不是索引的。CRW 第一版的 1000 条截断属于**语义性丢失**——旧问题不是“还没加载”，而是服务端不返回，下拉只能声称“N earlier questions hidden”，用户只能退回会话搜索。
+
+改动：
+
+- `SessionManager.getSessionOutline` 返回 fold 的**全部** entries；`omittedCount` 恒为 0（字段保留在 wire 上以兼容旧客户端，UI 的 “N earlier hidden” 提示因此永不渲染）。
+- 常量 `OUTLINE_MAX_ENTRIES` 删除；`totalCount = entries.length`。
+- 实测（合成数据：每条 prompt 原文 400 字符、回复 1200 字符，预览按 80/120 截断）：1000 条 ≈ 290 KiB、fold 5 ms；3000 条 ≈ 874 KiB、fold 17 ms；5000 条 ≈ 1.46 MiB、fold 18 ms（记忆化后每次 attach 只 fold 一次）。典型会话（<1000 prompts）体积在 300 KiB 以内。
+- `omittedCount` 若未来做游标分页（`2026-12-01-session-outline-paging-design.md`）可复活为“更早条目数”。

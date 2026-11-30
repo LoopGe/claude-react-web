@@ -1,6 +1,6 @@
 # 会话问答清单分页（Session Outline Paging）方案
 
-- 状态：proposed
+- 状态：proposed（**定位已降级为备选**：2026-12-01 先取消了 1000 条 cap，`/outline` 改为全量整值；本方案只在实测体积超出预算时作为传输层降级启用）
 - 日期：2026-12-01
 - 关联：`2026-11-30-session-outline-design.md`（已 implemented）；`2026-10-13-transcript-seq-refactor-design.md`；`docs/borrowable-from-deepseek-harness.md` §9
 

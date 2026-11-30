@@ -33,9 +33,6 @@ import { stripHandles } from './attachment-handle'
 
 export const OUTLINE_PREVIEW_LIMIT = 80
 export const OUTLINE_RESPONSE_PREVIEW_LIMIT = 120
-/** Hard cap on entries per snapshot. Older prompts are dropped and counted
- *  in `omittedCount`; the dropdown points at session search for them. */
-export const OUTLINE_MAX_ENTRIES = 1000
 
 /** One transcript row as the fold consumes it — visible rows and tombstones. */
 export interface OutlineRow {
@@ -66,9 +63,11 @@ export interface SessionOutlineSnapshot extends SessionOutlineState {
   generation: number
   /** Newest seq covered by the fold; live rows apply only when seq > this. */
   asOfSeq: number
-  /** Human rows in the whole transcript (before the cap). */
+  /** Human rows in the whole transcript. */
   totalCount: number
-  /** Entries dropped by the cap (entry list holds the NEWEST `MAX_ENTRIES`). */
+  /** DEPRECATED, always 0: the snapshot is complete (no tail cap). Kept on the
+   *  wire so an older client keeps a valid shape; the dropdown hint that reads
+   *  it simply never renders. A future cursor-paged outline can revive it. */
   omittedCount: number
 }
 

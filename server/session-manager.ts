@@ -56,7 +56,7 @@ import {
   type SessionToolProfile,
 } from '../shared/tool-profile.js'
 import { imagePayloadOfContent, isHumanUserMessage, taskNotificationToolUseId } from '../shared/user-frames.js'
-import { OUTLINE_MAX_ENTRIES, applyOutlineRow, type SessionOutlineSnapshot, type SessionOutlineState } from '../shared/session-outline.js'
+import { applyOutlineRow, type SessionOutlineSnapshot, type SessionOutlineState } from '../shared/session-outline.js'
 import type { WsMessageConsumed, WsMessageSteered, WsMessageQueued, WsMessagesWithdrawn, WsMessagesEvicted, WsTranscriptRebased, WsRebuildWaiting, RebuildBlocker, WsTerminalSnapshot, WsTerminalOutput, WsTerminalState } from './ws-protocol.js'
 import type { TurnChangesPayload, TurnDiffOptions, TurnDiffPayload, WsTurnChanges } from '../shared/turn-changes.js'
 import { toolTargetPaths } from './snapshot/tool-targets.js'
@@ -10976,15 +10976,17 @@ export class SessionManager {
 
     const state: SessionOutlineState = { entries: [], ownerSeq: null }
     t.store.forEachRow((row) => { applyOutlineRow(state, row) })
-    const totalCount = state.entries.length
-    const entries = totalCount > OUTLINE_MAX_ENTRIES ? state.entries.slice(-OUTLINE_MAX_ENTRIES) : state.entries
+    // Whole-value and COMPLETE (DSH parity): every prompt the transcript has
+    // ever held, newest last. There is no tail cap — a cap made old questions
+    // permanently invisible while the dropdown kept claiming they were merely
+    // "hidden". `omittedCount` stays on the wire as a deprecated 0.
     const snapshot: SessionOutlineSnapshot = {
       generation: t.store.generation,
       asOfSeq: t.store.headSeq - 1,
       ownerSeq: state.ownerSeq,
-      entries,
-      totalCount,
-      omittedCount: totalCount - entries.length,
+      entries: state.entries,
+      totalCount: state.entries.length,
+      omittedCount: 0,
     }
     this.outlineSnapshots.set(t.store, { key, snapshot })
     return snapshot

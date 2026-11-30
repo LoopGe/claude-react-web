@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  OUTLINE_MAX_ENTRIES,
   OUTLINE_PREVIEW_LIMIT,
   OUTLINE_RESPONSE_PREVIEW_LIMIT,
   applyOutlineRow,
@@ -100,7 +99,6 @@ describe('userMessagePreview', () => {
   it('uses the documented default limit', () => {
     expect(OUTLINE_PREVIEW_LIMIT).toBe(80)
     expect(OUTLINE_RESPONSE_PREVIEW_LIMIT).toBe(120)
-    expect(OUTLINE_MAX_ENTRIES).toBe(1000)
   })
 })
 
@@ -255,8 +253,6 @@ describe('applyOutlineRow — contract', () => {
       const continued: SessionOutlineState = JSON.parse(JSON.stringify(snapshotState))
       for (const row of tail) applyOutlineRow(continued, row)
 
-      // The fold is bounded only by the entry cap, which this test stays under.
-      expect(full.entries.length).toBeLessThanOrEqual(OUTLINE_MAX_ENTRIES)
       expect(continued).toEqual(full)
     }
   })
