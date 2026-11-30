@@ -6,6 +6,7 @@ import {
   NativeFileChangedError,
   NativeFileEncodingError,
   NativeFileUnavailableError,
+  ownedReadStream,
   sameNativeFileIdentity,
   withNativeFile,
   type NativeFileIdentity,
@@ -28,7 +29,7 @@ async function readOriginal(handle: FileHandle): Promise<{ text: string; bytes: 
   let byteCount = 0
   let reachedEof = false
   let succeeded = false
-  const stream = handle.createReadStream({ autoClose: false, highWaterMark: 64 * 1024 })
+  const stream = ownedReadStream(handle, { highWaterMark: 64 * 1024 })
   try {
     for await (const chunk of stream) {
       const bytes = chunk as Buffer

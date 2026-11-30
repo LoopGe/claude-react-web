@@ -1,5 +1,5 @@
 // server/providers/native/file-read.ts
-import type { BigIntStats } from 'node:fs'
+import { createReadStream, read as fsRead, type BigIntStats } from 'node:fs'
 import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { isAbsolute, resolve, sep } from 'node:path'
 import type { FileReadResult } from '../../../shared/read-file.js'
@@ -142,6 +142,19 @@ function throwIfAborted(signal: AbortSignal): void {
   signal.throwIfAborted()
 }
 
+/** `ReadStream._destroy` closes the underlying fd even with `autoClose:false`
+ *  (autoClose only gates the EOF auto-destroy). Our reads stop early — a line
+ *  limit, an abort, a decode error — and the resulting `stream.destroy()` would
+ *  async-close the very `FileHandle` `withNativeFile` still uses for its
+ *  post-read identity check, racing it into an intermittent EBADF "file closed".
+ *  Hand the stream the RAW fd plus a close that does nothing, so the handle's
+ *  lifecycle stays owned by `withNativeFile` alone (it closes the fd once). */
+const streamFsNoClose = { read: fsRead, close: (_fd: number, cb: (err: NodeJS.ErrnoException | null) => void) => { cb(null) } }
+
+export function ownedReadStream(handle: FileHandle, opts?: { start?: number; highWaterMark?: number }) {
+  return createReadStream(null as never, { ...opts, autoClose: false, fd: handle.fd, fs: streamFsNoClose })
+}
+
 export async function withNativeFile<T>(
   target: NativeReadTarget,
   signal: AbortSignal,
@@ -216,8 +229,7 @@ export async function readNativeTarget(
     const chunks: Buffer[] = []
     let byteCount = 0
     let truncated = false
-    const stream = handle.createReadStream({
-      autoClose: false,
+    const stream = ownedReadStream(handle, {
       highWaterMark: Math.min(64 * 1024, maxBytes + 1),
     })
     let reachedEof = false
@@ -281,7 +293,7 @@ export async function readNativeBytes(
   const { value } = await withNativeFile(target, signal, async (handle) => {
     const chunks: Buffer[] = []
     let byteCount = 0
-    const stream = handle.createReadStream({ autoClose: false })
+    const stream = ownedReadStream(handle)
     let reachedEof = false
     let succeeded = false
     try {
@@ -332,7 +344,7 @@ export async function readNativeTextWindow(
     let naturalEof = false
     let succeeded = false
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-    const stream = handle.createReadStream({ autoClose: false, start: startByteOffset })
+    const stream = ownedReadStream(handle, { start: startByteOffset })
 
     const validateChunk = (chunk: Buffer, streamDecode: boolean) => {
       if (chunk.includes(0)) throw new NativeFileEncodingError('file contains NUL bytes')

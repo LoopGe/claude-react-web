@@ -14,6 +14,7 @@ import {
   writeFile,
   type FileHandle,
 } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { Readable } from 'node:stream'
@@ -39,18 +40,30 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, open: vi.fn(actual.open) }
 })
 
+// ownedReadStream builds the stream from node:fs.createReadStream (raw fd +
+// no-op close). The cleanup tests inject a controlled stream by overriding
+// this seam; every other test uses the real implementation.
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return { ...actual, createReadStream: vi.fn(actual.createReadStream) }
+})
+
 const actualFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
 const signal = () => new AbortController().signal
 
 let dir: string
+const actualNodeFs = await vi.importActual<typeof import('node:fs')>('node:fs')
 beforeEach(async () => {
   vi.mocked(open).mockReset()
   vi.mocked(open).mockImplementation(actualFs.open)
+  vi.mocked(createReadStream).mockReset()
+  vi.mocked(createReadStream).mockImplementation(actualNodeFs.createReadStream as never)
   dir = await mkdtemp(join(tmpdir(), 'native-file-read-'))
 })
 
 afterEach(async () => {
   vi.mocked(open).mockReset()
+  vi.mocked(createReadStream).mockReset()
   if (dir) await rm(dir, { recursive: true, force: true })
 })
 
@@ -358,6 +371,9 @@ describe('read cleanup and cancellation', () => {
     return {
       stat: vi.fn(async () => stats),
       createReadStream: vi.fn(() => stream),
+      // ownedReadStream reads the raw fd; the controlled stream is injected
+      // via the createReadStream seam in each test, so fd only needs to exist.
+      fd: 42,
       close,
     } as unknown as FileHandle
   }
@@ -384,6 +400,7 @@ describe('read cleanup and cancellation', () => {
     const close = vi.fn(async () => {})
     const handle = controlledHandle(target.identity, stream, close)
     vi.mocked(open).mockImplementationOnce(async () => handle)
+    vi.mocked(createReadStream).mockImplementationOnce(() => stream as never)
 
     await expect(readNativeTarget(target, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
     expect(pulls).toBe(1)
@@ -405,11 +422,31 @@ describe('read cleanup and cancellation', () => {
     const close = vi.fn(async () => {})
     const handle = controlledHandle(target.identity, stream, close)
     vi.mocked(open).mockImplementationOnce(async () => handle)
+    vi.mocked(createReadStream).mockImplementationOnce(() => stream as never)
 
     await expect(readNativeTarget(target, { signal: signal() })).rejects.toThrow(NativeFileEncodingError)
     expect(finalized).toBe(true)
     expect(stream.destroyed).toBe(true)
     expect(close).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ownedReadStream fd ownership', () => {
+  it('an early-stopped read leaves the handle usable for the post-read identity check', async () => {
+    // Regression: ReadStream.destroy() closes the fd even with autoClose:false,
+    // so a limit-reached break used to race withNativeFile's post-fn stat into
+    // an intermittent EBADF "file closed". ownedReadStream hands the stream a
+    // raw fd + no-op close, keeping the handle alive until withNativeFile closes it.
+    const lines = Array.from({ length: 3000 }, (_, i) => `line-${i}-${'x'.repeat(2000)}`).join('\n')
+    const file = await fixture(lines, 'early-stop.txt')
+    const target = await resolveNativeReadTarget(dir, file)
+    for (let i = 0; i < 25; i += 1) {
+      const window = await readNativeTextWindow(target, { offset: 1 + i, limit: 130, signal: signal() })
+      expect(window.startLine).toBe(1 + i)
+      expect(window.reachedEof).toBe(false)
+      // The handle must still be open here: withNativeFile already ran its
+      // post-fn stat + identity check successfully (no EBADF thrown).
+    }
   })
 })
 
