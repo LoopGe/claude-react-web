@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { HttpError } from './errors.js'
 import type { ScheduledSend, ScheduledSendBody } from '../shared/scheduled-send.js'
 import { REBUILD_REQUIRED } from '../shared/ws-protocol.js'
+import { SETUP_REQUIRED_STATUS, isSetupRequiredMessage } from '../shared/setup-required.js'
 
 export const MIN_DELAY_MS = 5_000
 export const MAX_PENDING_PER_SESSION = 20
@@ -156,7 +157,10 @@ export class ScheduledSendManager {
       const transientTeardown = err instanceof HttpError
         && (err.status === 404 || err.status === 409 || err.status === 410)
         && this.deps.isRebuildPending?.(sessionId) === true
-      if (isRebuildRequired(err) || transientTeardown) {
+      // Phase 3c: setup-required (412) is RECOVERABLE — configuring a key
+      // restores the session. Defer and retry, never drop the payload.
+      const setupRequired = err instanceof HttpError && err.status === SETUP_REQUIRED_STATUS && isSetupRequiredMessage(err.message)
+      if (isRebuildRequired(err) || transientTeardown || setupRequired) {
         rec.status = 'deferred'
         return false
       }

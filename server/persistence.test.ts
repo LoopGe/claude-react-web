@@ -31,6 +31,18 @@ describe('SessionStore', () => {
     expect(store.list()).toEqual([])
   })
 
+  it('a legacy provider-less meta coerces to claude (the historical fact)', async () => {
+    const store = new SessionStore({ stateDir: dir })
+    await store.load()
+    store.upsert(makeMeta('no-provider'))
+    await store.flush()
+    const reloaded = new SessionStore({ stateDir: dir })
+    const metas = await reloaded.load()
+    // Provider-less metas predate native — they ARE claude sessions, and
+    // adopt-on-resume keys on the literal. Phase 4 owns the stale-meta remap.
+    expect(metas.find((m) => m.id === 'no-provider')?.provider).toBe('claude')
+  })
+
   it('is tolerant to a corrupt JSON file', async () => {
     writeFileSync(join(dir, 'sessions.json'), '{not json')
     const store = new SessionStore({ stateDir: dir })

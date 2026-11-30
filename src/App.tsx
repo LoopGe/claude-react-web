@@ -17,6 +17,7 @@ import { useDialogHosts } from './hooks/useDialogHosts'
 import { sidebarMoveTarget } from './utils/sidebar-move'
 import { PANEL_CACHE_EXTRA, evictFromCache, ghostableIds, mergeOpenIntoCache, renderedPanelIds, scrollerSnapshot, type PanelScrollSnapshot } from './utils/panel-cache'
 import { SessionDeleteQueue } from './utils/session-delete-queue'
+import { isSetupRequiredError, notifySetupRequired, SETUP_REQUIRED_EVENT, SETUP_REQUIRED_MESSAGE } from './setup-required'
 import { shouldRunBackgroundShortcut } from './utils/task-actions'
 import { ChatPanel } from './components/ChatPanel'
 import { PanelSlot } from './components/PanelSlot'
@@ -712,6 +713,20 @@ export function App() {
       const r = peekConfig()
       if (r) applyConfigResponse(r)
     })
+  }, [applyConfigResponse])
+
+  // Phase 3c: any catch site that meets the server's setup-required refusal
+  // dispatches this one event; re-fetch config so the app gate renders the
+  // established SetupPage when the key is gone (reads stay on disk).
+  useEffect(() => {
+    const onSetupRequired = () => {
+      // Force past the warm cache (the setup-completion idiom): the key was
+      // removed server-side, so the cached configured:true body is stale.
+      markConfigStale()
+      void fetchConfig({ force: true }).then(applyConfigResponse).catch(() => { /* a reload re-gates */ })
+    }
+    window.addEventListener(SETUP_REQUIRED_EVENT, onSetupRequired)
+    return () => window.removeEventListener(SETUP_REQUIRED_EVENT, onSetupRequired)
   }, [applyConfigResponse])
 
   // Desktop notifications: refs declared first, then the hook wires
@@ -2485,7 +2500,11 @@ export function App() {
           const pm = sessionsRef.current.find((s) => s.id === resumeTargetPanelIdRef.current)?.permissionMode
           void api.post(`/sessions/${id}/resume`, {
             permissionMode: pm,
-          }).catch(() => {})
+          }).catch((err) => {
+            // Background auto-resume: no per-session toast spam — just signal
+            // the gate once if the credential is gone.
+            if (isSetupRequiredError((err as Error).message)) notifySetupRequired()
+          })
         }
       }
     },
@@ -2510,12 +2529,18 @@ export function App() {
         afterSuccess(res)
       } catch (e) {
         const msg = (e as Error).message
-        // The 410 "transcript file is missing" path also flips the
-        // session to terminated server-side and broadcasts a session-
-        // update; the panel's bottom-of-composer "session ended"
-        // banner already explains that, so a global toast would just
-        // duplicate the message. Silently swallow this one variant.
-        if (!/transcript file is missing/i.test(msg)) {
+        // Phase 3c setup-required: the session runs on native and the API
+        // key is gone. Signal the app gate (SetupPage) — reads stay on disk;
+        // configuring restores the session. Never a dead-session wall.
+        if (isSetupRequiredError(msg)) {
+          notifySetupRequired()
+          toast.error(SETUP_REQUIRED_MESSAGE)
+        } else if (!/transcript file is missing/i.test(msg)) {
+          // The 410 "transcript file is missing" path also flips the
+          // session to terminated server-side and broadcasts a session-
+          // update; the panel's bottom-of-composer "session ended"
+          // banner already explains that, so a global toast would just
+          // duplicate the message. Silently swallow this one variant.
           // Add an "Open" action so the user can jump to the session
           // even though the resume failed (the panel still mounts as
           // a dormant card, useful for retry / delete).
@@ -4193,9 +4218,12 @@ export function App() {
         updateSession(res.session)
       } catch (err) {
         const msg = (err as Error).message
+        if (isSetupRequiredError(msg)) {
+          notifySetupRequired()
+          toast.error(SETUP_REQUIRED_MESSAGE)
+        } else if (!/transcript file is missing/i.test(msg)) {
         // Same rationale as `resumeSession`: transcript-missing already
         // surfaces in the panel via the terminated banner.
-        if (!/transcript file is missing/i.test(msg)) {
           toast.error(`Couldn't resume session: ${msg}`, {
             actionLabel: 'Open',
             onClick: () => { void handleSelectRef.current(sidebarId) },

@@ -6,6 +6,7 @@
 
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
 import { HttpError } from '../../errors.js'
+import { SETUP_REQUIRED_STATUS, SETUP_REQUIRED_PREFIX } from '../../../shared/setup-required.js'
 import { claudeConfigDir } from '../../claude-config-dir.js'
 import { normalizeAdditionalDirectories } from '../../additional-directories.js'
 import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../../../shared/transcript-format.js'
@@ -406,9 +407,11 @@ export class NativeProvider implements AgentProvider {
     const profile = opts.profile ?? (configPort.hasProfiles ? configPort.activeProfile() : configPort.fallbackProfile())
     const credentials = () => {
       if (opts.profile === undefined && !profile.authToken) {
-        // Preserve the lazy missing-token failure without consulting a newer
-        // active profile, whose credential belongs to a different route.
-        throw new HttpError(401, 'authToken is not configured. Set `authToken` in config.json (and optionally `baseUrl`).')
+        // Phase 3c: the authoritative setup-required boundary — the credential
+        // the turn will actually use (spawn-captured profile), not a manager
+        // proxy. Scripted-stream tests never reach here; real turns without a
+        // token get the distinguishable refusal the client maps to setup.
+        throw new HttpError(SETUP_REQUIRED_STATUS, `${SETUP_REQUIRED_PREFIX}: this session runs on the native provider, which needs an Anthropic API key. Configure one in setup to continue.`)
       }
       return { baseUrl: profile.baseUrl, authToken: profile.authToken }
     }

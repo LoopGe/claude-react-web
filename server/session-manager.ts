@@ -2671,6 +2671,18 @@ export class SessionManager {
     return undefined
   }
 
+  /** Mirror the native provider's credential resolution (native-provider.ts:
+   *  `opts.profile ?? (hasProfiles ? activeProfile() : fallbackProfile())`):
+   *  a pinned profile wins; with profiles configured the active profile
+   *  applies; with NO profiles the legacy fallback is `config.authToken`.
+   *  Using effectiveProfileFor alone would miss the legacy path (it resolves
+   *  profiles, never the bare config token) and falsely refuse every
+   *  legacy-config native session. */
+  private nativeHasCredential(profileId: string | undefined): boolean {
+    if (defaultConfig.profiles.length === 0) return !!defaultConfig.authToken
+    return !!effectiveProfileFor(profileId).authToken
+  }
+
   /** Phase 3b lazy adopt-on-resume: a claude-provider session converts to
    *  native on its first dormant resume/fork when native is usable — the
    *  successor log is published non-overwriting and the meta flips; the CLI
@@ -2682,6 +2694,11 @@ export class SessionManager {
     // The manager's effective default INCLUDING any explicit override — a
     // deployment pinned to claude must not migrate its sessions.
     if (this.defaultProvider !== 'native') return meta
+    // The session's OWN profile must carry a token: adopting a claude session
+    // pinned to a tokenless profile (while the active profile has one) would
+    // flip it to native and strand it at the setup gate, abandoning the CLI
+    // auth that would have worked.
+    if (!this.nativeHasCredential(meta.profileId)) return meta
     if (!this.store) return meta
     const result = await adoptClaudeSessionToNative({
       stateDir: this.store.getDir(),

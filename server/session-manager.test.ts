@@ -931,6 +931,35 @@ describe('SessionManager', () => {
     })
   })
 
+  describe('setup-required (Phase 3c)', () => {
+    function metaWith(id: string, provider: string) {
+      return {
+        id, provider, cwd: TEST_CWD, createdAt: 1, lastActivityAt: 1,
+        lastTurnAt: 1, messageCount: 1, terminated: false, mcpServerNames: [],
+      }
+    }
+
+    it('tokenless resume of a claude session still rides claude (no setup gate)', async () => {
+      const before = defaultConfig.authToken
+      const id = randomUUID()
+      store.upsert(metaWith(id, 'claude') as never)
+      try {
+        __setConfigForTest({ authToken: '' })
+        const info = await sm.resume(id)
+        expect(info.provider).toBe('claude')
+      } finally {
+        __setConfigForTest({ authToken: before })
+      }
+    })
+
+    // The TURN-time setup refusal lives at the native credential boundary
+    // (native-provider credentials()), tested in native-session.test.ts
+    // ("context-profile-missing-token" → /setup-required/). Send itself does
+    // not gate synchronously: a native session opens credential-less (reads
+    // work), and the first real turn surfaces the refusal — scripted-stream
+    // tests never reach the credential boundary.
+  })
+
   it('projects provider task-control capability for live and dormant sessions', async () => {
     const claude = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
     expect(claude.taskControlSupported).toBe(true)

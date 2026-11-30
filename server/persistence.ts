@@ -257,6 +257,11 @@ function coerceMeta(raw: unknown): SessionMeta | null {
   const lastActivityAt = typeof r.lastActivityAt === 'number' ? r.lastActivityAt : createdAt
   return {
     id,
+    // Legacy provider-less metas ARE claude sessions (the field predates
+    // native) — 'claude' is the historical fact, and adopt-on-resume keys on
+    // it. Phase 4 (the claude deletion) owns remapping stale claude metas to
+    // the adopt/native path; coercing to undefined here would resolve them to
+    // native under a token and strand their intact CLI transcript.
     provider: typeof r.provider === 'string' ? r.provider : 'claude',
     createdAt,
     lastActivityAt,

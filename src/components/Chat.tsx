@@ -12,6 +12,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState
 import { createPortal } from 'react-dom'
 import { sessionTitleOrFallback } from '../utils/session-title'
 import { shouldMountRecapWindow } from '../utils/recap-visibility'
+import { setupRequiredDisplay } from '../setup-required'
 // SettingsPanel and GitPanel are split into their own chunks: both are
 // per-panel overlays that many sessions never open, so keeping them out of
 // the main bundle shrinks first paint. SettingsPanel stays mounted once
@@ -1282,8 +1283,8 @@ export const Chat = memo(function Chat({
 
   // ── File-snapshot rewind (shadow-repo sidecar) ───────────────────
   /** Prefetched file-snapshot anchors: the set of user-message ids that
-   *  have a recorded snapshot and can be rewound to. Fetched once per
-   *  session mount and refreshed when the context menu opens so newly
+   *  have a recorded snapshot and can be rewound to. Fetched on session
+   *  mount, on turn settlement, and when the context menu opens so newly
    *  captured anchors are visible without a page reload. */
   const [rewindAnchors, setRewindAnchors] = useState<{ available: boolean; anchorIds: Set<string> }>({ available: false, anchorIds: new Set() })
   const refreshRewindAnchors = useCallback(() => {
@@ -1298,7 +1299,11 @@ export const Chat = memo(function Chat({
       .catch(() => { if (!cancelled) setRewindAnchors({ available: false, anchorIds: new Set() }) })
     return () => { cancelled = true }
   }, [session.id])
-  useEffect(() => { return refreshRewindAnchors() }, [refreshRewindAnchors])
+  // Re-fetch on turn settlement (lastTurnAt bumps when a result lands) so the
+  // always-visible turn-tail rewind button sees the newest anchor — the
+  // context-menu refresh alone left the primary "undo what just happened"
+  // flow buttonless until a right-click.
+  useEffect(() => { return refreshRewindAnchors() }, [refreshRewindAnchors, session.lastTurnAt])
 
   /** True when `uuid` resolves to a top-level user message in the current
    *  transcript. Such a row's id IS the server-minted prompt uuid the
@@ -1339,10 +1344,9 @@ export const Chat = memo(function Chat({
   }, [session.id])
 
   // ── Turn-tail actions (turn-tail spec, 2026-11-30) ──────────────────
-  const handleCopyTurn = useCallback((assistantUuid: string) => {
+  const copyTextForTurn = useCallback((assistantUuid: string) => {
     const msg = fullMessages.find((m) => m.uuid === assistantUuid)
-    const text = msg ? extractText(msg) : null
-    if (text) void writeClipboard(text)
+    return msg ? extractText(msg) : null
   }, [fullMessages])
   const handleForkTurn = useCallback((assistantUuid: string) => {
     onForkFromAnchor?.(session.id, assistantUuid)
@@ -1585,7 +1589,7 @@ export const Chat = memo(function Chat({
       setInput('')
       setComposerFocusSignal((n) => n + 1)
     } catch (e) {
-      setLocalError((e as Error).message)
+      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
       if (pendingId) rollbackUserMessage(pendingId)
       setPendingTurnSince(null)
     } finally {
@@ -1750,7 +1754,7 @@ export const Chat = memo(function Chat({
         void api.post(`/sessions/${session.id}/title`, { description }).catch(() => {})
       }
     } catch (e) {
-      setLocalError((e as Error).message)
+      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
       // Roll back the optimistic placeholder so the user sees that the
       // send failed (text stays in the input, transcript stays clean). Every
       // send inserts a placeholder, so pendingId is always set.
@@ -1791,7 +1795,7 @@ export const Chat = memo(function Chat({
         toast.success(`Interrupted — ${res.cancelled} queued message${res.cancelled === 1 ? '' : 's'} removed`)
       }
     } catch (e) {
-      setLocalError((e as Error).message)
+      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
   }, [session.id, onInterruptFired, toast])
 
@@ -1831,7 +1835,7 @@ export const Chat = memo(function Chat({
       else toast.info('No running task to background')
       backgroundDedupGuard.releaseAfter(key)
     } catch (e) {
-      setLocalError((e as Error).message)
+      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
       backgroundDedupGuard.releaseNow(key)
     }
   }, [session.id, toast, backgroundDedupGuard])
@@ -1845,7 +1849,7 @@ export const Chat = memo(function Chat({
     try {
       await api.post(`/sessions/${session.id}/exec/abort`, {})
     } catch (e) {
-      setLocalError((e as Error).message)
+      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
   }, [session.id])
 
@@ -1857,7 +1861,7 @@ export const Chat = memo(function Chat({
     try {
       await api.post(`/sessions/${session.id}/transcript/defer-rebuild`, {})
     } catch (e) {
-      setLocalError((e as Error).message)
+      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
   }, [session.id])
 
@@ -1875,7 +1879,7 @@ export const Chat = memo(function Chat({
         api.post(`/sessions/${session.id}/tasks/${encodeURIComponent(t.taskId)}/stop`, {}),
       ))
     } catch (e) {
-      setLocalError((e as Error).message)
+      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
   }, [session.id])
 
@@ -1988,7 +1992,7 @@ export const Chat = memo(function Chat({
       void deleteDraftImages(session.id)
       setComposerFocusSignal((n) => n + 1)
     } catch (e) {
-      setLocalError((e as Error).message)
+      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
   }, [input, scheduled, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, setComposerFocusSignal, setLocalError, session.id, toast])
   /** Snippets are persisted server-side and re-inserted in later sessions, so
@@ -2349,7 +2353,7 @@ export const Chat = memo(function Chat({
           onRegisterNavigate={registerNavigate}
           onSwitchModel={handleSwitchModel}
           onAbortBash={abortBashCommand}
-          onCopyTurn={handleCopyTurn}
+          copyTextForTurn={copyTextForTurn}
           onForkTurn={handleForkTurn}
           onRewindTurn={openRewindConfirm}
           isRewindable={isRewindableWithSnapshot}

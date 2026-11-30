@@ -224,7 +224,7 @@ starts without hooks. The HooksPanel surfaces the limitations — the DSH
 `hooks-claude-code` contract, so existing users' hooks keep working without
 adopting the CLI's layered config surface.
 
-**Tokenless cutover.** History reads stay credential-independent (they
+**Tokenless cutover (SHIPPED 2026-11-30 — [record](../../implemented/feature/2026-11-30-tokenless-setup-required.md)).** History reads stay credential-independent (they
 already are). A resume/send without `authToken` surfaces a setup-required
 state pointing at the wizard (dismissible, the DSH onboarding shape) — never
 a dead-session wall. The persistence load-coercion (missing provider →
@@ -500,6 +500,8 @@ credential-independent reads + a setup-required state (Phase 3).
   — Phase 3a, shipped.
 - [Lazy adopt-on-resume](../../implemented/feature/2026-11-30-native-adopt-on-resume.md)
   — Phase 3b, shipped (known gaps documented in the record).
+- [Tokenless setup-required](../../implemented/feature/2026-11-30-tokenless-setup-required.md)
+  — Phase 3c, shipped.
 - [Provider seam neutralization](../../implemented/architecture/2026-11-18-provider-seam-neutralization.md)
   — option C's "host stays SDK-shaped" consequence is what Phase 2 unwinds
   (route a now, route b later); the neutral core and its pins are unchanged.

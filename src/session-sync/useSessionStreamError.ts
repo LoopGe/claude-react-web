@@ -16,9 +16,10 @@
 // on every transcript/streaming mutation that the old aggregated ChatStream
 // return object pulled along with it.
 
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useWsHubStatus } from '../hooks/useWsHub'
 import { useSessionField } from '../session-store/selectors'
+import { isSetupRequiredError, notifySetupRequired, SETUP_REQUIRED_MESSAGE } from '../setup-required'
 
 /** The placeholder string the projection writes during a WS reconnect. Kept
  *  in a shared constant so the online-suppression and reconnecting-promotion
@@ -29,7 +30,14 @@ export function useSessionStreamError(sessionId: string): string | null {
   const error = useSessionField(sessionId, 'error')
   const hubStatus = useWsHubStatus()
 
-  return useMemo(() => {
+  // Phase 3c: a turn-time setup refusal (the native credential boundary)
+  // surfaces through the store error field. Signal the app gate once so the
+  // established SetupPage renders; reads stay on disk.
+  useEffect(() => {
+    if (error != null && isSetupRequiredError(error)) notifySetupRequired()
+  }, [error])
+
+  const projected = useMemo(() => {
     if (hubStatus === 'reconnecting') {
       // Always show at least the reconnecting message; but a real error
       // (anything other than null or the placeholder itself) takes priority
@@ -48,4 +56,7 @@ export function useSessionStreamError(sessionId: string): string | null {
     // 'connecting' (the only remaining state) — pass through unchanged.
     return error
   }, [hubStatus, error])
+
+  // The raw setup-required sentence is internal; show the actionable line.
+  return projected != null && isSetupRequiredError(projected) ? SETUP_REQUIRED_MESSAGE : projected
 }

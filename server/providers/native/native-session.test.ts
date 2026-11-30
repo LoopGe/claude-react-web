@@ -1644,7 +1644,9 @@ describe('NativeSession', () => {
       })
 
       await session.getContextUsage?.()
-      expect(() => route!.credentials()).toThrow(/authToken is not configured/)
+      // Phase 3c: the authoritative setup-required boundary is the credential
+      // the turn actually uses (spawn-captured profile), not a manager proxy.
+      expect(() => route!.credentials()).toThrow(/setup-required/)
     } finally {
       await session?.destroy()
       discovery.mockRestore()
