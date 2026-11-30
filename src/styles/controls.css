@@ -103,8 +103,8 @@
    the global :focus-visible ring (no bespoke outlines); copied is INK
    ONLY, never a filled state — a colored ground here reads heavy next to
    the quiet status pills. Members compose the base + their hook class and
-   keep ONLY semantic deltas (stop's danger fill, the verb's accent hover,
-   the code fence's opacity reveal). */
+   keep ONLY semantic deltas (stop's danger fill, the code fence's opacity
+   reveal); the background verb is icon-only now and owns zero rules. */
 .icon-btn {
   display: inline-flex;
   align-items: center;

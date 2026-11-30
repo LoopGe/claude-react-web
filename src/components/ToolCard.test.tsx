@@ -120,7 +120,10 @@ describe('ToolCard status badge — single subscription', () => {
         <ToolCard icon={<span data-testid="icon" />} title="bash" toolUseId="tu-1" />
       </ToolStatusProvider>,
     )
-    expect(container.querySelector('.tool-status-label')?.textContent).toBe('done')
+    const badge = container.querySelector('.tool-status')
+    expect(badge?.classList.contains('tool-status-success')).toBe(true)
+    expect(badge?.getAttribute('aria-label')).toBe('Tool status: done')
+    expect(container.querySelector('.tool-status-label')).toBeNull()
   })
 })
 
@@ -142,7 +145,10 @@ describe('ToolStatusBadge (standalone)', () => {
       </ToolStatusProvider>,
     )
     expect(useToolStatusMock).toHaveBeenCalledWith('tu-1')
-    expect(container.querySelector('.tool-status-label')?.textContent).toBe('failed')
+    const badge = container.querySelector('.tool-status')
+    expect(badge?.classList.contains('tool-status-error')).toBe(true)
+    expect(badge?.getAttribute('aria-label')).toBe('Tool status: failed')
+    expect(container.querySelector('.tool-status-label')).toBeNull()
   })
 })
 

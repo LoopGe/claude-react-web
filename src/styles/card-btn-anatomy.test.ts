@@ -7,13 +7,14 @@ import { parseBlocks, readCss } from './contrast-test-utils'
  *
  *  In-card actions share two anatomy bases in controls.css — `.icon-btn`
  *  (26×26 ghost square, the archetype: the tool card's copy button) and
- *  `.action-btn` (22px outlined text pill, the archetype: the background
- *  verb). Members (`tool-copy-btn`, `tasks-panel-icon-btn`,
- *  `tasks-row-stop`, `tool-card-bg-btn`, `code-block-copy`) compose the
- *  base in the DOM and keep ONLY semantic deltas: the stop button's danger
- *  hover, the background verb's accent hover, the code fence's opacity
- *  reveal. Focus rings come from the global :focus-visible rule — a bespoke
- *  outline in this family is itself a violation. */
+ *  `.action-btn` (26px ghost text pill, the archetype: the code-fence copy).
+ *  Members (`tool-copy-btn`, `tasks-panel-icon-btn`, `tasks-row-stop`,
+ *  `tool-card-bg-btn`, `code-block-copy`) compose the base in the DOM and
+ *  keep ONLY semantic deltas: the stop button's danger hover, the code
+ *  fence's opacity reveal. The background verb is icon-only now — an
+ *  `.icon-btn` member with zero rules, the copy button's exact twin. Focus
+ *  rings come from the global :focus-visible rule — a bespoke outline in
+ *  this family is itself a violation. */
 
 const ICON_MEMBERS = [
   'tool-copy-btn',
@@ -21,8 +22,9 @@ const ICON_MEMBERS = [
   'tasks-row-stop',
   'tool-card-filepath-open',
   'code-block-wrap',
+  'tool-card-bg-btn',
 ]
-const ACTION_MEMBERS = ['tool-card-bg-btn', 'code-block-copy']
+const ACTION_MEMBERS = ['code-block-copy']
 
 /** Owned by the bases; a member rule (standalone or grouped head) may not
  *  re-declare them. background/color/border-color/opacity stay member-legit

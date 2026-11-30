@@ -20,18 +20,6 @@ function ruleBody(selector: string): string {
   return bodies[0]!
 }
 
-/** The full body of an at-rule (brace-matched, so every inner rule counts). */
-function atRuleBlock(header: string): string {
-  const start = css.indexOf(header)
-  expect(start, `missing at-rule: ${header}`).toBeGreaterThan(-1)
-  let depth = 0
-  for (let i = css.indexOf('{', start); i < css.length; i++) {
-    if (css[i] === '{') depth++
-    else if (css[i] === '}' && --depth === 0) return css.slice(start, i)
-  }
-  throw new Error(`unbalanced braces after ${header}`)
-}
-
 describe('file-path title truncation', () => {
   it('lets the file name shrink with an ellipsis', () => {
     // Without min-width: 0 the nowrap text's automatic minimum size keeps
@@ -73,34 +61,5 @@ describe('file-path title truncation', () => {
     // …and floors at the eye's width: the eye never shrinks, so a narrower
     // (unclipped) title would let it escape into the actions zone.
     expect(rule).toContain('min-width: 32px')
-  })
-
-  it('collapses the action chrome to icons before the title truncates', () => {
-    // Dense cards (three-panel splits land at ~350-480px) hide the status /
-    // background labels and compact the pill so the reclaimed width goes to
-    // the file name.
-    const block = atRuleBlock('@container (max-width: 479px)')
-    expect(block).toContain('.tool-card-actions .tool-card-bg-btn > span')
-    expect(block).toContain('.tool-card-actions .tool-status-label')
-    expect(block).toContain('.tool-card-actions .tool-status {')
-  })
-
-  it('shares one dense-row pill geometry with .tool-status-compact', () => {
-    // The container tier re-declares the compact geometry (no class hook
-    // exists inside an at-rule); parity is pinned here so the two dense-row
-    // treatments cannot drift apart silently.
-    const compact = ruleBody('.tool-status-compact')
-    const tier = atRuleBlock('@container (max-width: 479px)')
-    const start = tier.indexOf('.tool-card-actions .tool-status {')
-    const tierPill = tier.slice(start, tier.indexOf('}', start))
-    for (const decl of [
-      'padding: var(--space-0-5)',
-      'width: var(--size-18px)',
-      'height: var(--size-18px)',
-      'justify-content: center',
-    ]) {
-      expect(compact, `compact: ${decl}`).toContain(decl)
-      expect(tierPill, `tier: ${decl}`).toContain(decl)
-    }
   })
 })

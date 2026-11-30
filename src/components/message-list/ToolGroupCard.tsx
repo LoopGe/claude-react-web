@@ -449,7 +449,6 @@ function ToolGroupCardInner({
     <HoverHint label="A tool in this group is still running." side="top">
       <span className="tool-status tool-status-running">
         <IconLoader size={12} />
-        <span className="tool-status-label">running</span>
       </span>
     </HoverHint>
   ) : summary.anyError ? (
@@ -463,7 +462,6 @@ function ToolGroupCardInner({
         onClick={revealFirstError}
       >
         <IconAlertCircle size={12} />
-        <span className="tool-status-label">failed</span>
       </button>
     </HoverHint>
   ) : null

@@ -83,7 +83,6 @@ test('narrow subagent cards compact metadata without moving the background actio
   await page.setViewportSize({ width: 875, height: 400 })
   await openFixture(page, 'subagent-narrow')
 
-  await expect(page.locator('.subagent-card-background-action .tool-card-bg-btn > span')).toBeHidden()
   await expect(page.locator('.subagent-card-tools-full')).toBeHidden()
   await expect(page.locator('.subagent-card-tools-compact')).toBeVisible()
   await expect(page.locator('.subagent-card-title')).toBeHidden()
@@ -123,12 +122,12 @@ test('long shell command shrinks instead of wrapping the header into separate ro
 })
 
 test('running actions stay together when a narrow header wraps', async ({ page }) => {
-  // The 479px dense tier (utilities.css) collapses the action labels to
-  // icons, so the actions cluster only outgrows one header line below
-  // ~145px of card (line-1 minimum ≈ icon + gaps + actions ≈ 125px inside
-  // card − 20px) — the historical 280px viewport now lays out on a single
-  // line by design, and the wrap this test pins lives narrower. 140px of
-  // viewport (≈124px card) sits ~20px under that threshold.
+  // The action cluster is permanently icon-only (the background + status
+  // labels are gone), so it only outgrows one header line below ~145px of
+  // card (line-1 minimum ≈ icon + gaps + actions ≈ 125px inside card − 20px)
+  // — the historical 280px viewport lays out on a single line by design, and
+  // the wrap this test pins lives narrower. 140px of viewport (≈124px card)
+  // sits ~20px under that threshold.
   await page.setViewportSize({ width: 140, height: 400 })
   await openFixture(page)
 
@@ -146,12 +145,12 @@ test('running actions stay together when a narrow header wraps', async ({ page }
   expect(geometry.copyRight).toBeLessThanOrEqual(geometry.headerRight)
 })
 
-test('very narrow cards compact action labels without clipping the copy button', async ({ page }) => {
+test('very narrow cards keep the copy button inside the header', async ({ page }) => {
   await page.setViewportSize({ width: 200, height: 400 })
   await openFixture(page)
 
-  await expect(page.locator('.tool-card-bg-btn span')).toBeHidden()
-  await expect(page.locator('.tool-status-label')).toBeHidden()
+  // The action chrome is icon-only at every width now (no labels to collapse);
+  // what remains to pin is that the fixed cluster never spills past the header.
   const geometry = await page.locator('.tool-card-header').evaluate((header) => ({
     headerRight: header.getBoundingClientRect().right,
     copyRight: header.querySelector('.tool-copy-btn')!.getBoundingClientRect().right,

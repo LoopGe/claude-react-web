@@ -282,7 +282,7 @@ function WriteFileCard({ path, content, toolUseId, searchQuery, activeMatchIdx }
         <span className="file-card-name">{base || path}</span>
         <FileSizeLine content={content} />
       </span>
-      {toolUseId && <ToolStatusBadge toolUseId={toolUseId} compact />}
+      {toolUseId && <ToolStatusBadge toolUseId={toolUseId} />}
     </>
   )
 

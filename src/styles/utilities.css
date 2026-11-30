@@ -171,28 +171,6 @@
   flex-wrap: nowrap;
   margin-left: auto;
 }
-/* Dense cards collapse the action chrome to icons. Three-panel splits put
-   cards at ~350-480px, exactly where the title starts truncating file names;
-   the status icon + colour still carry the state without the label, and the
-   reclaimed ~30-60px goes to the title. (Supersedes the old 240px tier, which
-   only fired below any realistic pressure point. The subagent surface
-   collapses the same background label at 590px in chat.css — tune both
-   together.) */
-@container (max-width: 479px) {
-  .tool-card-actions .tool-card-bg-btn > span,
-  .tool-card-actions .tool-status-label {
-    display: none;
-  }
-  /* The icon-only pill adopts the shipped compact geometry
-     (.tool-status-compact) instead of keeping full-text padding around a
-     13px icon — one dense-row treatment, not two. */
-  .tool-card-actions .tool-status {
-    padding: var(--space-0-5);
-    width: var(--size-18px);
-    height: var(--size-18px);
-    justify-content: center;
-  }
-}
 .tool-card-body {
   background: var(--bg);
   font-size: var(--fs-sm);
@@ -419,23 +397,22 @@
   flex-shrink: 999;
 }
 
-/* Tool status pill — tiny icon + (optional) text inline at the right
- * end of the header. Three colour variants. The compact form drops the
- * label and just shows the icon, used for dense rows. */
+/* Tool status dot — an icon-only state capsule at the right end of the
+ * header (running / done / failed). The word label is gone permanently: the
+ * glyph + colour carry the state, the word lives in the aria-label and
+ * HoverHint. Three colour variants below; one 18×18 geometry for every
+ * surface (tool cards, file cards, tool-group badges). */
 .tool-status {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: 1px 7px;
+  justify-content: center;
+  padding: var(--space-0-5);
+  width: var(--size-18px);
+  height: var(--size-18px);
   border-radius: var(--radius-pill);
-  font-size: var(--fs-2xs);
-  font-family: var(--mono);
-  text-transform: lowercase;
-  letter-spacing: 0.02em;
   flex-shrink: 0;
   border: 1px solid transparent;
 }
-.tool-status-label { line-height: 1; }
 .tool-status-running {
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
@@ -467,12 +444,6 @@
   color: var(--danger-text);
   background: color-mix(in srgb, var(--danger) 8%, var(--bg-elev-2));
   border-color: color-mix(in srgb, var(--danger) 30%, transparent);
-}
-.tool-status-compact {
-  padding: var(--space-0-5);
-  width: var(--size-18px);
-  height: var(--size-18px);
-  justify-content: center;
 }
 /* Copy button — the archetype of the .icon-btn ghost tier (controls.css
  * defines the anatomy, hover ground, press and the .copied state now). The

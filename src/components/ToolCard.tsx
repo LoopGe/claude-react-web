@@ -8,7 +8,7 @@
 //   ToolCard       — the outer chrome (icon + title + chips + status badge)
 //   CopyButton     — always-visible copy icon in the card header (only its
 //                    backdrop appears on hover)
-//   ToolStatusBadge — running/success/error pill, also used standalone
+//   ToolStatusBadge — running/success/error icon dot, also used standalone
 //                     by some tool views
 
 import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
@@ -94,31 +94,28 @@ const STATUS_LABEL: Record<ToolStatus, string> = {
   error: 'failed',
 }
 
-/** Presentational status pill for a concrete status — no context access.
+/** Presentational status dot for a concrete status — no context access.
  *  The caller has already resolved the value (ToolCard computes it for the
  *  background-button gate and passes it down), so rendering here must not
  *  re-subscribe to ToolStatusContext. Keeping this split makes the badge a
- *  leaf that only re-renders when its own status actually changes. */
+ *  leaf that only re-renders when its own status actually changes. Icon-only
+ *  permanently: the glyph + colour carry the state, the running/done/failed
+ *  word lives in the aria-label and HoverHint. */
 const ToolStatusBadgeResolved = memo(function ToolStatusBadgeResolved({
   status,
-  compact = false,
 }: {
   status: ToolStatus
-  /** When true, render the badge as an icon-only dot (no text) — saves
-   *  horizontal space in dense rows like Grep/Read. */
-  compact?: boolean
 }) {
   const Icon =
     status === 'success' ? IconCheck : status === 'error' ? IconAlertCircle : IconLoader
   return (
     <HoverHint label={STATUS_TITLE[status]} side="top">
       <span
-        className={`tool-status tool-status-${status}${compact ? ' tool-status-compact' : ''}`}
+        className={`tool-status tool-status-${status}`}
         aria-live="polite"
         aria-label={`Tool status: ${STATUS_LABEL[status]}`}
       >
-        <Icon size={compact ? 11 : 12} />
-        {!compact && <span className="tool-status-label">{STATUS_LABEL[status]}</span>}
+        <Icon size={12} />
       </span>
     </HoverHint>
   )
@@ -130,16 +127,14 @@ const ToolStatusBadgeResolved = memo(function ToolStatusBadgeResolved({
  *  conditional hook calls in ToolStatusBadge). */
 const ToolStatusBadgeFromCtx = memo(function ToolStatusBadgeFromCtx({
   toolUseId,
-  compact,
 }: {
   toolUseId?: string
-  compact?: boolean
 }) {
   const status = useToolStatus(toolUseId)
-  return <ToolStatusBadgeResolved status={status} compact={compact} />
+  return <ToolStatusBadgeResolved status={status} />
 })
 
-/** Inline status pill: spinner for running, ✓ for success, ✕ for error.
+/** Inline status dot: spinner for running, ✓ for success, ✕ for error.
  *  Standalone helper that reads a tool's status from ToolStatusContext when
  *  only an id is given; pass `status` directly (e.g. cards that maintain
  *  their own lifecycle like Plan/Question) to render that fixed value
@@ -149,26 +144,26 @@ const ToolStatusBadgeFromCtx = memo(function ToolStatusBadgeFromCtx({
 export const ToolStatusBadge = memo(function ToolStatusBadge({
   toolUseId,
   status: explicitStatus,
-  compact = false,
 }: {
   toolUseId?: string
   status?: ToolStatus
-  compact?: boolean
 }) {
   if (explicitStatus != null) {
-    return <ToolStatusBadgeResolved status={explicitStatus} compact={compact} />
+    return <ToolStatusBadgeResolved status={explicitStatus} />
   }
-  return <ToolStatusBadgeFromCtx toolUseId={toolUseId} compact={compact} />
+  return <ToolStatusBadgeFromCtx toolUseId={toolUseId} />
 })
 
 // ---------------------------------------------------------------------------
 // BackgroundToolButton
 // ---------------------------------------------------------------------------
 
-/** The shared "background this task" pill — rendered on a RUNNING generic
- *  tool card (inside the header, before the status badge) and on a
- *  synchronous subagent card (inside its metadata row). One component +
- *  one CSS class so the two surfaces can't drift apart. No
+/** The shared "background this task" icon button — rendered on a RUNNING
+ *  generic tool card (in the header actions cluster, after the status badge)
+ *  and on a synchronous subagent card (beside its metadata). One component +
+ *  one CSS class so the two surfaces can't drift apart. Icon-only, the exact
+ *  twin of the copy button (`.icon-btn` ghost square, 14px arrow): the verb
+ *  label is gone permanently, meaning rides the HoverHint + aria-label. No
  *  stopPropagation needed: neither the ToolCard header nor any ancestor up
  *  to the document root carries a click handler. */
 export function BackgroundToolButton({
@@ -184,12 +179,11 @@ export function BackgroundToolButton({
     <HoverHint label={title} side="top">
       <button
         type="button"
-        className="action-btn tool-card-bg-btn"
+        className="icon-btn tool-card-bg-btn"
         onClick={onClick}
         aria-label={ariaLabel}
       >
         <IconArrowDown size={14} />
-        <span>background</span>
       </button>
     </HoverHint>
   )

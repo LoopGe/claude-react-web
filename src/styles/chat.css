@@ -2751,7 +2751,7 @@ button.file-card-main:hover {
 /* Live tool status (running / done / failed) rides the shared
    .tool-status dot at the card's tail: the old ToolCard badge, kept so a
    failed Write cannot read as a success. */
-.file-card .tool-status-compact {
+.file-card .tool-status {
   flex: none;
   margin-left: auto;
 }
@@ -3519,13 +3519,6 @@ button.msg-mention-chip:hover {
   display: flex;
   align-items: center;
   font-family: var(--sans);
-}
-/* The tool-card surface collapses the same background label at 479px
-   (utilities.css, where the status label goes with it) — tune both together. */
-@container (max-width: 590px) {
-  .subagent-card-background-action .tool-card-bg-btn > span {
-    display: none;
-  }
 }
 @container (max-width: 470px) {
   .subagent-card-title,
