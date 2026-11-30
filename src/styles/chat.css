@@ -3132,6 +3132,14 @@ button.msg-mention-chip:hover {
 .working-retry-pill {
   color: var(--warn-text);
   background: color-mix(in srgb, var(--warn) var(--pill-tint), var(--bg-elev));
+  /* The only bar pill carrying more than one text run: the aria-hidden
+     countdown span + the attempt count. .pill is inline-flex and flexbox
+     does NOT render a whitespace-only text node, so the literal space JSX
+     puts between them is dropped and the pill reads `11s6/10`. The gap
+     takes over as the separator (same mechanism as .subagent-swarm's
+     children); 6px ≈ one --mono space at --fs-sm (0.6em × 12px), so the
+     pill keeps reading like text, not a run-together footnote. */
+  gap: var(--space-1-5);
   /* Same entrance crossfade as the phase label (keyed remounts in the bar
      replay it) — without this the pill pops in with a hard snap. */
   animation: item-enter var(--motion-duration-base) var(--motion-ease-enter) both;

@@ -103,6 +103,17 @@ describe('pill base anatomy (.pill / .pill--bar)', () => {
     }
   })
 
+  it('the retry pill spaces its two text runs with a gap, not whitespace', () => {
+    // It is the one T3 member with more than one text run (the countdown span
+    // plus the attempt count). .pill is inline-flex and flexbox drops
+    // whitespace-only text nodes, so without a gap the pill renders
+    // "11s6/10" — the regression the pill unification (8883f0c7) introduced
+    // by moving the pill onto the .pill base.
+    const blocks = ruleBlocks(chat, 'working-retry-pill')
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]!.decls['gap']).toBe('var(--space-1-5)')
+  })
+
   it('the swarm family is borderless (hover/open read on background depth only)', () => {
     const heads = /^(\.subagent-swarm(:hover)?|\.subagent-swarm-open|\.subagent-swarm-waiting)$/
     const blocks = chat.filter((b) =>

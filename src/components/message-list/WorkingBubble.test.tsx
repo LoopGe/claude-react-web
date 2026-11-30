@@ -163,3 +163,33 @@ describe('WorkingBubble api_retry label', () => {
     expect(pill?.textContent).toContain('1/3')
   })
 })
+
+describe('WorkingBubble api_retry pill spacing', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  // .pill is inline-flex, and flexbox drops any whitespace-only text node —
+  // so the literal `{' '}` between the countdown span and the attempt count
+  // is NOT what separates them. Without a `gap` on .working-retry-pill the
+  // two runs collapse into "11s6/10" (regression: pill unification,
+  // 8883f0c7, moved the pill onto the .pill base). Pinning the sibling
+  // structure keeps the next markup edit from reintroducing the run-on.
+  it('keeps the countdown and attempt count as separate flex children', () => {
+    const { container } = render(
+      <WorkingBubble active apiRetry={retryMsg({ attempt: 6, max_retries: 10, retry_delay_ms: 11000 })} />,
+    )
+    const pill = container.querySelector('.working-retry-pill')
+    const children = Array.from(pill?.children ?? [])
+    const countdown = children.find((el) => el.getAttribute('aria-hidden') === 'true')
+    expect(countdown?.textContent).toBe('11s')
+    // The attempt count is a bare text node, i.e. exactly one text run beside
+    // the countdown span — the shape the CSS `gap` exists to space apart.
+    const text = Array.from(pill?.childNodes ?? [])
+      .filter((n) => n.nodeType === Node.TEXT_NODE)
+      .map((n) => n.textContent)
+      .join('')
+      .trim()
+    expect(text).toBe('6/10')
+  })
+})

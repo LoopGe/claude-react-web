@@ -43,6 +43,16 @@ Two placement constraints are load-bearing:
 
 - **Bought:** one source per anatomy tier; `src/styles/pill-anatomy.test.ts` pins base uniqueness, member-anatomy absence (grouped heads included), the borderless swarm, the cascade order, the tokens, and — by scanning every production string literal — that every member render site composes its base, so a new site forgetting the base fails CI. Semantic variants now mix tint through `--pill-tint`/`--pill-border-tint`, making the whole transcript's badge intensity one knob.
 - **Cost:** ~46 render sites carry one or two extra class tokens; the constants that feed DOM class assignment (`CHIP_CLASS`, `MENTION_CHIP_CLASS`, `QUOTE_CHIP_CLASS`) are now multi-token values, so consumers that build query selectors got explicit `*_SELECTOR` siblings (`.${X_CLASS}` concatenation would silently become a descendant selector).
+- **Whitespace-separated text runs (accepted regression, fixed).** Moving a pill
+  onto `.pill` makes it `inline-flex`, and flexbox does not render a
+  whitespace-only text node. Every T2/T3 member but one renders a single text
+  run, so the lost inter-word space never showed — the exception is
+  `working-retry-pill`, whose content is a countdown span PLUS a bare attempt
+  count with a literal space between them: it briefly rendered `11s6/10`. The
+  member now carries an explicit `gap: var(--space-1-5)`, the same mechanism
+  `.subagent-swarm`'s children already used, and `pill-anatomy.test.ts` pins it.
+  Rule for future members: a pill with more than one child or text run spaces
+  them with `gap`, never with JSX whitespace.
 
 ## Related
 
