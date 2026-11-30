@@ -133,7 +133,7 @@ import { startDreamRun as startDreamRunCore, runDreamTrigger, type DreamRunHandl
 import { isQuestionResult } from '../../../shared/question-result.js'
 import { isBypassImmuneInteractiveTool } from '../../../shared/interactive-tools.js'
 import { sanitizeGeneratedTitle } from '../../../shared/auto-title.js'
-import type { SessionMemorySettings, ThinkingDisplay, ThinkingSetting } from '../../../shared/session-info.js'
+import type { PluginLoadError, SessionMemorySettings, ThinkingDisplay, ThinkingSetting } from '../../../shared/session-info.js'
 import type { UploadStore } from '../../upload-store.js'
 import type { NativeAttachmentReferenceIndex } from './attachment-reference-index.js'
 import {
@@ -592,6 +592,12 @@ export interface NativeSessionOptions {
    *  the core without a host manager (the control turn then simply completes
    *  with no compaction). */
   requestCompact?: (instructions?: string) => Promise<void>
+  /** Host callback for plugin-contribution load errors, fired after each
+   *  plugin discovery commit with the errors mapped to the shared
+   *  PluginLoadError shape (plugin key / error kind / detail). The manager
+   *  surfaces them on the session's pluginErrors channel. Absent in unit
+   *  sessions without a host manager. */
+  onPluginErrors?: (errors: PluginLoadError[]) => void
   /** Host MCP elicitation callback (the manager's broker). Absent → the
    *  connections layer advertises no elicitation capability. */
   onElicitation?: (
@@ -2508,6 +2514,20 @@ export class NativeSession implements NativeSessionCore {
       // commandsReady await) observe the applied composition, not just the
       // catalog snapshot.
       await this.applyComposedMcpServers()
+      // Surface contribution load errors (e.g. an MCPB bundle refusal) to the
+      // host's pluginErrors channel — parity with claude's init-frame errors.
+      // Fired AFTER the commit fully lands so a throwing host callback cannot
+      // tear the command-surface commit; contained for the same reason. The
+      // generation re-check + _closed guard drop a stale commit (a newer
+      // discovery pass or a destroyed core's replacement owns the session now).
+      if (!this._closed && generation === this.committedCommandGeneration) {
+        try {
+          this.opts.onPluginErrors?.(contributions.flatMap((c) =>
+            c.errors.map((e) => ({ plugin: c.key, type: e.kind, message: e.detail }))))
+        } catch (err) {
+          log.warn(`[${this.opts.id}] plugin error surfacing failed:`, err)
+        }
+      }
     })
     void reload.catch((err) => log.warn(`[${this.opts.id}] command discovery failed:`, err))
     return reload

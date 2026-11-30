@@ -2904,6 +2904,21 @@ describe('pump: plugin load error tracking (init plugin_errors, SDK 0.3.295)', (
     expect(session.pluginErrors).toBeUndefined()
     expect(broadcastInfo).not.toHaveBeenCalled()
   })
+
+  it('a native session\'s pluginErrors are owned by the onPluginErrors callback, not the init fold', async () => {
+    const { session } = makePumpSession([sysFrame('init')])
+    session.provider = 'native'
+    const errs = [{ plugin: 'parity@mp', type: 'mcpb', message: 'MCPB/DXT binary bundles are not supported on the native provider' }]
+    session.pluginErrors = errs
+    const broadcastInfo = vi.fn()
+    await pump(session, makePumpDeps({ broadcastInfo }))
+
+    // The native init frame carries no plugin_errors; folding it would read []
+    // and clear the callback's state (every init/respawn). Native's field has a
+    // single writer — the discovery-commit callback — so the pump leaves it.
+    expect(session.pluginErrors).toEqual(errs)
+    expect(broadcastInfo).not.toHaveBeenCalled()
+  })
 })
 
 describe('pump: session_state_changed', () => {

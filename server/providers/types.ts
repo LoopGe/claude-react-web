@@ -2,7 +2,7 @@ import type { AgentMessage, AgentUserMessage } from '../agent-message.js'
 import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../history-reader.js'
 import type { SessionMeta } from '../persistence.js'
 import type { ResumableSession } from '../session-types.js'
-import type { SessionMemorySettings, ThinkingSetting } from '../../shared/session-info.js'
+import type { PluginLoadError, SessionMemorySettings, ThinkingSetting } from '../../shared/session-info.js'
 import type { TaskOutputDelta } from '../../shared/task-output.js'
 import type { ProviderProfile } from '../config.js'
 import type { StructuredRunRequest, StructuredRunResult } from '../../shared/structured.js'
@@ -123,6 +123,11 @@ export interface CreateSessionOptions {
    *  fresh-session continuation. The manager binds it on every spawn path;
    *  the claude provider ignores it (the CLI handles /compact internally). */
   requestCompact?: (instructions?: string) => Promise<void>
+  /** Native plugin-contribution load errors (e.g. an MCPB bundle refusal),
+   *  emitted after each plugin discovery commit. The manager folds them into
+   *  the session's pluginErrors surface (parity with the claude pump's
+   *  init-frame plugin_errors). The claude provider ignores it. */
+  onPluginErrors?: (errors: PluginLoadError[]) => void
   /** MCP elicitation (OAuth auth / server-initiated form) callback.
    *  SDK-agnostic loose signature mirroring canUseTool — the claude provider
    *  casts it to the SDK's OnElicitation when forwarding to query(). */

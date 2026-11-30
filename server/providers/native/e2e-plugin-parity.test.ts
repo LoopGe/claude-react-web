@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -251,6 +251,28 @@ async function waitConnected(fx: Fixture, id: string, name: string): Promise<voi
 }
 
 describe('native Claude-plugin parity end to end through SessionManager', () => {
+  it('surfaces a plugin contribution error (MCPB bundle refusal) on the session info', async () => {
+    const { cwd, stateDir, pluginDir, mpStore } = await makeEnv()
+    // Add a binary-bundle MCP entry to the fixture plugin manifest + the ZIP
+    // bytes. Native cannot extract bundles; the refusal must reach the UI
+    // (session.pluginErrors) at parity with claude's plugin_errors.
+    const manifestPath = join(pluginDir, '.claude-plugin', 'plugin.json')
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>
+    manifest.mcpServers = './bundle.mcpb'
+    await writeFile(manifestPath, JSON.stringify(manifest), 'utf8')
+    await writeFile(join(pluginDir, 'bundle.mcpb'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+    const fx = await makeFixture(stateDir, mpStore, pluginDir)
+    const id = await createSession(fx, cwd)
+
+    await vi.waitFor(() => {
+      const errs = fx.sm.get(id).pluginErrors ?? []
+      expect(errs.some((e) => e.type === 'mcpb')).toBe(true)
+    }, { timeout: 8000 })
+    const err = fx.sm.get(id).pluginErrors!.find((e) => e.type === 'mcpb')!
+    expect(err.plugin).toContain('parity')
+    expect(err.message.toLowerCase()).toContain('mcpb')
+  })
+
   it('resolves all five contribution types from one enabled plugin and keeps its MCP server across user-driven replaces', async () => {
     const { cwd, stateDir, pluginDir, mpStore } = await makeEnv()
     const fx = await makeFixture(stateDir, mpStore, pluginDir)

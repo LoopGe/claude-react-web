@@ -819,7 +819,7 @@ export function pluginErrorsOf(msg: SDKMessage): PluginLoadError[] | undefined {
 /** Structural equality for the pluginErrors latest-wins fold — an init frame
  *  re-emitting the same list (fresh arrays each frame) must not spam a
  *  session-update broadcast per turn. */
-function pluginErrorsEqual(a: PluginLoadError[] | undefined, b: PluginLoadError[]): boolean {
+export function pluginErrorsEqual(a: PluginLoadError[] | undefined, b: PluginLoadError[]): boolean {
   if (a === undefined) return b.length === 0
   if (a.length !== b.length) return false
   return a.every((x, i) =>
@@ -1421,13 +1421,21 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // broken load mid-session and the NEXT turn's init must be able to
         // report the cleaner state.
         {
-          const errs = pluginErrorsOf(msg)
-          if (errs !== undefined && !pluginErrorsEqual(session.pluginErrors, errs)) {
-            if (errs.length > 0) {
-              log.warn(`[${session.id}] plugin load errors: ${errs.map((e) => `${e.plugin} (${e.type}): ${e.message}`).join('; ')}`)
+          // Native surfaces plugin errors through the onPluginErrors callback
+          // (the discovery commit), NOT init frames — its init frame never
+          // carries plugin_errors, so pluginErrorsOf would read [] and clear
+          // the callback's state on every init/respawn. Single writer per
+          // provider: the claude pump folds init frames; native's callback owns
+          // its own field.
+          if (session.provider !== 'native') {
+            const errs = pluginErrorsOf(msg)
+            if (errs !== undefined && !pluginErrorsEqual(session.pluginErrors, errs)) {
+              if (errs.length > 0) {
+                log.warn(`[${session.id}] plugin load errors: ${errs.map((e) => `${e.plugin} (${e.type}): ${e.message}`).join('; ')}`)
+              }
+              session.pluginErrors = errs
+              deps.broadcastInfo?.(session)
             }
-            session.pluginErrors = errs
-            deps.broadcastInfo?.(session)
           }
         }
         // Track the SDK-reported fast-mode runtime state. It rides on

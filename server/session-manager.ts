@@ -95,6 +95,7 @@ import {
   parseSdkAutoCompactFacts,
   applyContextUsage,
   liteContextUsageFromSdkUsage,
+  pluginErrorsEqual,
   type PumpDeps,
 } from './session-pump.js'
 import { planTaskRestartNotice } from './task-restart-notice.js'
@@ -4041,6 +4042,15 @@ export class SessionManager {
       requestCompact: async (instructions) => {
         const s = this.sessions.get(id)
         if (s) s.manualCompactRequest = { instructions }
+      },
+      // Native plugin-contribution errors (e.g. an MCPB bundle refusal) reach
+      // the same pluginErrors surface the claude pump folds from init frames.
+      onPluginErrors: (errors) => {
+        const s = this.sessions.get(id)
+        if (s && !pluginErrorsEqual(s.pluginErrors, errors)) {
+          s.pluginErrors = errors.length > 0 ? errors : undefined
+          this.broadcastGlobal({ kind: 'update', session: this.info(s) })
+        }
       },
       onElicitation: fullOpts.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
       // Atomic pair: the SDK requires onUserDialog whenever
@@ -13096,6 +13106,13 @@ export class SessionManager {
       requestCompact: async (instructions) => {
         const s = this.sessions.get(session.id)
         if (s) s.manualCompactRequest = { instructions }
+      },
+      onPluginErrors: (errors) => {
+        const s = this.sessions.get(session.id)
+        if (s && !pluginErrorsEqual(s.pluginErrors, errors)) {
+          s.pluginErrors = errors.length > 0 ? errors : undefined
+          this.broadcastGlobal({ kind: 'update', session: this.info(s) })
+        }
       },
       onElicitation: session.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
       onUserDialog: session.onUserDialog as ((...args: unknown[]) => Promise<unknown>) | undefined,

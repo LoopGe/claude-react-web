@@ -478,6 +478,7 @@ export class NativeProvider implements AgentProvider {
         canUseTool: opts.canUseTool,
         requestPermissionModeChange: opts.requestPermissionModeChange,
         requestCompact: opts.requestCompact,
+        onPluginErrors: opts.onPluginErrors,
         onElicitation: hostElicitation,
         streamSupplier: () => this._testStream,
       })

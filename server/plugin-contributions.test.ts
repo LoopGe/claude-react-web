@@ -273,6 +273,34 @@ describe('listPluginContributions — broken documents', () => {
     expect(contrib!.commands.map((c) => c.name)).toEqual(['ok'])
     expect(contrib!.errors.some((e) => e.kind === 'commands' && e.detail.includes('broken.md'))).toBe(true)
   })
+
+  it('refuses an MCPB/DXT binary bundle with a dedicated mcpb error, not a JSON-parse failure', async () => {
+    const entry = await makePlugin('demo', { manifest: { mcpServers: ['./bundle.mcpb', './other.DXT'] } })
+    // Real ZIP magic: the old path would JSON-parse-fail these bytes; the
+    // format check must fire BEFORE any read and name the format.
+    await writeFile(join(entry.dir, 'bundle.mcpb'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+    await writeFile(join(entry.dir, 'other.DXT'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+
+    const [contrib] = await listPluginContributions(stub([entry]))
+
+    expect(contrib!.mcpServers).toEqual({})
+    const bundleErrors = contrib!.errors.filter((e) => e.kind === 'mcpb')
+    expect(bundleErrors).toHaveLength(2)
+    expect(bundleErrors[0]!.detail).toContain('bundle.mcpb')
+    expect(bundleErrors[0]!.detail.toLowerCase()).toContain('mcpb')
+    // No incidental 'mcp' JSON-parse error for the bundles.
+    expect(contrib!.errors.some((e) => e.kind === 'mcp')).toBe(false)
+  })
+
+  it('refuses a bundle path with trailing whitespace by format, before any read', async () => {
+    const entry = await makePlugin('demo', { manifest: { mcpServers: './bundle.mcpb ' } })
+    await writeFile(join(entry.dir, 'bundle.mcpb'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+
+    const [contrib] = await listPluginContributions(stub([entry]))
+
+    expect(contrib!.errors.some((e) => e.kind === 'mcpb')).toBe(true)
+    expect(contrib!.errors.some((e) => e.kind === 'mcp')).toBe(false)
+  })
 })
 
 describe('listPluginContributions — hooks', () => {

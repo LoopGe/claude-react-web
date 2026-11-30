@@ -142,6 +142,14 @@ function additions(raw: unknown, field: string, dir: string, errors: PluginContr
   return Array.isArray(raw) ? raw.flatMap(one) : one(raw)
 }
 
+/** An MCPB/DXT binary-bundle MCP entry (ZIP archive, not a JSON document).
+ *  Native has no extraction subsystem, so the loader refuses it by format
+ *  before any read — a dedicated `mcpb` error names the format instead of the
+ *  incidental JSON-parse failure the bytes would otherwise produce. */
+function isMcpBundlePath(path: string): boolean {
+  return /\.(mcpb|dxt)$/i.test(path.trim())
+}
+
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined
 }
@@ -723,6 +731,10 @@ async function scanMcpServers(
   for (const addition of manifest?.mcpServers ?? []) {
     if ('inline' in addition) {
       mergeMcpServers(servers, addition.inline, 'manifest mcpServers', dir, errors)
+      continue
+    }
+    if (isMcpBundlePath(addition.path)) {
+      report(errors, 'mcpb', `${addition.path}: MCPB/DXT binary bundles are not supported on the native provider`)
       continue
     }
     const target = lexicalTarget(dir, addition.path, 'mcpServers', errors)
