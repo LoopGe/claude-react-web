@@ -53,9 +53,9 @@ DSH 在这一点上没有第二套 UI：点击 rail 里任何未加载刻度都�
 
 **决策：J1。** 与 DSH 一致（它也是逐页 `loadThrough`），并且把风险全部压在「请求数」这一个可测量的维度上：
 
-- 每次取 `limit=500`（低于上限 1000，控制单次 prepend 的渲染插入量），上限 `MAX_JUMP_PAGES = 60`（≈30k 条消息 ≈15k 个问题）。
-- 本地回环下每页 5–20 ms，2k 条消息的会话跳到底约 4 次请求（<100 ms）；10k 条约 20 次（<400 ms）。
-- 超过 30k 条的会话：跳转标为 `too-far`，退回预览浮层并提示「问题太早，打开预览」——这是唯一一个不完美分支，且只在极端长会话出现。
+- **页大小不是决策，沿用现有的 200**（`/messages` 的默认页、`loadOlder` 与 gap-fill 都是 200），不引入新常量。DSH 同样把页预算定在 Host 侧规则里，前端不选。
+- 本地回环下每页 5–20 ms，2k 条消息的会话跳到底约 10 次请求（<200 ms）；10k 条约 50 次（<1 s）。
+- **没有「太远」上限**（DSH parity：唯一停止条件是历史耗尽 `hasOlder === false`）。只留一个纯防御的硬上限 `MAX_JUMP_PAGES = 500`（≈100k 条消息），正常会话永不触发，作用是防止「零进展守卫」之外的意外活锁。
 
 ### 4.3 分层改动
 
@@ -63,7 +63,7 @@ DSH 在这一点上没有第二套 UI：点击 rail 里任何未加载刻度都�
 |---|---|---|
 | seq 反查 | `src/session-store/store.ts`（selector） | 新增 `seqForUuid(sessionId, uuid): number \| null`，只查 `window.window`（`pending` 里的帧还没进 `items`，不算已加载） |
 | 合并 | `src/utils/outline-merge.ts` | `LoadedUserRow` 增加 `seq?: number`；排序仍由 outline 决定，loaded 行仅补 `id/index`；`loaded` 改由「uuid 命中 **且** seq 落在窗口内」判定（语义更硬） |
-| 跳转驱动 | `src/session-sync/session-synchronizer.ts` | 新增 `loadThroughSeq(seq): Promise<'loaded' \| 'not-found' \| 'too-far' \| 'generation-changed'>`；进度写入 `paging.jump` |
+| 跳转驱动 | `src/session-sync/session-synchronizer.ts` | 新增 `loadThroughSeq(seq): Promise<'loaded' \| 'not-found' \| 'exhausted-guard' \| 'generation-changed'>`；进度写入 `paging.jump` |
 | 快照 | `src/session-sync/session-synchronizer.ts`（`TranscriptPagingSnapshot`） | 加 `jump: { targetSeq: number; uuid: string; fromSeq: number; done: boolean } \| null`；`setPaging` 的逐字段相等判定必须把它算进去，否则进度更新不会通知订阅者 |
 | UI | `Chat.tsx` / `PinnedUserMessage*.tsx` | 未加载行点击 → `loadThroughSeq`；跳转中行内 spinner + footer 进度；成功后 `scrollNavRef.to(index)` |
 | 预览 | `Chat.tsx` | 预览降级为未加载行右侧的图标按钮（劣化路径） |
@@ -82,7 +82,7 @@ seqForUuid(sessionId: string, uuid: string): number | null
 ### 5.2 `loadThroughSeq`
 
 ```ts
-type JumpResult = 'loaded' | 'not-found' | 'too-far' | 'generation-changed'
+type JumpResult = 'loaded' | 'not-found' | 'exhausted-guard' | 'generation-changed'
 
 async loadThroughSeq(targetSeq: number): Promise<JumpResult>
 ```
@@ -95,10 +95,10 @@ if (snap.oldestSeq == null) { await refetchTail(); snap = store.getSnapshot() }
 if (snap.oldestSeq != null && targetSeq >= snap.oldestSeq) return 'loaded'   // 已在窗口内
 pages = 0
 while (true) {
-  if (++pages > MAX_JUMP_PAGES) return 'too-far'
+  if (++pages > MAX_JUMP_PAGES) return 'exhausted-guard'   // 防御上限，非产品限制
   const before = store.getSnapshot().oldestSeq
   if (before == null) return 'not-found'
-  page = await fetchValidatedPage(run, `?before=${before}&limit=500`)   // null = run 失效
+  page = await fetchValidatedPage(run, `?before=${before}&limit=200`)   // 与 loadOlder / tail 同一页大小
   if (page == null) return 'generation-changed'                        // 会话切换/clear
   if (page.generation !== store.getSnapshot().generation) return 'generation-changed'   // snapshot().generation 就是窗口代际
   dispatch WINDOW_PAGE { at:'head', ... }
@@ -134,7 +134,8 @@ while (true) {
 | 会话处于 `degraded`（reconcile 失败） | 跳转禁用（只读快照不可换窗），预览可用，提示「Read-only recovery snapshot」 |
 | 跳转期间用户发送新消息 | 允许；live 帧照常 append，翻页循环读取最新 `oldestSeq`，不冲突 |
 | 跳转期间用户手动滚动到顶 | `loadOlder` 与 jump 共享 in-flight 锁：`loadOlder` 直接返回 0，不双拉 |
-| 极端长会话（>30k 条） | `too-far`：不改变窗口，退回预览并提示 |
+| 历史耗尽仍未到达（目标 seq 墓碑/被裁） | `not-found`：提示「This question is no longer in the transcript」，回退预览 |
+| 防御上限（>100k 条） | `exhausted-guard`：不改变窗口，退回预览（正常会话不可达） |
 
 ## 7. UI
 
@@ -142,7 +143,7 @@ while (true) {
 
 - `loaded`：整行可点 → 滚动定位（现状）。
 - `unloaded`（有 uuid）：整行可点 → **跳转**；右侧 `eye` 图标 → 预览浮层；跳转中该行右侧换成 spinner，footer 显示「Loading 1,200 earlier messages…」。
-- `unavailable`（无 uuid / degraded / `too-far`）：整行禁用，`eye` 仍可用。
+- `unavailable`（无 uuid / degraded / `not-found`）：整行禁用，`eye` 仍可用。
 
 下拉在跳转成功后关闭；失败不关闭，footer 变成一行错误 + 「Preview instead」按钮。`SessionSearchPreview` 组件不改，`ariaLabel` 仍是 `Question preview`。
 
@@ -152,7 +153,7 @@ while (true) {
 
 - **store**：`seqForUuid` 命中窗口行 / 未命中 / 窗口替换后旧 uuid 返回 null（`outline.test.ts` 旁新增用例）。
 - **merge**：loaded 判定改为「uuid + seq 在窗口内」后，`outline-merge.test.ts` 既有 6 个用例不变；新增「uuid 命中但 seq 不在窗口 → unloaded」与「seq 单调性」。
-- **synchronizer**：假 fetch 构造 4 段页，断言 `loadThroughSeq` 请求序列（`before` 递减至目标）、提前命中不再请求、`hasOlder=false` → `not-found`、零进展 → `not-found`、换代 → `generation-changed`、超页数 → `too-far`、新请求取代旧请求时旧循环不再 dispatch。
+- **synchronizer**：假 fetch 构造 4 段页，断言 `loadThroughSeq` 请求序列（`before` 递减至目标）、提前命中不再请求、`hasOlder=false` → `not-found`、零进展 → `not-found`、换代 → `generation-changed`、防御上限 → `exhausted-guard`、新请求取代旧请求时旧循环不再 dispatch。
 - **组件**：`PinnedUserMessage.test.tsx` 未加载行点击回调为 `onJump`（而非 `onPreview`）；`loading` 行显示 spinner；degraded 行禁用。
 - **回归**：`Chat` 的 `pinnedMessageRows` memo 依赖新增 `seq` 后不得每帧新对象（`outline-merge` 返回稳定引用，沿用现有 memo 策略）。
 - **手工**：1000+ 问题的会话跳到最旧一条；跳到中途后继续发消息；跳转中按顶部滚动；`/clear` 后下拉重试。
@@ -164,9 +165,9 @@ while (true) {
 - **J-c**：`Chat`/`PinnedUserMessage` 接跳转 + 落行 effect + 预览降级为图标按钮。
 - **J-d**：文档（本 spec 状态、CLAUDE.md 的 outline 段补一句「unloaded → loadThrough」，C 方案注明「若 J 完成，分页的意义只剩传输体积」）。
 
-## 10. 未决 / 待确认
+## 10. 已定默认值（对齐 DSH）
 
-1. 页大小 `JUMP_PAGE_LIMIT`：500（默认建议）还是 1000（请求更少、单次 prepend 插入更重）。
-2. `MAX_JUMP_PAGES = 60` 是否合适（≈30k 条消息）；超过后退回预览是否符合预期。
-3. 跳转成功后是否保留「已加载到目标」的窗口增益（不做回收，用户继续往上翻仍可 `loadOlder`）——建议保留，不做反向裁剪。
-4. 预览入口是否降级为图标按钮，还是干脆去掉、只保留跳转（后者更贴近 DSH，但 degraded/`too-far` 时用户就完全看不到那轮内容了）。
+1. **页大小**：沿用 200，不新增常量。DSH 的 50 条 / ≥2 turn / 500 上限与 `loadThrough` 的 200 最低值同样是 Host 规则，不是前端选项。
+2. **没有「太远」上限**：停止条件只有「目标进入窗口」与「历史耗尽」；`MAX_JUMP_PAGES = 500` 仅作死循环防御。
+3. **窗口增益保留**：跳转不反向裁剪，用户可继续向上 `loadOlder`。
+4. **预览留成行内 `eye` 图标**：degraded / `not-found` 情况下它是唯一能看到那轮内容的路径；主点击一律是跳转（DSH 只有一个动作，但 DSH 没有 degraded 只读快照这个状态）。
