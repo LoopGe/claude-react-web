@@ -4,7 +4,7 @@ import { createReadStream, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs
 import { Readable } from 'node:stream'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKUserMessage } from '../shared/sdk-shapes/index.js'
 import { Hono } from 'hono'
 import { projectFileBlocksForSdk } from './session-manager.js'
 import { SessionManager } from './session-manager.js'

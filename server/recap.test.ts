@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { detectLanguage, generateRecap, invalidateRecapCache, RecapManager } from './recap.js'
 import type { SessionRecap } from '../shared/session-info.js'
 import { __setConfigForTest, config } from './config.js'

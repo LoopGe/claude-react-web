@@ -7,7 +7,7 @@ import { AppPluginStore } from './app-plugin-store.js'
 import { AppPluginManager } from './app-plugin-manager.js'
 import type { SessionManager } from '../session-manager.js'
 import type { Subscriber } from '../session-types.js'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../../shared/sdk-shapes/index.js'
 
 // Real fixture dirs (repo-rooted). The test installs them by local-directory
 // reference, exactly like the management UI does.

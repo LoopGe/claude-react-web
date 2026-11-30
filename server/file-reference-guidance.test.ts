@@ -13,7 +13,7 @@
 // preset-append reported BOTH its persona marker and the append marker.
 
 import { describe, expect, it } from 'vitest'
-import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import type { Options } from '../shared/sdk-shapes/index.js'
 import { FILE_REFERENCE_GUIDANCE, withFileReferenceGuidance } from './file-reference-guidance.js'
 
 type SystemPrompt = Options['systemPrompt']

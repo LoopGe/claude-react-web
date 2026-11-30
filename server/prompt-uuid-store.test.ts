@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { access, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { PromptUuidStore, retainPromptUuidEntries, rewriteSeedPromptUuids, type PromptUuidEntry } from './prompt-uuid-store.js'
 
 /** Build a top-level user-prompt SDKMessage (a disk-seed entry) with the given

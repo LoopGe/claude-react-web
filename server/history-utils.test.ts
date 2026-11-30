@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { removeFromHistory, shouldBroadcastMessage, countQueuedUserTurns } from './history-utils.js'
 
 /** Minimal ring entry — removeFromHistory only reads `uuid`. */

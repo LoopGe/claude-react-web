@@ -6,7 +6,7 @@
 // any transport, and gives the desktop (IPC) path a reusable harness.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { SessionConnection, type FrameSink } from './frame-bridge.js'
 import { publishUpdateInfo, __resetUpdateInfoHubForTests } from './update-info-hub.js'
 import type { UpdateInfo } from '../shared/update-info.js'

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { mergeCompactInstructions, summarizeForCompact } from './compact-summary.js'
 import { callAnthropicMessages } from './anthropic-api.js'
 import { __setConfigForTest, config } from './config.js'
