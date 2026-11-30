@@ -21,6 +21,10 @@ export interface OutlineLiveRow {
 /** Bound on the in-flight buffer. A snapshot fetch is one small request; a
  *  run that parks more rows than this has a failed fetch, not a race. */
 export const OUTLINE_PENDING_CAP = 200
+/** Bound on the remembered tombstone seqs. Evictions are rare (withdrawn or
+ *  steered prompts); a full buffer only means the oldest tombstones stop
+ *  filtering a snapshot, never a wrong visible entry. */
+export const OUTLINE_EVICTED_CAP = 500
 
 function cloneForAppend(outline: SessionOutlineSnapshot): SessionOutlineState {
   return { entries: outline.entries.slice(), ownerSeq: outline.ownerSeq }
@@ -49,14 +53,28 @@ export function applyOutlineSnapshot(state: SessionState, snapshot: SessionOutli
   // An outline pinned to a generation the window has already left is dead
   // content (pre-clear questions must not survive the wipe).
   if (mirror.window.generation >= 0 && mirror.window.generation !== snapshot.generation) return state
+  // Two refetches can overlap (start + attached). Adopting a snapshot whose
+  // watermark is BEHIND the current one would silently drop the live rows
+  // already folded above it, so a same-generation regression is rejected.
+  if (mirror.outline && mirror.outline.generation === snapshot.generation && mirror.outline.asOfSeq > snapshot.asOfSeq) {
+    return state
+  }
 
-  let outline: SessionOutlineSnapshot = { ...snapshot, entries: snapshot.entries.slice() }
+  // A snapshot read can straddle an eviction. The server's fold includes the
+  // row; `windowEvict` already pruned whatever outline existed at the time —
+  // here the tombstone has to filter the incoming snapshot itself.
+  const evicted = new Set(mirror.outlineEvicted)
+  let outline: SessionOutlineSnapshot = {
+    ...snapshot,
+    entries: snapshot.entries.filter((entry) => !evicted.has(entry.seq)),
+  }
   const buffered = mirror.outlinePending
   if (buffered.length > 0) {
     const fold = cloneForAppend(outline)
     let advanced = outline.asOfSeq
     for (const row of buffered) {
       if (row.generation !== snapshot.generation) continue
+      if (evicted.has(row.seq)) continue
       if (row.seq <= outline.asOfSeq) continue
       applyOutlineRow(fold, { seq: row.seq, uuid: row.uuid, msg: row.msg })
       advanced = Math.max(advanced, row.seq)
@@ -69,6 +87,10 @@ export function applyOutlineSnapshot(state: SessionState, snapshot: SessionOutli
 export function applyOutlineLiveRow(state: SessionState, row: OutlineLiveRow): SessionState {
   const { mirror } = state
   const outline = mirror.outline
+
+  // A row whose tombstone already landed must never become an entry (the
+  // frames arrive on independent channels, so evict-before-message happens).
+  if (mirror.outlineEvicted.includes(row.seq)) return state
 
   if (outline == null) {
     // Snapshot in flight (or never requested): keep the row so the question is
@@ -103,6 +125,19 @@ export function applyOutlineLiveRow(state: SessionState, row: OutlineLiveRow): S
 /** Drop entries the server tombstoned. `ownerSeq` is deliberately PRESERVED:
  *  a refused prompt's span stays owner-less, so later assistant text can never
  *  back-fill the previous question. */
+/** Tombstone seqs for this generation, deduped and capped. Pending rows for
+ *  the same seqs are dropped by the caller. */
+export function mergeOutlineEvicted(remembered: readonly number[], seqs: readonly number[]): number[] {
+  const seen = new Set(remembered)
+  const out = remembered.slice()
+  for (const seq of seqs) {
+    if (seen.has(seq)) continue
+    seen.add(seq)
+    out.push(seq)
+  }
+  return out.length > OUTLINE_EVICTED_CAP ? out.slice(out.length - OUTLINE_EVICTED_CAP) : out
+}
+
 export function applyOutlineEvict(outline: SessionOutlineSnapshot, seqs: readonly number[]): SessionOutlineSnapshot | null {
   if (seqs.length === 0) return outline
   const drop = new Set(seqs)

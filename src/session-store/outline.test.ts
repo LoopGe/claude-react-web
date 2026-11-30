@@ -120,4 +120,45 @@ describe('outline store slice', () => {
     expect(store.getSnapshot().outline).toBeNull()
     expect(store.getSnapshot().outlinePending).toEqual([])
   })
+
+  it('a tombstone that lands before the snapshot filters the snapshot', () => {
+    const store = new SessionStore('s1')
+    // Withdraw arrives first (no outline yet), then the outline read that was
+    // already in flight on the server returns the prompt the user withdrew.
+    store.dispatch({ type: 'WINDOW_EVICT', seqs: [2] })
+    store.dispatch({ type: 'OUTLINE_SNAPSHOT', snapshot: snapshot([entry(0, 'kept'), entry(2, 'withdrawn', 'a2')]) })
+    const outline = store.getSnapshot().outline!
+    expect(outline.entries.map((e) => e.seq)).toEqual([0])
+    // ownerSeq still points at the withdrawn row: its answer must not
+    // back-fill the kept question.
+    expect(outline.ownerSeq).toBe(2)
+    store.dispatch(liveRow(3, ASSISTANT('answer to the withdrawn prompt')))
+    expect(store.getSnapshot().outline!.entries[0].response).toBe('')
+  })
+
+  it('never appends a live row whose tombstone already landed', () => {
+    const store = new SessionStore('s1')
+    store.dispatch({ type: 'OUTLINE_SNAPSHOT', snapshot: snapshot([entry(0, 'q1')]) })
+    store.dispatch({ type: 'WINDOW_EVICT', seqs: [4] })
+    store.dispatch(liveRow(4, HUMAN('withdrawn prompt')))
+    expect(store.getSnapshot().outline!.entries.map((e) => e.seq)).toEqual([0])
+  })
+
+  it('rejects an older same-generation snapshot so the watermark never rolls back', () => {
+    const store = new SessionStore('s1')
+    store.dispatch({ type: 'OUTLINE_SNAPSHOT', snapshot: snapshot([entry(0, 'q1'), entry(5, 'q2')]) })
+    store.dispatch(liveRow(6, HUMAN('live q3')))
+    store.dispatch({ type: 'OUTLINE_SNAPSHOT', snapshot: snapshot([entry(0, 'q1')], { asOfSeq: 3, ownerSeq: 0 }) })
+    const outline = store.getSnapshot().outline!
+    expect(outline.asOfSeq).toBe(6)
+    expect(outline.entries.map((e) => e.preview)).toEqual(['q1', 'q2', 'live q3'])
+  })
+
+  it('an eviction prunes rows buffered before the snapshot landed', () => {
+    const store = new SessionStore('s1')
+    store.dispatch(liveRow(4, HUMAN('buffered then withdrawn')))
+    store.dispatch({ type: 'WINDOW_EVICT', seqs: [4] })
+    store.dispatch({ type: 'OUTLINE_SNAPSHOT', snapshot: snapshot([entry(0, 'q1')]) })
+    expect(store.getSnapshot().outline!.entries.map((e) => e.seq)).toEqual([0])
+  })
 })

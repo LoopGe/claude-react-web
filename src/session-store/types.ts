@@ -547,6 +547,13 @@ export interface ServerMirror {
    *  Replayed after the snapshot lands (seq > asOfSeq, same generation), so a
    *  new question is never lost to the fetch race. */
   outlinePending: OutlineLiveRow[]
+  /** Tombstoned seqs observed in THIS generation. An outline read can race an
+   *  eviction (the server folded before the tombstone, the response lands
+   *  after `windowEvict`), so both the snapshot and its buffered replay must
+   *  drop these — otherwise a withdrawn prompt reappears in the dropdown.
+   *  Generation-scoped: every reset path rebuilds the mirror from
+   *  `createInitialServerMirror`. */
+  outlineEvicted: number[]
   /** message-consumed frames that arrived before the matching message row.
    *  The WS channels are independent, so an idle session can deliver the
    *  consumed signal before the user-message broadcast. Cache it here and
@@ -1005,6 +1012,7 @@ export function createInitialServerMirror(): ServerMirror {
     rebuildWaiting: null,
     outline: null,
     outlinePending: [],
+    outlineEvicted: [],
     pendingConsumedMessages: new Map<string, number>(),
     draft: null,
     frozenDrafts: [],
