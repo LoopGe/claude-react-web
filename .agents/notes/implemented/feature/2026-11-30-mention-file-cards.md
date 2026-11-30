@@ -44,9 +44,12 @@ State lives in ONE session-level cache, `useMentionStatValue`
 (`src/hooks/useMentionStat.ts`), instantiated at MessageList (one per Chat
 panel, exposed through `MentionStatCtx`; rows outside a provider render the
 unknown fallback and never fetch). Paths requested inside a 50 ms window go out
-as ONE POST; known / in-flight / parked paths never re-enter the queue. A
-failed batch parks its paths until the next invalidation or a fresh mount, so a
-downed endpoint cannot become a request loop. Invalidation rides the session's
+as batched POSTs chunked to the server's 200-path cap — one wave over 200 is
+several independent requests, and a rejected chunk parks or re-queues only its
+own paths, never the whole wave; known / in-flight / parked paths never
+re-enter the queue. A failed batch at the CURRENT generation parks its paths
+until the next invalidation or a fresh mount, so a downed endpoint cannot
+become a request loop. Invalidation rides the session's
 `git-snapshot` frames — the broadcast that follows every Bash/Edit/Write/
 NotebookEdit tool result, i.e. exactly the filesystem-mutating moment, so there
 is no polling and no TTL guesswork — through `hub.addSessionListener` WITHOUT a
@@ -56,14 +59,32 @@ pins). The listener is deliberately mounted in the LAYOUT phase: React flushes
 passive effects child-first, so a passive-phase reset ran AFTER the same
 commit's `MentionCardRow` effects had enqueued their paths, silently swallowing
 the first probe batch of every mount and every session switch — the bug the
-MessageList-level integration test exists to pin.
+MessageList-level integration test exists to pin. Invalidation is NOT
+repo-gated (empirically verified on the shipped code): `broadcastGitStatusChanged`
+only requires a live session with a cwd, and `getGitSnapshot` computes the
+frame for non-work-tree cwds alike (the payload simply carries
+`{ isRepo: false }` status), so a plain-directory session invalidates exactly
+like a repo one. The single suppression is a provably read-only shell command
+(`isReadOnlyBash`, `server/git-broadcast.ts`) — there the tool genuinely
+mutated nothing, so there is no filesystem state to invalidate.
 
 Two fences make the invalidation sound. **Generation fence:** every snapshot
 bumps a counter and each batch stamps it at dispatch; a batch that settles after
 the generation advanced (success OR failure) is stale by construction and is
 DROPPED, never merged — clearing `inFlight` alone would let a late `.then`
 resurrect pre-mutation rows into the post-clear map (and clobber a fresher
-re-probe that landed first). **Session-switch reset:** MessageList is memo'd
+re-probe that landed first). Dropping alone is still not enough: the rows'
+re-registration runs WHILE the stale batch holds its paths in `inFlight`, so
+their `request` dedupes to nothing and the re-probe would wait for the NEXT
+external event — each fence branch therefore RE-QUEUES its chunk and re-arms
+the debounce (guarded on the same session id) so the fresh-generation probe is
+guaranteed by the hook itself, not by settle-order luck; the switch bump skips
+the re-queue (old-transcript paths must not auto-probe against the new cwd).
+The re-queue needs the dev-StrictMode-safe timer lifecycle too: the unmount
+cleanup nulls the debounce ref beside clearing, and `request` arms on pending
+QUEUE work rather than only on paths its call added — otherwise the
+double-mount's second register pass (all paths already queued, timer killed)
+starves the queue for the component's whole life. **Session-switch reset:** MessageList is memo'd
 per panel and does NOT remount when the panel swaps sessions (panel-cache keys
 are bare paths, so cross-cwd same-name paths would carry stale state), so a
 `sessionId` change clears stats / in-flight / parked / queue / pending timer
@@ -150,8 +171,9 @@ Given up / accepted knowingly — the staleness windows are honest, not hidden:
 - **`@bob` renders a `Not found` card.** The grammar makes every `@token` a
   path reference and the model receives it as one; the row is consistent with
   that contract instead of pretending to classify intent.
-- **Scroll reveals cost requests:** each batch of newly-visible unknown paths
-  is one coalesced ≤200-path POST. Bounded and local.
+- **Scroll reveals cost requests:** each coalesced window dispatches one or
+  more ≤200-path POSTs (a wave over 200 chunks; a rejected chunk cages only
+  its own paths). Bounded and local.
 - **Symlink semantics:** dangling symlink → missing, symlink-to-directory →
   dir. Both are the honest "what clicking will do" answers.
 - **E2E fixture deviation:** there is no real shell in the fake handle, so the
@@ -160,6 +182,20 @@ Given up / accepted knowingly — the staleness windows are honest, not hidden:
   re-probe then observes). That is the fixture's honest fake-shell simulation
   of `Bash rm docs/kept.md`, approved in review as the deviation that keeps
   the real invalidation chain under test.
+- **Known issue, NOT this feature (needs an outside owner):** two
+  `tests/browser/file-reference.spec.ts` cases are deterministically red at
+  clean HEAD — `reference: pick, chip, send, preview, drill, quoting,
+  backslash, gitignore` and `reference: non-repo cwd uses the fs-walk
+  fallback` — the shared `clearEditor` helper's Ctrl+A+Backspace leaves the
+  contenteditable uncleared (residue `@alpha.ts` in the first case, `@deep`
+  in the second). Proven pre-existing by re-running both red twice at HEAD
+  with this feature's spec/fixture changes stashed (SDD ledger
+  `.superpowers/sdd/2026-11-30-mention-file-cards/task-5-report.md`);
+  attribution open — macOS Control+A vs Chromium contenteditable semantics or
+  a composer-caret regression from recent work. Next person's baseline check
+  is one command, no stash dance: `npx playwright test
+  --config playwright.app.config.ts file-reference.spec.ts -g "pick,
+  chip|non-repo"` (the feature's own `-g "mention card"` case is green).
 
 Bought:
 
@@ -181,15 +217,21 @@ Bought:
   dormant-session-answers-with-no-live-Query guarantee.
 - `src/hooks/useMentionStat.test.ts` — 50 ms coalescing into one POST, known /
   in-flight dedupe, failed-batch parking, snapshot cache-clear, the
-  generation fence on both settle paths (stale success dropped and re-probed
-  fresh; stale failure does NOT park past the invalidation), full
-  session-switch reset (state dropped, in-flight s1 batch fenced, same paths
-  re-probe under s2), stable `request` identity.
+  generation fence on both settle paths (stale success dropped AND re-queued —
+  the re-probe fires on its own from the production mechanism, no manual
+  request; stale failure re-queues instead of parking), >200-wave chunking
+  (210 paths → 200+10 POSTs; a rejected head chunk parks/re-queues only its
+  own paths, the tail still lands), full session-switch reset (state dropped,
+  in-flight s1 batch fenced and NOT re-queued under s2, same paths re-probe
+  under s2), stable `request` identity.
 - `src/components/message-list/MentionCardRow.integration.test.tsx` —
   MessageList-level real-commit tests; the fresh-mount case caught the
   passive-phase swallow bug (exactly one fetch, not zero), the switch case
-  proves the layout-phase reset end-to-end, and the third pins that the
-  mount-order fix must not drop the git-snapshot feed.
+  proves the layout-phase reset end-to-end (its null-check and fetch-count
+  falsify the two defect classes jointly), the StrictMode case pins the
+  unmount timer-nulling + queue-based re-arm (red before the fix: the
+  double-mount cleanup strands the queue → zero fetches, forever), and the
+  last case pins that the mount-order fix must not drop the git-snapshot feed.
 - `src/components/message-list/MentionCardRow.test.tsx` — the four-state
   subtitle/glyph matrix, path dedupe with first-occurrence dir marker,
   request-once-per-path-key, click dispatch for present AND missing, inert
@@ -201,10 +243,13 @@ Bought:
   carries the `.mention-card` row.
 - E2E: `tests/browser/file-reference.spec.ts` "mention card row shows dir,
   flips to Not found after a Bash rm turn" — the full live chain (real pick →
-  send → probe settles to `docs` → Bash tool_use/tool_result pair → pump
-  `scheduleGitBroadcast` → `git-snapshot` frame → generation bump → re-probe →
-  `Not found`) with no reload, plus double-display survival of the inline
-  chip and a zero-page-error guard.
+  send → turn 1's coalesced probe response explicitly awaited
+  (`waitForResponse(/mention-stat)` registered BEFORE the send, body asserted
+  `{ path: 'docs/kept.md', exists: true }` — the `docs` subtitle poll alone
+  would pass on the un-probed dir-marker fallback) → Bash tool_use/tool_result
+  pair → pump `scheduleGitBroadcast` → `git-snapshot` frame → generation bump →
+  re-probe → `Not found`) with no reload, plus double-display survival of the
+  inline chip and a zero-page-error guard.
 
 ## Related
 

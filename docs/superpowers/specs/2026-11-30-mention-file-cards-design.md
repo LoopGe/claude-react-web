@@ -76,20 +76,30 @@ pattern (`result-consumed-context.tsx`).
 - State: `Map<rawPath, 'unknown' | { exists, isDir }>`. `'unknown'` is the
   pre-probe state.
 - Batching: render-phase requests collect into a queue; a 50 ms debounce
-  flushes all unknown paths of that session in ONE POST. In-flight paths are
-  marked so a second request cannot duplicate them.
+  flushes all unknown paths of that session as one or more POSTs chunked to
+  the server's 200-path cap (a wave over 200 dispatches several independent
+  requests; a rejected chunk parks or re-queues only its own paths, never the
+  whole wave). In-flight paths are marked so a second request cannot duplicate
+  them.
 - Invalidation: the session's WS channel is subscribed to `git-snapshot`
   frames (the same sink shape `useGitStatus` uses). A frame clears the map
-  and re-probes the paths currently referenced (they re-register on the next
-  render). `git-snapshot` fires after Bash/Edit/Write/NotebookEdit tool
+  and re-probes the paths currently referenced: rows re-register on the next
+  render (the context identity churns), and a batch still in flight when the
+  frame lands is fence-dropped AND re-queued by the hook itself at settle
+  time — the rows' own re-register would dedupe against that batch's still
+  live inFlight membership, so without the re-queue the re-probe would wait
+  for the next external event. A session switch also bumps the generation but
+  drops for good: the old transcript's paths must not auto-probe against the
+  new cwd. `git-snapshot` fires after Bash/Edit/Write/NotebookEdit tool
   results — exactly the filesystem-mutating moment — so there is no polling
   and no TTL guesswork.
-- Failure: a POST error returns its paths to `'unknown'` (subtitle keeps
-  showing the directory fallback — the graceful pre-state) but they are
-  NOT re-requested by mere re-render: a failed batch's paths are parked
-  until the next invalidation or a fresh mount, so a downed endpoint cannot
-  become a request loop. The map is the only cache, bounded naturally by
-  the transcript's distinct mention count.
+- Failure: a POST error at the current generation returns its paths to
+  `'unknown'` (subtitle keeps showing the directory fallback — the graceful
+  pre-state) but they are NOT re-requested by mere re-render: a failed
+  batch's paths are parked until the next invalidation or a fresh mount, so a
+  downed endpoint cannot become a request loop. A failure whose generation
+  already advanced is stale and re-queues instead of parking. The map is the
+  only cache, bounded naturally by the transcript's distinct mention count.
 
 ### Component: `MentionCardRow` (`src/components/message-list/MentionCardRow.tsx`)
 
@@ -167,3 +177,7 @@ card). Radius roles: `.mention-card` = card tier `md` (new row in
   intent. Accepted via the unified-`Not found` decision.
 - Symlink-to-missing reads as missing; symlink-to-directory counts as `dir`.
   Both are the honest "what clicking will do" answers.
+- Fold-placement asymmetry: the card row renders OUTSIDE the `FoldableBody`
+  while the attachment chips fold with the message body — deliberate, so the
+  live-validity row (a `Not found` reference especially) stays reachable when
+  a long message collapses.
