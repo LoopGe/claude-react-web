@@ -59,10 +59,12 @@ describe('createSessionCommands', () => {
 
     // ── ack ─────────────────────────────────────────────────────────────
     // Swaps in the server uuid + receivedAt, re-keys the placeholder, and
-    // clears the local `sending` spinner.
+    // clears the local `sending` spinner. Acked-queued (receivedAt, no
+    // consumedAt) leaves the render pair for the composer dock (queuedItems).
     cmds.ackUserMessage(pid, 'server-uuid-1', 12345)
     snap = store.getSnapshot()
-    expect(snap.items.some((it) => it.id === 'server-uuid-1')).toBe(true)
+    expect(snap.queuedItems.some((it) => it.id === 'server-uuid-1')).toBe(true)
+    expect(snap.items.some((it) => it.id === 'server-uuid-1')).toBe(false)
     expect(snap.items.some((it) => it.id === pid)).toBe(false)
     const acked = store.getState().intent.pendingPlaceholders.get('server-uuid-1')
     expect(acked).toBeDefined()
@@ -82,8 +84,8 @@ describe('createSessionCommands', () => {
     snap = store.getSnapshot()
     expect(snap.items.some((it) => it.id === pid2)).toBe(false)
     expect(store.getState().intent.pendingPlaceholders.has(pid2)).toBe(false)
-    // The acked placeholder survives the unrelated rollback.
-    expect(snap.items.some((it) => it.id === 'server-uuid-1')).toBe(true)
+    // The acked placeholder survives the unrelated rollback (still docked).
+    expect(snap.queuedItems.some((it) => it.id === 'server-uuid-1')).toBe(true)
     expect(store.getState().intent.pendingPlaceholders.has('server-uuid-1')).toBe(true)
   })
 
