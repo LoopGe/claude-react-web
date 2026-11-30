@@ -473,6 +473,13 @@ test('reference: mention card row shows dir, flips to Not found after a Bash rm 
   await expect(chip).toHaveText('@docs/kept.md')
   // The pick closed the picker, so the next Enter is a SEND, not another pick.
   await expect(picker(page)).toHaveCount(0)
+  // Register the probe listener BEFORE the send: the coalesced
+  // POST /mention-stat lands ~50 ms after the message renders, so a listener
+  // registered only after the card assertions could miss it (the poll below
+  // passes on the UN-PROBED fallback — the dir default already reads 'docs').
+  // This response is turn 1's deterministic present-state proof, not a lucky
+  // subtitle.
+  const probe1 = page.waitForResponse((r) => r.url().includes('/mention-stat'))
   await page.keyboard.press('Enter')
 
   const sent = panel.locator('.msg.user', { hasText: 'see' })
@@ -486,6 +493,13 @@ test('reference: mention card row shows dir, flips to Not found after a Bash rm 
     async () => (await card.locator('.file-card-sub').textContent()),
     'probe settles to dir subtitle',
   ).toBe('docs')
+  // The deterministic present-state proof: turn 1's coalesced probe really ran
+  // and the server answered exists:true for the path (the subtitle alone is
+  // the un-probed fallback). waitForResponse was registered before the send.
+  const probe1Body = (await (await probe1).json()) as {
+    stats: Array<{ path: string; exists: boolean; isDir: boolean }>
+  }
+  expect(probe1Body.stats).toContainEqual({ path: 'docs/kept.md', exists: true, isDir: false })
 
   // ---- turn 2: the fixture handle emits Bash rm docs/kept.md + tool_result.
   // The pump fires scheduleGitBroadcast; the git-snapshot frame must clear the

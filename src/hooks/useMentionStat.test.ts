@@ -171,7 +171,7 @@ describe('useMentionStatValue', () => {
     expect(result.current.stats.size).toBe(0)
   })
 
-  it('git-snapshot fences an in-flight batch: stale rows discarded, re-request lands fresh', async () => {
+  it('git-snapshot fences an in-flight batch: stale rows discarded, the re-probe re-queues itself', async () => {
     let settle!: (v: unknown) => void
     fetchMock.mockImplementationOnce(() => new Promise((resolve) => { settle = resolve }))
     const { result } = renderHook(() => useMentionStatValue('s1'))
@@ -185,18 +185,19 @@ describe('useMentionStatValue', () => {
     await act(async () => { settle!(jsonResponse({ stats: [{ path: 'a.md', exists: true, isDir: false }] })) })
     expect(result.current.stats.size).toBe(0) // fenced: no stale resurrection
 
-    // The path is back in requestable state: the post-snapshot re-request
-    // fetches again and the FRESH answer (file gone → exists:false) lands.
+    // No manual request(), no remount, no rows: the fence branch re-queued the
+    // batch and armed the debounce, so advancing time alone fires the
+    // production re-probe. The FRESH answer (file gone → exists:false) lands.
     fetchMock.mockImplementationOnce(async () =>
       jsonResponse({ stats: [{ path: 'a.md', exists: false, isDir: false }] }),
     )
-    act(() => result.current.request(['a.md']))
     await tick()
     expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(sentPaths(1)).toEqual(['a.md'])
     expect(result.current.stats.get('a.md')).toEqual({ exists: false, isDir: false })
   })
 
-  it('a pre-snapshot batch failure does not park past the invalidation', async () => {
+  it('a pre-snapshot batch failure does not park past the invalidation — it re-queues', async () => {
     let reject!: (e?: unknown) => void
     fetchMock.mockImplementationOnce(() => new Promise((_resolve, r) => { reject = r }))
     const { result } = renderHook(() => useMentionStatValue('s1'))
@@ -206,10 +207,13 @@ describe('useMentionStatValue', () => {
     fireGitSnapshot() // invalidate while in flight
     await act(async () => { reject!(new Error('down')) }) // failure belongs to gen N
 
-    // Not parked (the failure is fenced): a re-request fetches immediately.
-    act(() => result.current.request(['a.md']))
+    // Not parked (the failure is fenced), and — without any manual request —
+    // the fence branch re-queued it: advancing time alone fires the re-probe
+    // at the fresh generation and the answer lands.
+    expect(result.current.stats.size).toBe(0)
     await tick()
     expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(sentPaths(1)).toEqual(['a.md'])
     expect(result.current.stats.get('a.md')).toEqual({ exists: true, isDir: false })
   })
 
@@ -221,6 +225,48 @@ describe('useMentionStatValue', () => {
     act(() => result.current.request(['a.md']))
     await tick()
     expect(result.current.stats.get('a.md')).toEqual({ exists: false, isDir: false })
+  })
+
+  it('a >200-path wave splits into ≤200-path POSTs; nothing parks', async () => {
+    const { result } = renderHook(() => useMentionStatValue('s1'))
+    const paths = Array.from({ length: 210 }, (_, i) => `f${i}.md`)
+    act(() => result.current.request(paths))
+    await tick()
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(sentPaths(0)).toHaveLength(200)
+    expect(sentPaths(1)).toHaveLength(10)
+    // Both chunks merge (sequential .then's read the statsRef mirror, so the
+    // second never clobbers the first).
+    expect(result.current.stats.size).toBe(210)
+    // Nothing parked: re-requesting the whole wave costs zero fetches.
+    const before = fetchMock.mock.calls.length
+    act(() => result.current.request(paths))
+    await tick()
+    expect(fetchMock).toHaveBeenCalledTimes(before)
+  })
+
+  it('a rejected first chunk parks only its own paths; the tail chunk still lands', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('down')) // head chunk (200 paths)
+    const { result } = renderHook(() => useMentionStatValue('s1'))
+    const paths = Array.from({ length: 210 }, (_, i) => `f${i}.md`)
+    act(() => result.current.request(paths))
+    await tick()
+
+    expect(fetchMock).toHaveBeenCalledTimes(2) // tail dispatched despite the head rejection
+    expect(result.current.stats.size).toBe(10) // tail merged; head parked as a unit
+    act(() => result.current.request(paths))
+    await tick()
+    expect(fetchMock).toHaveBeenCalledTimes(2) // parked head + known tail: no retry loop
+
+    // The park is per-chunk, not per-wave: invalidation unparks the head and a
+    // fresh wave goes out.
+    fireGitSnapshot()
+    act(() => result.current.request(paths.slice(0, 200)))
+    await tick()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(sentPaths(2)).toHaveLength(200)
+    expect(result.current.stats.size).toBe(200)
   })
 
   it('session switch resets ALL state: cached stats drop, an in-flight s1 batch is fenced, and the same paths re-probe under s2', async () => {

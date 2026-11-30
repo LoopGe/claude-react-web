@@ -1377,7 +1377,7 @@ export function buildSessionRouter(
         return { path, exists: true, isDir: s.isDirectory() }
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') log.debug(`mention-stat ${path}: ${code ?? err}`)
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') log.debug(`mention-stat ${JSON.stringify(path)}: ${code ?? err}`)
         return { path, exists: false, isDir: false }
       }
     }))

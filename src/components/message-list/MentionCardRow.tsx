@@ -33,7 +33,12 @@ export function MentionCardRow({ mentions }: { mentions: readonly MentionRef[] }
   const key = useMemo(() => items.map((m) => m.path).join('\n'), [items])
   useEffect(() => {
     if (stat && items.length > 0) stat.request(items.map((m) => m.path))
-    // stat.request has a stable identity; the joined-key memo means a
+    // stat identity is per-session, not globally stable: the provider value
+    // churns on every stats update, and request's identity churns with
+    // sessionId (it closes over flush, memoized on [sessionId]). That context-
+    // identity churn is precisely what re-runs this effect after a
+    // git-snapshot invalidation — rows re-register on the fresh cache. Within
+    // a settled cache, the joined-key memo keeps the deps quiet, so a
     // re-render with the same path set never re-registers (Task 2 dedupes
     // known/in-flight/parked anyway — this just keeps the effect quiet).
   }, [stat, key]) // eslint-disable-line react-hooks/exhaustive-deps
