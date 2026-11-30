@@ -1,7 +1,8 @@
 # Mention File Cards — Design
 
 Date: 2026-11-30
-Status: proposed
+Status: implemented
+Decision record: [.agents/notes/implemented/feature/2026-11-30-mention-file-cards.md](../../../.agents/notes/implemented/feature/2026-11-30-mention-file-cards.md)
 
 ## Intent
 
