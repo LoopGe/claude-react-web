@@ -326,6 +326,25 @@ describe('steering routing (dispatchUserMessage)', () => {
     expect(s_of(sm, info.id).promptUuids?.map((e) => e.u)).toContain((second as { uuid: string }).uuid)
     await sm.shutdown()
   })
+
+  it('mid-turn slash invocation routes to the normal queue (turn-start interception owns it)', async () => {
+    const ctx = await makeSteeringSession()
+    dirs.push(ctx.dir)
+    const { sm, handle, info } = ctx
+    await sm.send(info.id, 'first') // 置 mid-turn
+    // A steered supplement injects LITERAL text at a tool-hook boundary — the
+    // provider's turn-start interception/expansion (compact control action,
+    // command/skill bodies, MCP prompts) never runs on it. Slash-shaped text
+    // must queue so that path owns it.
+    const second = await sm.send(info.id, '/compact keep API decisions')
+    expect(handle.enqueueSupplement).not.toHaveBeenCalled()
+    expect((second as { steeredAt?: number }).steeredAt).toBeUndefined()
+    // T7b queued-not-published: only 'first' enqueued immediately; the slash
+    // prompt materializes at the turn terminal (recorded in the ledger).
+    expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1)
+    expect(s_of(sm, info.id).promptUuids?.map((e) => e.u)).toContain((second as { uuid: string }).uuid)
+    await sm.shutdown()
+  })
 })
 
 // 测试内省 helper（私有 map 访问集中在两处，用后即弃）

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   CANONICAL_SKILL_NAME,
+  isSlashInvocation,
   matchSearchHit,
   parseOwnerRepo,
   policyToDynamicSkillOverrides,
@@ -212,5 +213,32 @@ describe('CANONICAL_SKILL_NAME', () => {
   // a spaced CJK segment still reject — the widening adds letters/digits only.
   it.each(['中文命令', 'demo:中文 命令', 'demo:中文:命令 ', '中文:命令'])('rejects %s', (n) => {
     expect(CANONICAL_SKILL_NAME.test(n)).toBe(false)
+  })
+})
+
+// The steering gate's recognizer: grammar-only (no catalog lookup), the same
+// shape the provider's turn-start interception matches.
+describe('isSlashInvocation', () => {
+  it.each([
+    '/compact',
+    '/compact keep API decisions',
+    '/COMPACT Keep X',
+    '/demo:中文 args',
+    '/a',
+    '/compact\nmore lines',
+    '/unknown-name whatever',
+  ])('recognizes %s', (text) => {
+    expect(isSlashInvocation(text)).toBe(true)
+  })
+
+  it.each([
+    'plain prose',
+    ' /compact', // leading space — the turn-start grammar anchors at ^/
+    '/usr/local/bin', // a path: the second / is outside the name grammar
+    '/中文命令', // ASCII-led first segment, same as the name validator
+    '/',
+    '',
+  ])('does not recognize %s', (text) => {
+    expect(isSlashInvocation(text)).toBe(false)
   })
 })

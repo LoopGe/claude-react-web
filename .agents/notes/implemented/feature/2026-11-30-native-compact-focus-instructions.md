@@ -82,12 +82,10 @@ The builtin catalog row advertises `argumentHint: '[instructions]'`.
 
 ## Deferred
 
-- **Mid-turn `/compact` is steered as prose (pre-existing).** The control
-  interception fires only at turn start; `isSteerableUserText` has no slash
-  guard, so a `/compact` sent into a live turn after `steeringOpen` is
-  injected as mid-run guidance and no compaction runs — with or without
-  focus instructions. Verified in review; the steering-admission question
-  (which slash forms bypass steering) is its own change.
+- ~~**Mid-turn `/compact` is steered as prose (pre-existing).**~~ RESOLVED —
+  a shared slash-grammar gate in `trySteerMessage` keeps slash invocations on
+  the normal queue so turn-start interception owns them; see
+  [steering bypasses slash invocations](../bug-fix/2026-11-30-steering-slash-invocation-bypass.md).
 - **One-shot request drop now carries typed text.** The slash-surface note's
   "one-shot manual request silently dropped when idle gating skips" deferred
   item stands; the dropped payload is now the user's focus instructions, not

@@ -51,6 +51,28 @@ export const CANONICAL_SKILL_NAME_FLAGS = 'u'
 
 export const CANONICAL_SKILL_NAME = new RegExp('^' + CANONICAL_SKILL_NAME_SOURCE + '$', CANONICAL_SKILL_NAME_FLAGS)
 
+/** The slash-invocation grammar: a leading `/name` with optional trailing
+ *  arguments (any text, newlines included). Grammar-only — no catalog or
+ *  existence check; an unknown name still matches (the provider's turn-start
+ *  path decides what it means). Compiled from the same name source as the
+ *  native invocation parser. For text-only content the recognition sets are
+ *  equivalent: native reads the FIRST text block, the steering gate reads the
+ *  newline-joined text, and a first-block match always survives joining (the
+ *  appended `\n…` lands in the permissive argument tail). Argument EXTRACTION
+ *  stays the turn-start path's own first-block contract. */
+const SLASH_INVOCATION = new RegExp('^/(' + CANONICAL_SKILL_NAME_SOURCE + ')(?:\\s+[\\s\\S]*)?$', CANONICAL_SKILL_NAME_FLAGS)
+
+/** True when the text is a slash invocation (control action, command, skill
+ *  or MCP prompt form). Such text is intercepted/expanded at TURN START; the
+ *  mid-run steering gate uses this to keep it on the normal queue — a steered
+ *  supplement would inject the literal `/name` text as prose guidance. The
+ *  gate is this shared grammar, not a provider catalog: on claude it covers
+ *  the grammar-matching forms (the CLI's supplement injection is context, not
+ *  a prompt, so slash text never expands there either). */
+export function isSlashInvocation(text: string): boolean {
+  return SLASH_INVOCATION.test(text)
+}
+
 export interface ParsedSkillFrontmatter {
   name?: string
   description?: string

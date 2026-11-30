@@ -205,6 +205,7 @@ import {
   type SessionHooksConfig,
 } from '../shared/hooks.js'
 import {
+  isSlashInvocation,
   policyToInitialSkillsOption,
   resolveEffectiveSkillPolicy,
   type EffectiveSkillPolicy,
@@ -4757,6 +4758,13 @@ export class SessionManager {
     if (!(s.pendingTurns > 0 || s.turnActive === true)) return false
     if (!userMsg.uuid) return false // 无法跟踪的消息不 steer
     const text = userTextOf(userMsg)
+    // Slash invocations belong to the provider's TURN-START path (the compact
+    // control action, command/skill expansion, MCP prompts). A steered
+    // supplement injects literal text at a tool-hook boundary — that path
+    // never runs on it, so `/compact` would reach the model as prose and no
+    // compaction would fire. Queue it instead; the normal-queue fallback
+    // materializes it at the turn terminal where interception owns it.
+    if (isSlashInvocation(text)) return false
     if (!enqueue.call(s.handle, { uuid: userMsg.uuid, text })) return false
     const steeredAt = stampSteeredAt(userMsg)
     s.steeredInFlight.set(userMsg.uuid, userMsg as SDKUserMessage)

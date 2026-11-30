@@ -838,6 +838,41 @@ describe('native /compact control action', () => {
     unsubscribe()
   }, 20000)
 
+  it('mid-turn /compact sent AFTER steering opens still queues and compacts with its focus instructions', async () => {
+    const { project, stateDir } = await makeEnv()
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, project)
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    installGatedStreamer(fx, gate)
+
+    fx.scripts.push(textTurn('first reply'))
+    await fx.sm.send(id, 'hello') // parked on the gate — turn in flight
+    // The consumed prompt means native's steering admission is OPEN: a
+    // plain-text send here would steer. The slash form must still queue —
+    // a steered supplement injects literal text and the control action
+    // never fires.
+    await vi.waitFor(() => {
+      expect(ringUserFrame(fx, id, 'hello')?.consumedAt).toEqual(expect.any(Number))
+    }, { timeout: 5000 })
+    await fx.sm.send(id, '/compact 保留 API 决策')
+    release()
+
+    await vi.waitFor(() => {
+      expect(frames.filter((f) => f.type === 'result')).toHaveLength(2)
+    }, { timeout: 5000 })
+    await vi.waitFor(() => {
+      expect(frames.some((f) => f.type === 'system' && f.subtype === 'compact_boundary')).toBe(true)
+    }, { timeout: 5000 })
+    expect(summarizeForCompact).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('保留 API 决策')
+    // Queued, not steered: no steeredAt stamp on the control turn's ring entry.
+    expect(ringUserFrame(fx, id, '/compact 保留 API 决策')?.steeredAt).toBeUndefined()
+    expect(fx.requests).toHaveLength(1) // only 'hello' streamed
+    unsubscribe()
+  }, 20000)
+
   it('input queued BEHIND /compact keeps the session working: compaction skips (auto-path gating)', async () => {
     const { project, stateDir } = await makeEnv()
     const fx = await makeFixture(stateDir)
