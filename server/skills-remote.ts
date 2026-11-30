@@ -91,6 +91,8 @@ const log = createLogger('skills-remote')
 const CLONE_TTL_MS = 10 * 60 * 1000
 /** Expired entries are swept (and their temp trees deleted) this often. */
 const SWEEP_INTERVAL_MS = 60_000
+/** Deadline for the skills.sh search / skill-page fetches. */
+const FETCH_TIMEOUT_MS = 15_000
 
 interface CloneCacheEntry {
   /** The clone root — `join(tmpRoot, repo)`. This is what `discoverSkills`
@@ -175,7 +177,7 @@ export async function searchCatalog(q: string, limit: number): Promise<RemoteSea
   const capped = Math.min(Math.max(limit || 20, 1), 50)
   const res = await fetch(
     'https://skills.sh/api/search?q=' + encodeURIComponent(q.trim()) + '&limit=' + capped,
-    { signal: AbortSignal.timeout(15_000) },
+    { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
   )
   if (!res.ok) {
     throw new HttpError(502, 'skills.sh search failed (status ' + res.status + ')')
@@ -298,7 +300,7 @@ export async function fetchSkillDescription(source: string, skillId: string): Pr
 
   let res: Response
   try {
-    res = await fetch(`https://www.skills.sh/${key}`, { signal: AbortSignal.timeout(15_000) })
+    res = await fetch(`https://www.skills.sh/${key}`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
   } catch {
     // DNS down, connection refused, or the 15s timeout — same contract as a
     // non-2xx: an upstream failure the client can retry, not a raw 500.

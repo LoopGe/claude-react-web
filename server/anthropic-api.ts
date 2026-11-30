@@ -12,6 +12,8 @@ import { LOG_PREVIEW_CAP } from './constants.js'
 
 const log = createLogger('anthropic-api')
 const STREAM_IDLE_TIMEOUT_MS = 60_000
+/** Total wait for a text-only call with no caller-owned deadline. */
+const REQUEST_TIMEOUT_MS = 30_000
 
 /** Endpoint + credential + model for ONE auxiliary LLM call, resolved per
  *  session. See the session-manager's auxTargetFor for the profile/model chain. */
@@ -210,7 +212,7 @@ export async function callAnthropicMessages(opts: CallOptions): Promise<string> 
         messages,
         ...(streaming ? { stream: true } : {}),
       }),
-      signal: idle?.controller.signal ?? opts.signal ?? AbortSignal.timeout(30_000),
+      signal: idle?.controller.signal ?? opts.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
     const res = idle ? await idle.run(request) : await request
     if (!res.ok) {

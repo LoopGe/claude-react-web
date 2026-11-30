@@ -67,6 +67,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 import type { McpTransportTarget } from '../../../../shared/mcp-transport.js'
 import { mcpToolFqn } from '../../../../shared/mcp-fqn.js'
+import { MCP_CLOSE_TIMEOUT_MS, MCP_CONNECT_TIMEOUT_MS, MCP_TOOL_TIMEOUT_MS } from '../../../../shared/mcp-timeouts.js'
 import type { NativeMcpTransportPort } from '../ports.js'
 import { createLogger } from '../../../log.js'
 import { mapMcpElicitationRequest, mcpElicitationCapabilities, normalizeMcpElicitationResult, selectElicitationView, type NativeMcpElicitationView } from './elicitation.js'
@@ -82,9 +83,6 @@ import type {
 const log = createLogger('native-mcp-shared')
 
 const CLIENT_INFO = { name: 'claude-react-web-native', version: '1.0.0' }
-const DEFAULT_CONNECT_TIMEOUT_MS = 10_000
-const DEFAULT_TOOL_TIMEOUT_MS = 120_000
-const DEFAULT_CLOSE_TIMEOUT_MS = 5_000
 /** Poll cadence of the child-exit confirmation when identity reads are cheap
  *  (microsecond FFI / `kill(pid, 0)`). Blocking reads get a coarse two-read
  *  cadence instead — see `confirmChildExit`. */
@@ -173,11 +171,11 @@ export interface SharedRecordOptions {
   /** Host MCP transport construction + auth-failure classification. Required:
    *  shared records are stdio-only and pass no auth opts (see openConnection). */
   transportPort: NativeMcpTransportPort
-  connectTimeoutMs?: number // default 10_000
-  toolTimeoutMs?: number // default 120_000
+  connectTimeoutMs?: number // default MCP_CONNECT_TIMEOUT_MS
+  toolTimeoutMs?: number // default MCP_TOOL_TIMEOUT_MS
   /** Default { enabled: true, initialDelayMs: 500, maxDelayMs: 30_000, maxAttempts: 10 }. */
   reconnect?: ReconnectPolicy
-  closeTimeoutMs?: number // default 5_000
+  closeTimeoutMs?: number // default MCP_CLOSE_TIMEOUT_MS
   /** Identity probe for the child-exit confirmation and the reconnect death
    *  gate; defaults to `childIdentity`. Injectable so tests can simulate PID
    *  reuse deterministically (a mismatched birth-time identity). An injected
@@ -272,9 +270,9 @@ export class SharedRecord {
     this.label = `${config.command ?? 'mcp'}#${shortHash(key)}`
     this.transportPort = opts.transportPort
     this.elicitationEnabled = opts.elicitation === true
-    this.connectTimeoutMs = opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
-    this.toolTimeoutMs = opts.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS
-    this.closeTimeoutMs = opts.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS
+    this.connectTimeoutMs = opts.connectTimeoutMs ?? MCP_CONNECT_TIMEOUT_MS
+    this.toolTimeoutMs = opts.toolTimeoutMs ?? MCP_TOOL_TIMEOUT_MS
+    this.closeTimeoutMs = opts.closeTimeoutMs ?? MCP_CLOSE_TIMEOUT_MS
     this.policy = opts.reconnect ?? DEFAULT_RECONNECT
     this.identityProbe = opts.identityProbe ?? childIdentity
     this.cheapIdentityReads = opts.identityProbe === undefined && defaultIdentityReadIsCheap()

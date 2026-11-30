@@ -38,6 +38,7 @@ import type {
 import type { OAuthClientProvider, OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js'
 import { withTimeout } from './with-timeout.js'
 import type { McpTransportTarget } from '../shared/mcp-transport.js'
+import { MCP_CONNECT_TIMEOUT_MS } from '../shared/mcp-timeouts.js'
 import { JsonFileStore, DEFAULT_DIR_NAME } from './json-file-store.js'
 import type { JsonFileStoreOptions } from './json-file-store.js'
 import { createLogger } from './log.js'
@@ -435,8 +436,6 @@ export interface StartMcpOAuthResult {
   authorizationUrl: string
 }
 
-const CONNECT_TIMEOUT_MS = 10_000
-
 /** Probe an MCP server by opening a real connection, performing the
  *  initialize handshake, and optionally listing tools. Returns a result
  *  object (never throws). The spawned child process (stdio) or network
@@ -455,7 +454,7 @@ export async function testMcpConnection(
       ? new StoredMcpOAuthProvider(server, server.oauth.redirectUrl ?? 'http://127.0.0.1/')
       : undefined
     transport = createMcpTransport(server, { authProvider })
-    await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS)
+    await withTimeout(client.connect(transport), MCP_CONNECT_TIMEOUT_MS)
     let tools: McpConnectionTool[] | undefined
     if (options.includeTools) {
       tools = []
@@ -506,7 +505,7 @@ export async function startMcpOAuth(server: StoredMcpServer, redirectUrl: string
   const transport = createMcpTransport(server, { authProvider: provider })
   const client = new Client({ name: 'claude-react-web-auth', version: '1.0.0' }, { capabilities: {} })
   try {
-    await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS)
+    await withTimeout(client.connect(transport), MCP_CONNECT_TIMEOUT_MS)
   } catch (err) {
     if (!authorizationUrl && !isMcpAuthError(err)) throw err
   } finally {
@@ -523,7 +522,7 @@ export async function finishMcpOAuth(server: StoredMcpServer, code: string, redi
   const transport = createMcpTransport(server, { authProvider: provider })
   try {
     if ('finishAuth' in transport && typeof transport.finishAuth === 'function') {
-      await withTimeout(transport.finishAuth(code), CONNECT_TIMEOUT_MS)
+      await withTimeout(transport.finishAuth(code), MCP_CONNECT_TIMEOUT_MS)
     } else {
       throw new Error('transport does not support OAuth finishAuth')
     }
@@ -550,7 +549,7 @@ export async function refreshMcpOAuth(server: StoredMcpServer): Promise<boolean>
     const cachedState = provider.discoveryState()
     const serverInfo = cachedState?.authorizationServerUrl
       ? cachedState
-      : await withTimeout(discoverOAuthServerInfo(server.url), CONNECT_TIMEOUT_MS)
+      : await withTimeout(discoverOAuthServerInfo(server.url), MCP_CONNECT_TIMEOUT_MS)
     if (!cachedState?.authorizationServerUrl) {
       provider.saveDiscoveryState({
         authorizationServerUrl: serverInfo.authorizationServerUrl,
@@ -566,7 +565,7 @@ export async function refreshMcpOAuth(server: StoredMcpServer): Promise<boolean>
         refreshToken,
         resource,
       }),
-      CONNECT_TIMEOUT_MS,
+      MCP_CONNECT_TIMEOUT_MS,
     )
     provider.saveTokens(tokens)
     return true

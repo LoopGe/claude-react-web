@@ -788,6 +788,12 @@ type TerminalChannelFrame = WsTerminalSnapshot | WsTerminalOutput | WsTerminalSt
  *  was offline across more than 200 withdrawn turns — an acceptable bound. */
 const WITHDRAWN_UUIDS_CAP = 200
 
+/** How long an adopting resume waits for the previous generation's closing
+ *  handles to exit before refusing (409). Distinct from the permanent-delete
+ *  wait (config permanentDeleteWaitMs): adoption only needs the old CLI to
+ *  release the transcript, not the full delete grace. */
+const RESUME_CLOSE_WAIT_MS = 15_000
+
 /** How long a background getContextUsage() probe (auto-compact facts /
  *  turn-end context-usage reconciliation) may wait for the subprocess before
  *  giving up. Control requests have no SDK-side timeout and a busy subprocess
@@ -2201,7 +2207,7 @@ export class SessionManager {
     if (opts?.allowAdopt) {
       const closing = this.closingHandles.get(id)
       if (closing && closing.size > 0) {
-        const exits = await withTimeout(Promise.all([...closing]), 15_000) as ProcessExitInfo[]
+        const exits = await withTimeout(Promise.all([...closing]), RESUME_CLOSE_WAIT_MS) as ProcessExitInfo[]
         if (exits.some((exit) => exit?.exitSafetyTimeout)) {
           throw new HttpError(409, `session ${id} is still closing and cannot be resumed`)
         }

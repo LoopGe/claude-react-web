@@ -64,6 +64,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 import type { McpTransportTarget } from '../../../../shared/mcp-transport.js'
 import { mcpToolFqn } from '../../../../shared/mcp-fqn.js'
+import { MCP_CONNECT_TIMEOUT_MS, MCP_TOOL_TIMEOUT_MS } from '../../../../shared/mcp-timeouts.js'
 import type { NativeMcpTransportPort } from '../ports.js'
 import { createLogger } from '../../../log.js'
 import { capToolText } from '../tools/bash.js'
@@ -80,8 +81,6 @@ import {
 const log = createLogger('native-mcp')
 
 const CLIENT_INFO = { name: 'claude-react-web-native', version: '1.0.0' }
-const DEFAULT_CONNECT_TIMEOUT_MS = 10_000
-const DEFAULT_TOOL_TIMEOUT_MS = 120_000
 
 /** An in-process MCP server (`createSdkMcpServer().instance`). */
 export interface NativeMcpServerInstance {
@@ -250,8 +249,8 @@ export class NativeMcpConnections {
   constructor(opts: NativeMcpConnectionsOptions) {
     this.transportPort = opts.transportPort
     this.authFor = opts.authFor
-    this.connectTimeoutMs = opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
-    this.toolTimeoutMs = opts.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS
+    this.connectTimeoutMs = opts.connectTimeoutMs ?? MCP_CONNECT_TIMEOUT_MS
+    this.toolTimeoutMs = opts.toolTimeoutMs ?? MCP_TOOL_TIMEOUT_MS
     this.registry = opts.registry
     this.onElicitation = opts.onElicitation
   }
