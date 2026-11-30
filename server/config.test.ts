@@ -59,6 +59,15 @@ describe('config', () => {
     expect(() => { (config as any).historyCap = 999 }).toThrow()
   })
 
+  it('claudeHooksPath expands a leading ~ (the natural value is ~/.claude/settings.json)', async () => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ claudeHooksPath: '~/.claude/settings.json' }))
+    await loadConfig(dir)
+    expect(config.claudeHooksPath).toBe(join(homedir(), '.claude', 'settings.json'))
+    writeFileSync(join(dir, 'config.json'), '{}')
+    await loadConfig(dir)
+    expect(config.claudeHooksPath).toBe('')
+  })
+
   it('loadConfig is a no-op when config.json is missing', async () => {
     const beforeModels = [...config.modelList]
     await loadConfig(dir)

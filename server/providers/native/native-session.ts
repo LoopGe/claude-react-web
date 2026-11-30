@@ -1026,6 +1026,20 @@ export class NativeSession implements NativeSessionCore {
     // agent after plugin — both with their config seams). Executable hook modules
     // never reach here — the loader refuses them per plugin (data-only).
     const pluginHookSource: HookSource = { kind: 'plugin', collect: (event) => this.pluginHooks[event] ?? [] }
+    // The settings-file bridge (Phase 3a): an EXPLICIT config path, loaded
+    // ONCE here at spawn into a frozen snapshot — no auto-discovery, no live
+    // reload (the DSH hooks-claude-code contract). A refusal starts the
+    // session hookless; the loader logged why. Precedence: flag → settings →
+    // plugin (the CLI source order the collection seam was built for).
+    const settingsHooksPath = opts.ports.config.claudeHooksPath
+    const settingsLoaded = settingsHooksPath && opts.ports.settingsHooks
+      ? opts.ports.settingsHooks.load(settingsHooksPath)
+      : undefined
+    // A refusal is explicit: no settings source at all (the loader logged why).
+    const settingsSnapshot = settingsLoaded && !settingsLoaded.error ? settingsLoaded.config : undefined
+    const settingsHookSource: HookSource | undefined = settingsSnapshot
+      ? { kind: 'settings', collect: (event) => settingsSnapshot[event] ?? [] }
+      : undefined
     // T22: the projection port is the only neutral path from the host history
     // seam into the core materializer (the core never imports the host adapter).
     this.transcriptMaterializer = new TranscriptMaterializer({
@@ -1034,7 +1048,9 @@ export class NativeSession implements NativeSessionCore {
       project: (event, sessionId) => opts.ports.transcript.projectEventToSdkLine(event, sessionId),
     })
     this.hookEngine = new HookEngine({
-      sources: () => [flagHookSource, pluginHookSource],
+      sources: () => settingsHookSource
+        ? [flagHookSource, settingsHookSource, pluginHookSource]
+        : [flagHookSource, pluginHookSource],
       // The dispatch's sidechain parent rides the frame envelope: main-thread
       // seams pass null, a subagent seam passes the spawning tool_use id so
       // its hook activity attributes to the sidechain (T18).

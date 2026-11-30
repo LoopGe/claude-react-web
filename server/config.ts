@@ -152,6 +152,11 @@ interface ConfigFile {
    *  a gateway falls back to the session model). Never the session main model
    *  by default. */
   smallFastModel?: string
+  /** Opt-in settings-file hooks bridge: an EXPLICIT path to a Claude Code
+   *  settings.json (its `hooks` key) or a bare hooks.json map. Read once at
+   *  native spawn; command hooks on native-trigger events only. EMPTY = unset
+   *  (no bridge). No auto-discovery — see native-settings-hooks.ts. */
+  claudeHooksPath?: string
   /** Global default for the pinned "current question" header. Per-session
    *  overrides (SessionMeta.showPinnedUserMessage) take priority; sessions
    *  without an override inherit this value. */
@@ -291,6 +296,9 @@ export interface ServerConfig {
   /** Small-fast model for the native prompt/agent hook evaluators — see
    *  ConfigFile.smallFastModel. EMPTY = unset (resolver default applies). */
   readonly smallFastModel: string
+  /** Opt-in settings-file hooks bridge path — see ConfigFile.claudeHooksPath.
+   *  EMPTY = unset (no settings hook source). */
+  readonly claudeHooksPath: string
   /** Timeout (ms) for classifier API calls. The 15s default is measured
    *  against reasoning models (GLM / DeepSeek on Anthropic-compatible
    *  gateways): their thinking block runs 4–9s per verdict, so the old 5s
@@ -391,6 +399,7 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   enabledSkills: Object.freeze([]),
   autoClassifierModel: '',
   smallFastModel: '',
+  claudeHooksPath: '',
   autoClassifierTimeout: 15_000,
   showPinnedUserMessage: true,
   autoRecap: true,
@@ -782,6 +791,14 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     ;(merged as { smallFastModel: string }).smallFastModel = file_.smallFastModel.trim()
   }
 
+  if (typeof file_.claudeHooksPath === 'string' && file_.claudeHooksPath.trim()) {
+    // The natural value is ~/.claude/settings.json — expand a leading ~ and
+    // normalize (the --config-path idiom above); relative paths resolve
+    // against the server process cwd, as any config-relative path does.
+    ;(merged as { claudeHooksPath: string }).claudeHooksPath =
+      resolve(file_.claudeHooksPath.trim().replace(/^~(?=$|[\\/])/, homedir()))
+  }
+
   if (typeof file_.autoClassifierTimeout === 'number' && file_.autoClassifierTimeout > 0) {
     ;(merged as { autoClassifierTimeout: number }).autoClassifierTimeout = Math.round(file_.autoClassifierTimeout)
   }
@@ -943,6 +960,7 @@ export const WRITABLE_CONFIG_KEYS = [
   'autoClassifierModel',
   'autoClassifierTimeout',
   'smallFastModel',
+  'claudeHooksPath',
   'showPinnedUserMessage',
   'autoRecap',
   'toolGroupCards',

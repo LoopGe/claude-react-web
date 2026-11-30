@@ -32,6 +32,25 @@ export const SUPPORTED_HOOK_EVENTS = [
 
 export type HookEvent = (typeof SUPPORTED_HOOK_EVENTS)[number]
 
+/** The supported events with NO native dispatch seam — the single source the
+ *  HooksPanel note and the settings-file bridge both derive from. This list
+ *  must track the engine, not the original "Excluded events" table:
+ *  TaskCreated / TaskCompleted (tool-internal Task* seams), WorktreeCreate /
+ *  WorktreeRemove (tool-internal worktree seams), Notification,
+ *  InstructionsLoaded and Elicitation / ElicitationResult all dispatch now, so
+ *  listing one here would tell the user a live hook is dead. The remaining
+ *  six: SessionEnd (the claude SDK never fires it either), ConfigChange /
+ *  FileChanged / CwdChanged (native watches no settings file, no file tree,
+ *  no cwd), Setup / TeammateIdle (no native mechanism). */
+export const NATIVE_NO_TRIGGER_HOOK_EVENTS: readonly HookEvent[] = [
+  'SessionEnd',
+  'ConfigChange',
+  'Setup',
+  'TeammateIdle',
+  'FileChanged',
+  'CwdChanged',
+]
+
 export type HookType = 'command' | 'http' | 'prompt' | 'agent'
 
 export type HookShell = 'bash' | 'powershell'

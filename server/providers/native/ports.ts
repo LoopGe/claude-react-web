@@ -45,8 +45,19 @@ export interface NativeConfigPort {
    *  ANTHROPIC_SMALL_FAST_MODEL override path). EMPTY = unset — the hook
    *  model resolver applies its own default. */
   readonly smallFastModel: string
+  /** Opt-in settings-file hooks bridge path (ConfigFile.claudeHooksPath).
+   *  EMPTY = unset — the session builds no settings hook source. */
+  readonly claudeHooksPath: string
   activeProfile(): ProviderProfile
   fallbackProfile(): ProviderProfile
+}
+
+/** The opt-in settings-file hooks bridge (DSH hooks-claude-code contract):
+ *  loads an EXPLICIT foreign hooks config once at spawn — command handlers
+ *  on native-trigger events only, whole-file refusal on an invalid matcher.
+ *  The result is a frozen snapshot; the session never reloads it live. */
+export interface NativeSettingsHooksPort {
+  load(path: string): { config: SessionHooksConfig; warnings: string[]; error?: string }
 }
 
 /** Auxiliary LLM round-trips only (session titles, web-fetch extraction) —
@@ -278,6 +289,8 @@ export interface NativeWorktreePort {
 
 export interface NativeHostPorts {
   config: NativeConfigPort
+  /** Absent = no settings-file bridge (the session builds no settings source). */
+  settingsHooks?: NativeSettingsHooksPort
   auxLlm: NativeAuxLlmPort
   mcpTransport: NativeMcpTransportPort
   attachment: NativeAttachmentPort

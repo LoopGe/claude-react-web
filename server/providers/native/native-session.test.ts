@@ -10695,3 +10695,156 @@ describe('turn-start memory recall (Task 7)', () => {
 function sessionModelOf(handle: unknown): string {
   return (coreOf(handle) as { model: string }).model
 }
+
+// ── Settings-file hooks bridge (native-only plan Phase 3a) ─────────────────
+// The opt-in bridge (DSH hooks-claude-code contract): an EXPLICIT config path
+// (claudeHooksPath), read ONCE at spawn, command hooks on native-trigger
+// events only, snapshot frozen (no live reload), whole-file refusal on an
+// invalid matcher. Precedence sits between flag and plugin (CLI source order).
+describe('NativeSession settings-file hooks bridge', () => {
+  const BLOCK_CMD = 'echo settings-block >&2; exit 2'
+  const preToolUseInput = {
+    session_id: 'settings-hooks',
+    hook_event_name: 'PreToolUse',
+    tool_name: 'Bash',
+    tool_input: { command: 'ls' },
+  }
+  const dispatchCtx = () => ({ signal: new AbortController().signal, hasContext: true })
+  const hookCoreOf = (session: unknown) => coreOf(session) as unknown as {
+    dispatchHook(event: string, input: Record<string, unknown>, ctx: { signal: AbortSignal; hasContext: boolean }): Promise<{ action: string; block?: { reason: string } }>
+  }
+  const bashDoc = (command: string, extra: Record<string, unknown> = {}) => ({
+    hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, shell: 'bash', ...extra }] }] },
+  })
+
+  async function plantSettings(dir: string, doc: unknown): Promise<string> {
+    const file = join(dir, 'claude-settings.json')
+    await writeFile(file, JSON.stringify(doc), 'utf8')
+    return file
+  }
+
+  function makeProvider(stateDir: string, ports?: NativeHostPorts): NativeProvider {
+    const provider = new NativeProvider({ stateDir, ports: ports ?? makeNativePorts({ stateDir }) })
+    ;(provider as unknown as { _testStream: unknown })._testStream = async function* () {}
+    return provider
+  }
+
+  it('a settings-file command hook fires on its event', async () => {
+    const dir = await tempDir('native-settings-hook-fire-')
+    const file = await plantSettings(dir, bashDoc(BLOCK_CMD))
+    const previous = { ...config }
+    let session: ReturnType<NativeProvider['createSession']> | undefined
+    try {
+      __setConfigForTest({ ...previous, claudeHooksPath: file })
+      session = makeProvider(dir).createSession({ id: 'settings-hook-fire', cwd: dir })
+      const decision = await hookCoreOf(session).dispatchHook('PreToolUse', preToolUseInput, dispatchCtx())
+      expect(decision.action).toBe('block')
+      expect(decision.block?.reason).toContain('settings-block')
+    } finally {
+      await session?.destroy()
+      __setConfigForTest(previous)
+    }
+  }, 15_000)
+
+  it('flag wins the identity dedupe over settings', async () => {
+    const dir = await tempDir('native-settings-hook-flag-precedence-')
+    const file = await plantSettings(dir, bashDoc(BLOCK_CMD))
+    const previous = { ...config }
+    let session: ReturnType<NativeProvider['createSession']> | undefined
+    try {
+      __setConfigForTest({ ...previous, claudeHooksPath: file })
+      // Same hook identity in flag and settings; the flag copy carries an
+      // `if: 'Read'` gate, so a Bash dispatch skips it. If the settings copy
+      // won (or ran alongside), the plain command would block.
+      session = makeProvider(dir).createSession({
+        id: 'settings-hook-flag-precedence', cwd: dir,
+        providerExtras: { sdkOptions: { settings: { hooks: bashDoc(BLOCK_CMD, { if: 'Read' }).hooks } } },
+      })
+      const decision = await hookCoreOf(session).dispatchHook('PreToolUse', preToolUseInput, dispatchCtx())
+      expect(decision.action).toBe('continue')
+    } finally {
+      await session?.destroy()
+      __setConfigForTest(previous)
+    }
+  }, 15_000)
+
+  it('settings wins the identity dedupe over plugin', async () => {
+    const dir = await tempDir('native-settings-hook-plugin-precedence-')
+    // The settings copy carries the `if: 'Read'` gate; the plugin copy is
+    // plain. Settings precedence means the Bash dispatch skips the hook.
+    const file = await plantSettings(dir, bashDoc(BLOCK_CMD, { if: 'Read' }))
+    const pluginDir = join(dir, 'plugins', 'demo')
+    await mkdir(join(pluginDir, 'hooks'), { recursive: true })
+    await writeFile(join(pluginDir, 'hooks', 'hooks.json'), JSON.stringify(bashDoc(BLOCK_CMD)), 'utf8')
+    const entry: EnabledPluginEntry = { key: 'demo@mp', name: 'demo', dir: pluginDir, cloneDir: join(dir, 'mp-clone') }
+    const source = { getEnabledPluginEntries: (keys?: string[]) => keys === undefined ? [entry] : [entry].filter((e) => keys.includes(e.key)) }
+    const ports: NativeHostPorts = {
+      ...makeNativePorts({ stateDir: dir }),
+      plugin: { listContributions: (enabled) => listPluginContributions(source, enabled) },
+    }
+    const previous = { ...config }
+    let session: ReturnType<NativeProvider['createSession']> | undefined
+    try {
+      __setConfigForTest({ ...previous, claudeHooksPath: file })
+      session = makeProvider(dir, ports).createSession({ id: 'settings-hook-plugin-precedence', cwd: dir })
+      await session.supportedCommands?.()
+      const decision = await hookCoreOf(session).dispatchHook('PreToolUse', preToolUseInput, dispatchCtx())
+      expect(decision.action).toBe('continue')
+    } finally {
+      await session?.destroy()
+      __setConfigForTest(previous)
+    }
+  }, 15_000)
+
+  it('the snapshot is frozen at spawn — a later file edit does not reload', async () => {
+    const dir = await tempDir('native-settings-hook-frozen-')
+    const file = await plantSettings(dir, bashDoc(BLOCK_CMD))
+    const previous = { ...config }
+    let session: ReturnType<NativeProvider['createSession']> | undefined
+    try {
+      __setConfigForTest({ ...previous, claudeHooksPath: file })
+      session = makeProvider(dir).createSession({ id: 'settings-hook-frozen', cwd: dir })
+      await writeFile(file, JSON.stringify(bashDoc('echo changed >&2; exit 2')), 'utf8')
+      const decision = await hookCoreOf(session).dispatchHook('PreToolUse', preToolUseInput, dispatchCtx())
+      expect(decision.action).toBe('block')
+      expect(decision.block?.reason).toContain('settings-block')
+    } finally {
+      await session?.destroy()
+      __setConfigForTest(previous)
+    }
+  }, 15_000)
+
+  it('an invalid matcher refuses the whole file; the session starts hookless', async () => {
+    const dir = await tempDir('native-settings-hook-refused-')
+    const file = await plantSettings(dir, {
+      hooks: { PreToolUse: [{ matcher: '[', hooks: [{ type: 'command', command: BLOCK_CMD, shell: 'bash' }] }] },
+    })
+    const previous = { ...config }
+    let session: ReturnType<NativeProvider['createSession']> | undefined
+    try {
+      __setConfigForTest({ ...previous, claudeHooksPath: file })
+      session = makeProvider(dir).createSession({ id: 'settings-hook-refused', cwd: dir })
+      const decision = await hookCoreOf(session).dispatchHook('PreToolUse', preToolUseInput, dispatchCtx())
+      expect(decision.action).toBe('continue')
+    } finally {
+      await session?.destroy()
+      __setConfigForTest(previous)
+    }
+  }, 15_000)
+
+  it('no configured path means no settings source', async () => {
+    const dir = await tempDir('native-settings-hook-unset-')
+    await plantSettings(dir, bashDoc(BLOCK_CMD))
+    const previous = { ...config }
+    let session: ReturnType<NativeProvider['createSession']> | undefined
+    try {
+      __setConfigForTest({ ...previous, claudeHooksPath: '' })
+      session = makeProvider(dir).createSession({ id: 'settings-hook-unset', cwd: dir })
+      const decision = await hookCoreOf(session).dispatchHook('PreToolUse', preToolUseInput, dispatchCtx())
+      expect(decision.action).toBe('continue')
+    } finally {
+      await session?.destroy()
+      __setConfigForTest(previous)
+    }
+  }, 15_000)
+})

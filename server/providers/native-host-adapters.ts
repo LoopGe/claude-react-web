@@ -22,6 +22,7 @@ import { normalize, paginateRenderable } from '../history-reader.js'
 import { normalizeSubagentLine } from '../subagent-transcripts.js'
 import { projectNativeEventToSdkLine } from './native-host-frame-adapter.js'
 import { createMemoryReader } from './native-host-memory.js'
+import { loadSettingsFileHooks } from './native-settings-hooks.js'
 import { createAutoMemoryPort, resolveMemoryRoots } from './native-host-auto-memory.js'
 import type { UploadStore } from '../upload-store.js'
 import { resolveNativeStateDir } from './native/session-log/paths.js'
@@ -88,6 +89,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
     get modelList() { return config.modelList },
     get hasProfiles() { return config.profiles.length > 0 },
     get smallFastModel() { return config.smallFastModel },
+    get claudeHooksPath() { return config.claudeHooksPath },
     activeProfile: () => resolveActiveProfile(config.profiles, config.activeProfileId, DEFAULT_PROFILE),
     fallbackProfile(): ProviderProfile {
       const cached = fallbackProfiles.get(config)
@@ -167,6 +169,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
     // Present only with a marketplace store — the eight always-on ports keep
     // their key set when plugin discovery is unavailable.
     ...(mpStore ? { plugin: { listContributions: (enabledPlugins?: string[]) => listPluginContributions(mpStore, enabledPlugins) } } : {}),
+    settingsHooks: { load: loadSettingsFileHooks },
     transcript: {
       normalize: (line, sessionId, trim) => normalize(line, sessionId, trim),
       paginateRenderable: (renderable, sessionId, opts) => paginateRenderable(renderable, sessionId, opts),

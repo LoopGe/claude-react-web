@@ -181,6 +181,30 @@ session main model by default. There is no UI for it; set it via `config.json` o
 
 ---
 
+### `claudeHooksPath`
+
+|         |                                                |
+| ------- | ---------------------------------------------- |
+| Type    | `string` (path)                                |
+| Default | `""` (unset — no settings-file hooks bridge)   |
+
+Opt-in bridge for Claude Code settings-file hooks on the native provider. Set it to an
+**explicit** path — a `.claude/settings.json` (its `hooks` key is read) or a bare `hooks.json`
+map. There is no auto-discovery: unset means the file is never read. The config loads **once at
+session spawn** (no live reload); only `command` hooks on events with a native trigger are
+bridged (other types/events are skipped with a logged warning), one invalid matcher regex
+refuses the whole file, and an unreadable file starts the session hookless. Precedence sits
+between the session's own hooks config and plugin hooks. Set it via `config.json` or
+`npx claude-react-web config set claudeHooksPath <path>` (use `null` to clear).
+
+```json
+{
+  "claudeHooksPath": ""
+}
+```
+
+---
+
 ### `historyCap`
 
 |         |                     |

@@ -4,6 +4,7 @@ import { useWsHub } from '../hooks/useWsHub'
 import type { SessionInfo } from '../types'
 import {
   SUPPORTED_HOOK_EVENTS,
+  NATIVE_NO_TRIGGER_HOOK_EVENTS,
   type HookEvent,
   type HookMatcherConfig,
   type HookRunRecord,
@@ -30,27 +31,11 @@ const EVENT_CATEGORIES: EventCategory[] = [
   { label: 'Lifecycle & Config', events: ['TaskCreated', 'TaskCompleted', 'ConfigChange', 'WorktreeCreate', 'WorktreeRemove', 'InstructionsLoaded', 'CwdChanged', 'FileChanged'] },
 ]
 
-/** Layer-2 events: accepted in a native session's hooks config but with no
- *  native trigger mechanism, so hooks on them never fire. Surfaced as a
- *  passive note, NOT a validation rejection — the same config stays valid on
- *  both providers.
- *
- *  This list must track the engine, not the original "Excluded events" table:
- *  TaskCreated / TaskCompleted (tool-internal Task* seams), WorktreeCreate /
- *  WorktreeRemove (tool-internal worktree seams), Notification,
- *  InstructionsLoaded and Elicitation / ElicitationResult all dispatch now, so
- *  listing one here would tell the user a live hook is dead. The remaining
- *  six: SessionEnd (the claude SDK never fires it either), ConfigChange /
- *  FileChanged / CwdChanged (native watches no settings file, no file tree,
- *  no cwd), Setup / TeammateIdle (no native mechanism). */
-const NATIVE_NO_TRIGGER_EVENTS: readonly HookEvent[] = [
-  'SessionEnd',
-  'ConfigChange',
-  'Setup',
-  'TeammateIdle',
-  'CwdChanged',
-  'FileChanged',
-]
+// Layer-2 events: accepted in a native session's hooks config but with no
+// native trigger mechanism, so hooks on them never fire. Surfaced as a
+// passive note, NOT a validation rejection — the same config stays valid on
+// both providers. The list lives in shared/hooks.ts (single source the
+// settings-file bridge derives from too) and must track the engine.
 
 // Status → dot color and CSS class mapping
 const STATUS_META: Record<string, { color: string; cls: string }> = {
@@ -157,7 +142,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
   // an empty matcher placeholder holds no hook that could fire.
   const noTriggerEvents = useMemo(() => {
     if (session.provider !== 'native' || !parsedConfig) return []
-    return NATIVE_NO_TRIGGER_EVENTS.filter((event) => totalHookCount(parsedConfig[event]) > 0)
+    return NATIVE_NO_TRIGGER_HOOK_EVENTS.filter((event) => totalHookCount(parsedConfig[event]) > 0)
   }, [session.provider, parsedConfig])
 
   // ── Fetch + WS ──────────────────────────────────────────────────
@@ -297,7 +282,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
         <div className="settings-group-body">
           {session.provider === 'native' && (
             <div className="settings-note hooks-native-source-note">
-              Native runs hooks from this session's config, enabled plugins, and app-defined agents. Hooks in settings files (.claude/settings.json / settings.local.json) and agent frontmatter are not read — those are CLI-only files.
+              Native runs hooks from this session's config, enabled plugins, and app-defined agents. Hooks in settings files load only through the opt-in bridge: set claudeHooksPath in config.json to an explicit .claude/settings.json or hooks.json path — command hooks on native-trigger events, read once at spawn, no live reload; one invalid matcher refuses the whole file. CLI agent frontmatter files are not read.
             </div>
           )}
           {noTriggerEvents.length > 0 && (

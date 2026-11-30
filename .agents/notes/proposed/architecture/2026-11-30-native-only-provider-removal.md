@@ -212,7 +212,8 @@ loudly rather than dropping content. The v1/v2→v3 migration machinery in
 `native/session-log/` is the structural pattern, but the CLI line format is a
 different source shape — this is a new projector, not a reuse.
 
-**Settings-file hooks bridge.** A new native hook source (beside the existing
+**Settings-file hooks bridge (SHIPPED 2026-11-30 — [record](../../implemented/feature/2026-11-30-settings-file-hooks-bridge.md)).**
+A new native hook source (beside the existing
 flag/plugin/agent sources) fed by an EXPLICIT user-configured path into
 `.claude/settings.json`/`hooks.json` (the config surface lands with
 implementation), read at spawn: no auto-discovery of `~/.claude/settings.json`,
@@ -233,6 +234,47 @@ the adopt-on-resume path, never a missing provider.
 The [native resumable discovery](../../implemented/feature/2026-11-25-native-resumable-discovery.md)
 already verified a native-only host (claude unregistered) has a working
 picker — the deletion does not break native resume/fork.
+
+### Capability classification without the Claude family (decided direction 2026-11-30)
+
+`shared/model-capability.ts` classifies effort / fast-mode / thinking support
+by Claude-family KEYWORDS in the model id (`opus` / `sonnet`). That is a
+claude-provider artifact: it exists because the SDK's `supportedModels()`
+report is untrustworthy on gateways, and the Claude family was the only
+thinking-capable family the host served. With the claude provider removed it
+must go — a `tongyi/qwen4-max` route that DOES reason is classified
+`thinkingSupported: false`, the thinking chip is hidden, and the request-side
+gate (`anthropic-stream.ts`) strips the thinking field even if configured.
+
+**User verdict (2026-11-30): drop the keyword-classification pattern; adopt
+the DSH declared-capability model.** DSH never guesses from the id
+(`deepseek-harness` `packages/llm/llm-pi-ai/src/catalog.ts` +
+`llm-deepseek/src/model-info.ts`): capability is DECLARED per exact model
+route — a profile's `models` entry / `modelOverrides` dict carries
+`reasoningEfforts` (absent = inherit the installed catalog entry; `false` =
+explicitly non-reasoning; a dict = the offered levels and their wire
+spellings), plus a `compat` profile for wire-format facts
+(`thinkingFormat`, `supportsThinkingTokenBudget`, `forceAdaptiveThinking`,
+...). Resolution is override → catalog → route default,
+the same shape as our `NativeModelContextResolver`
+(`modelContextWindows` override → endpoint discovery →
+config fallback). Nothing interrogates a gateway for what it accepts; a
+wrong declaration is refused by the provider mid-turn, loudly.
+
+Target shape for this host (a Phase 3/4 work item, design open):
+
+- Per-profile declared model capabilities beside `modelContextWindows`
+  (exact request model id keyed, no cross-profile inheritance): thinking
+  support + budget/adaptive form, effort levels, fast mode. The three
+  keyword functions become resolvers over declared facts; the id-keyword
+  tables delete with the claude provider.
+- The request-side gates read the SAME resolved facts as the UI chips
+  (today they re-classify independently — one decision point, not two).
+- Un-declared route default is the open question: fail-soft hide (today's
+  posture, but it hides real reasoning models) vs DSH's
+  catalog-inherit-then-default. A thinking-capable default with an explicit
+  `false` opt-out matches the user's direction; the exact default and the
+  config surface are decided at implementation.
 
 ### Phase 4 — deletion and packaging
 
@@ -454,6 +496,8 @@ credential-independent reads + a setup-required state (Phase 3).
   — Phase 1, shipped.
 - [Host vocabulary internalization](../../implemented/architecture/2026-11-30-host-vocabulary-internalization.md)
   — Phase 2 (route a), shipped.
+- [Settings-file hooks opt-in bridge](../../implemented/feature/2026-11-30-settings-file-hooks-bridge.md)
+  — Phase 3a, shipped.
 - [Provider seam neutralization](../../implemented/architecture/2026-11-18-provider-seam-neutralization.md)
   — option C's "host stays SDK-shaped" consequence is what Phase 2 unwinds
   (route a now, route b later); the neutral core and its pins are unchanged.

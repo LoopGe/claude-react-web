@@ -16,6 +16,7 @@ import { resolveActiveProfile } from '../profiles.js'
 import type { ProviderProfile } from '../../shared/profile.js'
 import { normalize, paginateRenderable } from '../history-reader.js'
 import { normalizeSubagentLine } from '../subagent-transcripts.js'
+import { loadSettingsFileHooks } from './native-settings-hooks.js'
 import { isMcpAuthError } from '../mcp-config.js'
 import { NativeProvider } from './native/native-provider.js'
 import type { ProviderSessionHandle } from './types.js'
@@ -142,6 +143,7 @@ describe('ConfigPort adapter mirrors the provider resolution', () => {
       modelList: ['injected-model'],
       hasProfiles,
       smallFastModel: '',
+      claudeHooksPath: '',
       activeProfile: () => injected,
       fallbackProfile: () => injected,
     })
@@ -214,9 +216,10 @@ describe('ConfigPort adapter cache + live-view semantics', () => {
 })
 
 describe('host adapters aggregate', () => {
-  it('exposes all ten ports and delegates the pure transforms to the host modules', () => {
+  it('exposes all eleven ports and delegates the pure transforms to the host modules', () => {
     const ports = createNativeHostPorts()
-    expect(Object.keys(ports).sort()).toEqual(['attachment', 'autoMemory', 'auxLlm', 'config', 'image', 'mcpTransport', 'memory', 'skill', 'transcript', 'worktree'])
+    expect(Object.keys(ports).sort()).toEqual(['attachment', 'autoMemory', 'auxLlm', 'config', 'image', 'mcpTransport', 'memory', 'settingsHooks', 'skill', 'transcript', 'worktree'])
+    expect(ports.settingsHooks?.load).toBe(loadSettingsFileHooks)
     const line = { type: 'assistant', uuid: 'u1', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] } }
     expect(ports.transcript.normalize(line, 's1', true)).toEqual(normalize(line, 's1', true))
     expect(ports.transcript.paginateRenderable([line], 's1', { limit: 10 }))
