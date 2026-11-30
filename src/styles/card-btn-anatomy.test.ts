@@ -50,7 +50,7 @@ const ANATOMY = [
 ]
 
 const controls = parseBlocks(readCss('controls.css'))
-const memberSheets = ['utilities.css', 'tasks-panel.css', 'messages.css', 'file-viewer.css', 'overlays.css'].flatMap((f) =>
+const memberSheets = ['utilities.css', 'tasks-panel.css', 'messages.css', 'file-viewer.css', 'overlays.css', 'chat.css'].flatMap((f) =>
   parseBlocks(readCss(f)),
 )
 
@@ -128,6 +128,14 @@ describe('ghost button bases (controls.css)', () => {
     expect(ism).toHaveLength(1)
     expect(ism[0]!.decls['width']).toBe('auto')
     expect(ism[0]!.decls['padding']).toBe('1px var(--space-1)')
+    // The icon tier matches the text tier's line box (line-height:1 + a
+    // 1em glyph), so wrap and Copy share one height at every --fs-scale —
+    // the old intrinsic 14px glyph made the icon button ~3px taller.
+    expect(ism[0]!.decls['line-height']).toBe('1')
+    const glyph = bySel(controls, '.icon-btn-sm > svg')
+    expect(glyph).toHaveLength(1)
+    expect(glyph[0]!.decls['width']).toBe('1em')
+    expect(glyph[0]!.decls['height']).toBe('1em')
     // Bases first, so the size modifiers win at equal specificity by order.
     const css = readCss('controls.css')
     expect(css.indexOf('.action-btn {')).toBeLessThan(css.indexOf('.action-btn-sm {'))
@@ -147,11 +155,14 @@ describe('ghost button bases (controls.css)', () => {
     expect(actions[0]!.decls['gap']).toBe('var(--gap-actions)')
     const fv = parseBlocks(readCss('file-viewer.css'))
     expect(bySel(fv, '.code-block-actions')[0]!.decls['gap']).toBe('var(--gap-actions)')
-    // The wrap-toggle sits in the same bar cluster — its pressed accent is a
-    // member delta (color/border-color), everything else is the base.
-    expect(ruleBlocks(fv, 'code-block-wrap').length).toBeGreaterThan(0)
+    // The wrap-toggle sits in the same bar cluster — borderless at rest like
+    // every ghost sibling (the old always-visible hairline read as a bordered
+    // state pill next to Copy). Its ONLY member rule is the pressed INK delta.
+    const wrapRules = fv.filter((b) => b.sel.includes('code-block-wrap'))
+    expect(wrapRules).toHaveLength(1)
+    expect(wrapRules[0]!.decls).toEqual({ color: 'var(--accent-text)' })
     // The pressed-state rule must out-specify the base hover (0,3,0) or a
-    // pressed toggle loses its accent ink/border the moment it is hovered.
+    // pressed toggle loses its accent ink the moment it is hovered.
     expect(
       fv.some((b) => b.sel === ".icon-btn.code-block-wrap[aria-pressed='true']"),
     ).toBe(true)
@@ -204,19 +215,20 @@ describe('ghost button bases (controls.css)', () => {
     expect(shared.slice(titleStart, nextExport)).not.toContain('tool-card-filepath-open')
   })
 
-  it('semantic deltas survived: stop=danger fill, code copy=opacity reveal; the verb has NONE left', () => {
+  it('semantic deltas survived: stop=danger fill; the verb and code copy have NONE left', () => {
     const stop = bySel(memberSheets, '.tasks-row-stop:hover:not(:disabled)')
     expect(stop[0]!.decls['background']).toBe('var(--danger)')
     expect(stop[0]!.decls['color']).toBe('var(--bg)')
     // The background verb is the copy button's twin — no member rules at all
     // (its former accent hover was the last visible difference and dropped).
     expect(ruleBlocks(memberSheets, 'tool-card-bg-btn')).toHaveLength(0)
-    const code = ruleBlocks(memberSheets, 'code-block-copy')
-    expect(code[0]!.decls['opacity']).toBe('0')
-    expect(code[0]!.decls['border-color']).toBe('var(--code-block-border)')
+    // The code-fence copy joined them: the opacity-0 hover reveal and the
+    // bar hairline dropped (user's call — the action stays visible, and a
+    // resting border read inconsistent next to the borderless wrap toggle).
+    expect(ruleBlocks(memberSheets, 'code-block-copy')).toHaveLength(0)
     const css = readCss('messages.css')
-    expect(css).toContain('.code-block:hover .code-block-copy')
-    expect(css).toContain('.code-block:focus-within .code-block-copy')
+    expect(css).not.toContain('.code-block:hover .code-block-copy')
+    expect(css).not.toContain('.code-block:focus-within .code-block-copy')
   })
 })
 

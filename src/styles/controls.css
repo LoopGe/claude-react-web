@@ -143,11 +143,22 @@
 }
 /* Compact tier for bar-mounted icon toggles (the wrap button) — the
    original thin-bar metrics instead of the 26px square, so a bar row of
-   icon + text buttons stays flush. */
+   icon + text buttons stays flush. line-height:1 matches .action-btn:
+   without it the icon-only button's height is the glyph's intrinsic box
+   (14px + padding) while the text sibling's is its 11px line + padding —
+   the wrap button rendered ~3px taller than Copy at the same font size. */
 .icon-btn-sm {
   width: auto;
   height: auto;
   padding: 1px var(--space-1);
+  line-height: 1;
+}
+/* The glyph rides the tier's own line box: sized to the inherited font
+   size (the bar's --fs-xs), so icon and text buttons share one height at
+   every --fs-scale. 1em instead of the icon set's fixed 14px default. */
+.icon-btn-sm > svg {
+  width: 1em;
+  height: 1em;
 }
 /* 26px tall — the SAME box height as .icon-btn, so a text action and its
    icon siblings line up as one button family in the cluster. */

@@ -423,17 +423,10 @@
   letter-spacing: 0.04em;
   opacity: 0.7;
 }
-/* Code-fence copy: .action-btn anatomy (controls.css) + two member deltas —
-   the bar-tuned hairline border and the opacity reveal (the block stays
-   clean until you touch it). The base transition already covers opacity. */
-.code-block-copy {
-  border-color: var(--code-block-border);
-  opacity: 0;
-}
-.code-block:hover .code-block-copy { opacity: 1; }
-/* Keyboard users can't hover — reveal the copy button when any child of the
-   code block (the copy button itself, or the scrollable <pre>) has focus. */
-.code-block:focus-within .code-block-copy { opacity: 1; }
+/* Code-fence copy: .action-btn anatomy (controls.css), zero member rules —
+   always visible and borderless at rest like every ghost sibling (the old
+   opacity-0 hover reveal hid the action until touch and read inconsistent
+   next to the always-visible wrap toggle; the user's call: keep it shown). */
 /* Remove top rounding from <pre> inside a code-block so it sits flush
    under the bar. */
 .code-block > pre {

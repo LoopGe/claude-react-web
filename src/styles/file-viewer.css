@@ -139,19 +139,14 @@
 }
 
 /* Wrap toggle icon button: .icon-btn + .icon-btn-sm (controls.css) supply
-   the box; the bar context keeps its always-visible hairline (member
-   border-color) instead of the card ghost's reveal-on-hover, and the
-   pressed state is the only other delta. Always visible reports the
-   reading state; pressed = wrap ON. */
-.code-block-wrap {
-  border-color: var(--code-block-border);
-}
-/* `.icon-btn.` prefix = the base hover's specificity (0,3,0) — a plain
- * (0,2,0) head would let `:hover:not(:disabled)` recolor a PRESSED toggle
- * back to gray ink + neutral border, inverting the state it reports. */
+   the whole box — borderless at rest like every ghost sibling (the old
+   always-visible hairline made it read as a bordered state pill next to
+   the Copy action). The ONLY member delta is the pressed ink: wrap ON
+   lights the glyph; hover still rides the base triad. `.icon-btn.` prefix
+   = the base hover's specificity (0,3,0) — a plain (0,2,0) head would let
+   `:hover:not(:disabled)` recolor a PRESSED toggle back to gray ink. */
 .icon-btn.code-block-wrap[aria-pressed='true'] {
   color: var(--accent-text);
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--code-block-border));
 }
 
 .file-viewer-truncated {

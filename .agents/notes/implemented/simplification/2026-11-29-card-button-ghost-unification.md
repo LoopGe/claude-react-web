@@ -31,6 +31,42 @@ The unification left two text labels in the card header: the background verb ("b
 
 Accepted delta: the header is quieter and narrower at ALL widths (the labels used to show above the tiers); discoverability leans on hover/aria instead of visible text. The 18×18 dot and 26×26 icon square are the established dense-row geometries promoted to permanent — no new geometry invented.
 
+## Follow-up (2026-11-30): the wrap toggle loses its resting hairline
+
+The user flagged the file-preview wrap toggle as inconsistent with its
+neighbours ("UI和其他按钮不一致"). It was the tier's LAST member with an
+always-visible border: `.code-block-wrap { border-color }` plus a pressed
+border mix — exactly the "bordered at rest reads as a state capsule"
+pattern the background verb's outline was dropped for. Both border
+declarations are gone; the member's ONLY rule is now the pressed ink
+(`.icon-btn.code-block-wrap[aria-pressed='true'] { color }`, still 0,3,0
+so hover cannot mute a pressed toggle). Rest = borderless ghost like
+every sibling; wrap ON reads from the accent glyph alone. Deleting the
+button outright was the user's other option — kept instead, since
+horizontal scroll for long lines is a real reading mode; only the chrome
+changed. The anatomy pin now asserts exactly one member rule carrying
+exactly the color delta. (The "Accepted visual deltas" line below still
+describes the pre-follow-up state of the wrap hairline.)
+
+Second round (same day): the user then flagged the remaining two deltas
+against Copy — height mismatch and Copy's hover-only visibility.
+
+- **Height:** `.icon-btn-sm` had no `line-height`, so the icon-only
+  button's box was the glyph's intrinsic 14px + padding while the text
+  sibling's was its 11px `line-height:1` line + padding (~3px taller).
+  The tier now declares `line-height: 1` and sizes its glyph `1em`
+  (`.icon-btn-sm > svg`), so both buttons ride the SAME line box at every
+  `--fs-scale` — measured equal (14.33px) in the browser. Base-tier
+  change, not a member delta: any future sm icon toggle inherits it.
+- **Copy always visible:** `.code-block-copy`'s opacity-0 hover reveal +
+  bar hairline (the tier's last member rules besides stop's danger hover)
+  are deleted — the user's call: an action that hides until touch reads
+  inconsistent next to the always-visible wrap toggle. Copy is now a
+  zero-rule member like the background verb. The keyboard
+  `:focus-within` reveal went with it (nothing left to reveal). Both
+  Markdown code fences and the file preview share the class, so both
+  surfaces changed together.
+
 ## Alternatives considered
 
 - **`--btn-hover-bg` hover + grounded copied state** — built, looked heavy next to the status pills, reverted (see above). Recorded because the token-consistency argument will resurface.
