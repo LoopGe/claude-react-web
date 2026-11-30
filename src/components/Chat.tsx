@@ -51,7 +51,9 @@ import { useOptionalOpenResource } from '../resources/context'
 import { snapshotDiffResource } from '../../shared/resource-address'
 import { openMentionResource } from '../utils/mention-resource'
 import { PinnedUserMessageHeader } from './PinnedUserMessageHeader'
+import { SessionSearchPreview } from './SessionSearchPreview'
 import { PinnedMessageStore } from '../utils/pinned-message-store'
+import { mergeOutlineRows, type LoadedUserRow } from '../utils/outline-merge'
 import { api } from '../hooks/useApi'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { useSessionStreamError } from '../session-sync/useSessionStreamError'
@@ -600,10 +602,34 @@ export const Chat = memo(function Chat({
   // Full list of rendered user messages, lifted from MessageList for the
   // pinned-header dropdown. Dedup is done in MessageList (length+ids), so a
   // setState here only fires when the set genuinely changed.
-  const [userMessages, setUserMessages] = useState<{ id: string; text: string; index: number }[]>([])
-  const handleUserMessagesChange = useCallback((msgs: { id: string; text: string; index: number }[]) => {
+  const [userMessages, setUserMessages] = useState<LoadedUserRow[]>([])
+  const handleUserMessagesChange = useCallback((msgs: LoadedUserRow[]) => {
     setUserMessages(msgs)
   }, [])
+  // The pinned dropdown is the SERVER outline merged with the loaded rows:
+  // the outline carries every prompt in the session (plus each span's
+  // bounded answer), the loaded rows supply the navigator id/index. When the
+  // outline is absent (fetch failed / not yet landed) this degrades to
+  // today's loaded-window list.
+  const outline = useSessionField(session.id, 'outline')
+  // Unloaded question → read-only snapshot overlay (the same preview component
+  // the search panel embeds). Kept out of the transcript on purpose: jumping
+  // into an arbitrary sequence is the window-reanchor work, so this state
+  // never touches the live store or the scroll invariants.
+  const [outlinePreviewUuid, setOutlinePreviewUuid] = useState<string | null>(null)
+  const outlinePreviewPresence = usePresenceValue(outlinePreviewUuid)
+  // Stable target identity: `useMessagePreview` refetches on target identity,
+  // so an inline object would abort/reload the page on every Chat render.
+  const outlinePreviewTarget = useMemo<MessagePreviewTarget | null>(
+    () => (outlinePreviewPresence.value
+      ? { kind: 'uuid', uuid: outlinePreviewPresence.value, query: '' }
+      : null),
+    [outlinePreviewPresence.value],
+  )
+  const pinnedMessageRows = useMemo(
+    () => mergeOutlineRows(outline, userMessages),
+    [outline, userMessages],
+  )
   // In-panel resume picker (variant="panel"). Only renders when this panel
   // is the resume target; the global / empty-state flow uses the App-root
   // modal instead. Mounted conditionally like the git overlay, so the
@@ -2908,6 +2934,31 @@ export const Chat = memo(function Chat({
         />
       </Overlay>
 
+      {/* Question preview (variant="panel"): a read-only snapshot around an
+          outline row whose transcript page is not loaded. Column-scoped like
+          the settings/git overlays; Esc or the backdrop dismisses it. */}
+      {outlinePreviewPresence.value && (
+        <Overlay
+          variant="panel"
+          ariaLabel="Question preview"
+          open={!outlinePreviewPresence.isExiting}
+          onClose={() => setOutlinePreviewUuid(null)}
+        >
+          {outlinePreviewTarget && (
+            <SessionSearchPreview
+              sessionId={session.id}
+              ariaLabel="Question preview"
+              backLabel="Close preview"
+              target={outlinePreviewTarget}
+              toolGroupCards={effectiveToolGroupCards}
+              autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
+              cwd={session.cwd}
+              onBack={() => setOutlinePreviewUuid(null)}
+            />
+          )}
+        </Overlay>
+      )}
+
       {/* In-panel resume picker (variant="panel"). Column-scoped overlay
           mirroring the Settings/Git overlays: only covers this chat panel,
           not the whole app. The chosen session replaces THIS panel's slot
@@ -2981,7 +3032,9 @@ export const Chat = memo(function Chat({
               key="pinned"
               store={pinnedStore}
               clearing={effectiveClearing}
-              userMessages={userMessages}
+              userMessages={pinnedMessageRows}
+              omittedCount={outline?.omittedCount ?? 0}
+              onPreview={(uuid) => setOutlinePreviewUuid(uuid)}
               onJumpTo={(id) => {
                 const msg = userMessages.find((m) => m.id === id)
                 if (msg) scrollNavRef.current?.to(msg.index)

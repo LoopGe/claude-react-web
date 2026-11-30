@@ -992,3 +992,18 @@ describe('readPendingRebuilds (rebuild-pending recovery, spec §8.1/§8.3)', () 
     expect(recovered[1]).toEqual(op2b) // last committed payload wins, exactly once
   })
 })
+
+describe('tombstone human flag', () => {
+  it('carries human through foldSidecarRows and hydrate', () => {
+    const folded = foldSidecarRows([
+      { seq: 0, uuid: 'u0', msg: { type: 'user', parent_tool_use_id: null, message: { content: 'q' } } },
+      { seq: 0, evicted: true, human: true },
+    ])
+    expect(folded[0]).toMatchObject({ seq: 0, evicted: true, human: true })
+  })
+
+  it('keeps human undefined on a legacy tombstone row', () => {
+    const folded = foldSidecarRows([{ seq: 1, uuid: null, evicted: true }])
+    expect(folded[0].human).toBeUndefined()
+  })
+})

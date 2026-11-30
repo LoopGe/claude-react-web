@@ -23,6 +23,7 @@ import { evictMessages } from './transcript-log'
 // from transcript-log, so neither message-pipeline nor transcript-log needs to
 // import the other for the WINDOW path.
 import { windowEvict, windowLive, windowPage } from './window-bridge'
+import { applyOutlineLiveRow, applyOutlineSnapshot } from './outline'
 // applyMessage moved to message-pipeline.ts (Task 7). The reducer's MESSAGE
 // action delegates here. The WINDOW_* handlers in window-bridge.ts import this
 // same binding — window-bridge is the seam that breaks the would-be
@@ -217,6 +218,15 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
       return windowLive(state, action.seq, action.generation, action.message)
     case 'WINDOW_EVICT':
       return windowEvict(state, action.seqs)
+    case 'OUTLINE_SNAPSHOT':
+      return applyOutlineSnapshot(state, action.snapshot)
+    case 'OUTLINE_LIVE_ROW':
+      return applyOutlineLiveRow(state, {
+        generation: action.generation,
+        seq: action.seq,
+        uuid: action.uuid,
+        msg: action.msg,
+      })
     case 'WINDOW_BUMP':
       return {
         sessionId: state.sessionId,

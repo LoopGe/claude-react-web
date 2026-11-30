@@ -136,6 +136,8 @@ export class SessionStore {
     const win = mirror.window
     return {
       replayReady: mirror.replayReady,
+      outline: mirror.outline,
+      outlinePending: mirror.outlinePending,
       items,
       messages,
       queuedItems,

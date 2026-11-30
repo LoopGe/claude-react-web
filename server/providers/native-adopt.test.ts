@@ -4,11 +4,13 @@
 // per-block assistant lines sharing message.id, isSidechain WITHOUT
 // parent_tool_use_id, last-prompt/attachment/ai-title non-content lines.
 
-import { describe, expect, it, afterEach } from 'vitest'
+import { describe, expect, it, afterEach, beforeEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { convertCliTranscript, adoptClaudeSessionToNative } from './native-adopt.js'
+import { convertCliTranscript, adoptClaudeSessionToNative, adoptClaudeMetaToNativeIfPossible } from './native-adopt.js'
+import { config as defaultConfig, DEFAULT_PROFILE, __setConfigForTest } from '../config.js'
+import type { SessionMeta } from '../persistence.js'
 import { historyFromEvents } from './native/session-log/replay.js'
 import { loadNativeSessionLogSync, hasNativeSessionLog, NativeSessionLog } from './native/session-log/log.js'
 import type { NativeSessionEvent } from './native/vocabulary/session-event.js'
@@ -333,5 +335,160 @@ describe('adoptClaudeSessionToNative (publication)', () => {
     process.env.CLAUDE_CONFIG_DIR = join(root, 'empty-config')
     const r = await adoptClaudeSessionToNative({ stateDir: join(root, 'state'), id: 'no-such-session', cwd: '/repo' })
     expect(r.adopted).toBe(false)
+  })
+})
+
+describe('adoptClaudeMetaToNativeIfPossible (Phase 3b policy)', () => {
+  const cleanups: Array<() => void> = []
+  const prevEnv = process.env.CLAUDE_CONFIG_DIR
+  const savedConfig = {
+    authToken: defaultConfig.authToken,
+    profiles: defaultConfig.profiles,
+    activeProfileId: defaultConfig.activeProfileId,
+  }
+
+  beforeEach(() => {
+    __setConfigForTest({ authToken: '', profiles: Object.freeze([]), activeProfileId: '' })
+  })
+  afterEach(() => {
+    __setConfigForTest(savedConfig)
+    while (cleanups.length) cleanups.pop()!()
+  })
+
+  function fixture(lines: unknown[]): { stateDir: string; id: string } {
+    const root = mkdtempSync(join(tmpdir(), 'native-adopt-policy-'))
+    const stateDir = join(root, 'state')
+    const configDir = join(root, 'claude-config')
+    const id = 'adopt-policy-test'
+    mkdirSync(join(configDir, 'projects', 'some-project'), { recursive: true })
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(join(configDir, 'projects', 'some-project', `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n', 'utf8')
+    process.env.CLAUDE_CONFIG_DIR = configDir
+    cleanups.push(() => {
+      if (prevEnv === undefined) delete process.env.CLAUDE_CONFIG_DIR
+      else process.env.CLAUDE_CONFIG_DIR = prevEnv
+      rmSync(root, { recursive: true, force: true })
+    })
+    return { stateDir, id }
+  }
+
+  function claudeMeta(id: string, extra: Partial<SessionMeta> = {}): SessionMeta {
+    return {
+      id, provider: 'claude', cwd: '/repo', createdAt: 1, lastActivityAt: 1,
+      lastTurnAt: 1, messageCount: 1, terminated: false, mcpServerNames: [], ...extra,
+    }
+  }
+
+  /** The store slice the policy consumes: stateDir for the successor, upsert
+   *  for the flipped meta. Every upsert is recorded for assertions. */
+  function fakeStore(stateDir: string): { getDir(): string; upsert(meta: SessionMeta): void; upserts: SessionMeta[] } {
+    const upserts: SessionMeta[] = []
+    return { getDir: () => stateDir, upsert: (m) => { upserts.push(m) }, upserts }
+  }
+
+  it('with a token, a claude meta flips to native, upserts, and publishes a successor', async () => {
+    const { stateDir, id } = fixture([userLine('u1', 'hello')])
+    __setConfigForTest({ authToken: 'tok' })
+    const store = fakeStore(stateDir)
+    const out = await adoptClaudeMetaToNativeIfPossible({ meta: claudeMeta(id), defaultProvider: 'native', store })
+    expect(out.provider).toBe('native')
+    expect(store.upserts).toHaveLength(1)
+    expect(store.upserts[0].provider).toBe('native')
+    expect(await hasNativeSessionLog(stateDir, id)).toBe(true)
+  })
+
+  it('tokenless legacy config keeps claude and writes nothing', async () => {
+    const { stateDir, id } = fixture([userLine('u1', 'hello')])
+    const store = fakeStore(stateDir)
+    const out = await adoptClaudeMetaToNativeIfPossible({ meta: claudeMeta(id), defaultProvider: 'native', store })
+    expect(out.provider).toBe('claude')
+    expect(store.upserts).toHaveLength(0)
+    expect(await hasNativeSessionLog(stateDir, id)).toBe(false)
+  })
+
+  it('a claude-pinned default never adopts', async () => {
+    const { stateDir, id } = fixture([userLine('u1', 'hello')])
+    __setConfigForTest({ authToken: 'tok' })
+    const store = fakeStore(stateDir)
+    const out = await adoptClaudeMetaToNativeIfPossible({ meta: claudeMeta(id), defaultProvider: 'claude', store })
+    expect(out.provider).toBe('claude')
+    expect(store.upserts).toHaveLength(0)
+    expect(await hasNativeSessionLog(stateDir, id)).toBe(false)
+  })
+
+  it('a native meta passes through untouched', async () => {
+    const store = fakeStore('/unused')
+    const meta = claudeMeta('x', { provider: 'native' })
+    const out = await adoptClaudeMetaToNativeIfPossible({ meta, defaultProvider: 'native', store })
+    expect(out).toBe(meta)
+    expect(store.upserts).toHaveLength(0)
+  })
+
+  it('a refused conversion keeps claude (lossless-by-refusal)', async () => {
+    const { stateDir, id } = fixture([userLine('u1', 'hello'), { type: 'mystery-line' }])
+    __setConfigForTest({ authToken: 'tok' })
+    const store = fakeStore(stateDir)
+    const out = await adoptClaudeMetaToNativeIfPossible({ meta: claudeMeta(id), defaultProvider: 'native', store })
+    expect(out.provider).toBe('claude')
+    expect(store.upserts).toHaveLength(0)
+    expect(await hasNativeSessionLog(stateDir, id)).toBe(false)
+  })
+
+  it('adopts when the session profile carries a token', async () => {
+    const { stateDir, id } = fixture([userLine('u1', 'hello')])
+    __setConfigForTest({
+      profiles: Object.freeze([{ ...DEFAULT_PROFILE, id: 'p1', name: 'P1', authToken: 'tok' }]),
+      activeProfileId: 'p1',
+    })
+    const store = fakeStore(stateDir)
+    const out = await adoptClaudeMetaToNativeIfPossible({
+      meta: claudeMeta(id, { profileId: 'p1' }), defaultProvider: 'native', store,
+    })
+    expect(out.provider).toBe('native')
+    expect(await hasNativeSessionLog(stateDir, id)).toBe(true)
+  })
+
+  it('an UNPINNED session adopts via the token-carrying active profile', async () => {
+    const { stateDir, id } = fixture([userLine('u1', 'hello')])
+    __setConfigForTest({
+      profiles: Object.freeze([{ ...DEFAULT_PROFILE, id: 'p1', name: 'P1', authToken: 'tok' }]),
+      activeProfileId: 'p1',
+    })
+    const store = fakeStore(stateDir)
+    const out = await adoptClaudeMetaToNativeIfPossible({ meta: claudeMeta(id), defaultProvider: 'native', store })
+    expect(out.provider).toBe('native')
+    expect(await hasNativeSessionLog(stateDir, id)).toBe(true)
+  })
+
+  it('a DANGLING pin self-heals to the active profile and still adopts', async () => {
+    const { stateDir, id } = fixture([userLine('u1', 'hello')])
+    __setConfigForTest({
+      profiles: Object.freeze([{ ...DEFAULT_PROFILE, id: 'p1', name: 'P1', authToken: 'tok' }]),
+      activeProfileId: 'p1',
+    })
+    const store = fakeStore(stateDir)
+    const out = await adoptClaudeMetaToNativeIfPossible({
+      meta: claudeMeta(id, { profileId: 'ghost' }), defaultProvider: 'native', store,
+    })
+    expect(out.provider).toBe('native')
+    expect(await hasNativeSessionLog(stateDir, id)).toBe(true)
+  })
+
+  it('a session pinned to a TOKENLESS profile is not adopted even when the active profile has a token', async () => {
+    const { stateDir, id } = fixture([userLine('u1', 'hello')])
+    __setConfigForTest({
+      profiles: Object.freeze([
+        { ...DEFAULT_PROFILE, id: 'p1', name: 'P1', authToken: 'tok' },
+        { ...DEFAULT_PROFILE, id: 'p2', name: 'P2', authToken: '' },
+      ]),
+      activeProfileId: 'p1',
+    })
+    const store = fakeStore(stateDir)
+    const out = await adoptClaudeMetaToNativeIfPossible({
+      meta: claudeMeta(id, { profileId: 'p2' }), defaultProvider: 'native', store,
+    })
+    expect(out.provider).toBe('claude')
+    expect(store.upserts).toHaveLength(0)
+    expect(await hasNativeSessionLog(stateDir, id)).toBe(false)
   })
 })

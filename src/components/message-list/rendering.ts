@@ -2,22 +2,12 @@ import type { SdkMessage, Block } from '../../types'
 import type { PlanStatus, ToolResultEntry } from '../../session-store/types'
 import type { QuestionAnswerEntry } from '../../utils/question-answers'
 import { getBlocks } from '../../session-store/normalize'
-import { stripHandles } from '../../../shared/attachment-handle'
+import { userPromptText } from '../../../shared/session-outline'
 
+/** The user's typed text, with attachment handles (file/image) removed — they
+ *  are model-facing plumbing, and the chip row renders them instead. */
 export function extractUserText(msg: SdkMessage): string | null {
-  const content = msg.message?.content
-  if (typeof content === 'string') return stripHandles(content) || null
-  if (Array.isArray(content)) {
-    const text = (content as Block[])
-      // Attachment handles (file/image) are model-facing plumbing, not something
-      // the user typed; the chip row renders them instead.
-      .filter((b) => b.type === 'text' && typeof b.text === 'string')
-      .map((b) => stripHandles(b.text as string))
-      .filter((part) => part !== '')
-      .join('')
-    return text || null
-  }
-  return null
+  return userPromptText(msg) || null
 }
 
 /** Predicate: has this tool_use_id's result already been consumed by a card

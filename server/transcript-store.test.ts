@@ -165,3 +165,36 @@ describe('TranscriptStore', () => {
     expect(s.after(1, 10).map((m) => m.seq)).toEqual([2, 4])
   })
 })
+
+describe('TranscriptStore.forEachRow', () => {
+  it('walks every seq ascending, tombstones included, with human derived from the retained msg', () => {
+    const s = new TranscriptStore('s')
+    s.record('u0', { type: 'user', uuid: 'u0', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'hi' }] } })
+    s.record('a1', { type: 'assistant', uuid: 'a1', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'yo' }] } })
+    s.record('u2', { type: 'user', uuid: 'u2', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 't', content: 'x' }] } })
+    s.evict(['u0'])
+
+    const rows: Array<{ seq: number; evicted: boolean; human?: boolean; hasMsg: boolean }> = []
+    s.forEachRow((row) => rows.push({ seq: row.seq, evicted: row.evicted, human: row.human, hasMsg: row.msg !== undefined }))
+    expect(rows.map((r) => r.seq)).toEqual([0, 1, 2])
+    expect(rows[0]).toMatchObject({ evicted: true, human: true, hasMsg: true })
+    expect(rows[1]).toMatchObject({ evicted: false, human: false })
+    expect(rows[2]).toMatchObject({ evicted: false, human: false })
+  })
+
+  it('reports the persisted human flag for a hydrated tombstone with no msg', () => {
+    const s = new TranscriptStore('s')
+    s.hydrate([
+      { seq: 0, uuid: 'a', msg: { type: 'assistant' } },
+      { seq: 1, uuid: null, evicted: true, human: true },
+      { seq: 2, uuid: null, evicted: true },
+    ])
+    const rows: Array<{ seq: number; human?: boolean }> = []
+    s.forEachRow((row) => rows.push({ seq: row.seq, human: row.human }))
+    expect(rows).toEqual([
+      { seq: 0, human: false },
+      { seq: 1, human: true },
+      { seq: 2, human: undefined },
+    ])
+  })
+})

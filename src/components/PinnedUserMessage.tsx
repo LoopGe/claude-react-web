@@ -23,13 +23,11 @@ import { useMergedRef } from '../utils/mergedRef'
 import { useExitPresence } from '../hooks/useExitPresence'
 import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
+import type { PinnedMessageRow } from '../utils/outline-merge'
 
-export interface PinnedUserMessageInfo {
-  id: string
-  text: string
-  /** Renderable-item index; passable to ScrollNavigator.to. */
-  index: number
-}
+/** The dropdown row shape lives in utils/outline-merge (outline + loaded
+ *  rows merged). Re-exported here so existing imports keep working. */
+export type PinnedUserMessageInfo = PinnedMessageRow
 
 interface Props {
   /** Truncated for display via CSS ellipsis; full text kept for the tooltip. */
@@ -39,16 +37,22 @@ interface Props {
    *  with the message list instead of snapping out when the server confirms
    *  (mirrors RecapWindow, its sibling in `.chat-top-stack`). */
   clearing?: boolean
-  /** All rendered user messages (oldest→newest) for the expanded list. */
-  userMessages?: PinnedUserMessageInfo[]
+  /** Every question in the session (oldest→newest): the server outline merged
+   *  with the loaded rows. Includes prompts the transcript page never loaded. */
+  userMessages?: PinnedMessageRow[]
   /** The id of the currently-pinned question, highlighted in the list. */
   activeId?: string
-  /** Jump to a specific user message by id (used by the list). */
+  /** Jump to a specific user message by id (used by the list; loaded rows). */
   onJumpTo?: (id: string) => void
+  /** Open a read-only preview for a row the transcript page has not loaded.
+   *  Deliberately NOT a transcript jump: that is the window-reanchor work. */
+  onPreview?: (uuid: string) => void
+  /** Questions dropped from the tail window (rendered as a list hint). */
+  omittedCount?: number
   onClick: () => void
 }
 
-export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearing, userMessages, activeId, onJumpTo, onClick }: Props) {
+export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearing, userMessages, activeId, onJumpTo, onPreview, omittedCount = 0, onClick }: Props) {
   // Under reduced motion, snap (duration:0) instead of fading — see
   // useMotionTransition.
   const { banner } = useTopBannerMotion()
@@ -176,10 +180,11 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
     setExpanded((v) => !v)
   }, [])
 
-  const handleJump = useCallback((id: string) => {
-    onJumpTo?.(id)
+  const handleJump = useCallback((row: PinnedMessageRow) => {
+    if (row.loaded) onJumpTo?.(row.id)
+    else if (row.uuid) onPreview?.(row.uuid)
     setExpanded(false)
-  }, [onJumpTo])
+  }, [onJumpTo, onPreview])
 
   const hasList = !!userMessages && userMessages.length > 0
 
@@ -225,15 +230,24 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
       </div>
       {shouldRenderList && hasList && (
         <div className="pinned-user-message-list" ref={wrapperRefMerged}>
+          {omittedCount > 0 && (
+            <div className="pinned-user-message-list-omitted">
+              {omittedCount} earlier {omittedCount === 1 ? 'question' : 'questions'} hidden
+            </div>
+          )}
           {userMessages!.map((m) => (
             <button
               key={m.id}
               type="button"
               className={`pinned-user-message-list-item${m.id === activeId ? ' active' : ''}`}
-              title={m.text}
-              onClick={() => handleJump(m.id)}
+              title={m.loaded || m.uuid ? m.text : 'Load the transcript to jump'}
+              disabled={!m.loaded && !m.uuid}
+              onClick={() => handleJump(m)}
             >
-              {m.text || '(empty)'}
+              <span className="pinned-user-message-list-question">{m.text || '(empty)'}</span>
+              {m.response !== '' && (
+                <span className="pinned-user-message-list-response">{m.response}</span>
+              )}
             </button>
           ))}
         </div>

@@ -929,6 +929,30 @@ describe('SessionManager', () => {
       const same = await adopt(meta)
       expect(same.provider).toBe('native')
     })
+
+    it('the delegation passes the override-aware default: a claude-pinned manager never adopts even with a token', async () => {
+      const before = defaultConfig.authToken
+      const id = randomUUID()
+      plant(id, [userLine('u1', 'hello')])
+      store.upsert(claudeMeta(id) as never)
+      // With authToken set, effectiveDefaultProvider() would say native — only
+      // `this.defaultProvider` (the explicit override) keeps this manager from
+      // migrating its claude-pinned deployment's sessions. Regression guard
+      // for the delegation in adoptToNativeIfPossible.
+      const pinned = new SessionManager({ store, defaultProvider: 'claude', modelSwitchRetryDelayMs: 5 })
+      try {
+        __setConfigForTest({ authToken: 'tok' })
+        const kept = await (pinned as unknown as {
+          adoptToNativeIfPossible(m: unknown): Promise<{ provider?: string }>
+        }).adoptToNativeIfPossible(store.get(id))
+        expect(kept.provider).toBe('claude')
+        expect(store.get(id)?.provider).toBe('claude')
+        expect(await hasNativeSessionLog(store.getDir(), id)).toBe(false)
+      } finally {
+        __setConfigForTest({ authToken: before })
+        await pinned.shutdown()
+      }
+    })
   })
 
   describe('setup-required (Phase 3c)', () => {
