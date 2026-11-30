@@ -413,7 +413,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
             </button>
             <button
               type="button"
-              className={`btn btn-icon ${session.working ? 'btn-danger' : 'btn-primary'}`}
+              className={`btn btn-icon ${session.working ? 'btn-danger-solid' : 'btn-primary'}`}
               onClick={session.working ? handleInterrupt : handleSend}
               disabled={(!session.working && ((!input.trim() && pastedImages.images.length === 0) || pastedImages.pending)) || sending}
               title={session.working ? 'Interrupt' : pastedImages.pending ? 'Images are still processing' : 'Send message (Enter)'}

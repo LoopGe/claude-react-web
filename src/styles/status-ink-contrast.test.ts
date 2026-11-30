@@ -38,9 +38,16 @@ describe('danger solid-button ink contrast', () => {
   })
 
   it('.btn-danger-solid uses the --on-danger token, not a hardcoded ink', () => {
-    const rule = readCss('controls.css').match(/\.btn-danger-solid\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(rule).toContain('color: var(--on-danger)')
-    expect(rule).not.toMatch(/color:\s*(#[0-9a-fA-F]+|white|black)/)
+    // Every solid-danger block, including the .btn-icon compound the
+    // composer/side-chat interrupt rides — a guard that only reads the first
+    // block lets a hardcoded ink slip into the later ones unnoticed.
+    const css = readCss('controls.css')
+    const rules = [...css.matchAll(/\.btn-danger-solid\s*\{[^}]*\}/g)].map((m) => m[0])
+    expect(rules.length, 'no .btn-danger-solid blocks found — the selector shape changed').toBeGreaterThanOrEqual(2)
+    for (const rule of rules) {
+      expect(rule).toContain('color: var(--on-danger)')
+      expect(rule).not.toMatch(/color:\s*(#[0-9a-fA-F]+|white|black)/)
+    }
   })
 })
 

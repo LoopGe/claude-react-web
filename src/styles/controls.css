@@ -69,15 +69,17 @@
   color: var(--accent-text);
   border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
 }
-/* The composer's send/interrupt control is the only .btn-icon that also
-   carries .btn-primary / .btn-danger. .btn-icon is declared below those two
-   in this file, so its `background`/`border`/`color` shorthand wins at equal
-   specificity and strips the accent fill — the send button renders as a flat
+/* The composer's and the side chat's send/interrupt controls are the
+   .btn-icon sites that also carry .btn-primary / .btn-danger-solid; plain
+   .btn-danger on a .btn-icon is the secondary destructive ghost (the
+   snippets delete row). .btn-icon is declared below those variants in this
+   file, so its `background`/`border`/`color` shorthand wins at equal
+   specificity and strips the fill — the send button renders as a flat
    dark icon button and the interrupt button loses its red. In the glow skin
    it's worse: the glow .btn-primary rule paints a white sheen + accent halo
    onto the still-unfilled dark button. Restore the fill at .btn-icon.btn-*
    specificity using longhands (not the `background` shorthand) so the glow
-   skin's background-image sheen survives layered on the accent fill. */
+   skin's background-image sheen survives layered on the fill. */
 .btn-icon.btn-primary {
   background-color: var(--accent-strong);
   border-color: var(--accent);
@@ -92,6 +94,20 @@
 .btn-icon.btn-danger:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--danger) 12%, transparent);
 }
+/* The send/interrupt morph control (composer + side chat) in its INTERRUPT
+   state: a solid danger fill mirroring the SEND state's solid accent fill, so
+   the control keeps its weight across the morph instead of dropping to a
+   ghost. The hover follows the base .btn-danger-solid pairing (deepen to
+   --danger-hover) app-wide — primary lifts, danger deepens is the existing
+   language; the resting pair carries the repo's 4.5:1 ink pin. Longhand
+   background-color as above, so the glow skin's background-image sheen
+   survives layered on the fill. */
+.btn-icon.btn-danger-solid {
+  background-color: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-danger);
+}
+.btn-icon.btn-danger-solid:hover:not(:disabled) { background-color: var(--danger-hover); }
 /* --- Card ghost buttons (.icon-btn / .action-btn micro-tier) -----------
    In-card actions (copy, background verb, open-in-preview, panel icon
    tools) ride the quiet ghost language that .tool-copy-btn originated —

@@ -1460,7 +1460,7 @@ export const Composer = memo(function Composer({
           side="top"
         >
           <button
-            className={'btn btn-icon composer-send ' + (canInterrupt ? 'btn-danger' : 'btn-primary')}
+            className={'btn btn-icon composer-send ' + (canInterrupt ? 'btn-danger-solid' : 'btn-primary')}
             type="button"
             onClick={canInterrupt ? onInterrupt : onSend}
             onContextMenu={handleSendContextMenu}
