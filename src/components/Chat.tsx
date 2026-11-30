@@ -762,8 +762,11 @@ export const Chat = memo(function Chat({
   // inside `send` reads CURRENT messages/title without recreating `send` on
   // every message (adding them to the deps would churn the composer submit
   // handler — `messages` changes on every streamed message).
-  const messagesRef = useRef(messages)
-  messagesRef.current = messages
+  // fullMessages, NOT the render pair: the first-turn auto-title guard must
+  // see a docked queued prompt (a first send still awaiting consumption), or
+  // a second send would re-trigger the title call from the wrong message.
+  const messagesRef = useRef(fullMessages)
+  messagesRef.current = fullMessages
   const sessionTitleRef = useRef(session.title)
   sessionTitleRef.current = session.title
   // Top-level user turns queued behind the in-flight turn (server-acked, not

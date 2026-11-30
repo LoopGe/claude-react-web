@@ -467,6 +467,26 @@ describe('MessageList', () => {
     expect(container.querySelector('.chat-messages-empty')).toBeTruthy()
   })
 
+  it('does NOT show the new-chat empty state while a queued prompt is docked', () => {
+    // A queued-not-published prompt IS data: between the REST ack and the
+    // consumed/materialization frames the render pair is empty, but the dock
+    // card holds the user's send. Painting "Start a conversation" over it
+    // would tell the user their message vanished.
+    const sid = 'empty-queued-dock'
+    getSessionStore(sid).dispatch({
+      type: 'MESSAGE_QUEUED',
+      uuid: 'q-empty',
+      message: {
+        type: 'user', uuid: 'q-empty', parent_tool_use_id: null, receivedAt: 100,
+        message: { role: 'user', content: 'waiting' },
+      } as unknown as SdkMessage,
+    })
+    const { container } = render(<MessageList items={[]} sessionId={sid} />)
+    expect(container.querySelector('.chat-messages-empty')).toBeNull()
+    expect(container.textContent).not.toContain('Start a conversation')
+    void sessionStoreRegistry.clear()
+  })
+
   it('does NOT show the new-chat empty state when items exist but every row is filtered out', () => {
     // "Start a conversation" is for a transcript with NO data. A session whose
     // only frame is a dropped orphan result (e.g. a spawn-failure footer) HAS

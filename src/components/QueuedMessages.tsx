@@ -43,7 +43,8 @@ export const QueuedMessages = memo(function QueuedMessages({ items }: { items: T
         // Attachment-only prompts get a summary label instead of an empty card;
         // the summary already names the attachments, so badges are omitted.
         const summary = text === ''
-          ? (images > 0 ? plural(images, 'image') : files > 0 ? plural(files, 'file') : 'Message')
+          ? ([images > 0 ? plural(images, 'image') : null, files > 0 ? plural(files, 'file') : null]
+              .filter(Boolean).join(' · ') || 'Message')
           : null
         return (
           <div className="queued-msg" key={item.id} title={text || summary || undefined}>

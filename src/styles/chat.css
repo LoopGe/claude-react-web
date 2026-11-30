@@ -1771,6 +1771,12 @@ button.chat-empty-env-chip:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
+  /* The dock never shrinks (.chat-dock flex:0 0 auto) inside the bottom
+     stack's 45% cap — a deep queue must scroll HERE instead of spilling
+     past the cap and clipping the oldest cards above the panel top. */
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .queued-msg {
   display: flex;

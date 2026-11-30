@@ -66,6 +66,13 @@ describe('QueuedMessages', () => {
     // The summary already names the attachments — no redundant badge.
     expect(container.querySelectorAll('.queued-msg-badge')).toHaveLength(0)
   })
+
+  it('attachment-only summary names every attachment kind', () => {
+    const { container } = render(
+      <QueuedMessages items={[queuedItem('q1', [imageBlock, fileBlock, fileBlock])]} />,
+    )
+    expect(container.querySelector('.queued-msg-text')!.textContent).toBe('1 image · 2 files')
+  })
 })
 
 describe('queuedPreviewOf', () => {

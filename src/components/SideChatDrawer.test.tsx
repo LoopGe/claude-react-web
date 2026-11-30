@@ -276,6 +276,24 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
     expect(container.querySelector('.side-chat-drawer-footer .queued-msg')!.textContent).toContain('send me')
   })
 
+  it('suppresses the side empty state while a queued prompt is docked', async () => {
+    const props = makeProps()
+    seedPage(props.session.id, [])
+    const store = getSessionStore(props.session.id)
+    const { container } = render(<SideChatDrawer {...props} />)
+    await act(() => sleep(50))
+    expect(container.querySelector('.chat-messages-empty-side')).toBeTruthy()
+    act(() => {
+      store.dispatch({
+        type: 'MESSAGE_QUEUED',
+        uuid: 'q-side-empty',
+        message: { ...userMsg('q-side-empty', 'waiting'), receivedAt: 100 } as SdkMessage,
+      })
+    })
+    await act(() => sleep(20))
+    expect(container.querySelector('.chat-messages-empty-side')).toBeNull()
+  })
+
   it('renders queued dock cards from MESSAGE_QUEUED and none when nothing is queued', async () => {
     const props = makeProps()
     seedPage(props.session.id, [])
