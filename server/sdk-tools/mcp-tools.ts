@@ -1,4 +1,4 @@
-// First-party `mcp-tools` in-process MCP server (SDK createSdkMcpServer).
+// First-party `mcp-tools` in-process MCP server (local in-process hosting).
 //
 // Exposes global MCP server management (list / get / add / update / remove /
 // set_enabled / test) to the agent as `mcp__mcp-tools__*`. The host owns the
@@ -16,8 +16,8 @@
 // connects to the server.
 
 import { z } from 'zod'
-import { tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
-import type { FirstPartyToolBuildContext, FirstPartyToolServer } from './types.js'
+import { tool } from './inprocess-server.js'
+import type { FirstPartyToolBuildContext, FirstPartyToolServer, InProcessToolDefinition } from './types.js'
 import { guard, json } from './call-result.js'
 import type { MaskedMcpServer, McpServerInput, TestConnectionResult } from '../mcp-config.js'
 
@@ -75,7 +75,7 @@ const SERVER_FIELDS = {
  *  calling session (absent for metadata listing — session sync then fails
  *  loudly on `add` and is skipped elsewhere). Exported separately from the
  *  server builder so tests can invoke handlers without owning an McpServer. */
-export function buildMcpTools(host: McpToolsHost, ctx?: FirstPartyToolBuildContext): SdkMcpToolDefinition<any>[] {
+export function buildMcpTools(host: McpToolsHost, ctx?: FirstPartyToolBuildContext): InProcessToolDefinition<any>[] {
   const readOnly = { readOnlyHint: true }
   const sessionId = ctx?.sessionId
 

@@ -19,8 +19,8 @@
 // canonical paths (server/cwd-equality.ts), not raw string equality.
 
 import { z } from 'zod'
-import { tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
-import type { FirstPartyToolServer } from './types.js'
+import { tool } from './inprocess-server.js'
+import type { FirstPartyToolServer, InProcessToolDefinition } from './types.js'
 import type { MessageSearchHit } from '../../shared/search-results.js'
 import type { HistoryPage } from '../history-reader.js'
 import { sameCwd } from '../cwd-equality.js'
@@ -125,7 +125,7 @@ export function formatTranscriptMessage(msg: unknown): string | null {
 
 /** The tool definitions, bound to the host and the CALLING session's cwd
  *  (null when the session has none — sameCwdOnly then errors). */
-export function buildHistoryToolDefs(host: HistoryHost, boundCwd: string | null): SdkMcpToolDefinition<any>[] {
+export function buildHistoryToolDefs(host: HistoryHost, boundCwd: string | null): InProcessToolDefinition<any>[] {
   const readOnly = { readOnlyHint: true }
 
   /** Resolve the cwd for sameCwdOnly — the calling session's, which may not

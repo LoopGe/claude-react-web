@@ -1,4 +1,4 @@
-// First-party `skills-tools` in-process MCP server (SDK createSdkMcpServer).
+// First-party `skills-tools` in-process MCP server (local in-process hosting).
 //
 // Exposes skill management (list / get / validate / create / update / delete)
 // to the agent as `mcp__skills-tools__*`, reusing server/skills.ts wholesale so
@@ -17,8 +17,8 @@
 // permission-broker's exemption — while writes prompt like any other MCP tool.
 
 import { z } from 'zod'
-import { tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
-import type { FirstPartyToolServer } from './types.js'
+import { tool } from './inprocess-server.js'
+import type { FirstPartyToolServer, InProcessToolDefinition } from './types.js'
 import { guard, json } from './call-result.js'
 import {
   createSkill,
@@ -55,7 +55,7 @@ const SCOPE = z
  *  calling session's cwd (null when the session has none — project scope then
  *  errors). Exported separately from the server builder so tests can assert the
  *  tool set / annotations and invoke handlers without owning an McpServer. */
-export function buildSkillsTools(host: SkillsToolsHost, cwd: string | null): SdkMcpToolDefinition<any>[] {
+export function buildSkillsTools(host: SkillsToolsHost, cwd: string | null): InProcessToolDefinition<any>[] {
   const readOnly = { readOnlyHint: true }
 
   /** Project scope's directory. Errors loudly rather than falling back to the

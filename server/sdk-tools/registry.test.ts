@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { FirstPartyToolRegistry } from './registry.js'
 import { firstPartyRegistry } from './registry.js'
-import type { FirstPartyToolServer } from './types.js'
-import type { SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
+import type { FirstPartyToolServer, InProcessToolDefinition } from './types.js'
 import { APP_TOOLS_SERVER_NAME, APP_TOOLS_READ_ONLY_TOOLS, APP_TOOLS_MUTATING_TOOLS } from './app-tools.js'
 
 function makeServer(name = 'srv'): FirstPartyToolServer {
@@ -17,9 +16,9 @@ function makeServer(name = 'srv'): FirstPartyToolServer {
   }
 }
 
-/** Minimal SDK tool definition stub — listToolDefs only reads name/description. */
-function def(name: string, description: string): SdkMcpToolDefinition<any> {
-  return { name, description, inputSchema: {}, handler: async () => ({ content: [] }) } as SdkMcpToolDefinition<any>
+/** Minimal tool definition stub — listToolDefs only reads name/description. */
+function def(name: string, description: string): InProcessToolDefinition<any> {
+  return { name, description, inputSchema: {}, handler: async () => ({ content: [] }) } as InProcessToolDefinition<any>
 }
 
 describe('FirstPartyToolRegistry', () => {

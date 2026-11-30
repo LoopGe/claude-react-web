@@ -5,7 +5,7 @@
 // setMcpServers. The registry also derives FQN sets for the permission-broker
 // (read-only exemption) and git-broadcast (mutating-tool detection) seams.
 
-import { createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
+import { createInProcessMcpServer } from './inprocess-server.js'
 import { gitAppTools } from './app-tools.js'
 import type { FirstPartyToolBuildContext, FirstPartyToolServer } from './types.js'
 import type { FirstPartyToolDef, FirstPartyToolServerInfo } from '../../shared/first-party.js'
@@ -48,7 +48,7 @@ export class FirstPartyToolRegistry {
       if (!enabled(s.name)) continue
       if (s.requiresCwd && !cwd) continue
       try {
-        const server = createSdkMcpServer({
+        const server = createInProcessMcpServer({
           name: s.name,
           version: '1.0.0',
           tools: s.buildTools(cwd, ctx),

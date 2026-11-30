@@ -1,4 +1,4 @@
-// First-party `marketplace-tools` in-process MCP server (SDK createSdkMcpServer).
+// First-party `marketplace-tools` in-process MCP server (local in-process hosting).
 //
 // Exposes the Claude Plugin Marketplace (the git-repo marketplace, `mp-store`)
 // to the agent as `mcp__marketplace-tools__*`: list marketplaces, list a
@@ -16,8 +16,8 @@
 // model reads, never a rejected MCP call.
 
 import { z } from 'zod'
-import { tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
-import type { FirstPartyToolServer } from './types.js'
+import { tool } from './inprocess-server.js'
+import type { FirstPartyToolServer, InProcessToolDefinition } from './types.js'
 import { guard, json } from './call-result.js'
 import type { MpListItem, MpUpdateStatusItem, PluginListItem } from '../mp-ops.js'
 
@@ -52,7 +52,7 @@ export interface MarketplaceToolsHost {
 /** The tool definitions for the marketplace-tools server bound to the host.
  *  Exported separately from the server builder so tests can assert the tool
  *  set / annotations and invoke handlers without owning an McpServer. */
-export function buildMarketplaceTools(host: MarketplaceToolsHost): SdkMcpToolDefinition<any>[] {
+export function buildMarketplaceTools(host: MarketplaceToolsHost): InProcessToolDefinition<any>[] {
   const readOnly = { readOnlyHint: true }
 
   return [

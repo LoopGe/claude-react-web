@@ -22,8 +22,8 @@
 // git-broadcast must not schedule a snapshot for them.
 
 import { z } from 'zod'
-import { tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
-import type { FirstPartyToolServer } from './types.js'
+import { tool } from './inprocess-server.js'
+import type { FirstPartyToolServer, InProcessToolDefinition } from './types.js'
 import { ok, guard, json } from './call-result.js'
 import type { DebugSessionDetail, DebugSessionSummary } from '../session-types.js'
 import type { ClientDebugOp, ConsoleReadParams, DomComputedStylesParams, DomEvalParams, DomQueryParams, DomScreenshotParams } from '../../shared/client-debug.js'
@@ -94,7 +94,7 @@ function pickSeries<T>(o: Record<string, T>, needle: string): Record<string, T> 
 /** The tool definitions for the appdebug server, bound to the host. Exported
  *  separately from the server factory so tests can assert the tool set /
  *  annotations and invoke handlers without owning an McpServer. */
-export function buildDebugTools(host: DebugHost): SdkMcpToolDefinition<any>[] {
+export function buildDebugTools(host: DebugHost): InProcessToolDefinition<any>[] {
   const readOnly = { readOnlyHint: true }
   return [
     tool(

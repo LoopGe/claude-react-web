@@ -1,4 +1,4 @@
-// First-party `git-tools` in-process MCP server (SDK createSdkMcpServer).
+// First-party `git-tools` in-process MCP server (local in-process hosting).
 //
 // Exposes the host's git tooling directly to the agent as `mcp__git-tools__*`
 // tools, reusing server/git.ts's high-level helpers (never raw runGit — not
@@ -13,8 +13,8 @@
 // and reuse — the server itself is stateless beyond cwd.
 
 import { z } from 'zod'
-import { createSdkMcpServer, tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
-import type { FirstPartyToolServer } from './types.js'
+import { createInProcessMcpServer, tool } from './inprocess-server.js'
+import type { FirstPartyToolServer, InProcessToolDefinition } from './types.js'
 import { ok, err, guard } from './call-result.js'
 import { GIT_TOOLS_SERVER_NAME } from '../../shared/first-party.js'
 import {
@@ -83,7 +83,7 @@ const PATH_LIST = z.array(z.string()).describe('repo-relative paths (no "..", no
 /** The tool definitions for the git-tools server, bound to the session cwd.
  *  Exported separately from the server builder so tests can assert the tool
  *  set / annotations and invoke handlers without owning an McpServer. */
-export function buildAppToolsTools(cwd: string): SdkMcpToolDefinition<any>[] {
+export function buildAppToolsTools(cwd: string): InProcessToolDefinition<any>[] {
   const readOnly = { readOnlyHint: true }
   return [
     tool('git_status', 'Show git working-tree status (branch, staged/unstaged/untracked files).', {}, async () =>
@@ -189,8 +189,8 @@ export function buildAppToolsTools(cwd: string): SdkMcpToolDefinition<any>[] {
 /** Build the in-process git-tools MCP server for a session. Handlers are bound
  *  to the session cwd. The returned config is NOT serializable (holds a live
  *  McpServer instance) and must never enter the JSON McpConfigStore. */
-export function buildAppToolsServer(cwd: string): ReturnType<typeof createSdkMcpServer> {
-  return createSdkMcpServer({
+export function buildAppToolsServer(cwd: string): ReturnType<typeof createInProcessMcpServer> {
+  return createInProcessMcpServer({
     name: GIT_TOOLS_SERVER_NAME,
     version: '1.0.0',
     tools: buildAppToolsTools(cwd),
