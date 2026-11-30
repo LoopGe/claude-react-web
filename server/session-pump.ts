@@ -1681,54 +1681,6 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // persists it as rebuild-pending + closes admission and returns
         // 'rebuild-required' — the frame must then enter NEITHER the replay
         // ring NOR the subscriber broadcast (no head-append, no broadcast).
-        let rebuildRequired = false
-        if (isTranscriptMessage(msg)) {
-          rebuildRequired = deps.onDurableMessage?.(session, msg) === 'rebuild-required'
-          if (!rebuildRequired) {
-            // Split by frame origin: subagent frames (parent_tool_use_id
-            // set — tool hops plus the text/thinking frames forwarded when
-            // Options.forwardSubagentText is on) live in their own FIFO ring
-            // with a separate budget, so a long subagent turn can evict only
-            // older subagent frames, never main-thread ones. Read surfaces
-            // see the two rings through SessionManager.mergedHistory().
-            const isSubagentFrame = getParentToolUseId(msg) != null
-            pushBounded(
-              isSubagentFrame ? session.subagentHistory : session.history,
-              msg,
-              isSubagentFrame ? deps.subagentHistoryCap : deps.historyCap,
-            )
-          }
-        }
-
-        // Only broadcast system messages that the frontend actually needs.
-        // Other system frames (init, status, — are kept in history for
-        // fastModeState extraction, but skip the broadcast to save
-        // bandwidth and client memory. A rebuild-required frame is suppressed
-        // entirely (its payload lives in the durable rebuild-pending batch).
-        if (!rebuildRequired && shouldBroadcastMessage(msg as { type?: string; subtype?: string })) {
-          for (const sub of session.subscribers.values()) {
-            try { sub.push(msg) } catch { /* subscriber dead — don't break broadcast to others */ }
-          }
-          for (const sub of session.pluginSubscribers.values()) {
-            try { sub.push(msg) } catch { /* subscriber dead — don't break broadcast to others */ }
-          }
-        }
-        metrics.observe('ws_fanout_ms', performance.now() - fanoutStart)
-        // model_refusal_fallback retraction (Task 5): hand the retracted
-        // uuids to the manager for seq-store tombstoning + a
-        // messages-evicted broadcast. Narrowed defensively (uuid strings
-        // only) so a malformed list can't poison the eviction path.
-        if (msg.type === 'system' && (msg as { subtype?: string }).subtype === 'model_refusal_fallback') {
-          const rawRetracted = (msg as { retracted_message_uuids?: unknown }).retracted_message_uuids
-          if (Array.isArray(rawRetracted)) {
-            const uuids = rawRetracted.filter((u): u is string => typeof u === 'string')
-            if (uuids.length > 0) {
-              try { deps.onTranscriptEvict?.(session.id, uuids) }
-              catch (err) { log.warn(`[session ${session.id}] onTranscriptEvict threw: ${err}`) }
-            }
-          }
-        }
-        msgCount++
         // Derive a context-usage snapshot directly from the result's own
         // `usage` + `modelUsage` payload — no IPC. The result message is
         // the SDK's authoritative tally for the API call that just landed,
@@ -1740,6 +1692,8 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // (see the aggregate-capable gate inside) — the reconcile probe is
         // the source of truth there, and the fire gate below keys on this
         // failure.
+        // Hoisted ABOVE durable ingest so the context_usage_lite stamp below
+        // rides the seq store, the ring, the broadcast, and the sidecar alike.
         let resultUsage: LiteContextUsage | null = null
         const emptyResult = msg.type === 'result' ? isEmptyResultFrame(msg) : false
         const zeroUsage = msg.type === 'result' ? isZeroUsageResult(msg) : false
@@ -1813,7 +1767,65 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           if (usage) {
             applyContextUsage(session, usage)
           }
+          // Stamp BEFORE ingest/publication. resultUsage stays derivation-only
+          // (the reconcile fire gate and the ContextBar authority key on it);
+          // native's adapter facts feed the stamp alone, so the probe keeps
+          // firing and the bar keeps its authoritative source.
+          const stamp = resultUsage ?? liteContextUsageFromFacts((msg as { context_usage_facts?: unknown }).context_usage_facts)
+          if (stamp) {
+            ;(msg as { context_usage_lite?: unknown }).context_usage_lite = {
+              percentage: stamp.percentage, totalTokens: stamp.totalTokens, maxTokens: stamp.maxTokens,
+            }
+          }
         }
+        let rebuildRequired = false
+        if (isTranscriptMessage(msg)) {
+          rebuildRequired = deps.onDurableMessage?.(session, msg) === 'rebuild-required'
+          if (!rebuildRequired) {
+            // Split by frame origin: subagent frames (parent_tool_use_id
+            // set — tool hops plus the text/thinking frames forwarded when
+            // Options.forwardSubagentText is on) live in their own FIFO ring
+            // with a separate budget, so a long subagent turn can evict only
+            // older subagent frames, never main-thread ones. Read surfaces
+            // see the two rings through SessionManager.mergedHistory().
+            const isSubagentFrame = getParentToolUseId(msg) != null
+            pushBounded(
+              isSubagentFrame ? session.subagentHistory : session.history,
+              msg,
+              isSubagentFrame ? deps.subagentHistoryCap : deps.historyCap,
+            )
+          }
+        }
+
+        // Only broadcast system messages that the frontend actually needs.
+        // Other system frames (init, status, — are kept in history for
+        // fastModeState extraction, but skip the broadcast to save
+        // bandwidth and client memory. A rebuild-required frame is suppressed
+        // entirely (its payload lives in the durable rebuild-pending batch).
+        if (!rebuildRequired && shouldBroadcastMessage(msg as { type?: string; subtype?: string })) {
+          for (const sub of session.subscribers.values()) {
+            try { sub.push(msg) } catch { /* subscriber dead — don't break broadcast to others */ }
+          }
+          for (const sub of session.pluginSubscribers.values()) {
+            try { sub.push(msg) } catch { /* subscriber dead — don't break broadcast to others */ }
+          }
+        }
+        metrics.observe('ws_fanout_ms', performance.now() - fanoutStart)
+        // model_refusal_fallback retraction (Task 5): hand the retracted
+        // uuids to the manager for seq-store tombstoning + a
+        // messages-evicted broadcast. Narrowed defensively (uuid strings
+        // only) so a malformed list can't poison the eviction path.
+        if (msg.type === 'system' && (msg as { subtype?: string }).subtype === 'model_refusal_fallback') {
+          const rawRetracted = (msg as { retracted_message_uuids?: unknown }).retracted_message_uuids
+          if (Array.isArray(rawRetracted)) {
+            const uuids = rawRetracted.filter((u): u is string => typeof u === 'string')
+            if (uuids.length > 0) {
+              try { deps.onTranscriptEvict?.(session.id, uuids) }
+              catch (err) { log.warn(`[session ${session.id}] onTranscriptEvict threw: ${err}`) }
+            }
+          }
+        }
+        msgCount++
         // Also derive a snapshot from each main-thread `assistant` message
         // so the bar refreshes MID-TURN (per API response) instead of only
         // at turn end dmatching the Claude CLI's cadence. We reuse the
@@ -2550,6 +2562,28 @@ function assembleLiteUsage(opts: {
     out.autoCompactEnabled = opts.autoCompactEnabled
   }
   return out
+}
+
+/** Build a LiteContextUsage from the native adapter's in-process context
+ *  facts (`context_usage_facts` on a projected result frame). The result
+ *  derivation needs SDK modelUsage/iterations that native never emits; the
+ *  core's own accounting is the truthful source there. Same guards and
+ *  percentage math as the derivation (assembleLiteUsage). Null on malformed
+ *  input — fail-closed: the ctx pill hides. */
+export function liteContextUsageFromFacts(facts: unknown): LiteContextUsage | null {
+  if (!facts || typeof facts !== 'object') return null
+  const f = facts as { totalTokens?: unknown; maxTokens?: unknown; model?: unknown }
+  if (typeof f.totalTokens !== 'number' || !Number.isFinite(f.totalTokens) || f.totalTokens < 0) return null
+  if (typeof f.maxTokens !== 'number' || !Number.isFinite(f.maxTokens) || f.maxTokens <= 0) return null
+  if (typeof f.model !== 'string') return null
+  return assembleLiteUsage({
+    inputTokens: f.totalTokens,
+    cacheCreation: undefined,
+    cacheRead: undefined,
+    contextWindow: f.maxTokens,
+    model: f.model,
+    source: 'result',
+  })
 }
 
 /** Apply a freshly-derived context-usage snapshot to the session: cache it on

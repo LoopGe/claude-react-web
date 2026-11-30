@@ -15,6 +15,7 @@ import {
   pluginErrorsOf,
   hookLifecycleMessage,
   liteContextUsageFromAssistant,
+  liteContextUsageFromFacts,
   liteContextUsageFromResult,
   liteContextUsageFromSdkUsage,
   resultUsageUnverifiable,
@@ -2737,6 +2738,106 @@ function makePumpDeps(overrides: Partial<PumpDeps> = {}): PumpDeps {
     ...overrides,
   }
 }
+
+describe('liteContextUsageFromFacts', () => {
+  it('builds a snapshot from the adapter context facts (same percentage math as the derivation)', () => {
+    const usage = liteContextUsageFromFacts({ totalTokens: 50000, maxTokens: 1000000, model: 'm' })
+    expect(usage).toMatchObject({ totalTokens: 50000, maxTokens: 1000000, percentage: 5, model: 'm' })
+  })
+  it('returns null on malformed facts', () => {
+    expect(liteContextUsageFromFacts(null)).toBeNull()
+    expect(liteContextUsageFromFacts({ totalTokens: 1, maxTokens: 0, model: 'm' })).toBeNull()
+    expect(liteContextUsageFromFacts({ totalTokens: -1, maxTokens: 100, model: 'm' })).toBeNull()
+    expect(liteContextUsageFromFacts({ totalTokens: NaN, maxTokens: 100, model: 'm' })).toBeNull()
+    expect(liteContextUsageFromFacts({ totalTokens: Infinity, maxTokens: 100, model: 'm' })).toBeNull()
+    expect(liteContextUsageFromFacts({ maxTokens: 100, model: 'm' })).toBeNull()
+    expect(liteContextUsageFromFacts({ totalTokens: 100, model: 'm' })).toBeNull()
+    expect(liteContextUsageFromFacts({ totalTokens: 100, maxTokens: 100 })).toBeNull()
+    // Over-window total is garbage, same guard as the derivation.
+    expect(liteContextUsageFromFacts({ totalTokens: 200, maxTokens: 100, model: 'm' })).toBeNull()
+  })
+})
+
+describe('pump: context_usage_lite stamp', () => {
+  const assistant = {
+    type: 'assistant', parent_tool_use_id: null, uuid: 'a1',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] },
+  } as unknown as SDKMessage
+  const stampOf = (m: SDKMessage) => (m as { context_usage_lite?: { percentage: number; totalTokens: number; maxTokens: number } }).context_usage_lite
+
+  it('stamps the derivation on every publication path (durable ingest, ring, broadcast, sidecar)', async () => {
+    const result = makeResult({
+      usage: { input_tokens: 1000, cache_read_input_tokens: 40000, cache_creation_input_tokens: 1000, output_tokens: 50 },
+      modelUsage: { m: { contextWindow: 200000 } },
+    })
+    const { session, broadcasts } = makePumpSession([assistant, result])
+    const durable: SDKMessage[] = []
+    const sidecar: SDKMessage[] = []
+    await pump(session, makePumpDeps({
+      onDurableMessage: (_s, m) => { durable.push(m); return undefined },
+      recordResultFrame: (_id, _r, _a, m) => { sidecar.push(m) },
+    }))
+    const expected = { percentage: 21, totalTokens: 42000, maxTokens: 200000 }
+    expect(stampOf(durable[1]!)).toEqual(expected)
+    expect(stampOf(session.history.at(-1)!)).toEqual(expected)
+    expect(stampOf(broadcasts.find((m) => m.type === 'result')!)).toEqual(expected)
+    expect(stampOf(sidecar[0]!)).toEqual(expected)
+  })
+
+  it('stamps from adapter facts when the derivation has no input (native result)', async () => {
+    const result = makeResult({ usage: { input_tokens: 10, output_tokens: 5 } })
+    ;(result as { context_usage_facts?: unknown }).context_usage_facts = { totalTokens: 50000, maxTokens: 1000000, model: 'm' }
+    const { session } = makePumpSession([assistant, result])
+    await pump(session, makePumpDeps())
+    expect(stampOf(session.history.at(-1)!)).toEqual({ percentage: 5, totalTokens: 50000, maxTokens: 1000000 })
+  })
+
+  it('no stamp on the aggregate wire (derivation null, no facts) — reconcile probe still fires', async () => {
+    const result = makeResult({
+      usage: { input_tokens: 142000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, iterations: [] },
+      modelUsage: { m: { contextWindow: 200000 } },
+    })
+    const { session } = makePumpSession([assistant, result])
+    const reconcileContextUsage = vi.fn()
+    await pump(session, makePumpDeps({ reconcileContextUsage }))
+    expect('context_usage_lite' in (session.history.at(-1) as object)).toBe(false)
+    expect(reconcileContextUsage).toHaveBeenCalled()
+  })
+
+  it('malformed facts never stamp', async () => {
+    for (const facts of [
+      { totalTokens: 1, maxTokens: 0, model: 'm' },
+      { totalTokens: -1, maxTokens: 100, model: 'm' },
+      { totalTokens: NaN, maxTokens: 100, model: 'm' },
+      { maxTokens: 100, model: 'm' },
+    ]) {
+      const result = makeResult({ usage: { input_tokens: 10 } })
+      ;(result as { context_usage_facts?: unknown }).context_usage_facts = facts
+      const { session } = makePumpSession([assistant, result])
+      await pump(session, makePumpDeps())
+      expect('context_usage_lite' in (session.history.at(-1) as object)).toBe(false)
+    }
+  })
+
+  it('a result with no stamp source passes through ingest unchanged (old sidecar entries)', async () => {
+    const result = makeResult({ usage: { input_tokens: 10 } })
+    const { session } = makePumpSession([assistant, result])
+    const durable: SDKMessage[] = []
+    await pump(session, makePumpDeps({ onDurableMessage: (_s, m) => { durable.push(m); return undefined } }))
+    expect(durable).toHaveLength(2)
+    expect('context_usage_lite' in (durable[1] as object)).toBe(false)
+  })
+
+  it('facts-derived stamp does NOT silence the reconcile probe (native bar keeps probe authority)', async () => {
+    const result = makeResult({ usage: { input_tokens: 10, output_tokens: 5 } })
+    ;(result as { context_usage_facts?: unknown }).context_usage_facts = { totalTokens: 50000, maxTokens: 1000000, model: 'm' }
+    const { session } = makePumpSession([assistant, result])
+    const reconcileContextUsage = vi.fn()
+    await pump(session, makePumpDeps({ reconcileContextUsage }))
+    expect(stampOf(session.history.at(-1)!)).toMatchObject({ totalTokens: 50000 })
+    expect(reconcileContextUsage).toHaveBeenCalled()
+  })
+})
 
 describe('pump: turn-complete summary', () => {
   it('stores the result text on the session, cleaned for one-line display', async () => {
