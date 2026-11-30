@@ -15,6 +15,7 @@ import type { SdkMessage } from '../../../types'
 import { formatClockTime, formatTokens } from '../../../utils/format'
 import { IconBrain, IconCircleDot, IconSquare, IconTerminal } from '../../icons/ToolIcons'
 import { ToolCard } from '../../ToolCard'
+import { AnimatedDetails } from '../../AnimatedCollapse'
 import { countMatches } from '../../../search'
 import { renderMatchMarks } from '../../../utils/highlight-matches'
 import { monitorEventTitle, type MonitorEventBatch } from '../../../../shared/user-frames.js'
@@ -22,9 +23,15 @@ import { extractTag } from '../rendering'
 
 /** Render a `!` bash-mode synthetic message. Parses <bash-input>,
  *  <bash-exit code="...">, <bash-stdout>, <bash-stderr> tags and shows the
- *  command + output as a card resembling a Bash tool result. While the
- *  optimistic placeholder is in flight (only <bash-input>, no stdout), a
- *  spinner takes the output's place. */
+ *  command + output in the SAME ToolCard anatomy as the model's Bash tool
+ *  card (terminal icon + `$ command` title + copy action). The exit code
+ *  rides a semantic chip beside the shared status badge; while the command
+ *  is in flight the badge spins and a Stop action (Ctrl-C analogue) sits in
+ *  the actions cluster. Output keeps the labelled stdout/stderr regions. */
+const BASH_MSG_FOLD_THRESHOLD = 240
+const BASH_MSG_PREVIEW_LINES = 3
+const BASH_MSG_SINGLE_LINE_PREVIEW = 200
+
 export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchInItem }: {
   text: string
   sending?: boolean
@@ -33,6 +40,15 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
   activeMatchInItem?: number
 }) {
   const command = extractTag(text, 'bash-input') ?? ''
+  // Same fold shape as BashToolView: long/multiline commands collapse to a
+  // preview title + a "show full command" details body.
+  const cmdLines = command.split('\n')
+  const tooLong = command.length > BASH_MSG_FOLD_THRESHOLD || cmdLines.length > BASH_MSG_PREVIEW_LINES
+  const isSingleLineLong = cmdLines.length === 1 && command.length > BASH_MSG_FOLD_THRESHOLD
+  const previewText = isSingleLineLong
+    ? command.slice(0, BASH_MSG_SINGLE_LINE_PREVIEW) + '…'
+    : cmdLines.slice(0, BASH_MSG_PREVIEW_LINES).join('\n')
+  const remainingLines = cmdLines.length - BASH_MSG_PREVIEW_LINES
   const stdout = extractTag(text, 'bash-stdout')
   const stderr = extractTag(text, 'bash-stderr')
   const q = searchQuery?.trim()
@@ -70,42 +86,62 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
   const timedOut = exitAttrs.includes('timedOut="true"')
   const interrupted = exitAttrs.includes('interrupted="true"')
   const truncated = exitAttrs.includes('truncated="true"')
-  const pending = stdout === null && !sending // server hasn't injected result yet
+  // In flight until the server injects the result: the optimistic placeholder
+  // (sending) and the acknowledged-but-unanswered frame (no stdout AND no exit
+  // marker) both spin. A settled command with empty output carries bash-exit.
+  const pending = !sending && stdout === null && exitCode === null
+  const running = sending || pending
   const ok = exitCode === 0
+  const status = running ? 'running' as const : ok ? 'success' as const : 'error' as const
   return (
-    <div className="msg bash-msg" role="note" aria-label={`Shell command: ${command}`}>
-      <div className="bash-msg-header">
-        <span className="bash-msg-cmd">
-          <span className="bash-msg-prompt" aria-hidden>$</span>
-          <code>{command}</code>
+    <ToolCard
+      icon={<IconTerminal size={14} />}
+      title={
+        <span className="bash-tool-line" title={command}>
+          <span className="bash-tool-prompt" aria-hidden>$</span>
+          <code className="bash-tool-command">{tooLong ? previewText : command}</code>
         </span>
-        {exitCode !== null && !pending && (
-          <span className={`bash-msg-exit ${ok ? 'ok' : 'err'}`}>
-            {timedOut ? 'timeout' : interrupted ? 'interrupted' : `exit ${exitCode}`}
-          </span>
-        )}
-        {pending && (
-          <span className="bash-msg-pending" aria-label="running">
-            <span className="msg-sending-spinner" aria-hidden />
-            {onAbort && (
-              <HoverHint label="Stop command (Ctrl+C)" side="top">
-                <button
-                  type="button"
-                  className="bash-msg-abort"
-                  onClick={onAbort}
-                  aria-label="Stop command"
-                >
-                  <IconSquare size={11} />
-                  <span>Stop</span>
-                </button>
-              </HoverHint>
-            )}
-          </span>
-        )}
-      </div>
-      {(stdout || stderr || pending) && (
+      }
+      chips={exitCode !== null ? (
+        <span className={`pill bash-msg-exit ${ok ? 'ok' : 'err'}`}>
+          {timedOut ? 'timeout' : interrupted ? 'interrupted' : `exit ${exitCode}`}
+        </span>
+      ) : undefined}
+      status={status}
+      actions={running && onAbort ? (
+        <HoverHint label="Stop command (Ctrl+C)" side="top">
+          <button
+            type="button"
+            className="action-btn bash-msg-abort"
+            onClick={onAbort}
+            aria-label="Stop command"
+          >
+            <IconSquare size={11} />
+            <span>Stop</span>
+          </button>
+        </HoverHint>
+      ) : undefined}
+      copyValue={() => command}
+      copyLabel="Copy command"
+      className="tool-card-bash tool-card-bash-msg"
+    >
+      {(tooLong || stdout || stderr || running) ? (
         <div className="bash-msg-body" ref={bodyRef}>
-          {pending ? (
+          {tooLong && (
+            <AnimatedDetails
+              className="bash-tool-collapsible"
+              summary={(
+                <span className="bash-tool-fold-hint">
+                  {remainingLines > 0
+                    ? `... show ${remainingLines} more line${remainingLines === 1 ? '' : 's'} (${cmdLines.length} total)`
+                    : `... show full command (${command.length} chars)`}
+                </span>
+              )}
+            >
+              <pre className="bash-tool-full"><code>{command}</code></pre>
+            </AnimatedDetails>
+          )}
+          {running ? (
             <span className="bash-msg-pending-text">Running…</span>
           ) : (
             <>
@@ -125,8 +161,8 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
             </>
           )}
         </div>
-      )}
-    </div>
+      ) : null}
+    </ToolCard>
   )
 }
 

@@ -16,6 +16,7 @@ import { parseBlocks, readCss } from './contrast-test-utils'
 const T2_MEMBERS = [
   'tool-chip',
   'memory-recall-scope',
+  'bash-msg-exit',
   'perm-badge',
   'question-chip',
   'findings-level-badge',
@@ -51,6 +52,9 @@ const T1_ANATOMY = ['border-radius', 'padding', 'vertical-align']
 
 const messages = parseBlocks(readCss('messages.css'))
 const chat = parseBlocks(readCss('chat.css'))
+// The `!` bash card's exit chip lives in overlays.css (its output regions
+// always did); the anatomy ban must see it too.
+const overlays = parseBlocks(readCss('overlays.css'))
 
 function ruleBlocks(blocks: ReturnType<typeof parseBlocks>, cls: string) {
   return blocks.filter((b) =>
@@ -89,12 +93,17 @@ describe('pill base anatomy (.pill / .pill--bar)', () => {
     const css = readCss('messages.css')
     const at = (s: string) => css.indexOf(s)
     expect(at('.pill {')).toBeLessThan(at('.pill--bar {'))
-    for (const m of T2_MEMBERS) expect(at(`.${m} {`)).toBeGreaterThan(at('.pill--bar {'))
+    // Members in OTHER sheets cascade after messages.css wholesale (index.css
+    // import order), so only same-sheet members need the positional check.
+    for (const m of T2_MEMBERS) {
+      const idx = at(`.${m} {`)
+      if (idx >= 0) expect(idx).toBeGreaterThan(at('.pill--bar {'))
+    }
   })
 
   it('no T2/T3 member rule (grouped heads included) re-declares base anatomy', () => {
     for (const cls of [...T2_MEMBERS, ...T3_MEMBERS]) {
-      for (const b of [...ruleBlocks(messages, cls), ...ruleBlocks(chat, cls)]) {
+      for (const b of [...ruleBlocks(messages, cls), ...ruleBlocks(chat, cls), ...ruleBlocks(overlays, cls)]) {
         for (const prop of ANATOMY) {
           expect(b.decls, `.${cls} { … } must not carry ${prop} (owned by .pill/.pill--bar)`).not.toHaveProperty(
             prop,

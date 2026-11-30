@@ -104,7 +104,7 @@ describe('MessageView: ordered user attachments', () => {
       { type: 'file', attachment: file },
       { type: 'text', text: '<bash-input>ls</bash-input>' },
     ]))
-    expect(container.querySelector('.bash-msg')).toBeTruthy()
+    expect(container.querySelector('.tool-card-bash-msg')).toBeTruthy()
     expect(container.querySelector('.msg-file-chip')?.textContent).toContain('report.pdf')
   })
 

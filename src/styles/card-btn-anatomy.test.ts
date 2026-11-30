@@ -25,7 +25,7 @@ const ICON_MEMBERS = [
   'code-block-wrap',
   'tool-card-bg-btn',
 ]
-const ACTION_MEMBERS = ['code-block-copy']
+const ACTION_MEMBERS = ['code-block-copy', 'bash-msg-abort']
 
 /** Owned by the bases; a member rule (standalone or grouped head) may not
  *  re-declare them. background/color/border-color/opacity stay member-legit
@@ -50,7 +50,7 @@ const ANATOMY = [
 ]
 
 const controls = parseBlocks(readCss('controls.css'))
-const memberSheets = ['utilities.css', 'tasks-panel.css', 'messages.css', 'file-viewer.css'].flatMap((f) =>
+const memberSheets = ['utilities.css', 'tasks-panel.css', 'messages.css', 'file-viewer.css', 'overlays.css'].flatMap((f) =>
   parseBlocks(readCss(f)),
 )
 

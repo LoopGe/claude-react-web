@@ -63,7 +63,6 @@ describe('opaque transparency mode', () => {
     ['.image-preview-compressed', '--bg-solid'],
     ['.image-preview-remove', '--bg-solid'],
     ['.composer-expanded-tab.active', '--bg-solid'],
-    ['.bash-msg-header', '--bg-elev-3-solid'],
   ] as const)('makes the direct translucent surface %s solid', (selector, token) => {
     expectSolid(selector, token)
   })

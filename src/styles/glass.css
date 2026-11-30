@@ -105,11 +105,6 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-:root[data-transparency="opaque"] .bash-msg-header {
-  background-color: var(--bg-elev-3-solid);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
 :root[data-transparency="opaque"] .chat-composer-drag .composer-card {
   background-color: var(--drag-over-bg-solid);
   backdrop-filter: none;

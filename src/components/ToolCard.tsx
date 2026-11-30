@@ -342,6 +342,7 @@ export const ToolCard = memo(function ToolCard({
   copyValue,
   copyLabel,
   onBackground,
+  actions,
   preview,
   className = '',
   children,
@@ -362,6 +363,10 @@ export const ToolCard = memo(function ToolCard({
    *  offered while the card is running — a settled tool has nothing to
    *  detach. Views pass it only for backgroundable tools (Bash/PowerShell). */
   onBackground?: () => void
+  /** Extra header actions, rendered in the right-aligned cluster between
+   *  the background button and copy. Callers compose the ghost button
+   *  bases themselves; the slot only places them. */
+  actions?: ReactNode
   /** File the card touches — renders the open-in-preview eye at the tail of
    *  the right-aligned actions cluster (the card-button unification moved
    *  it out of the title; every card action rides the right edge). The
@@ -388,7 +393,7 @@ export const ToolCard = memo(function ToolCard({
   // resolver the badge below uses, so the two can never disagree.
   const resolvedStatus = useResolvedToolStatus(toolUseId, status)
   const showBackground = onBackground != null && resolvedStatus === 'running'
-  const hasActions = showBackground || !hideStatus || copyValue != null || preview != null
+  const hasActions = showBackground || !hideStatus || copyValue != null || preview != null || actions != null
   // When this tool's pending permission dialog has been minimized, surface a
   // "Review permission" chip so the user can re-open it. Mirrors the inline
   // reopen button PlanCard/QuestionCard render when minimized.
@@ -425,6 +430,7 @@ export const ToolCard = memo(function ToolCard({
                 ariaLabel="Background this task"
               />
             )}
+            {actions}
             {copyValue && <CopyButton getValue={copyValue} label={copyLabel} />}
             {preview && <PreviewOpenButton path={preview.path} params={preview.params} />}
           </span>
