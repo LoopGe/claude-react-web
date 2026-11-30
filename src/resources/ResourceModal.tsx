@@ -25,6 +25,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import {
+  parseDiffResource,
   parseFileResource,
   parseUploadResource,
   resourceDescription,
@@ -34,6 +35,7 @@ import {
 import type { FileReadResult } from '../../shared/read-file'
 import { isHtmlFilePath } from '../../shared/open-path'
 import { FilePreviewBody } from '../components/file-preview/FilePreviewBody'
+import { FileGlyph } from '../components/FileGlyph'
 import { IconDownload, IconExternalLink, IconX } from '../components/icons/ToolIcons'
 import { Overlay } from '../components/Overlay'
 import { api } from '../hooks/useApi'
@@ -298,7 +300,8 @@ function ResourceModalSurface({
                   title={resourceDescription(tab.address)}
                   onClick={() => focusTab(tab.id)}
                 >
-                  {title}
+                  <TabGlyph address={tab.address} />
+                  <span className="resource-tab-text">{title}</span>
                 </button>
                 <button
                   type="button"
@@ -347,6 +350,18 @@ function ResourceModalSurface({
       </div>
     </>
   )
+}
+
+/** Decorative type mark on a tab chip — only kinds backed by a real file
+ *  path (file / diff / upload) get one; task/agent/snapshot chips stay
+ *  text-only. Bare FileGlyph: no tile, and unknown formats render nothing. */
+function TabGlyph({ address }: { address: string }) {
+  const path =
+    parseFileResource(address)?.path
+    ?? parseDiffResource(address)?.path
+    ?? parseUploadResource(address)?.name
+  if (!path) return null
+  return <FileGlyph path={path} bare />
 }
 
 function OpenInSystemBrowserButton({

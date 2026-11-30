@@ -111,6 +111,20 @@ than a Keynote deck. The family set gained a neutral `media` family
 new colour tokens). The prototype-chain defence is a shared `own()` hasOwn
 helper covering both tables.
 
+Follow-up (same day): the resource preview's tab chips wear the same mark
+via `<FileGlyph bare>` — ink-only 18px (`--size-18px`) silhouette, no tile
+ground and NO letter fallback (an unknown-format chip stays text-only; a
+lone letter without the tile reads as noise at chip size). Only file-backed
+kinds get one (file / diff / upload, resolved from the address);
+task/agent/snapshot chips are not files and stay text-only. The tab label
+became a flex row at `--fs-md` (user asked for a larger, token-based title;
+`.resource-tab-text` owns the ellipsis — a flex container's own
+text-overflow never engages on its items). Two cascade facts the review
+pinned: `.file-glyph-inline` must declare `background: transparent` because
+the family classes carry the card-tile tint as well as the ink (equal
+specificity, won by index.css import order), while its double-class SVG
+rule out-specifies the card-sized `.file-glyph-svg` regardless of order.
+
 ## Alternatives considered
 
 - **Keep an expandable diff behind the compact header.** The default-collapsed

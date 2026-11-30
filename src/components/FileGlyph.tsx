@@ -1,7 +1,8 @@
 // Type glyph for the compact file card: common formats render a drawn
 // document silhouette (category mark inside, family-tinted via the
 // `file-glyph-<family>` classes in chat.css); everything else keeps the
-// extension-derived letter tile (mapping in utils/file-glyph.ts).
+// extension-derived letter tile (mapping in utils/file-glyph.ts). `bare`
+// drops the tile for chip-sized contexts (resource tab labels).
 // Decorative — the adjacent file name is the accessible content, so the
 // glyph is aria-hidden. All fills/strokes are currentColor: the family
 // class owns the ink, themes swap it for free.
@@ -96,9 +97,13 @@ function Mark({ kind }: { kind: FileGlyphKind }): ReactNode {
   }
 }
 
-export function FileGlyph({ path }: { path: string }) {
+export function FileGlyph({ path, bare = false }: { path: string; bare?: boolean }) {
   const { letter, family, kind } = fileGlyphOf(path)
+  // Bare: the drawn mark alone, no tile ground and no letter fallback — for
+  // compact chip contexts (the resource tab strip) where the 34px tile would
+  // dwarf the label. Unknown formats render nothing (caller keeps its text).
   if (kind === null) {
+    if (bare) return null
     return (
       <span className={`file-glyph file-glyph-${family}`} aria-hidden="true">
         {letter}
@@ -106,7 +111,7 @@ export function FileGlyph({ path }: { path: string }) {
     )
   }
   return (
-    <span className={`file-glyph file-glyph-${family}`} aria-hidden="true">
+    <span className={bare ? `file-glyph-inline file-glyph-${family}` : `file-glyph file-glyph-${family}`} aria-hidden="true">
       <svg
         className="file-glyph-svg"
         viewBox="0 0 24 24"

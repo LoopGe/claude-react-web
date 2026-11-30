@@ -138,6 +138,26 @@ describe('ResourceModal', () => {
     expect(await screen.findByText(/hello world/)).toBeTruthy()
   })
 
+  it('wears a bare type mark on file-backed chips', async () => {
+    renderHarness([fileProvider()])
+    fireEvent.click(screen.getByText('open-file'))
+    const tab = await screen.findByRole('tab', { name: 'a.ts' })
+    // Bare mark: ink-only family class, no 34px tile, decorative.
+    const glyph = tab.querySelector('.file-glyph-inline')
+    expect(glyph).not.toBeNull()
+    expect(glyph!.classList.contains('file-glyph-code')).toBe(true)
+    expect(glyph!.classList.contains('file-glyph')).toBe(false)
+    expect(glyph!.querySelector('.file-glyph-svg')).not.toBeNull()
+    expect(glyph!.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('leaves task chips text-only', async () => {
+    renderHarness([fileProvider()], taskResource('s1', 'task-123456789'))
+    fireEvent.click(screen.getByText('open-file'))
+    const taskTab = await screen.findByRole('tab', { name: 'Task task-123' })
+    expect(taskTab.querySelector('.file-glyph-inline')).toBeNull()
+  })
+
   it('a second open of the same address keeps one chip and focuses it', async () => {
     renderHarness([fileProvider()])
     fireEvent.click(screen.getByText('open-file'))

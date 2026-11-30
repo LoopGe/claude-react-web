@@ -40,17 +40,48 @@
 .resource-tab-label {
   flex: 0 1 auto;
   min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   border: 0;
   background: transparent;
   color: var(--fg-muted);
   font: inherit;
   font-family: var(--mono);
-  font-size: var(--fs-xs);
+  /* The chip title reads at the same step as the file card's name (--fs-md),
+     not the old metadata-sized fs-xs. */
+  font-size: var(--fs-md);
   padding: var(--space-1) var(--space-1-5);
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* The label text owns the ellipsis now that the button is a flex row (a flex
+   container's own text-overflow never engages on its items). */
+.resource-tab-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Bare file-type mark on a tab chip: ink-only, sized to the chip's mono
+   fs-md line. `background: transparent` strips the family class's card-tile
+   tint (the family classes in chat.css declare background AND color; only
+   the color is wanted here) — equal specificity to `.file-glyph-<family>`,
+   won by source order (index.css imports chat.css before this file). The
+   double class on the SVG out-specifies .file-glyph-svg's 24px card size
+   regardless of load order. */
+.file-glyph-inline {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  background: transparent;
+}
+
+.file-glyph-inline .file-glyph-svg {
+  width: var(--size-18px);
+  height: var(--size-18px);
 }
 
 .resource-tab-active .resource-tab-label {
