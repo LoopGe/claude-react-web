@@ -1,6 +1,6 @@
 # 会话问答清单（Session Outline）设计：服务端权威的用户问题 + 回复预览索引
 
-- 状态：proposed
+- 状态：implemented
 - 日期：2026-11-30
 - 关联：`docs/borrowable-from-deepseek-harness.md` §9；`2026-10-13-transcript-seq-refactor-design.md`；`2026-11-09-session-search-dialog-design.md`
 
