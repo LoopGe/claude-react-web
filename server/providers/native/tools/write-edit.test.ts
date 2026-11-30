@@ -90,12 +90,20 @@ describe('writeTool', () => {
 })
 
 describe('editTool', () => {
-  it('replaces a unique match after a complete read', async () => {
+  it('replaces a unique match after a read', async () => {
     dir = await mkdtemp(join(tmpdir(), 'native-edit-'))
     await writeFile(join(dir, 'a.txt'), 'foo bar foo')
     await modelRead()
     await editTool.run(input(' bar ', ' baz '), ctx(dir))
     expect(await readFile(join(dir, 'a.txt'), 'utf-8')).toBe('foo baz foo')
+  })
+
+  it('edits after a partial mid-file read of the current version', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-edit-'))
+    await writeFile(join(dir, 'a.txt'), Array.from({ length: 100 }, (_, i) => `line-${i + 1}`).join('\n'))
+    await readTool.run({ file_path: 'a.txt', offset: 50, limit: 5 }, ctx(dir))
+    await editTool.run(input('line-90', 'edited-90'), ctx(dir))
+    expect(await readFile(join(dir, 'a.txt'), 'utf-8')).toContain('edited-90')
   })
 
   it('rejects without a current read', async () => {
@@ -105,7 +113,7 @@ describe('editTool', () => {
     expect(await readFile(join(dir, 'a.txt'), 'utf-8')).toBe('foo')
   })
 
-  it('rejects a stale version until a fresh complete read', async () => {
+  it('rejects a stale version until a fresh read', async () => {
     dir = await mkdtemp(join(tmpdir(), 'native-edit-'))
     await writeFile(join(dir, 'a.txt'), 'foo')
     await modelRead()
@@ -382,7 +390,7 @@ describe('memory roots / additional working directories (extraRoots)', () => {
     await expect(readTool.run({ file_path: file }, memCtx(cwd, { write: [memory] }))).rejects.toThrow(/escapes/i)
   })
 
-  it('Edit edits a memory file after a complete read', async () => {
+  it('Edit edits a memory file after a read', async () => {
     const { cwd, memory } = await layout()
     const file = join(memory, 'm.txt')
     await writeFile(file, 'foo bar')
@@ -447,7 +455,7 @@ describe('additional working directories', () => {
     ).rejects.toThrow(/escapes/i)
   })
 
-  it('Edit edits an additional-directory file only after a complete read', async () => {
+  it('Edit edits an additional-directory file only after a read', async () => {
     const { cwd, extra } = await layout()
     const file = join(extra, 'note.txt')
     await writeFile(file, 'foo bar')

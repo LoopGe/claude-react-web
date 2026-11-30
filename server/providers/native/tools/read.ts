@@ -138,6 +138,10 @@ export function createReadTool(
           }
           const rendered = renderNotebook((await readNativeBytes(target, NOTEBOOK_MAX_BYTES, ctx.signal)).toString('utf8'))
           if (rendered !== undefined) {
+            // The whole raw document was read and identity-verified, so it
+            // observes the current version for Edit. Rendered lines are not
+            // byte windows: no continuation candidate, no repeat-read proof.
+            state.observeModelRead(target)
             const lines = rendered.split('\n')
             const selected = lines.slice(offset - 1, offset - 1 + limit)
             if (selected.length === 0) return { text: '' }

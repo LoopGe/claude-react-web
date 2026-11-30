@@ -93,12 +93,12 @@ describe('readTool', () => {
     expect(res.text).toBe('  2001\t2001')
   })
 
-  it('resumes an exact continuation and seeds after the second complete window', async () => {
+  it('authorizes Edit after the first partial window and resumes an exact continuation', async () => {
     dir = await mkdtemp(join(tmpdir(), 'native-read-'))
     await writeFile(join(dir, 'a.txt'), Array.from({ length: 2001 }, (_, index) => String(index + 1)).join('\n'))
 
     await readTool.run({ file_path: 'a.txt' }, ctx(dir))
-    await expect(state.assertEditable(dir, 'a.txt')).rejects.toThrow(/read/i)
+    await expect(state.assertEditable(dir, 'a.txt')).resolves.toBeDefined()
     const res = await readTool.run({ file_path: 'a.txt', offset: 2001 }, ctx(dir))
 
     expect(res.text).toBe('  2001\t2001')
@@ -270,5 +270,14 @@ describe('readTool notebooks', () => {
     await writeFile(join(dir, 'broken.ipynb'), 'not json at all')
     const res = await readTool.run({ file_path: 'broken.ipynb' }, ctx(dir))
     expect(res.text).toContain('not json at all')
+  })
+
+  it('authorizes Edit after a notebook read without arming the repeat-read proof', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-read-nb-'))
+    await writeFile(join(dir, 'analysis.ipynb'), notebook)
+    await readTool.run({ file_path: 'analysis.ipynb', offset: 1, limit: 1 }, ctx(dir))
+    await expect(state.assertEditable(dir, 'analysis.ipynb')).resolves.toBeDefined()
+    const again = await readTool.run({ file_path: 'analysis.ipynb' }, ctx(dir))
+    expect(again.text).toContain('Cell 1 (markdown)')
   })
 })

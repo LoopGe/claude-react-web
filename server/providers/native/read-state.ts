@@ -1,6 +1,5 @@
 // server/providers/native/read-state.ts
 import {
-  MAX_EDIT_BYTES,
   NativeFileChangedError,
   nativeMtimeFloor,
   resolveNativeReadTarget,
@@ -20,16 +19,18 @@ interface ModelCandidate {
 
 interface ReadStateEntry {
   pendingHost?: NativeReadObservation
-  seeded?: NativeReadObservation
-  /** Whether the MODEL (not the host's file preview) was the one handed this
-   *  complete version. Only a model-facing proof may answer a repeat Read; a
-   *  host seed exists so Edit does not fail, not because the model saw bytes. */
-  seededByModel?: boolean
+  /** The last observed current version — ANY successful read observation
+   *  (a partial model window included) authorizes Edit, DSH-style; freshness
+   *  is re-checked against this identity at edit time. */
+  observed?: NativeReadObservation
+  /** A COMPLETE read (whole file to EOF) handed to the MODEL. Only this proof
+   *  may answer a repeat Read; partial reads and host previews never qualify. */
+  modelComplete?: NativeReadObservation
   candidate?: ModelCandidate
 }
 
-/** In-memory proof that this session returned one complete, current file
- * version to the host or model. Entries share one bounded LRU; none is durable. */
+/** In-memory record of the file versions this session observed through reads.
+ * Entries share one bounded LRU; none is durable. */
 export class NativeReadState {
   private readonly entries = new Map<string, ReadStateEntry>()
 
@@ -48,8 +49,11 @@ export class NativeReadState {
   }
 
   private invalidateChangedIdentity(entry: ReadStateEntry, observation: NativeReadObservation): void {
-    if (entry.seeded && !sameNativeFileIdentity(entry.seeded.identity, observation.identity)) {
-      delete entry.seeded
+    if (entry.observed && !sameNativeFileIdentity(entry.observed.identity, observation.identity)) {
+      delete entry.observed
+    }
+    if (entry.modelComplete && !sameNativeFileIdentity(entry.modelComplete.identity, observation.identity)) {
+      delete entry.modelComplete
     }
     if (entry.candidate && !sameNativeFileIdentity(entry.candidate.observation.identity, observation.identity)) {
       delete entry.candidate
@@ -60,6 +64,15 @@ export class NativeReadState {
     const entry = this.entry(observation.target, true)!
     this.invalidateChangedIdentity(entry, observation)
     entry.pendingHost = observation
+  }
+
+  /** A model read that verified the whole file's bytes without producing a
+   *  line-window observation (the notebook render path). Authorizes Edit like
+   *  any read; never answers a repeat Read. */
+  observeModelRead(target: NativeReadTarget): void {
+    const entry = this.entry(target, true)!
+    entry.observed = { target, identity: target.identity }
+    delete entry.candidate
   }
 
   async seedReadState(cwd: string, path: string, mtimeMs: number): Promise<void> {
@@ -78,13 +91,9 @@ export class NativeReadState {
       return
     }
     if (nativeMtimeFloor(observation.identity) !== mtimeMs) return
-    // A host seed refreshes the proof Edit uses, but it must not erase the
-    // fact that the MODEL already received these same bytes.
-    const modelAlreadySaw = entry.seededByModel === true
-      && entry.seeded !== undefined
-      && sameNativeFileIdentity(entry.seeded.identity, observation.identity)
-    entry.seeded = observation
-    entry.seededByModel = modelAlreadySaw
+    // Refreshes only the Edit observation; modelComplete (the repeat-Read
+    // proof) is deliberately left untouched.
+    entry.observed = observation
     delete entry.pendingHost
     delete entry.candidate
     this.entry(target)
@@ -92,13 +101,13 @@ export class NativeReadState {
 
   /** True when this session already returned the whole current file to the
    *  MODEL and the bytes on disk are still exactly those bytes. Read-only
-   *  question: it never consumes or changes the proof Edit relies on, and a
-   *  host-seeded read (the UI's file preview) never counts — the model has not
-   *  seen those bytes. */
+   *  question: it never consumes or changes the proof Edit relies on; partial
+   *  reads and host-seeded reads (the UI's file preview) never count — the
+   *  model has not seen the whole file. */
   unchangedSinceRead(target: NativeReadTarget): boolean {
     const entry = this.entries.get(target.realPath)
-    if (!entry?.seeded || entry.seededByModel !== true) return false
-    if (!sameNativeFileIdentity(entry.seeded.identity, target.identity)) return false
+    if (!entry?.modelComplete) return false
+    if (!sameNativeFileIdentity(entry.modelComplete.identity, target.identity)) return false
     this.entry(target)
     return true
   }
@@ -109,7 +118,8 @@ export class NativeReadState {
     if (!entry || !candidate) return undefined
     if (!sameNativeFileIdentity(candidate.observation.identity, target.identity)) {
       delete entry.candidate
-      if (entry.seeded && !sameNativeFileIdentity(entry.seeded.identity, target.identity)) delete entry.seeded
+      if (entry.observed && !sameNativeFileIdentity(entry.observed.identity, target.identity)) delete entry.observed
+      if (entry.modelComplete && !sameNativeFileIdentity(entry.modelComplete.identity, target.identity)) delete entry.modelComplete
       return undefined
     }
     if (candidate.nextLine !== startLine) return undefined
@@ -121,6 +131,9 @@ export class NativeReadState {
     const observation = window.observation
     const entry = this.entry(observation.target, true)!
     this.invalidateChangedIdentity(entry, observation)
+    // The complete-read bookkeeping below serves only the repeat-Read dedupe
+    // and the continuation fast path, not Edit.
+    entry.observed = observation
 
     if (continued) {
       const candidate = entry.candidate
@@ -136,11 +149,8 @@ export class NativeReadState {
     if (window.reachedEof) {
       delete entry.candidate
       if (window.startLine === 1 || continued) {
-        if (window.endByteOffset <= MAX_EDIT_BYTES) {
-          entry.seeded = observation
-          entry.seededByModel = true
-          delete entry.pendingHost
-        }
+        entry.modelComplete = observation
+        delete entry.pendingHost
       }
       return
     }
@@ -155,12 +165,12 @@ export class NativeReadState {
   async assertEditable(cwd: string, path: string, extraRoots?: readonly string[]): Promise<NativeReadTarget> {
     const target = await resolveNativeReadTarget(cwd, path, extraRoots)
     const entry = this.entries.get(target.realPath)
-    if (!entry?.seeded) {
-      throw new NativeFileChangedError(`file must be read completely before editing: ${path}`)
+    if (!entry?.observed) {
+      throw new NativeFileChangedError(`file must be read before editing: ${path}`)
     }
-    if (!sameNativeFileIdentity(entry.seeded.identity, target.identity)) {
+    if (!sameNativeFileIdentity(entry.observed.identity, target.identity)) {
       this.entries.delete(target.realPath)
-      throw new NativeFileChangedError(`file changed since its last complete read: ${path}`)
+      throw new NativeFileChangedError(`file changed since its last read: ${path}`)
     }
     this.entry(target)
     return target
@@ -169,8 +179,9 @@ export class NativeReadState {
   completeEdit(observation: NativeReadObservation): void {
     const target = { ...observation.target, identity: observation.identity }
     const entry = this.entry(target, true)!
-    entry.seeded = { target, identity: observation.identity }
-    entry.seededByModel = true
+    const verified = { target, identity: observation.identity }
+    entry.observed = verified
+    entry.modelComplete = verified
     delete entry.pendingHost
     delete entry.candidate
   }
@@ -189,7 +200,7 @@ export class NativeReadState {
     const out = new Set<string>()
     for (const [realPath, entry] of this.entries) {
       out.add(memoryReadPathKey(realPath))
-      const observation = entry.seeded ?? entry.pendingHost ?? entry.candidate?.observation
+      const observation = entry.observed ?? entry.pendingHost ?? entry.candidate?.observation
       if (observation) out.add(memoryReadPathKey(observation.target.absolutePath))
     }
     return out

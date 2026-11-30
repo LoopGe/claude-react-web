@@ -97,7 +97,7 @@ export function createEditTool(state: NativeReadState): ToolDef<{
   return {
     name: 'Edit',
     description: 'Edit an existing UTF-8 text file by replacing literal text.',
-    guidance: 'Read the complete current file first. old_string must be non-empty, match exactly, and appear exactly once unless replace_all is true.',
+    guidance: 'Read the file before editing it; a partial read of the current version is enough. old_string must be non-empty, match exactly, and appear exactly once unless replace_all is true.',
     promptOrder: 120,
     schema: {
       type: 'object',

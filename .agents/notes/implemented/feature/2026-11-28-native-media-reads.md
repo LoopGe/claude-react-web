@@ -105,8 +105,11 @@ text side of the outputs (stream / execute_result `text/plain` / error
 `ename: evalue`; image payloads dropped). `Read` renders it and paginates the
 RENDERED lines, so `offset`/`limit` still work. A document that is not
 cell-structured (invalid JSON, nbformat 3 `worksheets`, empty cells) falls back
-to plain text, and the notebook path neither records read-state nor dedupes —
-its rendered lines are not the file's byte windows.
+to plain text. The notebook path records a read OBSERVATION for Edit (the raw
+document was read whole and identity-verified; see
+[observation semantics](../architecture/2026-11-30-native-edit-observation-semantics.md))
+but never a continuation candidate or a repeat-read proof — its rendered lines
+are not the file's byte windows.
 
 ### A repeat full read of an unchanged file is a wasted call
 
@@ -159,8 +162,9 @@ unknown) keep the structural price — a recorded, unchanged deviation.
 - A history can now hold up to 28,000,000 base64 characters of media in
   total; after that, reads fail with an instruction to start a new session.
 - No page ranges and no resizing stay open parity items. Notebooks are
-  rendered, not edited contextually: Edit's "read completely first" proof does
-  not accrue for a notebook, and a notebook read is always a fresh parse.
+  rendered, not edited contextually: a notebook read accrues Edit's read
+  observation but never the complete-read dedupe proof, and a notebook read
+  is always a fresh parse.
 - Prepared image handoffs are released at the same lifecycle points as
   prepared PDFs (turn end plus subagent / dream / hook-agent completion), so a
   failed projection cannot pin session bytes.

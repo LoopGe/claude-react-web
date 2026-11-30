@@ -1,5 +1,7 @@
 # Native provider readFile 设计
 
+> 注：2026-11-30 起，Edit 的证据要求已改为 DSH 语义：任意一次对当前版本的读取记录（含部分窗口）即可编辑，见[.agents/notes/implemented/architecture/2026-11-30-native-edit-observation-semantics.md](../../../.agents/notes/implemented/architecture/2026-11-30-native-edit-observation-semantics.md)。本文中“完整读取才能 Edit”的条款为历史设计，其余契约仍有效。
+
 ## 目标
 
 为 native provider 实现与现有 `GET /sessions/:id/read-file` 和 `SessionManager.readFile()` 相兼容的 `readFile` / `seedReadState`，使 native 不再通过 `supportsReadFile: false` 拒绝该应用能力。

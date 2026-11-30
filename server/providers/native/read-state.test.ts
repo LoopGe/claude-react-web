@@ -141,13 +141,13 @@ describe('NativeReadState model windows', () => {
     await expectEditable(state, dir, path)
   })
 
-  it('seeds 2001 lines only after the exact continuation reaches EOF', async () => {
+  it('authorizes Edit from a partial first window while the continuation chain still works', async () => {
     const state = new NativeReadState()
     const { dir, path } = await fixture(Array.from({ length: 2001 }, (_, i) => `line-${i + 1}`).join('\n'))
 
     const first = await modelWindow(path)
     state.recordModelWindow(first, false)
-    await expectNotEditable(state, dir, path)
+    await expectEditable(state, dir, path)
     const target = await resolveNativeReadTarget(dir, path)
     const continuation = state.continuation(target, 2001)
     expect(continuation).toEqual({ byteOffset: first.endByteOffset })
@@ -155,29 +155,42 @@ describe('NativeReadState model windows', () => {
     const second = await modelWindow(path, 2001, 2000, continuation!.byteOffset)
     state.recordModelWindow(second, true)
     await expectEditable(state, dir, path)
+    expect(state.unchangedSinceRead(await resolveNativeReadTarget(dir, path))).toBe(true)
+  })
+
+  it('authorizes Edit from a mid-file window without a complete-read proof', async () => {
+    const state = new NativeReadState()
+    const { dir, path } = await fixture(Array.from({ length: 2001 }, (_, i) => `line-${i + 1}`).join('\n'))
+
+    state.recordModelWindow(await modelWindow(path, 1500, 10), false)
+
+    await expectEditable(state, dir, path)
+    expect(state.unchangedSinceRead(await resolveNativeReadTarget(dir, path))).toBe(false)
   })
 
   it.each([
     { name: 'skipped', firstLimit: 1000, secondOffset: 2001 },
     { name: 'overlapping', firstLimit: 2000, secondOffset: 2000 },
-  ])('does not seed a $name candidate', async ({ firstLimit, secondOffset }) => {
+  ])('does not chain a $name candidate into a complete-read proof', async ({ firstLimit, secondOffset }) => {
     const state = new NativeReadState()
     const { dir, path } = await fixture(Array.from({ length: 2001 }, (_, i) => `line-${i + 1}`).join('\n'))
 
     state.recordModelWindow(await modelWindow(path, 1, firstLimit), false)
     state.recordModelWindow(await modelWindow(path, secondOffset), false)
 
-    await expectNotEditable(state, dir, path)
+    await expectEditable(state, dir, path)
+    expect(state.unchangedSinceRead(await resolveNativeReadTarget(dir, path))).toBe(false)
   })
 
-  it('does not seed an out-of-order candidate', async () => {
+  it('does not complete an out-of-order candidate but still observes for Edit', async () => {
     const state = new NativeReadState()
     const { dir, path } = await fixture(Array.from({ length: 2001 }, (_, i) => `line-${i + 1}`).join('\n'))
 
     state.recordModelWindow(await modelWindow(path, 2001), false)
     state.recordModelWindow(await modelWindow(path, 1), false)
 
-    await expectNotEditable(state, dir, path)
+    await expectEditable(state, dir, path)
+    expect(state.unchangedSinceRead(await resolveNativeReadTarget(dir, path))).toBe(false)
   })
 
   it('does not combine a candidate across file versions', async () => {
@@ -192,10 +205,11 @@ describe('NativeReadState model windows', () => {
     expect(state.continuation(target, 2001)).toBeUndefined()
     state.recordModelWindow(await modelWindow(path, 2001), false)
 
-    await expectNotEditable(state, dir, path)
+    await expectEditable(state, dir, path)
+    expect(state.unchangedSinceRead(await resolveNativeReadTarget(dir, path))).toBe(false)
   })
 
-  it('never seeds a contiguous candidate over 8 MiB', async () => {
+  it('observes a file over 8 MiB for Edit; the tool itself enforces the edit cap', async () => {
     const state = new NativeReadState()
     const line = 'x'.repeat(499)
     const { dir, path } = await fixture(Array.from({ length: 18_001 }, () => line).join('\n'))
@@ -214,12 +228,13 @@ describe('NativeReadState model windows', () => {
       continued = true
     }
 
-    await expectNotEditable(state, dir, path)
+    await expectEditable(state, dir, path)
+    expect(state.unchangedSinceRead(await resolveNativeReadTarget(dir, path))).toBe(true)
   }, 20000)
 })
 
 describe('NativeReadState LRU', () => {
-  it('evicts the oldest of 257 targets and requires another complete read', async () => {
+  it('evicts the oldest of 257 targets and requires another read', async () => {
     const state = new NativeReadState()
     const { dir } = await fixture()
     const paths: string[] = []
