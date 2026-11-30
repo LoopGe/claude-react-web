@@ -199,9 +199,10 @@ export class SessionStore {
    *  the parent turn ended. A `pending` subagent is dismissible (via the × in
    *  SubagentOverlay — not from the bar itself, whose pill only drills in). */
   /** Merge placeholders into items/messages at their send-time position, then
-   *  partition the merge: queued-not-published placeholders (deliveryStatus
-   *  'queued') leave the render pair for the composer dock (queuedItems) while
-   *  fullMessages keeps them for export/count. Cached on the three input refs.
+   *  partition the merge: placeholders awaiting model intake (sentMidTurn
+   *  stamp, sending or server-queued) leave the render pair for the composer
+   *  dock (queuedItems) while fullMessages keeps them for export/count.
+   *  Cached on the three input refs.
    *  The size-0 common case returns the mirror arrays by reference
    *  (allocation-free); a LIVE_TURN_FLUSH leaves all three refs unchanged, so
    *  every projected array is reused and snapshot identity is stable across
@@ -230,10 +231,14 @@ export class SessionStore {
     const queuedItems: TranscriptItem[] = []
     const queuedIds = new Set<string>()
     for (const ph of intent.pendingPlaceholders.values()) {
-      // A mid-turn send's pre-ack `sending` placeholder docks too: the model
-      // cannot take it synchronously, so listing it for the POST round-trip
-      // would flash a bubble that then jumps to the dock.
-      if (ph.deliveryStatus === 'queued' || (ph.sending === true && ph.sentMidTurn === true)) {
+      // Dock exactly the placeholders awaiting model intake: a mid-turn
+      // send's pre-ack `sending` optimistic (the model cannot take it
+      // synchronously, so listing it for the POST round-trip would flash a
+      // bubble that then jumps to the dock) and any server-queued placeholder
+      // (acked mid-turn optimistic or MESSAGE_QUEUED on another tab). An IDLE
+      // send's acked placeholder derives 'queued' until its echo lands but
+      // carries no sentMidTurn stamp — it stays in the list (instant bubble).
+      if (ph.sentMidTurn === true && (ph.deliveryStatus === 'queued' || ph.sending === true)) {
         queuedItems.push(ph)
         queuedIds.add(ph.id)
       }

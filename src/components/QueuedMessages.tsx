@@ -1,7 +1,8 @@
-/** Dock cards for queued-not-published user prompts — the composer-row
+/** Dock cards for user prompts awaiting model intake — the composer-row
  *  counterpart of the transcript's queued bubble. The store partition
- *  (SessionStore.mergePlaceholders) excludes acked-queued intent placeholders
- *  from the render pair and hands them here in send order; materialization or
+ *  (SessionStore.mergePlaceholders) excludes sentMidTurn placeholders (a
+ *  mid-turn send's pre-ack optimistic, or a server-queued prompt) from the
+ *  render pair and hands them here in send order; materialization or
  *  withdrawal drops the placeholder from intent, so a card disappears exactly
  *  when its bubble lands in (or leaves) the transcript. No per-card cancel:
  *  withdrawal is the Stop button's cancelQueued affordance, whose tooltip

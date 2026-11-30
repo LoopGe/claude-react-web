@@ -271,9 +271,8 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
     // serverUuid in intent. Acked-queued (receivedAt, no consumedAt) is docked
     // above the editor (queuedItems + a .queued-msg card), NOT in the
     // transcript render pair.
-    expect(store.getSnapshot().queuedItems.some((it) => it.id === 'server-uuid-1')).toBe(true)
-    expect(store.getSnapshot().items.length).toBe(0)
-    expect(container.querySelector('.side-chat-drawer-footer .queued-msg')!.textContent).toContain('send me')
+    expect(store.getSnapshot().items.some((it) => it.id === 'server-uuid-1')).toBe(true)
+    expect(store.getSnapshot().queuedItems).toEqual([])
   })
 
   it('docks a mid-turn send before the ack (no transcript flash)', async () => {
@@ -298,6 +297,34 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
     expect(getSessionStore(session.id).getSnapshot().items.length).toBe(0)
     await act(async () => {
       resolvePost({ ok: true, message: { uuid: 'srv-mid', receivedAt: 1 } })
+      await sleep(30)
+    })
+  })
+
+  it('stamps midTurn from the CURRENT working state, not a stale closure', async () => {
+    const props = makeProps()
+    seedPage(props.session.id, [])
+    const { container, rerender } = render(<SideChatDrawer {...props} />)
+    await act(() => sleep(50))
+    const editor = container.querySelector('[contenteditable="true"]') as HTMLElement
+    await act(() => {
+      editor.textContent = 'stale closure probe'
+      editor.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    // The turn starts while the draft sits typed (another tab / schedule):
+    // the send callback must see working=true even though input never changed.
+    rerender(<SideChatDrawer {...makeProps({ session: makeSession({ working: true, workingSince: Date.now() }) })} />)
+    await act(() => sleep(20))
+    let resolvePost!: (v: unknown) => void
+    postMock.mockImplementationOnce(() => new Promise((r) => { resolvePost = r }))
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter', bubbles: true })
+      await sleep(30)
+    })
+    expect(container.querySelector('.side-chat-drawer-footer .queued-msg')!.textContent).toContain('stale closure probe')
+    expect(getSessionStore(props.session.id).getSnapshot().items.length).toBe(0)
+    await act(async () => {
+      resolvePost({ ok: true, message: { uuid: 'srv-stale', receivedAt: 1 } })
       await sleep(30)
     })
   })

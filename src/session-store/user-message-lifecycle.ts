@@ -107,7 +107,8 @@ export function applyQueuedMessage(
   if (clientOperationId !== undefined && state.intent.pendingPlaceholders.has(clientOperationId)) return state
   const item = toTranscriptItem(message)
   if (!item) return state
-  const placeholder: TranscriptItem = { ...item, receivedAt: item.receivedAt ?? Date.now() }
+  // Server-queued implies mid-turn: the prompt waits for intake, so it docks.
+  const placeholder: TranscriptItem = { ...item, receivedAt: item.receivedAt ?? Date.now(), sentMidTurn: true }
   const next = new Map(state.intent.pendingPlaceholders)
   next.set(uuid, placeholder)
   return withIntent(state, { ...state.intent, pendingPlaceholders: next })
@@ -181,7 +182,7 @@ export function ackUserMessage(
     next.delete(pendingId)
     return withIntent(state, { ...state.intent, pendingPlaceholders: next })
   }
-  const updated = { ...rebuilt, optimisticSourceId: pendingId }
+  const updated = { ...rebuilt, optimisticSourceId: pendingId, sentMidTurn: placeholder.sentMidTurn }
   // Carry sending=false implicitly (toTranscriptItem doesn't set it). Re-key
   // the map to the server uuid so the next echo (if any) can match.
   //
@@ -261,7 +262,7 @@ export function applyMessageConsumed(
     const nextMsg: SdkMessage = { ...placeholder.msg, consumedAt }
     const rebuilt = toTranscriptItem(nextMsg)
     const updated: TranscriptItem = rebuilt
-      ? { ...rebuilt, sending: placeholder.sending, optimisticSourceId: placeholder.optimisticSourceId }
+      ? { ...rebuilt, sending: placeholder.sending, optimisticSourceId: placeholder.optimisticSourceId, sentMidTurn: placeholder.sentMidTurn }
       : { ...placeholder, msg: nextMsg, deliveryStatus: 'consumed' }
     const nextPlaceholders = new Map(state.intent.pendingPlaceholders)
     nextPlaceholders.set(uuid, updated)
@@ -329,7 +330,10 @@ export function clearAbandonedPlaceholders(intent: ClientIntent): ClientIntent {
   let changed = false
   const next = new Map<string, TranscriptItem>()
   for (const [id, item] of intent.pendingPlaceholders) {
-    if (item.deliveryStatus === 'queued') {
+    // Keep server-queued survivors AND docked pre-ack mid-turn optimistics:
+    // the dock is their only surface until the ack/echo lands, so dropping
+    // one at result time would vanish the send entirely.
+    if (item.deliveryStatus === 'queued' || (item.sending === true && item.sentMidTurn === true)) {
       next.set(id, item)
       continue
     }

@@ -517,6 +517,34 @@ describe('SessionStore: queued placeholder chronological placement', () => {
     expect(idleSnap.queuedItems).toEqual([])
   })
 
+  it('mid-turn ack preserves the dock stamp (no fall-back into the list)', () => {
+    const store = new SessionStore('s-place-midturn-ack')
+    seed(store)
+    store.dispatch({ type: 'OPTIMISTIC_USER_MESSAGE', message: userMsg('opt-mid', 'hi'), midTurn: true })
+    store.dispatch({ type: 'ACK_USER_MESSAGE', pendingId: 'opt-mid', serverUuid: 'srv-mid', receivedAt: 123 })
+    const snap = store.getSnapshot()
+    expect(snap.queuedItems.map((i) => i.id)).toEqual(['srv-mid'])
+    expect(snap.items.some((i) => i.id === 'srv-mid')).toBe(false)
+  })
+
+  it('idle send acked before the echo stays in the render pair (no dock jump)', () => {
+    const store = new SessionStore('s-place-idle-ack')
+    seed(store)
+    store.dispatch({ type: 'OPTIMISTIC_USER_MESSAGE', message: userMsg('opt-idle', 'hi') })
+    store.dispatch({ type: 'ACK_USER_MESSAGE', pendingId: 'opt-idle', serverUuid: 'srv-idle', receivedAt: 123 })
+    const snap = store.getSnapshot()
+    expect(snap.items.some((i) => i.id === 'srv-idle')).toBe(true)
+    expect(snap.queuedItems).toEqual([])
+  })
+
+  it('result sweep keeps a docked pre-ack mid-turn placeholder', () => {
+    const store = new SessionStore('s-sweep-midturn')
+    seed(store)
+    store.dispatch({ type: 'OPTIMISTIC_USER_MESSAGE', message: userMsg('opt-mid', 'hi'), midTurn: true })
+    store.dispatch({ type: 'MESSAGE', message: { type: 'result', subtype: 'success', uuid: 'r1', parent_tool_use_id: null } as unknown as SdkMessage })
+    expect(store.getSnapshot().queuedItems.map((i) => i.id)).toEqual(['opt-mid'])
+  })
+
   it('consumed placeholder (echo pending) stays in the render merge', () => {
     const store = new SessionStore('s-place-consumed')
     seed(store)

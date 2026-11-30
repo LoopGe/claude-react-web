@@ -220,7 +220,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
     } finally {
       setSending(false)
     }
-  }, [input, sending, session.id, insertUserMessage, ackUserMessage, rollbackUserMessage, pastedImages, expandPastedText, toast])
+  }, [input, sending, session.id, session.working, insertUserMessage, ackUserMessage, rollbackUserMessage, pastedImages, expandPastedText, toast])
 
   const handleInterrupt = useCallback(async () => {
     try { await api.post(`/sessions/${session.id}/interrupt`, {}) } catch { /* */ }
