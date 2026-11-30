@@ -435,7 +435,7 @@ describe('SessionSynchronizer paging core', () => {
     // start() creates run B and resets paging to {false, null}.
     sync.start()
     await waitForTail(sid)
-    expect(sync.getPagingSnapshot()).toEqual({ loadingOlder: false, olderError: null, recovery: null })
+    expect(sync.getPagingSnapshot()).toEqual({ loadingOlder: false, olderError: null, recovery: null, jump: null })
 
     // Run B starts its own loadOlder — park it too. This sets
     // loadingOlder:true on run B.
@@ -512,7 +512,7 @@ describe('SessionSynchronizer paging core', () => {
     sync.start()
     await waitForTail(sid)
     expect(calls).toBe(1)
-    expect(sync.getPagingSnapshot()).toEqual({ loadingOlder: false, olderError: null, recovery: null })
+    expect(sync.getPagingSnapshot()).toEqual({ loadingOlder: false, olderError: null, recovery: null, jump: null })
 
     unsub()
   })

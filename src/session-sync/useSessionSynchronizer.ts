@@ -30,6 +30,7 @@ import { sessionStoreRegistry } from '../session-store/registry'
 import {
   SessionSynchronizer,
   type SessionSyncHandlers,
+  type TranscriptJumpResult,
   type TranscriptPagingSnapshot,
 } from './session-synchronizer'
 
@@ -39,6 +40,8 @@ import {
  *  instance (re-binding only when the session changes). */
 export interface TranscriptPaging extends TranscriptPagingSnapshot {
   loadOlder: () => Promise<number>
+  /** Pull older pages until `targetSeq` is loaded (pinned-dropdown jump). */
+  loadThroughSeq: (targetSeq: number, uuid: string) => Promise<TranscriptJumpResult>
   /** Explicit transcript rebuild retry (spec §10) — POST /transcript/reconcile
    *  then refetch; drives the recovery banner's Retry button. */
   retryReconcile: () => Promise<void>
@@ -152,6 +155,10 @@ export function useSessionSynchronizer(
     () => sync.retryReconcile(),
     [sync],
   )
+  const loadThroughSeq = useCallback(
+    (targetSeq: number, uuid: string) => sync.loadThroughSeq(targetSeq, uuid),
+    [sync],
+  )
 
   // Memoized TranscriptPaging. The paging snapshot fields are spread in so
   // consumers read loadingOlder/olderError directly off the return value;
@@ -161,7 +168,7 @@ export function useSessionSynchronizer(
   // flips, so consumers that put loadOlder in a dep array are unaffected by
   // loadingOlder/olderError transitions.
   return useMemo(
-    () => ({ ...paging, loadOlder, retryReconcile }),
-    [paging, loadOlder, retryReconcile],
+    () => ({ ...paging, loadOlder, retryReconcile, loadThroughSeq }),
+    [paging, loadOlder, retryReconcile, loadThroughSeq],
   )
 }
