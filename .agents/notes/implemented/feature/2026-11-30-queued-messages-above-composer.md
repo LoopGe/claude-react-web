@@ -52,11 +52,17 @@ steering semantics untouched.
 docked only acked-`queued` placeholders, and a frame-level browser probe
 measured the consequence: the optimistic bubble flashed in the transcript for
 the POST round-trip (7–16 ms) before jumping to the dock. The insert now
-stamps `sentMidTurn` from the sender's turn state (`workingRef` /
-`session.working`), and the partition docks `sending && sentMidTurn`
-placeholders as well — an idle send keeps its instant bubble because its
-placeholder is un-stamped. The dock card labels a still-sending entry
-`Sending` and an acked-queued one `Queued`.
+stamps `sentMidTurn` from the sender's turn state (Chat's bridge-aware
+`turnActiveRef`, the drawer's `session.working`; bash-mode sends included),
+and the partition docks exactly the stamped placeholders that are `sending`
+or server-`queued`. The stamp survives the ack re-key and the consumed
+re-derive (both rebuilds carry it) — losing it there let an acked mid-turn
+prompt fall back into the list, which the frame probe caught. An idle send
+keeps its instant bubble even when its ack beats the WS echo and it briefly
+derives `queued`: un-stamped, it never docks. The result-branch sweep keeps
+docked pre-ack optimistics alongside server-queued survivors, so a turn
+ending mid-POST cannot vanish the send from its only surface. The dock card
+labels a still-sending entry `Sending` and an acked-queued one `Queued`.
 
 **`QueuedMessages` is a composer row, not a transcript row.** A compact card
 per prompt (clock icon, two-line raw-text clamp, image/file count badges,
@@ -160,6 +166,11 @@ server API for a marginal gain over the existing Stop affordance.
   the bubble lands at the transcript tail as the next turn starts. Zero
   uncaught page errors. Screenshots were captured in the plan workspace
   during review.
+- Frame-level membership probe (rAF sampling of transcript vs dock): the
+  first cut measured a 7–16 ms pre-ack list flash and a ~210 ms both-present
+  window at materialize; after the fix a 92 s turn shows dock-only membership
+  from the send and a single clean swap at materialize, one final row. An
+  idle send in the same probe keeps its instant bubble with no dock visit.
 
 ## Related
 
