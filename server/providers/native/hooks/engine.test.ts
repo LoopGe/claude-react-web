@@ -528,6 +528,19 @@ describe('HookEngine.dispatch — side facts (multi-fact contract)', () => {
     })
   })
 
+  it('PreCompact stdout is trimmed per hook (CLI TDe parity for the Ryt merge)', async () => {
+    // The CLI maps each hook output through .trim() before joining; untrimmed
+    // stdout would give the user-focus merge a blank-line separator.
+    const result: HookExecResult = { outcome: 'success', exitCode: 0, stdout: '\nkeep API\n', stderr: '' }
+    const { executor } = fixedExecutor(result)
+    const engine = engineWith({ command: executor }, [{ hooks: [command('pc.sh')] }])
+    expect(await engine.dispatch('PreCompact', { trigger: 'manual' }, ctx())).toEqual({
+      action: 'continue',
+      additionalContext: [],
+      customInstructions: 'keep API',
+    })
+  })
+
   it('UserPromptSubmit exit-0 plain stdout accumulates into additionalContext', async () => {
     const result: HookExecResult = { outcome: 'success', exitCode: 0, stdout: 'extra context', stderr: '' }
     const { executor } = fixedExecutor(result)

@@ -13,7 +13,8 @@ import { makeNativePorts } from '../native-host-adapters.js'
 import { nativeSessionLogPath } from './session-log/paths.js'
 import type { CanonicalEvent } from './canonical.js'
 
-vi.mock('../../compact-summary.js', () => ({
+vi.mock('../../compact-summary.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../compact-summary.js')>()),
   summarizeForCompact: vi.fn(async () => 'COMPACT SUMMARY'),
 }))
 

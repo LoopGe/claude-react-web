@@ -54,7 +54,7 @@ import { SnapshotService, type RewindPreview } from './snapshot/snapshot-service
 import { McpConfigStore } from './mcp-config.js'
 import { agentUnusableReason, normalizeAgentName, type AgentDefinitionStore } from './agent-definition-store.js'
 import { RecapManager } from './recap.js'
-import { summarizeForCompact } from './compact-summary.js'
+import { mergeCompactInstructions, summarizeForCompact } from './compact-summary.js'
 import { buildCompactAttachmentContent } from './compact-attachments.js'
 import type { SessionActivity, SessionPhase, SessionRecap, SessionTurnSnapshot } from './session-types.js'
 import {
@@ -4023,16 +4023,17 @@ export class SessionManager {
         }
         await this.setPermissionMode(id, mode)
       },
-      // Native `/compact` control action: record the request on the session;
-      // the post-settle trigger (onTurnSettling's setImmediate — the same
-      // point as the auto-compact trigger) runs the in-place compaction flow
-      // once the control turn has settled idle. Recording here rather than
-      // compacting inline is the lifecycle contract: compactInPlace refuses
-      // an in-flight turn, and the control turn IS in flight until its result
-      // settles. A gone session (deleted mid-turn) has nothing to compact.
-      requestCompact: async () => {
+      // Native `/compact` control action: record the request (with its focus
+      // instructions) on the session; the post-settle trigger (onTurnSettling's
+      // setImmediate — the same point as the auto-compact trigger) runs the
+      // in-place compaction flow once the control turn has settled idle.
+      // Recording here rather than compacting inline is the lifecycle contract:
+      // compactInPlace refuses an in-flight turn, and the control turn IS in
+      // flight until its result settles. A gone session (deleted mid-turn) has
+      // nothing to compact.
+      requestCompact: async (instructions) => {
         const s = this.sessions.get(id)
-        if (s) s.manualCompactRequested = true
+        if (s) s.manualCompactRequest = { instructions }
       },
       onElicitation: fullOpts.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
       // Atomic pair: the SDK requires onUserDialog whenever
@@ -6294,7 +6295,7 @@ export class SessionManager {
    *  hook contributed). Providers without a host-side hook engine (claude — the
    *  CLI fires its own compact hooks) omit dispatchHook, so this is a no-op that
    *  never blocks. The matcher target is `trigger` (RS §3). */
-  private async preCompactDispatch(s: Session, trigger: 'auto' | 'manual'): Promise<{ instructions?: string; blockedBy?: string }> {
+  private async preCompactDispatch(s: Session, trigger: 'auto' | 'manual', customInstructions?: string): Promise<{ instructions?: string; blockedBy?: string }> {
     const dispatchHook = s.handle.dispatchHook
     if (!dispatchHook) return {}
     const decision = await dispatchHook.call(s.handle, 'PreCompact', {
@@ -6302,7 +6303,9 @@ export class SessionManager {
       cwd: s.cwd,
       hook_event_name: 'PreCompact',
       trigger,
-      custom_instructions: null,
+      // CLI parity: the hook sees the user's `/compact` focus instructions
+      // (null when none — auto path and bare /compact alike).
+      custom_instructions: customInstructions ?? null,
     })
     if (decision.action === 'block') {
       const reason = decision.block?.reason ?? ''
@@ -6341,8 +6344,9 @@ export class SessionManager {
    *  request compacts regardless of context fullness. The idle/degraded/
    *  in-flight guards are identical to maybeAutoCompact's: a session that is
    *  working (queued input behind the control turn included) skips, exactly
-   *  like the auto path. */
-  private async runManualCompact(s: Session): Promise<void> {
+   *  like the auto path. `focusInstructions` are the command's trailing
+   *  arguments (absent for a bare `/compact` and for the auto path). */
+  private async runManualCompact(s: Session, focusInstructions?: string): Promise<void> {
     if (this.sessions.get(s.id) !== s) return
     if (this.transcriptStores.get(s.id)?.degraded === true) return
     const compactInPlace = s.handle.compactInPlace
@@ -6351,7 +6355,7 @@ export class SessionManager {
     if (s.autoCompacting) return
     s.autoCompacting = true
     const operation = this.runInPlaceCompact(
-      s, compactInPlace, s.lastContextUsage?.totalTokens ?? 0, 'manual',
+      s, compactInPlace, s.lastContextUsage?.totalTokens ?? 0, 'manual', undefined, focusInstructions,
     )
     const tracked = operation.finally(() => {
       s.autoCompacting = false
@@ -6371,13 +6375,17 @@ export class SessionManager {
     preTokens: number,
     trigger: 'auto' | 'manual',
     threshold?: number,
+    focusInstructions?: string,
   ): Promise<void> {
     // PreCompact BEFORE summarization (RS §13.3): exit-0 stdout shapes the
     // summary (merged custom instructions); exit-2 / decision:block aborts
     // here, before the LLM round. Both triggers ride this shared tail — the
     // pressure-gated auto path and the native /compact control action — so
-    // the hook sees the real trigger and a block aborts either compact.
-    const pre = await this.preCompactDispatch(s, trigger)
+    // the hook sees the real trigger and a block aborts either compact. The
+    // hook payload carries the user's focus instructions (CLI parity), and
+    // the summarizer receives them merged Ryt-style: user text first, hook
+    // exit-0 stdout appended after.
+    const pre = await this.preCompactDispatch(s, trigger, focusInstructions)
     if (pre.blockedBy !== undefined) return
     // Authoritative input first: the provider's UNCAPPED model history
     // (getCompactionInput — native), already floored at the last compact and
@@ -6387,7 +6395,9 @@ export class SessionManager {
     // authoritative model history omit the method and fall back to the capped
     // ring slice (ringSliceForCompact), preserving today's behavior.
     const span = s.handle.getCompactionInput?.() ?? this.ringSliceForCompact(s)
-    const summary = await this.summarizeMergedForCompact(s, span, undefined, pre.instructions)
+    const summary = await this.summarizeMergedForCompact(
+      s, span, undefined, mergeCompactInstructions(focusInstructions, pre.instructions),
+    )
     if (!summary) return
     // A user turn (or a load/clear/delete) can win the summarization window.
     // Re-check identity and phase before touching anything.
@@ -12426,14 +12436,15 @@ export class SessionManager {
           // Native in-place compact trigger. Deferred to the next macrotask
           // so the pump has finished clearing `turnActive` / `pendingTurns` /
           // `workingSince` — phaseOf must read 'idle'. A `/compact` control
-          // turn's recorded request (manualCompactRequested) wins over the
-          // pressure-gated auto trigger and is consumed here; both run under
-          // the same idle gating. Fire-and-forget: a failed compact is logged
-          // and the session keeps running.
+          // turn's recorded request (manualCompactRequest, focus instructions
+          // included) wins over the pressure-gated auto trigger and is consumed
+          // here; both run under the same idle gating. Fire-and-forget: a failed
+          // compact is logged and the session keeps running.
           setImmediate(() => {
-            if (s.manualCompactRequested) {
-              s.manualCompactRequested = false
-              void this.runManualCompact(s).catch((err) => {
+            const request = s.manualCompactRequest
+            if (request) {
+              s.manualCompactRequest = undefined
+              void this.runManualCompact(s, request.instructions).catch((err) => {
                 log.warn(`[session ${s.id}] manual compact failed:`, err)
               })
               return
@@ -13058,9 +13069,9 @@ export class SessionManager {
       },
       // Same /compact request binding as the spawn funnel: an in-place respawn
       // must re-bind it or a recovered native session loses the control action.
-      requestCompact: async () => {
+      requestCompact: async (instructions) => {
         const s = this.sessions.get(session.id)
-        if (s) s.manualCompactRequested = true
+        if (s) s.manualCompactRequest = { instructions }
       },
       onElicitation: session.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
       onUserDialog: session.onUserDialog as ((...args: unknown[]) => Promise<unknown>) | undefined,

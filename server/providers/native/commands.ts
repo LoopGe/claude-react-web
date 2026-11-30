@@ -156,9 +156,10 @@ export const BUILTIN_COMMANDS: NativeCommand[] = [
   {
     name: 'compact',
     description: 'Compact the conversation in place to free context space',
-    argumentHint: '',
+    argumentHint: '[instructions]',
     builtin: true,
     // No body: a control action intercepted before expansion, never a prompt.
+    // Trailing arguments are focus instructions for the host summarizer.
   },
 ]
 

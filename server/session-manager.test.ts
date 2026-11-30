@@ -319,7 +319,8 @@ vi.mock('./exec.js', async (importOriginal) => {
 // Mock compact-summary so compact() tests never hit the real Anthropic API.
 // summarizeForCompact is the single LLM dependency of SessionManager.compact;
 // tests override its resolved value per-case.
-vi.mock('./compact-summary.js', () => ({
+vi.mock('./compact-summary.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./compact-summary.js')>()),
   summarizeForCompact: vi.fn(async () => 'MOCK SUMMARY'),
 }))
 

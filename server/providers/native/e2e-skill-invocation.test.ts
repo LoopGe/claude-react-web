@@ -39,7 +39,8 @@ function legacyEventsOf(snapshot: { header: { id: string }; events: NativeLogEve
     : snapshot.events
 }
 
-vi.mock('../../compact-summary.js', () => ({
+vi.mock('../../compact-summary.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../compact-summary.js')>()),
   summarizeForCompact: vi.fn(async () => 'COMPACT SUMMARY'),
 }))
 

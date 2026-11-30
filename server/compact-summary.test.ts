@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
-import { summarizeForCompact } from './compact-summary.js'
+import { mergeCompactInstructions, summarizeForCompact } from './compact-summary.js'
 import { callAnthropicMessages } from './anthropic-api.js'
 import { __setConfigForTest, config } from './config.js'
 
@@ -167,5 +167,31 @@ describe('summarizeForCompact', () => {
       attachmentContent: [{ type: 'text', text: 'Upload id: notes' }],
       effectiveModel: 'effective-session-model',
     })).rejects.toThrow(/empty/i)
+  })
+})
+
+// CLI parity (research §13.3, Ryt): the user's `/compact` focus instructions
+// come first, PreCompact exit-0 stdout appends after them — single newline.
+describe('mergeCompactInstructions', () => {
+  it('appends hook stdout after the user focus instructions with a single newline', () => {
+    expect(mergeCompactInstructions('keep API decisions', 'hook extra')).toBe('keep API decisions\nhook extra')
+  })
+
+  it('returns the user instructions when no hook contributed', () => {
+    expect(mergeCompactInstructions('keep API decisions', undefined)).toBe('keep API decisions')
+  })
+
+  it('returns the hook instructions when the user gave none', () => {
+    expect(mergeCompactInstructions(undefined, 'hook extra')).toBe('hook extra')
+  })
+
+  it('is undefined when neither side contributed', () => {
+    expect(mergeCompactInstructions(undefined, undefined)).toBeUndefined()
+  })
+
+  it('treats an empty side as absent (Ryt falsy branches)', () => {
+    expect(mergeCompactInstructions('', 'hook extra')).toBe('hook extra')
+    expect(mergeCompactInstructions('keep', '')).toBe('keep')
+    expect(mergeCompactInstructions('', '')).toBeUndefined()
   })
 })

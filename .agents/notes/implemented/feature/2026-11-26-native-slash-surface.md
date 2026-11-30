@@ -106,7 +106,7 @@ sides because command lookup is case-insensitive (`/FOO` expands the authored
 In the turn loop (`native-session.ts` pumpLoop), after the per-turn catalog
 awaits and the skill-view freeze:
 
-1. `/compact` control interception (`isCompactControlInvocation`) — BEFORE any
+1. `/compact` control interception (`compactControlInvocation`) — BEFORE any
    prompt expansion.
 2. Command expansion (`commandInvocationForTurn`) — builtin > custom.
 3. Skill matching (`skillInvocationForTurn`).
@@ -150,23 +150,24 @@ IS a turn, so the callback cannot compact inline during it:
 
 1. **Core interception**: the raw `/compact` turn is persisted normally (no
    hidden instruction), the consumed ack fires, then
-   `await this.opts.requestCompact?.()` runs BEFORE the terminal result so the
-   manager's request flag is set before the pump settles the turn. The branch
+   `await this.opts.requestCompact?.(compactInstructions)` runs BEFORE the
+   terminal result so the manager's request is recorded before the pump settles
+   the turn. The branch
    emits a zero-turn success result (`numTurns: 0`, zero usage) with non-empty
    text `'Compaction requested.'` — deliberate, so `isEmptyResultFrame`
    classifies a REAL turn settlement (`settlesTurn = true`); an empty bookend
    would skip queued-input materialization and strand a prompt queued behind
    `/compact`. No `runTurn`, no model round for the literal text.
 2. **Manager binding**: `requestCompact` on `CreateSessionOptions` (a neutral
-   `() => Promise<void>`, the G1 `requestPermissionModeChange` callback seam)
-   records `s.manualCompactRequested = true` on the live Session. It is a
-   request recorder, not an inline compactor. Bound at BOTH spawn sites — the
-   spawn funnel and `respawnInPlace`.
+   `(instructions?: string) => Promise<void>`, the G1 `requestPermissionModeChange`
+   callback seam) records `s.manualCompactRequest = { instructions }` on the live
+   Session. It is a request recorder, not an inline compactor. Bound at BOTH
+   spawn sites — the spawn funnel and `respawnInPlace`.
 3. **Post-settle trigger**: in `buildPumpDeps.onTurnSettling`'s `setImmediate`
    (the SAME macrotask point as the auto trigger, where the pump has cleared
-   `turnActive`/`pendingTurns`), a set `manualCompactRequested` flag is consumed
-   and `runManualCompact(s)` runs; otherwise the pressure-gated
-   `maybeAutoCompact(s)`. Manual wins over auto for that settle.
+   `turnActive`/`pendingTurns`), a set `manualCompactRequest` is consumed
+   and `runManualCompact(s, request.instructions)` runs; otherwise the
+   pressure-gated `maybeAutoCompact(s)`. Manual wins over auto for that settle.
 4. **`runManualCompact`**: identical guards to `maybeAutoCompact` (identity,
    degraded seq fence, `compactInPlace` capability, `phaseOf === 'idle'`,
    `autoCompacting` in-flight guard) MINUS the pressure gate and the
@@ -174,8 +175,8 @@ IS a turn, so the callback cannot compact inline during it:
    regardless of context fullness. Tracked in `autoCompactOperations` so
    `autoCompactBeforeSend` joins an in-flight manual compact.
 5. **Shared tail**: `runAutoCompact`'s post-gate body is extracted into
-   `runInPlaceCompact(s, compactInPlace, preTokens, trigger, threshold?)` on
-   the retain-history append flow (`2026-11-26-native-compact-retain-history-design.md`)
+   `runInPlaceCompact(s, compactInPlace, preTokens, trigger, threshold?, focusInstructions?)`
+   on the retain-history append flow (`2026-11-26-native-compact-retain-history-design.md`)
    — summarize the LOCAL FLOOR SPAN (the merged ring after the last
    `compact_boundary`, D6: the ring retains pre-compact history, so the
    summarizer must see only what the model still sees; manual shares the same
@@ -283,8 +284,10 @@ and adds no new threshold policy or presentation.
   success result (`'Compaction requested.'`) over-promises when the post-settle
   guards skip the flow. Consider deferring flag consumption until the guards
   pass, or a clearer skipped result.
-- **`/compact [instructions]` arguments are ignored.** The host summarizer
-  takes no focus instructions; CLI focus parity is a separate feature.
+- ~~**`/compact [instructions]` arguments are ignored.**~~ RESOLVED — the
+  trailing arguments now ride the control action to the host summarizer as
+  focus instructions (CLI Ryt merge with PreCompact stdout); see
+  [native compact focus instructions](2026-11-30-native-compact-focus-instructions.md).
 - **Control-result footer nuance.** Eliminating the `ok · 0 turns` footer /
   `TurnChangesCard` re-show needs a neutral `local_command`-equivalent result
   marker (vocabulary + adapter + pump change).

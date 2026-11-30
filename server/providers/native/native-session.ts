@@ -355,14 +355,18 @@ function promptTextOf(content: readonly ContentBlock[]): string {
 /** `/compact` is a CONTROL ACTION, not a prompt: the session intercepts it
  *  ahead of command/skill expansion and routes it to the host compaction
  *  callback (no model turn for the literal text). Name matching shares the
- *  slash grammar and case-insensitivity of command lookup; trailing arguments
- *  are ignored — the host summarizer compresses the whole conversation and
- *  takes no focus instructions. */
-function isCompactControlInvocation(content: unknown): boolean {
+ *  slash grammar and case-insensitivity of command lookup. Trailing arguments
+ *  are the user's FOCUS INSTRUCTIONS for the host summarizer (CLI parity):
+ *  captured trimmed, whitespace-only = none. Null = not a compact control
+ *  invocation; a non-null result with no `instructions` key is a bare
+ *  `/compact`. */
+function compactControlInvocation(content: unknown): { instructions?: string } | null {
   const text = invocationTextOf(content)
-  if (text === undefined) return false
+  if (text === undefined) return null
   const match = SKILL_COMMAND_RE.exec(text)
-  return match !== null && match[1].toLowerCase() === 'compact'
+  if (match === null || match[1].toLowerCase() !== 'compact') return null
+  const instructions = match[2]?.trim()
+  return instructions ? { instructions } : {}
 }
 
 /** Fire-and-forget flush: a persistence failure must never become an
@@ -581,13 +585,14 @@ export interface NativeSessionOptions {
   requestPermissionModeChange?: (mode: string) => Promise<void>
   /** Host-bound in-place compaction request, threaded from
    *  CreateSessionOptions. The `/compact` control interception calls it
-   *  instead of expanding a prompt; the manager records the request and runs
-   *  its in-place compaction flow (summarize + compactInPlace + appended
-   *  divider/summary, history retained) once the control turn settles idle.
-   *  Absent in unit sessions that drive
+   *  instead of expanding a prompt, carrying the command's trailing focus
+   *  instructions (undefined for a bare `/compact`); the manager records the
+   *  request and runs its in-place compaction flow (summarize + compactInPlace
+   *  + appended divider/summary, history retained) once the control turn
+   *  settles idle. Absent in unit sessions that drive
    *  the core without a host manager (the control turn then simply completes
    *  with no compaction). */
-  requestCompact?: () => Promise<void>
+  requestCompact?: (instructions?: string) => Promise<void>
   /** Host MCP elicitation callback (the manager's broker). Absent → the
    *  connections layer advertises no elicitation capability. */
   onElicitation?: (
@@ -2809,8 +2814,10 @@ export class NativeSession implements NativeSessionCore {
         // `/compact` control-action flag: the user branch's catalog discovery
         // sets it; the shared tail reads it to route the control turn (no model
         // round). Hoisted to the try scope so a wake turn — never /compact —
-        // reads false and takes the model-turn path.
+        // reads false and takes the model-turn path. The focus instructions
+        // ride alongside: the control turn delivers them to requestCompact.
         let compactControl = false
+        let compactInstructions: string | undefined
         // Branch on `pending` so the user branch narrows it to non-null;
         // pending === null ⇔ wake !== null by the construction above.
         if (pending === null) {
@@ -2895,7 +2902,9 @@ export class NativeSession implements NativeSessionCore {
             // command wins a same-name collision); an unknown name matches
             // neither and passes through as ordinary text. The command list is
             // captured once so a later reload cannot mix into this turn.
-            compactControl = isCompactControlInvocation(next.content)
+            const compact = compactControlInvocation(next.content)
+            compactControl = compact !== null
+            compactInstructions = compact?.instructions
             if (!compactControl) {
               // Prompt rows come from the connected servers: when the typed
               // command could be one, settle the MCP connect pass before
@@ -3116,7 +3125,7 @@ export class NativeSession implements NativeSessionCore {
           // queued input). The result carries text so the pump classifies a
           // REAL turn settlement — an empty bookend would skip queued-input
           // materialization and strand a prompt queued behind this one.
-          await this.opts.requestCompact?.()
+          await this.opts.requestCompact?.(compactInstructions)
           // A Stop can land while the host callback is in flight. Throw into
           // the shared catch so the control turn settles as the interrupted
           // turn it is (one terminal frame), never as a completed one.

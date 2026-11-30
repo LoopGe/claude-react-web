@@ -23,6 +23,16 @@ const COMPACT_SYSTEM_PROMPT = `You are compressing a Claude Code conversation so
 
 Write in dense prose, not bullet soup. Do NOT restate generic status ("we chatted about X"). Keep file paths, error messages, and code identifiers verbatim. When attachment blocks are present, preserve the upload id and name needed for later AttachmentRead calls, and state any hydration truncation or omission that limits what you actually saw. Omit anything the continuation cannot act on (greetings, sign-offs, ceremony). Start directly.`
 
+/** CLI-parity instruction merge (research §13.3, `Ryt`): the user's `/compact`
+ *  focus instructions come first, PreCompact exit-0 stdout appends after them
+ *  with a single newline. An empty/absent side contributes nothing; neither
+ *  side → undefined (no instructions section in the summary prompt). */
+export function mergeCompactInstructions(user?: string, hook?: string): string | undefined {
+  if (!hook) return user || undefined
+  if (!user) return hook
+  return `${user}\n${hook}`
+}
+
 export interface CompactSummaryOptions {
   /** Ordered hydrated handles/text and native image/document blocks. */
   attachmentContent?: readonly unknown[]
@@ -34,9 +44,10 @@ export interface CompactSummaryOptions {
    *  caller's 30s default applies — the send-blocking native auto-compact
    *  keeps that short fail-open cap; user-invoked compact passes a longer one. */
   signal?: AbortSignal
-  /** PreCompact hook exit-0 plain stdout (RS §13.3): custom compression
-   *  instructions appended to the summarizer system prompt so the hook shapes
-   *  the summary. Absent when no hook contributed instructions. */
+  /** Custom compression instructions appended to the summarizer system prompt
+   *  (RS §13.3): the user's `/compact` focus instructions merged with PreCompact
+   *  exit-0 stdout via mergeCompactInstructions (hook stdout appends after the
+   *  user text). Absent when neither side contributed instructions. */
   customInstructions?: string
 }
 
@@ -70,9 +81,9 @@ export async function summarizeForCompact(
   const model = nativeMedia ? options?.effectiveModel : target.model
   if (!model) throw new Error('No model configured for compact summary and session has no model')
 
-  // PreCompact hook instructions (RS §13.3) append to the compression prompt —
-  // the CLI merges hook exit-0 stdout after any existing custom instructions
-  // (Ryt) and feeds them into the summary request.
+  // Custom compression instructions (RS §13.3) append to the compression
+  // prompt — the caller merges the user's /compact focus text with PreCompact
+  // exit-0 stdout (Ryt) before passing them in.
   const hookInstructions = options?.customInstructions?.trim()
   const system = hookInstructions
     ? `${COMPACT_SYSTEM_PROMPT}\n\nAdditional compression instructions:\n${hookInstructions}`

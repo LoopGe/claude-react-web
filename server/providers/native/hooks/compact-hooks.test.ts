@@ -22,8 +22,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // The single LLM dependency of the manager's compact path. Mocked so the test
-// controls the summary and observes the custom instructions reaching it.
-vi.mock('../../../compact-summary.js', () => ({
+// controls the summary and observes the custom instructions reaching it; the
+// real merge helper (and any other export) survives the spread.
+vi.mock('../../../compact-summary.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../compact-summary.js')>()),
   summarizeForCompact: vi.fn(async () => 'SUM'),
 }))
 // Attachment hydration is irrelevant to the hook seams; keep it a deterministic
@@ -107,6 +109,10 @@ const callAutoCompact = (session: Session, pressure?: Pressure | null) =>
   (sm as unknown as { maybeAutoCompact(session: Session, pressure?: Pressure | null): Promise<void> })
     .maybeAutoCompact(session, pressure)
 
+const callManualCompact = (session: Session, instructions?: string) =>
+  (sm as unknown as { runManualCompact(session: Session, instructions?: string): Promise<void> })
+    .runManualCompact(session, instructions)
+
 // Pressure that crosses a 50-token threshold (90/100) — fires the compact.
 const OVER_THRESHOLD: Pressure = { totalTokens: 90, maxTokens: 100, model: 'test-model', autoCompactThreshold: 50 }
 
@@ -177,6 +183,38 @@ describe('PreCompact host seam (manager, pre-summarization)', () => {
 
     expect(live.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({ trigger: 'manual' }))
     expect(summarizeForCompact).not.toHaveBeenCalled()
+  })
+
+  it('manual focus instructions reach the hook payload and merge ahead of hook stdout', async () => {
+    const { live } = await createNativeSession()
+    live.handle.compactInPlace = vi.fn(async () => {})
+    live.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
+      action: 'continue', additionalContext: [], customInstructions: 'HOOK-INSTR',
+    }))
+
+    await callManualCompact(live, 'USER-INSTR')
+
+    // CLI parity: the hook SEES the user's focus instructions (custom_instructions),
+    // and the summarizer receives them merged Ryt-style — user first, hook after.
+    expect(live.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({
+      hook_event_name: 'PreCompact', trigger: 'manual', custom_instructions: 'USER-INSTR',
+    }))
+    expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('USER-INSTR\nHOOK-INSTR')
+  })
+
+  it('manual without focus instructions keeps the payload null and the summary hook-only', async () => {
+    const { live } = await createNativeSession()
+    live.handle.compactInPlace = vi.fn(async () => {})
+    live.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
+      action: 'continue', additionalContext: [], customInstructions: 'HOOK-INSTR',
+    }))
+
+    await callManualCompact(live)
+
+    expect(live.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({
+      trigger: 'manual', custom_instructions: null,
+    }))
+    expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('HOOK-INSTR')
   })
 })
 

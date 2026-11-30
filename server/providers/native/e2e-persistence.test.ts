@@ -44,7 +44,8 @@ function legacyEventsOf(snapshot: { header: { id: string }; events: NativeLogEve
 // Auto-compact (P1.1 Task 4) summarizes through the shared LLM helper. The
 // manager imports `./compact-summary.js`, which resolves to this same module —
 // stub it so the test never calls a real endpoint.
-vi.mock('../../compact-summary.js', () => ({
+vi.mock('../../compact-summary.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../compact-summary.js')>()),
   summarizeForCompact: vi.fn(async () => 'MOCK SUMMARY'),
 }))
 

@@ -409,7 +409,10 @@ function mergeDecisions(event: HookEvent, results: readonly HookExecResult[]): H
     // (RS §2.2).
     if (result.outcome === 'success' && !decision && result.stdout.trim()) {
       if (event === 'PreCompact') {
-        merged.customInstructions = merged.customInstructions ? `${merged.customInstructions}\n${result.stdout}` : result.stdout
+        // CLI TDe trims each hook's stdout before the join, so the Ryt merge
+        // with the user's focus instructions keeps a single-newline separator.
+        const stdout = result.stdout.trim()
+        merged.customInstructions = merged.customInstructions ? `${merged.customInstructions}\n${stdout}` : stdout
       } else if (event === 'UserPromptSubmit' || event === 'SessionStart') {
         merged.additionalContext.push(result.stdout)
       } else if (event === 'WorktreeCreate') {

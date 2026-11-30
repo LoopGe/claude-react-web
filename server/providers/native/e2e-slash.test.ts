@@ -33,8 +33,9 @@ import type { NativeSessionEvent } from './vocabulary/session-event.js'
 
 // The /compact integration tests drive the manager's REAL in-place compaction
 // flow; only the auxiliary summarizer LLM round-trip is faked (the same mock
-// shape as e2e-context-window.test.ts).
-vi.mock('../../compact-summary.js', () => ({
+// shape as e2e-context-window.test.ts). The real merge helper survives the spread.
+vi.mock('../../compact-summary.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../compact-summary.js')>()),
   summarizeForCompact: vi.fn(async () => 'MOCK SUMMARY'),
 }))
 
@@ -633,6 +634,44 @@ describe('native /compact control action', () => {
     }
   })
 
+  it('/compact trailing arguments reach the host callback as focus instructions', async () => {
+    const { project, stateDir } = await makeEnv()
+    const provider = new NativeProvider({ stateDir, ports: makeNativePorts({ stateDir }) })
+    ;(provider as unknown as { _testStream: unknown })._testStream = async function* () {
+      yield* [] // the control turn must never reach the streamer
+    }
+    const requestCompact = vi.fn(async () => {})
+    const session = provider.createSession({ id: 'compact-focus', cwd: project, requestCompact })
+    const frames: Frame[] = []
+    void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
+    try {
+      session.enqueueUserMessage(providerUserMsg('/compact 保留 API 决策', 'u-focus-1') as never)
+      await vi.waitFor(() => {
+        expect(frames.filter((f) => f.type === 'result')).toHaveLength(1)
+      }, { timeout: 5000 })
+      expect(requestCompact).toHaveBeenNthCalledWith(1, '保留 API 决策')
+      // The raw typed turn (arguments included) stays durable; no expansion.
+      expect(rawUserEvents(stateDir, 'compact-focus').map((e) => e.text)).toEqual(['/compact 保留 API 决策'])
+      expect(instructionEvents(stateDir, 'compact-focus')).toEqual([])
+
+      // Whitespace-only arguments are no instructions.
+      session.enqueueUserMessage(providerUserMsg('/compact   ', 'u-focus-2') as never)
+      await vi.waitFor(() => {
+        expect(frames.filter((f) => f.type === 'result')).toHaveLength(2)
+      }, { timeout: 5000 })
+      expect(requestCompact).toHaveBeenNthCalledWith(2, undefined)
+
+      // Case-insensitive name match keeps the arguments.
+      session.enqueueUserMessage(providerUserMsg('/COMPACT Keep X', 'u-focus-3') as never)
+      await vi.waitFor(() => {
+        expect(frames.filter((f) => f.type === 'result')).toHaveLength(3)
+      }, { timeout: 5000 })
+      expect(requestCompact).toHaveBeenNthCalledWith(3, 'Keep X')
+    } finally {
+      await session.destroy()
+    }
+  })
+
   it('/compact settles as interrupted when Stop lands while the host callback is in flight', async () => {
     const { project, stateDir } = await makeEnv()
     const provider = new NativeProvider({ stateDir, ports: makeNativePorts({ stateDir }) })
@@ -749,6 +788,28 @@ describe('native /compact control action', () => {
     expect(JSON.stringify(last.messages)).not.toContain('first reply')
     expect(JSON.stringify(last.messages)).toContain('MOCK SUMMARY')
     expect(last.messages.at(-1)).toEqual(userTextMessage('continue'))
+    unsubscribe()
+  }, 20000)
+
+  it('/compact focus instructions reach the summarizer through the host flow', async () => {
+    const { project, stateDir } = await makeEnv()
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, project)
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+
+    fx.scripts.push(textTurn('first reply'))
+    await sendAndWait(fx, id, frames, 'hello', 1)
+
+    fx.scripts.push(textTurn('unused')) // the control turn must not stream
+    await sendAndWait(fx, id, frames, '/compact 保留 API 决策', 2)
+    await vi.waitFor(() => {
+      expect(frames.some((f) => f.type === 'system' && f.subtype === 'compact_boundary')).toBe(true)
+    }, { timeout: 5000 })
+
+    // The whole chain is real: native capture → requestCompact(instructions) →
+    // the post-settle trigger → runManualCompact → the summarizer options.
+    expect(summarizeForCompact).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('保留 API 决策')
     unsubscribe()
   }, 20000)
 
