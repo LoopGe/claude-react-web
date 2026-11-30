@@ -8,7 +8,7 @@
 //
 // Ownership split vs the wire adapter (wire/wire-projection.ts): replay owns
 // the EVENT-level semantics — compact floor, sidechain skip, supplement dedup,
-// skill body verbatim, the signed-thinking retention filter — and keeps tool
+// skill body verbatim, the thinking retention filter — and keeps tool
 // results FIRST-CLASS (role-'tool' messages, ungrouped). The wire adapter owns
 // the API-level semantics: grouping consecutive tool results into one user
 // message, parsing raw-JSON tool-call arguments, and file/PDF projection.
@@ -73,9 +73,9 @@ function userText(text: string): RequestMessage {
  * neutral event stream. The wire adapter projects this to the API request.
  *
  * - `session/context` becomes a user text message.
- * - `assistant/message` keeps its settled message (id/source preserved); a
- *   reasoning block survives only when signed (non-empty `signature`) or
- *   redacted (non-empty `data`) — the API rejects unsigned thinking on replay.
+ * - `assistant/message` keeps its settled message (id/source preserved);
+ *   reasoning text always survives (DSH semantics — the signature is optional
+ *   metadata, not a retention condition); only an empty redacted payload drops.
  * - `tool/result` is a FIRST-CLASS role-tool message, kept UNGROUPED — the
  *   wire adapter merges consecutive ones into the single user message the API
  *   requires per assistant turn.

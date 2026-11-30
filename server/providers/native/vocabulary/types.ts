@@ -17,7 +17,8 @@ export interface TextBlock {
 }
 
 /** Model reasoning. `signature` (signed thinking) and `redacted` + `data`
- *  (redacted thinking) are preserved verbatim for API replay — see
+ *  (redacted thinking) are optional replay metadata, preserved on the block;
+ *  the wire projection omits an empty signature FIELD — see
  *  isRetainedThinkingBlock below. */
 export interface ReasoningBlock {
   type: 'reasoning'
@@ -124,21 +125,24 @@ export interface FinishReasonMap {
 
 export type FinishReason = FinishReasonMap[keyof FinishReasonMap]
 
-/** Model history may carry a thinking block only when the API can verify it:
- *  signed (`signature` non-empty) or redacted (`data` non-empty). The API
- *  rejects unsigned thinking on a follow-up request, so those are stripped
- *  from history — the UI-facing assistant frame keeps every block. Semantics
- *  moved from ../frames.ts (which keeps its SDK-shaped copy for the legacy
- *  live loop); the two must never diverge. Handles BOTH the neutral
+/** Model-history thinking retention, DSH semantics: reasoning TEXT is always
+ *  retained — a signature is optional verification metadata, never a
+ *  condition for keeping the thought. Gateway models decide whether to think
+ *  by mimicking their own history, so stripping unsigned reasoning teaches
+ *  the model to stop thinking (a self-reinforcing spiral); the CLI and DSH
+ *  both replay unsigned thinking verbatim and gateways accept it. Only an
+ *  empty redacted payload is dropped — it carries neither text nor data, so
+ *  there is nothing to replay. The wire projection omits an absent/empty
+ *  `signature` FIELD rather than the block. Handles BOTH the neutral
  *  `reasoning` block (T13 neutral replay filters with this) and the SDK
  *  `thinking` / `redacted_thinking` shapes (the wire adapter filters projected
  *  blocks with the same predicate). */
 export function isRetainedThinkingBlock(block: { type?: unknown; signature?: unknown; data?: unknown; redacted?: unknown }): boolean {
   if (block.type === 'reasoning') {
     if (block.redacted === true) return typeof block.data === 'string' && block.data !== ''
-    return typeof block.signature === 'string' && block.signature !== ''
+    return true
   }
-  if (block.type === 'thinking') return typeof block.signature === 'string' && block.signature !== ''
+  if (block.type === 'thinking') return true
   if (block.type === 'redacted_thinking') return typeof block.data === 'string' && block.data !== ''
   return true
 }

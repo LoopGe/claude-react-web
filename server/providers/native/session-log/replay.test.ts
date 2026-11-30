@@ -51,7 +51,7 @@ const wire = (history: RequestMessage[]) => projectNativeHistoryToWire(history, 
 const roles = (history: RequestMessage[]) => history.map((m) => m.role)
 
 describe('neutral replay', () => {
-  it('rebuilds neutral history, strips unsigned thinking and keeps tool results FIRST-CLASS (ungrouped)', async () => {
+  it('rebuilds neutral history, keeps unsigned thinking and keeps tool results FIRST-CLASS (ungrouped)', async () => {
     const events = [
       context(0, 'ctx'), user(1, 'hi'),
       assistant(2, [{ type: 'reasoning', text: 'hmm' }, text('calling'), toolCall('t1'), toolCall('t2')]),
@@ -62,7 +62,7 @@ describe('neutral replay', () => {
     const history = historyFromEvents(events)
     // ctx, user, assistant, tool(t1), tool(t2), assistant — UNGROUPED.
     expect(roles(history)).toEqual(['user', 'user', 'assistant', 'tool', 'tool', 'assistant'])
-    expect((history[2] as { content: readonly ContentBlock[] }).content.some((b) => b.type === 'reasoning')).toBe(false)
+    expect((history[2] as { content: readonly ContentBlock[] }).content[0]).toEqual({ type: 'reasoning', text: 'hmm' })
     // The wire adapter owns grouping: consecutive tool results merge into ONE
     // user message there.
     const messages = (await wire(history)) as Array<{ role: string; content: unknown[] }>
@@ -144,7 +144,7 @@ describe('neutral replay', () => {
     expect(messages.map((m) => m.content[0]?.text)).toEqual(['CTX', 'SUMMARY', '/after', 'POST-COMPACT SKILL BODY'])
   })
 
-  it('keeps a signed reasoning block in the rebuilt neutral history', () => {
+  it('keeps signed AND unsigned reasoning blocks in the rebuilt neutral history (DSH semantics)', () => {
     const events = [
       user(1, 'hi'),
       assistant(2, [{ type: 'reasoning', text: 'signed thought', signature: 'sig-1' }, text('a')]),
@@ -153,7 +153,7 @@ describe('neutral replay', () => {
     ]
     const history = historyFromEvents(events)
     expect((history[1] as { content: readonly ContentBlock[] }).content[0]).toEqual({ type: 'reasoning', text: 'signed thought', signature: 'sig-1' })
-    expect((history[3] as { content: readonly ContentBlock[] }).content).toEqual([text('b')])
+    expect((history[3] as { content: readonly ContentBlock[] }).content).toEqual([{ type: 'reasoning', text: 'unsigned thought' }, text('b')])
   })
 
   it('keeps a redacted reasoning block that carries data', () => {
@@ -162,7 +162,7 @@ describe('neutral replay', () => {
     expect((history[1] as { content: readonly ContentBlock[] }).content).toEqual([{ type: 'reasoning', text: '', redacted: true, data: 'ENCRYPTED' }, text('a')])
   })
 
-  it('strips an empty signature and an empty redacted payload', () => {
+  it('keeps an empty-signature thought (text survives) and strips an empty redacted payload', () => {
     const events = [
       user(1, 'hi'),
       assistant(2, [{ type: 'reasoning', text: 'empty sig', signature: '' }, text('a')]),
@@ -170,7 +170,7 @@ describe('neutral replay', () => {
       assistant(4, [{ type: 'reasoning', text: '', redacted: true, data: '' }, text('b')]),
     ]
     const history = historyFromEvents(events)
-    expect((history[1] as { content: readonly ContentBlock[] }).content).toEqual([text('a')])
+    expect((history[1] as { content: readonly ContentBlock[] }).content).toEqual([{ type: 'reasoning', text: 'empty sig', signature: '' }, text('a')])
     expect((history[3] as { content: readonly ContentBlock[] }).content).toEqual([text('b')])
   })
 

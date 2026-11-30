@@ -69,11 +69,11 @@ describe('isRetainedThinkingBlock', () => {
     expect(isRetainedThinkingBlock({})).toBe(true)
   })
 
-  it('keeps thinking only with a non-empty string signature', () => {
+  it('keeps thinking regardless of signature (DSH semantics: text always survives)', () => {
     expect(isRetainedThinkingBlock({ type: 'thinking', signature: 'sig-1' })).toBe(true)
-    expect(isRetainedThinkingBlock({ type: 'thinking', signature: '' })).toBe(false)
-    expect(isRetainedThinkingBlock({ type: 'thinking' })).toBe(false)
-    expect(isRetainedThinkingBlock({ type: 'thinking', signature: 1 })).toBe(false)
+    expect(isRetainedThinkingBlock({ type: 'thinking', signature: '' })).toBe(true)
+    expect(isRetainedThinkingBlock({ type: 'thinking' })).toBe(true)
+    expect(isRetainedThinkingBlock({ type: 'thinking', signature: 1 })).toBe(true)
   })
 
   it('keeps redacted_thinking only with non-empty string data', () => {
@@ -84,11 +84,11 @@ describe('isRetainedThinkingBlock', () => {
   })
 
   it('applies the same retention to NEUTRAL reasoning blocks (T13 replay)', () => {
-    // Signed reasoning kept; unsigned / empty-signature stripped.
+    // Reasoning text always survives; the signature is optional metadata.
     expect(isRetainedThinkingBlock({ type: 'reasoning', signature: 'sig-1' })).toBe(true)
-    expect(isRetainedThinkingBlock({ type: 'reasoning', signature: '' })).toBe(false)
-    expect(isRetainedThinkingBlock({ type: 'reasoning' })).toBe(false)
-    expect(isRetainedThinkingBlock({ type: 'reasoning', signature: 1 })).toBe(false)
+    expect(isRetainedThinkingBlock({ type: 'reasoning', signature: '' })).toBe(true)
+    expect(isRetainedThinkingBlock({ type: 'reasoning' })).toBe(true)
+    expect(isRetainedThinkingBlock({ type: 'reasoning', signature: 1 })).toBe(true)
     // Redacted reasoning kept only with non-empty string data.
     expect(isRetainedThinkingBlock({ type: 'reasoning', redacted: true, data: 'ENC' })).toBe(true)
     expect(isRetainedThinkingBlock({ type: 'reasoning', redacted: true, data: '' })).toBe(false)

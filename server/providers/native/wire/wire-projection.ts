@@ -8,13 +8,14 @@
 // stream into NEUTRAL model history — first-class role-tool ToolResultMessages
 // (ungrouped), raw-JSON tool-call arguments — applying the EVENT-level
 // semantics (compact floor, sidechain skip, supplement dedup, skill body
-// verbatim, signed-thinking retention). This adapter owns the API-level
+// verbatim, thinking retention). This adapter owns the API-level
 // semantics the Anthropic Messages request requires:
 //   - consecutive tool results grouped into ONE user message per assistant turn
 //     (an assistant or non-tool user message closes the open group);
 //   - raw-JSON tool-call arguments parsed into tool_use.input;
-//   - the signed-thinking filter (unsigned thinking / empty redacted data is
-//     rejected by the API on replay, so it is stripped here);
+//   - the thinking retention filter (DSH semantics: reasoning text always
+//     survives; an absent/empty signature FIELD is omitted, never the block;
+//     only an empty redacted payload is dropped);
 //   - file/PDF projection, delegated verbatim to attachment-projection's
 //     projectNativeMessages so the two paths can never diverge.
 //
@@ -90,7 +91,7 @@ function wireToolResult(message: ToolResultMessage): Record<string, unknown> {
  * Consecutive role-tool messages merge into ONE user message (the API requires
  * every tool_result for an assistant turn in a single user message); an
  * assistant or non-tool user message closes the open group. Assistant blocks
- * are projected and then passed through the signed-thinking filter. File/PDF
+ * are projected and then passed through the thinking retention filter. File/PDF
  * projection is delegated to projectNativeMessages, which builds an independent
  * request copy on every round — the neutral history is never mutated.
  *

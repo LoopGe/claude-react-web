@@ -342,7 +342,7 @@ export async function runTurn(
     }
     const blocks = assembler.blocks()
     // The settled assistant message keeps EVERY block (the UI frame renders
-    // them all); the wire adapter owns the signed-thinking retention filter
+    // them all); the wire adapter owns the thinking retention filter
     // when this message is projected into a later request.
     const message = createAssistantMessage({ content: blocks, source: { provider: 'anthropic', model } })
     const replayState = assembler.replayState

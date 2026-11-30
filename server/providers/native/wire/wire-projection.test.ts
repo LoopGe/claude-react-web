@@ -3,7 +3,7 @@
 // Two layers of coverage:
 //  1. Direct projection tests over hand-built neutral histories (vocabulary
 //     constructors): consecutive tool-result grouping, raw-JSON → parsed
-//     tool_use.input, the signed-thinking filter, file/PDF projection, and the
+//     tool_use.input, the thinking retention filter, file/PDF projection, and the
 //     loud contract violations (system/developer roles, store-backed images).
 //  2. A ROUND-TRIP PIN against the legacy path, driven by REAL neutral replay
 //     (T13): the legacy event corpus is migrated to neutral v3 events
@@ -154,8 +154,26 @@ async function pin(events: readonly NativeLogEvent[], opts: NativeProjectionOpti
   const neutralEvents = events.map((event) => migrateEventToV3(event))
   const wire = await projectNativeHistoryToWire(historyFromEvents(neutralEvents), opts, signal())
   const legacy = await projectNativeMessages(legacyHistoryFromEvents(events), opts, signal())
-  expect(wire).toEqual(legacy)
+  // DSH retention keeps unsigned thinking; the neutral wire projection omits an
+  // empty signature FIELD where the frozen legacy oracle passes it through
+  // verbatim. Normalize that one deliberate divergence before the structural pin.
+  expect(wire).toEqual(dropEmptySignatures(legacy))
   return wireOf(wire)
+}
+
+function dropEmptySignatures(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(dropEmptySignatures)
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>
+    const isThinking = obj.type === 'thinking'
+    const out: Record<string, unknown> = {}
+    for (const [key, val] of Object.entries(obj)) {
+      if (isThinking && key === 'signature' && val === '') continue
+      out[key] = dropEmptySignatures(val)
+    }
+    return out
+  }
+  return value
 }
 
 describe('projectNativeHistoryToWire — direct projection', () => {
@@ -215,7 +233,7 @@ describe('projectNativeHistoryToWire — direct projection', () => {
     expect(messages[0].content.map((b) => b.input)).toEqual([{}, {}, {}, {}])
   })
 
-  it('strips unsigned thinking, keeps signed and redacted thinking', async () => {
+  it('keeps unsigned thinking (no signature field), signed and redacted thinking (DSH semantics)', async () => {
     const history = [assistant([
       { type: 'reasoning', text: 'unsigned' },
       { type: 'reasoning', text: 'signed', signature: 'sig-1' },
@@ -224,20 +242,24 @@ describe('projectNativeHistoryToWire — direct projection', () => {
     ])]
     const messages = wireOf(await projectNativeHistoryToWire(history, {}, signal()))
     expect(messages[0].content).toEqual([
+      { type: 'thinking', thinking: 'unsigned' },
       { type: 'thinking', thinking: 'signed', signature: 'sig-1' },
       { type: 'redacted_thinking', data: 'ENCRYPTED' },
       { type: 'text', text: 'answer' },
     ])
   })
 
-  it('strips an empty signature and an empty redacted payload', async () => {
+  it('omits an empty signature field but keeps the thought; drops an empty redacted payload', async () => {
     const history = [assistant([
       { type: 'reasoning', text: 'empty sig', signature: '' },
       { type: 'reasoning', text: '', redacted: true, data: '' },
       { type: 'text', text: 'kept' },
     ])]
     const messages = wireOf(await projectNativeHistoryToWire(history, {}, signal()))
-    expect(messages[0].content).toEqual([{ type: 'text', text: 'kept' }])
+    expect(messages[0].content).toEqual([
+      { type: 'thinking', thinking: 'empty sig' },
+      { type: 'text', text: 'kept' },
+    ])
   })
 
   it('projects a direct user file occurrence to stable handle text', async () => {
@@ -341,7 +363,7 @@ describe('projectNativeHistoryToWire — PDF projection', () => {
 })
 
 describe('round-trip pin vs legacy projectNativeMessages(historyFromEvents)', () => {
-  it('basic turn: grouping + unsigned-thinking strip + parsed input', async () => {
+  it('basic turn: grouping + unsigned-thinking retention + parsed input', async () => {
     const events = [
       ctx, user(1, 'hi'),
       assistantEvent(2, [
@@ -356,12 +378,12 @@ describe('round-trip pin vs legacy projectNativeMessages(historyFromEvents)', ()
     ]
     const messages = await pin(events)
     expect(messages).toHaveLength(5)
-    expect(messages[2].content.some((b) => b.type === 'thinking')).toBe(false)
+    expect(messages[2].content[0]).toEqual({ type: 'thinking', thinking: 'hmm' })
     expect(messages[2].content.filter((b) => b.type === 'tool_use').map((b) => b.input)).toEqual([{ file: 'a' }, { file: 'b' }])
     expect(messages[3].content.map((b) => b.tool_use_id)).toEqual(['t1', 't2'])
   })
 
-  it('signed / redacted thinking kept; empty signature / data stripped', async () => {
+  it('signed / redacted / unsigned thinking kept; empty redacted data stripped', async () => {
     const events = [
       user(1, 'hi'),
       assistantEvent(2, [{ type: 'thinking', thinking: 'signed', signature: 'sig-1' }, { type: 'redacted_thinking', data: 'ENC' }, { type: 'text', text: 'a' }]),
@@ -374,7 +396,10 @@ describe('round-trip pin vs legacy projectNativeMessages(historyFromEvents)', ()
       { type: 'redacted_thinking', data: 'ENC' },
       { type: 'text', text: 'a' },
     ])
-    expect(messages[3].content).toEqual([{ type: 'text', text: 'b' }])
+    expect(messages[3].content).toEqual([
+      { type: 'thinking', thinking: 'empty' },
+      { type: 'text', text: 'b' },
+    ])
   })
 
   it('sidechain frames are skipped without closing the parent tool-result group', async () => {

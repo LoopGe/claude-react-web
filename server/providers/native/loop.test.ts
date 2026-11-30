@@ -676,7 +676,7 @@ describe('runTurn — neutral emission + neutral history', () => {
     expect(second[1].content[0]).toEqual({ type: 'thinking', thinking: 'plan', signature: 'sig-1' })
   })
 
-  it('strips an unsigned thinking block from the next request but keeps it in the assistant frame', async () => {
+  it('keeps an unsigned thinking block in the next request without a signature field (DSH semantics)', async () => {
     const s = scriptedStreamer([
       [startStop, ...thinkingBlock(0, 'plan'), ...toolUseBlock(1, 't1', 'Read', '{"file_path":"a.txt"}'), deltaStop('tool_use')],
       [startStop, ...textBlock(0, 'ok'), deltaStop('end_turn')],
@@ -684,8 +684,8 @@ describe('runTurn — neutral emission + neutral history', () => {
     const emitted: NativeLoopFrame[] = []
     await runTurn(baseDeps({ stream: s.stream.bind(s), emit: (f) => emitted.push(f) }), defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal)
     expect(assistantOf(emitted).message.content[0]).toEqual({ type: 'reasoning', text: 'plan' })
-    const second = s.calls[1] as Array<{ role: string; content: Array<{ type: string }> }>
-    expect(second[1].content.map((b) => b.type)).toEqual(['tool_use'])
+    const second = s.calls[1] as Array<{ role: string; content: unknown[] }>
+    expect(second[1].content[0]).toEqual({ type: 'thinking', thinking: 'plan' })
   })
 
   it('keeps a redacted_thinking block with data in the next request and the assistant frame', async () => {
@@ -700,7 +700,7 @@ describe('runTurn — neutral emission + neutral history', () => {
     expect(second[1].content[0]).toEqual({ type: 'redacted_thinking', data: 'ENCRYPTED' })
   })
 
-  it('strips a thinking block whose signature_delta is empty from the wire request', async () => {
+  it('keeps a thinking block whose signature_delta is empty, omitting the signature field', async () => {
     const s = scriptedStreamer([
       [startStop, ...thinkingBlock(0, 'plan', ''), ...toolUseBlock(1, 't1', 'Read', '{"file_path":"a.txt"}'), deltaStop('tool_use')],
       [startStop, ...textBlock(0, 'ok'), deltaStop('end_turn')],
@@ -708,8 +708,8 @@ describe('runTurn — neutral emission + neutral history', () => {
     const emitted: NativeLoopFrame[] = []
     await runTurn(baseDeps({ stream: s.stream.bind(s), emit: (f) => emitted.push(f) }), defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal)
     expect(assistantOf(emitted).message.content[0]).toEqual({ type: 'reasoning', text: 'plan' })
-    const second = s.calls[1] as Array<{ role: string; content: Array<{ type: string }> }>
-    expect(second[1].content.map((b) => b.type)).toEqual(['tool_use'])
+    const second = s.calls[1] as Array<{ role: string; content: unknown[] }>
+    expect(second[1].content[0]).toEqual({ type: 'thinking', thinking: 'plan' })
   })
 
   it('strips a redacted_thinking block with empty data from the wire request but keeps the assistant frame', async () => {
@@ -1015,11 +1015,11 @@ describe('isRetainedThinkingBlock', () => {
     expect(isRetainedThinkingBlock({})).toBe(true)
   })
 
-  it('keeps a thinking block only with a non-empty signature', () => {
+  it('keeps a thinking block regardless of signature (DSH semantics)', () => {
     expect(isRetainedThinkingBlock({ type: 'thinking', signature: 'sig-1' })).toBe(true)
-    expect(isRetainedThinkingBlock({ type: 'thinking', signature: '' })).toBe(false)
-    expect(isRetainedThinkingBlock({ type: 'thinking' })).toBe(false)
-    expect(isRetainedThinkingBlock({ type: 'thinking', signature: 1 })).toBe(false)
+    expect(isRetainedThinkingBlock({ type: 'thinking', signature: '' })).toBe(true)
+    expect(isRetainedThinkingBlock({ type: 'thinking' })).toBe(true)
+    expect(isRetainedThinkingBlock({ type: 'thinking', signature: 1 })).toBe(true)
   })
 
   it('keeps a redacted_thinking block only with non-empty data', () => {

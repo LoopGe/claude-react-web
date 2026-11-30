@@ -90,8 +90,10 @@ the full model and the R1–R7 resolutions; the shipped structure is:
   the neutral core into `wrapNativeCore`).
 - **Wire adapter** (API projection) — `native/wire/wire-projection.ts` +
   `native/attachment-projection.ts` project neutral model history → the Anthropic
-  API request (tool_result grouping, raw-JSON tool arguments, signed-thinking
-  filter, file/PDF projection).
+  API request (tool_result grouping, raw-JSON tool arguments, thinking
+  retention, file/PDF projection). Retention follows DSH semantics since
+  2026-11-30 (reasoning text always survives; signature optional) — see
+  [unsigned thinking retention](../bug-fix/2026-11-30-native-unsigned-thinking-retention.md).
 - **Persistence v3** — native logs store neutral `SessionEvent`s; v1/v2 logs
   migrate losslessly eager-at-open (uuid / seq / thinking-signature /
   attachment-blockPath preserving; temp+fsync+rename). The host history read path
