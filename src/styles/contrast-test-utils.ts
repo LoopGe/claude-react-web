@@ -115,6 +115,27 @@ export function standaloneRuleBodies(css: string, selector: string): string[] {
   return [...stripped.matchAll(head)].map((m) => m[1]!)
 }
 
+/** Leaf rules at ANY brace depth — the shape `parseBlocks` cannot see, because
+ *  it attributes a `@media` body to the at-rule opener and hides the nested
+ *  selector. Comments must be stripped first (`readCss` does), and an at-rule
+ *  opener drops out by construction: its head carries `@`, and its body still
+ *  holds `{`, so `[^{}]` can never span it. Declarations stop at the first `;`
+ *  or `}`, exact for the simple values these guards inspect — a `var()` or
+ *  `color-mix()` carries neither. */
+export function leafRules(css: string): Array<{ sel: string; parts: string[]; decls: Record<string, string> }> {
+  const out: Array<{ sel: string; parts: string[]; decls: Record<string, string> }> = []
+  for (const m of css.matchAll(/([^{}/]+)\{([^{}]*)\}/g)) {
+    const sel = m[1]!.trim().replace(/\s+/g, ' ')
+    if (!sel || sel.startsWith('@')) continue
+    const decls: Record<string, string> = {}
+    for (const d of m[2]!.matchAll(/(?:^|[;{\s])([-a-z0-9]+)\s*:\s*([^;}]+)/gi)) {
+      decls[d[1]!.toLowerCase()] = d[2]!.trim()
+    }
+    out.push({ sel, parts: sel.split(',').map((s) => s.trim()).filter(Boolean), decls })
+  }
+  return out
+}
+
 /** Every context a custom property can resolve in: a bare `:root`, or a pure
  *  attribute-selector block (`[data-skin="hc"][data-theme="light"]`). Derived
  *  from the file rather than listed, so a skin block added to it is checked
