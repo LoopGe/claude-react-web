@@ -22,7 +22,7 @@ import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useMergedRef } from '../utils/mergedRef'
 import { Overlay } from './Overlay'
-import { IconMessageCircle, IconCheckSquare, IconSquare, IconCircleDot, IconCircle, IconX } from './icons/ToolIcons'
+import { IconMessageCircle, IconCheckSquare, IconSquare, IconCircleDot, IconCircle, IconMinus } from './icons/ToolIcons'
 
 /** Narrowed to the question variant of the union. */
 type QuestionRequest = Extract<PermissionRequest, { kind: 'question' }>
@@ -289,7 +289,7 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
           aria-label="Minimize"
           title="Minimize — reopen later from the question card in the transcript"
         >
-          <IconX size={14} />
+          <IconMinus size={14} />
         </button>
       </div>
 

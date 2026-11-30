@@ -22,7 +22,7 @@ import { ContextMenu } from './ContextMenu'
 import type { FloatingDismissReason } from '../hooks/floating-surface-registry'
 import { HoverHint } from './HoverHint'
 import { PLAN_TOOL_NAMES } from '../constants/toolNames'
-import { IconClipboardList, IconLock, IconX } from './icons/ToolIcons'
+import { IconClipboardList, IconLock, IconMinus } from './icons/ToolIcons'
 
 /** Narrowed to the permission variant of the union. The question variant
  *  is rendered by `<QuestionDialog />` instead. */
@@ -255,7 +255,7 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
               onMinimize()
             }}
           >
-            <IconX size={14} />
+            <IconMinus size={14} />
           </button>
         )}
       </div>
