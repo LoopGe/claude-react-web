@@ -109,9 +109,13 @@ const callAutoCompact = (session: Session, pressure?: Pressure | null) =>
   (sm as unknown as { maybeAutoCompact(session: Session, pressure?: Pressure | null): Promise<void> })
     .maybeAutoCompact(session, pressure)
 
-const callManualCompact = (session: Session, instructions?: string) =>
-  (sm as unknown as { runManualCompact(session: Session, instructions?: string): Promise<void> })
-    .runManualCompact(session, instructions)
+const callManualCompact = (session: Session, instructions?: string) => {
+  // Mimic the spawn binding: record the request, then drive the consumer that
+  // reads it (defer-consume: the consumer clears the field only when it starts).
+  session.manualCompactRequest = { instructions }
+  return (sm as unknown as { runManualCompact(session: Session): Promise<void> })
+    .runManualCompact(session)
+}
 
 // Pressure that crosses a 50-token threshold (90/100) — fires the compact.
 const OVER_THRESHOLD: Pressure = { totalTokens: 90, maxTokens: 100, model: 'test-model', autoCompactThreshold: 50 }
@@ -215,6 +219,31 @@ describe('PreCompact host seam (manager, pre-summarization)', () => {
       trigger: 'manual', custom_instructions: null,
     }))
     expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('HOOK-INSTR')
+  })
+
+  it('interrupt cancels a pending manual compact request', async () => {
+    const { id, live } = await createNativeSession()
+    live.manualCompactRequest = { instructions: 'keep X' }
+    await sm.interrupt(id)
+    expect(live.manualCompactRequest).toBeUndefined()
+  })
+
+  it('a busy skip preserves the request; the next idle settle consumes it', async () => {
+    const { live } = await createNativeSession()
+    live.handle.compactInPlace = vi.fn(async () => {})
+    live.manualCompactRequest = { instructions: 'keep X' }
+    live.pendingTurns = 1 // phaseOf reads working — the idle gate must skip
+    const consume = (sm as unknown as { runManualCompact(session: Session): Promise<void> }).runManualCompact
+
+    await consume.call(sm, live)
+    // Skipped, NOT consumed: the request survives for the next settle.
+    expect(live.manualCompactRequest).toEqual({ instructions: 'keep X' })
+    expect(summarizeForCompact).not.toHaveBeenCalled()
+
+    live.pendingTurns = 0 // idle now
+    await consume.call(sm, live)
+    expect(live.manualCompactRequest).toBeUndefined() // consumed at start
+    expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('keep X')
   })
 })
 

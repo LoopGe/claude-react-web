@@ -9796,6 +9796,37 @@ describe('NativeSession plugin hooks', () => {
       await session.destroy()
     }
   }, 30_000)
+
+  it('a first-turn /compact keeps the SessionStart seed in model history but excludes the control prompt', async () => {
+    const dir = await tempDir('native-compact-seed-')
+    const entry = await makePluginEntry(dir, 'demo')
+    const ssCmd = `echo '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"ss-context","initialUserMessage":"ss-seed"}}'`
+    await writePluginHooks(entry, {
+      hooks: { SessionStart: [{ hooks: [{ type: 'command', command: ssCmd, shell: 'bash' }] }] },
+    })
+    const provider = new NativeProvider({ stateDir: dir, ports: portsWithPlugins(dir, [entry]) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([textTurn('ok')], requests)
+    const session = provider.createSession({ id: 'compact-seed', cwd: dir })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      // The control turn runs no model round; the hook seed/context must still
+      // enter model history (the control prompt must not). A following ordinary
+      // turn proves it: seed + context present, /compact absent.
+      session.enqueueUserMessage(userMsg('/compact') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      session.enqueueUserMessage(userMsg('next-prompt') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2))
+      const wire = JSON.stringify(requests.at(-1)!.messages)
+      expect(wire).toContain('ss-seed')
+      expect(wire).toContain('ss-context')
+      expect(wire).toContain('next-prompt')
+      expect(wire).not.toContain('/compact')
+    } finally {
+      await session.destroy()
+    }
+  }, 30_000)
 })
 
 // ── Plugin MCP (plugin parity T5) ───────────────────────────────────────────

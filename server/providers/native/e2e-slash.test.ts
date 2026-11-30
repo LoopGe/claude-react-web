@@ -30,6 +30,7 @@ import type { CanonicalEvent } from './canonical.js'
 import { BUILTIN_COMMANDS } from './commands.js'
 import { loadNativeSessionLogSync } from './session-log/log.js'
 import { neutralEventsOf } from './session-log/neutral-read.js'
+import { historyFromEvents } from './session-log/replay.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 
 // The /compact integration tests drive the manager's REAL in-place compaction
@@ -714,6 +715,10 @@ describe('native /compact control action', () => {
       expect(result.duration_ms).toBeGreaterThanOrEqual(100)
       expect(result.terminal_reason).toBe('aborted_streaming')
       expect(requests).toHaveLength(0)
+      // The interrupted control turn's durable /compact event is marked, so a
+      // resume-shaped replay excludes it from model history (no dangling prompt).
+      const replayed = historyFromEvents(neutralEventsOf(loadNativeSessionLogSync(stateDir, 'compact-abort')!))
+      expect(JSON.stringify(replayed)).not.toContain('/compact')
     } finally {
       await session.destroy()
     }
@@ -776,6 +781,11 @@ describe('native /compact control action', () => {
       expect(neutralEventsOf(snapshot!).some((e) => e.type === 'session/compact' && e.data.text === 'MOCK SUMMARY')).toBe(true)
     }, { timeout: 5000 })
     expect(rawUserEvents(stateDir, id).map((e) => e.text)).toEqual(['hello', '/compact'])
+    // The control turn's durable user event is marked isLocalCommand: replay
+    // excludes it from model history (the render face still shows the turn).
+    const compactUserEvent = neutralEventsOf(loadNativeSessionLogSync(stateDir, id)!)
+      .find((e) => e.type === 'user/message' && JSON.stringify(e.data.content).includes('/compact'))
+    expect((compactUserEvent!.data as { isLocalCommand?: boolean }).isLocalCommand).toBe(true)
     // D8: one summary identity for both halves — the live summary frame and
     // the durable compact event share summaryUuid; the boundary frame keeps
     // the event uuid (distinct from the summary). The retain marker fences
@@ -881,7 +891,7 @@ describe('native /compact control action', () => {
     unsubscribe()
   }, 20000)
 
-  it('input queued BEHIND /compact keeps the session working: compaction skips (auto-path gating)', async () => {
+  it('input queued BEHIND /compact defers compaction to the next idle settle (request survives the busy skip)', async () => {
     const { project, stateDir } = await makeEnv()
     const fx = await makeFixture(stateDir)
     const id = await createSession(fx, project)
@@ -892,19 +902,23 @@ describe('native /compact control action', () => {
 
     fx.scripts.push(textTurn('first reply'), textTurn('next reply'))
     await fx.sm.send(id, 'hello') // parked on the gate — turn in flight
-    await fx.sm.send(id, '/compact') // queued, then…
+    await fx.sm.send(id, '/compact 保留 API 决策') // queued, then…
     await fx.sm.send(id, 'next') // …queued BEHIND the control turn
     release()
 
     await vi.waitFor(() => {
       expect(frames.filter((f) => f.type === 'result')).toHaveLength(3)
     }, { timeout: 5000 })
-    // The idle gate refused the compact (queued input) — exactly the
-    // auto-compact behavior; the next turn ran against uncompacted history.
-    expect(summarizeForCompact).not.toHaveBeenCalled()
-    expect(frames.some((f) => f.subtype === 'compact_boundary')).toBe(false)
+    // The control turn's own settle is busy (next queued behind) so the idle
+    // gate skips — but the request SURVIVES and retries at next's idle settle.
+    // The next turn still ran against uncompacted history (compact runs after).
     expect(fx.requests).toHaveLength(2)
     expect(JSON.stringify(fx.requests[1].messages)).toContain('first reply')
+    await vi.waitFor(() => {
+      expect(frames.some((f) => f.subtype === 'compact_boundary')).toBe(true)
+    }, { timeout: 5000 })
+    expect(summarizeForCompact).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('保留 API 决策')
     unsubscribe()
   }, 20000)
 })

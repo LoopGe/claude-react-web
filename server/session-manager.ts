@@ -4995,6 +4995,9 @@ export class SessionManager {
   async interrupt(id: string, opts?: { cancelQueued?: boolean }): Promise<number> {
     const s = this.requireLive(id)
     this.cancelPendingSend(id, 'interrupt')
+    // A pending manual /compact request is user intent the Stop cancels: drop
+    // it so the interrupted control turn's settle does not compact anyway.
+    s.manualCompactRequest = undefined
     const startedAt = Date.now()
     log.info(
       `[session ${id}] interrupt requested — pendingTurns=${s.pendingTurns}, ` +
@@ -6356,20 +6359,28 @@ export class SessionManager {
    *  appended divider/summary, same session id, history retained — minus the
    *  pressure gate and the nativeAutoCompact policy toggle: an explicit user
    *  request compacts regardless of context fullness. The idle/degraded/
-   *  in-flight guards are identical to maybeAutoCompact's: a session that is
-   *  working (queued input behind the control turn included) skips, exactly
-   *  like the auto path. `focusInstructions` are the command's trailing
-   *  arguments (absent for a bare `/compact` and for the auto path). */
-  private async runManualCompact(s: Session, focusInstructions?: string): Promise<void> {
+   *  in-flight guards are identical to maybeAutoCompact's. DEFER-CONSUME: the
+   *  request is read from `s.manualCompactRequest` and cleared only when
+   *  compaction actually starts; a busy-guard skip (e.g. input queued behind the
+   *  control turn keeps the session working) leaves it pending so the next idle
+   *  settle retries it — the user's typed focus instructions survive the common
+   *  busy case. interrupt() clears the request (user cancel). Residuals: a
+   *  post-start abort (post-summarize phase recheck / summarize failure / hook
+   *  block) consumes the request without retry, and the retry fires only at a
+   *  turn settle, so a non-turn idle transition (terminal exit) does not retry. */
+  private async runManualCompact(s: Session): Promise<void> {
+    const request = s.manualCompactRequest
+    if (!request) return
     if (this.sessions.get(s.id) !== s) return
     if (this.transcriptStores.get(s.id)?.degraded === true) return
     const compactInPlace = s.handle.compactInPlace
     if (!compactInPlace) return
     if (this.phaseOf(s) !== 'idle') return
     if (s.autoCompacting) return
+    s.manualCompactRequest = undefined
     s.autoCompacting = true
     const operation = this.runInPlaceCompact(
-      s, compactInPlace, s.lastContextUsage?.totalTokens ?? 0, 'manual', undefined, focusInstructions,
+      s, compactInPlace, s.lastContextUsage?.totalTokens ?? 0, 'manual', undefined, request.instructions,
     )
     const tracked = operation.finally(() => {
       s.autoCompacting = false
@@ -12451,14 +12462,13 @@ export class SessionManager {
           // so the pump has finished clearing `turnActive` / `pendingTurns` /
           // `workingSince` — phaseOf must read 'idle'. A `/compact` control
           // turn's recorded request (manualCompactRequest, focus instructions
-          // included) wins over the pressure-gated auto trigger and is consumed
-          // here; both run under the same idle gating. Fire-and-forget: a failed
-          // compact is logged and the session keeps running.
+          // included) wins over the pressure-gated auto trigger. The consumer
+          // clears the request only when compaction starts; a busy skip leaves
+          // it pending for the next settle (defer-consume retry). Fire-and-
+          // forget: a failed compact is logged and the session keeps running.
           setImmediate(() => {
-            const request = s.manualCompactRequest
-            if (request) {
-              s.manualCompactRequest = undefined
-              void this.runManualCompact(s, request.instructions).catch((err) => {
+            if (s.manualCompactRequest) {
+              void this.runManualCompact(s).catch((err) => {
                 log.warn(`[session ${s.id}] manual compact failed:`, err)
               })
               return

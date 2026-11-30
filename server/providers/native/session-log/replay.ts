@@ -141,6 +141,12 @@ export function historyFromEvents(events: readonly NativeSessionEvent[]): Reques
         break
       case 'user/message':
         if (isSidechainEvent(event)) break
+        // A local control action (the /compact control turn) is not a model
+        // prompt: excluding it here keeps model history and getCompactionHistory
+        // (the same function) free of a dangling control invocation, matching
+        // the live control branch which never pushes it. The render face
+        // (projectNativeEventToSdkLine) still shows the turn.
+        if (event.data.isLocalCommand) break
         // The event-level isCompactSummary marker is durable metadata, not a
         // model-message field; the clean UserMessage carries role/id/content/
         // source only.

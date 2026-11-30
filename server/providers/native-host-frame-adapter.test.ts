@@ -581,6 +581,19 @@ describe('projectNativeEventToSdkLine — history read seam (T13)', () => {
     expect(line.isCompactSummary).toBe(true)
   })
 
+  it('a local-command user event still renders for the UI (model exclusion is replay-only)', () => {
+    // isLocalCommand excludes the event from MODEL history (historyFromEvents),
+    // not from the transcript render face — the user still sees the /compact turn.
+    const event: NativeSessionEvent = {
+      type: 'user/message', seq: 1, time: TIME, parentToolUseId: null,
+      data: { role: 'user', id: brandString<'MessageId'>('u3'), content: [{ type: 'text', text: '/compact keep X' }], source: { kind: 'user' }, isLocalCommand: true },
+    }
+    const line = projectNativeEventToSdkLine(event, SESSION) as Record<string, any>
+    expect(line).not.toBeNull()
+    expect(line.type).toBe('user')
+    expect(JSON.stringify(line.message.content)).toContain('/compact keep X')
+  })
+
   it('projects an assistant/message with msg_<uuid> id, rawStopReason and usage', () => {
     const message = createAssistantMessage({
       content: [{ type: 'text', text: 'done' }, { type: 'tool-call', id: brandString<'ToolCallId'>('t1'), name: 'Read', arguments: '{"file":"a"}' }],

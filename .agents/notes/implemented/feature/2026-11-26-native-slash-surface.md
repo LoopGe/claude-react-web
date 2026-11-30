@@ -273,17 +273,14 @@ and adds no new threshold policy or presentation.
 
 ## Deferred
 
-- **Live/replay model-history divergence on a skipped/failed compact.** The
-  control `/compact` user event is durable and replays into model history on
-  resume, but the live control branch never pushes it to the in-memory model
-  history. When compaction skips or fails, a resume re-introduces a dangling
-  `/compact` turn the live model never saw. Benign — the next successful
-  compaction restarts history past it — but live ≠ replay until a neutral
-  replay-exclusion marker (a `local_command` equivalent) restores parity.
-- **One-shot manual request silently dropped when idle gating skips.** The
-  success result (`'Compaction requested.'`) over-promises when the post-settle
-  guards skip the flow. Consider deferring flag consumption until the guards
-  pass, or a clearer skipped result.
+- ~~**Live/replay model-history divergence on a skipped/failed compact.**~~
+  RESOLVED — a neutral `isLocalCommand` marker excludes the control event from
+  model-history replay (render face keeps it); see
+  [native compact request lifecycle + replay](../bug-fix/2026-11-30-native-compact-request-lifecycle-and-replay.md).
+- ~~**One-shot manual request silently dropped when idle gating skips.**~~
+  RESOLVED — defer-consume: the request survives a busy skip and retries at the
+  next idle settle; interrupt cancels it. See the same note (residuals: post-start
+  abort and non-turn idle transitions).
 - ~~**`/compact [instructions]` arguments are ignored.**~~ RESOLVED — the
   trailing arguments now ride the control action to the host summarizer as
   focus instructions (CLI Ryt merge with PreCompact stdout); see

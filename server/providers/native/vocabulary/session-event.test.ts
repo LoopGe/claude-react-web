@@ -197,8 +197,9 @@ function assertNever(value: never): never {
  *  no-op, but the ambient narrowing reads must not execute at runtime). */
 function _narrowingPin(event: NativeSessionEvent): void {
   if (event.type === 'user/message') {
-    expectTypeOf(event.data).toEqualTypeOf<UserMessage & { isCompactSummary?: true }>()
+    expectTypeOf(event.data).toEqualTypeOf<UserMessage & { isCompactSummary?: true; isLocalCommand?: true }>()
     expectTypeOf(event.data.isCompactSummary).toEqualTypeOf<true | undefined>()
+    expectTypeOf(event.data.isLocalCommand).toEqualTypeOf<true | undefined>()
   }
   if (event.type === 'assistant/message') {
     expectTypeOf(event.data.message).toEqualTypeOf<AssistantMessage>()

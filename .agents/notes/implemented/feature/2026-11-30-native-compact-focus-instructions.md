@@ -86,10 +86,9 @@ The builtin catalog row advertises `argumentHint: '[instructions]'`.
   a shared slash-grammar gate in `trySteerMessage` keeps slash invocations on
   the normal queue so turn-start interception owns them; see
   [steering bypasses slash invocations](../bug-fix/2026-11-30-steering-slash-invocation-bypass.md).
-- **One-shot request drop now carries typed text.** The slash-surface note's
-  "one-shot manual request silently dropped when idle gating skips" deferred
-  item stands; the dropped payload is now the user's focus instructions, not
-  a bare flag.
+- ~~**One-shot request drop now carries typed text.**~~ RESOLVED — defer-consume
+  retry preserves the request (focus instructions included) across a busy skip;
+  see [native compact request lifecycle + replay](../bug-fix/2026-11-30-native-compact-request-lifecycle-and-replay.md).
 
 ## Testing
 

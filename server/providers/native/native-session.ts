@@ -2771,6 +2771,16 @@ export class NativeSession implements NativeSessionCore {
       let appendedInitialMessages: RequestMessage[] = []
       let initialMessagesOwned = false
       let rawAppended = false
+      // `/compact` control-action flag: the user branch's catalog discovery sets
+      // it; the shared tail routes the control turn (no model round). Outer-scoped
+      // so the catch restore can read it too — a control turn's prompt never
+      // enters model history, even when the turn is interrupted. A wake turn
+      // (never /compact) reads false and takes the model-turn path.
+      let compactControl = false
+      // The control turn's prompt message (reference identity): excluded from
+      // model history while the hook-supplied seed/context riding initialMessages
+      // still belongs there. Set only for a compact control turn.
+      let controlPromptMessage: RequestMessage | undefined
       let pauseForDurableRetry = false
       let pauseEnqueueGeneration = 0
       // The success-path TurnResult; stays null on the catch path (interrupt /
@@ -2805,12 +2815,8 @@ export class NativeSession implements NativeSessionCore {
         // the feature off.
         if (this.memorySettings.autoMemoryEnabled !== false) await this.memorySettingsSeed
         let turnSkillView: NativeSkillInvocationView | undefined
-        // `/compact` control-action flag: the user branch's catalog discovery
-        // sets it; the shared tail reads it to route the control turn (no model
-        // round). Hoisted to the try scope so a wake turn — never /compact —
-        // reads false and takes the model-turn path. The focus instructions
-        // ride alongside: the control turn delivers them to requestCompact.
-        let compactControl = false
+        // The focus instructions ride alongside the outer-scoped compactControl
+        // flag: the control turn delivers them to requestCompact.
         let compactInstructions: string | undefined
         // Branch on `pending` so the user branch narrows it to non-null;
         // pending === null ⇔ wake !== null by the construction above.
@@ -3034,7 +3040,9 @@ export class NativeSession implements NativeSessionCore {
             // The persisted content is already neutral (adapter-projected input,
             // PDF model forms assigned); wrap it as an identified user message for
             // the turn loop — no SDK→neutral bridge (T13).
-            initialMessages = [createUserMessage({ content: persisted.content as ContentBlock[], source: { kind: 'user' } })]
+            const turnUserMessage = createUserMessage({ content: persisted.content as ContentBlock[], source: { kind: 'user' } })
+            initialMessages = [turnUserMessage]
+            if (compactControl) controlPromptMessage = turnUserMessage
             this.log.append({
               type: 'user/message',
               time: Date.parse(timestamp),
@@ -3044,6 +3052,9 @@ export class NativeSession implements NativeSessionCore {
                 id: brandString<'MessageId'>(next.id!),
                 content: persisted.content as ContentBlock[],
                 source: { kind: 'user' },
+                // A local control action is excluded from model-history replay
+                // (the render face still shows the turn).
+                ...(compactControl ? { isLocalCommand: true as const } : {}),
               },
             })
             for (const reservation of pending.pdfReservations ?? []) this.pdfBudgets.confirm(reservation)
@@ -3122,11 +3133,22 @@ export class NativeSession implements NativeSessionCore {
           // materialization runs) while isEmptyResultFrame classifies it empty
           // and the client suppresses the turn footer — the compact boundary +
           // summary are the visible outcome, not an `ok · 0 turns` row.
+          // A Stop that landed BEFORE the request is recorded (the turn parked
+          // at flush/discovery) must not leave a request to compact at settle —
+          // check abort first; the manager's interrupt() clear covers the
+          // record-then-interrupt ordering.
+          if (turnAbort.signal.aborted) throw new Error('interrupted by user')
           await this.opts.requestCompact?.(compactInstructions)
           // A Stop can land while the host callback is in flight. Throw into
           // the shared catch so the control turn settles as the interrupted
           // turn it is (one terminal frame), never as a completed one.
           if (turnAbort.signal.aborted) throw new Error('interrupted by user')
+          // The control prompt stays out of model history, but hook-supplied
+          // SessionStart seed / UserPromptSubmit context riding initialMessages
+          // still belongs there (a first-turn /compact must not discard them).
+          if (controlPromptMessage) {
+            this.history.push(...initialMessages.filter((m) => m !== controlPromptMessage))
+          }
           this.output.push({
             type: 'result',
             sessionId: this.opts.id,
@@ -3268,7 +3290,14 @@ export class NativeSession implements NativeSessionCore {
         // prompt at the FIFO head. Once raw append succeeds, later failures
         // restore exactly the appended prefix (raw plus any appended skill),
         // unless runTurn already took ownership of that same prefix.
-        if (!initialMessagesOwned) this.history.push(...appendedInitialMessages)
+        // A control turn's prompt is a local action, not a model prompt: exclude
+        // just it from the restore (matches the replay exclusion), keeping the
+        // hook-supplied seed/context that ride appendedInitialMessages.
+        if (!initialMessagesOwned) {
+          this.history.push(...(controlPromptMessage
+            ? appendedInitialMessages.filter((m) => m !== controlPromptMessage)
+            : appendedInitialMessages))
+        }
         // The durable-retry pause is a USER-prompt contract (a parked head
         // retried by a fresh enqueue); a wake turn has no host prompt to park.
         if (pending !== null) {

@@ -88,6 +88,20 @@ describe('neutral replay', () => {
     expect(messages[3].content).toEqual([{ type: 'text', text: 'WRAPPED GUIDANCE' }])
   })
 
+  it('excludes a local-command user event from model history (isLocalCommand)', () => {
+    // The /compact control turn is a local action, not a model prompt: its
+    // durable user event is marked so replay (and getCompactionHistory, the
+    // same function) never feeds the model a dangling control invocation.
+    const localCmd: NativeSessionEvent = {
+      type: 'user/message', seq: 1, time: TIME, parentToolUseId: null,
+      data: { role: 'user', id: msgId('u1'), content: [{ type: 'text', text: '/compact keep X' }], source: { kind: 'user' }, isLocalCommand: true },
+    }
+    const events = [context(0, 'ctx'), localCmd, user(2, 'real prompt'), assistant(3, [text('reply')])]
+    const history = historyFromEvents(events)
+    expect(roles(history)).toEqual(['user', 'user', 'assistant'])
+    expect(JSON.stringify(history)).not.toContain('/compact')
+  })
+
   it('ignores subagent descriptors without producing history or splitting tool results', async () => {
     const events = [
       user(0, 'go'),

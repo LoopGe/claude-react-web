@@ -73,8 +73,12 @@ export interface SessionEventMap {
    *  marker the v1/v2 `user` event carries for a seeded compaction summary;
    *  it rides the data payload (not the message source) so the closed
    *  MessageSource union stays the four core kinds, and the legacy projection
-   *  maps it back to the top-level `isCompactSummary` flag losslessly. */
-  'user/message': UserMessage & { isCompactSummary?: true }
+   *  maps it back to the top-level `isCompactSummary` flag losslessly.
+   *  `isLocalCommand` marks a local control action (the /compact control turn):
+   *  model-history replay (historyFromEvents) skips it so the model never sees
+   *  a dangling control invocation, while the transcript render face still
+   *  shows the turn. v3-only — legacy v1/v2 logs carry no such marker. */
+  'user/message': UserMessage & { isCompactSummary?: true; isLocalCommand?: true }
   /** One settled assistant message plus its packed streaming history
    *  (v1/v2 `assistant` event). `interrupted` marks a partial turn.
    *  `rawStopReason` carries the API stop reason VERBATIM (the v1/v2
