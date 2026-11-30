@@ -102,20 +102,22 @@ describe('MentionCardRow + real useMentionStatValue integration', () => {
   })
 
   it('session switch drops the old session state and re-probes the same path fresh under the new id', async () => {
-    // s1 answers x.md as a DIRECTORY → folder glyph (svg) proves the s1 stats
-    // landed; after the switch the fallback (letter glyph) must return first.
+    // s1 answers x.md as a DIRECTORY → the dir state class proves the s1 stats
+    // landed; after the switch the fallback (unknown state) must return first.
+    // (The glyph itself is no longer a state proxy: FileGlyph draws an svg for
+    // every common format, so only the row's state class distinguishes.)
     fetchMock.mockImplementationOnce((_url: string, init?: RequestInit) => {
       const { paths } = JSON.parse(String(init?.body)) as { paths: string[] }
       return Promise.resolve(jsonResponse({ stats: paths.map((p) => ({ path: p, exists: true, isDir: true })) }))
     })
     const { container, rerender } = render(<Harness sessionId="s1" mentions={[{ path: 'x.md', dir: false }]} />)
     await tick()
-    expect(container.querySelector('.file-glyph svg')).not.toBeNull() // s1 state landed
+    expect(container.querySelector('.mention-card')!.className).toContain('mention-card-dir') // s1 state landed
 
     rerender(<Harness sessionId="s2" mentions={[{ path: 'x.md', dir: false }]} />)
     await tick()
-    // The known s1 dir hint is GONE (reset): fallback = letter glyph, no svg.
-    expect(container.querySelector('.file-glyph svg')).toBeNull()
+    // The known s1 dir hint is GONE (reset): fallback = unknown state, no dir class.
+    expect(container.querySelector('.mention-card')!.className).not.toContain('mention-card-dir')
     // The null-check and the count-of-2 falsify JOINTLY: the null-check is read
     // BEFORE the re-probe resolves (afterwards a fresh non-dir answer masks a
     // leaked s1 hint), and the count is what proves the batch actually fired
@@ -158,7 +160,7 @@ describe('MentionCardRow + real useMentionStatValue integration', () => {
     const { container } = render(<Harness sessionId="s1" mentions={[{ path: 'docs', dir: false }]} />)
     await tick()
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(container.querySelector('.file-glyph svg')).not.toBeNull()
+    expect(container.querySelector('.mention-card')!.className).toContain('mention-card-dir')
 
     act(() => {
       hubState.listeners.get('s1')?.({ kind: 'git-snapshot' })

@@ -44,13 +44,15 @@ describe('MentionCardRow', () => {
     const cards = container.querySelectorAll('.mention-card')
     expect(cards.length).toBe(2)
     expect(cards[0]!.querySelector('.file-card-name')!.textContent).toBe('a.md')
-    expect(cards[0]!.querySelector('.file-glyph')!.textContent).toBe('M')
+    // a.md renders its OWN drawn markdown mark (FileGlyph's drawn glyphs
+    // replaced the extension letter tile, 8d0a37e2), never the folder glyph.
+    expect(cards[0]!.querySelector('.file-glyph svg.file-glyph-svg')).not.toBeNull()
     // First occurrence wins for the dir marker: a.md's second (dir:true) hit
     // is dropped, so a.md stays a plain file card and b.txt (dir:true) carries
-    // the state marker + the folder glyph (an svg, not a letter).
+    // the state marker + the folder glyph.
     expect(cards[0]!.className).not.toContain('mention-card-dir')
     expect(cards[1]!.className).toContain('mention-card-dir')
-    expect(cards[1]!.querySelector('.file-glyph svg')).not.toBeNull()
+    expect(cards[1]!.querySelector('.file-glyph svg.lucide-folder')).not.toBeNull()
   })
 
   it('known-existing file: dir subtitle; known dir: folder glyph + parent subtitle; missing: Not found + muted', () => {
@@ -74,29 +76,31 @@ describe('MentionCardRow', () => {
     const cards = container.querySelectorAll('.mention-card')
     expect(cards.length).toBe(4)
     // a.md sits at the cwd root (no dir segment) → '.' fallback subtitle,
-    // letter glyph, no state classes.
+    // its own file mark, no state classes.
     expect(cards[0]!.querySelector('.file-card-sub')!.textContent).toBe('.')
-    expect(cards[0]!.querySelector('.file-glyph')!.textContent).toBe('M')
+    expect(cards[0]!.querySelector('.file-glyph svg.file-glyph-svg')).not.toBeNull()
     expect(cards[0]!.className).not.toContain('mention-card-dir')
     expect(cards[0]!.className).not.toContain('mention-card-missing')
-    // docs/deep is a known dir → folder glyph (svg inside .file-glyph) and
-    // its PARENT ('docs', not 'docs/deep') as the subtitle.
+    // docs/deep is a known dir → folder glyph and its PARENT ('docs', not
+    // 'docs/deep') as the subtitle — the folder REPLACES the file mark.
     expect(cards[1]!.className).toContain('mention-card-dir')
-    expect(cards[1]!.querySelector('.file-glyph svg')).not.toBeNull()
+    expect(cards[1]!.querySelector('.file-glyph svg.lucide-folder')).not.toBeNull()
+    expect(cards[1]!.querySelector('.file-glyph svg.file-glyph-svg')).toBeNull()
     expect(cards[1]!.querySelector('.file-card-sub')!.textContent).toBe('docs')
-    // gone.md is known-missing → muted state, 'Not found', and the letter
-    // glyph is KEPT (the folder suppression only applies to live dirs).
+    // gone.md is known-missing → muted state, 'Not found', and the file mark
+    // is KEPT (the folder suppression only applies to live dirs).
     expect(cards[2]!.className).toContain('mention-card-missing')
     expect(cards[2]!.className).not.toContain('mention-card-dir')
     expect(cards[2]!.querySelector('.file-card-sub')!.textContent).toBe('Not found')
-    expect(cards[2]!.querySelector('.file-glyph')!.textContent).toBe('M')
+    expect(cards[2]!.querySelector('.file-glyph svg.file-glyph-svg')).not.toBeNull()
+    expect(cards[2]!.querySelector('.file-glyph svg.lucide-folder')).toBeNull()
     // The Task 3 deferred combo: probed { exists: false, isDir: true } on a
     // dir-marked mention must render NOT-FOUND behavior, not the folder glyph
     // — the dir suppression branches on `!missing`.
     expect(cards[3]!.className).toContain('mention-card-missing')
     expect(cards[3]!.className).not.toContain('mention-card-dir')
-    expect(cards[3]!.querySelector('.file-glyph svg')).toBeNull()
-    expect(cards[3]!.querySelector('.file-glyph')!.textContent).toBe('M')
+    expect(cards[3]!.querySelector('.file-glyph svg.lucide-folder')).toBeNull()
+    expect(cards[3]!.querySelector('.file-glyph svg.file-glyph-svg')).not.toBeNull()
     expect(cards[3]!.querySelector('.file-card-sub')!.textContent).toBe('Not found')
   })
 
