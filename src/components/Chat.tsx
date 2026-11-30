@@ -618,6 +618,14 @@ export const Chat = memo(function Chat({
   // never touches the live store or the scroll invariants.
   const [outlinePreviewUuid, setOutlinePreviewUuid] = useState<string | null>(null)
   const outlinePreviewPresence = usePresenceValue(outlinePreviewUuid)
+  // Stable target identity: `useMessagePreview` refetches on target identity,
+  // so an inline object would abort/reload the page on every Chat render.
+  const outlinePreviewTarget = useMemo<MessagePreviewTarget | null>(
+    () => (outlinePreviewPresence.value
+      ? { kind: 'uuid', uuid: outlinePreviewPresence.value, query: '' }
+      : null),
+    [outlinePreviewPresence.value],
+  )
   const pinnedMessageRows = useMemo(
     () => mergeOutlineRows(outline, userMessages),
     [outline, userMessages],
@@ -2935,20 +2943,19 @@ export const Chat = memo(function Chat({
           ariaLabel="Question preview"
           open={!outlinePreviewPresence.isExiting}
           onClose={() => setOutlinePreviewUuid(null)}
-          renderCard={false}
         >
-          <aside className="panel-overlay-card session-preview-panel">
+          {outlinePreviewTarget && (
             <SessionSearchPreview
               sessionId={session.id}
               ariaLabel="Question preview"
               backLabel="Close preview"
-              target={{ kind: 'uuid', uuid: outlinePreviewPresence.value, query: '' }}
+              target={outlinePreviewTarget}
               toolGroupCards={effectiveToolGroupCards}
               autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
               cwd={session.cwd}
               onBack={() => setOutlinePreviewUuid(null)}
             />
-          </aside>
+          )}
         </Overlay>
       )}
 

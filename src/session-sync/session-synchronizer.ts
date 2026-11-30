@@ -956,20 +956,6 @@ export class SessionSynchronizer {
    *    tab's clear moved the universe between our attach and our read).
    *  Retry on either signal; the cap turns a server that never resets into
    *  a loud error instead of a spin. */
-  /** Whole-session prompt index (the pinned question dropdown). One small
-   *  whole-value GET per start/attach; a failure is silent — the dropdown
-   *  falls back to the loaded window rather than showing an error band. */
-  private async refetchOutline(run: SyncRunState): Promise<void> {
-    try {
-      const snapshot = await this.get<SessionOutlineSnapshot>(`/sessions/${this.sessionId}/outline`)
-      if (run.cancelled || this.run !== run) return
-      if (snapshot == null || typeof snapshot.generation !== 'number') return
-      this.store.dispatch({ type: 'OUTLINE_SNAPSHOT', snapshot })
-    } catch {
-      // Enhancement only: keep whatever outline the store already holds.
-    }
-  }
-
   private async fetchValidatedPage(
     run: SyncRunState,
     url: string,
@@ -988,6 +974,20 @@ export class SessionSynchronizer {
         (run.minGeneration != null && page.generation < run.minGeneration)
       if (!stale) return page
       if (retries >= 5) throw new Error('transcript generation moved')
+    }
+  }
+
+  /** Whole-session prompt index (the pinned question dropdown). One small
+   *  whole-value GET per start/attach; a failure is silent — the dropdown
+   *  falls back to the loaded window rather than showing an error band. */
+  private async refetchOutline(run: SyncRunState): Promise<void> {
+    try {
+      const snapshot = await this.get<SessionOutlineSnapshot>(`/sessions/${this.sessionId}/outline`)
+      if (run.cancelled || this.run !== run) return
+      if (snapshot == null || typeof snapshot.generation !== 'number') return
+      this.store.dispatch({ type: 'OUTLINE_SNAPSHOT', snapshot })
+    } catch {
+      // Enhancement only: keep whatever outline the store already holds.
     }
   }
 }
