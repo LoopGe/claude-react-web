@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
+import { hasNativeSessionLog } from './providers/native/session-log/log.js'
 import type { TaskOutputStore } from './task-output-store.js'
 import type { ProcessExitInfo } from './process-monitor.js'
 import type { AgentProvider, ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
@@ -841,6 +842,92 @@ describe('SessionManager', () => {
         await adopter.shutdown()
         __setConfigForTest({ authToken: before })
       }
+    })
+  })
+
+  describe('adopt-on-resume (Phase 3b)', () => {
+    const prevEnv = process.env.CLAUDE_CONFIG_DIR
+    let configDir: string
+    beforeEach(() => {
+      configDir = mkdtempSync(join(tmpdir(), 'sm-adopt-claude-'))
+      process.env.CLAUDE_CONFIG_DIR = configDir
+    })
+    afterEach(() => {
+      if (prevEnv === undefined) delete process.env.CLAUDE_CONFIG_DIR
+      else process.env.CLAUDE_CONFIG_DIR = prevEnv
+      rmRf(configDir)
+    })
+
+    function plant(id: string, lines: unknown[]): void {
+      const p = join(configDir, 'projects', 'proj')
+      mkdirSync(p, { recursive: true })
+      writeFileSync(join(p, `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+    }
+    const userLine = (uuid: string, text: string) => ({
+      type: 'user', uuid, timestamp: new Date().toISOString(),
+      message: { role: 'user', content: text }, parent_tool_use_id: null,
+    })
+    function claudeMeta(id: string) {
+      return {
+        id, provider: 'claude', cwd: TEST_CWD, createdAt: 1, lastActivityAt: 1,
+        lastTurnAt: 1, messageCount: 1, terminated: false, mcpServerNames: [],
+      }
+    }
+    const adopt = (m: unknown) =>
+      (sm as unknown as { adoptToNativeIfPossible(m: unknown): Promise<{ provider?: string }> }).adoptToNativeIfPossible(m)
+
+    it('with a token, a dormant claude session converts and flips to native', async () => {
+      const before = defaultConfig.authToken
+      const id = randomUUID()
+      plant(id, [userLine('u1', 'hello')])
+      store.upsert(claudeMeta(id) as never)
+      try {
+        __setConfigForTest({ authToken: 'tok' })
+        const flipped = await adopt(store.get(id))
+        expect(flipped.provider).toBe('native')
+        expect(store.get(id)?.provider).toBe('native')
+        expect(await hasNativeSessionLog(store.getDir(), id)).toBe(true)
+      } finally {
+        __setConfigForTest({ authToken: before })
+      }
+    })
+
+    it('tokenless keeps claude and writes no successor', async () => {
+      const before = defaultConfig.authToken
+      const id = randomUUID()
+      plant(id, [userLine('u1', 'hello')])
+      store.upsert(claudeMeta(id) as never)
+      try {
+        __setConfigForTest({ authToken: '' })
+        const kept = await adopt(store.get(id))
+        expect(kept.provider).toBe('claude')
+        expect(store.get(id)?.provider).toBe('claude')
+        expect(await hasNativeSessionLog(store.getDir(), id)).toBe(false)
+      } finally {
+        __setConfigForTest({ authToken: before })
+      }
+    })
+
+    it('a refused conversion keeps claude (lossless-by-refusal)', async () => {
+      const before = defaultConfig.authToken
+      const id = randomUUID()
+      plant(id, [userLine('u1', 'hello'), { type: 'mystery-line' }])
+      store.upsert(claudeMeta(id) as never)
+      try {
+        __setConfigForTest({ authToken: 'tok' })
+        const kept = await adopt(store.get(id))
+        expect(kept.provider).toBe('claude')
+        expect(await hasNativeSessionLog(store.getDir(), id)).toBe(false)
+      } finally {
+        __setConfigForTest({ authToken: before })
+      }
+    })
+
+    it('a native meta passes through untouched', async () => {
+      const id = randomUUID()
+      const meta = { ...claudeMeta(id), provider: 'native' }
+      const same = await adopt(meta)
+      expect(same.provider).toBe('native')
     })
   })
 

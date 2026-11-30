@@ -20,6 +20,14 @@
   align-items: center;
   gap: var(--space-1);
   overflow-x: auto;
+  /* The strip scrolls (wheel / trackpad / focus-into-view) but never shows
+     the OS scrollbar — same treatment as .session-nav-scroll (layout.css):
+     a native bar inside the modal header reads as foreign chrome. */
+  scrollbar-width: none;
+}
+
+.resource-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .resource-tab {

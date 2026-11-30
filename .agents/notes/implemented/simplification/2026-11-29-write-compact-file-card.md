@@ -124,6 +124,11 @@ pinned: `.file-glyph-inline` must declare `background: transparent` because
 the family classes carry the card-tile tint as well as the ink (equal
 specificity, won by index.css import order), while its double-class SVG
 rule out-specifies the card-sized `.file-glyph-svg` regardless of order.
+The tab strip also hides its native scrollbar (`scrollbar-width: none` +
+the `::-webkit-scrollbar` kill, the `.session-nav-scroll` treatment): with
+many tabs the OS bar rendered inside the modal header as foreign chrome.
+Scrolling itself is untouched — wheel/trackpad and focus-into-view still
+move the strip (browser-verified).
 
 ## Alternatives considered
 

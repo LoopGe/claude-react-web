@@ -199,7 +199,7 @@ two separable steps:
 
 Three work items, all decided in Phase 0:
 
-**Lazy adopt-on-resume (the DSH read/write-split precedent).** Unconverted
+**Lazy adopt-on-resume (SHIPPED 2026-11-30 — [record](../../implemented/feature/2026-11-30-native-adopt-on-resume.md); the DSH read/write-split precedent).** Unconverted
 claude sessions stay browsable/searchable through the existing history-reader
 projection (read-only, source untouched); the first resume/fork publishes a
 native v3 successor log non-overwriting (the CLI JSONL stays byte-identical),
@@ -498,6 +498,8 @@ credential-independent reads + a setup-required state (Phase 3).
   — Phase 2 (route a), shipped.
 - [Settings-file hooks opt-in bridge](../../implemented/feature/2026-11-30-settings-file-hooks-bridge.md)
   — Phase 3a, shipped.
+- [Lazy adopt-on-resume](../../implemented/feature/2026-11-30-native-adopt-on-resume.md)
+  — Phase 3b, shipped (known gaps documented in the record).
 - [Provider seam neutralization](../../implemented/architecture/2026-11-18-provider-seam-neutralization.md)
   — option C's "host stays SDK-shaped" consequence is what Phase 2 unwinds
   (route a now, route b later); the neutral core and its pins are unchanged.

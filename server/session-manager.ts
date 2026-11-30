@@ -189,6 +189,7 @@ import { extractMessageSearchSegments } from '../shared/search/extract.js'
 import { countMessageSearchMatches, locateMessageSearchMatch } from '../shared/search/segments.js'
 import type { MessageSearchHit } from '../shared/search-results.js'
 import type { ProviderRegistry } from './providers/registry.js'
+import { adoptClaudeSessionToNative } from './providers/native-adopt.js'
 import {
   emptyHooksConfig,
   formatHooksValidationErrors,
@@ -2332,6 +2333,12 @@ export class SessionManager {
     if (cwdMissing(meta.cwd)) {
       throw new HttpError(400, workingDirMissingMsg(meta.cwd!))
     }
+    // Phase 3b adopt-on-resume: AFTER the refusal gates (tombstone/cwd), a
+    // dormant claude session converts to native when native is usable (the
+    // live auth fact). A refusal keeps the claude path; the CLI transcript is
+    // never modified. Runs before the transcript probe so the probe reads the
+    // flipped provider's store.
+    meta = await this.adoptToNativeIfPossible(meta)
     // Ground-truth resume gate: probe the SDK's on-disk transcript FIRST.
     // `lastTurnAt` is only a fallible in-memory proxy (the pump sets it
     // solely on a real `result`, observed in THIS process) — it can be
@@ -2664,6 +2671,33 @@ export class SessionManager {
     return undefined
   }
 
+  /** Phase 3b lazy adopt-on-resume: a claude-provider session converts to
+   *  native on its first dormant resume/fork when native is usable — the
+   *  successor log is published non-overwriting and the meta flips; the CLI
+   *  JSONL stays byte-identical. Tokenless users keep the claude path (native
+   *  has no credential for them); a conversion refusal keeps claude too.
+   *  Idempotent: an already-published successor just flips the meta. */
+  private async adoptToNativeIfPossible(meta: SessionMeta): Promise<SessionMeta> {
+    if (meta.provider !== 'claude') return meta
+    // The manager's effective default INCLUDING any explicit override — a
+    // deployment pinned to claude must not migrate its sessions.
+    if (this.defaultProvider !== 'native') return meta
+    if (!this.store) return meta
+    const result = await adoptClaudeSessionToNative({
+      stateDir: this.store.getDir(),
+      id: meta.id,
+      cwd: meta.cwd,
+    })
+    if (!result.adopted) {
+      log.warn(`[session ${meta.id}] adopt-on-resume refused (staying claude): ${result.reason}`)
+      return meta
+    }
+    const flipped: SessionMeta = { ...meta, provider: 'native' }
+    this.store.upsert(flipped)
+    log.info(`[session ${meta.id}] adopt-on-resume: session is now native`)
+    return flipped
+  }
+
   /** Probe the SDK's on-disk transcript for a session.
    *
    *  `lastTurnAt` only proves *we once observed a `result` for this id in
@@ -2774,7 +2808,7 @@ export class SessionManager {
 
   private async doFork(id: string, opts?: ForkOpts): Promise<SessionInfo> {
     const live = this.sessions.get(id)
-    const meta = live ?? this.store?.get(id)
+    let meta = live ?? this.store?.get(id)
     if (!meta) throw new HttpError(404, `session ${id} not found`)
     this.assertTranscriptMutable(id)
     // Durable-aware (Task 5): a DORMANT source's holder is gone, so the sync
@@ -2817,6 +2851,15 @@ export class SessionManager {
         throw new HttpError(400, `session ${id} has no completed turn to fork from`)
       }
       resumeSessionAt = last.assistantUuid
+    }
+    // Phase 3b: AFTER the fork refusal gates (mutable/rebuild/Side Chat/
+    // completed-turn), a dormant claude source adopts to native before the
+    // probe + seed read; a live source forks on its own provider. When !live,
+    // meta IS the store's SessionMeta (opLock holds the id — the re-read is
+    // the same value, typed as the persistence shape the helper takes).
+    if (!live) {
+      const stored = this.store?.get(id)
+      if (stored) meta = await this.adoptToNativeIfPossible(stored)
     }
     // The lastTurnAt guard above only proves we once saw a `result` in
     // memory; it doesn't prove the SDK's transcript file is still on
