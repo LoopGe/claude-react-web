@@ -16,7 +16,7 @@
 //   sonnet = [low, medium, high, max]        (no xhigh)
 //   haiku / non-Claude = []                  (no effort support → hide chip)
 
-import type { EffortLevel } from '@anthropic-ai/claude-agent-sdk'
+import type { EffortLevel } from './sdk-shapes/index.js'
 
 const OPUS_LEVELS: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
 const SONNET_LEVELS: EffortLevel[] = ['low', 'medium', 'high', 'max']

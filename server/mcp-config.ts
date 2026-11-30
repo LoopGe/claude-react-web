@@ -12,12 +12,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type {
-  McpServerConfig,
-  McpStdioServerConfig,
-  McpSSEServerConfig,
-  McpHttpServerConfig,
-} from '@anthropic-ai/claude-agent-sdk'
+import type { McpServerConfig, McpStdioServerConfig, McpSSEServerConfig, McpHttpServerConfig } from '../shared/sdk-shapes/index.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import {
   UnauthorizedError,

@@ -6,7 +6,7 @@
 // SessionInfo) so that `server/ws.ts` and the rest of the server get
 // precise typing without pulling in `shared/` directly.
 
-import type { SDKMessage, SlashCommand } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage, SlashCommand } from '../shared/sdk-shapes/index.js'
 import type {
   PermissionDecisionSummary,
   PermissionRequestSnapshot,

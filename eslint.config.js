@@ -20,6 +20,9 @@ export default [
       'fixtures',
       'plugins',
       'packages',
+      // Vendored third-party type declarations (verbatim copies, provenance
+      // in each header) — not hand-written code; see scripts/vendor-sdk-types.mjs.
+      'shared/sdk-shapes',
       '.claude',
       '.superpowers',
       '.scratch/**',

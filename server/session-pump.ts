@@ -8,7 +8,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import type { FastModeState, SDKMessage, SlashCommand } from '@anthropic-ai/claude-agent-sdk'
+import type { FastModeState, SDKMessage, SlashCommand } from '../shared/sdk-shapes/index.js'
 import type { Session, SessionBroadcaster } from './session-types.js'
 import { endAllSubscribers } from './session-types.js'
 import type { ProviderSessionHandle } from './providers/types.js'

@@ -1,20 +1,7 @@
 // Type definitions extracted from session-manager.ts for modularity.
 // This file contains all public/internal interfaces and types.
 
-import type {
-  CanUseTool,
-  EffortLevel,
-  ElicitationResult,
-  FastModeState,
-  OnElicitation,
-  OnUserDialog,
-  PermissionMode,
-  PermissionResult,
-  PermissionUpdate,
-  SDKMessage,
-  SDKUserMessage,
-  UserDialogResult,
-} from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, EffortLevel, ElicitationResult, FastModeState, OnElicitation, OnUserDialog, PermissionMode, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage, UserDialogResult } from '../shared/sdk-shapes/index.js'
 import type { Pushable } from './pushable.js'
 import type { MemoryRoots } from './memory-permission.js'
 import type { SessionStore } from './persistence.js'

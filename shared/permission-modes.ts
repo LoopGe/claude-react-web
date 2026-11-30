@@ -9,7 +9,7 @@
 // time lockstep with @anthropic-ai/claude-agent-sdk: if the SDK adds, removes,
 // or renames a mode, tsc fails here instead of silently drifting.
 
-import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk'
+import type { PermissionMode } from './sdk-shapes/index.js'
 
 /** The permission modes this host offers in user-facing pickers. */
 export const USER_SELECTABLE_PERMISSION_MODES = [

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Session, SessionLiveFrame } from './session-types.js'
 import type { RpcPeer } from './app-plugins/rpc-peer.js'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import type { WsTranscriptRebased } from './ws-protocol.js'
 
 /** Outbound frame pushed host→plugin on a session subscription. Server-only.

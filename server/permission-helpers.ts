@@ -1,7 +1,7 @@
 // Utility functions for permission request handling.
 // Extracted from session-manager.ts for modularity and testability.
 
-import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
+import type { PermissionUpdate } from '../shared/sdk-shapes/index.js'
 import type {
   PendingPermission,
   PermissionRequestSnapshot,

@@ -12,7 +12,7 @@
 //   - persist() after decide/answerQuestion (session metadata updates)
 //   - setPermissionMode (session.permissionMode mutation)
 
-import type { CanUseTool, PermissionResult, PermissionMode } from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, PermissionResult, PermissionMode } from '../shared/sdk-shapes/index.js'
 import { randomUUID } from 'node:crypto'
 import type {
   PendingPermission,

@@ -1,7 +1,7 @@
 // Permission-related routes: list pending, decide, answer-question.
 
 import { Hono } from 'hono'
-import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk'
+import type { PermissionMode } from '../../shared/sdk-shapes/index.js'
 import { SessionManager } from '../session-manager.js'
 import { createLogger } from '../log.js'
 import { safeJson } from './index.js'

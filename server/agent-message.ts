@@ -1,4 +1,4 @@
-import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage, SDKUserMessage } from '../shared/sdk-shapes/index.js'
 import { fileHandleText } from '../shared/upload-handle.js'
 import type { FileBlock } from '../shared/attachments.js'
 import type { ResolvedFileAttachment } from '../shared/attachment-types.js'

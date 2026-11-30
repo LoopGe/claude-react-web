@@ -16,7 +16,7 @@
 // (see Options.onElicitation docs), which makes OAuth-gated MCP servers
 // unusable — that's the failure mode this broker exists to prevent.
 
-import type { ElicitationResult, OnElicitation } from '@anthropic-ai/claude-agent-sdk'
+import type { ElicitationResult, OnElicitation } from '../shared/sdk-shapes/index.js'
 import { randomUUID } from 'node:crypto'
 import type {
   ElicitationDecision,

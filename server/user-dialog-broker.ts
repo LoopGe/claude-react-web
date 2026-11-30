@@ -25,7 +25,7 @@
 // extracts them at park time and carries them on every resolved broadcast,
 // letting every tab evict from its transcript in one place.
 
-import type { OnUserDialog, UserDialogResult } from '@anthropic-ai/claude-agent-sdk'
+import type { OnUserDialog, UserDialogResult } from '../shared/sdk-shapes/index.js'
 import { randomUUID } from 'node:crypto'
 import {
   SUPPORTED_DIALOG_KINDS,

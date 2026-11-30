@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs'
-import type { AgentDefinition } from '@anthropic-ai/claude-agent-sdk'
+import type { AgentDefinition } from '../shared/sdk-shapes/index.js'
 import {
   LEGACY_INVALID_PERMISSION_MODE,
   isSdkAgentPermissionMode,

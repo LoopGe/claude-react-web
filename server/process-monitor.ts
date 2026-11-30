@@ -21,7 +21,7 @@
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk'
+import type { SpawnOptions, SpawnedProcess } from '../shared/sdk-shapes/index.js'
 import { createLogger } from './log.js'
 import { metrics } from './metrics.js'
 import { captureBirthTime, createJobForProcess, killTreeWin32, Win32JobError, type Win32Job } from './win32-job.js'

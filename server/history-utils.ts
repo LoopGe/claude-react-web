@@ -1,4 +1,4 @@
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { isTaskNotificationUserMessage, userMessageHasToolResult } from '../shared/user-frames.js'
 import { BROADCAST_SYSTEM_SUBTYPES } from '../shared/transcript-format.js'
 

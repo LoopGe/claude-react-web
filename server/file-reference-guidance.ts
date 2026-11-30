@@ -1,4 +1,4 @@
-import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import type { Options } from '../shared/sdk-shapes/index.js'
 
 /** System-prompt guidance for the composer's @file/@folder references.
  *  The model receives the references as plain `@path` text in the user turn;

@@ -13,7 +13,7 @@
 
 import { join } from 'node:path'
 import { PerSessionSidecar } from './per-session-sidecar.js'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 
 /** One entry per result frame, in completion order.
  *  - `resultUuid`: the result frame's own uuid (dedup key).

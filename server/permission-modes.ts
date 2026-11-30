@@ -1,4 +1,4 @@
-import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk'
+import type { PermissionMode } from '../shared/sdk-shapes/index.js'
 import {
   USER_SELECTABLE_PERMISSION_MODES as SHARED_USER_SELECTABLE_PERMISSION_MODES,
   isUserSelectablePermissionMode,

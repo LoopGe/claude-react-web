@@ -13,14 +13,7 @@
 // stuck-session detector fires. A periodic tick checks for stuck sessions
 // (mid-turn silence exceeding workingStuckMs).
 
-import {
-  type EffortLevel,
-  type Options,
-  type PermissionMode,
-  type SDKMessage,
-  type SDKUserMessage,
-  type Settings,
-} from '@anthropic-ai/claude-agent-sdk'
+import type { EffortLevel, Options, PermissionMode, SDKCompactBoundaryMessage, SDKMessage, SDKUserMessage, Settings } from '../shared/sdk-shapes/index.js'
 import { reapRetiredJobs, type ProcessExitInfo } from './process-monitor.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd, canonicalCwd } from './cwd-equality.js'
@@ -6205,7 +6198,7 @@ export class SessionManager {
     //    (handoff: false, the default) keeps the pre-handoff shape: trigger
     //    'auto', no flag — an automatic compaction must not render as a
     //    user-invoked handoff.
-    const boundary: import('@anthropic-ai/claude-agent-sdk').SDKCompactBoundaryMessage & { handoff?: boolean } = {
+    const boundary: SDKCompactBoundaryMessage & { handoff?: boolean } = {
       type: 'system',
       subtype: 'compact_boundary',
       uuid: randomUUID(),
@@ -6500,7 +6493,7 @@ export class SessionManager {
     summaryUuid: ReturnType<typeof randomUUID>,
     trigger: 'auto' | 'manual',
   ): void {
-    const boundary: import('@anthropic-ai/claude-agent-sdk').SDKCompactBoundaryMessage = {
+    const boundary: SDKCompactBoundaryMessage = {
       type: 'system',
       subtype: 'compact_boundary',
       uuid,

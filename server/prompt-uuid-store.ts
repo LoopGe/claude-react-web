@@ -22,7 +22,7 @@
 import { join } from 'node:path'
 import { PerSessionSidecar } from './per-session-sidecar.js'
 import { isHumanUserMessage, type UserFrameClassifierShape } from '../shared/user-frames.js'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 
 /** One entry per top-level user prompt, in send order:
  *  - `u`: the server-minted uuid (minted at send(), used in the ring + client

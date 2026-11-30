@@ -169,7 +169,10 @@ zod→JSON-schema definition helper; the registry's FQN/permission/readOnly
 machinery is SDK-free and stays. After this phase the SDK package has no
 runtime consumer outside `server/providers/claude/`.
 
-### Phase 2 — host vocabulary: internalize the SDK types (route a)
+### Phase 2 — host vocabulary: internalize the SDK types (route a, SHIPPED 2026-11-30)
+
+Shipped as [host vocabulary internalization](../../implemented/architecture/2026-11-30-host-vocabulary-internalization.md);
+the account below is the original plan, kept for the phase sequence.
 
 The [provider seam neutralization](../../implemented/architecture/2026-11-18-provider-seam-neutralization.md)
 deliberately chose option C: the host stays SDK-shaped (`AgentMessage =
@@ -449,6 +452,8 @@ credential-independent reads + a setup-required state (Phase 3).
 
 - [First-party tool servers off the SDK](../../implemented/architecture/2026-11-30-sdk-tools-inprocess-hosting.md)
   — Phase 1, shipped.
+- [Host vocabulary internalization](../../implemented/architecture/2026-11-30-host-vocabulary-internalization.md)
+  — Phase 2 (route a), shipped.
 - [Provider seam neutralization](../../implemented/architecture/2026-11-18-provider-seam-neutralization.md)
   — option C's "host stays SDK-shaped" consequence is what Phase 2 unwinds
   (route a now, route b later); the neutral core and its pins are unchanged.

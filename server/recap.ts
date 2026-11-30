@@ -23,7 +23,7 @@
 //   - We do NOT persist recap to disk (per spec). Server restart drops
 //     all recaps; the client's idle timer will re-arm and regenerate.
 
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { config as serverConfig } from './config.js'
 import { callAnthropicMessages, type AuxLlmTarget } from './anthropic-api.js'
 import type { SessionRecap, SessionRecapStats } from '../shared/session-info.js'

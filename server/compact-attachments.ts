@@ -1,4 +1,4 @@
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { TextDecoder } from 'node:util'
 import { AttachmentObjectStore, AttachmentStoreError } from './attachment-object-store.js'
 import { resolveAuthorizedAttachment } from './attachment-access.js'

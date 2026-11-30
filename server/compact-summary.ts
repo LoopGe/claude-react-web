@@ -10,7 +10,7 @@
 // `shouldQuery:false` user message (merged into the next real user turn), so
 // it reads like the user restating where they are — not like a status report.
 
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { callAnthropicMessages, type AuxLlmTarget } from './anthropic-api.js'
 import { extractHistory, buildTranscript } from './recap.js'
 

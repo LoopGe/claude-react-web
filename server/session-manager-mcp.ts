@@ -20,7 +20,7 @@
 //   - injectAll's call site inside spawn() (still calls into this module)
 //   - Persisting mcpServerNames as part of the Session/SessionMeta shape
 
-import type { McpSetServersResult } from '@anthropic-ai/claude-agent-sdk'
+import type { McpSetServersResult } from '../shared/sdk-shapes/index.js'
 import { randomUUID } from 'node:crypto'
 import { HttpError, type ControlWrapOpts } from './errors.js'
 import { planAttachGlobalMcpServer, planDetachGlobalMcpServer, type AttachPlan, type AttachPlanInput } from './mcp-attach.js'
