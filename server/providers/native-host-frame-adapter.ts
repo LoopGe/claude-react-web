@@ -52,6 +52,7 @@
 // sidecar via BROADCAST_SYSTEM_SUBTYPES (live card + cold restart survival).
 
 import { randomUUID } from 'node:crypto'
+import { createLogger } from '../log.js'
 import {
   copyConsumedAt,
   projectFileBlocksForProvider,
@@ -88,6 +89,8 @@ import type {
 // The neutral input path keeps FileBlock refs; this is the text-only boundary's
 // projection, re-exported so the provider seam imports it from the adapter.
 export { projectFileBlocksForProvider }
+
+const log = createLogger('native-adapter')
 
 /** Envelope identity stamped on every live conversation frame. `parentToolUseId`
  *  is null for the main thread, a string for a sidechain runner — the
@@ -873,7 +876,28 @@ export function wrapNativeCore(
         async next(): Promise<IteratorResult<AgentMessage>> {
           const result = await source.next()
           if (result.done) return { done: true, value: undefined }
-          return { done: false, value: projectCoreFrame(result.value, core.sessionId) }
+          const projected = projectCoreFrame(result.value, core.sessionId)
+          // Result frames carry the core's in-process context facts so the
+          // pump can stamp context_usage_lite before publication (turn-tail
+          // spec). The probe is native-local (no IPC); a rejection omits the
+          // field — fail-closed, the ctx pill hides — and never blocks the
+          // turn-end frame. Host-frame enrichment only: the neutral event and
+          // the v3 log are untouched.
+          if ((projected as { type?: string }).type === 'result' && core.getContextUsage) {
+            try {
+              const facts = await core.getContextUsage({ detail: 'summary' }) as {
+                totalTokens?: unknown; maxTokens?: unknown; model?: unknown
+              }
+              if (typeof facts.totalTokens === 'number' && typeof facts.maxTokens === 'number' && typeof facts.model === 'string') {
+                ;(projected as { context_usage_facts?: unknown }).context_usage_facts = {
+                  totalTokens: facts.totalTokens, maxTokens: facts.maxTokens, model: facts.model,
+                }
+              }
+            } catch (err) {
+              log.debug(`native context-facts probe failed (ctx pill will hide): ${err}`)
+            }
+          }
+          return { done: false, value: projected }
         },
         async return(): Promise<IteratorResult<AgentMessage>> {
           await source.return?.()

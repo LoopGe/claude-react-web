@@ -812,6 +812,42 @@ async function collect(iterable: AsyncIterable<AgentMessage>): Promise<AgentMess
   return out
 }
 
+describe('wrapNativeCore — context_usage_facts on projected result frames', () => {
+  const resultEvent: OperationalFrame = {
+    type: 'result', sessionId: SESSION, uuid: UUID, parentToolUseId: null,
+    result: 'done', usage: { inputTokens: 10, outputTokens: 5 }, numTurns: 1, durationMs: 100, isError: false, reason: 'completed',
+  }
+  it('attaches the core context facts to the projected result frame', async () => {
+    const { core } = makeFakeCore({ frames: [resultEvent] })
+    core.getContextUsage = async () => ({ totalTokens: 50000, measuredTotalTokens: 50000, maxTokens: 1000000, model: 'm', autoCompactThreshold: 0 })
+    const handle = wrapNativeCore(core, {})
+    const [msg] = await collect(handle.messages) as Record<string, any>[]
+    expect(msg.context_usage_facts).toEqual({ totalTokens: 50000, maxTokens: 1000000, model: 'm' })
+  })
+  it('a rejecting probe still delivers the result frame with no facts', async () => {
+    const { core } = makeFakeCore({ frames: [resultEvent] })
+    core.getContextUsage = async () => { throw new Error('probe failed') }
+    const handle = wrapNativeCore(core, {})
+    const [msg] = await collect(handle.messages) as Record<string, any>[]
+    expect(msg.type).toBe('result')
+    expect('context_usage_facts' in msg).toBe(false)
+  })
+  it('a core without getContextUsage yields no facts', async () => {
+    const { core } = makeFakeCore({ frames: [resultEvent] })
+    const handle = wrapNativeCore(core, {})
+    const [msg] = await collect(handle.messages) as Record<string, any>[]
+    expect('context_usage_facts' in msg).toBe(false)
+  })
+  it('non-result frames never carry facts', async () => {
+    const af = assistantFrameInput([{ type: 'text', text: 'hello' }], NEUTRAL_USAGE, 'end_turn')
+    const { core } = makeFakeCore({ frames: [af] })
+    core.getContextUsage = async () => ({ totalTokens: 1, maxTokens: 2, model: 'm' })
+    const handle = wrapNativeCore(core, {})
+    const [msg] = await collect(handle.messages) as Record<string, any>[]
+    expect('context_usage_facts' in msg).toBe(false)
+  })
+})
+
 describe('wrapNativeCore — input identity + drain', () => {
   it('drainQueuedInput returns the original AgentUserMessage[] (equal to legacy), receivedAt preserved', () => {
     const { core } = makeFakeCore()
