@@ -2844,6 +2844,20 @@ button.file-card-main:hover {
   color: var(--danger-text);
 }
 
+/* Drawn document silhouette for common formats: the family class owns the
+   ink (every fill/stroke is currentColor), the sheet wash is a fill-opacity
+   on the SVG path — themes and skins swap the tokens for free. */
+.file-glyph-svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+
+.file-glyph-media {
+  background: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+  color: var(--fg);
+}
+
 .file-glyph-shell,
 .file-glyph-other {
   background: color-mix(in srgb, var(--fg-muted) 16%, transparent);

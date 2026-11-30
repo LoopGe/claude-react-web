@@ -57,7 +57,10 @@ function renderView(input?: Record<string, unknown>, opts?: ViewOpts) {
 describe('WriteToolView compact file card', () => {
   it('renders glyph + name + static subtitle instead of the diff card', () => {
     const { container } = renderView({ file_path: 'docs/a.md', content: 'a\nb' })
-    expect(container.querySelector('.file-glyph')!.textContent).toBe('M')
+    // Common formats render the drawn document silhouette (markdown mark),
+    // not a bare letter tile.
+    expect(container.querySelector('.file-glyph.file-glyph-doc .file-glyph-svg')).not.toBeNull()
+    expect(container.querySelector('.file-glyph-svg text')!.textContent).toBe('M↓')
     expect(container.querySelector('.file-card-name')!.textContent).toBe('a.md')
     expect(container.querySelector('.file-card-sub')!.textContent).toBe('2 lines · 3 B')
     // The compact card JOINS the .tool-card family (width/spacing/clip/
@@ -67,6 +70,14 @@ describe('WriteToolView compact file card', () => {
     expect(container.querySelector('.tool-card-header')).toBeNull()
     expect(container.querySelector('.tool-card-body')).toBeNull()
     expect(container.querySelector('.diff-block-inner')).toBeNull()
+  })
+
+  it('keeps the letter tile for unknown extensions', () => {
+    const { container } = renderView({ file_path: 'assets/font.woff2', content: 'x' })
+    const glyph = container.querySelector('.file-glyph')!
+    expect(glyph.classList.contains('file-glyph-other')).toBe(true)
+    expect(glyph.textContent).toBe('W')
+    expect(glyph.querySelector('.file-glyph-svg')).toBeNull()
   })
 
   it('names the hover title with the resolved absolute path', () => {

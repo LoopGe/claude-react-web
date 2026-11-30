@@ -17,7 +17,7 @@ content, the copy affordance, and search.
 ## Decision
 
 `WriteToolView` (EditWriteViews.tsx) renders `WriteFileCard`: a two-line
-card with a `FileGlyph` letter badge (pure extension → letter + colour
+card with a `FileGlyph` type glyph (pure path → icon kind + letter + colour
 family mapping in `utils/file-glyph.ts`, tinted via the established
 hue-over-transparent `color-mix` pattern against existing `--accent/--ok/
 --warn/--danger(-text)` tokens — no new colour tokens), the basename, and a
@@ -83,6 +83,34 @@ cheaper than the old per-line diff render.
 Edit/MultiEdit/NotebookEdit cards are untouched — the diff IS their
 information.
 
+### Glyph upgrade (2026-11-30): drawn marks for common formats
+
+The letter badge read as generic ("总是字母渲染"). DSH's `FileTypeIcon`
+(ui-primitives) was the design reference: a closed category union, one
+document silhouette (`currentColor` body + fold) with a category mark
+inside, category-coloured; code files get full-color brand logos from an
+INTERNAL design export. The user chose **all-self-drawn outlines** over
+importing a logo set (devicon) or copying DSH's non-public artwork: common
+formats (markdown/text/code/table/image/video/audio/archive/pdf/office/
+html/json/yaml/config/lock/git/env/terminal) render a hand-drawn 24×24 SVG
+sheet + mark in `FileGlyph.tsx`, every fill/stroke `currentColor` so the
+existing family classes own the ink and themes/skins swap for free. A few
+marks are SVG `<text>` glyphs (M↓ / PDF / W / X / P / { }) — the same
+letter-mark register DSH's own generic layer uses for markdown/pdf/office;
+the escape from "总是字母" is the silhouette + tint + distinctive mark, not
+a ban on letters inside icons. Unknown extensions keep the letter tile —
+the fallback is a designed state, not a gap. `fileGlyphOf` now returns
+`{ letter, family, kind }` from ONE `BY_EXT` table where kind and family
+travel together (review round 1 collapsed the initially-split tables —
+the split had already produced a css-without-kind bug), plus a `BY_NAME`
+whole-basename table that wins over it (package-lock.json / bun.lockb →
+lock, `.env.*` → env, `.bashrc` → terminal). `.key` deliberately keeps the
+neutral letter tile: in a coding tool it is far more often a TLS/SSH key
+than a Keynote deck. The family set gained a neutral `media` family
+(images/video/audio/archives — `--fg` ink on a `--fg-muted` wash, still no
+new colour tokens). The prototype-chain defence is a shared `own()` hasOwn
+helper covering both tables.
+
 ## Alternatives considered
 
 - **Keep an expandable diff behind the compact header.** The default-collapsed
@@ -101,6 +129,14 @@ information.
   Rejected after review: counted-but-unreachable matches break the offset-
   walk alignment the extractor's doc comment mandates. Silence in search is
   honest; a match that lights nothing is not.
+- **devicon (MIT) brand logos for code files, DSH-style.** Offered and
+  declined by the user in favour of all-self-drawn outlines: one visual
+  register across every kind, no third-party artwork to attribute, and the
+  theme tokens keep full control of the ink. Copying DSH's internal design
+  export outright was flagged as a copyright risk and never on the table.
+- **Per-language marks (TS vs PY vs GO…).** The DSH generic layer also
+  collapses all code into one `</>` mark; per-language identity stays with
+  the filename. A 40-logo table is the devicon trade above.
 
 ## Consequences
 
@@ -132,8 +168,12 @@ the static subtitle math (UTF-8) and its once-per-content memoisation,
 the preview dispatch and its context gating, the status badges, the
 in-card result rendering (error text visible, success section present),
 the fallback's result ownership, and the reopen chip.
-`src/utils/file-glyph.test.ts` pins the extension table including the
-prototype-chain defence. `src/search/__tests__/extract.test.ts` and
+`src/utils/file-glyph.test.ts` pins the kind/family tables (whole-name
+rules, media family, letter fallback) including the prototype-chain
+defence. `tests/browser/file-glyph.spec.ts` (+ the `file-glyph` fixture)
+renders the real WriteToolView gallery in a browser and pins drawn marks
+vs letter tiles in both themes with zero page errors.
+`src/search/__tests__/extract.test.ts` and
 `shared/search/segments.test.ts` pin both sides of the conditional Write
 exclusion (compact path → not indexed; path-less fallback → indexed);
 `search-addressing.test.ts` pins the ordinal-space consequence, and
