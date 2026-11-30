@@ -72,6 +72,23 @@ describe('NativeReadState host observations', () => {
     await expectEditable(state, dir, path)
   })
 
+  it('seeds an extra-root observation only when the extra roots are passed', async () => {
+    const state = new NativeReadState()
+    const { dir } = await fixture()
+    const extra = await mkdtemp(join(tmpdir(), 'native-read-state-extra-'))
+    dirs.push(extra)
+    const path = join(extra, 'note.md')
+    await writeFile(path, 'memory\n')
+    state.observeHost(await hostObservation(path))
+    const mtimeMs = Math.floor((await stat(path)).mtimeMs)
+
+    await state.seedReadState(dir, path, mtimeMs)
+    await expect(state.assertEditable(dir, path, [extra])).rejects.toThrow(/must be read/i)
+
+    await state.seedReadState(dir, path, mtimeMs, [extra])
+    await expect(state.assertEditable(dir, path, [extra])).resolves.toMatchObject({ realPath: await realpath(path) })
+  })
+
   it('does not seed when the file changes between provider return and manager seed', async () => {
     const state = new NativeReadState()
     const { dir, path } = await fixture('before')

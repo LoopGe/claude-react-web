@@ -2050,6 +2050,19 @@ export class NativeSession implements NativeSessionCore {
     return decision.retry === true
   }
 
+  /** The host read authority shared by readFile and the seed handshake: the
+   *  live working cwd plus the tool layer's extra read roots, after the spawn
+   *  barriers settle (the resume worktree adopt, the memory seed). A rejected
+   *  memory seed leaves the memory roots unset — memory previews degrade to
+   *  unavailable while cwd previews keep working; the turn path owns the loud
+   *  failure for memory writes, and skips the seed when the feature is
+   *  disabled, mirrored here. */
+  private async hostReadAuthority(): Promise<{ cwd: string; extraRoots: readonly string[] | undefined }> {
+    if (this.worktreeReady) await this.worktreeReady
+    if (this.memorySettings.autoMemoryEnabled !== false) await this.memorySettingsSeed.catch(() => {})
+    return { cwd: this.workingCwd, extraRoots: this.mainExtraRoots()?.read }
+  }
+
   async readFile(
     path: string,
     opts?: { maxBytes?: number; encoding?: 'utf-8' | 'base64' },
@@ -2064,7 +2077,8 @@ export class NativeSession implements NativeSessionCore {
     const encoding = opts?.encoding ?? 'utf-8'
     const input = { file_path: path, maxBytes, encoding }
     try {
-      const target = await resolveNativeReadTarget(this.opts.cwd, path)
+      const { cwd, extraRoots } = await this.hostReadAuthority()
+      const target = await resolveNativeReadTarget(cwd, path, extraRoots)
       const permission = this.baseToolProfile?.allowedTools?.includes('Read')
         ? { allowed: true, input }
         : await this.decidePermission(
@@ -2096,7 +2110,8 @@ export class NativeSession implements NativeSessionCore {
   }
 
   async seedReadState(path: string, mtimeMs: number): Promise<void> {
-    await this.opts.readState.seedReadState(this.opts.cwd, path, mtimeMs)
+    const { cwd, extraRoots } = await this.hostReadAuthority()
+    await this.opts.readState.seedReadState(cwd, path, mtimeMs, extraRoots)
   }
 
   /** The real network streamer: Task 2's caller with retry, whose onRetry

@@ -75,10 +75,10 @@ export class NativeReadState {
     delete entry.candidate
   }
 
-  async seedReadState(cwd: string, path: string, mtimeMs: number): Promise<void> {
+  async seedReadState(cwd: string, path: string, mtimeMs: number, extraRoots?: readonly string[]): Promise<void> {
     let target: NativeReadTarget
     try {
-      target = await resolveNativeReadTarget(cwd, path)
+      target = await resolveNativeReadTarget(cwd, path, extraRoots)
     } catch {
       return
     }
