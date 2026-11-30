@@ -130,6 +130,36 @@ many tabs the OS bar rendered inside the modal header as foreign chrome.
 Scrolling itself is untouched — wheel/trackpad and focus-into-view still
 move the strip (browser-verified).
 
+### Edit joins the compact card (2026-11-30, later same day)
+
+The user asked for the Edit card to align with Write — explicitly NOT
+just the icon ("我说的不只是换图标啊，是把整体卡片样式也向Write对齐").
+Edit/MultiEdit now render `EditFileCard`: the Write card's `.file-card
+.tool-card` anatomy (34px tile glyph + basename + subtitle) with ONE
+difference — the main row is an AnimatedDetails SUMMARY that folds the
+diff, not a preview link (the eye in the tail `.tool-card-actions`
+cluster keeps the preview job; the cluster stops click propagation so
+copy/eye never toggle the fold). The subtitle carries the ±stats,
+the MultiEdit count and the view-changes hint (the old
+`.edit-diff-stats` strip is gone; `.diff-stat-del/-add` inks survive).
+Below the fold: `.edit-diff-scroll` (the old `.tool-card-diff
+.tool-card-body` contract on its own wrapper) rides
+`useOverlayScrollbar({ orientation: 'horizontal' })` — the user flagged
+the OS bar as foreign; every code surface uses the app thumb. The
+shared reopen row + `ToolResultSection` keep the result-ownership and
+minimized-permission contracts unchanged. Search force-expands the fold
+(same rule as before). The path-less fallback keeps the ToolCard chrome
+with a raw-JSON body. NotebookEdit is untouched.
+
+Search-probe lockstep: `groupMayMatchSearch`'s basename-only `file_path`
+rule now covers Edit/MultiEdit too (the dir text left the card with
+FilePathTitle); their del/add strings keep matching — only Write skips
+`content`. `extractToolUseDiffText` is unchanged (Edit diffs still
+index). The tool-card-layout E2E's 4px diff-padding loop shrank to
+NotebookEdit (Edit/Write have no tool-card-header; Write has no diff);
+a new E2E pins the Edit compact card's fold, action isolation and the
+overlay-scrollbar attach.
+
 ## Alternatives considered
 
 - **Keep an expandable diff behind the compact header.** The default-collapsed
@@ -141,9 +171,11 @@ move the strip (browser-verified).
   new batched stat-probe endpoint plus a per-card probe and refresh policy
   on every transcript. Rejected in favour of the static size line — the
   card describes the write, not the disk's current gossip.
-- **Roll the compact card out to the whole file family.** Edit cards would
-  lose their ±diff — the one thing they exist to show. The exception stops
-  at Write.
+- **Roll the compact card out to the whole file family.** Initially
+  rejected: Edit cards would lose their ±diff — the one thing they exist
+  to show. Superseded by the Edit-joins follow-up above, which keeps the
+  diff behind a fold instead of dropping it; NotebookEdit still keeps
+  the ToolCard chrome.
 - **Index Write content anyway (search finds text inside created files).**
   Rejected after review: counted-but-unreachable matches break the offset-
   walk alignment the extractor's doc comment mandates. Silence in search is

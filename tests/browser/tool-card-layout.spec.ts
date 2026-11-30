@@ -166,11 +166,13 @@ test('a short file path does not turn blank title space into a copy target', asy
   expect(copyTargetWidth).toBeLessThan(300)
 })
 
-for (const variant of ['edit', 'write', 'notebook'] as const) {
+// Edit and Write render the compact file card (no tool-card-header, and
+// Write shows no diff at all) — the 4px diff-padding contract now belongs
+// to NotebookEdit, the last ToolCard-chrome diff view.
+for (const variant of ['notebook'] as const) {
   test(`${variant} keeps one 4px padding layer above and below the diff`, async ({ page }) => {
     await page.setViewportSize({ width: 875, height: 400 })
     await openFixture(page, variant)
-    if (variant === 'edit') await page.locator('.edit-diff-summary').click()
 
     const inner = page.locator('.diff-block-inner')
     await expect(inner).toBeVisible()
@@ -187,3 +189,33 @@ for (const variant of ['edit', 'write', 'notebook'] as const) {
     })).toEqual({ top: 4, bottom: 4 })
   })
 }
+
+test('edit renders the compact file card: fold, ±stats subtitle, unified overlay scrollbar', async ({ page }) => {
+  await page.setViewportSize({ width: 875, height: 400 })
+  const query = '?edit=1'
+  await page.goto(`/tests/browser/fixtures/tool-card-layout.html${query}`, { waitUntil: 'domcontentloaded' })
+
+  // Compact card anatomy: tile glyph + basename + ±stat subtitle, no ToolCard header.
+  const card = page.locator('.file-card.tool-card')
+  await expect(card).toBeVisible()
+  await expect(page.locator('.tool-card-header')).toHaveCount(0)
+  await expect(card.locator('.file-glyph .file-glyph-svg')).toBeVisible()
+  await expect(card.locator('.file-card-name')).toHaveText('Foo.tsx')
+  await expect(card.locator('.file-card-sub')).toContainText('view changes')
+
+  // Main row folds the diff open; the copy action must not toggle it.
+  const details = card.locator('.edit-diff-details')
+  await expect(details).toHaveAttribute('data-state', 'closed')
+  await card.locator('.edit-diff-summary').click()
+  await expect(details).toHaveAttribute('data-state', 'open')
+  await expect(card.locator('.edit-diff-scroll .diff-block-inner')).toBeVisible()
+  await card.locator('.tool-copy-btn').click()
+  await expect(details).toHaveAttribute('data-state', 'open')
+
+  // The diff scroller rides the app's overlay scrollbar, never the OS bar.
+  const scroll = card.locator('.edit-diff-scroll')
+  await expect(scroll).toHaveAttribute('data-os-native-hidden', '')
+  // The 1px delta is the fold's top border, not a scrollbar gutter.
+  const barHeight = await scroll.evaluate((el: HTMLElement) => el.offsetHeight - el.clientHeight)
+  expect(barHeight).toBeLessThanOrEqual(1)
+})

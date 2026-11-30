@@ -233,12 +233,15 @@ export function groupMayMatchSearch(
 
 function matchesInput(input: Record<string, unknown>, needle: string, name?: string): boolean {
   for (const [key, val] of Object.entries(input)) {
-    if (name === 'Write') {
-      // Mirror the compact card's rendered surface: content is never
+    if (name === 'Write' || name === 'Edit' || name === 'MultiEdit') {
+      // Mirror the compact card's rendered surface: Write content is never
       // drawn (and never indexed — extractToolUseDiffText), and the
       // file_path is drawn as its BASENAME only (dir text left the card
-      // with FilePathTitle). Everything else keeps matching.
-      if (key === 'content') continue
+      // with FilePathTitle). Single-Edit's top-level old/new strings keep
+      // matching below; MultiEdit's nested edits objects never matched
+      // here (pre-existing — its search rides extractToolUseDiffText and
+      // the result runs). Everything else keeps matching.
+      if (name === 'Write' && key === 'content') continue
       if (key === 'file_path') {
         if (typeof val === 'string' && splitFilePath(val).base.toLowerCase().includes(needle)) return true
         continue

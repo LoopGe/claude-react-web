@@ -1,9 +1,9 @@
 // Edit / MultiEdit / Write / NotebookEdit tool_use views — the "file
-// change" family. Edit/MultiEdit/NotebookEdit lean on the shared
-// diff-rendering engine (diff-shared.tsx) and the FilePathTitle header
-// (shared.tsx); Write renders a compact two-line file card instead — its
-// full-content diff reads as noise in the transcript, and the card's click
-// opens the same preview the eye button used to.
+// change" family. Edit/MultiEdit and Write both render the compact file
+// card (tile glyph + basename + subtitle); Edit's main row FOLDS its diff
+// (the ±stats are the subtitle), Write's opens the preview. NotebookEdit
+// keeps the ToolCard chrome + FilePathTitle header and leans on the shared
+// diff-rendering engine (diff-shared.tsx).
 //
 // Extracted from ToolUseBlock.tsx for modularity.
 
@@ -11,11 +11,13 @@ import { memo, useMemo } from 'react'
 import { useSessionCwd } from '../../hooks/useSessionCwd'
 import { useEditDiffInfo, type EditAnchor } from '../../hooks/useEditDiffInfo'
 import { AnimatedDetails } from '../AnimatedCollapse'
-import { ToolCard, ToolResultSection, ToolStatusBadge } from '../ToolCard'
+import { CopyButton, ToolCard, ToolResultSection, ToolStatusBadge } from '../ToolCard'
 import { useToolResult } from '../../hooks/usePlanStatus'
 import { useEnterOnArrival } from '../../hooks/useEnterOnArrival'
 import { useReopenQuestion } from '../../hooks/useReopenQuestion'
+import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { FileGlyph } from '../FileGlyph'
+
 import { IconAlertCircle, IconFileCode, IconNotebook } from '../icons/ToolIcons'
 import { formatBytes, formatJson } from '../../utils/format'
 import { splitFilePath } from '../../utils/file-display'
@@ -23,7 +25,7 @@ import { useResourceLinkContext } from '../../resources/ResourceLinkContext'
 import { fileResource } from '../../../shared/resource-address'
 import { extractToolUseDiffText } from '../../search'
 import type { ToolViewProps } from './shared'
-import { FilePathTitle, useCopyablePath } from './shared'
+import { FilePathTitle, PreviewOpenButton, useCopyablePath } from './shared'
 import { countDiffDelta, countHunkDelta, DiffChunk, ExpandableDiff, locateActiveSegment } from './diff-shared'
 
 // ---------------------------------------------------------------------------
@@ -118,8 +120,6 @@ export const EditToolView = memo(function EditToolView({ input, toolUseId, searc
     return <div className="tool-input">{formatJson(input)}</div>
   }
 
-  const edits = input.edits
-
   // Copy: serialise the edit as -/+ marked lines so a paste into chat,
   // a code review tool, or a Slack thread reads visually like a diff.
   // This is NOT a real unified diff — there's no `--- a/file +++ b/file`
@@ -137,59 +137,123 @@ export const EditToolView = memo(function EditToolView({ input, toolUseId, searc
       })
       .join('\n\n')
 
-  const chips = Array.isArray(edits) && edits.length > 1 ? (
-    <span className="pill tool-chip">{edits.length} edits</span>
-  ) : null
+  // Path-less fallback keeps the generic ToolCard chrome (raw JSON body).
+  if (!filePath) {
+    return (
+      <ToolCard
+        icon={<IconFileCode />}
+        title="edit"
+        toolUseId={toolUseId}
+        copyValue={copyValue}
+        copyLabel="Copy edit"
+        className="tool-card-diff"
+        searchQuery={searchQuery}
+        activeMatchIdx={activeMatchIdx}
+      >
+        <div className="tool-input">{formatJson(input)}</div>
+      </ToolCard>
+    )
+  }
 
-  // Default-collapsed: the card header (file path) plus a quiet +N −M stat
-  // row is the resting state; click to unfold the diff. Searching force-
-  // expands so highlights stay reachable (same rule as ToolResultDetails).
-  const hasSearch = Boolean(searchQuery?.trim())
   return (
-    <ToolCard
-      icon={<IconFileCode />}
-      title={filePath ? <FilePathTitle path={filePath} /> : 'edit'}
-      preview={filePath ? { path: filePath } : undefined}
-      chips={chips}
-      toolUseId={toolUseId}
+    <EditFileCard
+      path={filePath}
+      editList={editList}
+      diffInfos={diffInfos}
+      delta={delta}
       copyValue={copyValue}
-      copyLabel="Copy edit"
-      className="tool-card-diff"
+      toolUseId={toolUseId}
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
-    >
+      activeEdit={activeEdit}
+    />
+  )
+})
+
+/**
+ * Edit/MultiEdit as a compact file card — the Write card's anatomy with a
+ * fold: tile glyph + basename over the ±stat subtitle; the main row FOLDS
+ * the diff (it is not a preview link — the eye in the tail cluster keeps
+ * that job). Below the fold: the same DiffChunk stack the old ToolCard
+ * body rendered, then the shared reopen row + result section. Searching
+ * force-expands so highlights stay reachable.
+ */
+function EditFileCard({ path, editList, diffInfos, delta, copyValue, toolUseId, searchQuery, activeMatchIdx, activeEdit }: {
+  path: string
+  editList: Array<{ old: string; new: string }>
+  diffInfos: Array<ReturnType<typeof useEditDiffInfo>[number]>
+  delta: { add: number; del: number }
+  copyValue: () => string
+  toolUseId?: string
+  searchQuery?: string
+  activeMatchIdx?: number
+  activeEdit: { segment: number; local: number } | null
+}) {
+  const { absPath } = useCopyablePath(path)
+  const { base } = splitFilePath(path)
+  const result = useToolResult(toolUseId)
+  const resultEntering = useEnterOnArrival(result)
+  const hasSearch = Boolean(searchQuery?.trim())
+  // The unfolded diff scrolls horizontally on wide lines — it rides the
+  // app's overlay scrollbar like every other code surface (DiffView,
+  // NumberedCode), never the OS bar.
+  const setDiffOs = useOverlayScrollbar({ orientation: 'horizontal', autoHide: 'leave' })
+
+  const stats = (
+    <>
+      <span className="diff-stat diff-stat-del">−{delta.del}</span>
+      {' '}
+      <span className="diff-stat diff-stat-add">+{delta.add}</span>
+      {editList.length > 1 && <> · {editList.length} edits</>}
+      {' · '}
+      {delta.del + delta.add > 0 ? 'view changes' : 'no change'}
+    </>
+  )
+
+  return (
+    <div className="file-card tool-card tool-card-diff">
       <AnimatedDetails
         className="edit-diff-details"
         summaryClassName="edit-diff-summary"
         open={hasSearch ? true : undefined}
         summary={(
-          <span className="edit-diff-stats">
-            <span className="diff-stat diff-stat-del">−{delta.del}</span>
-            <span className="diff-stat diff-stat-add">+{delta.add}</span>
-            <span className="diff-stat-hint">
-              {delta.del + delta.add > 0 ? 'view changes' : 'no change'}
+          <span className="file-card-main" title={absPath || path}>
+            <FileGlyph path={path} />
+            <span className="file-card-text">
+              <span className="file-card-name">{base || path}</span>
+              <span className="file-card-sub">{stats}</span>
+            </span>
+            {/* The summary's click toggles the fold — the actions must not. */}
+            <span className="tool-card-actions" onClick={(e) => e.stopPropagation()}>
+              {toolUseId && <ToolStatusBadge toolUseId={toolUseId} />}
+              <CopyButton getValue={copyValue} label="Copy edit" />
+              <PreviewOpenButton path={path} />
             </span>
           </span>
         )}
       >
-        <div className="diff-block-inner">
-          {editList.map((e, i) => (
-            <DiffChunk
-              key={i}
-              oldText={e.old}
-              newText={e.new}
-              filePath={filePath ?? undefined}
-              label={editList.length > 1 ? `edit ${i + 1}` : undefined}
-              info={diffInfos[i]}
-              searchQuery={searchQuery}
-              activeMatchIdx={i === activeEdit?.segment ? activeEdit.local : undefined}
-            />
-          ))}
+        <div className="edit-diff-scroll" ref={setDiffOs}>
+          <div className="diff-block-inner">
+            {editList.map((e, i) => (
+              <DiffChunk
+                key={i}
+                oldText={e.old}
+                newText={e.new}
+                filePath={path}
+                label={editList.length > 1 ? `edit ${i + 1}` : undefined}
+                info={diffInfos[i]}
+                searchQuery={searchQuery}
+                activeMatchIdx={i === activeEdit?.segment ? activeEdit.local : undefined}
+              />
+            ))}
+          </div>
         </div>
       </AnimatedDetails>
-    </ToolCard>
+      <WriteReopenRow toolUseId={toolUseId} />
+      {result && <ToolResultSection result={result} entering={resultEntering} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />}
+    </div>
   )
-})
+}
 
 // ---------------------------------------------------------------------------
 // Write

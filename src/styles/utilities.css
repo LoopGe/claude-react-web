@@ -473,20 +473,17 @@
   font-size: var(--fs-sm);
   overflow-x: auto;
 }
-/* The one content wrapper under the horizontally-scrolling
-   `.tool-card-diff .tool-card-body` in every shape (direct child for
-   NotebookEdit; inside .edit-diff-details for Edit — the Write tool left
-   this system with the compact file card and renders no diff body).
+/* The one content wrapper under a horizontally-scrolling diff body in
+   every shape (direct child of .tool-card-diff .tool-card-body for
+   NotebookEdit; inside .edit-diff-scroll for the compact Edit card —
+   Write renders no diff body at all).
    `min-width: max-content` stretches it to the full scroll width so the chunk label's
    dashed rule and the truncation block's dashed border follow wide
    `.diff-line` rows past the original viewport edge (the same hard-edge
    artifact .diff-line's own min-width: max-content fixes for the rows).
-   The .edit-diff-details summary strip above it is deliberately NOT
-   stretched: its box stays at the viewport width rather than the scroll
-   width, so its border/hover don't extend with the content (it still
-   scrolls horizontally with the card — it is not sticky) and, decisive,
-   stretching it would push the margin-left:auto .diff-stat-hint to the
-   far edge of the scroll area on wide diffs. */
+   The Edit card's .file-card-main summary is deliberately OUTSIDE the
+   scroller: its box stays at the viewport width, so the tail action
+   cluster never rides the scroll width on wide diffs. */
 .diff-block-inner {
   min-width: max-content;
 }
@@ -813,11 +810,11 @@
   white-space: pre-wrap;
 }
 
-/* Edit / MultiEdit diff card — collapsed by default to a +N −M stat row.
- * Header (file path) stays visible; the body unfolds on click. */
-.edit-diff-details {
-  border-top: 1px solid var(--border);
-}
+/* Edit / MultiEdit compact file card — the Write card's anatomy with a
+ * fold: the summary IS the .file-card-main row (tile glyph + basename over
+ * the ±stat subtitle + the tail action cluster); the diff unfolds below.
+ * No top border on the details: the summary is the card's FIRST row, not
+ * a zone under a header (the old ToolCard shape). */
 .edit-diff-summary {
   list-style: none;
   cursor: pointer;
@@ -826,18 +823,10 @@
 .edit-diff-summary::-webkit-details-marker {
   display: none;
 }
-.edit-diff-stats {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 5px 10px;
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  color: var(--fg-muted);
-}
-.edit-diff-summary:hover .edit-diff-stats {
+/* The main-row hover comes from button.file-card-main on the Write card;
+   the summary is a <summary>, so its wrapped row needs its own wash. */
+.edit-diff-summary:hover > .file-card-main {
   background: var(--btn-hover-bg);
-  color: var(--fg);
 }
 .diff-stat {
   font-weight: 600;
@@ -849,12 +838,15 @@
 .diff-stat-add {
   color: var(--ok-text);
 }
-.diff-stat-hint {
-  margin-left: auto;
-  opacity: 0.7;
-}
-.edit-diff-details[data-state="open"] > .edit-diff-summary > .edit-diff-stats {
-  border-bottom: 1px solid var(--border);
+/* The unfolded diff: the old .tool-card-diff .tool-card-body contract on
+   its own wrapper (the compact card has no tool-card-body). The summary
+   above is deliberately NOT inside the scroller — its box stays at the
+   viewport width so the tail cluster never rides the scroll width. */
+.edit-diff-scroll {
+  border-top: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  overflow-x: auto;
 }
 
 /* SendMessage — inter-agent message card.
