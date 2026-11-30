@@ -231,6 +231,51 @@ describe('buildTranscriptRows: filtering', () => {
   })
 })
 
+describe('buildTranscriptRows: turn anchors', () => {
+  const anchorsOf = (rows: TranscriptRow[], id: string) => rows.find((r) => r.id === id)?.turnAnchors
+
+  it('resolves the turn user and last assistant uuids on the result row', () => {
+    const { rows } = buildTranscriptRows({
+      items: [user('u1', 'q'), assistant('a1', 'r'), resultItem('r1')],
+      isResultConsumed: never,
+    })
+    expect(anchorsOf(rows, 'r1')).toEqual({ userUuid: 'u1', assistantUuid: 'a1' })
+  })
+
+  it('a page-head turn with no visible user message yields a null user anchor', () => {
+    const { rows } = buildTranscriptRows({
+      items: [assistant('a1', 'r'), resultItem('r1')],
+      isResultConsumed: never,
+    })
+    expect(anchorsOf(rows, 'r1')).toEqual({ userUuid: null, assistantUuid: 'a1' })
+  })
+
+  it('multi-assistant turn anchors the LAST assistant', () => {
+    const { rows } = buildTranscriptRows({
+      items: [user('u1', 'q'), assistant('a1', 'one'), assistant('a2', 'two'), resultItem('r1')],
+      isResultConsumed: never,
+    })
+    expect(anchorsOf(rows, 'r1')).toEqual({ userUuid: 'u1', assistantUuid: 'a2' })
+  })
+
+  it('a mid-turn steering supplement does not become the rewind anchor (turn head wins)', () => {
+    const { rows } = buildTranscriptRows({
+      items: [user('u1', 'q'), assistant('a1', 'one'), user('s1', 'steer'), assistant('a2', 'two'), resultItem('r1')],
+      isResultConsumed: never,
+    })
+    expect(anchorsOf(rows, 'r1')).toEqual({ userUuid: 'u1', assistantUuid: 'a2' })
+  })
+
+  it('non-result rows never carry turn anchors', () => {
+    const { rows } = buildTranscriptRows({
+      items: [user('u1', 'q'), assistant('a1', 'r'), resultItem('r1')],
+      isResultConsumed: never,
+    })
+    expect(rows.find((r) => r.id === 'u1')?.turnAnchors).toBeUndefined()
+    expect(rows.find((r) => r.id === 'a1')?.turnAnchors).toBeUndefined()
+  })
+})
+
 describe('buildTranscriptRows: orphan result rows', () => {
   // A `result` footer closes a turn. When no user/assistant content precedes
   // it in the rendered rows (a lone frame, the head of a partial history page,

@@ -94,6 +94,11 @@ export interface TranscriptRow {
    *  'injecting'/'injected' = mid-run steering states, spec §10).
    *  Undefined for everything else. Drives the queued/processing chip. */
   deliveryStatus?: 'queued' | 'consumed' | 'injecting' | 'injected'
+  /** Result rows only: the turn's rewind anchor (its head user message) and
+   *  fork/copy anchor (its last assistant). Either is null when the backward
+   *  scan cannot see it (a partially-loaded history page) — the dependent
+   *  action button then does not render (fail-closed). */
+  turnAnchors?: { userUuid: string | null; assistantUuid: string | null }
   /** Wall-clock ms when first observed. Carried from the TranscriptItem so
    *  the entrance-animation gate can tell a live arrival (timestamp present)
    *  from disk-restored history (undefined). */
@@ -377,17 +382,28 @@ function pushRow(
   // Lives in pushRow alongside the other visibility filters so a dropped row
   // never enters the array at all — no post-pass, no index bookkeeping to
   // renumber afterwards.
+  let turnAnchors: { userUuid: string | null; assistantUuid: string | null } | undefined
   if (item.msg.type === 'result') {
     let hasTurnContent = false
+    let userUuid: string | null = null
+    let assistantUuid: string | null = null
     for (let i = out.length - 1; i >= 0; i--) {
-      const t = out[i]!.msg.type
+      const row = out[i]!
+      const t = row.msg.type
       if (t === 'result') break
       if (t === 'user' || t === 'assistant') {
         hasTurnContent = true
-        break
+        if (row.isCompactSummary) continue
+        const uuid = typeof row.msg.uuid === 'string' ? row.msg.uuid : null
+        // First assistant seen walking back = the turn's LAST assistant.
+        if (t === 'assistant' && assistantUuid === null) assistantUuid = uuid
+        // Keep overwriting: the walk ends at the turn head, so the final
+        // value is the head user message — not a mid-turn steering supplement.
+        if (t === 'user') userUuid = uuid
       }
     }
     if (!hasTurnContent) return
+    turnAnchors = { userUuid, assistantUuid }
   }
   // Mixed assistant message → one row per block-kind run (native's combined
   // frames; claude's split frames return null and keep the single-row path).
@@ -440,6 +456,7 @@ function pushRow(
     sending: item.sending,
     optimisticSourceId: item.optimisticSourceId,
     deliveryStatus: item.deliveryStatus,
+    turnAnchors: item.msg.type === 'result' ? turnAnchors : undefined,
     receivedAt: item.receivedAt,
   })
 }

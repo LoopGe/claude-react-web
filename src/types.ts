@@ -307,6 +307,11 @@ export interface SdkMessage {
   isCompactSummary?: boolean
   /** Server marker for frames normalized from the CLI's persisted JSONL. */
   restoredFromDisk?: boolean
+  /** Result frames only: the pump's end-of-turn context snapshot, stamped
+   *  before publication so live, reconnect replay, and restart replay agree.
+   *  Absent on old persisted results and whenever derivation failed
+   *  (fail-closed — the ctx pill hides). */
+  context_usage_lite?: { percentage: number; totalTokens: number; maxTokens: number }
   /** Client-only marker for the in-place draft card (inline streaming): a
    *  synthetic assistant message born from `liveTurn.draft` (or a frozen
    *  interrupted half-card). Renders through MessageView's draft branch,
