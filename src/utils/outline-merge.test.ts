@@ -39,16 +39,12 @@ describe('mergeOutlineRows', () => {
     expect(rows[0].response).toBe('server answer')
   })
 
-  it('appends loaded rows the outline does not know yet (lagging snapshot)', () => {
+  it('never appends a loaded row the outline does not know (the outline orders)', () => {
     const rows = mergeOutlineRows(outline([e(0, 'u0', 'q1')]), [
       loaded(1, 'item-1', 'u0', 'q1'),
-      loaded(2, 'item-2', 'u2', 'brand new question'),
+      loaded(2, 'item-2', 'u2', 'older than the outline tail cap'),
     ])
-    expect(rows.map((r) => [r.id, r.loaded])).toEqual([
-      ['item-1', true],
-      ['item-2', true],
-    ])
-    expect(rows[1].response).toBe('')
+    expect(rows.map((r) => [r.id, r.loaded])).toEqual([['item-1', true]])
   })
 
   it('previews long loaded text even without an outline', () => {

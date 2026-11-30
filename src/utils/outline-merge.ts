@@ -1,11 +1,16 @@
-// Merge the server outline (whole-session, the ONLY source of a span's
-// response) with the rows currently loaded in the transcript (the only source
-// of a navigable item id + Virtuoso index). Exactly one row per prompt:
+// Merge the server outline (whole-session, the ONLY ordering authority AND the
+// only source of a span's response) with the rows currently loaded in the
+// transcript (the only source of a navigable item id + Virtuoso index).
+// Exactly one row per prompt:
 //   · outline entry + loaded row with the same uuid → the loaded id/index;
 //   · outline entry alone → listed but not navigable (preview overlay path);
-//   · loaded row the outline does not know (snapshot lag) → appended, so a
-//     just-sent question never disappears for the length of one fetch;
-//   · no outline at all → today's behaviour (loaded rows only).
+//   · a loaded row the outline does not know contributes NOTHING: it has no
+//     seq, so it cannot place itself. Appending it would put prompts older
+//     than the outline's tail cap (visible after `loadOlder`) AFTER the newest
+//     question. A just-sent prompt is not this case — it reaches the list
+//     through the live fold before/独立 of the snapshot;
+//   · no outline at all (fetch failed / not requested) → degraded mode:
+//     loaded rows only, in page order.
 
 import { buildPreview, OUTLINE_PREVIEW_LIMIT, type SessionOutlineSnapshot } from '../../shared/session-outline'
 
@@ -85,18 +90,8 @@ export function mergeOutlineRows(
     }
   }
 
-  // Snapshot lag: a question the outline has not folded yet still shows.
-  for (const row of loaded) {
-    if (used.has(row)) continue
-    rows.push({
-      id: row.id,
-      uuid: row.uuid,
-      seq: null,
-      text: previewOf(row.text),
-      response: '',
-      index: row.index,
-      loaded: true,
-    })
-  }
+  // Loaded rows the outline does not know (older than the tail cap, or a
+  // uuid the fold skipped) are deliberately NOT appended — see the header
+  // comment. They only serve as anchors for entries they match.
   return rows
 }
