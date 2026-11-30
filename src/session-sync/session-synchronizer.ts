@@ -35,6 +35,8 @@ export interface SessionSyncHub {
   subscribe(sessionId: string, opts?: { force?: boolean }): () => void
 }
 
+import type { SessionOutlineSnapshot } from '../../shared/session-outline'
+
 export type SessionSyncGet = <T>(path: string) => Promise<T>
 export type SessionSyncPost = <T>(path: string, body?: unknown) => Promise<T>
 
@@ -208,6 +210,7 @@ export class SessionSynchronizer {
 
     const release = hub.subscribe(sessionId, { force: true })
     void this.refetchTail(run)
+    void this.refetchOutline(run)
 
     this.teardown = () => {
       run.cancelled = true
@@ -463,6 +466,11 @@ export class SessionSynchronizer {
         if (frame.lastFullResetGeneration != null) {
           this.lastFullResetGeneration = Math.max(this.lastFullResetGeneration, frame.lastFullResetGeneration)
         }
+        // The outline is generation-scoped like the window: every attach is a
+        // cheap whole-value refetch (it also covers a snapshot that landed in
+        // a generation the page has since left). Same generation keeps the
+        // old entries until the new snapshot replaces them (no menu flicker).
+        void this.refetchOutline(run)
         // replayReady is false while the open path's first page is in flight
         // (it adopts the server generation) AND after a failed open — that
         // failure surfaces as an error band and is retried by the next
@@ -524,6 +532,16 @@ export class SessionSynchronizer {
           // REPLACES the legacy MESSAGE dispatch here (dispatching both
           // would append the message to the ordered log twice).
           store.dispatch({ type: 'WINDOW_LIVE', seq: frame.seq, generation: frame.generation, message })
+          // Same durable row feeds the outline fold — the client half of
+          // `fold(all) === snapshot(cut) + apply(tail)`.
+          const uuid = (message as { uuid?: unknown }).uuid
+          store.dispatch({
+            type: 'OUTLINE_LIVE_ROW',
+            generation: frame.generation,
+            seq: frame.seq,
+            uuid: typeof uuid === 'string' ? uuid : null,
+            msg: message,
+          })
           // Hole detection, snapshot convention (Task 7's plan decision —
           // the reducer keeps returning SessionState; no return-value side
           // channel): the parked-frame hole travels on the window and is
@@ -938,6 +956,20 @@ export class SessionSynchronizer {
    *    tab's clear moved the universe between our attach and our read).
    *  Retry on either signal; the cap turns a server that never resets into
    *  a loud error instead of a spin. */
+  /** Whole-session prompt index (the pinned question dropdown). One small
+   *  whole-value GET per start/attach; a failure is silent — the dropdown
+   *  falls back to the loaded window rather than showing an error band. */
+  private async refetchOutline(run: SyncRunState): Promise<void> {
+    try {
+      const snapshot = await this.get<SessionOutlineSnapshot>(`/sessions/${this.sessionId}/outline`)
+      if (run.cancelled || this.run !== run) return
+      if (snapshot == null || typeof snapshot.generation !== 'number') return
+      this.store.dispatch({ type: 'OUTLINE_SNAPSHOT', snapshot })
+    } catch {
+      // Enhancement only: keep whatever outline the store already holds.
+    }
+  }
+
   private async fetchValidatedPage(
     run: SyncRunState,
     url: string,

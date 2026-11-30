@@ -4,6 +4,8 @@ import type { ContextUsage } from '../types/context-usage'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
 import { emptyWindow, type WindowState } from './seq-window'
 import type { DraftState, ThinkingDraftState, FrozenDraft } from './draft-state'
+import type { SessionOutlineSnapshot } from '../../shared/session-outline'
+import type { OutlineLiveRow } from './outline'
 
 export interface TranscriptItem {
   id: string
@@ -536,6 +538,15 @@ export interface ServerMirror {
    *  clear / bump / resync) drops it via createInitialServerMirror (the
    *  generation guard: a committed rebuild resets the window and the status). */
   rebuildWaiting: RebuildWaitingState | null
+  /** Whole-session prompt/answer index for the pinned question dropdown:
+   *  the server's fold over EVERY transcript row (not just the loaded page).
+   *  `null` means "no outline yet" (fetch failed / not requested) and the
+   *  dropdown falls back to the loaded window. */
+  outline: SessionOutlineSnapshot | null
+  /** Live durable rows that arrived while the outline snapshot was in flight.
+   *  Replayed after the snapshot lands (seq > asOfSeq, same generation), so a
+   *  new question is never lost to the fetch race. */
+  outlinePending: OutlineLiveRow[]
   /** message-consumed frames that arrived before the matching message row.
    *  The WS channels are independent, so an idle session can deliver the
    *  consumed signal before the user-message broadcast. Cache it here and
@@ -850,9 +861,21 @@ export type SessionAction =
    *  without a generation bump. Resets the transcript window and re-runs
    *  projection reconciliation, PRESERVING ClientIntent. */
   | { type: 'TRANSCRIPT_RESYNC'; generation: number; headSeq: number; tombstoneEpoch?: number }
+  // ── Session outline (server-authoritative prompt index) ─────────────
+  /** The whole-value REST snapshot. Mismatched generation vs an already
+   *  adopted window is dropped; buffered live rows replay after it. */
+  | { type: 'OUTLINE_SNAPSHOT'; snapshot: SessionOutlineSnapshot }
+  /** One durable `message` frame applied through the shared outline fold.
+   *  Ephemeral frames (no seq) never dispatch this. */
+  | { type: 'OUTLINE_LIVE_ROW'; generation: number; seq: number; uuid: string | null; msg: unknown }
 
 export interface SessionSnapshot {
   replayReady: boolean
+  /** Mirror of `mirror.outline` (the pinned dropdown reads the snapshot, not
+   *  the state). */
+  outline: SessionOutlineSnapshot | null
+  /** Mirror of `mirror.outlinePending`. */
+  outlinePending: OutlineLiveRow[]
   /** Render pair (index-aligned): the chronological placeholder merge MINUS
    *  queued-not-published intent placeholders — those render above the
    *  composer (QueuedMessages), not in the transcript. Pre-ack `sending`
@@ -980,6 +1003,8 @@ export function createInitialServerMirror(): ServerMirror {
     thinkingTokens: null,
     sessionState: null,
     rebuildWaiting: null,
+    outline: null,
+    outlinePending: [],
     pendingConsumedMessages: new Map<string, number>(),
     draft: null,
     frozenDrafts: [],

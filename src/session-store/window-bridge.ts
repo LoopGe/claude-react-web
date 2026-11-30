@@ -61,6 +61,7 @@ import {
   prependMessages,
 } from './transcript-log'
 import { applyMessage } from './message-pipeline'
+import { applyOutlineEvict } from './outline'
 
 /** Messages now held by `nw` but not by `prev`, ordered by seq. These are
  *  exactly the frames the transcript hasn't applied yet: a prev-window seq
@@ -123,8 +124,14 @@ export function windowPage(
     tombstones: action.tombstones,
   })
   if (nw === prev) return state
+  // A page that adopts a NEW generation invalidates an outline pinned to the
+  // old one (pre-clear questions must not survive the wipe); the synchronizer
+  // refetches on the next `attached`/start.
+  const outline = state.mirror.outline && state.mirror.outline.generation !== nw.generation
+    ? null
+    : state.mirror.outline
   const fresh = freshWindowMessages(prev, nw)
-  let next = withMirror(state, { ...state.mirror, window: nw })
+  let next = withMirror(state, { ...state.mirror, window: nw, outline })
   if (action.at === 'head') {
     if (fresh.length === 0) return next
     return prependMessages(
@@ -170,7 +177,12 @@ export function windowPage(
 export function windowEvict(state: SessionState, seqs: number[]): SessionState {
   const prev = state.mirror.window
   const nw = evictSeqs(prev, seqs)
-  if (nw === prev) return state
+  // The outline prunes independently of the window: an evicted row may live
+  // outside the loaded page (the refused leg is usually older than the tail),
+  // and it must vanish from the dropdown even when no window cell changes.
+  // `ownerSeq` is preserved — see applyOutlineEvict.
+  const outline = state.mirror.outline ? applyOutlineEvict(state.mirror.outline, seqs) : state.mirror.outline
+  if (nw === prev && outline === state.mirror.outline) return state
   const uuids = new Set<string>()
   for (const seq of seqs) {
     const msg = prev.window.get(seq) ?? prev.pending.get(seq)
@@ -182,7 +194,7 @@ export function windowEvict(state: SessionState, seqs: number[]): SessionState {
   // no-ops, instead of computing a second window from `prev` that the
   // overwrite below would discard. Its uuid pruning (items/messages,
   // toolUseId lifecycle maps) still runs on the attached state.
-  let next = withMirror(state, { ...state.mirror, window: nw })
+  let next = withMirror(state, { ...state.mirror, window: nw, outline })
   if (uuids.size > 0) next = evictMessages(next, Array.from(uuids))
   // Recording tombstones can DRAIN parked frames: the interrupt/withdraw
   // race lands the result (seq N+1) while the steer (seq N) is still
