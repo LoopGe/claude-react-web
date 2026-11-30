@@ -5096,7 +5096,7 @@ describe('local_command_output rendering', () => {
     ])
     const { container } = render(<MessageList items={items} />)
 
-    const card = container.querySelector('.msg.local-command-output')
+    const card = container.querySelector('.tool-card-local-command')
     expect(card).toBeTruthy()
     expect(card?.textContent).toContain('Total cost')
     // Markdown rendered (bold survives as an element, not raw asterisks).
@@ -5108,11 +5108,11 @@ describe('local_command_output rendering', () => {
     // an empty card shell.
     const noBody = toItems([makeMsg('system', { subtype: 'local_command_output' })])
     const { container, rerender } = render(<MessageList items={noBody} />)
-    expect(container.querySelector('.msg.local-command-output')).toBeNull()
+    expect(container.querySelector('.tool-card-local-command')).toBeNull()
 
     const weirdBody = toItems([makeMsg('system', { subtype: 'local_command_output', content: { odd: true } })])
     rerender(<MessageList items={weirdBody} />)
-    expect(container.querySelector('.msg.local-command-output')).toBeNull()
+    expect(container.querySelector('.tool-card-local-command')).toBeNull()
   })
 })
 
@@ -5145,9 +5145,9 @@ describe('memory_recall rendering', () => {
       }),
     ])
     const { container } = render(<MessageList items={items} />)
-    const card = container.querySelector('.msg.memory-recall')
+    const card = container.querySelector('.tool-card-memory-recall')
     expect(card).toBeTruthy()
-    expect(card?.querySelector('.msg-header')?.textContent).toContain('Recalled from memory')
+    expect(card?.querySelector('.tool-card-title')?.textContent).toContain('Recalled from memory')
     expect(card?.textContent).toContain('selected files')
     const name = card?.querySelector('.memory-recall-name')
     expect(name?.textContent).toBe('prefs.md')
@@ -5169,7 +5169,7 @@ describe('memory_recall rendering', () => {
       }),
     ])
     const { container } = render(<MessageList items={items} />)
-    const card = container.querySelector('.msg.memory-recall')
+    const card = container.querySelector('.tool-card-memory-recall')
     expect(card).toBeTruthy()
     expect(card?.querySelectorAll('.memory-recall-entry')).toHaveLength(1)
     expect(card?.querySelector('.memory-recall-name')?.textContent).toBe('coding-style.md')
@@ -5191,7 +5191,7 @@ describe('memory_recall rendering', () => {
       }),
     ])
     const { container } = render(<MessageList items={items} />)
-    const card = container.querySelector('.msg.memory-recall')
+    const card = container.querySelector('.tool-card-memory-recall')
     expect(card).toBeTruthy()
     expect(card?.textContent).toContain('synthesized')
     const entry = card?.querySelector('.memory-recall-entry--synthesis')
@@ -5217,7 +5217,7 @@ describe('memory_recall rendering', () => {
       }),
     ])
     const { container } = render(<MessageList items={items} />)
-    const card = container.querySelector('.msg.memory-recall')
+    const card = container.querySelector('.tool-card-memory-recall')
     expect(card?.querySelector('.memory-recall-name')?.textContent).toBe('mem.example.com')
     expect(card?.querySelector('.memory-recall-scope--organization')?.textContent).toBe('organization')
     expect(card?.querySelector('.memory-recall-body')?.textContent).toContain('Org memory body')
@@ -5227,7 +5227,7 @@ describe('memory_recall rendering', () => {
     const memories = Array.from({ length: 7 }, (_, i) => ({ path: `/mem/file-${i}.md`, scope: 'personal' as const }))
     const items = toItems([makeMsg('system', { subtype: 'memory_recall', mode: 'select', memories })])
     const { container } = render(<MessageList items={items} />)
-    const card = container.querySelector('.msg.memory-recall')
+    const card = container.querySelector('.tool-card-memory-recall')
     expect(card?.querySelectorAll('.memory-recall-entry')).toHaveLength(3)
     const toggle = card?.querySelector('.memory-recall-more')
     expect(toggle?.textContent).toBe('+4 more')
@@ -5240,7 +5240,7 @@ describe('memory_recall rendering', () => {
   it('renders a header-only card for missing/empty memories (defensive)', () => {
     const noMemories = toItems([makeMsg('system', { subtype: 'memory_recall', mode: 'select' })])
     const { container, rerender } = render(<MessageList items={noMemories} />)
-    expect(container.querySelector('.msg.memory-recall')).toBeTruthy()
+    expect(container.querySelector('.tool-card-memory-recall')).toBeTruthy()
     expect(container.querySelector('.memory-recall-list')).toBeNull()
 
     const emptyMemories = toItems([
@@ -5256,7 +5256,7 @@ describe('memory_recall rendering', () => {
     ])
     const { container } = render(<MessageList items={items} />)
     expect(container.querySelector('.msg.system')).toBeNull()
-    expect(container.querySelector('.msg.memory-recall')).toBeTruthy()
+    expect(container.querySelector('.tool-card-memory-recall')).toBeTruthy()
   })
 })
 

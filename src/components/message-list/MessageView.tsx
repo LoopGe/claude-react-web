@@ -18,6 +18,8 @@ import { countMatches, extractPlainText, extractMessagePlainText, extractToolUse
 import { getBlocks, isHumanUserMessage, userMessageOriginKind } from '../../session-store/normalize'
 import { parseMonitorEventBatch } from '../../../shared/user-frames.js'
 import { BlockView, ToolResultBlock } from './blocks'
+import { ToolCard } from '../ToolCard'
+import { IconMessageCircle } from '../icons/ToolIcons'
 import { DraftTextBody } from './draft-body'
 import { ThinkingBody } from './thinking-body'
 import { TurnChangesCard } from './TurnChangesCard'
@@ -503,14 +505,18 @@ export const MessageView = memo(function MessageView({
       }
       const kind = userMessageOriginKind(msg) ?? 'system'
       return (
-        <div className="msg tool-result">
-          <div className="msg-header">
-            <span>{kind}</span>
-          </div>
-          <div className="msg-body">
-            {userContent && <Markdown text={userContent} searchQuery={searchQuery} activeMatchIdx={activeMatchInItem} />}
-          </div>
-        </div>
+        <ToolCard
+          icon={<IconMessageCircle size={14} />}
+          title={kind}
+          hideStatus
+          className="tool-card-synthetic"
+        >
+          {userContent && (
+            <div className="synthetic-message-body">
+              <Markdown text={userContent} searchQuery={searchQuery} activeMatchIdx={activeMatchInItem} />
+            </div>
+          )}
+        </ToolCard>
       )
     }
     // The queued card-root dim applies only while the turn is genuinely

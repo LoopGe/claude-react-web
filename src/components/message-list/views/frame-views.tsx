@@ -13,7 +13,7 @@ import { AnsiText } from '../../AnsiText'
 import { HoverHint } from '../../HoverHint'
 import type { SdkMessage } from '../../../types'
 import { formatClockTime, formatTokens } from '../../../utils/format'
-import { IconCircleDot, IconSquare } from '../../icons/ToolIcons'
+import { IconBrain, IconCircleDot, IconSquare, IconTerminal } from '../../icons/ToolIcons'
 import { ToolCard } from '../../ToolCard'
 import { countMatches } from '../../../search'
 import { renderMatchMarks } from '../../../utils/highlight-matches'
@@ -212,14 +212,18 @@ export function LocalCommandOutputView({ msg }: { msg: SdkMessage }) {
   const body = typeof msg.content === 'string' ? msg.content : ''
   if (!body) return null
   return (
-    <div className="msg local-command-output" aria-label="command output">
-      <div className="msg-header">
-        <span>command output</span>
-      </div>
+    <ToolCard
+      icon={<IconTerminal size={14} />}
+      title="command output"
+      hideStatus
+      copyValue={() => body}
+      copyLabel="Copy output"
+      className="tool-card-local-command"
+    >
       <div className="local-command-output-body">
         <Markdown text={body} />
       </div>
-    </div>
+    </ToolCard>
   )
 }
 
@@ -449,7 +453,7 @@ function MemoryRecallEntry({ entry }: { entry: { path: string; scope: string; co
       <li className="memory-recall-entry memory-recall-entry--synthesis">
         <div className="memory-recall-entry-head">
           <span className="memory-recall-name">Synthesized summary</span>
-          {scope && <span className={`memory-recall-scope memory-recall-scope--${scope}`}>{scope}</span>}
+          {scope && <span className={`pill memory-recall-scope memory-recall-scope--${scope}`}>{scope}</span>}
         </div>
         <div className="memory-recall-source">{synthesisDir}</div>
         {content && (
@@ -465,7 +469,7 @@ function MemoryRecallEntry({ entry }: { entry: { path: string; scope: string; co
       <li className="memory-recall-entry">
       <div className="memory-recall-entry-head">
         <span className="memory-recall-name">{label || path}</span>
-        {scope && <span className={`memory-recall-scope memory-recall-scope--${scope}`}>{scope}</span>}
+        {scope && <span className={`pill memory-recall-scope memory-recall-scope--${scope}`}>{scope}</span>}
       </div>
       {content && (
         <div className="memory-recall-body">
@@ -484,28 +488,35 @@ export function MemoryRecallView({ msg }: { msg: SdkMessage }) {
   const visible = collapsible && !expanded ? memories.slice(0, MEMORY_RECALL_PEEK) : memories
   const modeLabel = msg.mode === 'synthesize' ? 'synthesized' : 'selected files'
   return (
-    <div className="msg memory-recall" aria-label="recalled from memory">
-      <div className="msg-header">
-        <span>Recalled from memory · {modeLabel}</span>
-      </div>
-      {visible.length > 0 && (
-        <ul className="memory-recall-list">
-          {visible.map((entry, i) => (
-            <MemoryRecallEntry key={`${i}-${typeof entry?.path === 'string' ? entry.path : i}`} entry={entry} />
-          ))}
-        </ul>
-      )}
-      {collapsible && (
-        <button
-          type="button"
-          className="memory-recall-more"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((v) => !v)}
-        >
-          {expanded ? 'Show less' : `+${memories.length - MEMORY_RECALL_PEEK} more`}
-        </button>
-      )}
-    </div>
+    <ToolCard
+      icon={<IconBrain size={14} />}
+      title="Recalled from memory"
+      chips={<span className="pill tool-chip">{modeLabel}</span>}
+      hideStatus
+      className="tool-card-memory-recall"
+    >
+      {visible.length > 0 || collapsible ? (
+        <>
+          {visible.length > 0 && (
+            <ul className="memory-recall-list">
+              {visible.map((entry, i) => (
+                <MemoryRecallEntry key={`${i}-${typeof entry?.path === 'string' ? entry.path : i}`} entry={entry} />
+              ))}
+            </ul>
+          )}
+          {collapsible && (
+            <button
+              type="button"
+              className="memory-recall-more"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded ? 'Show less' : `+${memories.length - MEMORY_RECALL_PEEK} more`}
+            </button>
+          )}
+        </>
+      ) : null}
+    </ToolCard>
   )
 }
 

@@ -30,7 +30,7 @@ Three bands, named by who authored the frame:
 | Band | Ground | Cards |
 | ---- | ------ | ----- |
 | PROSE | `--bg-elev` | `.msg.assistant`, `.msg-split` |
-| MACHINE | `--msg-tool-result-bg` | `.msg.tool-result`, `.msg.system`, `.msg.memory-recall`, `.msg.local-command-output`, `.msg.tool-use-summary`, `.msg.monitor-event` |
+| MACHINE | `--msg-tool-result-bg` | `.msg.tool-result`, `.msg.system`, `.msg.tool-use-summary` |
 | NOTICE | `--bg-elev-2` | `.msg.plugin-install`, `.msg.refusal-fallback`, `.msg.informational--{warning,suggestion}` |
 
 `--msg-tool-result-bg` moved one step deeper AND cooler: `#14202a` (dark) /
@@ -55,6 +55,15 @@ both the floor and the AA on every skin.
 The existing cool bias was followed, not invented: `--msg-tool-result-bg` and
 `--fg-muted` were already the two bluest surfaces in the palette, and
 `.msg.tool` / `.msg.tool-result` had already chosen cool rims.
+
+**2026-11-30 update.** `.msg.monitor-event`, `.msg.memory-recall` and
+`.msg.local-command-output` left the `.msg` family for the ToolCard anatomy
+(monitor-event fold + system-card unification): they ride the `.tool-card`
+shell (`--bg-elev` ground, pinned by `tool-card-polarity.test.ts`), so the
+MACHINE band no longer lists them. The band decision itself is unchanged
+for the frames that remain; the moved cards trade the slate machine ground
+for the tool family's ground deliberately — they ARE tool-shaped frames,
+and one anatomy with one ground beats a per-frame band label.
 
 ## Skin behaviour
 

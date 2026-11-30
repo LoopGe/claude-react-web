@@ -79,11 +79,12 @@ describe('message card bands', () => {
 
   it('keeps every machine frame on the shared machine ground', () => {
     const msgs = parseBlocks(readCss('messages.css'))
+    // memory_recall and local_command_output left the .msg family for the
+    // ToolCard anatomy (2026-11-30) — they ride the .tool-card shell now,
+    // pinned by tool-card-polarity.test.ts instead of this band.
     const machine = [
       '.msg.tool-result',
       '.msg.system',
-      '.msg.memory-recall',
-      '.msg.local-command-output',
       '.msg.tool-use-summary',
     ]
     for (const sel of machine) {

@@ -15,6 +15,7 @@ import { parseBlocks, readCss } from './contrast-test-utils'
 
 const T2_MEMBERS = [
   'tool-chip',
+  'memory-recall-scope',
   'perm-badge',
   'question-chip',
   'findings-level-badge',

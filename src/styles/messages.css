@@ -29,8 +29,10 @@
 /* THREE message bands, separated by GROUND and not only by border:
      · PROSE   .msg.assistant — --bg-elev, the human-facing bubble.
      · MACHINE — whatever the runtime emitted rather than a person wrote
-       (tool_result, system, memory_recall, local-command output, tool_use
-       summary, monitor event) — all one ground, --msg-tool-result-bg.
+       (tool_result, system, tool_use summary) — all one ground,
+       --msg-tool-result-bg. memory_recall, local-command output and monitor
+       events left this band for the ToolCard anatomy (2026-11-30) and ride
+       the .tool-card shell instead.
      · NOTICE  plugin_install / refusal_fallback / informational levels —
        --msg-notice-bg, a LAZY alias of --bg-elev-2, each with a 3px accent rail.
        Both runtime bands therefore own a --msg-* knob, so a skin can retune
@@ -142,24 +144,14 @@
   text-overflow: ellipsis;
 }
 
-/* CLI-local command output (/usage, /voice, …): a system-role card whose
-   body is assistant-style Markdown. Reuses the .msg.system silhouette but
-   with a readable (non-mono, non-muted) body so tables / lists in /usage
-   output land properly. */
-.msg.local-command-output {
-  padding: var(--space-2) var(--space-2-5);
-  background: var(--msg-tool-result-bg);
-  border-color: var(--msg-tool-result-border);
-}
-.msg.local-command-output .msg-header {
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-bottom: var(--space-1);
-}
-.local-command-output-body {
+/* CLI-local command output (/usage, /voice, …): a ToolCard-anatomy card
+   (header/copy come from .tool-card). The body is assistant-style Markdown
+   at readable size so tables / lists in /usage output land properly. */
+.tool-card-local-command .tool-card-body,
+.tool-card-memory-recall .tool-card-body,
+.tool-card-synthetic .tool-card-body { padding: var(--space-2) var(--space-2-5); }
+.local-command-output-body,
+.synthetic-message-body {
   font-size: var(--fs-base);
   color: var(--fg);
   word-wrap: break-word;
@@ -171,7 +163,7 @@
    <pre>, bash-msg-pre's scroll discipline. The warn icon accent matches the
    MonitorBar's identity. */
 .tool-card-monitor-event .tool-card-icon { color: var(--warn); }
-.monitor-event-body { padding: var(--space-2) var(--space-2-5); }
+.tool-card-monitor-event .tool-card-body { padding: var(--space-2) var(--space-2-5); }
 .monitor-event-pre {
   margin: 0;
   font-family: var(--mono);
@@ -189,23 +181,10 @@
   border-top: 1px dashed var(--border);
 }
 
-/* system/memory_recall: auto-memory recall card. File-backed entries list
-   filename + scope badge (no body — the CLI lazy-loads content);
-   synthesized summaries and organization-scope entries render their body
-   as Markdown. */
-.msg.memory-recall {
-  padding: var(--space-2) var(--space-2-5);
-  background: var(--msg-tool-result-bg);
-  border-color: var(--msg-tool-result-border);
-}
-.msg.memory-recall .msg-header {
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-bottom: var(--space-1);
-}
+/* system/memory_recall: auto-memory recall card — ToolCard anatomy (the
+   mode rides a tool-chip). File-backed entries list filename + scope badge
+   (no body — the CLI lazy-loads content); synthesized summaries and
+   organization-scope entries render their body as Markdown. */
 .memory-recall-list {
   list-style: none;
   margin: 0;
@@ -236,13 +215,9 @@
 }
 .memory-recall-scope {
   flex-shrink: 0;
-  font-size: var(--fs-2xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--fg-muted);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-3xs);
-  padding: 0 var(--space-1);
 }
 .memory-recall-source {
   font-family: var(--mono);
