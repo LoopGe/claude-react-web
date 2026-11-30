@@ -23,6 +23,7 @@ import { buildTaskStateMapFromItems, mergeTaskList, type TasklistSnapshotPayload
 import { cx } from '../utils/cx'
 import type { ActiveSubagent, PlanStatus, ToolResultEntry, ToolStatus, TranscriptItem } from '../session-store/types'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
+import type { SdkMessage } from '../types'
 import { countCachedMessageSearchMatches, getEnterPlanToolUseIds, isHumanUserMessage } from '../session-store/normalize'
 import { consumesSubagentRootResult } from '../session-store/sidechain-index'
 import { useOptionalSessionField, useTaskResultVersions } from '../session-store/selectors'
@@ -48,6 +49,7 @@ import {
   type RowAnchor,
   type TranscriptRow,
 } from './message-list/transcript-rows'
+import type { ForkAnchor } from './message-list/fork-anchor'
 import { useSubagentSyntheticRows } from './message-list/useSubagentSyntheticRows'
 import { TRANSCRIPT_REVEAL_ROW_CLASS, TRANSCRIPT_ROW_CLASS, useTranscriptAnimations } from './message-list/useTranscriptAnimations'
 import { useTranscriptScroll } from './message-list/useTranscriptScroll'
@@ -316,6 +318,16 @@ interface Props {
    *  button on a pending bash card. Undefined when no abort surface is
    *  available (e.g. Side Chat drawer renders its own MessageList without it). */
   onAbortBash?: () => void
+  /** Turn-tail actions (turn-tail spec). Copy the turn's last assistant text,
+   *  fork from a safe anchor, rewind files to the turn's head user message.
+   *  Absent → the corresponding button does not render. */
+  onCopyTurn?: (assistantUuid: string) => void
+  onForkTurn?: (assistantUuid: string) => void
+  onRewindTurn?: (userUuid: string) => void
+  isRewindable?: (userUuid: string) => boolean
+  /** Per-result-row safe fork-anchor resolution (Chat owns the messages +
+   *  discard-anchors state). Absent → no fork button. */
+  resolveForkAnchor?: (resultMsg: SdkMessage, turnAssistantUuid: string | null) => ForkAnchor
   /** Owning session's cwd. Provided to nested tool cards via SessionCwd
    *  context so EditToolView can resolve real file line numbers via
    *  /api/edit-locate. Undefined when no cwd is in scope. */
@@ -422,7 +434,7 @@ function resolveSplitRoute(
   return null
 }
 
-export const MessageList = memo(function MessageList({ items, working, toolGroupCards = true, autoExpandRunningGroups = true, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist }: Props) {
+export const MessageList = memo(function MessageList({ items, working, toolGroupCards = true, autoExpandRunningGroups = true, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, onCopyTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist }: Props) {
   const virtuosoRef = useRef<VirtuosoHandle>(null)
 
   // Overlay scrollbar: hides the native bar and floats a thumb over
@@ -1552,6 +1564,11 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
             sessionId={sessionId}
             onSwitchModel={onSwitchModel}
             onAbortBash={onAbortBash}
+            onCopyTurn={onCopyTurn}
+            onForkTurn={onForkTurn}
+            onRewindTurn={onRewindTurn}
+            isRewindable={isRewindable}
+            resolveForkAnchor={resolveForkAnchor}
             foldExpanded={expandedBodies.has(foldKey)}
             foldSearchHit={foldSearchHit}
             onToggleFold={toggleBodyExpanded}

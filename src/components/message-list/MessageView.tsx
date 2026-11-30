@@ -50,6 +50,7 @@ import {
 import { ContextUsageReportCard, UsageReportCard } from './views/structured-reports'
 import { TurnTailRow } from './TurnTailRow'
 import { StatusRow } from './StatusRow'
+import type { ForkAnchor } from './fork-anchor'
 
 export const MessageView = memo(function MessageView({
   msg,
@@ -61,6 +62,11 @@ export const MessageView = memo(function MessageView({
   sending,
   deliveryStatus,
   turnAnchors,
+  onCopyTurn,
+  onForkTurn,
+  onRewindTurn,
+  isRewindable,
+  resolveForkAnchor,
   sessionId,
   onSwitchModel,
   onAbortBash,
@@ -110,6 +116,12 @@ export const MessageView = memo(function MessageView({
    *  (transcript-rows' backward scan). Absent → the tail row hides its
    *  anchor-dependent actions. */
   turnAnchors?: { userUuid: string | null; assistantUuid: string | null }
+  /** Turn-tail action callbacks (forwarded to TurnTailRow on result rows). */
+  onCopyTurn?: (assistantUuid: string) => void
+  onForkTurn?: (assistantUuid: string) => void
+  onRewindTurn?: (userUuid: string) => void
+  isRewindable?: (userUuid: string) => boolean
+  resolveForkAnchor?: (resultMsg: SdkMessage, turnAssistantUuid: string | null) => ForkAnchor
   /** Session store id — used only by the draft branch (isDraft messages) to
    *  read the live `draft.text` from the store; harmless elsewhere. */
   sessionId?: string
@@ -741,14 +753,19 @@ export const MessageView = memo(function MessageView({
   }
 
   if (type === 'result') {
+    const fork = resolveForkAnchor?.(msg, turnAnchors?.assistantUuid ?? null)
     return (
       <>
         <TurnTailRow
           sessionId={sessionId ?? ''}
           msg={msg}
           anchors={turnAnchors ?? { userUuid: null, assistantUuid: null }}
-          forkAnchorUuid={null}
-          forkIsTurnEnd={false}
+          forkAnchorUuid={fork?.anchorUuid ?? null}
+          forkIsTurnEnd={fork?.isTurnEnd ?? false}
+          onCopyTurn={onCopyTurn}
+          onForkTurn={onForkTurn}
+          onRewindTurn={onRewindTurn}
+          isRewindable={isRewindable}
         />
         <TurnChangesCard sessionId={sessionId} resultUuid={String(msg.uuid ?? '')} />
       </>

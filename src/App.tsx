@@ -2171,9 +2171,11 @@ export function App() {
   }, [handleCreate, toast])
 
   const handleFork = useCallback(
-    async (id: string) => {
+    async (id: string, resumeSessionAt?: string) => {
       try {
-        const res = await api.post<{ session: SessionInfo }>(`/sessions/${id}/fork`, {})
+        const res = await api.post<{ session: SessionInfo }>(`/sessions/${id}/fork`, {
+          ...(resumeSessionAt ? { resumeSessionAt } : {}),
+        })
         // Add Y to `sessions` locally so openSessions resolves it the instant
         // openIds adopts it below, even if the session-created WS frame lags
         // (session-created refreshes it in place — idempotent).
@@ -5578,6 +5580,7 @@ export function App() {
                       onClose={closeSession}
                       onResume={handleResumePanel}
                       onForkFromLastCompleted={handleCrashFork}
+                      onForkFromAnchor={handleFork}
                       groupLabel={owningGroup?.name}
                       onCloseGroupPanels={
                         owningGroup ? closeGroupPanelsHandlers.get(owningGroup.id) : undefined

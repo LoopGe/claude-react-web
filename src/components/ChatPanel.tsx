@@ -147,6 +147,8 @@ export interface ChatPanelProps {
   /** Fork a terminated session from its last completed turn (the composer's
    *  choice-banner "Fork from last completed turn" button). */
   onForkFromLastCompleted?: (sessionId: string) => void
+  /** Turn-tail fork: fork from a specific assistant anchor, keeping the source. */
+  onForkFromAnchor?: (sessionId: string, assistantUuid: string) => void
   /** Name of the session's owning group, or undefined when ungrouped.
    *  Drives the panel context-menu's close-item label: "Remove from
    *  <group>" for grouped sessions (closing a group member removes it
@@ -309,7 +311,7 @@ export const ChatPanel = memo(function ChatPanel({
   showEpoch,
   onClose,
   onResume,
-  onForkFromLastCompleted,
+  onForkFromLastCompleted, onForkFromAnchor,
   groupLabel,
   onCloseGroupPanels,
   onDelete,
@@ -1322,6 +1324,7 @@ export const ChatPanel = memo(function ChatPanel({
             onSessionUpdate={onSessionUpdate}
             onResume={onResume}
             onForkFromLastCompleted={onForkFromLastCompleted}
+            onForkFromAnchor={onForkFromAnchor}
             onRequestResumeForPanel={onRequestResumeForPanel}
             resumeOpen={resumeOpen}
             onResumeIntoPanel={onResumeIntoPanel}

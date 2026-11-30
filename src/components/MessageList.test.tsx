@@ -4085,6 +4085,33 @@ describe('MessageList', () => {
     expect(container.textContent).not.toContain('3 turns')
   })
 
+  it('turn-tail action clicks fire the callbacks with the turn anchors', () => {
+    const onCopyTurn = vi.fn()
+    const onForkTurn = vi.fn()
+    const onRewindTurn = vi.fn()
+    const msgs = [
+      makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
+      makeMsg('assistant', { uuid: 'a1', message: { content: [{ type: 'text', text: 'done' }] } }),
+      makeMsg('result', { uuid: 'r1', num_turns: 1, usage: { input_tokens: 100, output_tokens: 10 } }),
+    ]
+    const { container } = render(
+      <MessageList
+        items={toItems(msgs as SdkMessage[])}
+        onCopyTurn={onCopyTurn}
+        onForkTurn={onForkTurn}
+        onRewindTurn={onRewindTurn}
+        isRewindable={() => true}
+        resolveForkAnchor={() => ({ anchorUuid: 'a1', isTurnEnd: true })}
+      />,
+    )
+    fireEvent.click(container.querySelector('[title="Copy reply"]')!)
+    expect(onCopyTurn).toHaveBeenCalledWith('a1')
+    fireEvent.click(container.querySelector('[title="Fork from here"]')!)
+    expect(onForkTurn).toHaveBeenCalledWith('a1')
+    fireEvent.click(container.querySelector('[title="Rewind files to this turn"]')!)
+    expect(onRewindTurn).toHaveBeenCalledWith('u1')
+  })
+
   describe('orphan result rows', () => {
     it('does not render a lone result footer', () => {
       const msgs = [makeMsg('result', { num_turns: 3, duration_ms: 1200 })]

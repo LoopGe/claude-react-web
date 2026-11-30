@@ -109,7 +109,8 @@ import { parseReferences, type PastedTextMap } from '../utils/pastedText'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { permanentDeleteMenuItem, type SessionDeleteHandler } from './session-delete-menu'
 import { ConfirmDialog } from './ConfirmDialog'
-import { exportConversation, exportConversationJson } from '../utils/exportConversation'
+import { exportConversation, exportConversationJson, extractText } from '../utils/exportConversation'
+import { resolveForkAnchor } from './message-list/fork-anchor'
 import { useAllContributions } from '../app-plugins/usePluginRegistry'
 import { usePluginCommands } from '../app-plugins/usePluginCommands'
 import { buildWhenContext, filterContributions } from '../app-plugins/when'
@@ -122,7 +123,7 @@ import { useSessionCatalog } from '../hooks/useSessionCatalog'
 import { useExitPresence, usePresenceValue } from '../hooks/useExitPresence'
 import { AnimatePresence } from 'motion/react'
 import { BottomCardMotion } from './BottomCardMotion'
-import type { PastedImage, PermissionRequest, RewindFilesResult, SessionInfo, SlashCommand } from '../types'
+import type { PastedImage, PermissionRequest, RewindFilesResult, SessionInfo, SlashCommand, SdkMessage } from '../types'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
 import type { Skin } from '../utils/theme'
@@ -243,6 +244,10 @@ interface Props {
   /** Fork a terminated session from its last completed turn (the composer's
    *  choice-banner "Fork from last completed turn" button). */
   onForkFromLastCompleted?: (sessionId: string) => void
+  /** Fork from a specific turn-tail anchor (keeps the source session; the
+   *  turn-tail row's fork button). App wires this to handleFork with
+   *  resumeSessionAt. */
+  onForkFromAnchor?: (sessionId: string, assistantUuid: string) => void
   /** Open the resume picker scope to this panel — the chosen session
    *  replaces this panel's slot. Invoked by the `/resume` local command. */
   onRequestResumeForPanel: (panelSessionId: string) => void
@@ -498,7 +503,7 @@ export const Chat = memo(function Chat({
   tasksPanelOpen, onCloseTasksPanel, onOpenTasksPanel,
   recapOpen, onCloseRecap,
   onSessionUpdate, onRequestResumeForPanel, resumeOpen, onResumeIntoPanel, onCloseResume, onOpenSettingsTab, onShowHelp, onClearSession, onHandoffSession, onCancelHandoff, handoffing, settingsTabRequest, messageJumpTarget, searchOpen, onOpenSearch, onCloseSearch, terminalOpen, onCloseTerminal, onOpenTerminal, focused, panelVisible, showEpoch, composerFocusSignal: externalComposerFocusSignal, composerControls, globalPrefs, onRegisterInterrupt, onRegisterRecap, onRegisterBackground, onRegisterTurnActive, onRegisterScrollNav, onInterruptFired, historyOpen, onCloseHistory,
-  onResume, onForkFromLastCompleted,
+  onResume, onForkFromLastCompleted, onForkFromAnchor,
   snippets, onOpenSnippetsManager, onSaveCurrentAsSnippet, onClosePanel, onDelete, onAskConfirm, onDiscard, groupLabel, onCloseGroupPanels, onOpenSettingsPanel, onSideChat,
   sideChatCollapsed, sideChatWorking, onToggleCollapseSideChat, skin,
 }: Props) {
@@ -1332,6 +1337,22 @@ export const Chat = memo(function Chat({
         setRewindConfirm((prev) => (prev && prev.messageId === messageId ? { ...prev, dryError: message } : prev))
       })
   }, [session.id])
+
+  // ── Turn-tail actions (turn-tail spec, 2026-11-30) ──────────────────
+  const handleCopyTurn = useCallback((assistantUuid: string) => {
+    const msg = fullMessages.find((m) => m.uuid === assistantUuid)
+    const text = msg ? extractText(msg) : null
+    if (text) void writeClipboard(text)
+  }, [fullMessages])
+  const handleForkTurn = useCallback((assistantUuid: string) => {
+    onForkFromAnchor?.(session.id, assistantUuid)
+  }, [onForkFromAnchor, session.id])
+  const safeForkAnchorIds = useMemo(() => new Set(discardAnchors.keys()), [discardAnchors])
+  const resolveTailForkAnchor = useCallback(
+    (resultMsg: SdkMessage, turnAssistantUuid: string | null) =>
+      resolveForkAnchor(fullMessages, resultMsg, turnAssistantUuid, safeForkAnchorIds),
+    [fullMessages, safeForkAnchorIds],
+  )
 
   /** Build plugin ContextMenuItems for the current selection. Returns []
    *  when there's no selection or no enabled plugin contributes a
@@ -2328,6 +2349,11 @@ export const Chat = memo(function Chat({
           onRegisterNavigate={registerNavigate}
           onSwitchModel={handleSwitchModel}
           onAbortBash={abortBashCommand}
+          onCopyTurn={handleCopyTurn}
+          onForkTurn={handleForkTurn}
+          onRewindTurn={openRewindConfirm}
+          isRewindable={isRewindableWithSnapshot}
+          resolveForkAnchor={resolveTailForkAnchor}
           onPinnedUserMessageChange={handlePinnedUserMessageChange}
           onUserMessagesChange={handleUserMessagesChange}
           cwd={session.cwd}
