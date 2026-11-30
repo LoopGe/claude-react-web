@@ -56,6 +56,7 @@ import {
   type SessionToolProfile,
 } from '../shared/tool-profile.js'
 import { imagePayloadOfContent, isHumanUserMessage, taskNotificationToolUseId } from '../shared/user-frames.js'
+import { OUTLINE_MAX_ENTRIES, applyOutlineRow, type SessionOutlineSnapshot, type SessionOutlineState } from '../shared/session-outline.js'
 import type { WsMessageConsumed, WsMessageSteered, WsMessageQueued, WsMessagesWithdrawn, WsMessagesEvicted, WsTranscriptRebased, WsRebuildWaiting, RebuildBlocker, WsTerminalSnapshot, WsTerminalOutput, WsTerminalState } from './ws-protocol.js'
 import type { TurnChangesPayload, TurnDiffOptions, TurnDiffPayload, WsTurnChanges } from '../shared/turn-changes.js'
 import { toolTargetPaths } from './snapshot/tool-targets.js'
@@ -1225,6 +1226,11 @@ export class SessionManager {
    *  ingests only record into a complete seq space. Dropped on unload —
    *  the sidecar file survives, so a later resume re-hydrates from it. */
   private readonly transcriptStores = new Map<string, TranscriptHolder>()
+  /** Memoized session-outline snapshots. Keyed by holder identity and
+   *  invalidated by (generation, headSeq, tombstoneEpoch) — a live append, an
+   *  eviction, or a reset each moves one of them, so there is no incremental
+   *  maintenance and no manual cleanup (a dropped holder takes its entry). */
+  private readonly outlineSnapshots = new WeakMap<TranscriptStore, { key: string; snapshot: SessionOutlineSnapshot }>()
   /** Manager-owned browser-subscriber capability registry (spec §8.1/§8.3).
    *  Only BROWSER subscribes register here (frame-bridge passes opts); the
    *  transport fan-out still lives on Session.subscribers. The ordered-rebuild
@@ -10991,6 +10997,37 @@ export class SessionManager {
       totalCount: t.store.visibleCount,
       messages: t.store.after(afterSeq, limit),
     }
+  }
+
+  /** Whole-session prompt/answer index (the pinned "show all questions"
+   *  dropdown). Folds EVERY row the store holds — not just an on-screen page —
+   *  through the same `applyOutlineRow` the client uses for live rows, and
+   *  memoizes on (generation, headSeq, tombstoneEpoch). Degraded holders
+   *  answer with the empty shape: their seq space may be missing history, and
+   *  `asOfSeq: -1` lets the client fold every live row it receives. */
+  async getSessionOutline(id: string): Promise<SessionOutlineSnapshot> {
+    const t = await this.ensureTranscriptReconciled(id)
+    if (t.degraded) {
+      return { generation: t.store.generation, asOfSeq: -1, ownerSeq: null, entries: [], totalCount: 0, omittedCount: 0 }
+    }
+    const key = `${t.store.generation}:${t.store.headSeq}:${t.store.tombstoneEpoch}`
+    const cached = this.outlineSnapshots.get(t.store)
+    if (cached?.key === key) return cached.snapshot
+
+    const state: SessionOutlineState = { entries: [], ownerSeq: null }
+    t.store.forEachRow((row) => { applyOutlineRow(state, row) })
+    const totalCount = state.entries.length
+    const entries = totalCount > OUTLINE_MAX_ENTRIES ? state.entries.slice(-OUTLINE_MAX_ENTRIES) : state.entries
+    const snapshot: SessionOutlineSnapshot = {
+      generation: t.store.generation,
+      asOfSeq: t.store.headSeq - 1,
+      ownerSeq: state.ownerSeq,
+      entries,
+      totalCount,
+      omittedCount: totalCount - entries.length,
+    }
+    this.outlineSnapshots.set(t.store, { key, snapshot })
+    return snapshot
   }
 
   /** True when the session's transcript reconcile swallowed a failure. */
