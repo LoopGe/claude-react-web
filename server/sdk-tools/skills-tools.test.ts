@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir, rmRf } from '../__test-utils__/index.js'
 import { buildSkillsTools, createSkillsTools, SKILLS_READ_ONLY_TOOLS } from './skills-tools.js'
@@ -7,7 +7,10 @@ import { buildSkillsTools, createSkillsTools, SKILLS_READ_ONLY_TOOLS } from './s
 const host = { reloadSkillsForCwd: vi.fn(async () => ({})) }
 const userDir = tempDir('skills-user')
 const projectDir = tempDir('skills-project')
+const homeDir = tempDir('skills-home')
 const prevConfigDir = process.env.CLAUDE_CONFIG_DIR
+const prevHome = process.env.HOME
+const prevProfile = process.env.USERPROFILE
 
 function call(name: string, input: unknown, cwd: string | null) {
   const def = buildSkillsTools(host, cwd).find((t) => t.name === name)
@@ -16,12 +19,25 @@ function call(name: string, input: unknown, cwd: string | null) {
 }
 const text = (r: { content: Array<{ type: string; text?: string }> }) => r.content.find((c) => c.type === 'text')?.text ?? ''
 
-beforeEach(() => { process.env.CLAUDE_CONFIG_DIR = userDir; vi.clearAllMocks() })
+beforeEach(() => {
+  process.env.CLAUDE_CONFIG_DIR = userDir
+  // The agents-user root is home-relative; pin it so the real ~/.agents
+  // never leaks into listings (os.homedir: $HOME on POSIX, %USERPROFILE% win32).
+  process.env.HOME = homeDir
+  process.env.USERPROFILE = homeDir
+  mkdirSync(join(homeDir, '.agents', 'skills'), { recursive: true })
+  vi.clearAllMocks()
+})
 afterEach(() => {
   if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
   else process.env.CLAUDE_CONFIG_DIR = prevConfigDir
+  if (prevHome === undefined) delete process.env.HOME
+  else process.env.HOME = prevHome
+  if (prevProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = prevProfile
   rmRf(userDir)
   rmRf(projectDir)
+  rmRf(homeDir)
 })
 
 describe('skills-tools', () => {
@@ -90,5 +106,31 @@ describe('skills-tools', () => {
     expect(server.name).toBe('skills-tools')
     expect(server.defaultEnabled).toBe(true)
     expect(server.requiresCwd).toBe(false)
+  })
+
+  it('creates an agents-project skill and reloads the project cwd', async () => {
+    const res = await call('create', { scope: 'agents-project', name: 'demo', description: 'Demo' }, projectDir)
+    expect(res.isError ?? false).toBe(false)
+    expect(existsSync(join(projectDir, '.agents', 'skills', 'demo', 'SKILL.md'))).toBe(true)
+    expect(host.reloadSkillsForCwd).toHaveBeenCalledWith(projectDir)
+  })
+
+  it('creates an agents-user skill under home and reloads all scopes', async () => {
+    await call('create', { scope: 'agents-user', name: 'demo', description: 'Demo' }, projectDir)
+    expect(existsSync(join(homeDir, '.agents', 'skills', 'demo', 'SKILL.md'))).toBe(true)
+    expect(host.reloadSkillsForCwd).toHaveBeenCalledWith(undefined)
+  })
+
+  it('agents-project without cwd is an error, never a user-scope write', async () => {
+    const res = await call('create', { scope: 'agents-project', name: 'demo' }, null)
+    expect(res.isError).toBe(true)
+    expect(text(res)).toMatch(/cwd/i)
+    expect(existsSync(join(homeDir, '.agents', 'skills', 'demo'))).toBe(false)
+  })
+
+  it('cwd-less list includes agents-user skills', async () => {
+    await call('create', { scope: 'agents-user', name: 'usr', description: 'U' }, null)
+    const listed = JSON.parse(text(await call('list', {}, null)))
+    expect(listed.skills.some((s: { scope: string; name: string }) => s.scope === 'agents-user' && s.name === 'usr')).toBe(true)
   })
 })

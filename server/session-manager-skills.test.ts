@@ -29,19 +29,32 @@ function managerFor(result: unknown) {
 describe('SessionSkillManager.setSkillOverride', () => {
   let root: string
   let previousConfigDir: string | undefined
+  let previousHome: string | undefined
+  let previousProfile: string | undefined
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'sm-skill-override-'))
-    // Empty user + project skill roots so `listSkills` reads no real skills.
+    // Empty user + project skill roots (both root families, home included) so
+    // `listSkills` reads no real skills.
     await mkdir(join(root, 'config', 'skills'), { recursive: true })
     await mkdir(join(root, 'project', '.claude', 'skills'), { recursive: true })
+    await mkdir(join(root, 'project', '.agents', 'skills'), { recursive: true })
+    await mkdir(join(root, 'home', '.agents', 'skills'), { recursive: true })
     previousConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = join(root, 'config')
+    previousHome = process.env.HOME
+    previousProfile = process.env.USERPROFILE
+    process.env.HOME = join(root, 'home')
+    process.env.USERPROFILE = join(root, 'home')
   })
 
   afterEach(async () => {
     if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
+    if (previousHome === undefined) delete process.env.HOME
+    else process.env.HOME = previousHome
+    if (previousProfile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = previousProfile
     await rm(root, { recursive: true, force: true })
   })
 

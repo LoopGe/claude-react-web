@@ -1,4 +1,5 @@
 import { promises as fs, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 import { HttpError } from './errors.js'
 import { createLogger } from './log.js'
@@ -9,7 +10,7 @@ import type { MpStore } from './mp-store.js'
 
 const log = createLogger('skills-core')
 import type { SkillImportFile, SkillRecord, SkillRootInfo, SkillScope, SkillValidationResponse } from '../shared/skills.js'
-import { MAX_SKILL_BYTES, SKILL_SOURCE_FILE, VALID_SKILL_NAME, parseSkillFrontmatter } from '../shared/skills.js'
+import { MAX_SKILL_BYTES, SKILL_SOURCE_FILE, VALID_SKILL_NAME, isWritableSkillScope, parseSkillFrontmatter } from '../shared/skills.js'
 
 // The SKILL.md frontmatter parser + size cap live in shared/skills.ts
 // (neutral, host-free); this module re-exports them so host consumers can
@@ -61,7 +62,7 @@ interface PreparedImportFile {
   data: Buffer
 }
 function isSkillScope(value: unknown): value is SkillScope {
-  return value === 'user' || value === 'project'
+  return isWritableSkillScope(value)
 }
 
 function normalizeCwd(cwd?: string): string {
@@ -70,6 +71,10 @@ function normalizeCwd(cwd?: string): string {
 
 function skillRoot(scope: SkillScope, cwd?: string): string {
   if (scope === 'user') return resolve(claudeConfigDir(), 'skills')
+  // The shared-convention user root is home-relative by design — it is NOT
+  // relocated by CLAUDE_CONFIG_DIR (that variable owns Claude-native state).
+  if (scope === 'agents-user') return resolve(homedir(), '.agents', 'skills')
+  if (scope === 'agents-project') return resolve(normalizeCwd(cwd), '.agents', 'skills')
   return resolve(normalizeCwd(cwd), '.claude', 'skills')
 }
 
@@ -195,14 +200,16 @@ async function listScope(scope: SkillScope, cwd?: string): Promise<SkillRecord[]
 
 export function getSkillRoots(cwd?: string): SkillRootInfo[] {
   return [
+    { scope: 'agents-user', path: skillRoot('agents-user'), writable: true },
     { scope: 'user', path: skillRoot('user'), writable: true },
+    { scope: 'agents-project', path: skillRoot('agents-project', cwd), writable: true },
     { scope: 'project', path: skillRoot('project', cwd), writable: true },
   ]
 }
 
 /** Opt-in plugin discovery for plugin-aware callers (native skill catalog,
- *  policy keyspace). The plain `listSkills(cwd)` call stays user/project —
- *  the skill-manager UI route keeps it unchanged. */
+ *  policy keyspace). The plain `listSkills(cwd)` call stays the four writable
+ *  roots — the skill-manager UI route keeps it unchanged. */
 export interface PluginSkillOptions {
   mpStore: MpStore
   /** undefined = all enabled plugins; [] = none; otherwise key membership. */
@@ -221,8 +228,16 @@ function realpathOrNull(path: string): string | null {
 }
 
 export async function listSkills(cwd?: string, pluginOpts?: PluginSkillOptions): Promise<{ roots: SkillRootInfo[]; skills: SkillRecord[] }> {
-  const [userSkills, projectSkills] = await Promise.all([listScope('user', cwd), listScope('project', cwd)])
-  const skills = [...userSkills, ...projectSkills]
+  // Scan order IS the same-name precedence contract: the native catalog
+  // dedupes last-wins, so project .claude > project .agents > user .claude >
+  // user .agents (client-native wins a level, project wins over user).
+  const [agentsUserSkills, userSkills, agentsProjectSkills, projectSkills] = await Promise.all([
+    listScope('agents-user', cwd),
+    listScope('user', cwd),
+    listScope('agents-project', cwd),
+    listScope('project', cwd),
+  ])
+  const skills = [...agentsUserSkills, ...userSkills, ...agentsProjectSkills, ...projectSkills]
   if (pluginOpts) {
     const pluginRecords = await listPluginSkills(pluginOpts.mpStore, pluginOpts.enabledPlugins)
     // The writable user/project record wins a realpath collision (§5.8 Eze:
@@ -238,12 +253,12 @@ export async function listSkills(cwd?: string, pluginOpts?: PluginSkillOptions):
       skills.push(record)
     }
   }
-  // roots stays user/project — plugin discovery adds no writable root.
+  // roots stays the four writable roots — plugin discovery adds no root.
   return { roots: getSkillRoots(cwd), skills }
 }
 
 export async function getSkill(scope: SkillScope, name: string, cwd?: string): Promise<SkillRecord> {
-  if (!isSkillScope(scope)) throw new HttpError(400, 'scope must be user or project')
+  if (!isSkillScope(scope)) throw new HttpError(400, 'scope must be user, project, agents-user or agents-project')
   return readSkill(scope, name, cwd, true)
 }
 
@@ -264,7 +279,7 @@ export function validateSkillContent(content: string, expectedName?: string): Sk
 }
 
 export async function createSkill(input: SkillWriteInput): Promise<SkillRecord> {
-  if (!isSkillScope(input.scope)) throw new HttpError(400, 'scope must be user or project')
+  if (!isSkillScope(input.scope)) throw new HttpError(400, 'scope must be user, project, agents-user or agents-project')
   const name = assertValidSkillName(input.name)
   const content = input.content ?? defaultSkillContent(name, input.description)
   const validation = validateSkillContent(content, name)
@@ -282,7 +297,7 @@ export async function createSkill(input: SkillWriteInput): Promise<SkillRecord> 
 }
 
 export async function updateSkill(input: SkillUpdateInput): Promise<SkillRecord> {
-  if (!isSkillScope(input.scope)) throw new HttpError(400, 'scope must be user or project')
+  if (!isSkillScope(input.scope)) throw new HttpError(400, 'scope must be user, project, agents-user or agents-project')
   const name = assertValidSkillName(input.name)
   const validation = validateSkillContent(input.content, name)
   if (!validation.ok) throw new HttpError(400, validation.errors.join('; '))
@@ -435,7 +450,7 @@ async function collectSourceFiles(sourceDir: string, currentDir = sourceDir, sta
 }
 
 export async function importSkillFromPath(input: SkillImportPathInput): Promise<SkillImportResult> {
-  if (!isSkillScope(input.scope)) throw new HttpError(400, 'scope must be user or project')
+  if (!isSkillScope(input.scope)) throw new HttpError(400, 'scope must be user, project, agents-user or agents-project')
   if (typeof input.path !== 'string' || !input.path.trim()) throw new HttpError(400, 'path is required')
   if (!isAbsolute(input.path)) throw new HttpError(400, 'path must be absolute')
   const sourceDir = resolve(input.path)
@@ -453,7 +468,7 @@ export async function importSkillFromPath(input: SkillImportPathInput): Promise<
 }
 
 export async function importSkillFiles(input: SkillImportFilesInput): Promise<SkillImportResult> {
-  if (!isSkillScope(input.scope)) throw new HttpError(400, 'scope must be user or project')
+  if (!isSkillScope(input.scope)) throw new HttpError(400, 'scope must be user, project, agents-user or agents-project')
   const normalized = normalizeImportFiles(input.files)
   const skillFile = normalized.files.find((file) => file.relativePath === SKILL_FILE)
   if (!skillFile) throw new HttpError(400, 'Imported directory must contain SKILL.md')
@@ -463,7 +478,7 @@ export async function importSkillFiles(input: SkillImportFilesInput): Promise<Sk
   return installPreparedFiles(input.scope, input.cwd, name, normalized.files, input.overwrite)
 }
 export async function deleteSkill(scope: SkillScope, name: string, cwd?: string): Promise<void> {
-  if (!isSkillScope(scope)) throw new HttpError(400, 'scope must be user or project')
+  if (!isSkillScope(scope)) throw new HttpError(400, 'scope must be user, project, agents-user or agents-project')
   const safeName = assertValidSkillName(name)
   const root = skillRoot(scope, cwd)
   const dir = resolve(root, safeName)

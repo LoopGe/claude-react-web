@@ -175,7 +175,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     await waitFor(() => expect(listGets().length).toBeGreaterThan(listsBefore))
     expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/remote/install', {
       source: 'org/repo',
-      scope: 'project',
+      scope: 'agents-project',
       cwd: '/work/proj',
       paths: ['skills/react-helper'],
       overwrite: false,
@@ -298,7 +298,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     expect(addCard().getByText('1 installed · 1 failed')).toBeTruthy()
     expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/remote/install', {
       source: 'org/repo',
-      scope: 'project',
+      scope: 'agents-project',
       cwd: '/work/proj',
       paths: ['skills/alpha-skill'],
       overwrite: false,
@@ -367,7 +367,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
 
     fireEvent.click(addCard().getByRole('checkbox', { name: /alpha-skill/ }))
     fireEvent.click(addCard().getByRole('button', { name: 'Install selected (1)' }))
-    await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/remote/install', expect.objectContaining({ scope: 'project' }), { timeoutMs: 60_000 }))
+    await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/remote/install', expect.objectContaining({ scope: 'agents-project' }), { timeoutMs: 60_000 }))
 
     // Flip the shared footer toggle to User before installing again. The
     // first install succeeded, so its row dropped out of the selection.
@@ -376,7 +376,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     fireEvent.click(addCard().getByRole('checkbox', { name: /beta-skill/ }))
     fireEvent.click(addCard().getByRole('button', { name: 'Install selected (1)' }))
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/remote/install', expect.objectContaining({
-      scope: 'user',
+      scope: 'agents-user',
       cwd: undefined,
     }), { timeoutMs: 60_000 }))
   })
@@ -586,7 +586,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
 
   it('a drop is only handled on the Folder body', async () => {
     vi.mocked(api.post).mockResolvedValue({
-      skill: { scope: 'project', name: 'dropped', path: '/work/proj/.claude/skills/dropped', relativePath: 'dropped', description: '', valid: true, errors: [], content: '' },
+      skill: { scope: 'agents-project', name: 'dropped', path: '/work/proj/.agents/skills/dropped', relativePath: 'dropped', description: '', valid: true, errors: [], content: '' },
       importedFiles: 1,
     })
     await openSkillsTab({ defaults: { cwd: '/work/proj' } })
@@ -686,7 +686,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     // Walking a large dropped folder is itself an in-flight import: other
     // installs must not start before the files are even read.
     vi.mocked(api.post).mockResolvedValue({
-      skill: { scope: 'project', name: 'dropped', path: '/work/proj/.claude/skills/dropped', relativePath: 'dropped', description: '', valid: true, errors: [], content: '' },
+      skill: { scope: 'agents-project', name: 'dropped', path: '/work/proj/.agents/skills/dropped', relativePath: 'dropped', description: '', valid: true, errors: [], content: '' },
       importedFiles: 1,
     })
     await openSkillsTab({ defaults: { cwd: '/work/proj' } })
@@ -706,7 +706,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
 
   it('a drop whose files cannot be read shows an error', async () => {
     vi.mocked(api.post).mockResolvedValue({
-      skill: { scope: 'project', name: 'dropped', path: '/work/proj/.claude/skills/dropped', relativePath: 'dropped', description: '', valid: true, errors: [], content: '' },
+      skill: { scope: 'agents-project', name: 'dropped', path: '/work/proj/.agents/skills/dropped', relativePath: 'dropped', description: '', valid: true, errors: [], content: '' },
       importedFiles: 1,
     })
     await openSkillsTab({ defaults: { cwd: '/work/proj' } })
@@ -751,7 +751,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
 
     fireEvent.click(addCard().getByRole('checkbox', { name: /alpha-skill/ }))
     fireEvent.click(addCard().getByRole('button', { name: 'Install selected (1)' }))
-    await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/remote/install', expect.objectContaining({ cwd: '/other/repo', scope: 'project' }), { timeoutMs: 60_000 }))
+    await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/remote/install', expect.objectContaining({ cwd: '/other/repo', scope: 'agents-project' }), { timeoutMs: 60_000 }))
 
     // Success delivers onInstalled — the card must remember the project the
     // install landed in so the shared MRU offers it next time. The used cwd
@@ -801,7 +801,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     expect(trigger.getAttribute('aria-label')).toContain('/work/proj')
     expect(trigger.disabled).toBe(false)
     // Resolved target hint is visible in project scope.
-    expect(screen.getByText('/work/proj/.claude/skills')).toBeTruthy()
+    expect(screen.getByText('/work/proj/.agents/skills')).toBeTruthy()
 
     // The menu offers the recents search box and the directory browser entry.
     fireEvent.click(trigger)
@@ -816,7 +816,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     const trigger = screen.getByLabelText(/^Target project/) as HTMLButtonElement
     expect(trigger.disabled).toBe(true)
     // Hint disappears — user scope has no per-project target.
-    expect(screen.queryByText('/work/proj/.claude/skills')).toBeNull()
+    expect(screen.queryByText('/work/proj/.agents/skills')).toBeNull()
   })
 
   it('picking a project updates the target value and hint', async () => {
@@ -826,7 +826,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     await openSkillsTab({ defaults: { cwd: '/work/proj' } })
     await chooseTargetProject('/other')
     expect((screen.getByLabelText(/^Target project/) as HTMLButtonElement).title).toBe('/other/repo')
-    expect(screen.getByText('/other/repo/.claude/skills')).toBeTruthy()
+    expect(screen.getByText('/other/repo/.agents/skills')).toBeTruthy()
     window.localStorage.removeItem('claude-react-web:recent-cwds')
   })
 
@@ -849,6 +849,8 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Open project/ })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: /Open project/ }))
     await waitFor(() => expect(screen.getByText('Pick a project')).toBeTruthy())
+    // The picker's hint names the real install destination.
+    expect(screen.getByText('Project skills install into <project>/.agents/skills')).toBeTruthy()
 
     // Wait out the picker's initial directory listing so no in-flight
     // loadList can clobber the draft we are about to type.
@@ -862,7 +864,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
 
     await waitFor(() => expect(screen.queryByText('Pick a project')).toBeNull())
     expect((screen.getByLabelText(/^Target project/) as HTMLButtonElement).title).toBe('/other/repo')
-    expect(screen.getByText('/other/repo/.claude/skills')).toBeTruthy()
+    expect(screen.getByText('/other/repo/.agents/skills')).toBeTruthy()
     window.localStorage.removeItem('claude-react-web:recent-cwds')
   })
 
@@ -992,7 +994,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
 
   it('server-path install POSTs the folder import with name and overwrite', async () => {
     vi.mocked(api.post).mockResolvedValue({
-      skill: { scope: 'project', name: 'my-helper', path: '/work/proj/.claude/skills/my-helper', relativePath: 'my-helper', description: 'helper', valid: true, errors: [], content: '' },
+      skill: { scope: 'agents-project', name: 'my-helper', path: '/work/proj/.agents/skills/my-helper', relativePath: 'my-helper', description: 'helper', valid: true, errors: [], content: '' },
       importedFiles: 3,
     })
     await openSkillsTab({ defaults: { cwd: '/work/proj' } })
@@ -1004,7 +1006,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     fireEvent.click(addCard().getByRole('button', { name: 'Install' }))
 
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/import/path', {
-      scope: 'project',
+      scope: 'agents-project',
       cwd: '/work/proj',
       path: '/srv/skills/helper',
       name: 'my-helper',

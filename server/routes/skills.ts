@@ -1,5 +1,7 @@
 import { Hono } from 'hono'
 import {
+  isProjectSkillScope,
+  isWritableSkillScope,
   parseOwnerRepo,
   type SessionSkillOverride,
   type SkillLoadMode,
@@ -32,8 +34,8 @@ import {
 } from '../skills-remote.js'
 
 function parseScope(value: string): SkillScope {
-  if (value === 'user' || value === 'project') return value
-  throw new HttpError(400, 'scope must be user or project')
+  if (isWritableSkillScope(value)) return value
+  throw new HttpError(400, 'scope must be user, project, agents-user or agents-project')
 }
 
 function cwdFromQuery(c: { req: { query(name: string): string | undefined } }): string | undefined {
@@ -71,7 +73,7 @@ function parseSkillOverride(value: unknown): SessionSkillOverride | undefined {
 
 async function reloadAffectedSessions(sm: SessionManager, scope: SkillScope, cwd?: string) {
   try {
-    const result = await sm.reloadSkillsForCwd(scope === 'project' ? cwd : undefined)
+    const result = await sm.reloadSkillsForCwd(isProjectSkillScope(scope) ? cwd : undefined)
     log.debug(`reloadAffectedSessions scope=${scope} reloaded=${result}`)
     return result
   } catch (err) {
@@ -192,7 +194,7 @@ export function buildSkillsRouter(sm: SessionManager): Hono {
       name: unknown
       overwrite: unknown
     }>(c.req)
-    const scope = parseScope(String(body.scope ?? 'project'))
+    const scope = parseScope(String(body.scope ?? 'agents-project'))
     if (typeof body.path !== 'string') throw new HttpError(400, 'path is required')
     const cwd = typeof body.cwd === 'string' ? body.cwd : undefined
     const result = await importSkillFromPath({
@@ -214,7 +216,7 @@ export function buildSkillsRouter(sm: SessionManager): Hono {
       overwrite: unknown
       files: unknown
     }>(c.req)
-    const scope = parseScope(String(body.scope ?? 'project'))
+    const scope = parseScope(String(body.scope ?? 'agents-project'))
     const cwd = typeof body.cwd === 'string' ? body.cwd : undefined
     const result = await importSkillFiles({
       scope,
@@ -234,7 +236,7 @@ export function buildSkillsRouter(sm: SessionManager): Hono {
       description: unknown
       content: unknown
     }>(c.req)
-    const scope = parseScope(String(body.scope ?? 'project'))
+    const scope = parseScope(String(body.scope ?? 'agents-project'))
     if (typeof body.name !== 'string') throw new HttpError(400, 'name is required')
     const cwd = typeof body.cwd === 'string' ? body.cwd : undefined
     log.info(`createSkill scope=${scope} name=${body.name}`)

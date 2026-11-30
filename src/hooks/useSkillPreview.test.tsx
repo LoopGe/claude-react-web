@@ -73,6 +73,20 @@ describe('useSkillPreview', () => {
     expect(mockGet).toHaveBeenCalledWith('/skills/project/foo?cwd=%2Fwork')
   })
 
+  it('cwd-qualifies agents-project reads like project reads', async () => {
+    mockGet.mockResolvedValue({ skill: record('alpha') })
+    const agentsProject = mkSkillRecord({
+      name: 'alpha',
+      scope: 'agents-project',
+      path: '/work/.agents/skills/alpha/SKILL.md',
+    })
+    const { result } = renderHook(() => useSkillPreview('/work'))
+    await act(async () => {
+      await result.current.open(agentsProject)
+    })
+    expect(mockGet).toHaveBeenCalledWith('/skills/agents-project/alpha?cwd=%2Fwork')
+  })
+
   it('closes an open preview when cwd changes', async () => {
     mockGet.mockResolvedValue({ skill: record('alpha') })
     const { result, rerender } = renderHook(({ cwd }) => useSkillPreview(cwd), {

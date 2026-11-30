@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { createSkill, deleteSkill, getSkillRoots, listSkills, parseSkillFrontmatter } from './skills.js'
+import { createSkill, deleteSkill, getSkill, getSkillRoots, listSkills, parseSkillFrontmatter, updateSkill } from './skills.js'
 import { listPluginSkills } from './plugin-skills.js'
 import type { EnabledPluginEntry, MpStore } from './mp-store.js'
 
@@ -59,20 +59,21 @@ describe('parseSkillFrontmatter — canonical body', () => {
 })
 
 // SkillScope includes 'plugin' (read-only discovery of marketplace-plugin
-// skills), but the writable-scope guard (isSkillScope) must stay user/project:
-// plugin skills are never created or deleted through these paths.
+// skills), but the writable-scope guard (isSkillScope) must stay the four
+// writable scopes: plugin skills are never created or deleted through these
+// paths.
 describe('writable-scope guard — plugin scope is read-only', () => {
   it('createSkill rejects scope plugin with 400', async () => {
     await expect(createSkill({ scope: 'plugin', name: 'demo' })).rejects.toMatchObject({
       status: 400,
-      message: 'scope must be user or project',
+      message: 'scope must be user, project, agents-user or agents-project',
     })
   })
 
   it('deleteSkill rejects scope plugin with 400', async () => {
     await expect(deleteSkill('plugin', 'demo')).rejects.toMatchObject({
       status: 400,
-      message: 'scope must be user or project',
+      message: 'scope must be user, project, agents-user or agents-project',
     })
   })
 })
@@ -84,10 +85,16 @@ describe('listSkills — invocation frontmatter', () => {
   it('populates disableModelInvocation, userInvocable and argumentHint', async () => {
     const root = await mkdtemp(join(tmpdir(), 'crw-skills-'))
     const previousConfigDir = process.env.CLAUDE_CONFIG_DIR
+    const previousHome = process.env.HOME
+    const previousProfile = process.env.USERPROFILE
     process.env.CLAUDE_CONFIG_DIR = join(root, 'config')
+    process.env.HOME = join(root, 'home')
+    process.env.USERPROFILE = join(root, 'home')
     try {
       const project = join(root, 'project')
       await mkdir(join(root, 'config', 'skills'), { recursive: true })
+      await mkdir(join(root, 'home', '.agents', 'skills'), { recursive: true })
+      await mkdir(join(project, '.agents', 'skills'), { recursive: true })
       const dir = join(project, '.claude', 'skills', 'topic')
       await mkdir(dir, { recursive: true })
       await writeFile(join(dir, 'SKILL.md'), [
@@ -113,15 +120,19 @@ describe('listSkills — invocation frontmatter', () => {
     } finally {
       if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
       else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
+      if (previousHome === undefined) delete process.env.HOME
+      else process.env.HOME = previousHome
+      if (previousProfile === undefined) delete process.env.USERPROFILE
+      else process.env.USERPROFILE = previousProfile
       await rm(root, { recursive: true, force: true })
     }
   })
 })
 
 // The plugin merge is OPT-IN: the skill-manager UI route keeps the plain
-// user/project call, while plugin-aware callers (native catalog, policy
+// four-writable-root call, while plugin-aware callers (native catalog, policy
 // keyspace) pass pluginOpts. Plugin records whose SKILL.md realpath collides
-// with a user/project skill are dropped — the writable record wins (§5.8 Eze).
+// with a writable skill are dropped — the writable record wins (§5.8 Eze).
 describe('listSkills — opt-in plugin merge', () => {
   function skillMd(name: string): string {
     return ['---', `name: ${name}`, `description: ${name} skill`, '---', '', 'body', ''].join('\n')
@@ -131,12 +142,20 @@ describe('listSkills — opt-in plugin merge', () => {
     const root = await mkdtemp(join(tmpdir(), 'crw-skills-merge-'))
     const previousConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = join(root, 'config')
+    // Pin home too: the agents-user root is home-relative, and the real
+    // ~/.agents/skills must not leak into these exact-list assertions.
+    const previousHome = process.env.HOME
+    const previousProfile = process.env.USERPROFILE
+    process.env.HOME = join(root, 'home')
+    process.env.USERPROFILE = join(root, 'home')
+    await mkdir(join(root, 'home', '.agents', 'skills'), { recursive: true })
     const project = join(root, 'project')
     // User skill (real dir) + project skill.
     await mkdir(join(root, 'config', 'skills', 'shared'), { recursive: true })
     await writeFile(join(root, 'config', 'skills', 'shared', 'SKILL.md'), skillMd('shared'), 'utf8')
     await mkdir(join(project, '.claude', 'skills', 'proj'), { recursive: true })
     await writeFile(join(project, '.claude', 'skills', 'proj', 'SKILL.md'), skillMd('proj'), 'utf8')
+    await mkdir(join(project, '.agents', 'skills'), { recursive: true })
     // Plugin: one unique skill + one dir junctioned to the user skill (same
     // SKILL.md realpath). Junctions need no privileges on Windows; POSIX gets
     // a plain symlink.
@@ -159,6 +178,10 @@ describe('listSkills — opt-in plugin merge', () => {
     const cleanup = async () => {
       if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
       else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
+      if (previousHome === undefined) delete process.env.HOME
+      else process.env.HOME = previousHome
+      if (previousProfile === undefined) delete process.env.USERPROFILE
+      else process.env.USERPROFILE = previousProfile
       await rm(root, { recursive: true, force: true })
     }
     return { root, project, mpStore, cleanup }
@@ -170,7 +193,7 @@ describe('listSkills — opt-in plugin merge', () => {
       const { roots, skills } = await listSkills(project)
       expect(skills.map((s) => s.name).sort()).toEqual(['proj', 'shared'])
       expect(skills.every((s) => s.scope !== 'plugin')).toBe(true)
-      expect(roots.map((r) => r.scope)).toEqual(['user', 'project'])
+      expect(roots.map((r) => r.scope)).toEqual(['agents-user', 'user', 'agents-project', 'project'])
     } finally {
       await cleanup()
     }
@@ -188,8 +211,8 @@ describe('listSkills — opt-in plugin merge', () => {
       // dropped, and the surviving 'shared' record is the writable user one.
       expect(skills.filter((s) => s.name === 'shared')).toMatchObject([{ scope: 'user', readOnly: false }])
       expect(skills.find((s) => s.name === 'plug:unique')).toMatchObject({ scope: 'plugin', readOnly: true, plugin: 'plug' })
-      // roots stays user/project — plugin discovery adds no writable root.
-      expect(roots.map((r) => r.scope)).toEqual(['user', 'project'])
+      // roots stays the four writable roots — plugin discovery adds no root.
+      expect(roots.map((r) => r.scope)).toEqual(['agents-user', 'user', 'agents-project', 'project'])
     } finally {
       await cleanup()
     }
@@ -200,6 +223,131 @@ describe('listSkills — opt-in plugin merge', () => {
     try {
       const { skills } = await listSkills(project, { mpStore, enabledPlugins: [] })
       expect(skills.map((s) => s.name).sort()).toEqual(['proj', 'shared'])
+    } finally {
+      await cleanup()
+    }
+  })
+})
+
+// The cross-client shared convention: `.agents/skills` at project and user
+// level. os.homedir() reads $HOME on POSIX and %USERPROFILE% on win32, so the
+// home override sets both — each platform ignores the other's variable.
+describe('agents shared roots', () => {
+  async function withHome<T>(value: string, fn: () => T | Promise<T>): Promise<T> {
+    const prevHome = process.env.HOME
+    const prevProfile = process.env.USERPROFILE
+    process.env.HOME = value
+    process.env.USERPROFILE = value
+    try {
+      return await fn()
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME
+      else process.env.HOME = prevHome
+      if (prevProfile === undefined) delete process.env.USERPROFILE
+      else process.env.USERPROFILE = prevProfile
+    }
+  }
+
+  function skillMd(name: string): string {
+    return ['---', `name: ${name}`, `description: ${name} skill`, '---', '', 'body', ''].join('\n')
+  }
+
+  async function setup() {
+    const root = await mkdtemp(join(tmpdir(), 'crw-skills-agents-'))
+    const previousConfigDir = process.env.CLAUDE_CONFIG_DIR
+    process.env.CLAUDE_CONFIG_DIR = join(root, 'config')
+    const home = join(root, 'home')
+    const project = join(root, 'project')
+    // All four roots exist empty so discovery never logs a readdir warning.
+    await mkdir(join(root, 'config', 'skills'), { recursive: true })
+    await mkdir(join(home, '.agents', 'skills'), { recursive: true })
+    await mkdir(join(project, '.claude', 'skills'), { recursive: true })
+    await mkdir(join(project, '.agents', 'skills'), { recursive: true })
+    const cleanup = async () => {
+      if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
+      else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
+      await rm(root, { recursive: true, force: true })
+    }
+    return { root, home, project, cleanup }
+  }
+
+  it('getSkillRoots lists the agents roots under home and cwd', async () => {
+    const { home, project, cleanup } = await setup()
+    try {
+      const roots = await withHome(home, () => getSkillRoots(project))
+      expect(roots.find((r) => r.scope === 'agents-user')?.path).toBe(resolve(home, '.agents', 'skills'))
+      expect(roots.find((r) => r.scope === 'agents-project')?.path).toBe(resolve(project, '.agents', 'skills'))
+      expect(roots.every((r) => r.writable)).toBe(true)
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('listSkills discovers project and user .agents skills', async () => {
+    const { home, project, cleanup } = await setup()
+    try {
+      await mkdir(join(project, '.agents', 'skills', 'ashared'), { recursive: true })
+      await writeFile(join(project, '.agents', 'skills', 'ashared', 'SKILL.md'), skillMd('ashared'), 'utf8')
+      await mkdir(join(home, '.agents', 'skills', 'ushared'), { recursive: true })
+      await writeFile(join(home, '.agents', 'skills', 'ushared', 'SKILL.md'), skillMd('ushared'), 'utf8')
+      const { skills } = await withHome(home, () => listSkills(project))
+      expect(skills.find((s) => s.name === 'ashared')).toMatchObject({ scope: 'agents-project', valid: true, readOnly: false })
+      expect(skills.find((s) => s.name === 'ushared')).toMatchObject({ scope: 'agents-user', valid: true, readOnly: false })
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('same-name records list in dedup order: project .claude wins, then project .agents, user .claude, user .agents', async () => {
+    const { root, home, project, cleanup } = await setup()
+    try {
+      const dirs = [
+        join(home, '.agents', 'skills', 'dup'),
+        join(root, 'config', 'skills', 'dup'),
+        join(project, '.agents', 'skills', 'dup'),
+        join(project, '.claude', 'skills', 'dup'),
+      ]
+      for (const dir of dirs) {
+        await mkdir(dir, { recursive: true })
+        await writeFile(join(dir, 'SKILL.md'), skillMd('dup'), 'utf8')
+      }
+      const { skills } = await withHome(home, () => listSkills(project))
+      // The native catalog dedupes last-wins over this order, so the order IS
+      // the precedence contract.
+      expect(skills.filter((s) => s.name === 'dup').map((s) => s.scope)).toEqual([
+        'agents-user', 'user', 'agents-project', 'project',
+      ])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('createSkill/getSkill/updateSkill/deleteSkill round-trip in agents-project', async () => {
+    const { project, cleanup } = await setup()
+    try {
+      const created = await createSkill({ scope: 'agents-project', cwd: project, name: 'demo' })
+      expect(created.path).toBe(resolve(project, '.agents', 'skills', 'demo', 'SKILL.md'))
+      const read = await getSkill('agents-project', 'demo', project)
+      expect(read.content).toContain('name: demo')
+      const updated = await updateSkill({
+        scope: 'agents-project',
+        cwd: project,
+        name: 'demo',
+        content: skillMd('demo').replace('body', 'updated body'),
+      })
+      expect(updated.content).toContain('updated body')
+      await deleteSkill('agents-project', 'demo', project)
+      await expect(getSkill('agents-project', 'demo', project)).rejects.toMatchObject({ status: 404 })
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('createSkill agents-user lands under the home .agents root', async () => {
+    const { home, cleanup } = await setup()
+    try {
+      const created = await withHome(home, () => createSkill({ scope: 'agents-user', name: 'demo' }))
+      expect(created.path).toBe(resolve(home, '.agents', 'skills', 'demo', 'SKILL.md'))
     } finally {
       await cleanup()
     }

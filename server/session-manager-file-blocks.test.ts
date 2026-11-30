@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { createReadStream, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
@@ -188,8 +188,33 @@ interface Fixture {
 
 const dirs: string[] = []
 const uploadStores: UploadStore[] = []
+// The native sessions some tests spin up discover skills from the CLI config
+// dir AND the home-relative shared root; pin both at empty temp dirs so the
+// developer's real skills never reshape a scripted turn.
+let prevHome: string | undefined
+let prevProfile: string | undefined
+let prevConfigDir: string | undefined
+beforeEach(() => {
+  const homeDir = mkdtempSync(join(tmpdir(), 'crw-manager-files-home-'))
+  const configDir = mkdtempSync(join(tmpdir(), 'crw-manager-files-config-'))
+  mkdirSync(join(homeDir, '.agents', 'skills'), { recursive: true })
+  mkdirSync(join(configDir, 'skills'), { recursive: true })
+  dirs.push(homeDir, configDir)
+  prevHome = process.env.HOME
+  prevProfile = process.env.USERPROFILE
+  prevConfigDir = process.env.CLAUDE_CONFIG_DIR
+  process.env.HOME = homeDir
+  process.env.USERPROFILE = homeDir
+  process.env.CLAUDE_CONFIG_DIR = configDir
+})
 afterEach(async () => {
   __setConfigForTest({ nativeAttachmentFidelity: false })
+  if (prevHome === undefined) delete process.env.HOME
+  else process.env.HOME = prevHome
+  if (prevProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = prevProfile
+  if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
+  else process.env.CLAUDE_CONFIG_DIR = prevConfigDir
   for (const store of uploadStores.splice(0)) await store.flush()
   await new Promise((resolve) => setTimeout(resolve, 80))
   for (const dir of dirs.splice(0)) {

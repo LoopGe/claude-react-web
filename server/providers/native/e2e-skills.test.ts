@@ -131,15 +131,25 @@ const dirs: string[] = []
 
 let root: string
 let configDir: string
+let homeDir: string
 let previousConfigDir: string | undefined
+let previousHome: string | undefined
+let previousProfile: string | undefined
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'sm-native-skills-e2e-'))
   configDir = join(root, 'config')
-  // Empty user-scope root: discovery must see the project skill only.
+  homeDir = join(root, 'home')
+  // Empty user-scope roots (CLI config dir AND the shared home root): discovery
+  // must see the project skill only.
   await mkdir(join(configDir, 'skills'), { recursive: true })
+  await mkdir(join(homeDir, '.agents', 'skills'), { recursive: true })
   previousConfigDir = process.env.CLAUDE_CONFIG_DIR
   process.env.CLAUDE_CONFIG_DIR = configDir
+  previousHome = process.env.HOME
+  previousProfile = process.env.USERPROFILE
+  process.env.HOME = homeDir
+  process.env.USERPROFILE = homeDir
 })
 
 afterEach(async () => {
@@ -151,6 +161,10 @@ afterEach(async () => {
   managers.length = 0
   if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
   else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
+  if (previousHome === undefined) delete process.env.HOME
+  else process.env.HOME = previousHome
+  if (previousProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = previousProfile
   await new Promise((r) => setTimeout(r, 80)) // let in-flight sidecar writes land before rmdir
   // maxRetries absorbs the Windows EBUSY from a fire-and-forget git anchor
   // probe (captureGitHead) still holding a temp dir as its cwd.

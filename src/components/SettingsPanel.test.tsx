@@ -1562,6 +1562,132 @@ describe('SettingsPanel Loaded skills preview', () => {
     )
   })
 
+  it('same-name loaded skill resolves to the higher-precedence shared root', async () => {
+    // Both records share a name; the project-level .agents copy must win the
+    // row resolution (the native catalog loads it), not the user-level one
+    // that happens to list first.
+    const agentsUser = mkSkillRecord({
+      name: 'commit-helper',
+      scope: 'agents-user',
+      path: '/home/u/.agents/skills/commit-helper/SKILL.md',
+    })
+    const agentsProject = mkSkillRecord({
+      name: 'commit-helper',
+      scope: 'agents-project',
+      path: '/work/proj/.agents/skills/commit-helper/SKILL.md',
+    })
+    mockApis({ skills: [agentsUser, agentsProject] })
+    const base = (api.get as ReturnType<typeof vi.fn>).getMockImplementation()!
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url.startsWith('/skills/agents-project/commit-helper')) {
+        return Promise.resolve({ skill: { ...fsSkillWithContent, scope: 'agents-project' } })
+      }
+      return base(url)
+    })
+    const { container } = renderPanel({ tab: 'skills' })
+    await waitFor(() => expect(container.textContent).toContain('Skills:'))
+
+    fireEvent.click(await clickableRow(container))
+    await waitFor(() =>
+      expect(
+        (api.get as ReturnType<typeof vi.fn>).mock.calls.some(([u]) =>
+          String(u).startsWith('/skills/agents-project/commit-helper'),
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('a claude session resolves loaded rows only against Claude-native roots', async () => {
+    // The CLI never discovers .agents/skills — a same-named shared-root record
+    // must not win the row resolution for a claude session.
+    const userClaude = mkSkillRecord({
+      name: 'commit-helper',
+      scope: 'user',
+      path: '/home/u/.claude/skills/commit-helper/SKILL.md',
+    })
+    const agentsProject = mkSkillRecord({
+      name: 'commit-helper',
+      scope: 'agents-project',
+      path: '/work/proj/.agents/skills/commit-helper/SKILL.md',
+    })
+    mockApis({ skills: [userClaude, agentsProject] })
+    const { container } = renderPanel({
+      tab: 'skills',
+      session: { ...mkSession(), provider: 'claude', cwd: '/work/proj' } as SessionInfo,
+    })
+    await waitFor(() => expect(container.textContent).toContain('Skills:'))
+
+    fireEvent.click(await clickableRow(container))
+    await waitFor(() =>
+      expect(
+        (api.get as ReturnType<typeof vi.fn>).mock.calls.some(([u]) =>
+          String(u).startsWith('/skills/user/commit-helper'),
+        ),
+      ).toBe(true),
+    )
+    expect(
+      (api.get as ReturnType<typeof vi.fn>).mock.calls.some(([u]) =>
+        String(u).startsWith('/skills/agents-project/'),
+      ),
+    ).toBe(false)
+  })
+
+  it('a valid lower-precedence copy beats an invalid higher-precedence one', async () => {
+    // The native catalog drops invalid records BEFORE deduping; the row
+    // resolver must mirror that, not rank the invalid project copy first.
+    const invalidProject = mkSkillRecord({
+      name: 'commit-helper',
+      scope: 'project',
+      valid: false,
+      errors: ['frontmatter.description is required'],
+      path: '/work/proj/.claude/skills/commit-helper/SKILL.md',
+    })
+    const validUser = mkSkillRecord({
+      name: 'commit-helper',
+      scope: 'user',
+      path: '/home/u/.claude/skills/commit-helper/SKILL.md',
+    })
+    mockApis({ skills: [invalidProject, validUser] })
+    const { container } = renderPanel({ tab: 'skills' })
+    await waitFor(() => expect(container.textContent).toContain('Skills:'))
+
+    fireEvent.click(await clickableRow(container))
+    await waitFor(() =>
+      expect(
+        (api.get as ReturnType<typeof vi.fn>).mock.calls.some(([u]) =>
+          String(u).startsWith('/skills/user/commit-helper'),
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('a claude session policy allowlist never offers shared-root-only skills', async () => {
+    const agentsOnly = mkSkillRecord({
+      name: 'agents-only',
+      scope: 'agents-project',
+      path: '/work/proj/.agents/skills/agents-only/SKILL.md',
+    })
+    const nativeRoot = mkSkillRecord({
+      name: 'native-root',
+      scope: 'project',
+      path: '/work/proj/.claude/skills/native-root/SKILL.md',
+    })
+    mockApis({ skills: [agentsOnly, nativeRoot] })
+    const { container } = renderPanel({
+      tab: 'skills',
+      session: {
+        ...mkSession(),
+        provider: 'claude',
+        cwd: '/work/proj',
+        skillOverride: { kind: 'mode', mode: 'allowlist', allowlist: [] },
+      } as SessionInfo,
+    })
+    await waitFor(() => expect(container.textContent).toContain('native-root'))
+    const checks = [...container.querySelectorAll('.settings-skill-check')]
+    expect(checks.some((c) => c.textContent?.includes('native-root'))).toBe(true)
+    expect(checks.some((c) => c.textContent?.includes('agents-only'))).toBe(false)
+  })
+
   it('resolves the scope from the skill list and ignores the row source', async () => {
     // source 'userSettings' is an opaque SDK identifier (not a scope) —
     // resolution must come from the filesystem list (here: a user-scope record).

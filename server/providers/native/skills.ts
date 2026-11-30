@@ -122,13 +122,14 @@ export class NativeSkillCatalog {
     this.listingBudget = tokens
   }
 
-  /** Re-read both skill roots and cache every valid skill's body. */
+  /** Re-read every skill root and cache each valid skill's body. */
   async reload(): Promise<void> {
     const generation = ++this.nextGeneration
     const { skills } = await this.skillPort.listSkills(this.cwd, this.enabledPlugins)
-    // The skill port's listSkills returns user scope first, project scope
-    // second; a project skill with the same name wins — the project is the
-    // more specific owner.
+    // The skill port's listSkills returns the four writable roots in dedup
+    // order — agents-user, user, agents-project, project — so a later record
+    // wins: project .claude > project .agents > user .claude > user .agents
+    // (client-native wins a level, project wins over user).
     // Invalid records are dropped BEFORE the dedupe, so a broken project skill
     // leaves a valid user skill of the same name in place.
     const byName = new Map<string, SkillRecord>()

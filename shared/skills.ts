@@ -1,11 +1,66 @@
+/** The writable scope set — the SINGLE enumeration behind the server guard
+ *  (isSkillScope), the route parser and the model-tool schema, so adding a
+ *  scope is one edit here. 'agents-*' are the cross-client shared-convention
+ *  roots (`<cwd>/.agents/skills` and `~/.agents/skills`); the bare
+ *  'user'/'project' stay the Claude-native `.claude/skills` roots for legacy
+ *  skills and explicit API callers. */
+export const WRITABLE_SKILL_SCOPES = ['user', 'project', 'agents-user', 'agents-project'] as const
+
 /** The scopes a skill can be created/imported/updated/deleted in. The
- *  writable-scope guard (server/skills.ts isSkillScope) accepts exactly these;
- *  install UIs target this subset, never the full {@link SkillScope}. */
-export type WritableSkillScope = 'user' | 'project'
+ *  writable-scope guard accepts exactly these; install UIs target this subset,
+ *  never the full {@link SkillScope}. */
+export type WritableSkillScope = (typeof WRITABLE_SKILL_SCOPES)[number]
+
+/** The one membership predicate behind the server guard and the route parser
+ *  — derived from {@link WRITABLE_SKILL_SCOPES}, never re-enumerated. */
+export function isWritableSkillScope(value: unknown): value is WritableSkillScope {
+  return typeof value === 'string' && (WRITABLE_SKILL_SCOPES as readonly string[]).includes(value)
+}
 
 /** Where a skill lives. 'plugin' skills are discovered read-only from enabled
  *  marketplace plugins — create/update/delete/import routes reject them. */
 export type SkillScope = WritableSkillScope | 'plugin'
+
+/** Project-level scopes root at the session cwd (Claude-native `.claude/skills`
+ *  and shared-convention `.agents/skills`); the level decides cwd requirements
+ *  and reload targeting, independent of which root family a skill lives in. */
+export function isProjectSkillScope(scope: SkillScope): boolean {
+  return scope === 'project' || scope === 'agents-project'
+}
+
+/** User-level scopes root at the home directory — available without a session
+ *  cwd. 'plugin' is neither level (read-only, marketplace-owned). */
+export function isUserSkillScope(scope: SkillScope): boolean {
+  return scope === 'user' || scope === 'agents-user'
+}
+
+/** Same-name resolution rank (higher wins): project `.claude` > project
+ *  `.agents` > user `.claude` > user `.agents`; 'plugin' never wins a
+ *  filesystem collision. Mirrors the listSkills scan order that the native
+ *  catalog dedupes last-wins over — client resolvers sort/rank by this instead
+ *  of re-deriving precedence from scope names. */
+export function skillScopePrecedence(scope: SkillScope): number {
+  switch (scope) {
+    case 'project': return 3
+    case 'agents-project': return 2
+    case 'user': return 1
+    case 'agents-user': return 0
+    default: return -1
+  }
+}
+
+/** Whether a provider's own skill discovery reads this scope. The claude
+ *  provider delegates to the CLI, which scans only the Claude-native writable
+ *  roots; the native provider scans every writable root. Both discover
+ *  enabled-plugin skills (the CLI via marketplaces, native via its skill
+ *  port), so 'plugin' is readable under either. UI surfaces that present
+ *  skills as loadable (policy allowlist, loaded-row resolution) filter by
+ *  this so a claude session never offers a shared-root skill the CLI cannot
+ *  load. An unknown/absent provider is not assumed restricted. */
+export function providerDiscoversScope(provider: string | undefined, scope: SkillScope): boolean {
+  if (scope === 'plugin') return true
+  return provider === 'claude' ? scope === 'user' || scope === 'project' : isWritableSkillScope(scope)
+}
 export type SkillLoadMode = 'default' | 'all' | 'allowlist'
 
 export interface SkillRootInfo {
@@ -390,11 +445,12 @@ export function matchSearchHit(
 
 /** The project directory a project-scope skill is installed under, derived
  *  from the record's absolute path (the row's relativePath is project-relative
- *  and hides the owner). Null for user scope or a path that isn't under a
- *  `<project>/.claude/skills/` root. Separator-tolerant — server paths come
- *  from node:path (backslashes on Windows). */
+ *  and hides the owner). Null for user scopes or a path that isn't under a
+ *  `<project>/.claude/skills/` or `<project>/.agents/skills/` root.
+ *  Separator-tolerant — server paths come from node:path (backslashes on
+ *  Windows). */
 export function projectRootOfSkill(skill: Pick<SkillRecord, 'scope' | 'path'>): string | null {
-  if (skill.scope !== 'project') return null
-  const m = /^(.+)[/\\]\.claude[/\\]skills(?:[/\\]|$)/.exec(skill.path)
+  if (skill.scope !== 'project' && skill.scope !== 'agents-project') return null
+  const m = /^(.+)[/\\](?:\.claude|\.agents)[/\\]skills(?:[/\\]|$)/.exec(skill.path)
   return m ? m[1]! : null
 }

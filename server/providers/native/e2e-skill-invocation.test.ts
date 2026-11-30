@@ -66,13 +66,22 @@ const managers: SessionManager[] = []
 const sessionIds: Array<{ sm: SessionManager; id: string }> = []
 const dirs: string[] = []
 let previousConfigDir: string | undefined
+let previousHome: string | undefined
+let previousProfile: string | undefined
 
 beforeEach(async () => {
   const configDir = await mkdtemp(join(tmpdir(), 'sm-native-skill-recovery-config-'))
   dirs.push(configDir)
   await mkdir(join(configDir, 'skills'), { recursive: true })
+  const homeDir = await mkdtemp(join(tmpdir(), 'sm-native-skill-recovery-home-'))
+  dirs.push(homeDir)
+  await mkdir(join(homeDir, '.agents', 'skills'), { recursive: true })
   previousConfigDir = process.env.CLAUDE_CONFIG_DIR
   process.env.CLAUDE_CONFIG_DIR = configDir
+  previousHome = process.env.HOME
+  previousProfile = process.env.USERPROFILE
+  process.env.HOME = homeDir
+  process.env.USERPROFILE = homeDir
   vi.mocked(summarizeForCompact).mockReset()
   vi.mocked(summarizeForCompact).mockResolvedValue('COMPACT SUMMARY')
 }, 20000)
@@ -87,6 +96,10 @@ afterEach(async () => {
   managers.length = 0
   if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
   else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
+  if (previousHome === undefined) delete process.env.HOME
+  else process.env.HOME = previousHome
+  if (previousProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = previousProfile
   for (const dir of dirs) {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

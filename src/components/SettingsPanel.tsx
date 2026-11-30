@@ -19,7 +19,7 @@ import type { AgentInfo, McpServerConfigMeta, McpServerStatus, PermissionMode, P
 import { PERMISSION_MODES } from '../types'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
-import type { SkillRecord } from '../../shared/skills'
+import { providerDiscoversScope, skillScopePrecedence, type SkillRecord } from '../../shared/skills'
 import type { SandboxSetting } from '../../shared/sandbox'
 import type { FirstPartyToolStatus } from '../../shared/first-party'
 import { GIT_TOOLS_SERVER_NAME } from '../../shared/first-party'
@@ -1747,6 +1747,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                   <LoadedSkillsRows
                     rows={usage.skills.skillFrontmatter ?? []}
                     cwd={session.cwd}
+                    provider={session.provider}
                   />
                 </div>
               </AnimatedDetails>
@@ -2093,12 +2094,12 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 // not in that list — and must never borrow a same-named filesystem
 // record's content, so rows the CLI marks as plugin skills (source
 // 'plugin', or the pluginName sidecar) stay plain text. Same-name
-// filesystem collisions resolve project-first, mirroring the policy
-// card's de-dup rule (the SDK loads the project copy when one shadows
-// the other); the opaque `source` value is otherwise unused — it is an
-// SDK identifier like 'userSettings' / 'syncedSkills', not a scope.
+// filesystem collisions resolve by the shared scope precedence, mirroring
+// the policy card's de-dup rule (the provider loads the winning copy when
+// one shadows the other); the opaque `source` value is otherwise unused — it
+// is an SDK identifier like 'userSettings' / 'syncedSkills', not a scope.
 
-function LoadedSkillsRows({ rows, cwd }: { rows: SkillFrontmatter[]; cwd?: string }) {
+function LoadedSkillsRows({ rows, cwd, provider }: { rows: SkillFrontmatter[]; cwd?: string; provider?: string }) {
   const { skills: fsSkills, error: listError } = useSkillList(cwd)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const { preview, open: openRecord, close } = useSkillPreview(cwd)
@@ -2106,11 +2107,18 @@ function LoadedSkillsRows({ rows, cwd }: { rows: SkillFrontmatter[]; cwd?: strin
   const byName = useMemo(() => {
     const map = new Map<string, SkillRecord>()
     for (const s of fsSkills) {
+      // Only the roots this session's provider actually discovers, and —
+      // mirroring the native catalog — invalid records never shadow valid ones.
+      if (!providerDiscoversScope(provider, s.scope)) continue
       const existing = map.get(s.name)
-      if (!existing || (existing.scope !== 'project' && s.scope === 'project')) map.set(s.name, s)
+      if (
+        !existing
+        || (s.valid && !existing.valid)
+        || (s.valid === existing.valid && skillScopePrecedence(s.scope) > skillScopePrecedence(existing.scope))
+      ) map.set(s.name, s)
     }
     return map
-  }, [fsSkills])
+  }, [fsSkills, provider])
 
   const openPreview = (record: SkillRecord) => {
     setPreviewError(null)
@@ -2211,9 +2219,13 @@ function SessionSkillPolicyCard({
     loaded,
     error,
   } = useSkillList(session.cwd)
-  // The allowlist only offers valid skills; the loaded-rows copy keeps
-  // invalid ones previewable on purpose (the modal shows why).
-  const skills = useMemo(() => allSkills.filter((s) => s.valid), [allSkills])
+  // The allowlist only offers valid skills the session's provider can actually
+  // discover (a claude session never sees shared-root-only skills); the
+  // loaded-rows copy keeps invalid ones previewable on purpose (the modal shows why).
+  const skills = useMemo(
+    () => allSkills.filter((s) => s.valid && providerDiscoversScope(session.provider, s.scope)),
+    [allSkills, session.provider],
+  )
 
   const override = session.skillOverride
   const kind = overrideToKind(override)
@@ -2225,13 +2237,13 @@ function SessionSkillPolicyCard({
   }, [override])
   const allowlistSet = useMemo(() => new Set(currentAllowlist), [currentAllowlist])
 
-  // Skill names ordered scope (project first — the more local / opinionated
-  // surface) then alpha, mirroring the global Skills tab.
+  // Skill names ordered by scope precedence (project-level first — the more
+  // local / opinionated surface) then alpha, mirroring the global Skills tab.
   const skillNames = useMemo(() => {
     const names = skills
       .slice()
       .sort((a, b) => {
-        if (a.scope !== b.scope) return a.scope === 'project' ? -1 : 1
+        if (a.scope !== b.scope) return skillScopePrecedence(b.scope) - skillScopePrecedence(a.scope)
         return a.name.localeCompare(b.name)
       })
       .map((s) => s.name)

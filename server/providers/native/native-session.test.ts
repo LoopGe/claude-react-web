@@ -246,17 +246,27 @@ function askUserQuestionTurn(toolUseId: string): CanonicalEvent[] {
 
 const tempDirs: string[] = []
 
-/** Every native session discovers user-scope skills from the CLI config dir.
- *  Redirect it at a temp empty dir so the developer's real `~/.claude/skills`
- *  can never leak into a prompt assertion (and an unreadable one can never
- *  fail a session's construction-time reload). */
+/** Every native session discovers user-scope skills from the CLI config dir
+ *  and the shared-convention home root. Redirect both at temp empty dirs so
+ *  the developer's real `~/.claude/skills` and `~/.agents/skills` can never
+ *  leak into a prompt assertion (and an unreadable one can never fail a
+ *  session's construction-time reload). */
 let skillsConfigDir: string
+let skillsHomeDir: string
 let previousConfigDir: string | undefined
+let previousHome: string | undefined
+let previousProfile: string | undefined
 
 beforeEach(async () => {
   skillsConfigDir = await mkdtemp(join(tmpdir(), 'native-skills-config-'))
+  skillsHomeDir = await mkdtemp(join(tmpdir(), 'native-skills-home-'))
+  await mkdir(join(skillsHomeDir, '.agents', 'skills'), { recursive: true })
   previousConfigDir = process.env.CLAUDE_CONFIG_DIR
   process.env.CLAUDE_CONFIG_DIR = skillsConfigDir
+  previousHome = process.env.HOME
+  previousProfile = process.env.USERPROFILE
+  process.env.HOME = skillsHomeDir
+  process.env.USERPROFILE = skillsHomeDir
 })
 
 /** One assistant round whose only call delegates through Agent or Task. */
@@ -317,7 +327,12 @@ function deferred<T>() {
 afterEach(async () => {
   if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
   else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
+  if (previousHome === undefined) delete process.env.HOME
+  else process.env.HOME = previousHome
+  if (previousProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = previousProfile
   await rm(skillsConfigDir, { recursive: true, force: true })
+  await rm(skillsHomeDir, { recursive: true, force: true })
   for (const dir of tempDirs.splice(0)) {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

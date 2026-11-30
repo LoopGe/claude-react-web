@@ -8,39 +8,57 @@ import { makeNativePorts } from '../native-host-adapters.js'
 import { estimateText } from './estimate.js'
 import { NativeSkillCatalog } from './skills.js'
 
-// Skills are discovered from the CLI's config dir (user scope) and the
-// project's `.claude/skills` (project scope). Both are redirected at a temp
-// root so the developer's real skills can never leak into an assertion.
+// Skills are discovered from four roots: the CLI config dir's skills (user),
+// the project's `.claude/skills`, and the shared-convention `.agents/skills`
+// at project and user level. All are redirected at a temp root (home included)
+// so the developer's real skills can never leak into an assertion.
 let root: string
 let project: string
 let configDir: string
+let home: string
 let previousConfigDir: string | undefined
+let previousHome: string | undefined
+let previousProfile: string | undefined
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'native-skills-'))
   project = join(root, 'project')
   configDir = join(root, 'config')
+  home = join(root, 'home')
   await mkdir(join(project, '.claude', 'skills'), { recursive: true })
+  await mkdir(join(project, '.agents', 'skills'), { recursive: true })
   await mkdir(join(configDir, 'skills'), { recursive: true })
+  await mkdir(join(home, '.agents', 'skills'), { recursive: true })
   previousConfigDir = process.env.CLAUDE_CONFIG_DIR
   process.env.CLAUDE_CONFIG_DIR = configDir
+  previousHome = process.env.HOME
+  previousProfile = process.env.USERPROFILE
+  process.env.HOME = home
+  process.env.USERPROFILE = home
 })
 
 afterEach(async () => {
   if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
   else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
+  if (previousHome === undefined) delete process.env.HOME
+  else process.env.HOME = previousHome
+  if (previousProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = previousProfile
   await rm(root, { recursive: true, force: true })
 })
 
 interface SkillFixture {
-  scope?: 'user' | 'project'
+  scope?: 'user' | 'project' | 'agents-user' | 'agents-project'
   description?: string
   body?: string
   frontmatter?: Record<string, string>
 }
 
 async function writeSkill(name: string, fixture: SkillFixture = {}): Promise<void> {
-  const scopeDir = fixture.scope === 'user' ? join(configDir, 'skills') : join(project, '.claude', 'skills')
+  const scopeDir = fixture.scope === 'user' ? join(configDir, 'skills')
+    : fixture.scope === 'agents-user' ? join(home, '.agents', 'skills')
+    : fixture.scope === 'agents-project' ? join(project, '.agents', 'skills')
+    : join(project, '.claude', 'skills')
   const dir = join(scopeDir, name)
   await mkdir(dir, { recursive: true })
   const extra = Object.entries(fixture.frontmatter ?? {}).map(([key, value]) => `${key}: ${value}`)
@@ -339,6 +357,26 @@ describe('NativeSkillCatalog — discovery', () => {
     expect(catalog.section()).toBe('<available_skills>\n- alpha: alpha description\n</available_skills>')
     expect(catalog.commands().map((c) => c.name)).toEqual(['alpha'])
     expect(catalog.bodyOf('broken')).toEqual({ text: 'unknown skill: broken', isError: true })
+  })
+
+  it('discovers shared-convention .agents skills at project and user level', async () => {
+    await writeSkill('ashared', { scope: 'agents-project', body: 'Agents project instructions.' })
+    await writeSkill('ushared', { scope: 'agents-user', body: 'Agents user instructions.' })
+    const catalog = await load('all')
+
+    expect(catalog.commands().map((c) => c.name)).toEqual(['ashared', 'ushared'])
+    expect(catalog.bodyOf('ashared').text).toContain(join(project, '.agents', 'skills', 'ashared'))
+    expect(catalog.bodyOf('ushared').text).toContain(join(home, '.agents', 'skills', 'ushared'))
+  })
+
+  it('a same-name project .claude skill wins over the .agents one', async () => {
+    await writeSkill('dup', { scope: 'agents-project', body: '# agents' })
+    await writeSkill('dup', { scope: 'project', body: '# claude' })
+    const catalog = await load('all')
+
+    expect(catalog.commands().map((c) => c.name)).toEqual(['dup'])
+    expect(catalog.bodyOf('dup').text).toContain('# claude')
+    expect(catalog.bodyOf('dup').text).not.toContain('# agents')
   })
 
   it('skips a skill whose file vanishes between the listing and the read', async () => {

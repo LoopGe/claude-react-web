@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
   CANONICAL_SKILL_NAME,
+  isProjectSkillScope,
   isSlashInvocation,
+  isUserSkillScope,
+  isWritableSkillScope,
   matchSearchHit,
   parseOwnerRepo,
   policyToDynamicSkillOverrides,
   policyToInitialSkillsOption,
   projectRootOfSkill,
+  providerDiscoversScope,
   resolveEffectiveSkillPolicy,
+  skillScopePrecedence,
+  WRITABLE_SKILL_SCOPES,
   type SessionSkillOverride,
 } from './skills.js'
 
@@ -182,6 +188,51 @@ describe('matchSearchHit', () => {
   })
 })
 
+describe('scope level helpers', () => {
+  it('classifies the four writable scopes by level', () => {
+    expect(isProjectSkillScope('project')).toBe(true)
+    expect(isProjectSkillScope('agents-project')).toBe(true)
+    expect(isProjectSkillScope('user')).toBe(false)
+    expect(isProjectSkillScope('agents-user')).toBe(false)
+    expect(isProjectSkillScope('plugin')).toBe(false)
+    expect(isUserSkillScope('user')).toBe(true)
+    expect(isUserSkillScope('agents-user')).toBe(true)
+    expect(isUserSkillScope('project')).toBe(false)
+    expect(isUserSkillScope('agents-project')).toBe(false)
+    expect(isUserSkillScope('plugin')).toBe(false)
+  })
+
+  it('exposes the writable scope set as one shared enumeration', () => {
+    expect([...WRITABLE_SKILL_SCOPES]).toEqual(['user', 'project', 'agents-user', 'agents-project'])
+  })
+
+  it('ranks same-name resolution: project .claude > project .agents > user .claude > user .agents > plugin', () => {
+    expect(skillScopePrecedence('project')).toBeGreaterThan(skillScopePrecedence('agents-project'))
+    expect(skillScopePrecedence('agents-project')).toBeGreaterThan(skillScopePrecedence('user'))
+    expect(skillScopePrecedence('user')).toBeGreaterThan(skillScopePrecedence('agents-user'))
+    expect(skillScopePrecedence('agents-user')).toBeGreaterThan(skillScopePrecedence('plugin'))
+  })
+
+  it('isWritableSkillScope accepts exactly the enumeration and rejects plugin/unknown', () => {
+    for (const scope of WRITABLE_SKILL_SCOPES) expect(isWritableSkillScope(scope)).toBe(true)
+    expect(isWritableSkillScope('plugin')).toBe(false)
+    expect(isWritableSkillScope('nope')).toBe(false)
+    expect(isWritableSkillScope(undefined)).toBe(false)
+  })
+
+  it('provider discovery: claude reads only Claude-native writable roots, native reads every writable root; both read plugin skills', () => {
+    expect(providerDiscoversScope('claude', 'user')).toBe(true)
+    expect(providerDiscoversScope('claude', 'project')).toBe(true)
+    expect(providerDiscoversScope('claude', 'agents-user')).toBe(false)
+    expect(providerDiscoversScope('claude', 'agents-project')).toBe(false)
+    expect(providerDiscoversScope('native', 'agents-project')).toBe(true)
+    expect(providerDiscoversScope('native', 'agents-user')).toBe(true)
+    expect(providerDiscoversScope('native', 'plugin')).toBe(true)
+    expect(providerDiscoversScope('claude', 'plugin')).toBe(true)
+    expect(providerDiscoversScope(undefined, 'agents-project')).toBe(true)
+  })
+})
+
 describe('projectRootOfSkill', () => {
   it('strips the .claude/skills tail from a project skill path', () => {
     expect(projectRootOfSkill({ scope: 'project', path: '/work/proj/.claude/skills/find-skills/SKILL.md' })).toBe('/work/proj')
@@ -194,6 +245,15 @@ describe('projectRootOfSkill', () => {
   it('returns null for user scope and for paths outside a skills root', () => {
     expect(projectRootOfSkill({ scope: 'user', path: '/home/u/.claude/skills/demo/SKILL.md' })).toBeNull()
     expect(projectRootOfSkill({ scope: 'project', path: '/elsewhere/SKILL.md' })).toBeNull()
+  })
+
+  it('strips the .agents/skills tail from an agents-project skill path', () => {
+    expect(projectRootOfSkill({ scope: 'agents-project', path: '/work/proj/.agents/skills/demo/SKILL.md' })).toBe('/work/proj')
+    expect(projectRootOfSkill({ scope: 'agents-project', path: 'C:\\proj\\.agents\\skills\\demo\\SKILL.md' })).toBe('C:\\proj')
+  })
+
+  it('returns null for agents-user scope', () => {
+    expect(projectRootOfSkill({ scope: 'agents-user', path: '/home/u/.agents/skills/demo/SKILL.md' })).toBeNull()
   })
 })
 

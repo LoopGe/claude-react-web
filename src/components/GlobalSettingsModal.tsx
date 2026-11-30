@@ -14,10 +14,10 @@ import { HoverHint } from './HoverHint'
 import { buildUpgradeCommand } from '../utils/upgrade-command'
 import { DEFAULT_MODAL_APPEARANCE, appearanceFromFullConfig, type ModalAppearancePrefs, type FullServerConfig } from '../types/config'
 import { ProfilesSettingsTab } from './ProfilesSettingsTab'
-import { AddSkillCard } from './settings/AddSkillCard'
+import { AddSkillCard, type SkillInstallScope } from './settings/AddSkillCard'
 import { SkillPreviewModal } from './settings/SkillPreviewModal'
 import { useSkillPreview } from '../hooks/useSkillPreview'
-import { projectRootOfSkill } from '../../shared/skills'
+import { isProjectSkillScope, isUserSkillScope, projectRootOfSkill, WRITABLE_SKILL_SCOPES } from '../../shared/skills'
 import { basenameOf } from '../utils/paths'
 import type { SkillLoadMode, SkillRecord, SkillUpdateStatus, SkillsListResponse } from '../../shared/skills'
 import type { McpConnectionTestResult, McpServerConfigMeta, McpServerTool } from '../types'
@@ -907,7 +907,9 @@ function SkillsTab({
   const [skills, setSkills] = useState<SkillRecord[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [importScope, setImportScope] = useState<'project' | 'user'>('project')
+  // Installs default to the cross-client shared roots (.agents/skills); the
+  // Project/User toggle picks the level, not the root family.
+  const [importScope, setImportScope] = useState<SkillInstallScope>('agents-project')
   // Target project for project-scope installs. `defaultCwd` is the server
   // default (config `defaults.cwd`); the override is what the user picked
   // here. Null until an explicit pick, so a config reload still wins until
@@ -949,13 +951,13 @@ function SkillsTab({
   // remember the project it landed in (project scope only — user scope has
   // no cwd to remember).
   const handleInstalled = useCallback(() => {
-    if (importScope === 'project' && cwd) rememberCwd(cwd)
+    if (isProjectSkillScope(importScope) && cwd) rememberCwd(cwd)
     void refresh()
   }, [importScope, cwd, rememberCwd, refresh])
 
   const skillNames = useMemo(() => Array.from(new Set(skills.map((s) => s.name))).sort((a, b) => a.localeCompare(b)), [skills])
-  const userSkills = skills.filter((skill) => skill.scope === 'user')
-  const projectSkills = skills.filter((skill) => skill.scope === 'project')
+  const userSkills = skills.filter((skill) => isUserSkillScope(skill.scope))
+  const projectSkills = skills.filter((skill) => isProjectSkillScope(skill.scope))
   const invalidCount = skills.filter((skill) => !skill.valid).length
 
   const toggleEnabled = (name: string) => {
@@ -978,13 +980,14 @@ function SkillsTab({
 
   const checkUpdates = async () => {
     setCheckingUpdates(true)
-    // The Installed Skills list shows BOTH scopes, so one click covers both;
-    // a scope whose request fails only marks its own rows, never the other's.
-    for (const scope of ['project', 'user'] as const) {
+    // The Installed Skills list shows every scope, so one click covers all
+    // four roots in parallel; a scope whose request fails only marks its own
+    // rows (functional setState keeps the concurrent merges safe).
+    await Promise.all(WRITABLE_SKILL_SCOPES.map(async (scope) => {
       try {
         const res = await api.post<{ updates: SkillUpdateStatus[] }>('/skills/check-updates', {
           scope,
-          cwd: scope === 'project' ? cwd : undefined,
+          cwd: isProjectSkillScope(scope) ? cwd : undefined,
         })
         setUpdateStatus((prev) => {
           const next = { ...prev }
@@ -1003,7 +1006,7 @@ function SkillsTab({
           return next
         })
       }
-    }
+    }))
     setCheckingUpdates(false)
   }
 
@@ -1013,7 +1016,7 @@ function SkillsTab({
     try {
       await api.post('/skills/remote/update', {
         scope: skill.scope,
-        cwd: skill.scope === 'project' ? cwd : undefined,
+        cwd: isProjectSkillScope(skill.scope) ? cwd : undefined,
         name: skill.name,
       })
       setUpdateStatus((prev) => {
@@ -1179,7 +1182,7 @@ function SkillsTab({
         <DirectoryPicker
           title="Pick a project"
           selectLabel="Install skills here"
-          footerHint="Project skills install into <project>/.claude/skills"
+          footerHint="Project skills install into <project>/.agents/skills"
           initialPath={cwd}
           onPick={(path) => {
             setCwdOverride(path)

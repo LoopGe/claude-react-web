@@ -20,7 +20,7 @@ import { directoryMissing } from '../../utils/fs-validation'
 import { IconChevronDown, IconChevronRight, IconFileText, IconFolder, IconSearch } from '../icons/ToolIcons'
 import { DirectoryPicker } from '../DirectoryPicker'
 import { ProjectPicker } from '../session-list/ProjectPicker'
-import { matchSearchHit, parseOwnerRepo } from '../../../shared/skills'
+import { isProjectSkillScope, isUserSkillScope, matchSearchHit, parseOwnerRepo } from '../../../shared/skills'
 import type {
   DiscoveredSkill,
   RemoteInstallResponse,
@@ -29,7 +29,6 @@ import type {
   SkillImportFile,
   SkillImportResponse,
   SkillRecord,
-  WritableSkillScope,
 } from '../../../shared/skills'
 
 interface DragFileEntry extends FileSystemEntry {
@@ -82,6 +81,11 @@ const filesFromDrop = async (dataTransfer: DataTransfer): Promise<Array<File | D
 
 type SourceTab = 'search' | 'repository' | 'folder'
 
+/** The install toggle's two positions — both land in the shared-convention
+ *  roots (the app's default install destination). Legacy `.claude` scopes stay
+ *  API-addressable for existing skills but are not an install choice here. */
+export type SkillInstallScope = 'agents-project' | 'agents-user'
+
 export function AddSkillCard({
   skills,
   cwd,
@@ -102,8 +106,8 @@ export function AddSkillCard({
   cwd: string
   /** Shared recent-projects MRU (same list the New Session dialog offers). */
   recentCwds: string[]
-  importScope: WritableSkillScope
-  onScopeChange: (scope: WritableSkillScope) => void
+  importScope: SkillInstallScope
+  onScopeChange: (scope: SkillInstallScope) => void
   /** Select a target project from the footer dropdown. */
   onPickTarget: (path: string) => void
   /** Forget one recent-project entry (the picker's per-row ✕). */
@@ -255,7 +259,7 @@ export function AddSkillCard({
       const result = await api.post<RemoteInstallResponse>('/skills/remote/install', {
         source: hit.source,
         scope: importScope,
-        cwd: importScope === 'project' ? cwd : undefined,
+        cwd: isProjectSkillScope(importScope) ? cwd : undefined,
         paths: [skill.relativePath],
         overwrite: replaceExisting,
       }, { timeoutMs: 60_000 })
@@ -368,7 +372,7 @@ export function AddSkillCard({
       const result = await api.post<RemoteInstallResponse>('/skills/remote/install', {
         source: repoSource,
         scope: importScope,
-        cwd: importScope === 'project' ? cwd : undefined,
+        cwd: isProjectSkillScope(importScope) ? cwd : undefined,
         paths: [...repoSelected],
         overwrite: replaceExisting,
       }, { timeoutMs: 60_000 })
@@ -415,9 +419,9 @@ export function AddSkillCard({
   // switch never applies the previous target's verdict.
   const [targetCheck, setTargetCheck] = useState<{ path: string; missing: boolean } | null>(null)
   useEffect(() => {
-    // User-scope installs never touch the project cwd — skip the check (and
-    // the focus revalidation) entirely while user scope is active.
-    if (!cwd || importScope === 'user') return
+    // User-level installs never touch the project cwd — skip the check (and
+    // the focus revalidation) entirely while a user scope is active.
+    if (!cwd || isUserSkillScope(importScope)) return
     let controller: AbortController | null = null
     const check = () => {
       controller?.abort()
@@ -442,12 +446,13 @@ export function AddSkillCard({
   // Installing into a moved/deleted directory would silently recreate it —
   // block every install affordance and say why instead. A target whose check
   // is still pending is UNKNOWN, not known-good, so it blocks too.
-  const targetMissing = importScope === 'project' && targetCheck?.path === cwd && targetCheck.missing
-  const targetUnknown = importScope === 'project' && !!cwd && targetCheck?.path !== cwd
+  const targetMissing = isProjectSkillScope(importScope) && targetCheck?.path === cwd && targetCheck.missing
+  const targetUnknown = isProjectSkillScope(importScope) && !!cwd && targetCheck?.path !== cwd
   const installBlocked = busy || targetMissing || targetUnknown
 
   const finishImport = (result: SkillImportResponse) => {
-    setNotice(`Imported ${result.skill.scope} skill "${result.skill.name}" from ${result.importedFiles} file${result.importedFiles !== 1 ? 's' : ''}.`)
+    const level = isProjectSkillScope(result.skill.scope) ? 'project' : 'user'
+    setNotice(`Imported ${level} skill "${result.skill.name}" from ${result.importedFiles} file${result.importedFiles !== 1 ? 's' : ''}.`)
     setImportName('')
     onInstalled()
     onImported(result.skill)
@@ -463,7 +468,7 @@ export function AddSkillCard({
     try {
       const result = await api.post<SkillImportResponse>('/skills/import/path', {
         scope: importScope,
-        cwd: importScope === 'project' ? cwd : undefined,
+        cwd: isProjectSkillScope(importScope) ? cwd : undefined,
         path: trimmedPath,
         name: importName.trim() || undefined,
         overwrite: replaceExisting,
@@ -497,7 +502,7 @@ export function AddSkillCard({
       }))
       const result = await api.post<SkillImportResponse>('/skills/import/files', {
         scope: importScope,
-        cwd: importScope === 'project' ? cwd : undefined,
+        cwd: isProjectSkillScope(importScope) ? cwd : undefined,
         name: importName.trim() || undefined,
         overwrite: replaceExisting,
         files: payload,
@@ -803,17 +808,17 @@ export function AddSkillCard({
           <div className="settings-scope-toggle">
             <button
               type="button"
-              className={`settings-scope-btn${importScope === 'project' ? ' active' : ''}`}
+              className={`settings-scope-btn${importScope === 'agents-project' ? ' active' : ''}`}
               disabled={busy}
-              onClick={() => onScopeChange('project')}
+              onClick={() => onScopeChange('agents-project')}
             >
               Project
             </button>
             <button
               type="button"
-              className={`settings-scope-btn${importScope === 'user' ? ' active' : ''}`}
+              className={`settings-scope-btn${importScope === 'agents-user' ? ' active' : ''}`}
               disabled={busy}
-              onClick={() => onScopeChange('user')}
+              onClick={() => onScopeChange('agents-user')}
             >
               User
             </button>
@@ -822,7 +827,7 @@ export function AddSkillCard({
             <ProjectPicker
               id="skills-target-project"
               ariaLabel="Target project"
-              disabled={importScope === 'user' || busy}
+              disabled={isUserSkillScope(importScope) || busy}
               value={cwd}
               recents={recentCwds}
               onSelect={onPickTarget}
@@ -830,8 +835,8 @@ export function AddSkillCard({
               onBrowse={onBrowseTarget}
             />
           </div>
-          {importScope === 'project' && (
-            <div className="settings-skill-target-hint">{`${cwd}/.claude/skills`}</div>
+          {isProjectSkillScope(importScope) && (
+            <div className="settings-skill-target-hint">{`${cwd}/.agents/skills`}</div>
           )}
           {targetMissing && <span className="settings-note warn">Target project directory does not exist</span>}
           <label className="settings-skill-overwrite">

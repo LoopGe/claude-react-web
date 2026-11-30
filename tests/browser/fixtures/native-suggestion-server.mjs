@@ -11,7 +11,7 @@
 // A minimal fake `claude` provider is ALSO registered so the manager's
 // default-provider ('claude') paths never throw "unknown provider"; the spec
 // only ever drives the pre-seeded `native` session.
-import { rmSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -32,14 +32,20 @@ const stateDir = await mkdtemp(join(tmpdir(), 'crw-native-suggestion-'))
 process.on('exit', () => rmSync(stateDir, { recursive: true, force: true }))
 await writeFile(join(stateDir, 'config.json'), JSON.stringify({ authToken: 'browser-fixture-token' }), 'utf8')
 
-// Hermetic skill discovery: an empty temp cwd AND an empty CLI config dir, so
-// neither the repo's project skills nor the developer's real ~/.claude/skills
-// leak into the native session's prompt (mirrors native-session.test.ts hygiene).
+// Hermetic skill discovery: an empty temp cwd, an empty CLI config dir AND an
+// empty shared home root, so neither the repo's project skills nor the
+// developer's real ~/.claude/skills / ~/.agents/skills leak into the native
+// session's prompt (mirrors native-session.test.ts hygiene).
 const cwd = await mkdtemp(join(tmpdir(), 'crw-native-suggestion-cwd-'))
 process.on('exit', () => rmSync(cwd, { recursive: true, force: true }))
 const skillsConfigDir = await mkdtemp(join(tmpdir(), 'crw-native-suggestion-skills-'))
 process.on('exit', () => rmSync(skillsConfigDir, { recursive: true, force: true }))
 process.env.CLAUDE_CONFIG_DIR = skillsConfigDir
+const skillsHomeDir = await mkdtemp(join(tmpdir(), 'crw-native-suggestion-home-'))
+process.on('exit', () => rmSync(skillsHomeDir, { recursive: true, force: true }))
+mkdirSync(join(skillsHomeDir, '.agents', 'skills'), { recursive: true })
+process.env.HOME = skillsHomeDir
+process.env.USERPROFILE = skillsHomeDir
 
 // The one session the spec drives. A title is pre-set so the client's
 // first-turn auto-title (Chat.tsx) is a no-op and never fires an aux LLM call.

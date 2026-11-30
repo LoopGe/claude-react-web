@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { Hono } from 'hono'
 import { buildSkillsRouter } from './skills.js'
 import type { SessionManager } from '../session-manager.js'
 import { HttpError, createErrorHandler } from '../errors.js'
 import { cloneAndDiscover, fetchSkillDescription, installRemoteSkills, searchCatalog } from '../skills-remote.js'
+import { tempDir, rmRf } from '../__test-utils__/index.js'
 import type { DiscoveredSkill, RemoteSearchHit } from '../../shared/skills.js'
 
 // Mocked so no route test hits the network or clones a repo. The real
@@ -153,5 +156,50 @@ describe('skills remote routes', () => {
     expect(res.status).toBe(400)
     expect(installRemoteSkills).not.toHaveBeenCalled()
     expect(sm.reloadSkillsForCwd).not.toHaveBeenCalled()
+  })
+
+  it('POST /skills/remote/install accepts agents-project and reloads the cwd', async () => {
+    vi.mocked(installRemoteSkills).mockResolvedValue({ installed: [{ name: 'demo', relativePath: 'skills/demo' }], failed: [] })
+    const { app, sm } = makeApp()
+
+    const res = await app.request('/skills/remote/install', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'owner/repo', scope: 'agents-project', cwd: '/w', paths: ['skills/demo'] }),
+    })
+    expect(res.status).toBe(200)
+    expect(installRemoteSkills).toHaveBeenCalledWith(expect.objectContaining({ scope: 'agents-project', cwd: '/w' }))
+    expect(sm.reloadSkillsForCwd).toHaveBeenCalledWith('/w')
+  })
+
+  it('POST /skills/remote/install agents-user reloads all scopes', async () => {
+    vi.mocked(installRemoteSkills).mockResolvedValue({ installed: [], failed: [] })
+    const { app, sm } = makeApp()
+
+    const res = await app.request('/skills/remote/install', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'owner/repo', scope: 'agents-user', paths: ['skills/demo'] }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.reloadSkillsForCwd).toHaveBeenCalledWith(undefined)
+  })
+
+  it('POST /skills defaults to agents-project when scope is omitted', async () => {
+    const cwd = tempDir('skills-route-default')
+    try {
+      const { app } = makeApp()
+      const res = await app.request('/skills', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'demo', cwd }),
+      })
+      expect(res.status).toBe(201)
+      const body = await res.json() as { skill: { scope: string } }
+      expect(body.skill.scope).toBe('agents-project')
+      expect(existsSync(join(cwd, '.agents', 'skills', 'demo', 'SKILL.md'))).toBe(true)
+    } finally {
+      rmRf(cwd)
+    }
   })
 })

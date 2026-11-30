@@ -134,6 +134,30 @@ describe('GlobalSettingsModal Skills update checks', () => {
     expect(rowOf('local-one', 'project').textContent).not.toContain('Update')
   })
 
+  it('Check for updates covers the shared agents scopes and Update targets the agents root', async () => {
+    await openSkillsWithInstalled(
+      [remoteSkill('agents-project', 'pdf')],
+      (path, body) => {
+        if (path === '/skills/check-updates') {
+          const scope = (body as { scope: SkillScope }).scope
+          if (scope === 'agents-project') return Promise.resolve({ updates: [{ scope: 'agents-project', name: 'pdf', hasUpdate: true, remoteSha: 'sha-2' }] })
+          return Promise.resolve({ updates: [] })
+        }
+        if (path === '/skills/remote/update') {
+          return Promise.resolve({ skill: remoteSkill('agents-project', 'pdf', 'sha-2'), lastSha: 'sha-2' })
+        }
+        return Promise.resolve({ installed: [], failed: [] })
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
+    await waitFor(() => expect(screen.getByText('Update available')).toBeTruthy())
+    expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/check-updates', { scope: 'agents-project', cwd: '/work/proj' })
+    expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/check-updates', { scope: 'agents-user', cwd: undefined })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+    await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith('/skills/remote/update', { scope: 'agents-project', cwd: '/work/proj', name: 'pdf' }))
+  })
+
   it('Update posts the update, clears the badge and refreshes', async () => {
     await openSkillsWithInstalled(
       [remoteSkill('project', 'pdf')],

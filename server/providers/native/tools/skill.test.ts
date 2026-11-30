@@ -7,27 +7,40 @@ import { makeNativePorts } from '../../native-host-adapters.js'
 import { NativeSkillCatalog } from '../skills.js'
 import { SKILL_GUIDANCE, createSkillTool } from './skill.js'
 
-// Skills come from the CLI config dir (user scope) and `.claude/skills`
-// (project scope). Both roots are redirected at a temp dir so the
-// developer's real skills can never leak into an assertion.
+// Skills come from four roots: the CLI config dir (user), `.claude/skills`
+// (project) and the shared `.agents/skills` at both levels. All are redirected
+// at a temp dir (home included) so the developer's real skills can never leak
+// into an assertion.
 let root: string
 let project: string
 let configDir: string
 let previousConfigDir: string | undefined
+let previousHome: string | undefined
+let previousProfile: string | undefined
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'native-skill-tool-'))
   project = join(root, 'project')
   configDir = join(root, 'config')
   await mkdir(join(project, '.claude', 'skills'), { recursive: true })
+  await mkdir(join(project, '.agents', 'skills'), { recursive: true })
   await mkdir(join(configDir, 'skills'), { recursive: true })
+  await mkdir(join(root, 'home', '.agents', 'skills'), { recursive: true })
   previousConfigDir = process.env.CLAUDE_CONFIG_DIR
   process.env.CLAUDE_CONFIG_DIR = configDir
+  previousHome = process.env.HOME
+  previousProfile = process.env.USERPROFILE
+  process.env.HOME = join(root, 'home')
+  process.env.USERPROFILE = join(root, 'home')
 })
 
 afterEach(async () => {
   if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
   else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
+  if (previousHome === undefined) delete process.env.HOME
+  else process.env.HOME = previousHome
+  if (previousProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = previousProfile
   await rm(root, { recursive: true, force: true })
 })
 
