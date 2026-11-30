@@ -1,6 +1,6 @@
 # 会话问答清单跳转（Session Outline Jump）方案
 
-- 状态：proposed
+- 状态：implemented（J-a `ce48b76f`、J-b `6e439576`、J-c `4031f313`）
 - 日期：2026-12-01
 - 关联：`2026-11-30-session-outline-design.md`（已 implemented）；`2026-12-01-session-outline-paging-design.md`（备选，暂不启用）；`2026-10-13-transcript-seq-refactor-design.md`
 - 对照实现：DSH `turnOutline` + `loadThrough(seq)`（见 `packages/client/ui-chat/README.zh.md:238`）
@@ -171,3 +171,9 @@ while (true) {
 2. **没有「太远」上限**：停止条件只有「目标进入窗口」与「历史耗尽」；`MAX_JUMP_PAGES = 500` 仅作死循环防御。
 3. **窗口增益保留**：跳转不反向裁剪，用户可继续向上 `loadOlder`。
 4. **预览留成行内 `eye` 图标**：degraded / `not-found` 情况下它是唯一能看到那轮内容的路径；主点击一律是跳转（DSH 只有一个动作，但 DSH 没有 degraded 只读快照这个状态）。
+
+## 11. 实现记录
+
+- **落盘位置**：`SessionStore.seqForUuid` + `useSessionSeqForUuid`（J-a）；`SessionSynchronizer.loadThroughSeq`、`TranscriptJumpProgress`、`TranscriptPagingSnapshot.jump`（J-b）；`Chat.handleOutlineJump` + 落行 effect、`PinnedUserMessage` 行内 spinner/进度/失败行与 `eye` 次动作（J-c）。
+- **实测的边界**：`loadThroughSeq` 的「已在窗口内」判定必须同时看 `oldestSeq` 与 `newestSeq`（只看下界会把窗口上方的 seq 误判为已加载）；`page.generation !== window.generation` 必须显式中止，否则 `pageLoaded` 静默丢弃该页、循环会空转到零进展守卫。
+- **未做（刻意）**：跳转成功后不反向裁剪窗口（用户可继续向上 `loadOlder`）；不做跳转高亮动效；不做「目标上方多取一页」——目标本身是人类消息，所在页天然带来最多 199 条前文。
