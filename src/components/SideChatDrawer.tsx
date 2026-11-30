@@ -30,6 +30,7 @@ import { RichPromptInput } from './RichPromptInput'
 import { pasteAtCaret } from './richPromptApi'
 import { IconX, IconArrowLeft, IconArrowUp, IconSquare, IconLoader, IconPaperclip } from './icons/ToolIcons'
 import { ComposerImagePreviews } from './ComposerImagePreviews'
+import { QueuedMessages } from './QueuedMessages'
 import { HoverHint } from './HoverHint'
 import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
 import { api } from '../hooks/useApi'
@@ -181,6 +182,9 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   // Plan-content map for the PermissionDialog (plan-permission cards). Read
   // from the store so the drawer doesn't carry it off the aggregate stream.
   const planContent = useSessionField(session.id, 'planContent')
+  // Queued-not-published prompts dock above the editor here too — the side
+  // chat is its own session/store and its sends queue the same way.
+  const queuedItems = useSessionField(session.id, 'queuedItems')
 
   const handleSend = useCallback(async () => {
     // The same outgoing chokepoint as the main composer and scheduled sends:
@@ -367,6 +371,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
       )}
 
       <div className="side-chat-drawer-footer">
+        {queuedItems.length > 0 && <QueuedMessages items={queuedItems} />}
         {pastedImages.images.length > 0 && (
           <ComposerImagePreviews images={pastedImages.images} onRemove={pastedImages.removeImage} />
         )}
