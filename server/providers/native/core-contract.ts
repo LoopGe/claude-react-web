@@ -158,6 +158,11 @@ export interface NativeSessionCore {
    *  context snapshot from the summarizer input (it is not a human turn). */
   getCompactionBoundary?(): { text: string; context: string } | null
   getContextUsage?(opts?: { detail?: 'summary' | 'full' }): Promise<unknown>
+  /** Synchronous settled-context facts for the host adapter's result-frame
+   *  enrichment (turn-tail spec). Null until a window resolution has settled
+   *  for the CURRENT model — the adapter reads this in the delivery path and
+   *  must never await resolution there. */
+  getContextUsageFactsSync?(): { totalTokens: number; maxTokens: number; model: string } | null
   /** The realpath-validated auto-memory roots — null until the spawn/settings
    *  seed settles (a rejected override never settles). The host adapter exposes
    *  this so the permission broker's memory exemption engages only against roots

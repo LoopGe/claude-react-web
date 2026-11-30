@@ -941,6 +941,10 @@ export class NativeSession implements NativeSessionCore {
    *  is durable like any turn message. */
   private readonly systemInjections: PendingInjection[] = []
   private lastUsage: Usage = { input_tokens: 0, output_tokens: 0 }
+  /** The last settled model-window resolution, for the synchronous context
+   *  facts getter. Null until getContextUsage completes a resolve for the
+   *  current model; a model switch invalidates it (the getter checks). */
+  private settledWindow: { model: string; contextWindow: number } | null = null
   /** The wire shape of the last MAIN-thread API request, captured per round in
    *  the turn's stream lambda (last round wins). The turn-end suggestion fork
    *  replays this prefix so the parent's cache breakpoints still hit. Nested
@@ -4289,6 +4293,18 @@ export class NativeSession implements NativeSessionCore {
    *  the auto-compact gate. The estimate is confined to exactly the case that
    *  used to answer 0 — an authoritative sample always wins, and every round
    *  from the first response onward is authoritative. */
+  /** Synchronous settled-context facts for the host adapter's result-frame
+   *  enrichment. Null until a resolution has settled for the CURRENT model —
+   *  the adapter reads this in the delivery path and must never await
+   *  resolution there (a deferred resolve would block the turn-end frame).
+   *  totalTokens reads lastUsage, which persistFrame updates per round, so it
+   *  is fresh at result emission. */
+  getContextUsageFactsSync(): { totalTokens: number; maxTokens: number; model: string } | null {
+    const w = this.settledWindow
+    if (!w || w.model !== this.model) return null
+    return { totalTokens: this.measuredContextTokens(), maxTokens: w.contextWindow, model: this.model }
+  }
+
   async getContextUsage(opts?: { detail?: 'summary' | 'full' }): Promise<unknown> {
     for (;;) {
       const generation = this.modelGeneration
@@ -4304,6 +4320,7 @@ export class NativeSession implements NativeSessionCore {
           })).contextWindow
         : this.opts.ports.config.nativeDefaultContextWindow
       if (generation !== this.modelGeneration) continue
+      this.settledWindow = { model, contextWindow }
       // Refresh the skill-listing cap from the resolved window. The manager
       // fires this probe after every turn, so a model down-switch shrinks the
       // cap for the next turn; the default budget holds until the first

@@ -819,20 +819,20 @@ describe('wrapNativeCore — context_usage_facts on projected result frames', ()
   }
   it('attaches the core context facts to the projected result frame', async () => {
     const { core } = makeFakeCore({ frames: [resultEvent] })
-    core.getContextUsage = async () => ({ totalTokens: 50000, measuredTotalTokens: 50000, maxTokens: 1000000, model: 'm', autoCompactThreshold: 0 })
+    core.getContextUsageFactsSync = () => ({ totalTokens: 50000, maxTokens: 1000000, model: 'm' })
     const handle = wrapNativeCore(core, {})
     const [msg] = await collect(handle.messages) as Record<string, any>[]
     expect(msg.context_usage_facts).toEqual({ totalTokens: 50000, maxTokens: 1000000, model: 'm' })
   })
-  it('a rejecting probe still delivers the result frame with no facts', async () => {
+  it('a null sync facts getter (window not settled) delivers the result with no facts', async () => {
     const { core } = makeFakeCore({ frames: [resultEvent] })
-    core.getContextUsage = async () => { throw new Error('probe failed') }
+    core.getContextUsageFactsSync = () => null
     const handle = wrapNativeCore(core, {})
     const [msg] = await collect(handle.messages) as Record<string, any>[]
     expect(msg.type).toBe('result')
     expect('context_usage_facts' in msg).toBe(false)
   })
-  it('a core without getContextUsage yields no facts', async () => {
+  it('a core without the sync facts getter yields no facts', async () => {
     const { core } = makeFakeCore({ frames: [resultEvent] })
     const handle = wrapNativeCore(core, {})
     const [msg] = await collect(handle.messages) as Record<string, any>[]
@@ -841,10 +841,22 @@ describe('wrapNativeCore — context_usage_facts on projected result frames', ()
   it('non-result frames never carry facts', async () => {
     const af = assistantFrameInput([{ type: 'text', text: 'hello' }], NEUTRAL_USAGE, 'end_turn')
     const { core } = makeFakeCore({ frames: [af] })
-    core.getContextUsage = async () => ({ totalTokens: 1, maxTokens: 2, model: 'm' })
+    core.getContextUsageFactsSync = () => ({ totalTokens: 1, maxTokens: 2, model: 'm' })
     const handle = wrapNativeCore(core, {})
     const [msg] = await collect(handle.messages) as Record<string, any>[]
     expect('context_usage_facts' in msg).toBe(false)
+  })
+  it('a never-resolving async getContextUsage does NOT block the result frame', async () => {
+    // Regression: the enrichment must read settled facts synchronously. An
+    // awaited getContextUsage blocks delivery on a deferred window resolution
+    // (native-session.test.ts pins that the result never waits for it).
+    const { core } = makeFakeCore({ frames: [resultEvent] })
+    core.getContextUsage = () => new Promise(() => {})
+    core.getContextUsageFactsSync = () => ({ totalTokens: 50000, maxTokens: 1000000, model: 'm' })
+    const handle = wrapNativeCore(core, {})
+    const [msg] = await collect(handle.messages) as Record<string, any>[]
+    expect(msg.type).toBe('result')
+    expect(msg.context_usage_facts).toEqual({ totalTokens: 50000, maxTokens: 1000000, model: 'm' })
   })
 })
 
