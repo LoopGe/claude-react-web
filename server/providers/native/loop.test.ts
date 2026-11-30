@@ -833,6 +833,52 @@ describe('runTurn — TurnStats (shared per-turn facts)', () => {
     expect(terminal.durationMs).toBeGreaterThanOrEqual(0)
   })
 
+  it('the success result frame carries the turn-accumulated usage, not the last round', async () => {
+    // Spec: docs/superpowers/specs/2026-11-30-turn-tail-row-design.md — the
+    // usage pill reads the result frame and must match claude/DSH turn totals.
+    const s = scriptedStreamer([
+      [startStop, ...toolUseBlock(0, 't1', 'Read', '{"file_path":"a.txt"}'), deltaStop('tool_use')],
+      [
+        { kind: 'message_start', usage: { input_tokens: 20, output_tokens: 1 } },
+        ...textBlock(0, 'done'),
+        { kind: 'message_end', stopReason: 'end_turn', usage: { output_tokens: 7 } },
+      ],
+    ])
+    const stats = makeStats()
+    const tool: ToolDef = { name: 'Read', description: 'd', guidance: 'g', promptOrder: 1, schema: {}, async run() { return { text: 'body' } } }
+    const emitted: NativeLoopFrame[] = []
+    const res = await runTurn(
+      baseDeps({ stream: s.stream.bind(s), tools: [tool], turnStats: stats, emit: (f) => emitted.push(f) }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    const terminal = emitted.find(isResult) as Extract<OperationalFrame, { type: 'result' }>
+    // Emitted frame = turn total (round1 10/5 + round2 20/7).
+    expect(terminal.usage).toEqual({ inputTokens: 30, outputTokens: 12 })
+    // The accounting lens (lastUsage/endUsage) keeps the LAST round.
+    expect(res.usage).toEqual({ inputTokens: 20, outputTokens: 7 })
+    expect(stats.usage).toEqual({ inputTokens: 30, outputTokens: 12 })
+  })
+
+  it('a dropped attempt folds its billing into the emitted result usage', async () => {
+    const s = scriptedStreamer([
+      [
+        startStop, ...textBlock(0, 'partial'),
+        { kind: 'restart' },
+        startStop, ...textBlock(0, 'final'), deltaStop('end_turn'),
+      ],
+    ])
+    const stats = makeStats()
+    const emitted: NativeLoopFrame[] = []
+    const res = await runTurn(
+      baseDeps({ stream: s.stream.bind(s), turnStats: stats, emit: (f) => emitted.push(f) }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    const terminal = emitted.find(isResult) as Extract<OperationalFrame, { type: 'result' }>
+    // dropped (10/1) + replayed (10/5) — the turn total bears the dropped cost.
+    expect(terminal.usage).toEqual({ inputTokens: 20, outputTokens: 6 })
+    expect(res.usage).toEqual({ inputTokens: 10, outputTokens: 5 })
+  })
+
   it('derives duration_ms from the session-stamped turn start', async () => {
     const s = scriptedStreamer([[startStop, ...textBlock(0, 'hello'), deltaStop('end_turn')]])
     const stats = makeStats(Date.now() - 5000)
@@ -955,7 +1001,9 @@ describe('live pin — neutral frames project to the legacy SDK frames', () => {
       assistantFrame(ctx, { model: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'a.txt' } }], stopReason: 'tool_use', usage }),
       toolResultFrame(ctx, 't1', 'file body', false, toolUuid),
       assistantFrame(ctx, { model: 'm1', content: [{ type: 'text', text: 'done' }], stopReason: 'end_turn', usage }),
-      resultFrame(ctx, { result: 'done', usage, numTurns: 2, durationMs: 0, isError: false, terminalReason: 'completed' }),
+      // Result usage is the TURN total (2 rounds × 10/5), not the last round
+      // — turn-tail spec 2026-11-30; assistant frames keep per-round usage.
+      resultFrame(ctx, { result: 'done', usage: { input_tokens: 20, output_tokens: 10 }, numTurns: 2, durationMs: 0, isError: false, terminalReason: 'completed' }),
     ].map((f) => normalizeIds(f))
     expect(projected).toEqual(legacy)
   })
@@ -988,7 +1036,9 @@ describe('live pin — neutral frames project to the legacy SDK frames', () => {
       assistantFrame(ctx, { model: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'AttachmentRead', input: { id: 'upload-1' } }], stopReason: 'tool_use', usage }),
       toolResultFrame(ctx, 't1', 'Read PDF document.pdf', false, toolUuid),
       assistantFrame(ctx, { model: 'm1', content: [{ type: 'text', text: 'done' }], stopReason: 'end_turn', usage }),
-      resultFrame(ctx, { result: 'done', usage, numTurns: 2, durationMs: 0, isError: false, terminalReason: 'completed' }),
+      // Result usage is the TURN total (2 rounds × 10/5), not the last round
+      // — turn-tail spec 2026-11-30; assistant frames keep per-round usage.
+      resultFrame(ctx, { result: 'done', usage: { input_tokens: 20, output_tokens: 10 }, numTurns: 2, durationMs: 0, isError: false, terminalReason: 'completed' }),
     ].map((f) => normalizeIds(f))
     expect(projected).toEqual(legacy)
     // The structured file never enters the live SDK frame; the persisted

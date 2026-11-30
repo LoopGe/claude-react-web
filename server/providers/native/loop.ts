@@ -204,10 +204,10 @@ export interface TurnStats {
    *  the exception itself often surfaces in the NEXT round, after `phase`
    *  already flipped back to 'streaming'. */
   abortPhase?: TurnPhase
-  /** Usage accumulated over COMPLETED rounds. The interrupted settlement
-   *  reports it as the partial turn's usage (never the previous turn's
-   *  `lastUsage`). The completed result frame keeps its existing last-round
-   *  reading — making it cumulative is a separate, product-visible change. */
+  /** Usage accumulated over COMPLETED rounds (dropped-attempt billing folded
+   *  in at the restart seam). The interrupted settlement reports it as the
+   *  partial turn's usage (never the previous turn's `lastUsage`); the success
+   *  result frame carries the same turn total (turn-tail spec, 2026-11-30). */
   usage: TokenUsage
 }
 
@@ -240,6 +240,11 @@ export async function runTurn(
   const toolByName = new Map(deps.tools.map((t) => [t.name, t]))
   const turnStartedAt = deps.turnStats?.startedAt ?? Date.now()
   let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
+  // Turn-accumulated usage for the RESULT frame (claude/DSH parity — the
+  // usage pill reads turn totals). Mirrors the turnStats accumulation below,
+  // including dropped-attempt billing, but lives locally because turnStats
+  // is optional. `usage` itself stays the last-round accounting lens.
+  let turnUsage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
   let numTurns = 0
   let finalText = ''
   // P1 never marks the whole turn as an error: tool failures surface as
@@ -313,6 +318,7 @@ export async function runTurn(
         // the replayed round's usage (set fresh below); the turn-level
         // accumulator is the cost-bearing one.
         if (deps.turnStats) deps.turnStats.usage = addUsage(deps.turnStats.usage, roundUsage)
+        turnUsage = addUsage(turnUsage, roundUsage)
         assembler = new BlockAssembler()
         bridge = new CanonicalBridge()
         stopReason = null
@@ -336,6 +342,7 @@ export async function runTurn(
     }
     numTurns++
     usage = roundUsage
+    turnUsage = addUsage(turnUsage, roundUsage)
     if (deps.turnStats) {
       deps.turnStats.rounds = numTurns
       deps.turnStats.usage = addUsage(deps.turnStats.usage, roundUsage)
@@ -684,7 +691,7 @@ export async function runTurn(
     deps.emit({
       type: 'result',
       result: finalText,
-      usage,
+      usage: turnUsage,
       numTurns,
       durationMs: Date.now() - turnStartedAt,
       isError,
