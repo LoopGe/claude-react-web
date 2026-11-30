@@ -240,7 +240,7 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
               key={m.id}
               type="button"
               className={`pinned-user-message-list-item${m.id === activeId ? ' active' : ''}`}
-              title={m.text}
+              title={m.loaded || m.uuid ? m.text : 'Load the transcript to jump'}
               disabled={!m.loaded && !m.uuid}
               onClick={() => handleJump(m)}
             >

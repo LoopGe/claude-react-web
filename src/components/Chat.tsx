@@ -2940,6 +2940,8 @@ export const Chat = memo(function Chat({
           <aside className="panel-overlay-card session-preview-panel">
             <SessionSearchPreview
               sessionId={session.id}
+              ariaLabel="Question preview"
+              backLabel="Close preview"
               target={{ kind: 'uuid', uuid: outlinePreviewPresence.value, query: '' }}
               toolGroupCards={effectiveToolGroupCards}
               autoExpandRunningGroups={effectiveAutoExpandRunningGroups}

@@ -25,6 +25,11 @@ interface Props {
   autoExpandRunningGroups?: boolean
   /** Session cwd, used by resource/file links inside messages. */
   cwd?: string
+  /** Accessible name for the preview region; the search panel keeps the
+   *  default, the pinned-question overlay names it for its own context. */
+  ariaLabel?: string
+  /** Back button's accessible name — "Back to results" only fits search. */
+  backLabel?: string
 }
 
 function roleLabel(role: string): string {
@@ -51,6 +56,8 @@ export function SessionSearchPreview({
   toolGroupCards = true,
   autoExpandRunningGroups = true,
   cwd,
+  ariaLabel = 'Search result preview',
+  backLabel = 'Back to results',
 }: Props) {
   const preview = useMessagePreview(sessionId, target)
   const [sidechainStack, setSidechainStack] = useState<string[]>([])
@@ -295,12 +302,12 @@ export function SessionSearchPreview({
   )
 
   return (
-    <section className="search-preview" aria-label="Search result preview">
+    <section className="search-preview" aria-label={ariaLabel}>
       <header className="search-preview-header">
         <button
           type="button"
           className="search-preview-back"
-          aria-label={sidechainId ? 'Back to preview' : 'Back to results'}
+          aria-label={sidechainId ? 'Back to preview' : backLabel}
           onClick={sidechainId ? closeSidechain : onBack}
         >
           <IconArrowLeft size={14} />
