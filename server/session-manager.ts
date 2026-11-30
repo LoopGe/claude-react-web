@@ -55,7 +55,7 @@ import {
   extractToolProfile,
   type SessionToolProfile,
 } from '../shared/tool-profile.js'
-import { imagePayloadOfContent, taskNotificationToolUseId } from '../shared/user-frames.js'
+import { imagePayloadOfContent, isHumanUserMessage, taskNotificationToolUseId } from '../shared/user-frames.js'
 import type { WsMessageConsumed, WsMessageSteered, WsMessageQueued, WsMessagesWithdrawn, WsMessagesEvicted, WsTranscriptRebased, WsRebuildWaiting, RebuildBlocker, WsTerminalSnapshot, WsTerminalOutput, WsTerminalState } from './ws-protocol.js'
 import type { TurnChangesPayload, TurnDiffOptions, TurnDiffPayload, WsTurnChanges } from '../shared/turn-changes.js'
 import { toolTargetPaths } from './snapshot/tool-targets.js'
@@ -11067,7 +11067,13 @@ export class SessionManager {
     const t = await this.ensureTranscriptReconciled(id)
     if (t.degraded) throw new HttpError(423, 'transcript-degraded')
     const seqs = t.store.evict(uuids)
-    for (const seq of seqs) void t.sidecar.appendRow({ seq, evicted: true })
+    // The tombstone must remember whether it was a HUMAN prompt: the session
+    // outline's response cursor (`ownerSeq`) advances through tombstoned human
+    // rows, and a cold rehydrate has no msg left to classify.
+    for (const seq of seqs) {
+      const msg = t.store.messageAt(seq)?.msg
+      void t.sidecar.appendRow({ seq, evicted: true, human: isHumanUserMessage(msg as never) || undefined })
+    }
     return seqs
   }
 
