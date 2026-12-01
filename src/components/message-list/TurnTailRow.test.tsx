@@ -51,24 +51,40 @@ function renderTail(msg: SdkMessage, over: Partial<Parameters<typeof TurnTailRow
 }
 
 describe('TurnTailRow', () => {
-  it('renders the action row: copy/fork/rewind + usage pill + ctx pill, no divider/status/cost', () => {
+  it('renders the action row: copy/fork/rewind + usage icon + ctx ring, no divider/status/cost', () => {
     const { container } = renderTail(resultMsg({ total_cost_usd: 0.0123 }))
     expect(screen.getByTitle('Copy reply')).toBeTruthy()
     expect(screen.getByTitle('Fork from here')).toBeTruthy()
     expect(screen.getByTitle('Rewind files to this turn')).toBeTruthy()
-    expect(screen.getByText('275k tok')).toBeTruthy()
-    expect(screen.getByText('ctx 45%')).toBeTruthy()
+    // Usage is an informational icon (no capsule, no resting total text, not a
+    // click action); the exact accounting lives in its hover/focus card.
+    expect(screen.getByLabelText('Turn usage details').querySelector('svg')).toBeTruthy()
+    // ctx is a bare usage ring (no capsule); its detail is mounted but collapsed
+    // at rest, expanding rightward on hover. The percentage + exact counts live
+    // in the detail; the container aria-label carries the meaning for AT.
+    const ctxDetail = container.querySelector('.turn-tail-ctx-detail')
+    expect(ctxDetail?.textContent).toContain('45%')
+    expect(ctxDetail?.textContent).toContain('450,000 / 1,000,000')
+    expect(ctxDetail?.getAttribute('aria-hidden')).toBe('true')
+    expect(container.querySelector('.turn-tail-ctx')?.getAttribute('aria-label')).toContain('Context usage 45 percent')
+    // Both data indicators carry a leading glyph (one visual family).
+    expect(container.querySelector('.turn-tail-usage svg')).toBeTruthy()
+    expect(container.querySelector('.turn-tail-ctx svg')).toBeTruthy()
+    // The ctx glyph's fill arc encodes the usage: pathLength-100 dash, offset
+    // = 100 - percentage (45% fixture → 55), same technique as the ContextOrb.
+    const ctxFill = container.querySelector('.turn-tail-ctx svg circle[stroke-dashoffset]')
+    expect(ctxFill?.getAttribute('stroke-dashoffset')).toBe('55')
     expect(container.querySelector('.msg.result')).toBeNull()
     expect(screen.queryByText('ok')).toBeNull()
     expect(container.textContent).not.toContain('$')
     expect(container.textContent).not.toContain('turns')
   })
 
-  it('hover on the usage pill opens the exact-value detail card', () => {
+  it('hover on the usage icon opens the exact-value detail card', () => {
     vi.useFakeTimers()
     try {
       renderTail(resultMsg())
-      fireEvent.pointerEnter(screen.getByText('275k tok').closest('button')!)
+      fireEvent.pointerEnter(screen.getByLabelText('Turn usage details'))
       act(() => { vi.advanceTimersByTime(300) })
       expect(screen.getByText('Turn usage')).toBeTruthy()
       expect(screen.getByText('275,362')).toBeTruthy()
@@ -84,12 +100,11 @@ describe('TurnTailRow', () => {
     }
   })
 
-  it('non-caching transport: pill shows input+output total, detail omits cache rows and hit rate', () => {
+  it('non-caching transport: detail shows input+output total, omits cache rows and hit rate', () => {
     vi.useFakeTimers()
     try {
       renderTail(resultMsg({ usage: { input_tokens: 1000, output_tokens: 50 } }))
-      expect(screen.getByText('1.1k tok')).toBeTruthy()
-      fireEvent.pointerEnter(screen.getByText('1.1k tok').closest('button')!)
+      fireEvent.pointerEnter(screen.getByLabelText('Turn usage details'))
       act(() => { vi.advanceTimersByTime(300) })
       expect(screen.getByText('1,050')).toBeTruthy()
       expect(screen.queryByText('Cache read')).toBeNull()
@@ -103,7 +118,7 @@ describe('TurnTailRow', () => {
   it('fail-closed: no usage → no usage pill; no stamp → no ctx pill; buttons stay', () => {
     const { container } = renderTail(resultMsg({ usage: undefined, context_usage_lite: undefined }))
     expect(container.textContent).not.toContain('tok')
-    expect(container.textContent).not.toContain('ctx')
+    expect(container.querySelector('.turn-tail-ctx')).toBeNull()
     expect(screen.getByTitle('Copy reply')).toBeTruthy()
   })
 

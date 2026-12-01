@@ -45,22 +45,74 @@
 .turn-tail-pills {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  /* Same gap as the action buttons (--gap-actions): the usage icon and ctx ring
+     are icon-sized siblings of copy/fork/rewind now, so the whole row reads as
+     one evenly-spaced icon cluster, not a tighter chip row. */
+  gap: var(--gap-actions);
   min-width: 0;
 }
-/* Rendered on a <button>, and the button member with no background of its own
-   (.tool-chip / .subagent-swarm paint one): the .pill base declares none on
-   purpose (sheet header), which is invisible on a <span> but leaves the UA's
-   ButtonFace gray showing through here. appearance:none drops the widget. */
+/* The usage indicator is INFORMATIONAL, not an action: it has no click handler,
+   so it must not wear the .icon-btn clickable affordance (pointer cursor + ghost
+   hover triad). It is a 26×26 slot (same footprint as the action buttons and the
+   ctx ring) holding the 15px database glyph; hover/focus opens the detail card
+   via HoverPopover. cursor:default + a bare ink lift (no ground/border reveal)
+   read as "hover for info", not "click me". Focusable so the card is keyboard-
+   reachable; the global :focus-visible ring owns the focus outline. */
 .turn-tail-usage {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-26px);
+  height: var(--size-26px);
+  flex: none;
   color: var(--fg-muted);
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
+  cursor: default;
 }
-.turn-tail-usage:hover { color: var(--fg); border-color: var(--btn-hover-border); }
-.turn-tail-ctx { color: var(--fg-muted); }
+.turn-tail-usage:hover,
+.turn-tail-usage:focus-visible { color: var(--fg); }
+/* Context occupancy is NOT a capsule: a bare usage ring that expands rightward
+   on hover/focus to reveal the exact accounting. Same mounted-but-collapsed max-width
+   reveal as the ContextBar labels (chat.css .ctx-bar-stat-label) — the detail
+   stays in the DOM at zero width so its *width* animates instead of snapping.
+   The ring carries the proportion; percentage + counts ride the detail. The
+   container's aria-label keeps the full meaning for AT (detail is aria-hidden).
+   No longer a .pill member, so it owns its anatomy here (pill-anatomy exempts it). */
+.turn-tail-ctx {
+  display: inline-flex;
+  align-items: center;
+  color: var(--fg-muted);
+  font-size: inherit;
+}
+/* The ring sits in the SAME 26×26 slot as the .icon-btn siblings (15px glyph
+   centered), so every icon in the row shares one footprint and one gap — the
+   bare 15px ring used to sit ~3px tighter against the database icon. The detail
+   expands rightward out of this slot on hover; the slot itself never grows. */
+.turn-tail-ctx-ring {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-26px);
+  height: var(--size-26px);
+  flex: none;
+}
+.turn-tail-ctx-detail {
+  display: inline-block;
+  overflow: hidden;
+  white-space: nowrap;
+  max-width: 0;
+  opacity: 0;
+  margin-left: 0;
+  transition:
+    max-width var(--motion-duration-moderate) var(--motion-ease-standard),
+    opacity var(--motion-duration-moderate) var(--motion-ease-standard),
+    margin-left var(--motion-duration-moderate) var(--motion-ease-standard);
+}
+.turn-tail-ctx:hover .turn-tail-ctx-detail,
+.turn-tail-ctx:focus-within .turn-tail-ctx-detail {
+  max-width: 260px;
+  opacity: 1;
+  margin-left: var(--space-1);
+}
 .turn-tail-provenance { color: var(--fg-muted); }
 .turn-tail-ok { color: var(--ok-text); font-weight: 700; }
 .turn-tail-warn {

@@ -68,7 +68,49 @@ Two placement constraints are load-bearing:
   `appearance: none` whenever that resting background is `transparent`/`none`.
   The two other button members already pass untouched: `.tool-chip` and
   `.subagent-swarm` paint grounds of their own. Rule for future members: a
-  button pill owns its ground, or it inherits the UA's.
+  button pill owns its ground, or it inherits the UA's. (The turn-usage example
+  was superseded on 2026-12-01 — it left the pill tier entirely, becoming an
+  informational span; the rule and the scan still bind the remaining button
+  pills.)
+
+- **Turn-tail metadata became icon indicators (2026-12-01).** The footer's two
+  data capsules (usage `tok`, context `ctx`) were de-capsuled into icon-sized
+  INFORMATIONAL indicators, distinct from the copy/fork/rewind ACTION buttons:
+  - Both sit in a 26×26 slot (the `.icon-btn` footprint) holding a 15px glyph —
+    the database glyph for usage, a `ContextGlyph` progress ring for ctx whose
+    filled arc IS the occupancy percentage (the ContextOrb's `pathLength={100}`
+    + `strokeDashoffset={100 - pct}` dash, rotated to 12 o'clock, track on
+    `--border`, fill on `currentColor`). All five icons share one footprint and
+    one gap (`.turn-tail-pills` moved from `--space-2` to `--gap-actions`), so the
+    row reads as one evenly-spaced cluster — the bare 15px ring used to sit ~3px
+    tighter against the database icon for lack of a slot.
+  - **usage** is a focusable `<span>` (NOT a button — it has no click action), so
+    it must not wear the `.icon-btn` clickable affordance: `cursor: default` + a
+    bare ink lift on hover/focus (no ground/border reveal), and the exact
+    accounting opens in the existing `HoverPopover` card. It joins neither the
+    pill tier nor the `.icon-btn` tier; `turn-tail-usage` is a self-owned
+    indicator rule in messages.css.
+  - **ctx** is a bare ring whose detail (`N% · used / max` exact tokens) is
+    mounted but collapsed (`max-width: 0`) and animates open RIGHTWARD on
+    hover/focus — the same reveal as the ContextBar labels (`.ctx-bar-stat-label`).
+    The `ctx` word and the resting percentage were dropped (the ring carries the
+    meaning); an `aria-label` ("Context usage N percent, X of Y tokens") preserves
+    the accessible name, the detail is `aria-hidden`. Both indicators are
+    focusable (`tabIndex={0}`) so their detail is keyboard-reachable, not hover-
+    only.
+  Alternatives that lost: keeping the bordered capsules (read as heavy slabs
+  beside the bare action icons, and the bordered ctx pill duplicated the ring's
+  proportion as a number); a floating tooltip for ctx (the user wanted an inline
+  rightward expansion, not a popover); making usage an `.icon-btn` (its ghost
+  hover + pointer cursor falsely signalled a click action it does not have). The
+  provenance/status pills keep the `.pill` base untouched — an earlier
+  `.turn-tail .pill { font-size: inherit }` enlargement was reverted as scope
+  creep once usage/ctx left the tier.
+  `pill-anatomy.test.ts` exempts both indicators from the pill tier;
+  `TurnTailRow.test.tsx` pins the arc offset, the collapsed detail content, and
+  the aria-labels. The unlayered form-control `font: inherit` reset that briefly
+  lifted the usage button was left in place (a global "fix" would shrink every
+  button pill app-wide).
 
 ## Related
 

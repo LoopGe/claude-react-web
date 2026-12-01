@@ -7,7 +7,6 @@
 
 import { useRef } from 'react'
 import type { SdkMessage } from '../../types'
-import { formatTokens } from '../../utils/format'
 import { isEmptyResultFrame, localCommandOf } from '../../../shared/results.js'
 import { useCopy } from '../../hooks/useCopy'
 import { HoverHint } from '../HoverHint'
@@ -50,10 +49,31 @@ interface ResultUsage {
 
 function DatabaseGlyph() {
   return (
-    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
       <ellipse cx="12" cy="5" rx="8" ry="3" />
       <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
       <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+    </svg>
+  )
+}
+
+/* Context-occupancy glyph: a progress ring whose filled arc IS the usage
+   percentage — the same pathLength-100 dash technique as the ContextOrb
+   (chat.css `.ctx-orb-ring`), rotated so the arc starts at 12 o'clock. Track
+   rides --border, the fill rides currentColor so it stays in the muted ink
+   family beside DatabaseGlyph. 15px box matches the row's action-button icons. */
+function ContextGlyph({ percentage }: { percentage: number }) {
+  const pct = Math.max(0, Math.min(100, percentage))
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <g transform="rotate(-90 12 12)">
+        <circle cx="12" cy="12" r="9" stroke="var(--border)" strokeWidth="3" />
+        <circle
+          cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="3"
+          strokeLinecap="round" pathLength={100}
+          strokeDasharray="100" strokeDashoffset={100 - pct}
+        />
+      </g>
     </svg>
   )
 }
@@ -83,7 +103,7 @@ export function TurnTailRow({
   onRewindTurn?: (userUuid: string) => void
   isRewindable?: (userUuid: string) => boolean
 }) {
-  const usageRef = useRef<HTMLButtonElement>(null)
+  const usageRef = useRef<HTMLSpanElement>(null)
   const { copied, copy } = useCopy()
   if (isEmptyResultFrame(msg)) return null
 
@@ -160,10 +180,9 @@ export function TurnTailRow({
       )}
       <span className="turn-tail-pills">
         {total > 0 && (
-          <button type="button" className="pill turn-tail-usage" ref={usageRef} aria-label="Turn usage details">
+          <span className="turn-tail-usage" ref={usageRef} tabIndex={0} aria-label="Turn usage details">
             <DatabaseGlyph />
-            {formatTokens(total)} tok
-          </button>
+          </span>
         )}
         {total > 0 && (
           <HoverPopover triggerRef={usageRef} side="top" align="start">
@@ -185,9 +204,19 @@ export function TurnTailRow({
           </HoverPopover>
         )}
         {ctx && (
-          <HoverHint label={`${exact(ctx.totalTokens)} / ${exact(ctx.maxTokens)} tokens`} side="top">
-            <span className="pill turn-tail-ctx">ctx {Math.round(ctx.percentage)}%</span>
-          </HoverHint>
+          <span
+            className="turn-tail-ctx"
+            tabIndex={0}
+            aria-label={`Context usage ${Math.round(ctx.percentage)} percent, ${exact(ctx.totalTokens)} of ${exact(ctx.maxTokens)} tokens`}
+          >
+            <span className="turn-tail-ctx-ring"><ContextGlyph percentage={ctx.percentage} /></span>
+            {/* Mounted but collapsed at rest (max-width 0); hover animates it
+                open rightward. aria-hidden so AT reads the container's label,
+                not the visually-hidden duplicate. */}
+            <span className="turn-tail-ctx-detail" aria-hidden="true">
+              {Math.round(ctx.percentage)}% · {exact(ctx.totalTokens)} / {exact(ctx.maxTokens)}
+            </span>
+          </span>
         )}
         {localCommand && <span className="pill turn-tail-provenance">/{localCommand}</span>}
         {resumeReason && <span className="pill turn-tail-provenance">resumed</span>}

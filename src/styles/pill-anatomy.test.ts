@@ -22,8 +22,9 @@ const T2_MEMBERS = [
   'findings-level-badge',
   'task-mutation-verb',
   'task-mutation-status',
-  'turn-tail-usage',
-  'turn-tail-ctx',
+  // turn-tail-usage (informational span) and turn-tail-ctx (usage ring with a
+  // hover-reveal detail) are icon-sized indicators, not pills (messages.css) —
+  // both own their anatomy and are exempt from this tier.
   'turn-tail-provenance',
   'turn-tail-ok',
   'turn-tail-warn',
@@ -320,10 +321,4 @@ describe('pill members rendered on a <button> (the UA form-control ground)', () 
     expect(violations, `button pill members letting the UA paint their ground:\n${violations.join('\n')}`).toEqual([])
   })
 
-  it('the turn-usage pill keeps its explicit neutralization (the ButtonFace regression)', () => {
-    const blocks = ruleBlocks(messages, 'turn-tail-usage')
-    expect(blocks).toHaveLength(1)
-    expect(blocks[0]!.decls['background']).toBe('transparent')
-    expect(blocks[0]!.decls['appearance']).toBe('none')
-  })
 })
