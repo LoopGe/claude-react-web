@@ -1278,13 +1278,33 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
       const items = renderableItemsRef.current
       const item = pinnedIdx >= 0 && pinnedIdx < items.length ? items[pinnedIdx] : undefined
       const id = item?.id ?? null
+      // A null pin while older history remains is a paging-boundary artifact,
+      // not "the question is on screen": the pin only nulls when the visible
+      // top reaches the loaded window's leading edge, and `hasOlder` means an
+      // older page is still to prepend above it. Retain the last pin through
+      // that gap (same protection the recap card's `hasOlder` leg gives it) so
+      // the header doesn't flicker off once per page on an upward climb. The
+      // recompute effect re-runs when `hasOlder` flips false at the true top,
+      // where a null pin is real and clears the header. Early-return BEFORE
+      // touching lastPinnedIdRef, mirroring the settling gate above.
+      if (id === null && hasOlder) return
       if (id !== lastPinnedIdRef.current) {
         lastPinnedIdRef.current = id
         onPinnedUserMessageChange?.(id ? { id, text: extractUserText(item!.msg) ?? '' } : null)
       }
     },
-    [onPinnedUserMessageChange],
+    [onPinnedUserMessageChange, hasOlder],
   )
+  // Ref alias so the transcriptRevealKey reset below can call the latest
+  // emitPinned WITHOUT depending on its identity. emitPinned now changes with
+  // hasOlder; the reset must fire only on a session switch, not on every
+  // paging-boundary hasOlder flip — which would null a parked prev/next cursor
+  // and force a duplicate pin re-emit. Declared before that effect so the ref
+  // is refreshed first on a commit where both change.
+  const emitPinnedRef = useRef(emitPinned)
+  useEffect(() => {
+    emitPinnedRef.current = emitPinned
+  }, [emitPinned])
   // Settle-lift: when the gate opens, emit once with the (rebased) visible
   // top so the header appears with the settled value instead of replaying
   // every intermediate flip. Dedup makes this a no-op when the parent already
@@ -1371,8 +1391,10 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
   useEffect(() => {
     lastPinnedIdRef.current = null
     navCursorRef.current = null
-    emitPinned(topVisibleIdxRef.current)
-  }, [transcriptRevealKey, emitPinned])
+    // emitPinned is read through a ref on purpose: this reset is keyed ONLY by
+    // the session/overlay switch, never by hasOlder (see emitPinnedRef).
+    emitPinnedRef.current(topVisibleIdxRef.current)
+  }, [transcriptRevealKey])
 
   // Every programmatic user-message jump (prev/next AND the dropdown's
   // `to`) parks the navigation cursor on the target, so a following

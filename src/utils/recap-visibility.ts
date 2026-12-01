@@ -15,12 +15,13 @@
 //                                   when the visible top is at or before the
 //                                   first user message of the loaded window.
 //
-// Why the hasOlder leg is load-bearing: `pinnedUserMsg` alone flickers during
-// a deep upward climb. At every page boundary the loaded window's first user
+// Why the hasOlder leg: at a page boundary the loaded window's first user
 // message enters view (pin → null) a moment before the older page prepends
-// above it (pin → back on), so gating on the pin alone would hide and re-show
-// the card once per page. While hasOlder is true the card stays mounted
-// regardless of the pin; it hides exactly once, at the true top.
+// above it (pin → back on). MessageList's emitPinned now suppresses that
+// boundary null itself while hasOlder (so the pinned-question header doesn't
+// flicker either); this leg is the complementary guarantee that the card
+// stays mounted across the whole deep-history climb regardless of the pin,
+// and hides exactly once, at the true top (hasOlder false).
 //
 // Short-transcript corollary: a transcript that fits one viewport has nothing
 // above the fold, so the card never mounts there. Deliberate — the summary is

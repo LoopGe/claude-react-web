@@ -1145,6 +1145,56 @@ describe('MessageList', () => {
     )
   })
 
+  it('retains the pinned question at a paging boundary while hasOlder, clears at the true top', () => {
+    // The pin only nulls when the visible top reaches the loaded window's
+    // leading edge. While older history remains (hasOlder) that null is a
+    // paging-boundary artifact — an older page is about to prepend above —
+    // not "the question is on screen", so the header must not flicker off.
+    // It clears only once hasOlder flips false at the true transcript top.
+    const onPinned = vi.fn()
+    const { container, rerender } = render(
+      <MessageList
+        items={toStableItems(PINNED_MSGS)}
+        hasOlder
+        onPinnedUserMessageChange={onPinned}
+      />,
+    )
+
+    // Viewport top at y=1000 → data-space top 3 → pin 'q-1' (index 2 < 3).
+    stubPinnedGeometry(container)
+    act(() => {
+      virtuosoMockState.rangeChanged?.({ startIndex: 0, endIndex: 4 })
+    })
+    expect(onPinned).toHaveBeenCalledTimes(1)
+    expect(onPinned).toHaveBeenCalledWith(expect.objectContaining({ id: 'q-1' }))
+
+    // Climb to the window's leading edge: viewport top y=700 → row 0 (q-0)
+    // is the visible top → data-space top 0 → no user message strictly above
+    // → the pin computes null. hasOlder is still true, so RETAIN 'q-1'.
+    const scroller = container.querySelector('[data-testid="virtuoso-mock"]') as HTMLElement
+    Object.defineProperty(scroller, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ top: 700, bottom: 1300, left: 0, right: 800, height: 600, width: 800 }),
+    })
+    act(() => {
+      virtuosoMockState.rangeChanged?.({ startIndex: 0, endIndex: 4 })
+    })
+    expect(onPinned).toHaveBeenCalledTimes(1) // no null emission — retained
+
+    // The last older page lands and reports nothing older: hasOlder flips
+    // false at the true top. The recompute re-runs and the null pin is now
+    // real → the header clears.
+    rerender(
+      <MessageList
+        items={toStableItems(PINNED_MSGS)}
+        hasOlder={false}
+        onPinnedUserMessageChange={onPinned}
+      />,
+    )
+    expect(onPinned).toHaveBeenCalledTimes(2)
+    expect(onPinned).toHaveBeenLastCalledWith(null)
+  })
+
   it('pre-renders rows above the fold (upward overscan is non-zero)', () => {
     // Config lock: the mock renders every row, so this can't be asserted
     // behaviourally. Upward overscan is what gives an expensive transcript
