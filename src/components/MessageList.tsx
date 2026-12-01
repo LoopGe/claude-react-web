@@ -830,10 +830,11 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
   // Reverse map: full items[] index —Virtuoso (renderableItems) index.
   // Needed because search indices reference the full, unfiltered list.
   //
-  // Built ONLY while a search is live. Its sole consumer is the seek-to-active-
-  // match effect below, but `renderableItems` gets a new identity on every
-  // streaming flush, so an ungated memo walked the whole transcript (plus every
-  // folded group's member list) many times per second for a map nobody read.
+  // Built ONLY while a search is live. Its consumers are the seek-to-active-
+  // match effect below and the static preview's initialTopMostItemIndex, but
+  // `renderableItems` gets a new identity on every streaming flush, so an
+  // ungated memo walked the whole transcript (plus every folded group's member
+  // list) many times per second for a map nobody read.
   //
   // The gate is deliberately `query || activeIdx >= 0`, not just the query.
   // Both props are debounced the same way (`searchActiveMsgIdx` is read out of
@@ -1839,7 +1840,20 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
           data={virtuosoData}
           context={draftRowKeys}
           firstItemIndex={firstItemIndex}
-          initialTopMostItemIndex={isStatic ? 0 : virtuosoData.length > 0 ? virtuosoData.length - 1 : 0}
+          // Static previews (SessionSearchPreview) open centered on a known
+          // target row. Start Virtuoso AT that row rather than at 0 + a
+          // post-mount seek: the seek estimates off-screen row heights and
+          // lands short/long on heterogeneous transcripts (tall thinking
+          // blocks), while initialTopMostItemIndex is measured by Virtuoso
+          // itself at mount — no estimation race. The seek effect then only
+          // fine-tunes alignment on an already-rendered (measured) row.
+          initialTopMostItemIndex={
+            isStatic
+              ? (searchActiveMsgIdx != null && searchActiveMsgIdx >= 0
+                  ? itemToVirtIdx.get(searchActiveMsgIdx) ?? 0
+                  : 0)
+              : virtuosoData.length > 0 ? virtuosoData.length - 1 : 0
+          }
           followOutput={followOutput}
           atBottomStateChange={atBottomStateChange}
           rangeChanged={handleRangeChanged}

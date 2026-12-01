@@ -612,10 +612,10 @@ export const Chat = memo(function Chat({
   // outline is absent (fetch failed / not yet landed) this degrades to
   // today's loaded-window list.
   const outline = useSessionField(session.id, 'outline')
-  // Unloaded question → read-only snapshot overlay (the same preview component
-  // the search panel embeds). Kept out of the transcript on purpose: jumping
-  // into an arbitrary sequence is the window-reanchor work, so this state
-  // never touches the live store or the scroll invariants.
+  // Question row → read-only snapshot overlay (the same preview component
+  // the search panel embeds), for loaded and unloaded rows alike. Kept out of
+  // the transcript on purpose: it never touches the live store or the scroll
+  // invariants.
   const [outlinePreviewUuid, setOutlinePreviewUuid] = useState<string | null>(null)
   // Unloaded-row jump (loadThrough): the uuid to land on once the pages land,
   // and the one-line failure shown under the list when the jump cannot reach
@@ -3004,8 +3004,8 @@ export const Chat = memo(function Chat({
       </Overlay>
 
       {/* Question preview (variant="panel"): a read-only snapshot around an
-          outline row whose transcript page is not loaded. Column-scoped like
-          the settings/git overlays; Esc or the backdrop dismisses it. */}
+          outline row, loaded or not. Column-scoped like the settings/git
+          overlays; Esc or the backdrop dismisses it. */}
       {outlinePreviewPresence.value && (
         <Overlay
           variant="panel"

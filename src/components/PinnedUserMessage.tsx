@@ -47,8 +47,9 @@ interface Props {
   /** Load older pages until this row's seq is on screen, then land on it.
    *  The primary action for an unloaded row (DSH `loadThrough(seq)`). */
   onJump?: (row: PinnedMessageRow) => void
-  /** Open a read-only snapshot of a row without loading it (the secondary
-   *  eye action; also the only path when the jump cannot run). */
+  /** Open a read-only snapshot of a row (the secondary eye action, available
+   *  on every row with a uuid — loaded or not; the only path when the jump
+   *  cannot run). */
   onPreview?: (uuid: string) => void
   /** Row currently being paged in — renders a spinner in its action slot. */
   jumpingUuid?: string | null
@@ -251,7 +252,7 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
           )}
           {userMessages!.map((m) => {
             const jumping = m.uuid != null && m.uuid === jumpingUuid
-            const canPeek = !m.loaded && m.uuid != null
+            const canPeek = m.uuid != null
             return (
               <div className="pinned-user-message-list-row" key={m.id}>
                 <button
@@ -273,7 +274,7 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
                     type="button"
                     className="pinned-user-message-list-peek"
                     aria-label="Preview question"
-                    title="Preview without loading the transcript"
+                    title="Preview question"
                     onClick={(e) => {
                       e.stopPropagation()
                       onPreview?.(m.uuid!)

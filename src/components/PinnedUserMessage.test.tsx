@@ -122,11 +122,14 @@ describe('PinnedUserMessage question list (session outline rows)', () => {
     // …and the unloaded one keeps it open for the progress footer.
     expect(container.querySelector('.pinned-user-message-dropdown-toggle')?.getAttribute('aria-expanded')).toBe('true')
 
-    // The eye is the preview path for the same row.
+    // The eye is the preview path on EVERY row with a uuid — loaded included.
     const peek = container.querySelectorAll<HTMLButtonElement>('.pinned-user-message-list-peek')
-    expect(peek).toHaveLength(1)
+    expect(peek).toHaveLength(2)
     fireEvent.click(peek[0])
+    expect(onPreview).toHaveBeenCalledWith('u0')
+    fireEvent.click(peek[1])
     expect(onPreview).toHaveBeenCalledWith('u1')
+    // The uuid-less row has no eye and stays disabled.
     expect(again[2].disabled).toBe(true)
   })
 

@@ -54,6 +54,10 @@ const virtuosoMockState = vi.hoisted(() => ({
   // dropping either prop would silently undo the fix while tests stay green.
   lastHeightEstimates: undefined as number[] | undefined,
   lastItemComponent: undefined as React.ComponentType | undefined,
+  // Last `initialTopMostItemIndex` prop seen. Static previews must start AT
+  // their seek target (measured by Virtuoso at mount) instead of 0 + a
+  // post-mount estimated seek — this locks that wiring.
+  lastInitialTopMostItemIndex: undefined as number | undefined,
   // When false the mock renders the item-list element WITHOUT any rows — the
   // "mounted but not yet measured" phase real Virtuoso goes through while its
   // listState is still empty (and, before the hide-flip lands, while the list
@@ -81,10 +85,12 @@ vi.mock('react-virtuoso', async () => {
       computeItemKey,
       increaseViewportBy,
       rangeChanged,
+      initialTopMostItemIndex,
     }: {
       data: unknown[]
       itemContent: (index: number, item: unknown) => React.ReactNode
       firstItemIndex?: number
+      initialTopMostItemIndex?: number
       components?: { Footer?: React.ComponentType; Item?: React.ComponentType }
       heightEstimates?: number[]
       scrollerRef?: (ref: HTMLElement | Window | null) => void
@@ -98,6 +104,7 @@ vi.mock('react-virtuoso', async () => {
       virtuosoMockState.rangeChanged = rangeChanged
       virtuosoMockState.lastHeightEstimates = heightEstimates
       virtuosoMockState.lastItemComponent = components?.Item
+      virtuosoMockState.lastInitialTopMostItemIndex = initialTopMostItemIndex
       // Track `data` identity transitions so tests can assert the overlay
       // stability / inline rebuild contract: `dataIdentities` grows by one
       // entry per DISTINCT array identity the mock receives.
@@ -1338,6 +1345,28 @@ describe('MessageList', () => {
 
     expect(container.querySelector('.chat-messages-wrap')?.getAttribute('data-static-transcript')).toBe('true')
     expect(container.querySelector('.chat-messages-wrap')?.getAttribute('data-following')).toBe('false')
+  })
+
+  it('static preview starts Virtuoso at the seek target, not at 0', () => {
+    // Regression guard for "preview can't jump to the result": a static
+    // preview must hand Virtuoso the target row as initialTopMostItemIndex
+    // (measured at mount) instead of starting at 0 and relying on a
+    // post-mount seek that estimates off-screen row heights.
+    const msgs = [0, 1, 2, 3, 4].map((i) =>
+      makeMsg(i % 2 === 0 ? 'user' : 'assistant', {
+        message: { content: [{ type: 'text', text: `m${i}` }] },
+      }),
+    )
+    const items = toItems(msgs as SdkMessage[])
+
+    const { rerender } = render(
+      <MessageList static items={items} searchActiveMsgIdx={2} searchActiveMatchInItem={0} />,
+    )
+    expect(virtuosoMockState.lastInitialTopMostItemIndex).toBe(2)
+
+    // No target → start at the top (0), unchanged.
+    rerender(<MessageList static items={items} />)
+    expect(virtuosoMockState.lastInitialTopMostItemIndex).toBe(0)
   })
 
   it('re-pins to the bottom when the bottom stack height changes (spacer grows)', () => {
