@@ -220,6 +220,12 @@
 .panel-overlay > .panel-overlay-card:has(> .search-preview) {
   width: 100%;
   max-width: var(--chat-reading-max-width);
+  /* Definite height, same contract as .search-panel.has-preview
+     (search-panel.css): the preview embeds the real MessageList, whose
+     Virtuoso scroller is height:100% with no intrinsic height — against a
+     content-sized card the whole wrap/stage/messages chain resolves to 0
+     and only the 44px header renders. */
+  height: 100%;
   min-height: 0;
   padding: 0;
   overflow: hidden;
