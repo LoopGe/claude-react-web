@@ -44,6 +44,10 @@ the profile routes.
   card offers `POST /profiles/:id/restart-sessions`. A silent re-projection would
   break Phase 5's invariant — the chip and the wire gate must read the same object
   — and produce "chip says supported, the request strips it".
+  *Superseded 2026-12-01: the receipt is `apply:{changed, pending}` (pending = a
+  per-session diff of resolved capabilities) and restart reports
+  `{restarted, busy, skipped, pending}`. See
+  [Saved and in effect are two different facts](2026-12-01-capability-save-vs-apply.md).*
 - **Template copies are filtered** through `declarationsForModelList`, keeping the
   source's declaration order.
 - **Orphans are preserved.** Keys outside `modelList` stay legal and are listed
@@ -86,13 +90,18 @@ instead of only the row.
 - `PUT /profiles/:id` responses changed from `{ok:true}` to
   `{ok:true, profile, liveSessions}`; `useProfiles.update` now returns
   `ProfileUpdateResult` and callers that ignore the result still typecheck.
+  *The receipt is now `{ok, profile?, apply:{changed, pending}}` — see
+  [Saved and in effect are two different facts](2026-12-01-capability-save-vs-apply.md).*
 - An open editor plus a hand edit of `config.json` means the next save replaces
   the whole declaration map for that profile (other fields untouched). Documented
   in `CONFIG.md`.
 - Restarting from the card uses the same `sm.restart` loop as `activate`; a
   session that refuses lands in `skipped` and the request still succeeds.
-- The section hides entirely when `modelList` is empty (the card cannot add
-  declarations for routes it does not serve).
+  *Superseded 2026-12-01: a busy session lands in `busy` and stays in `pending`
+  instead of being counted as restarted.*
+- ~~The section hides entirely when `modelList` is empty~~ — superseded
+  2026-12-01: the table goes away, the toolbar, the JSON door and the orphan
+  block stay, so a declaration for an unserved id is still visible and removable.
 
 ## Related
 

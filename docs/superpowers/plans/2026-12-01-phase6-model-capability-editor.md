@@ -6,6 +6,7 @@
 - Date: 2026-12-01
 - Status: implemented (`d631c504`) — decision record: `.agents/notes/implemented/feature/2026-12-01-model-capability-editor.md`
 - Revised: 2026-12-01（DSH 对照后：写入期拒绝而非静默丢弃、继承值显式化、删 `Copy catalog values`；并按 Phase 5 刚加固的 spawn-snapshot 不变式撤销「活会话自动重投影」）
+- Revised again: 2026-12-01（review 后的修复期 6f–6i：把「保存成功」与「已经生效」拆成两个事实，见文末「修订：保存 ≠ 生效」）
 - Depends on: Phase 5 声明式模型能力（`.agents/notes/implemented/feature/2026-12-01-declared-model-capabilities.md`）
 - Target: `server/routes/profiles.ts`, `server/profiles.ts`, `server/session-manager.ts`, `src/hooks/useProfiles.ts`, `src/components/ProfilesSettingsTab.tsx`, `src/components/ModelCapabilitiesSection.tsx`(新), `src/styles/utilities.css`, `CONFIG.md`
 - 形态：**完整编辑器**，不是「一行一个开关」的最小可用形态。目标是让用户在 App 内完成 Phase 5 里只能手改 `config.json` 的全部操作，并且看到自己改的东西在会话里长什么样。
@@ -262,3 +263,36 @@ const effective = (id: string) => resolveModelCapabilities({ modelCapabilities: 
 - thinking 的 wire 兼容模式（`forceAdaptiveThinking` / `acceptsThinkingDisabled`）——独立一期。
 - web-import 搬运声明（Phase 5 已决定不搬，本期不翻案）。
 - `modelContextWindows` 的编辑器：同构、同样只有类型没有 UI；等本期表格形状定型后照抄，不塞进同一期。
+
+## 修订：保存 ≠ 生效（6f–6i）
+
+Phase 6 落地后 review 出 8 个问题，全部归因于 3 个架构缺陷，而不是 8 个孤立 bug：
+
+| 缺陷 | 表现 |
+| ---- | ---- |
+| A. 回执混用「普查」与「增量」 | 只改名字也弹「N sessions still use the previous declaration」，因为 `liveSessions` 是「这个 profile 上有几个会话」，客户端每次保存都发整张图 |
+| B. 应用状态只有两级，忙闲判定藏在 `SessionManager` 里、成功推断写在路由里 | 忙会话被算进 `restarted`，文案谎称「这轮结束后生效」（`restart()` 忙时直接 `return info(s)`，没有排队）；重启后无条件清空 stale 条，skipped 的会话失去重试入口 |
+| C. 校验只发生在一次服务端往返里 | 400 的 issues 被客户端重新解析成行标记，标记活到下一次保存才消失；规则本身写了两份 |
+
+对应 5 条不变量：保存与生效分开回答 / pending 必须比较「解析后能力」而不是会话计数 / 忙会话只能进 `busy` 并留在 pending / 客户端能算的校验必须客户端算且共用 reason 词表 / 结构上不得存在「声明存在但 UI 无入口」。
+
+四步落地（每步单独 commit）：
+
+- **6f（服务端契约）** `62d924a7`：`PUT` 回执改 `apply:{changed,pending}`；`changed` 由 `sameDeclarationMaps` 逐字段比较得出；`pending` 由 `SessionManager.pendingSessionsOnProfile(profileId, next)` 逐会话比较 `resolveModelCapabilities(spawnProfile, model)` 与解析后的新 profile，未用到该路由的会话、声明了 catalog 原值的会话都不算「落后」。`liveSessions` 删除。`restartSessions(ids)` 返回 `{restarted,busy,skipped}`，忙判定（`pendingTurns>0 || queueDepth>0 || clearing`）关在 `SessionManager` 里，忙会话不再被冒充为已重启。
+- **6g（草稿校验）** `b0e4d124`：校验规则搬进 `shared/model-capability.ts` 的 `declarationIssues`（一条声明最多报一个问题，按阅读顺序），`server/profiles.ts` 只保留策略；`src/components/model-capabilities-validation.ts` 把同一函数包成 `declarationFailures(declarations)`；卡片改为收 `attempts` 计数并在每次渲染时从草稿重算标记 —— 标记随修正消失，不需要第二次往返。首个出错行自动展开（`expanded===undefined` 表示用户尚未表达选择），effect 只负责滚动与聚焦。
+- **6h（应用状态机 + UI 边界）** `e51bccf4`：`model-capabilities-apply.ts` 的显式状态机 `clean → dirty → saved{changed,pending}`（`refused` 回 dirty，`restarted` 只收窄 pending），状态行一句话说清是哪一种；忙会话重启后仍在 pending，按钮可重试。同时修 4 个 UI 边界：空模型列表不再整节 `return null`（表格消失、工具条/JSON/孤儿区保留）、孤儿行独立网格 `settings-cap-row--orphan` + 行下打印拒绝原因 + 空 id 显示 `(empty id)`、effort 继承态下第一点击直接建显式列表、文案单复数。
+- **6i（文档）**：`CONFIG.md` 的 `liveSessions` 表述改为 `apply:{changed,pending}`，补 `busy`/`pending` 与「管理保存不等于已经生效」；新增决策记录 `.agents/notes/implemented/feature/2026-12-01-capability-save-vs-apply.md`。
+
+契约（最终）：
+
+```
+PUT /profiles/:id
+  → 200 {ok, profile?, apply: {changed: boolean, pending: string[]}}
+  → 400 {error: 'modelCapabilities were rejected', issues: [{model, field?, reason, detail?}]}
+
+POST /profiles/:id/restart-sessions  {sessionIds: string[]}
+  → 200 {ok, restarted: string[], busy: string[], skipped: string[], pending: string[]}
+  → 404 未知 profile
+```
+
+已知未做（记为 follow-up，不在本期）：`activate` 路由仍把忙会话计入 `restarted`，与 `restartSessions` 的语义不一致；`src/transport/types.ts` 的 `ApiError.body` 在客户端已无消费者，是否回收待定。
