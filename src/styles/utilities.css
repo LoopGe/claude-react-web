@@ -2704,7 +2704,7 @@ button.tool-group-failed-jump:focus-visible {
 }
 .settings-cap-chip {
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   color: var(--accent-text);
   font-size: var(--fs-2xs);
