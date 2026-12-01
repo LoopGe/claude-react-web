@@ -119,7 +119,7 @@ import type { ClientDebugAnswer, ClientDebugOp } from '../shared/client-debug.js
 import type { WsClientDebugRequest } from '../shared/ws-protocol.js'
 import { HttpError, controlHttpError, type ControlWrapOpts } from './errors.js'
 import { filterClientEnv } from './session-env.js'
-import { effortLevelsForModel, supportsFastModeForModel, supportsThinkingForModel } from './effort-capability.js'
+import { resolveModelCapabilities } from '../shared/model-capability.js'
 import type { ModelInfo } from '../shared/model-info.js'
 import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { isTerminalTaskStatus, pageTaskResult, taskResultVersionForRecord, type TaskRecordUi, type TaskResultPage, type TaskResultUnavailable } from '../shared/tasks.js'
@@ -3805,17 +3805,12 @@ export class SessionManager {
     // requests answer seconds before the (proxy-delayable) init frame
     // reaches the pump. See seedContextUsage for the trigger family.
     this.seedContextUsage(session)
-    // Classify the model's effort capability (keyword-based, synchronous) so
-    // the very first `created` frame below already carries the correct
-    // visible/levels state — no follow-up update needed.
-    session.effortLevels = effortLevelsForModel(session.model)
-    // Same for thinking capability — keyword-classified, synchronous, so the
-    // first `created` frame already carries the correct chip visibility.
-    session.thinkingSupported = supportsThinkingForModel(session.model)
-    // Same for fast mode — the CLI reports fast_mode_state on every model, so
-    // chip visibility needs this independent per-model gate (see
-    // supportsFastModeForModel).
-    session.fastModeSupported = supportsFastModeForModel(session.model)
+    // Resolve the route's DECLARED capability set (profile override → shipped
+    // catalog → fail-soft default) so the very first `created` frame already
+    // carries the correct visible/levels state — no follow-up update needed.
+    // One resolved fact, shared with the wire gate: capability is never
+    // re-derived from the model id at request time.
+    this.applyCapabilityProjection(session)
     // Brand-new session (or a resume, which also "creates" as far as the
     // UI list is concerned): persist to disk, then broadcast `created`
     // instead of `update`. The frontend `created` handler is the one
@@ -6337,20 +6332,29 @@ export class SessionManager {
     })
   }
 
+  /** Project the session's resolved capability facts onto the SessionInfo
+   *  fields the client chips read. The single writer: spawn, model switch and
+   *  profile pin all call it, and the provider resolves the SAME declaration
+   *  for the wire, so the chip and the request cannot disagree. */
+  private applyCapabilityProjection(s: Session): void {
+    const capabilities = resolveModelCapabilities(effectiveProfileFor(s.profileId), s.model)
+    // A mutable copy: SessionInfo's array is rewritten in place on switch and
+    // must never alias the shared catalog/default array.
+    s.effortLevels = [...capabilities.effort]
+    s.thinkingSupported = capabilities.thinking
+    s.fastModeSupported = capabilities.fastMode
+  }
+
   /** Refresh the state derived from `s.model` after it changes — the single
    *  writer shared by setModel (live switch) and setProfile (spawn-boundary
    *  pin) so the two refresh sets can't drift. Callers set `s.model` first;
    *  setModel additionally runs syncEffectiveSettings BEFORE this, which may
    *  resolve the model the CLI actually landed on. */
   private applyModelDerivedState(s: Session): void {
-    // The model changed — recompute its effort capability (keyword-based,
-    // so a switch between model classes changes what's available), then
-    // carry the new effortLevels.
-    s.effortLevels = effortLevelsForModel(s.model)
-    // Thinking capability tracks the model family too — recompute on switch.
-    s.thinkingSupported = supportsThinkingForModel(s.model)
-    // Fast mode eligibility tracks the model family too — recompute on switch.
-    s.fastModeSupported = supportsFastModeForModel(s.model)
+    // The route changed — re-resolve its declared capabilities. A switch
+    // between routes changes what the chip offers; a declaration edit lands on
+    // the next switch (a live session keeps its resolved set until then).
+    this.applyCapabilityProjection(s)
     // The CLI's cached auto-compact threshold was computed for the OLD model's
     // window. resolveAutoCompactThreshold gates on the model name so a stale
     // entry can't leak into the bar, but drop it eagerly so the next turn

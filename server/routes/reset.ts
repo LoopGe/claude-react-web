@@ -87,6 +87,7 @@ export function buildResetRouter(deps: ResetRouterDeps): Hono {
                   commitMessageModel: DEFAULT_PROFILE.commitMessageModel,
                 }
                 delete next.modelContextWindows
+                delete next.modelCapabilities
                 return next
               })
             })

@@ -324,13 +324,19 @@ describe('fork tail', () => {
     h.tracker.stop()
   })
 
-  it('omits thinking on a non-thinking model', async () => {
+  it('states thinking:disabled even on a non-thinking route — the wire gate drops it', async () => {
+    // The intent no longer branches on a model-id guess: stating it
+    // unconditionally is safe because `buildRequestBody` omits the field on a
+    // route that did not declare thinking (pinned in anthropic-stream.test.ts:
+    // "emits thinking only when the route declared it"). What must NOT happen
+    // is a non-thinking route receiving the field — that is now the wire gate's
+    // job, and the seam-level request is intent only.
     const h = makeHarness({ model: 'claude-haiku-4-5', history: [userMessage('task')] })
     h.tracker.observe(assistantFrame([{ type: 'text', text: 'working' }]))
     h.tracker.start()
     await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS)
     expect(h.requests).toHaveLength(1)
-    expect(h.requests[0].thinking).toBeUndefined()
+    expect(h.requests[0].thinking).toEqual({ type: 'disabled' })
     h.tracker.stop()
   })
 

@@ -741,14 +741,14 @@ export const ChatPanel = memo(function ChatPanel({
     }
   }, [permMode])
   // Fast mode chip.
-  //  - Visibility is gated on TWO signals: the per-model eligibility flag the
-  //    server keyword-classifies from the model id (fastModeSupported, same
-  //    mechanism as effortLevels/thinkingSupported), AND the SDK reporting a
-  //    runtime state (old CLIs omitted the field). The runtime state alone is
-  //    NOT a support signal — the CLI reports fast_mode_state ('off'
-  //    included) on every init/result regardless of model, so without the
-  //    model gate the chip showed on models that can never turn fast mode on
-  //    (probe-verified on a GLM proxy session).
+  //  - Visibility is gated on TWO signals: the per-route eligibility flag the
+  //    server resolves from the route's DECLARED capabilities
+  //    (fastModeSupported, same source as effortLevels/thinkingSupported), AND
+  //    the SDK reporting a runtime state (old CLIs omitted the field). The
+  //    runtime state alone is NOT a support signal — the CLI reports
+  //    fast_mode_state ('off' included) on every init/result regardless of
+  //    model, so without the route gate the chip showed on models that can
+  //    never turn fast mode on (probe-verified on a GLM proxy session).
   //  - cooldown is a real runtime state (rate-limited) and must NOT be masked
   //    by the optimistic intent — it takes precedence.
   //  - on/off appearance follows the user INTENT (session.fastMode) so a
@@ -802,10 +802,10 @@ export const ChatPanel = memo(function ChatPanel({
           </button>
         </span>
       </HoverHint>
-      {/* Fast-mode control. Shown only when the model is fast-mode eligible
-          (server keyword-classifies the id — the CLI's fast_mode_state report
-          is always present and doesn't discriminate) AND the SDK reports a
-          runtime state. 'cooldown' means the speedup is rate-limited and
+      {/* Fast-mode control. Shown only when the route declared fast mode
+          (server resolves it from the declaration — the CLI's fast_mode_state
+          report is always present and doesn't discriminate) AND the SDK reports
+          a runtime state. 'cooldown' means the speedup is rate-limited and
           temporarily inactive, so we disable the toggle and explain why.
           Clicking flips the persisted intent. */}
       {fastVisible && (

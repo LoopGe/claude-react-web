@@ -29,7 +29,7 @@ import { createLogger } from '../../log.js'
 import type { ProviderProfile } from '../../../shared/profile.js'
 import type { TaskOutputDelta } from '../../../shared/task-output.js'
 import type { TaskOutputStore } from '../../task-output-store.js'
-import { effortLevelsForModel, supportsFastModeForModel, supportsThinkingForModel } from '../../../shared/model-capability.js'
+import { resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
 import { isAbsolute, join, resolve } from 'node:path'
 import type {
   NativeSessionCore,
@@ -2139,6 +2139,7 @@ export class NativeSession implements NativeSessionCore {
       tools: unknown[]
       messages: unknown[]
       signal: AbortSignal
+      capabilities: ModelCapabilities
       thinking?: ThinkingSetting
       outputFormat?: RequestOutputFormat
       appendMessages?: unknown[]
@@ -2155,6 +2156,7 @@ export class NativeSession implements NativeSessionCore {
         tools: req.tools,
         messages: req.messages,
         maxTokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
+        capabilities: req.capabilities,
         thinking: req.thinking ?? this.thinking,
         thinkingDisplay: this.thinkingDisplay,
         effort: req.forkProfile ? undefined : (opts?.effortLevel ? opts.effortLevel() : this.effortLevel),
@@ -2195,6 +2197,12 @@ export class NativeSession implements NativeSessionCore {
     },
     opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; fastMode?: boolean; supportsRestart?: boolean },
   ): AsyncIterable<CanonicalEvent> {
+    // The route's declared capabilities are attached HERE, the single funnel
+    // every native request (main round, subagent, fork, hook) passes through:
+    // the seam caller never re-derives them, and the wire gate reads exactly
+    // this set. Resolving once also covers the test seam's captured request,
+    // so a pinned wire assertion sees the same facts production does.
+    const resolved = { ...req, capabilities: this.capabilitiesFor(req.model) }
     // The test seam ignores opts: scripted streams have no retry path. A
     // fork tail is flattened into messages (runSuggestionFork's seam
     // projection) so a scripted stream reads the full fork content; with no
@@ -2202,10 +2210,17 @@ export class NativeSession implements NativeSessionCore {
     // pins hold the main round's wire arrays by reference through this seam.
     const testStream = this.opts.streamSupplier?.()
     return testStream
-      ? testStream(req.appendMessages
-        ? { ...req, messages: [...req.messages, ...req.appendMessages] }
-        : req)
-      : this.defaultStream(req, opts)
+      ? testStream(resolved.appendMessages
+        ? { ...resolved, messages: [...resolved.messages, ...resolved.appendMessages] }
+        : resolved)
+      : this.defaultStream(resolved, opts)
+  }
+
+  /** The resolved capability set for a route of THIS session's profile.
+   *  Declarations are static facts, so this is synchronous — no discovery, no
+   *  TTL, no cache. */
+  private capabilitiesFor(model: string): ModelCapabilities {
+    return resolveModelCapabilities(this.profile, model)
   }
 
   /** The RS §6.2 gateway fact for the agent-hook model fallback: a
@@ -2286,17 +2301,17 @@ export class NativeSession implements NativeSessionCore {
         messages: snap.messages,
         appendMessages: [...finalWire, { role: 'user', content: [{ type: 'text', text: SUGGESTION_PROMPT }] }],
         maxTokens: SUGGESTION_MAX_TOKENS,
-        // Same model gate as the main request: a non-thinking model/gateway
-        // must not receive an unexpected thinking field. No effort/fastMode/
-        // temperature/thinkingDisplay — prediction needs none of them.
-        // Known limitation (design §11): always-on-thinking Anthropic models
-        // whose ids match the classifier (e.g. Opus 5.5 / Sonnet 5.5) 400 on
-        // thinking:disabled at every effort level, yet the keyword classifier
-        // (opus/sonnet substring) returns true for them — the fork silently
-        // skips there (contained by the silent-failure contract). Fable ids do
-        // NOT match the classifier, so they take the omitted-field path instead.
-        // A thinking-mode-aware gate is a scheduled follow-up.
-        ...(supportsThinkingForModel(snap.model) === true ? { thinking: { type: 'disabled' as const } } : {}),
+        // The wire gate drops this field on a route that did not declare
+        // thinking, so the intent can be stated unconditionally: a
+        // non-thinking route gets no unexpected field, a thinking route gets
+        // the short fork with thinking off. No effort/fastMode/temperature/
+        // thinkingDisplay — prediction needs none of them.
+        // Known limitation (design §11): always-on-thinking routes 400 on
+        // thinking:disabled, and a deployment that declared `thinking: true`
+        // for such a route hits it; the silent-failure contract below contains
+        // it. A "thinking mode" wire-compat fact is a scheduled follow-up.
+        thinking: { type: 'disabled' as const },
+        capabilities: this.capabilitiesFor(snap.model),
         signal,
       }
       // Collect text by block index; reasoning/tool deltas are ignored (the
@@ -4544,16 +4559,17 @@ export class NativeSession implements NativeSessionCore {
   /** The model report, in the SDK's camelCase shape (the manager translates
    *  it to the wire's snake_case). The native provider has no CLI to ask, so
    *  the list is the configured one (`opts.profile?.modelList ??
-   *  ports.config.modelList`) and the capabilities come from the SAME model-id
-   *  classification the request builder gates effort/fast mode on — the
-   *  picker and the wire can therefore never disagree about a model. */
+   *  ports.config.modelList`) and the capabilities come from the SAME
+   *  per-route declaration the request builder gates on — the picker and the
+   *  wire can therefore never disagree about a model. */
   async supportedModels(): Promise<unknown> {
     return (this.opts.profile?.modelList ?? this.opts.ports.config.modelList).map((value) => {
-      const levels = effortLevelsForModel(value) ?? []
+      const capabilities = this.capabilitiesFor(value)
+      const levels = [...capabilities.effort]
       return {
         value,
         displayName: value,
-        supportsFastMode: supportsFastModeForModel(value) === true,
+        supportsFastMode: capabilities.fastMode,
         supportsEffort: levels.length > 0,
         supportedEffortLevels: levels,
       }

@@ -45,6 +45,7 @@ import { NativeReadState } from './read-state.js'
 import { NativeTaskManager } from './task-manager.js'
 import { PromptSectionRegistry, IDENTITY_SECTION } from './prompt/sections.js'
 import { streamAnthropicMessages } from './anthropic-stream.js'
+import { DEFAULT_MODEL_CAPABILITIES } from '../../../shared/model-capability.js'
 import { DEFAULT_MAX_TOKENS } from './native-session.js'
 
 /** Resolved facts the provider hands the one-shot runner: the working
@@ -145,6 +146,10 @@ export async function runStructuredOnce(
     // appended once, after every other section.
     const system = `${registry.render()}\n\n${STRUCTURED_OUTPUT_GUIDANCE}`
     const history: RequestMessage[] = []
+    // Headless, single-shot: no thinking/effort/fast-mode intent is ever set,
+    // so the fail-soft capability set is the honest one here (a declared
+    // route would change nothing — every gate below reads a field this
+    // request never carries).
     const stream: LoopDeps['stream'] = ctx.stream ?? ((r) =>
       streamAnthropicMessages(
         {
@@ -155,6 +160,7 @@ export async function runStructuredOnce(
           tools: r.tools,
           messages: r.messages,
           maxTokens: DEFAULT_MAX_TOKENS,
+          capabilities: DEFAULT_MODEL_CAPABILITIES,
           signal: r.signal,
         },
         async () => { /* headless: no live frame to surface a retry on */ },

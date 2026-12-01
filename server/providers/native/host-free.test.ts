@@ -32,7 +32,6 @@ const HOST_SERVICE_MODULES = [
   'server/anthropic-api',
   'server/mcp-config',
   'server/profiles',
-  'server/effort-capability',
   'server/attachment-object-store',
   'server/attachment-access',
   'server/skills',

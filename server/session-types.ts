@@ -350,10 +350,10 @@ export interface Session {
    *  does NOT indicate model support. Not persisted — the SDK re-reports it
    *  after respawn. */
   fastModeState?: FastModeState
-  /** Whether the current model supports fast mode at all (keyword-classified
-   *  from the model id in effort-capability.ts, mirroring the CLI's own
-   *  eligibility gate — the CLI's fast_mode_state report can't discriminate,
-   *  see fastModeState). Three-state like thinkingSupported:
+  /** Whether the current route supports fast mode at all — resolved from its
+   *  DECLARED capabilities (profile override → shipped catalog → fail-soft
+   *  default, `shared/model-capability.ts`), the same fact the wire gate reads.
+   *  Three-state like thinkingSupported:
    *  undefined = no model set yet → UI shows the chip; false = hide it.
    *  Recomputed at spawn and on every model switch, like effortLevels. */
   fastModeSupported?: boolean
@@ -422,11 +422,11 @@ export interface Session {
    *  spawn-time key (no Settings entry, no control method), so a running
    *  session is never contacted. */
   taskBudget?: { total: number }
-  /** Whether the CURRENT model supports extended thinking at all — keyword
-   *  classified from the model id (effort-capability.ts), NOT from the SDK's
-   *  supportedModels report (untrustworthy on gateways). Three-state:
-   *   - undefined: capability unknown → UI shows the chip (fail-open).
-   *   - false    : model can't think → UI hides the chip.
+  /** Whether the CURRENT route supports extended thinking at all — resolved
+   *  from its declared capabilities (`shared/model-capability.ts`), NOT guessed
+   *  from the id and NOT taken from the old SDK report. Three-state:
+   *   - undefined: no model set yet → UI shows the chip (fail-open).
+   *   - false    : the route does not offer thinking → UI hides the chip.
    *   - true     : supported.
    *  Not persisted — re-derived on every spawn / model switch. */
   thinkingSupported?: boolean

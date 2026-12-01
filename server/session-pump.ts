@@ -776,7 +776,8 @@ export function settleTasksOnProcessExit(session: Session, skipTaskIds?: Readonl
  *  doesn't support fast mode" — current CLIs report the field (as 'off') on
  *  every eligible-frame regardless of model (probe-verified on a GLM proxy);
  *  model support is gated separately via Session.fastModeSupported
- *  (effort-capability.ts). Undefined here just means "no report seen yet".
+ *  (the route's declared capabilities, `shared/model-capability.ts`).
+ *  Undefined here just means "no report seen yet".
  * Pure — exported for tests. */
 
 function commandsChanged(msg: SDKMessage): SlashCommand[] | undefined {

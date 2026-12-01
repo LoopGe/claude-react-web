@@ -3,6 +3,11 @@
 // only imports here from config.ts are TYPE-only, erased at runtime).
 
 import type { ProviderProfile } from './config.js'
+import type { EffortLevel } from '../shared/model-capability.js'
+import {
+  EFFORT_LEVEL_VALUES,
+  type ModelCapabilityDeclaration,
+} from '../shared/model-capability.js'
 import { isReservedProfileTemplateId } from '../shared/profile-templates.js'
 import { createLogger } from './log.js'
 
@@ -38,6 +43,72 @@ export function coerceModelContextWindows(raw: unknown): Record<string, number> 
     entries.push([model, contextWindow])
   }
   return entries.length > 0 ? Object.fromEntries(entries) : undefined
+}
+
+/** Keep exact model-id declarations whose fields are well-formed. One bad
+ *  entry is dropped independently (with a warning) so it cannot hide usable
+ *  declarations, and a typo'd key (`thinkingg`) is NOT silently read as
+ *  "no thinking" — it drops that entry loudly. Keys stay verbatim: lookup is
+ *  the complete request model id.
+ *
+ *  Load never throws. A hand-edited config.json must still boot; the
+ *  declaration simply disappears from the resolved view, and the profile
+ *  keeps working on the catalog/default tiers.
+ */
+export function coerceModelCapabilities(
+  raw: unknown,
+): Record<string, ModelCapabilityDeclaration> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const entries: Array<[string, ModelCapabilityDeclaration]> = []
+  for (const [model, declaration] of Object.entries(raw)) {
+    if (!model) {
+      log.warn('dropping a model capability declaration with an empty model id')
+      continue
+    }
+    if (typeof declaration !== 'object' || declaration === null || Array.isArray(declaration)) {
+      log.warn(`dropping model capability declaration for ${model}: not an object`)
+      continue
+    }
+    const fields = declaration as Record<string, unknown>
+    const unknownKeys = Object.keys(fields).filter((k) => k !== 'thinking' && k !== 'effort' && k !== 'fastMode')
+    if (unknownKeys.length > 0) {
+      log.warn(`dropping model capability declaration for ${model}: unknown field(s) ${unknownKeys.join(', ')}`)
+      continue
+    }
+    if (fields.thinking !== undefined && typeof fields.thinking !== 'boolean') {
+      log.warn(`dropping model capability declaration for ${model}: thinking must be a boolean`)
+      continue
+    }
+    if (fields.fastMode !== undefined && typeof fields.fastMode !== 'boolean') {
+      log.warn(`dropping model capability declaration for ${model}: fastMode must be a boolean`)
+      continue
+    }
+    let effort: EffortLevel[] | undefined
+    if (fields.effort !== undefined) {
+      if (!Array.isArray(fields.effort)) {
+        log.warn(`dropping model capability declaration for ${model}: effort must be an array`)
+        continue
+      }
+      const levels: EffortLevel[] = []
+      let malformed = false
+      for (const level of fields.effort) {
+        if (typeof level !== 'string' || !(EFFORT_LEVEL_VALUES as readonly string[]).includes(level)) {
+          log.warn(`dropping model capability declaration for ${model}: invalid effort level ${String(level)}`)
+          malformed = true
+          break
+        }
+        if (!levels.includes(level as EffortLevel)) levels.push(level as EffortLevel)
+      }
+      if (malformed) continue
+      effort = levels
+    }
+    entries.push([model, Object.freeze({
+      ...(fields.thinking !== undefined ? { thinking: fields.thinking as boolean } : {}),
+      ...(effort !== undefined ? { effort: Object.freeze(effort) } : {}),
+      ...(fields.fastMode !== undefined ? { fastMode: fields.fastMode as boolean } : {}),
+    })])
+  }
+  return entries.length > 0 ? Object.freeze(Object.fromEntries(entries)) : undefined
 }
 
 /** modelList[0], or '' for an empty list. */
@@ -142,6 +213,7 @@ export function coerceProfileEntries(raw: unknown, fallback: ProviderProfile): C
       : fallback.baseUrl
     const modelList = normalizeModelList(e.modelList, fallback.modelList)
     const modelContextWindows = coerceModelContextWindows(e.modelContextWindows)
+    const modelCapabilities = coerceModelCapabilities(e.modelCapabilities)
     const recapModel = typeof e.recapModel === 'string' && e.recapModel.trim()
       ? e.recapModel.trim() : fallback.recapModel
     const commitMessageModel = typeof e.commitMessageModel === 'string' && e.commitMessageModel.trim()
@@ -152,6 +224,7 @@ export function coerceProfileEntries(raw: unknown, fallback: ProviderProfile): C
       profile: {
         id, name, authToken, baseUrl, modelList,
         ...(modelContextWindows ? { modelContextWindows: Object.freeze(modelContextWindows) } : {}),
+        ...(modelCapabilities ? { modelCapabilities } : {}),
         recapModel, commitMessageModel,
       },
     })

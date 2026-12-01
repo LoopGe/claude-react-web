@@ -62,6 +62,45 @@ Web import treats this mapping as route configuration. A source mapping replaces
 
 ---
 
+### `modelCapabilities`
+
+|         |                                                    |
+| ------- | -------------------------------------------------- |
+| Type    | `Record<string, {thinking?, effort?, fastMode?}>`   |
+| Default | unset (shipped catalog, then the fail-soft default) |
+
+Optional per-route capability declarations on each entry of `profiles[]`. Keys must exactly match the full model id sent by that profile — a gateway prefix makes it a **different route** (`ppio/pa/claude-opus-4-8` is not `claude-opus-4-8`), because only the operator knows what that endpoint actually serves. Declarations never leak into another profile.
+
+```json
+{
+  "profiles": [{
+    "id": "gateway-a",
+    "name": "Gateway A",
+    "baseUrl": "https://gateway.example",
+    "modelList": ["tongyi/qwen4-max"],
+    "modelCapabilities": {
+      "tongyi/qwen4-max": { "thinking": true, "effort": ["low", "medium", "high"] }
+    }
+  }]
+}
+```
+
+Resolution for one route is, in order:
+
+1. the profile declaration above (field by field — a declaration that only sets `thinking` inherits the rest from step 2);
+2. the shipped catalog (`shared/model-capability.ts`): a static, exact-id table of the Claude routes this app ships and documents, so the default `modelList` keeps its thinking/effort/fast-mode chips without any config;
+3. the route default: `thinking: false`, `effort: []`, `fastMode: false`.
+
+The fail-soft default is deliberate: an undeclared route on a gateway is far more likely to reject an unexpected `thinking` field (400, which kills the turn) than to ignore it, while a hidden chip is a one-line config fix. Declaring `"thinking": true` is what makes a non-Claude reasoning route reachable.
+
+Fields: `thinking` (boolean — `true` accepts a thinking config, `false` is an explicit opt-out), `effort` (subset of `low | medium | high | xhigh | max`; a pinned level outside the list is omitted at request-build time rather than sent as a 400), `fastMode` (boolean; Anthropic-specific). An empty `{}` is a valid "supports nothing" declaration.
+
+Coercion is load-time and never blocks startup: a malformed entry (non-object, unknown field such as a misspelled `thinkingg`, wrong type, invalid effort level) is dropped with a warning and the rest of the mapping survives — the same discipline as `modelContextWindows`. Extra model ids that are not in `modelList` are legal (declare before you add).
+
+Web import does **not** transfer this mapping: a declaration describes one route's wire behavior on one endpoint, and the importing machine's gateway is not that endpoint. (Context windows are a model fact and do travel; capabilities are a route fact and do not.)
+
+---
+
 ### `recapModel`
 
 |         |                                                |

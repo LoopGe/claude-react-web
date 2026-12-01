@@ -1,5 +1,5 @@
 import { createLogger } from '../../log.js'
-import { effortLevelsForModel, supportsFastModeForModel, supportsThinkingForModel } from '../../../shared/model-capability.js'
+import { EFFORT_LEVEL_VALUES, type ModelCapabilities } from '../../../shared/model-capability.js'
 import type { ThinkingDisplay, ThinkingSetting } from '../../../shared/session-info.js'
 import { parseSseStream, type SseEvent } from './sse.js'
 import type { CanonicalEvent } from './canonical.js'
@@ -32,7 +32,7 @@ export interface RequestOutputFormat {
 /** Runtime membership list for the union above — the live-control path
  *  validates against it so an invalid level fails loudly instead of being
  *  silently omitted from the request. */
-export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
+export const EFFORT_LEVELS: readonly EffortLevel[] = EFFORT_LEVEL_VALUES
 
 /** The beta gate fast mode rides on. */
 export const FAST_MODE_BETA = 'fast-mode-2026-02-01'
@@ -44,6 +44,11 @@ export interface StreamRequest {
   system: string
   tools: unknown[]
   messages: unknown[]
+  /** The route's DECLARED capability set, resolved once by the caller
+   *  (`native-session` streamFor). Required, not optional: the wire gates below
+   *  must read one resolved fact, and a missing field would silently re-enable
+   *  the old id-guessing. There is no fallback from `model` here by design. */
+  capabilities: ModelCapabilities
   /** Fork tail appended AFTER the prefix breakpoint logic, verbatim and
    *  WITHOUT cache_control (skipCacheWrite equivalent): a breakpoint here
    *  would cache-write ephemeral suggestion content at 1.25x cost. The
@@ -87,10 +92,11 @@ export const RETRY_BUDGET_MS = 900_000
 
 /** One decision point for fast mode: both the `speed: 'fast'` body field and
  *  the `anthropic-beta` header follow this answer, so a model switch can never
- *  leave half a fast-mode request behind. The family classification is the
- *  same one the UI chip uses (`effort-capability.ts`). */
+ *  leave half a fast-mode request behind. The fact comes from the route's
+ *  declared capabilities — the same set the UI chip reads, resolved once by
+ *  the session. */
 function fastModeEnabled(req: StreamRequest): boolean {
-  return req.fastMode === true && supportsFastModeForModel(req.model) === true
+  return req.fastMode === true && req.capabilities.fastMode
 }
 
 export interface AnthropicApiError extends Error {
@@ -174,19 +180,18 @@ export function buildRequestBody(req: StreamRequest): Record<string, unknown> {
     messages: req.messages,
   }
 
-  // Thinking is gated on the model like effort and fast mode: a session
-  // switched to a non-thinking model must stop sending the config, not get a
-  // 400 from the API. Classification is the same model-id family rule the
-  // client uses for the chip (`supportsThinkingForModel`).
-  if (req.thinking && supportsThinkingForModel(req.model) === true) {
+  // Thinking is gated on the route's DECLARED capability, not on its id: a
+  // session switched to a non-thinking route must stop sending the config,
+  // and a route that declared `thinking: true` must keep it even though its id
+  // is nothing the old keyword table recognised.
+  if (req.thinking && req.capabilities.thinking) {
     body.thinking = thinkingBody(req.thinking, req.maxTokens, req.thinkingDisplay)
   }
 
-  // Effort is a Claude-family feature, classified from the model id (the SDK's
-  // own report is untrustworthy behind gateways — see effort-capability.ts).
-  // An unsupported level is omitted rather than sent as a 400, so pinning
-  // 'xhigh' survives a switch to a model that only offers 'max'.
-  if (req.effort !== undefined && effortLevelsForModel(req.model)?.includes(req.effort)) {
+  // Effort is likewise declared per route. An unsupported level is omitted
+  // rather than sent as a 400, so pinning 'xhigh' survives a switch to a route
+  // that only offers 'max'.
+  if (req.effort !== undefined && req.capabilities.effort.includes(req.effort)) {
     body.output_config = { effort: req.effort }
   }
 

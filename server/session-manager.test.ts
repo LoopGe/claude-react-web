@@ -7343,34 +7343,70 @@ describe('SessionManager', () => {
     expect(mockHandles[0].applyFlagSettings).toHaveBeenCalledWith({ env: { MY_FLAG: '1' } })
   })
 
-  // --- effort capability (effortLevels three-state) ---
-  // Capability is now classified by model-id keyword (effortLevelsForModel),
-  // NOT the SDK's supportedModels (which on gateways reports unmatched
-  // aliases and claims every model supports effort). We exercise it through
-  // setModel and read the projected SessionInfo (synchronous now).
+  // --- capability projection (DECLARED per exact route) ---
+  // The chips read SessionInfo, whose capability fields the manager projects
+  // from the same set the wire gate uses: profile override → shipped catalog →
+  // fail-soft default. Nothing is classified from the model id any more, so a
+  // gateway-prefixed Claude id is a route nobody declared and stays fail-soft.
 
-  it('effortLevels is the full 5 for an opus-family id (provider prefix tolerated)', async () => {
+  it('effortLevels is the 5-level ladder for a catalog opus route', async () => {
     const info = await sm.create({ model: 'm-a' })
-    await sm.setModel(info.id, 'ppio/pa/claude-opus-4-8')
+    await sm.setModel(info.id, 'claude-opus-4-8')
     expect(sm.get(info.id).effortLevels).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
   })
 
-  it('effortLevels omits xhigh for a sonnet-family id', async () => {
+  it('effortLevels omits xhigh for a catalog sonnet route', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514')
     expect(sm.get(info.id).effortLevels).toEqual(['low', 'medium', 'high', 'max'])
   })
 
-  it('effortLevels is [] for haiku (no effort support → chip hidden)', async () => {
+  it('effortLevels is [] for a catalog haiku route (no effort support → chip hidden)', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'claude-haiku-3-5-20241022')
     expect(sm.get(info.id).effortLevels).toEqual([])
   })
 
-  it('effortLevels is [] for a non-Claude model (chip hidden)', async () => {
+  it('effortLevels is [] for an undeclared route (fail-soft, chip hidden)', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'xiaomi/mimo-v2.5-pro')
     expect(sm.get(info.id).effortLevels).toEqual([])
+  })
+
+  it('a prefixed id is a different route — only an exact-id declaration reaches it', async () => {
+    const info = await sm.create({ model: 'm-a' })
+    await sm.setModel(info.id, 'ppio/pa/claude-opus-4-8')
+    expect(sm.get(info.id).effortLevels).toEqual([])
+    expect(sm.get(info.id).thinkingSupported).toBe(false)
+  })
+
+  it('a profile declaration makes a non-Claude reasoning route reachable', async () => {
+    const before = {
+      profiles: defaultConfig.profiles,
+      activeProfileId: defaultConfig.activeProfileId,
+    }
+    try {
+      __setConfigForTest({
+        profiles: [{
+          id: 'A', name: 'A', authToken: 'sk-A', baseUrl: 'https://gw-A',
+          modelList: ['xiaomi/mimo-v2.5-pro'],
+          modelCapabilities: { 'xiaomi/mimo-v2.5-pro': { thinking: true, effort: ['low', 'medium', 'high'] } },
+          recapModel: '', commitMessageModel: '',
+        }],
+        activeProfileId: 'A',
+      })
+      const info = await sm.create({ model: 'xiaomi/mimo-v2.5-pro' })
+      expect(sm.get(info.id).effortLevels).toEqual(['low', 'medium', 'high'])
+      expect(sm.get(info.id).thinkingSupported).toBe(true)
+      expect(sm.get(info.id).fastModeSupported).toBe(false)
+      // The declaration is per route: switching to the catalog opus route
+      // re-projects from the catalog, not from the previous model's levels.
+      await sm.setModel(info.id, 'claude-opus-4-8')
+      expect(sm.get(info.id).effortLevels).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+      expect(sm.get(info.id).fastModeSupported).toBe(true)
+    } finally {
+      __setConfigForTest({ ...before })
+    }
   })
 
   it('rename() updates title on a live session', async () => {

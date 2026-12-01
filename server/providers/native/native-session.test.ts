@@ -7431,7 +7431,7 @@ describe('NativeSession', () => {
       }
     })
 
-    it('production fork request omits thinking for a non-thinking model', async () => {
+    it('production fork states thinking:disabled but the wire omits it for an undeclared route', async () => {
       const dir = await tempDir('native-sug-prod-nonthink-')
       const origConfig = { ...config }
       __setConfigForTest({ authToken: 'test-token', baseUrl: 'https://api.anthropic.com' })
@@ -7453,7 +7453,11 @@ describe('NativeSession', () => {
         session.enqueueUserMessage(userMsg('第二条') as never)
         await vi.waitFor(() => expect(suggestionFrames(frames)).toHaveLength(1))
         expect(forkRequests).toHaveLength(1)
-        expect(forkRequests[0].thinking).toBeUndefined()
+        // Intent is stated unconditionally; the gate drops it because this
+        // route (deepseek-chat) declared nothing — so the body carries no
+        // unexpected thinking field and the gateway cannot 400 on it.
+        expect(forkRequests[0].thinking).toEqual({ type: 'disabled' })
+        expect(buildRequestBody(forkRequests[0])).not.toHaveProperty('thinking')
         expect(forkRequests[0].maxTokens).toBe(1024)
       } finally {
         await session.destroy()

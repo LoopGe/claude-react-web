@@ -1,10 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiError, buildRequestBody, FAST_MODE_BETA, MAX_API_RETRIES, streamAnthropicMessages, type RequestThinking, type StreamRequest } from './anthropic-stream.js'
+import type { ModelCapabilities } from '../../../shared/model-capability.js'
+
+/** A resolved capability set. Tests state the DECLARED facts explicitly: the
+ *  builder must never look at `model` to decide what to send. */
+const caps = (over: Partial<ModelCapabilities> = {}): ModelCapabilities => ({
+  thinking: false,
+  effort: [],
+  fastMode: false,
+  source: 'default',
+  ...over,
+})
 
 const baseReq: StreamRequest = {
   baseUrl: 'https://api.example.com',
   authToken: 'tok',
   model: 'claude-sonnet-4-5',
+  capabilities: caps({ thinking: true }),
   system: 'sys',
   tools: [],
   messages: [{ role: 'user', content: 'hi' }],
@@ -236,16 +248,22 @@ describe('buildRequestBody thinking', () => {
     expect(body).not.toHaveProperty('thinking')
   })
 
-  it('emits thinking only for a model that supports it', () => {
+  it('emits thinking only when the route declared it', () => {
     const thinking = { type: 'enabled', budgetTokens: 4096 } as const
-    const withModel = (model: string) =>
-      buildRequestBody({ ...baseReq, model, maxTokens: 16384, thinking }) as { thinking?: unknown }
-    // A non-thinking model omits the config entirely — the API answers 400
-    // for it, and a session switched to haiku must keep working.
-    expect(withModel('claude-haiku-3-5')).not.toHaveProperty('thinking')
-    expect(withModel('claude-haiku-4-5')).not.toHaveProperty('thinking')
-    expect(withModel('claude-opus-4-8').thinking).toEqual({ type: 'enabled', budget_tokens: 4096 })
-    expect(withModel('claude-sonnet-4-5').thinking).toEqual({ type: 'enabled', budget_tokens: 4096 })
+    // The id is deliberately one the old keyword table never matched: the gate
+    // reads the declared fact, so a declared gateway route is reachable.
+    const declared = (over: Partial<ModelCapabilities>) =>
+      buildRequestBody({
+        ...baseReq,
+        model: 'ppio/pa/qwen4-max',
+        maxTokens: 16384,
+        thinking,
+        capabilities: caps(over),
+      }) as { thinking?: unknown }
+    // An undeclared/non-thinking route omits the config entirely — the API
+    // answers 400 for it, and a session switched there must keep working.
+    expect(declared({ thinking: false })).not.toHaveProperty('thinking')
+    expect(declared({ thinking: true }).thinking).toEqual({ type: 'enabled', budget_tokens: 4096 })
   })
 
   it('maps bare enabled (no budget) to adaptive — there is no bare-enabled wire form', () => {
@@ -302,28 +320,30 @@ describe('buildRequestBody effort and fast mode', () => {
       speed?: unknown
     }
 
-  it('emits output_config.effort for a level the model supports', () => {
-    expect(wire({ effort: 'high' }).output_config).toEqual({ effort: 'high' })
-    // The classifier's sonnet rule grants every sonnet id [low, medium, high,
-    // max] (only 'xhigh' is opus-only), so 'max' is emitted for any sonnet id.
-    expect(wire({ model: 'claude-sonnet-4-5', effort: 'max' }).output_config).toEqual({ effort: 'max' })
+  it('emits output_config.effort for a level the route declared', () => {
+    const opus = caps({ effort: ['low', 'medium', 'high', 'xhigh', 'max'] })
+    expect(wire({ effort: 'high', capabilities: opus }).output_config).toEqual({ effort: 'high' })
+    expect(wire({ effort: 'xhigh', capabilities: opus }).output_config).toEqual({ effort: 'xhigh' })
   })
 
-  it('omits effort when the model does not support the level', () => {
-    expect(wire({ model: 'claude-sonnet-4-5', effort: 'xhigh' })).not.toHaveProperty('output_config')
-    expect(wire({ model: 'claude-haiku-3-5', effort: 'high' })).not.toHaveProperty('output_config')
+  it('omits effort when the route did not declare the level', () => {
+    // A sonnet-style ladder: xhigh is not on it.
+    const sonnet = caps({ effort: ['low', 'medium', 'high', 'max'] })
+    expect(wire({ effort: 'xhigh', capabilities: sonnet })).not.toHaveProperty('output_config')
+    // No effort support at all (undeclared route): every level is omitted.
+    expect(wire({ effort: 'high', capabilities: caps() })).not.toHaveProperty('output_config')
   })
 
   it('omits both fields when no intent is configured', () => {
-    const body = wire({})
+    const body = wire({ capabilities: caps({ effort: ['high'], fastMode: true }) })
     expect(body).not.toHaveProperty('output_config')
     expect(body).not.toHaveProperty('speed')
   })
 
-  it('emits speed: fast only for a fast-mode-capable model', () => {
-    expect(wire({ fastMode: true }).speed).toBe('fast')
-    expect(wire({ fastMode: false })).not.toHaveProperty('speed')
-    expect(wire({ model: 'claude-sonnet-4-5', fastMode: true })).not.toHaveProperty('speed')
+  it('emits speed: fast only when the route declared fast mode', () => {
+    expect(wire({ fastMode: true, capabilities: caps({ fastMode: true }) }).speed).toBe('fast')
+    expect(wire({ fastMode: false, capabilities: caps({ fastMode: true }) })).not.toHaveProperty('speed')
+    expect(wire({ fastMode: true, capabilities: caps({ fastMode: false }) })).not.toHaveProperty('speed')
   })
 })
 
@@ -340,20 +360,21 @@ describe('streamAnthropicMessages fast mode header', () => {
       return vi.mocked(fetch).mock.calls[0][1] as { headers: Record<string, string>; body: string }
     }
 
-    // Enabled on a capable model: header + speed.
-    const fast = await sent({ fastMode: true })
+    // Enabled on a capable route: header + speed.
+    const fast = await sent({ fastMode: true, capabilities: caps({ fastMode: true }) })
     expect(fast.headers['anthropic-beta']).toBe(FAST_MODE_BETA)
     expect(JSON.parse(fast.body)).toMatchObject({ speed: 'fast' })
 
     // Explicitly disabled and absent intent: neither the header nor speed.
     for (const fastMode of [false, undefined]) {
-      const off = await sent({ fastMode })
+      const off = await sent({ fastMode, capabilities: caps({ fastMode: true }) })
       expect(off.headers['anthropic-beta']).toBeUndefined()
       expect(JSON.parse(off.body)).not.toHaveProperty('speed')
     }
 
-    // Intent on, incapable model: both are omitted together.
-    const unsupported = await sent({ model: 'claude-sonnet-4-5', fastMode: true })
+    // Intent on, route without the declared capability: both are omitted
+    // together, and the header follows the body — never half a fast request.
+    const unsupported = await sent({ fastMode: true, capabilities: caps({ fastMode: false }) })
     expect(unsupported.headers['anthropic-beta']).toBeUndefined()
     expect(JSON.parse(unsupported.body)).not.toHaveProperty('speed')
   })

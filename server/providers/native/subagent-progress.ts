@@ -18,7 +18,6 @@ import type { AgentToolDeps } from './subagent.js'
 import type { ToolDef } from './tools/types.js'
 import type { NativeProjectionOptions } from './attachment-projection.js'
 import { projectNativeHistoryToWire } from './wire/wire-projection.js'
-import { supportsThinkingForModel } from '../../../shared/model-capability.js'
 import { createLogger } from '../../log.js'
 import { metrics } from '../../metrics.js'
 
@@ -208,11 +207,13 @@ export class SubagentProgress {
         maxTokens: PROGRESS_MAX_TOKENS,
         forkProfile: true,
         signal,
-        // Same model gate as runSuggestion: a non-thinking model/gateway must
-        // not receive an unexpected thinking field. Always-on-thinking models
-        // whose ids match the classifier 400 here — contained by the silent
-        // failure contract below (the inherited runSuggestion limitation).
-        ...(supportsThinkingForModel(this.deps.model) === true ? { thinking: { type: 'disabled' as const } } : {}),
+        // Thinking off for this short fork. The wire gate drops the field on a
+        // route that declared `thinking: false`, so the intent is safe to state
+        // unconditionally: non-thinking routes get no unexpected field, thinking
+        // routes get the summary fork without a reasoning pass. Always-on
+        // routes 400 on thinking:disabled — the silent failure contract below
+        // absorbs it (the inherited runSuggestion limitation).
+        thinking: { type: 'disabled' as const },
       }
       // Collect text by block index; reasoning/tool deltas are ignored (the
       // fork never executes tools — single round, text only).

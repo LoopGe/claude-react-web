@@ -1068,8 +1068,9 @@ describe('subagent progress wiring', () => {
     ])
     const gated = gatedTool('Gated')
     const agent = createAgentTool(baseDeps({
-      // Matches supportsThinkingForModel (sonnet family) — the fork must send
-      // the thinking-disabled override, not inherit the session's thinking.
+      // Thinking is stated unconditionally now (the wire gate drops it on a
+      // route that did not declare thinking) — this pins that the fork never
+      // inherits the session's thinking config.
       model: () => 'claude-sonnet-4-5',
       agentProgressSummaries: true,
       tools: () => [gated.tool],
