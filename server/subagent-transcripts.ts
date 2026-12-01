@@ -46,16 +46,17 @@ export function isRenderableSubagentLine(o: RawLine): boolean {
 }
 
 /** Filter + normalize ONE parsed raw line. Returns undefined for
- *  non-renderable lines. Shared by readSubagentTranscript and the hub tail. */
+ *  non-renderable lines. Shared by readSubagentTranscript and the native
+ *  host transcript projection (native-host-adapters). */
 export function normalizeSubagentLine(o: RawLine, sessionId: string): unknown | undefined {
   if (!isRenderableSubagentLine(o)) return undefined
   return normalize(o, sessionId, true)
 }
 
 /** Split a raw chunk into its COMPLETE lines plus the trailing partial (a
- *  line not yet terminated by `\n`). Shared by readSubagentTranscript and
- *  the hub (seed + tail) so all three agree on what "consumed" means: a
- *  partial line is never rendered, it stays pending until its `\n` lands. */
+ *  line not yet terminated by `\n`). Shared by readSubagentTranscript and the
+ *  tasklist-state scan so both agree on what "consumed" means: a partial line
+ *  is never rendered, it stays pending until its `\n` lands. */
 export function splitCompleteLines(chunk: string): { lines: string[]; partial: string } {
   const lines = chunk.split('\n')
   const partial = chunk.endsWith('\n') ? '' : (lines.pop() ?? '')

@@ -26,9 +26,8 @@ import { defaultStateDir } from './persistence.js'
 import { createServerContext } from './bootstrap.js'
 import type { AppPluginManager } from './app-plugins/app-plugin-manager.js'
 import { attachWebSocket } from './ws.js'
-import { SubagentTranscriptHub } from './subagent-transcript-hub.js'
-import { ProviderSubagentTranscriptHub } from './subagent-transcript-source.js'
 import { NativeSubagentTranscriptSource } from './providers/native-subagent-transcript-source.js'
+import { createSubagentTranscriptHub } from './subagent-transcript-source.js'
 import { createNativeHostPorts } from './providers/native-host-adapters.js'
 import { checkForUpdates } from './update-checker.js'
 import { startUpdateSchedule } from './update-schedule.js'
@@ -274,13 +273,13 @@ async function runServer(args: CliArgs): Promise<void> {
   // returned shutdown fn closes every live socket during SIGINT.
   // @hono/node-server returns a Node http.Server (same shape), so cast
   // is safe.
-  const claudeSubagentTranscriptHub = new SubagentTranscriptHub()
-  const subagentTranscriptHub = new ProviderSubagentTranscriptHub({
-    // Resolve lazily per subscribe: the manager owns provider/capability state,
-    // and constructing the router must not reach back into manager construction.
-    resolveProvider: (id) => sessionManager.resolveSubagentTranscriptProvider(id),
-    claude: claudeSubagentTranscriptHub,
-    native: new NativeSubagentTranscriptSource({
+  // Native is the only provider, so its transcript source IS the transport's
+  // source — no per-provider routing table. The factory keeps the
+  // subscribe-time resolve (404 unknown session, 501 provider without
+  // subagent transcripts) the old router enforced.
+  const subagentTranscriptHub = createSubagentTranscriptHub({
+    resolve: (id) => sessionManager.resolveSubagentTranscriptProvider(id),
+    source: new NativeSubagentTranscriptSource({
       stateDir: ctx.stateDir,
       subscribeLive: (id, emit, onTermination) => sessionManager.subscribeLiveSubagentFrames(id, emit, onTermination),
       transcriptPort: createNativeHostPorts({ stateDir: ctx.stateDir }).transcript,

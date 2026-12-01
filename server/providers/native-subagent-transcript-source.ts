@@ -8,6 +8,7 @@
 import type { AgentMessage } from '../agent-message.js'
 import type { RawLine } from '../../shared/transcript-format.js'
 import { createPushable } from '../pushable.js'
+import { metrics } from '../metrics.js'
 import type {
   SubagentTranscriptFrame,
   SubagentTranscriptSub,
@@ -127,6 +128,7 @@ export class NativeSubagentTranscriptSource implements SubagentTranscriptSource 
         fresh.push(frame)
       }
       if (reset || fresh.length > 0) {
+        metrics.count('subagent_transcript_frames_pushed', undefined, fresh.length)
         output.push({ frame: { sessionId, agentId, reset, frames: fresh } })
       }
     }
@@ -193,6 +195,7 @@ export class NativeSubagentTranscriptSource implements SubagentTranscriptSource 
       buffered.length = 0
       output.end()
       this.subscriptions.delete(unsubscribe)
+      metrics.gauge('subagent_transcript_subscribers', this.subscriptions.size)
     }
 
     const failChannel = (cause: unknown): void => {
@@ -202,6 +205,7 @@ export class NativeSubagentTranscriptSource implements SubagentTranscriptSource 
       unsubscribeLive?.()
       buffered.length = 0
       this.subscriptions.delete(unsubscribe)
+      metrics.gauge('subagent_transcript_subscribers', this.subscriptions.size)
       const pending = output.drainQueue()
       const initialReset = pending.find((item) => 'frame' in item && item.frame.reset)
       // An already-produced reset precedes the failure even for a consumer
@@ -219,6 +223,7 @@ export class NativeSubagentTranscriptSource implements SubagentTranscriptSource 
       if (snapshotReady) scheduleDrain()
     }, failChannel)
     this.subscriptions.add(unsubscribe)
+    metrics.gauge('subagent_transcript_subscribers', this.subscriptions.size)
 
     void (async () => {
       const snapshot = await readNativeSubagentTranscript(this.opts.stateDir, sessionId, agentId, this.opts.transcriptPort)

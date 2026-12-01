@@ -14,8 +14,6 @@ import { SessionConnection, type FrameSink } from '../../frame-bridge.js'
 import { SessionStore, type SessionMeta } from '../../persistence.js'
 import { buildApiRouter } from '../../routes/index.js'
 import { SessionManager } from '../../session-manager.js'
-import { ProviderSubagentTranscriptHub } from '../../subagent-transcript-source.js'
-import { SubagentTranscriptHub } from '../../subagent-transcript-hub.js'
 import type { WsServerFrame } from '../../ws-protocol.js'
 import { ProviderRegistry } from '../registry.js'
 import type { ProviderSessionHandle } from '../types.js'
@@ -66,7 +64,7 @@ interface Fixture {
 const managers: SessionManager[] = []
 const sessionIds: Array<{ sm: SessionManager; id: string }> = []
 const dirs: string[] = []
-const hubs: ProviderSubagentTranscriptHub[] = []
+const hubs: NativeSubagentTranscriptSource[] = []
 const connections: SessionConnection[] = []
 let previousConfigDir: string | undefined
 let configDir: string
@@ -237,16 +235,12 @@ function transcriptShape(messages: unknown[]): unknown[] {
   }))
 }
 
-function makeHub(fx: Fixture): ProviderSubagentTranscriptHub {
-  const hub = new ProviderSubagentTranscriptHub({
-    resolveProvider: (id) => fx.sm.resolveSubagentTranscriptProvider(id),
-    claude: new SubagentTranscriptHub(),
-    native: new NativeSubagentTranscriptSource({
-      stateDir: fx.stateDir,
-      subscribeLive: (id, emit, onTermination) =>
-        fx.sm.subscribeLiveSubagentFrames(id, emit, onTermination),
-      transcriptPort: makeNativePorts().transcript,
-    }),
+function makeHub(fx: Fixture): NativeSubagentTranscriptSource {
+  const hub = new NativeSubagentTranscriptSource({
+    stateDir: fx.stateDir,
+    subscribeLive: (id, emit, onTermination) =>
+      fx.sm.subscribeLiveSubagentFrames(id, emit, onTermination),
+    transcriptPort: makeNativePorts().transcript,
   })
   hubs.push(hub)
   return hub
@@ -254,7 +248,7 @@ function makeHub(fx: Fixture): ProviderSubagentTranscriptHub {
 
 function connect(
   fx: Fixture,
-  hub: ProviderSubagentTranscriptHub,
+  hub: NativeSubagentTranscriptSource,
   sessionId: string,
   agentId: string,
 ): { connection: SessionConnection; frames: WsServerFrame[] } {
