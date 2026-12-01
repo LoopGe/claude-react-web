@@ -10,7 +10,6 @@ import {
   policyToDynamicSkillOverrides,
   policyToInitialSkillsOption,
   projectRootOfSkill,
-  providerDiscoversScope,
   resolveEffectiveSkillPolicy,
   skillScopePrecedence,
   WRITABLE_SKILL_SCOPES,
@@ -220,17 +219,6 @@ describe('scope level helpers', () => {
     expect(isWritableSkillScope(undefined)).toBe(false)
   })
 
-  it('provider discovery: claude reads only Claude-native writable roots, native reads every writable root; both read plugin skills', () => {
-    expect(providerDiscoversScope('claude', 'user')).toBe(true)
-    expect(providerDiscoversScope('claude', 'project')).toBe(true)
-    expect(providerDiscoversScope('claude', 'agents-user')).toBe(false)
-    expect(providerDiscoversScope('claude', 'agents-project')).toBe(false)
-    expect(providerDiscoversScope('native', 'agents-project')).toBe(true)
-    expect(providerDiscoversScope('native', 'agents-user')).toBe(true)
-    expect(providerDiscoversScope('native', 'plugin')).toBe(true)
-    expect(providerDiscoversScope('claude', 'plugin')).toBe(true)
-    expect(providerDiscoversScope(undefined, 'agents-project')).toBe(true)
-  })
 })
 
 describe('projectRootOfSkill', () => {

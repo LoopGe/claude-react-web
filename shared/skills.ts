@@ -49,18 +49,6 @@ export function skillScopePrecedence(scope: SkillScope): number {
   }
 }
 
-/** Whether a provider's own skill discovery reads this scope. The claude
- *  provider delegates to the CLI, which scans only the Claude-native writable
- *  roots; the native provider scans every writable root. Both discover
- *  enabled-plugin skills (the CLI via marketplaces, native via its skill
- *  port), so 'plugin' is readable under either. UI surfaces that present
- *  skills as loadable (policy allowlist, loaded-row resolution) filter by
- *  this so a claude session never offers a shared-root skill the CLI cannot
- *  load. An unknown/absent provider is not assumed restricted. */
-export function providerDiscoversScope(provider: string | undefined, scope: SkillScope): boolean {
-  if (scope === 'plugin') return true
-  return provider === 'claude' ? scope === 'user' || scope === 'project' : isWritableSkillScope(scope)
-}
 export type SkillLoadMode = 'default' | 'all' | 'allowlist'
 
 export interface SkillRootInfo {

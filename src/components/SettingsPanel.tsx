@@ -19,7 +19,7 @@ import type { AgentInfo, McpServerConfigMeta, McpServerStatus, PermissionMode, P
 import { PERMISSION_MODES } from '../types'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
-import { providerDiscoversScope, skillScopePrecedence, type SkillRecord } from '../../shared/skills'
+import { skillScopePrecedence, type SkillRecord } from '../../shared/skills'
 import type { FirstPartyToolStatus } from '../../shared/first-party'
 import { GIT_TOOLS_SERVER_NAME } from '../../shared/first-party'
 import { classifyControlError } from '../../shared/control-errors'
@@ -1595,7 +1595,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                   <LoadedSkillsRows
                     rows={usage.skills.skillFrontmatter ?? []}
                     cwd={session.cwd}
-                    provider={session.provider}
                   />
                 </div>
               </AnimatedDetails>
@@ -1947,7 +1946,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 // one shadows the other); the opaque `source` value is otherwise unused — it
 // is an SDK identifier like 'userSettings' / 'syncedSkills', not a scope.
 
-function LoadedSkillsRows({ rows, cwd, provider }: { rows: SkillFrontmatter[]; cwd?: string; provider?: string }) {
+function LoadedSkillsRows({ rows, cwd }: { rows: SkillFrontmatter[]; cwd?: string }) {
   const { skills: fsSkills, error: listError } = useSkillList(cwd)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const { preview, open: openRecord, close } = useSkillPreview(cwd)
@@ -1955,9 +1954,7 @@ function LoadedSkillsRows({ rows, cwd, provider }: { rows: SkillFrontmatter[]; c
   const byName = useMemo(() => {
     const map = new Map<string, SkillRecord>()
     for (const s of fsSkills) {
-      // Only the roots this session's provider actually discovers, and —
-      // mirroring the native catalog — invalid records never shadow valid ones.
-      if (!providerDiscoversScope(provider, s.scope)) continue
+      // Mirroring the native catalog: invalid records never shadow valid ones.
       const existing = map.get(s.name)
       if (
         !existing
@@ -1966,7 +1963,7 @@ function LoadedSkillsRows({ rows, cwd, provider }: { rows: SkillFrontmatter[]; c
       ) map.set(s.name, s)
     }
     return map
-  }, [fsSkills, provider])
+  }, [fsSkills])
 
   const openPreview = (record: SkillRecord) => {
     setPreviewError(null)
@@ -2067,12 +2064,12 @@ function SessionSkillPolicyCard({
     loaded,
     error,
   } = useSkillList(session.cwd)
-  // The allowlist only offers valid skills the session's provider can actually
-  // discover (a claude session never sees shared-root-only skills); the
-  // loaded-rows copy keeps invalid ones previewable on purpose (the modal shows why).
+  // The allowlist only offers valid skills; the loaded-rows copy keeps invalid
+  // ones previewable on purpose (the modal shows why). Native discovers every
+  // writable root plus plugin skills, so no scope filter is needed.
   const skills = useMemo(
-    () => allSkills.filter((s) => s.valid && providerDiscoversScope(session.provider, s.scope)),
-    [allSkills, session.provider],
+    () => allSkills.filter((s) => s.valid),
+    [allSkills],
   )
 
   const override = session.skillOverride

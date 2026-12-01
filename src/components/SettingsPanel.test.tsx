@@ -1564,9 +1564,9 @@ describe('SettingsPanel Loaded skills preview', () => {
     )
   })
 
-  it('a claude session resolves loaded rows only against Claude-native roots', async () => {
-    // The CLI never discovers .agents/skills — a same-named shared-root record
-    // must not win the row resolution for a claude session.
+  it('a native session resolves loaded rows against every writable root (shared-root copy wins by precedence)', async () => {
+    // Native discovers .agents/skills too; the higher-precedence shared-root
+    // copy wins the same-name row resolution (agents-project > user).
     const userClaude = mkSkillRecord({
       name: 'commit-helper',
       scope: 'user',
@@ -1580,7 +1580,7 @@ describe('SettingsPanel Loaded skills preview', () => {
     mockApis({ skills: [userClaude, agentsProject] })
     const { container } = renderPanel({
       tab: 'skills',
-      session: { ...mkSession(), provider: 'claude', cwd: '/work/proj' } as SessionInfo,
+      session: { ...mkSession(), provider: 'native', cwd: '/work/proj' } as SessionInfo,
     })
     await waitFor(() => expect(container.textContent).toContain('Skills:'))
 
@@ -1588,15 +1588,10 @@ describe('SettingsPanel Loaded skills preview', () => {
     await waitFor(() =>
       expect(
         (api.get as ReturnType<typeof vi.fn>).mock.calls.some(([u]) =>
-          String(u).startsWith('/skills/user/commit-helper'),
+          String(u).startsWith('/skills/agents-project/commit-helper'),
         ),
       ).toBe(true),
     )
-    expect(
-      (api.get as ReturnType<typeof vi.fn>).mock.calls.some(([u]) =>
-        String(u).startsWith('/skills/agents-project/'),
-      ),
-    ).toBe(false)
   })
 
   it('a valid lower-precedence copy beats an invalid higher-precedence one', async () => {
@@ -1628,7 +1623,7 @@ describe('SettingsPanel Loaded skills preview', () => {
     )
   })
 
-  it('a claude session policy allowlist never offers shared-root-only skills', async () => {
+  it('the policy allowlist offers shared-root skills (native discovers every writable root)', async () => {
     const agentsOnly = mkSkillRecord({
       name: 'agents-only',
       scope: 'agents-project',
@@ -1644,7 +1639,7 @@ describe('SettingsPanel Loaded skills preview', () => {
       tab: 'skills',
       session: {
         ...mkSession(),
-        provider: 'claude',
+        provider: 'native',
         cwd: '/work/proj',
         skillOverride: { kind: 'mode', mode: 'allowlist', allowlist: [] },
       } as SessionInfo,
@@ -1652,7 +1647,7 @@ describe('SettingsPanel Loaded skills preview', () => {
     await waitFor(() => expect(container.textContent).toContain('native-root'))
     const checks = [...container.querySelectorAll('.settings-skill-check')]
     expect(checks.some((c) => c.textContent?.includes('native-root'))).toBe(true)
-    expect(checks.some((c) => c.textContent?.includes('agents-only'))).toBe(false)
+    expect(checks.some((c) => c.textContent?.includes('agents-only'))).toBe(true)
   })
 
   it('resolves the scope from the skill list and ignores the row source', async () => {
