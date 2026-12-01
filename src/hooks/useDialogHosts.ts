@@ -17,9 +17,13 @@ export interface ConfirmRequest {
   message: ReactNode
   confirmLabel: string
   destructive?: boolean
+  /** Optional opt-in checkbox (e.g. "Also delete the 3 sessions…"). The dialog
+   *  owns its toggle state; the live value is handed back to onConfirm. */
+  checkboxLabel?: string
+  checkboxDefaultChecked?: boolean
   /** Owns its own error handling (toast on failure) — an unhandled rejection
    *  here surfaces in the console while the dialog still closes. */
-  onConfirm: () => void | Promise<void>
+  onConfirm: (checkboxChecked: boolean) => void | Promise<void>
 }
 
 export interface PromptRequest {
@@ -56,10 +60,12 @@ export function useDialogHosts(): DialogHostsApi {
       message: config.message,
       confirmLabel: config.confirmLabel,
       destructive: config.destructive,
-      onConfirm: async () => {
+      checkboxLabel: config.checkboxLabel,
+      checkboxDefaultChecked: config.checkboxDefaultChecked,
+      onConfirm: async (checkboxChecked: boolean) => {
         setConfirmBusy(true)
         try {
-          await config.onConfirm()
+          await config.onConfirm(checkboxChecked)
         } finally {
           setConfirmBusy(false)
           setConfirm(null)

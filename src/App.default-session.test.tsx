@@ -26,6 +26,7 @@ const h = vi.hoisted(() => {
     post: vi.fn(),
     request: vi.fn(),
     create: vi.fn(),
+    del: vi.fn(),
   }
 })
 
@@ -56,7 +57,7 @@ vi.mock('./hooks/useApi', () => ({
     post: h.post,
     put: vi.fn(async () => ({})),
     patch: vi.fn(async () => ({})),
-    delete: vi.fn(async () => ({})),
+    delete: h.del,
   },
 }))
 
@@ -795,6 +796,70 @@ describe('new session in group from the group context menu', () => {
     await openGroupMenu('Team')
     const row = await screen.findByRole('menuitem', { name: 'New session in this group… (full 3/3)' })
     expect((row as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('delete group from the group context menu', () => {
+  async function openDeleteConfirm(groupName: string) {
+    fireEvent.contextMenu(await screen.findByRole('button', { name: `Activate group ${groupName}` }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete group' }))
+    return screen.findByRole('dialog', { name: 'Delete group?' })
+  }
+
+  beforeEach(() => {
+    h.config = config(true)
+    h.refreshedConfig = h.config
+    h.del.mockImplementation(async () => ({}))
+  })
+
+  it('keeps the sessions alive by default — they fall back to Ungrouped', async () => {
+    configureGroups([{ id: 'g1', name: 'Team', sessionIds: ['e1', 'e2'] }])
+    renderApp()
+    emitSnapshot([session('e1', { provider: 'claude' }), session('e2', { provider: 'claude' })])
+
+    await openDeleteConfirm('Team')
+    const checkbox = screen.getByRole('checkbox') as HTMLInputElement
+    expect(checkbox.checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Activate group Team' })).toBeNull()
+    })
+    // No server DELETE: the sessions become ungrouped, not deleted.
+    expect(h.del).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-session-card-id="e1"]')).not.toBeNull()
+    expect(document.querySelector('[data-session-card-id="e2"]')).not.toBeNull()
+  })
+
+  it('deletes every member when "Also delete…" is ticked', async () => {
+    configureGroups([{ id: 'g1', name: 'Team', sessionIds: ['e1', 'e2'] }])
+    renderApp()
+    emitSnapshot([session('e1', { provider: 'claude' }), session('e2', { provider: 'claude' })])
+
+    await openDeleteConfirm('Team')
+    const box = screen.getByRole('checkbox') as HTMLInputElement
+    fireEvent.click(box)
+    expect(box.checked).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => {
+      expect(h.del).toHaveBeenCalledTimes(2)
+    })
+    expect(h.del.mock.calls.map((c) => c[0]).sort()).toEqual(['/sessions/e1', '/sessions/e2'])
+    expect(screen.queryByRole('button', { name: 'Activate group Team' })).toBeNull()
+  })
+
+  it('skips member ids another tab already deleted instead of 404ing', async () => {
+    configureGroups([{ id: 'g1', name: 'Team', sessionIds: ['e1', 'gone'] }])
+    renderApp()
+    emitSnapshot([session('e1', { provider: 'claude' })])
+
+    await openDeleteConfirm('Team')
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(h.del).toHaveBeenCalledTimes(1))
+    expect(h.del.mock.calls[0][0]).toBe('/sessions/e1')
   })
 })
 

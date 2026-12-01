@@ -14,6 +14,7 @@
 //   - Both buttons disabled while `busy` is true
 //   - The confirm button gains `.btn-danger` styling when destructive
 
+import { useState } from 'react'
 import { Overlay } from './Overlay'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 
@@ -43,10 +44,15 @@ interface Props {
   checkboxLabel?: string
   checkboxChecked?: boolean
   onCheckboxChange?: (checked: boolean) => void
-  /** Called on confirm-button click. Returning a promise blocks the
-   *  next click until it settles, but does NOT auto-close the dialog —
-   *  the caller is expected to update state to unmount it. */
-  onConfirm: () => void | Promise<void>
+  /** Uncontrolled variant of `checkboxLabel`'s checkbox: the dialog owns the
+   *  toggle state and hands the live value to `onConfirm`. Ignored when
+   *  `onCheckboxChange` is set (that caller owns the state). */
+  checkboxDefaultChecked?: boolean
+  /** Called on confirm-button click; receives the checkbox value (false when
+   *  the dialog has no checkbox). Returning a promise blocks the next click
+   *  until it settles, but does NOT auto-close the dialog — the caller is
+   *  expected to update state to unmount it. */
+  onConfirm: (checkboxChecked: boolean) => void | Promise<void>
   onCancel: () => void
 }
 
@@ -62,9 +68,18 @@ export function ConfirmDialog({
   checkboxLabel,
   checkboxChecked = false,
   onCheckboxChange,
+  checkboxDefaultChecked = false,
   onConfirm,
   onCancel,
 }: Props) {
+  // Uncontrolled checkbox state (the shared dialog hosts have no place to keep
+  // per-dialog state; the controlled pair above stays for callers that do).
+  const [uncontrolledChecked, setUncontrolledChecked] = useState(checkboxDefaultChecked)
+  const checked = onCheckboxChange ? checkboxChecked : uncontrolledChecked
+  const handleCheckboxChange = (next: boolean) => {
+    if (onCheckboxChange) onCheckboxChange(next)
+    else setUncontrolledChecked(next)
+  }
   // Same overlay scrollbar every other dialog uses; without it the body shows
   // the native 10px scrollbar when the panel-scoped card cap binds (a long
   // message in a short panel). Both axes: the message has no overflow-wrap, so
@@ -100,8 +115,8 @@ export function ConfirmDialog({
           <label className="confirm-dialog-checkbox">
             <input
               type="checkbox"
-              checked={checkboxChecked}
-              onChange={(e) => onCheckboxChange?.(e.target.checked)}
+              checked={checked}
+              onChange={(e) => handleCheckboxChange(e.target.checked)}
               disabled={busy}
             />
             {checkboxLabel}
@@ -127,7 +142,7 @@ export function ConfirmDialog({
         <button
           type="button"
           className={destructive ? 'btn btn-danger-solid' : 'btn btn-primary'}
-          onClick={() => { void onConfirm() }}
+          onClick={() => { void onConfirm(checked) }}
           disabled={busy || confirmDisabled}
           // Non-destructive dialogs focus confirm so Enter confirms.
           autoFocus={!destructive}

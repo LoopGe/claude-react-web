@@ -81,7 +81,7 @@ function renderList(
   /** Defaults to auto-confirm. Tests that inspect the confirm request pass
    *  a capturing stub (the dialog itself renders App-level, outside this
    *  component test's tree). */
-  onAskConfirm: (c: ConfirmRequest) => void = (c) => void c.onConfirm(),
+  onAskConfirm: (c: ConfirmRequest) => void = (c) => void c.onConfirm(false),
 ) {
   return render(
     <ToastProvider>
@@ -260,7 +260,7 @@ describe('SessionList inline rename', () => {
           onRenameGroup={() => {}}
           onAddToGroup={() => {}}
           onToggleGroupCollapse={() => {}}
-          askConfirm={(c) => void c.onConfirm()}
+          askConfirm={(c) => void c.onConfirm(false)}
           askPrompt={() => {}}
         />
         <ToastHost />
@@ -343,7 +343,7 @@ describe('SessionList inline rename', () => {
     const asks: ConfirmRequest[] = []
     const { container } = renderList(makeSession(), onDelete, (c) => {
       asks.push(c)
-      void c.onConfirm()
+      void c.onConfirm(false)
     })
     fireEvent.contextMenu(container.querySelector('.session-item')!)
     const item = [...document.body.querySelectorAll('[role="menuitem"]')]

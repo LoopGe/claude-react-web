@@ -70,6 +70,32 @@ describe('ConfirmDialog', () => {
     expect(document.activeElement).toBe(second.getByText('Cancel'))
   })
 
+  it('hands the uncontrolled checkbox value to onConfirm', () => {
+    const onConfirm = vi.fn()
+    const { getByRole, getByText } = render(
+      <ConfirmDialog
+        {...baseProps({ onConfirm, checkboxLabel: 'Also delete the 2 sessions in this group' })}
+      />,
+    )
+    fireEvent.click(getByRole('checkbox'))
+    fireEvent.click(getByText('Delete'))
+    expect(onConfirm).toHaveBeenCalledWith(true)
+  })
+
+  it('passes false when the dialog has no checkbox', () => {
+    const onConfirm = vi.fn()
+    const { getByText } = render(<ConfirmDialog {...baseProps({ onConfirm })} />)
+    fireEvent.click(getByText('Delete'))
+    expect(onConfirm).toHaveBeenCalledWith(false)
+  })
+
+  it('starts the checkbox unchecked unless checkboxDefaultChecked says otherwise', () => {
+    const { getByRole } = render(
+      <ConfirmDialog {...baseProps({ checkboxLabel: 'Also delete the 2 sessions in this group' })} />,
+    )
+    expect((getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
+  })
+
   it('keeps the dialog mounted through the exit animation, then unmounts (AnimatePresence)', async () => {
     const props = baseProps()
     function Harness({ open }: { open: boolean }) {

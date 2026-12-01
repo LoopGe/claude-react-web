@@ -22,9 +22,11 @@ type DialogsRef = { current: DialogHostsApi | null }
 function ConfirmHarness({
   onConfirm,
   dialogsRef,
+  checkboxLabel,
 }: {
   onConfirm: ConfirmRequest['onConfirm']
   dialogsRef?: DialogsRef
+  checkboxLabel?: string
 }) {
   const dialogs = useDialogHosts()
   useEffect(() => {
@@ -40,6 +42,7 @@ function ConfirmHarness({
             message: 'This cannot be undone.',
             confirmLabel: 'Delete',
             destructive: true,
+            checkboxLabel,
             onConfirm,
           })
         }}
@@ -82,6 +85,23 @@ describe('DialogHosts confirmation lifecycle', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
+  it('forwards the opt-in checkbox and its live value through the busy wrapper', async () => {
+    const onConfirm = vi.fn(() => Promise.resolve())
+    render(
+      <ConfirmHarness onConfirm={onConfirm} checkboxLabel="Also delete the 2 sessions in this group" />,
+    )
+    openConfirmation()
+
+    const box = screen.getByRole('checkbox') as HTMLInputElement
+    expect(box.checked).toBe(false)
+    fireEvent.click(box)
+    expect(box.checked).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(onConfirm).toHaveBeenCalledWith(true)
+  })
+
   it('closes after a successful confirmation', async () => {
     const onConfirm = vi.fn(() => Promise.resolve())
     render(<ConfirmHarness onConfirm={onConfirm} />)
@@ -101,7 +121,7 @@ describe('DialogHosts confirmation lifecycle', () => {
     openConfirmation()
 
     await act(async () => {
-      await expect(dialogsRef.current!.confirm!.onConfirm()).rejects.toThrow('delete failed')
+      await expect(dialogsRef.current!.confirm!.onConfirm(false)).rejects.toThrow('delete failed')
     })
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

@@ -20,6 +20,8 @@ export function DialogHosts({ hosts }: { hosts: DialogHostsApi }) {
             message={hosts.confirm.message}
             confirmLabel={hosts.confirm.confirmLabel}
             destructive={hosts.confirm.destructive}
+            checkboxLabel={hosts.confirm.checkboxLabel}
+            checkboxDefaultChecked={hosts.confirm.checkboxDefaultChecked}
             busy={hosts.confirmBusy}
             onConfirm={hosts.confirm.onConfirm}
             onCancel={() => { if (!hosts.confirmBusy) hosts.setConfirm(null) }}

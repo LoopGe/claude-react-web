@@ -9,7 +9,7 @@ function build(overrides?: Partial<Parameters<typeof buildGroupContextMenuItems>
     moves: [] as Array<[string, 'up' | 'down']>,
     newSession: null as null | string,
     renamed: null as null | [string, string],
-    deleted: null as null | string,
+    deleted: null as null | { groupId: string; alsoDeleteSessions: boolean },
     prompt: null as null | {
       title: string
       defaultValue: string
@@ -21,7 +21,9 @@ function build(overrides?: Partial<Parameters<typeof buildGroupContextMenuItems>
       title: string
       confirmLabel: string
       destructive?: boolean
-      onConfirm: () => void | Promise<void>
+      checkboxLabel?: string
+      checkboxDefaultChecked?: boolean
+      onConfirm: (checked: boolean) => void | Promise<void>
     },
   }
   const items = buildGroupContextMenuItems({
@@ -36,8 +38,8 @@ function build(overrides?: Partial<Parameters<typeof buildGroupContextMenuItems>
     onRename: (id, name) => {
       calls.renamed = [id, name]
     },
-    onDelete: (id) => {
-      calls.deleted = id
+    onDelete: (id, opts) => {
+      calls.deleted = { groupId: id, alsoDeleteSessions: !!opts?.alsoDeleteSessions }
     },
     dialogs: {
       askPrompt: (cfg) => {
@@ -136,7 +138,37 @@ describe('buildGroupContextMenuItems', () => {
     expect(calls.confirm!.title).toBe('Delete group?')
     expect(calls.confirm!.confirmLabel).toBe('Delete')
     expect(calls.confirm!.destructive).toBe(true)
-    void calls.confirm!.onConfirm()
-    expect(calls.deleted).toBe('g1')
+    void calls.confirm!.onConfirm(false)
+    expect(calls.deleted).toEqual({ groupId: 'g1', alsoDeleteSessions: false })
+  })
+
+  it('Delete offers the opt-in "Also delete…" checkbox, unchecked by default', () => {
+    const { items, calls } = build()
+    items.find((i) => i.label === 'Delete group')!.onClick!()
+    expect(calls.confirm!.checkboxLabel).toBe('Also delete the 2 sessions in this group')
+    // Unchecked by default: deleting a group must not take sessions with it
+    // unless the user says so.
+    expect(calls.confirm!.checkboxDefaultChecked).toBe(false)
+  })
+
+  it('Delete checkbox label pluralizes for a single member', () => {
+    const { items, calls } = build({ group: { id: 'g1', name: 'My Group', sessionIds: ['a'] } })
+    items.find((i) => i.label === 'Delete group')!.onClick!()
+    expect(calls.confirm!.checkboxLabel).toBe('Also delete the 1 session in this group')
+  })
+
+  it('ticking the checkbox asks the caller to delete the members too', () => {
+    const { items, calls } = build()
+    items.find((i) => i.label === 'Delete group')!.onClick!()
+    void calls.confirm!.onConfirm(true)
+    expect(calls.deleted).toEqual({ groupId: 'g1', alsoDeleteSessions: true })
+  })
+
+  it('an empty group gets no checkbox (nothing to delete)', () => {
+    const { items, calls } = build({ group: { id: 'g1', name: 'My Group', sessionIds: [] } })
+    items.find((i) => i.label === 'Delete group')!.onClick!()
+    expect(calls.confirm!.checkboxLabel).toBeUndefined()
+    void calls.confirm!.onConfirm(false)
+    expect(calls.deleted).toEqual({ groupId: 'g1', alsoDeleteSessions: false })
   })
 })

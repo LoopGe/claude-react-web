@@ -7,7 +7,7 @@ import { flushSync } from 'react-dom'
 import { SessionList } from './components/SessionList'
 import { SessionNavStrip, SessionNavTabGhost, SessionNavChipGhost } from './components/SessionNavStrip'
 import { SessionContextMenu } from './components/session-list/SessionContextMenu'
-import { buildGroupContextMenuItems, type GroupMenuDialogs } from './components/session-list/groupMenuItems'
+import { buildGroupContextMenuItems, type GroupDeleteHandler, type GroupMenuDialogs } from './components/session-list/groupMenuItems'
 import { ContextMenu } from './components/ContextMenu'
 import type { SessionDeleteHandler, SessionDeleteOptions } from './components/session-delete-menu'
 import { closeAllContextMenus } from './hooks/floating-surface-registry'
@@ -258,7 +258,7 @@ function StripGroupMenu({ anchor, group, groups, maxGroupSize, onMove, onNewSess
   onMove: (groupId: string, direction: 'up' | 'down') => void
   onNewSession: (groupId: string) => void
   onRename: (groupId: string, name: string) => void
-  onDelete: (groupId: string) => void
+  onDelete: GroupDeleteHandler
   dialogs: GroupMenuDialogs
   onClose: () => void
 }) {
@@ -3873,45 +3873,55 @@ export function App() {
 
   // --- Session group management ----------------------------------------------
 
-  /** Delete a group. Orphaned sessions automatically become ungrouped
-   *  (they'll appear in the sidebar's "Ungrouped" section). Offers an
-   *  Undo affordance so an accidental click on the destructive menu item
-   *  is recoverable for ~6s. */
-  const handleDeleteGroup = useCallback(
-    (groupId: string) => {
-      type DeletedSnapshot = { group: typeof groups[number]; collapsed: boolean }
-      // Capture the to-be-deleted group's state before mutating. We don't
-      // close over `groups` here (it would re-render-bind every dependency
-      // change) — read via functional setter to get the freshest value.
-      const snapshotRef: { current: DeletedSnapshot | null } = { current: null }
-      setGroups((prev) => {
-        const g = prev.find((x) => x.id === groupId)
-        if (!g) return prev
-        snapshotRef.current = { group: g, collapsed: !!collapsedGroups[groupId] }
-        return prev.filter((x) => x.id !== groupId)
-      })
+  /** Delete a group. Its members fall back to the sidebar's "Ungrouped"
+   *  section by default; the confirm dialog's opt-in checkbox
+   *  (`alsoDeleteSessions`) instead sends each LIVE member through
+   *  handleDelete — the same server DELETE + exit animation as a normal
+   *  session delete. Only the group-only path offers Undo: once sessions are
+   *  deleted there is nothing local to restore. */
+  const handleDeleteGroup = useCallback<GroupDeleteHandler>(
+    (groupId, opts) => {
+      // Read the target group from groupsRef SYNCHRONOUSLY: setGroups's updater
+      // runs on React's schedule (an async confirm callback isn't an event
+      // handler, so there's no eager eager-state pass), and a snapshot captured
+      // inside it would still be null on the very next line — which silently
+      // skipped the Undo toast and the "also delete the sessions" branch.
+      const group = groupsRef.current.find((g) => g.id === groupId)
+      if (!group) return
+      const collapsed = !!collapsedGroups[groupId]
+      setGroups((prev) => prev.filter((x) => x.id !== groupId))
       setCollapsedGroups((prev) => {
         if (!(groupId in prev)) return prev
         const next = { ...prev }
         delete next[groupId]
         return next
       })
-      const restored = snapshotRef.current
-      if (restored) {
-        toast.success(`Deleted group "${restored.group.name}"`, {
-          actionLabel: 'Undo',
-          durationMs: 6000,
-          onClick: () => {
-            setGroups((prev) => {
-              if (prev.some((g) => g.id === restored.group.id)) return prev
-              return [...prev, restored.group]
-            })
-            if (restored.collapsed) {
-              setCollapsedGroups((prev) => ({ ...prev, [restored.group.id]: true }))
-            }
-          },
-        })
+      if (opts?.alsoDeleteSessions) {
+        // Only live members: sessionIds can still carry ids another tab
+        // already deleted, and DELETING a dead id would just toast a 404.
+        const live = new Set(sessionsRef.current.map((s) => s.id))
+        const victims = group.sessionIds.filter((id) => live.has(id))
+        for (const id of victims) handleDeleteRef.current(id)
+        toast.success(
+          victims.length > 0
+            ? `Deleted group "${group.name}" and ${victims.length} session${victims.length === 1 ? '' : 's'}`
+            : `Deleted group "${group.name}"`,
+        )
+        return
       }
+      toast.success(`Deleted group "${group.name}"`, {
+        actionLabel: 'Undo',
+        durationMs: 6000,
+        onClick: () => {
+          setGroups((prev) => {
+            if (prev.some((g) => g.id === group.id)) return prev
+            return [...prev, group]
+          })
+          if (collapsed) {
+            setCollapsedGroups((prev) => ({ ...prev, [group.id]: true }))
+          }
+        },
+      })
     },
     [setGroups, setCollapsedGroups, collapsedGroups, toast],
   )

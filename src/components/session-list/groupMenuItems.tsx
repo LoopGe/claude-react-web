@@ -19,7 +19,11 @@ export interface GroupMenuDialogs {
     message: React.ReactNode
     confirmLabel: string
     destructive?: boolean
-    onConfirm: () => void | Promise<void>
+    /** Uncontrolled opt-in checkbox — the dialog hands the live value to
+     *  onConfirm so the builder stays stateless. */
+    checkboxLabel?: string
+    checkboxDefaultChecked?: boolean
+    onConfirm: (checkboxChecked: boolean) => void | Promise<void>
   }) => void
   askPrompt: (config: {
     title: string
@@ -30,6 +34,10 @@ export interface GroupMenuDialogs {
     onConfirm: (value: string) => void | Promise<void>
   }) => void
 }
+
+/** Delete a group. `alsoDeleteSessions` mirrors the confirm dialog's opt-in
+ *  checkbox: when false (the default) the sessions survive as ungrouped. */
+export type GroupDeleteHandler = (groupId: string, opts?: { alsoDeleteSessions?: boolean }) => void
 
 export function buildGroupContextMenuItems(opts: {
   group: SessionGroup
@@ -43,11 +51,17 @@ export function buildGroupContextMenuItems(opts: {
   onNewSession: (groupId: string) => void
   /** Called with the NEW name after the rename prompt confirms. */
   onRename: (groupId: string, name: string) => void
-  onDelete: (groupId: string) => void
+  onDelete: GroupDeleteHandler
   dialogs: GroupMenuDialogs
 }): ContextMenuItem[] {
   const { group, canMoveUp, canMoveDown, maxGroupSize, onMove, onNewSession, onRename, onDelete, dialogs } = opts
   const full = group.sessionIds.length >= maxGroupSize
+  // Deleting a group never deletes its sessions by default — they fall back to
+  // the sidebar's Ungrouped section. The opt-in checkbox is the ONE way to
+  // take the members with it, so "Delete group" can mean either and the copy
+  // says which. Hidden for an empty group (nothing to delete).
+  const memberCount = group.sessionIds.length
+  const memberLabel = `${memberCount} session${memberCount === 1 ? '' : 's'}`
   return [
     {
       label: full
@@ -94,11 +108,20 @@ export function buildGroupContextMenuItems(opts: {
       onClick: () => {
         dialogs.askConfirm({
           title: 'Delete group?',
-          message: <p>Delete &ldquo;{group.name}&rdquo;? Sessions in this group will not be deleted.</p>,
+          message: (
+            <p>
+              Delete &ldquo;{group.name}&rdquo;?
+              {memberCount > 0
+                ? ` Its ${memberLabel} will move to Ungrouped unless you delete them below.`
+                : ' The group is empty.'}
+            </p>
+          ),
           confirmLabel: 'Delete',
           destructive: true,
-          onConfirm: async () => {
-            onDelete(group.id)
+          checkboxLabel: memberCount > 0 ? `Also delete the ${memberLabel} in this group` : undefined,
+          checkboxDefaultChecked: false,
+          onConfirm: async (alsoDeleteSessions) => {
+            onDelete(group.id, { alsoDeleteSessions: !!alsoDeleteSessions })
           },
         })
       },

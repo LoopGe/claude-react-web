@@ -14,7 +14,7 @@ import { useToast } from '../hooks/useToast'
 import type { NewSessionForm, SessionGroup, SessionInfo, SidebarSection } from '../types'
 import { NewSessionDialog } from './session-list/NewSessionDialog'
 import { SessionContextMenu } from './session-list/SessionContextMenu'
-import { buildGroupContextMenuItems } from './session-list/groupMenuItems'
+import { buildGroupContextMenuItems, type GroupDeleteHandler } from './session-list/groupMenuItems'
 import { SessionCard } from './session-list/SessionCard'
 import { CreateMenuButton } from './CreateMenuButton'
 import { HoverHint } from './HoverHint'
@@ -181,8 +181,9 @@ interface Props {
   onActivateGroup: (groupId: string) => void
   /** Create a new empty group and return its id. */
   onCreateGroup: (name: string) => string
-  /** Permanently delete a group (orphaned sessions move to "default"). */
-  onDeleteGroup: (groupId: string) => void
+  /** Delete a group. Members fall back to "Ungrouped" unless the confirm
+   *  dialog's opt-in checkbox asks to delete them too. */
+  onDeleteGroup: GroupDeleteHandler
   /** Rename an existing group. */
   onRenameGroup: (groupId: string, name: string) => void
   /** Move a session to a group (exclusive — removes from current group). */
