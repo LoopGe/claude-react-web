@@ -905,20 +905,6 @@ export interface PumpDeps {
    *  terminated, don't end subscribers). If it returns false or throws,
    *  fall through to normal termination. */
   autoResume?: (session: Session) => Promise<boolean>
-  /** When true, a session whose CLI crashed (session.lastCrash set by
-   *  handleProcessExit) is routed to `attemptCrashRecovery` instead of
-   *  immediate termination. The ladder re-resumes in-place until
-   *  maxCrashRecovery is exhausted, then gives up (the client offers the
-   *  user Resume / Fork-from-last-completed — no automatic fork). */
-  crashRecovery?: boolean
-  /** Crash-recovery ladder. Called from cleanupPump when `session.lastCrash`
-   *  is set and `crashRecovery` is enabled. Returns true if the session was
-   *  re-spawned in-place or terminated via the give-up path (which broadcasts
-   *  the terminated update + pushes a terminal error), so cleanupPump skips
-   *  its generic termination tail. Returns false only when the session is
-   *  already gone / terminated / clearing — cleanupPump then runs its generic
-   *  tail (a no-op for a removed session). */
-  attemptCrashRecovery?: (session: Session) => Promise<boolean>
   /** Record a successfully-completed turn's anchor (the uuid of its last
    *  main-thread assistant message) to the turn-anchor sidecar. Used by
    *  the "discard messages from here onward" feature to mark legal cut
@@ -2033,30 +2019,22 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
     }
     log.info(`[session ${session.id}] pump ended normally d${msgCount} messages processed`)
   } catch (err) {
-    // When the CLI crashed, handleProcessExit already recorded lastCrash,
-    // set session.error, and broadcast a "recovering" notice. Don't overwrite
-    // that with the iterator's abort/exit error or double-broadcast — let
-    // cleanupPump drive the recovery ladder from the lastCrash marker.
-    if (session.lastCrash) {
-      log.warn(`[session ${session.id}] pump broke after CLI crash — deferring to recovery ladder`)
-    } else {
-      session.error = err instanceof Error ? err.message : String(err)
-      // Log with full context — the message alone often omits the stack
-      // frame that points at the real culprit (e.g. missing API key,
-      // model name typo, CLI subprocess failed to spawn).
-      log.error(`[session ${session.id}] pump error after ${msgCount} messages:`, err)
-      // Broadcast a synthetic error message so subscribers know what happene?.
-      const synthetic: SDKMessage = {
-        type: 'system',
-        subtype: 'error',
-        error: session.error,
-        uuid: randomUUID(),
-        session_id: session.id,
-        receivedAt: Date.now(),
-      } as unknown as SDKMessage
-      for (const sub of session.subscribers.values()) {
-        try { sub.push(synthetic) } catch { /* subscriber dead — skip */ }
-      }
+    session.error = err instanceof Error ? err.message : String(err)
+    // Log with full context — the message alone often omits the stack
+    // frame that points at the real culprit (e.g. missing API key,
+    // model name typo, the provider failed to start).
+    log.error(`[session ${session.id}] pump error after ${msgCount} messages:`, err)
+    // Broadcast a synthetic error message so subscribers know what happened.
+    const synthetic: SDKMessage = {
+      type: 'system',
+      subtype: 'error',
+      error: session.error,
+      uuid: randomUUID(),
+      session_id: session.id,
+      receivedAt: Date.now(),
+    } as unknown as SDKMessage
+    for (const sub of session.subscribers.values()) {
+      try { sub.push(synthetic) } catch { /* subscriber dead — skip */ }
     }
   } finally {
     await cleanupPump(session, deps, myHandle)
@@ -2114,21 +2092,6 @@ async function cleanupPump(session: Session, deps: PumpDeps, pumpHandle: Provide
     // When the Query exits cleanly (no error), try auto-resume first.
     // This keeps the session alive transparently — the CLI subprocess
     // likely exited due to idle timeout, not user intent.
-    if (session.lastCrash && deps.crashRecovery && deps.attemptCrashRecovery) {
-      // CLI crash (non-clean exit): try the recovery ladder before giving
-      // up. Every attempt re-resumes in-place (transient crashes + tail
-      // corruption); when the budget is exhausted the session terminates
-      // with the transient crash reason so the UI offers Resume /
-      // Fork-from-last-completed. Returns true if re-spawned/handled — skip
-      // termination.
-      try {
-        const recovered = await deps.attemptCrashRecovery(session)
-        if (recovered) return
-      } catch (resumeErr) {
-        log.error(`[session ${session.id}] crash recovery threw, falling back to termination:`, resumeErr)
-      }
-      // Fall through to termination tail (give-up or ladder exhausted).
-    }
     if (!session.error && deps.autoResume) {
       try {
         const resumed = await deps.autoResume(session)
@@ -2139,13 +2102,10 @@ async function cleanupPump(session: Session, deps: PumpDeps, pumpHandle: Provide
     }
 
     session.running = false
-    session.recovering = false
-    session.lastCrash = undefined
     session.terminated = true
-    // This is the other dead end for task records, reached through a CLEAN
-    // exit that declined to resume (an error was set, or autoResume was
-    // exhausted / threw) rather than through a crash. Same reasoning as the
-    // crash path in handleProcessExit: the CLI is gone, so no Stop hook and no
+    // This is the dead end for task records, reached through an exit that
+    // declined to resume (an error was set, or autoResume was exhausted /
+    // threw). The provider is gone, so no Stop hook and no
     // completion frame will ever settle what is left in the map, and a
     // `running` record would spin in the TasksPanel for the rest of the
     // session's life. Runs before endAllSubscribers so the snapshot reaches
@@ -2160,9 +2120,8 @@ async function cleanupPump(session: Session, deps: PumpDeps, pumpHandle: Provide
       try { deps.recordTasksSnapshot?.(session.id) }
       catch (err) { log.warn(`[session ${session.id}] recordTasksSnapshot threw: ${err}`) }
     }
-    // Only set terminatedReason if it hasn't already been set by
-    // handleProcessExit (which provides more specific values like
-    // 'process_killed' or 'process_exited').
+    // Only set terminatedReason if a more specific one was already stamped
+    // upstream (e.g. 'stuck' by the health monitor's force-unload).
     if (!session.terminatedReason) {
       session.terminatedReason = session.error ? 'query_error' : 'query_ended'
     }

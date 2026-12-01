@@ -193,12 +193,11 @@ describe('SessionNavStrip', () => {
     expect(container.querySelectorAll('.session-nav-dot')).toHaveLength(1)
   })
 
-  it('pulses a crash-recovering session like a working one', () => {
-    // recovering has working=false — the whole-tab pulse and the dot must
-    // still fire, matching the sidebar card (statusClass folds recovering
-    // into 'working'); otherwise the tab renders unmarked mid-recovery.
+  it('pulses a working session on the tab and its dot', () => {
+    // The whole-tab pulse and the dot must both fire, matching the sidebar
+    // card (statusClass folds an active turn into 'working').
     const sections: SidebarSection[] = [
-      { kind: 'ungrouped', sessions: [makeSession({ id: 's1', recovering: true })] },
+      { kind: 'ungrouped', sessions: [makeSession({ id: 's1', working: true })] },
     ]
     const { container } = renderStrip(sections)
     expect(container.querySelector<HTMLElement>('.session-nav-tab')!.classList.contains('working')).toBe(true)

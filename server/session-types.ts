@@ -523,32 +523,15 @@ export interface Session {
    *  reply — and when a result carries no user-visible text (empty
    *  background-task bookends, error results). Runtime-only: never persisted. */
   lastTurnSummary?: string
-  /** CLI crash context recorded by handleProcessExit when a subprocess exits
-   *  non-cleanly (non-zero code / signal / killed). Acts as the discriminator
-   *  that routes cleanupPump into the crash-recovery ladder instead of the
-   *  clean-idle autoResume path or immediate termination. Cleared on a
-   *  successful in-place recovery (Step 1) so a subsequent clean idle-exit
-   *  falls back to autoResume; the next crash re-sets it. Runtime-only. */
-  lastCrash?: {
-    code: number | null
-    signal: NodeJS.Signals | null
-    killed: boolean
-    spawnError?: { code?: string; message: string }
-  }
-  /** True while the crash-recovery ladder is mid-flight (between a crash and
-   *  either a successful respawn or give-up). checkStuck() skips recovering
-   *  sessions so the 60s GC can't force-unload one mid-ladder. Runtime-only. */
-  recovering?: boolean
   /** uuid of the most recent `assistant` message (updated on every assistant
    *  msg). Used to promote `lastSafeResumeUuid` when a turn completes.
    *  Runtime-only. */
   lastAssistantUuid?: string
   /** uuid of the last assistant message belonging to a *successfully
    *  completed* turn (promoted from `lastAssistantUuid` when a `result`
-   *  subtype==='success' lands). Was the anchor for crash-recovery Step 2's
-   *  auto-fork; that auto-fork is gone, so nothing forks from here anymore —
-   *  the manual "Fork from last completed turn" button resolves its anchor
-   *  from the turn-anchor sidecar instead. Kept because the pump still
+   *  subtype==='success' lands). Nothing forks from here — the manual
+   *  "Fork from last completed turn" button resolves its anchor from the
+   *  turn-anchor sidecar instead. Kept because the pump still
    *  promotes it (cheap) and history-reader mirrors its success-only
    *  semantics. undefined when no turn has completed (the first-turn-crash
    *  floor). Runtime-only. */
@@ -899,7 +882,7 @@ function endAndClear<T extends { end(): void }>(
 
 /** End every live subscriber (messages, permissions, context-usage, — and
  *  clear the collections so no dangling references prevent GC.
- *  Shared across handleProcessExit, cleanupPump, and unload. */
+ *  Shared across cleanupPump and unload. */
 export function endAllSubscribers(s: Session): void {
   endAndClear(s.subscribers)
   endAndClear(s.permissionSubscribers)
@@ -953,24 +936,6 @@ export interface SessionManagerOptions {
   /** When true, sessions automatically re-spawn their Query after a
    *  clean exit (idle timeout). Default true in production, false in tests. */
   autoResume?: boolean
-  /** When true, a CLI subprocess crash (non-zero exit / signal / killed)
-   *  triggers a bounded recovery ladder before marking the session
-   *  terminated: every attempt re-resumes the same id (handles transient
-   *  crashes and tail corruption — the CLI self-heals partial trailing
-   *  lines). When the attempt budget (`maxCrashRecovery`) is exhausted the
-   *  session terminates with the transient crash reason so the UI shows the
-   *  Resume / Fork-from-last-completed choice banner — there is no automatic
-   *  fork. spawn-failures (missing binary) and first-turn crashes (no
-   *  completed turn to resume from) bypass the ladder and terminate. Default
-   *  true in production, false in tests. */
-  crashRecovery?: boolean
-  /** Max in-place resume attempts per crash episode before giving up. Every
-   *  attempt is Step 1 (re-resume the same session id); there is no auto-fork.
-   *  With N, the first N crashes in-place-resume and the (N+1)th terminates
-   *  with the transient crash reason (`canRetryResume`) so the UI offers the
-   *  user Resume / Fork-from-last-completed. Default 2 (two in-place resumes,
-   *  third crash shows the banner); raising it adds more in-place resumes. */
-  maxCrashRecovery?: number
   /** How long delete() waits for the session's op lock before running
    *  anyway. Default DELETE_LOCK_MAX_WAIT_MS; tests shorten it. */
   deleteLockMaxWaitMs?: number

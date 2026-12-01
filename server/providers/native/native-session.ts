@@ -5156,7 +5156,7 @@ export class NativeSession implements NativeSessionCore {
     this.sessionAbort.abort(new Error('aborted'))
   }
 
-  async destroy(reason?: string): Promise<void> {
+  async destroy(): Promise<void> {
     if (this._closed) return
     this._closed = true
     this.opts.readState.clear()
@@ -5179,10 +5179,8 @@ export class NativeSession implements NativeSessionCore {
         clearTimeout(timer)
       }
     }
-    // Crash recovery transfers pending input to respawnInPlace; keep its FIFO
-    // and leases while the _closed checks above stop the old pump. Every other
-    // teardown withdraws that input before releasing its lease.
-    if (reason !== 'crash-recovery') this.drainQueued()
+    // Teardown withdraws pending input before releasing its lease.
+    this.drainQueued()
     // Abort first, then close: closeAll aborts every record synchronously, so
     // a hung handshake / in-flight call cannot hold teardown open. Idempotent.
     await this.mcp?.closeAll()

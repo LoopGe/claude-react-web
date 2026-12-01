@@ -30,7 +30,7 @@ describe('SessionHealthMonitor', () => {
   it('escalated force-unload passes terminated (not terminate)', () => {
     vi.useFakeTimers()
     const unload = vi.fn(async () => {})
-    const s = { running: true, terminated: false, exiting: false, recovering: false,
+    const s = { running: true, terminated: false,
       pendingTurns: 1, pending: new Map(), lastActivityAt: 0,
       history: [], subagentHistory: [], handle: {}, subscribers: new Map() } as unknown as Session
     const monitor = new SessionHealthMonitor({

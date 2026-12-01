@@ -23,7 +23,6 @@ export type ErrorCardKind = 'dormant' | 'terminated'
 export interface ErrorCardSession {
   running: boolean
   terminated: boolean
-  recovering?: boolean
   canRetryResume?: boolean
   error?: string
   /** Current workspace — the picker's value. */
@@ -52,15 +51,12 @@ function errorSentence(error: string): string {
 }
 
 /** Non-null exactly when the session has an error worth showing as a card.
- *  Live and recovering sessions keep their UI instead: a running session
- *  carrying a stale error (session-status.ts's 'err' state) must keep its
- *  transcript and composer, and a recovering session's paired ephemeral
- *  crash-recovery notices ("recovering" / "recovered") only resolve for
- *  live subscribers — the transcript view (and its SessionSynchronizer
- *  subscription) must stay mounted through the window. */
+ *  A live session keeps its UI instead: a running session carrying a stale
+ *  error (session-status.ts's 'err' state) must keep its transcript and
+ *  composer. */
 export function errorCardState(session: ErrorCardSession): { kind: ErrorCardKind; error: string } | null {
   if (!session.error) return null
-  if (session.running || session.recovering) return null
+  if (session.running) return null
   return { kind: session.terminated ? 'terminated' : 'dormant', error: session.error }
 }
 

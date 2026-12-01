@@ -136,7 +136,6 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
       mpStore: opts.mpStore,
       agentStore: opts.agentDefinitionStore,
       autoResume: true,
-      crashRecovery: true,
     })
   const app = new Hono()
 

@@ -26,7 +26,7 @@ vi.mock('./session-list/ProjectPicker', () => ({
 describe('errorCardState', () => {
   it('returns null when the session has no error', () => {
     expect(errorCardState({ running: false, terminated: true, error: undefined })).toBeNull()
-    expect(errorCardState({ running: false, terminated: false, recovering: true, error: '' })).toBeNull()
+    expect(errorCardState({ running: false, terminated: false, error: '' })).toBeNull()
   })
 
   it('returns null for a running session carrying a stale error, keeping its live UI', () => {
@@ -49,9 +49,6 @@ describe('errorCardState', () => {
     })
   })
 
-  it('returns null for a recovering session — its paired crash-recovery notices must resolve live', () => {
-    expect(errorCardState({ running: true, terminated: false, recovering: true, error: 'boom' })).toBeNull()
-  })
 })
 
 describe('SessionBody', () => {
@@ -167,18 +164,16 @@ describe('SessionBody', () => {
     expect(screen.getByText(/Use .Fork from last completed turn. below to continue/)).toBeTruthy()
   })
 
-  it('keeps children mounted for a recovering session so its paired crash-recovery notices resolve', () => {
-    // The server's "正在尝试自动恢复… / 已从崩溃恢复" notice pair is pushed to
-    // live subscribers only — unmounting the transcript view (and its
-    // SessionSynchronizer subscription) strands the first row without its
-    // resolution.
+  it('keeps children mounted for a running session carrying a stale error', () => {
+    // A live session's transcript view (and its SessionSynchronizer
+    // subscription) must stay mounted — the error belongs in the status dot,
+    // not in a card that would replace the conversation.
     render(
-      <SessionBody session={{ running: true, terminated: false, recovering: true, error: 'cli crashed' }}>
+      <SessionBody session={{ running: true, terminated: false, error: 'upstream hiccup' }}>
         <div data-testid="msgs">messages</div>
       </SessionBody>,
     )
     expect(screen.getByTestId('msgs')).toBeTruthy()
-    expect(screen.queryByText('Recovering session…')).toBeNull()
   })
 
   it('shows the resuming spinner instead of the card while a resume is in flight', () => {

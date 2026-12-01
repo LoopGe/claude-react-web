@@ -227,8 +227,8 @@ export { HttpError } from './errors.js'
 /** `terminatedReason` values that reflect a transient process/query failure
  *  rather than a true terminal state. The SDK transcript may still be intact
  *  on disk, so `resume()` defers to the `hasSdkTranscript` probe instead of
- *  hard-410-ing — auto-recovery may have failed (crash ladder exhausted) even
- *  though the conversation data is perfectly recoverable.
+ *  hard-410-ing — a turn may have failed even though the conversation data is
+ *  perfectly recoverable.
  *
  *  Truly-terminal reasons keep the 410: `deleted` (user intent), and
  *  `transcript_missing` / `crash_recovered_fork` (the data is genuinely gone
@@ -1040,18 +1040,6 @@ export class SessionManager {
   private subagentHistoryCap: number
   private forwardSubagentText: boolean
   private autoResumeEnabled: boolean
-  private crashRecoveryEnabled: boolean
-  /** Max crash-recovery attempts per crash episode before giving up.
-   *  Every attempt is Step 1: an in-place `--resume <id>`. There is no
-   *  automatic fork. When the counter reaches `maxCrashRecovery` the ladder
-   *  gives up: the session terminates with the (transient) crash reason and
-   *  the client shows a Resume / Fork-from-last-completed choice banner for
-   *  the USER to decide. Default 2 = two automatic in-place resumes, then
-   *  give-up. Raising it adds more in-place resumes before the banner, not
-   *  forks. Tighter than autoResume's 20 because each attempt spawns a CLI
-   *  that may crash again, and the user should take over after a couple of
-   *  failures. Configurable via SessionManagerOptions.maxCrashRecovery. */
-  private maxCrashRecovery: number
   /** delete()'s bound on queueing for the op lock (see DELETE_LOCK_MAX_WAIT_MS). */
   private readonly deleteLockMaxWaitMs: number
   /** Permanent delete's bound on waiting for the transcript title write and
@@ -1286,8 +1274,6 @@ export class SessionManager {
       return n
     })
     this.autoResumeEnabled = opts.autoResume ?? false
-    this.crashRecoveryEnabled = opts.crashRecovery ?? false
-    this.maxCrashRecovery = opts.maxCrashRecovery ?? 2
     this.deleteLockMaxWaitMs = opts.deleteLockMaxWaitMs ?? DELETE_LOCK_MAX_WAIT_MS
     this.permanentDeleteWaitMs = opts.permanentDeleteWaitMs ?? PERMANENT_DELETE_WAIT_MS
     this.modelSwitchRetryDelayMs = opts.modelSwitchRetryDelayMs ?? MODEL_SWITCH_RETRY_DELAY_MS
@@ -1426,9 +1412,9 @@ export class SessionManager {
 
   /** Push a synthetic system/error notice to a session's live subscribers.
    *  Ephemeral — NOT entered into the history ring (so it doesn't survive
-   *  replay/refresh); used for transient lifecycle notices (recovering,
-   *  recovered, forked) and the terminal crash error. Centralized so the
-   *  frame shape can't drift across the half-dozen call sites. */
+   *  replay/refresh); used for transient lifecycle notices (e.g. a failed
+   *  auto-resume's undelivered input). Centralized so the frame shape can't
+   *  drift across call sites. */
   private broadcastSystemNotice(session: Session, text: string): void {
     const msg: SDKMessage = {
       type: 'system',
@@ -1493,36 +1479,6 @@ export class SessionManager {
     })
   }
 
-  /** Terminate a crashed session immediately: the legacy non-recovery path
-   *  for crashes when crashRecovery is disabled. Also the final state
-   *  written when the recovery ladder gives up (called from cleanupPump's
-   *  termination tail). Kept as a helper so the immediate and give-up paths
-   *  stay identical. */
-  private terminateCrashedSession(
-    s: Session,
-    reason: string,
-    errorMsg: string,
-  ): void {
-    s.running = false
-    s.recovering = false
-    s.terminated = true
-    s.terminatedReason = reason
-    s.error = errorMsg
-    s.lastCrash = undefined
-    s.pendingTurns = 0
-    s.workingSince = undefined
-    s.turnActive = false
-    this.permBroker.denyAll(s)
-    this.elicitBroker.cancelAll(s)
-    this.dialogBroker.cancelAll(s)
-    // Terminal give-up: the writer-queued prompts are abandoned — release their
-    // attachment leases so the uploads are not stranded (spec §10).
-    this.releaseWriterQueuedLeases(s.id)
-    this.broadcastSystemNotice(s, errorMsg)
-    endAllSubscribers(s)
-    this.persist(s)
-    this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-  }
 
   /** Write the current in-memory state of a session into the persistence
    *  store and broadcast an update to global subscribers. No-op when no
@@ -4046,20 +4002,6 @@ export class SessionManager {
     }
   }
 
-  /** Release the attachment send leases of writer-queued (queued-not-published)
-   *  prompts and drain them (spec §10). The host-queue lease release paths only
-   *  cover the provider handle queue; on terminal crash-recovery failure the
-   *  writer queue is a second home whose leases would otherwise strand the
-   *  uploads (409 on deletion forever). The durable input states remain for
-   *  manual recovery; recovery re-resolves attachments if the user resumes. */
-  private releaseWriterQueuedLeases(sessionId: string): void {
-    const ops = this.transcriptWriters.get(sessionId)?.drainQueued() ?? []
-    for (const op of ops) {
-      const u = (op.payload as { uuid?: unknown }).uuid
-      if (typeof u === 'string') this.releaseAttachmentLeasesForUuid(sessionId, u)
-    }
-    this.uploadStore?.attachmentReferences.setPendingInputReferences(sessionId, [])
-  }
 
   private releaseAllAttachmentLeases(sessionId: string): void {
     const messages = this.attachmentSendLeases.get(sessionId)
@@ -4653,13 +4595,6 @@ export class SessionManager {
     // User is actively interacting — reset the auto-resume counter so a
     // future idle timeout gets fresh attempts.
     this.autoResumeCounts.delete(s)
-    // NOTE: crash-recovery counts are intentionally NOT reset here. Resetting
-    // on every user message would defeat the ladder for a poisonous turn that
-    // crashes the CLI on the model's response (but loads fine on resume):
-    // each send would reset the counter, so the cycle stayed in-place forever
-    // and never exhausted into the give-up banner. The ladder resets only on
-    // proven health (a clean idle-autoResume after recovery — see
-    // autoResume()).
     // Invalidate the stored recap — a new message means it's stale.
     // The next idle window triggers a fresh generation.
     this.recapManager.invalidate(s.id)
@@ -6521,11 +6456,9 @@ export class SessionManager {
   /** Relocate a session's workspace (e.g. the project directory was moved).
    *  Dormant and between-process states only: a live Query's subprocess keeps
    *  its original cwd, so a genuinely running session must be slept first —
-   *  otherwise metadata and the process silently disagree. The recovering
-   *  window (no CLI alive) relocates in place — the pending in-place
-   *  respawn reads session.cwd fresh — and a terminated zombie lingering in
-   *  the live map is unloaded first so the dormant path owns the un-kill /
-   *  re-arm-resume semantics. Clears stale spawn_failed / transcript_missing
+   *  otherwise metadata and the process silently disagree. A terminated
+   *  zombie lingering in the live map is unloaded first so the dormant path
+   *  owns the un-kill / re-arm-resume semantics. Clears stale spawn_failed / transcript_missing
    *  state (updating the cwd is how a user recovers from a gone workspace)
    *  and the git anchors (repoRoot / gitStartSha belong to the OLD tree; the
    *  next spawn recaptures them against the new cwd). Worktree isolation is
@@ -6542,35 +6475,14 @@ export class SessionManager {
         throw new HttpError(400, workingDirMissingMsg(cwd))
       }
       const live = this.sessions.get(id)
-      // The "sleep it first" 409 exists only because a live CLI keeps the cwd
-      // it was spawned with. A RECOVERING session (the ladder is between
-      // attempts) has no CLI either — relocate it in place.
-      if (live && live.running && !live.recovering) {
+      // The "sleep it first" 409 exists only because a live provider keeps the
+      // cwd it was spawned with.
+      if (live && live.running) {
         throw new HttpError(
           409,
           `session ${id} is running — sleep it first, then change the workspace ` +
           `(a live CLI keeps the cwd it was spawned with)`,
         )
-      }
-      if (live && live.recovering) {
-        // Between processes: the pending in-place respawn reads session.cwd
-        // fresh (createSession's top-level cwd), so a change here re-targets
-        // it. Only workspace fields — the error / terminatedReason lifecycle
-        // belongs to the recovery ladder (its respawn tail clears the error,
-        // giveUp re-stamps it).
-        live.cwd = cwd
-        live.lastActivityAt = Date.now()
-        live.repoRoot = undefined
-        live.gitStartSha = undefined
-        live.worktree = undefined
-        this.persist(live)
-        void this.snapshotStore.remove(id)
-        // The relocate dropped the git anchors — capture them against the NEW
-        // workspace now (captureGitHead no-ops when set; its callbacks bail if
-        // the cwd changes again mid-capture). The next spawn() does this for
-        // the dormant path below; an in-place respawn never calls it.
-        this.captureGitHead(live)
-        return this.info(live)
       }
       if (live) {
         // Terminated zombie lingering in the live map: drop it and relocate
@@ -8654,8 +8566,8 @@ export class SessionManager {
     const s = this.sessions.get(id)
     if (!s) return
     if (!outcome.ok) {
-      // aborted = handle 销毁（unload / respawn / crash-recovery 的统一路
-      // 径）：supplement 已不可投递——清掉 in-flight 跟踪，否则残留 uuid 随
+      // aborted = handle 销毁（unload / respawn 的统一路径）：
+      // supplement 已不可投递——清掉 in-flight 跟踪，否则残留 uuid 随
       // 会话存活（终审 Important #2）。ring 条目保留无终态的 steeredAt，
       // 客户端按 orphan 规则渲染（spec §8.3）。
       s.steeredInFlight.delete(uuid)
@@ -11759,9 +11671,6 @@ export class SessionManager {
    *  (local !bash, doesn't touch the SDK handle). */
   private requireSendable(id: string): Session {
     const s = this.requireRunnable(id)
-    if (s.recovering) {
-      throw new HttpError(409, `session ${id} is recovering from a crash; retry shortly`)
-    }
     if (s.handoffAbort) {
       throw new HttpError(409, `session ${id} is handing off; retry when the new session is ready`)
     }
@@ -11777,14 +11686,9 @@ export class SessionManager {
    *  subprocess's stdin is closed once `running` flips to false, so a
    *  subsequent `supportedModels` / `getContextUsage` / etc. would otherwise
    *  throw `ProcessTransport is not ready for writing` from deep in the
-   *  SDK and end up as an unhandled error in the Hono router. Also blocks
-   *  during crash recovery: control ops (interrupt / setModel / etc.)
-   *  would route into the aborted handle and throw opaque errors. */
+   *  SDK and end up as an unhandled error in the Hono router. */
   private requireLive(id: string): Session {
     const s = this.require(id)
-    if (s.recovering) {
-      throw new HttpError(409, `session ${id} is recovering from a crash; retry shortly`)
-    }
     if (!s.running) {
       throw new HttpError(410, `session ${id} is not running`)
     }
@@ -11888,7 +11792,7 @@ export class SessionManager {
    *  them (including the `canRetryResume`/`profileName` derivations).
    *  Centralizing it here means the two projections can only differ in the
    *  fields that are GENUINELY live-only (fastModeState, compacting,
-   *  effortLevels, thinkingSupported, recovering, skillOverride, betas,
+   *  effortLevels, thinkingSupported, skillOverride, betas,
    *  sandbox — dormant sessions have no live Query to report these from)
    *  or computed differently (running/working/phase/recap/counts). */
   private projectSharedSessionFields(x: {
@@ -12006,7 +11910,6 @@ export class SessionManager {
         (s.handle as ProviderSessionHandle).steeringActive ??
         this.capsOf(s.provider).supportsSteering,
       running: s.running,
-      recovering: s.recovering,
       working: isWorking,
       workingSince: isWorking ? s.workingSince : undefined,
       // Background (async) subagents still in flight. The parent turn may
@@ -12245,8 +12148,6 @@ export class SessionManager {
         },
         isLive: (s) => this.sessions.get(s.id) === s,
         autoResume: this.autoResumeEnabled ? (s) => this.autoResume(s) : undefined,
-        crashRecovery: this.crashRecoveryEnabled,
-        attemptCrashRecovery: (s) => this.attemptCrashRecovery(s),
         // The pump's mutating-tool detector calls broadcaster.broadcastGitStatusChanged
         // through the debounce helper. `this` satisfies the SessionBroadcaster
         // interface (subscribeContextUsage, subscribeGitStatus, etc.).
@@ -12369,15 +12270,6 @@ export class SessionManager {
   /** Tracks consecutive auto-resume attempts per session. */
   private autoResumeCounts = new WeakMap<Session, number>()
 
-  /** Tracks consecutive crash-recovery attempts per session. Every attempt is
-   *  Step 1 (in-place resume); once the count reaches `maxCrashRecovery` the
-   *  ladder gives up and terminates with the transient crash reason (the client
-   *  then offers Resume / Fork-from-last-completed). Does NOT reset on user
-   *  messages (pushToSession) — a poisonous turn that crashes on response (but
-   *  loads fine on resume) must keep consuming the budget rather than looping
-   *  in-place forever. It resets only on a clean autoResume, which proves the
-   *  session is healthy. */
-  private crashRecoveryCounts = new WeakMap<Session, number>()
 
   /** Active background-subagent transcript watchers, keyed by session id →
    *  tool_use_id → stop(). The watcher polls the subagent's own transcript
@@ -12455,8 +12347,7 @@ export class SessionManager {
    *    unload            — internal primitive used under locks (clear, discard,
    *                        sleep, delete, resume) and by the health monitor /
    *                        shutdown; delete is its locked public entry.
-   *    CLI-event-driven  — autoResume, attemptCrashRecovery, crashRecoveryStep1,
-   *                        respawnInPlace, terminateCrashedSession,
+   *    CLI-event-driven  — autoResume, respawnInPlace,
    *                        reconcileTasksFromStopHook:
    *                        driven by the pump lifecycle and already guarded by
    *                        `clearing` / `terminated` / identity checks.
@@ -12467,7 +12358,7 @@ export class SessionManager {
    *  The one cross-context await is unload({ terminated: true }) awaiting the
    *  pump (delete, discard with deleteOriginal); the pump's teardown only
    *  reaches unlocked methods (PumpDeps: persist, autoResume,
-   *  attemptCrashRecovery, broadcasters, recorders), and that await is
+   *  broadcasters, recorders), and that await is
    *  additionally capped at 1 s by raceWithFallback. */
   private readonly opLock = new SessionOpLock()
 
@@ -12536,17 +12427,12 @@ export class SessionManager {
     }
     // Re-check liveness after the async buildResumeOpts — a concurrent
     // unload() (Delete / shutdown) may have removed the session, and clear()
-    // may have set `clearing` to drive its own respawn. Mirroring
-    // crashRecoveryStep1: returning true makes cleanupPump skip its
-    // termination tail in both cases (the session is either gone or being
-    // taken over by clear()).
+    // may have set `clearing` to drive its own respawn. Returning true makes
+    // cleanupPump skip its termination tail in both cases (the session is
+    // either gone or being taken over by clear()).
     if (!this.sessions.has(session.id) || session.terminated || session.clearing) return true
     await this.respawnInPlace(session, resumeOpts, 'auto-resume')
     this.autoResumeCounts.set(session, resumeCount + 1)
-    // A clean idle-autoResume means the session was healthy (the prior
-    // crash recovery, if any, succeeded) — reset the crash ladder so a
-    // future crash starts fresh with a full in-place budget.
-    this.crashRecoveryCounts.delete(session)
     return true
   }
 
@@ -12558,7 +12444,7 @@ export class SessionManager {
    *  fatal). The RESOLVED keys are re-stamped onto the options so snapshotMeta
    *  persists the self-healed set — unresolvable names leave the recorded
    *  selection after the respawn that dropped them. (spawn()-based paths
-   *  only: the respawnInPlace paths — autoResume / crash recovery / restart —
+   *  only: the respawnInPlace paths — autoResume / restart —
    *  never call snapshotMeta, so there the recorded set keeps a dead name
    *  until the next spawn()-based re-spawn.)
    *
@@ -12679,11 +12565,11 @@ export class SessionManager {
     }
   }
 
-  /** Build the SDK resume Options shared by autoResume (clean idle-exit)
-   *  and crash-recovery Step 1 (in-place resume after a crash). Centralized
-   *  so the two re-spawn paths can't drift on resume semantics — MCP
-   *  re-apply, Side Chat systemPrompt re-injection, skill policy, beta
-   *  flags, canUseTool. Async because MCP OAuth tokens may need refreshing. */
+  /** Build the SDK resume Options for autoResume (clean idle-exit) and the
+   *  other re-spawn paths. Centralized so they can't drift on resume
+   *  semantics — MCP re-apply, Side Chat systemPrompt re-injection, skill
+   *  policy, beta flags, canUseTool. Async because MCP OAuth tokens may need
+   *  refreshing. */
   private async buildResumeOpts(session: Session): Promise<Options> {
     const resumeOpts: Options = {
       resume: session.id,
@@ -12739,19 +12625,17 @@ export class SessionManager {
     return resumeOpts
   }
 
-  /** Re-spawn a session's Query in-place on the SAME id (resume). Shared by
-   *  autoResume and crash-recovery Step 1. Destroys the old handle, creates a
-   *  fresh one, resets the runtime state, and starts a new pump.
+  /** Re-spawn a session's Query in-place on the SAME id (resume). Used by
+   *  autoResume. Destroys the old handle, creates a fresh one, resets the
+   *  runtime state, and starts a new pump.
    *
-   *  Clears `error` / `terminatedReason` / `lastCrash` so the recovered
-   *  session is indistinguishable from a healthy one: a stale crash error
-   *  would otherwise make the NEXT clean idle-exit trip `!session.error &&
-   *  autoResume` = false and terminate the recovered session, and info()
-   *  would show a stale error badge.
+   *  Clears `error` / `terminatedReason` so the resumed session is
+   *  indistinguishable from a healthy one: a stale error would otherwise make
+   *  the NEXT clean idle-exit trip `!session.error && autoResume` = false and
+   *  terminate the resumed session, and info() would show a stale error badge.
    *
    *  Throws if createSession fails — callers wrap per their semantics
-   *  (autoResume lets it propagate to cleanupPump; crash-recovery catches
-   *  and gives up). */
+   *  (autoResume lets it propagate to cleanupPump). */
   private async respawnInPlace(session: Session, resumeOpts: Options, destroyReason: string): Promise<void> {
     if (this.isSessionDeleteTombstoned(session.id)) {
       throw new HttpError(410, `session ${session.id} was deleted and cannot be restarted`)
@@ -12832,9 +12716,9 @@ export class SessionManager {
       onSupplementDelivered: (uuid, outcome) => this.onSupplementDelivered(session.id, uuid, outcome),
       canUseTool: session.canUseTool as ((...args: unknown[]) => Promise<unknown>) | undefined,
       // Same tool-driven mode-change binding as the spawn funnel: an in-place
-      // respawn (autoResume / crash recovery) must re-bind it or a recovered
-      // native session loses tool-driven plan entry. See the funnel site
-      // (including the mode validation).
+      // respawn (autoResume) must re-bind it or the resumed native session
+      // loses tool-driven plan entry. See the funnel site (including the mode
+      // validation).
       requestPermissionModeChange: async (mode) => {
         if (!isUserSelectablePermissionMode(mode)) {
           throw new Error(`requestPermissionModeChange: invalid permission mode ${JSON.stringify(mode)} (expected one of: ${permissionModeList()})`)
@@ -12874,8 +12758,6 @@ export class SessionManager {
     // would keep routing recap / commit-message to the OLD profile's endpoint.
     session.spawnProfileId = spawnProfile.id
     session.running = true
-    session.recovering = false
-    session.lastCrash = undefined
     session.error = undefined
     session.terminatedReason = undefined
     session.autoInterruptedAt = undefined
@@ -12892,130 +12774,6 @@ export class SessionManager {
     this.snapshots.revive(session.id)
     this.broadcastGlobal({ kind: 'update', session: this.info(session) })
     session.pumpTask = this.pump(session)
-  }
-
-  /** Crash-recovery ladder. Called from cleanupPump when `session.lastCrash`
-   *  is set (a CLI subprocess crashed: non-zero exit / signal / killed).
-   *
-   *  Returns true if the session was re-spawned (Step 1, in-place) or
-   *  terminated via the give-up path (broadcast + terminal error) - cleanupPump
-   *  then skips its generic termination tail. Returns false only when the
-   *  session is already gone / terminated / clearing - cleanupPump runs its
-   *  generic tail (a no-op for a removed session).
-   *
-   *  Every attempt is Step 1: plain `--resume <id>` in-place. Handles the
-   *  common cases: transient crashes (OOM, network) and tail corruption
-   *  (the CLI self-heals partial trailing lines - verified). Same id, no
-   *  sidebar corpse, subscribers stay attached. `maxCrashRecovery` (default
-   *  2) budgets the number of AUTOMATIC in-place resumes; when it is
-   *  exhausted the session is given up and terminates with the (transient)
-   *  crash reason - the client then shows a Resume / Fork-from-last-completed
-   *  choice banner and the USER decides how to continue. There is no
-   *  automatic fork.
-   *
-   *  Floor cases terminate via crashRecoveryGiveUp (terminateCrashedSession,
-   *  which broadcasts + pushes a terminal error + denies pending + persists)
-   *  and return true so cleanupPump skips its generic tail:
-   *    - counter >= maxCrashRecovery (ladder exhausted)
-   *    - no on-disk transcript (nothing to resume / fork from)
-   *    - provider doesn't support resume
-   *    - Step 1 spawn throws (e.g. Side Chat) */
-  private async attemptCrashRecovery(session: Session): Promise<boolean> {
-    // Guard: session must still be live and not explicitly stopped.
-    if (!this.sessions.has(session.id)) return false
-    if (session.terminated || session.clearing) return false
-    const caps = this.capsOf(session.provider)
-    if (!caps.supportsResume) return this.crashRecoveryGiveUp(session)
-
-    const attempt = this.crashRecoveryCounts.get(session) ?? 0
-    if (attempt >= this.maxCrashRecovery) {
-      log.warn(`[session ${session.id}] crash-recovery exhausted (${attempt}/${this.maxCrashRecovery}), terminating`)
-      return this.crashRecoveryGiveUp(session)
-    }
-
-    // Step 1 needs a completed turn on disk: the SDK only writes the
-    // transcript after the first `result`, so resume would fail with
-    // "No conversation found" without one. Probe the disk AUTHORITATIVELY
-    // (hasSdkTranscript) rather than the `lastTurnAt` in-memory proxy —
-    // mirrorring resume(). If the transcript is genuinely gone (lastTurnAt
-    // set but no file), mark it hard: resume() and fork() would both 410, so
-    // the client must NOT show the Resume/Fork choice banner. If there was
-    // never a completed turn (lastTurnAt undefined), leave the transient
-    // reason: resume() respawns fresh and the banner's Resume still works.
-    if (!(await this.hasSdkTranscript(session))) {
-      log.warn(`[session ${session.id}] crash-recovery skipped: no on-disk transcript to resume from`)
-      if (session.lastTurnAt) return this.crashRecoveryGiveUp(session, 'transcript_missing')
-      return this.crashRecoveryGiveUp(session)
-    }
-
-    // Every attempt is Step 1 (in-place resume). The counter-exhausted check
-    // above (attempt >= maxCrashRecovery) is the ladder's only terminal — the
-    // crash reason is preserved (transient) so the client can offer the user
-    // Resume / Fork-from-last-completed. There is no Step 2 auto-fork.
-    return this.crashRecoveryStep1(session)
-  }
-
-  /** Give up the recovery ladder: terminate via terminateCrashedSession
-   *  (broadcasts the terminated update, pushes a terminal error to
-   *  subscribers, denies pending perms, persists) and return true so
-   *  cleanupPump skips its generic termination tail — which lacks the
-   *  broadcast, the terminal synthetic message, and the specific crash
-   *  reason. `reason` defaults to the crash reason the recovery ladder
-   *  preserved on session.terminatedReason. */
-  private crashRecoveryGiveUp(session: Session, reason?: string): boolean {
-    this.terminateCrashedSession(
-      session,
-      reason ?? session.terminatedReason ?? 'process_exited',
-      session.error ?? 'CLI process crashed',
-    )
-    return true
-  }
-
-  /** Step 1: re-resume the same id in-place. Reuses the shared
-   *  buildResumeOpts + respawnInPlace so it can't drift from autoResume.
-   *  respawnInPlace clears the crash error/reason/lastCrash, so a
-   *  subsequent clean idle-exit routes to autoResume (not termination). */
-  private async crashRecoveryStep1(session: Session): Promise<boolean> {
-    const attempt = this.crashRecoveryCounts.get(session) ?? 0
-    log.info(`[session ${session.id}] crash-recovery Step 1: in-place resume (attempt ${attempt + 1}/${this.maxCrashRecovery})`)
-
-    // Destroy the (already-aborted) old handle BEFORE the async
-    // buildResumeOpts: if the MCP refresh throws, the handle is already
-    // cleaned up (no Pushable leak).
-    await this.destroyProviderHandle(session.handle, 'crash-recovery')
-    let resumeOpts: Options
-    try {
-      resumeOpts = await this.buildResumeOpts(session)
-    } catch (err) {
-      // Preserve the original crash error in session.error (the root
-      // cause) — log the recovery-failure detail separately. The user
-      // sees the crash reason on reload, not a generic "recovery failed".
-      log.error(`[session ${session.id}] crash-recovery Step 1 buildResumeOpts failed:`, err)
-      // No replacement will take ownership of the input preserved by the
-      // crash-recovery destroy. Withdraw it and terminally release its leases.
-      const preserved = session.handle.drainQueuedInput?.() ?? []
-      this.releaseAttachmentLeasesForMessages(session.id, preserved)
-      return this.crashRecoveryGiveUp(session)
-    }
-    // Re-check liveness after the async MCP refresh — a concurrent unload()
-    // (Delete / shutdown) may have removed the session, and clear() may
-    // have set `clearing` to drive its own respawn. Returning true makes
-    // cleanupPump skip its termination tail in both cases (the session is
-    // either gone or being taken over by clear()).
-    if (!this.sessions.has(session.id) || session.terminated || session.clearing) return true
-    try {
-      await this.respawnInPlace(session, resumeOpts, 'crash-recovery')
-    } catch (err) {
-      log.error(`[session ${session.id}] crash-recovery Step 1 spawn failed:`, err)
-      return this.crashRecoveryGiveUp(session)
-    }
-    this.crashRecoveryCounts.set(session, attempt + 1)
-    // Follow the ephemeral "recovering" notice (pushed by the recovery ladder
-    // to subscribers, not history) with a "recovered" notice so the live
-    // transcript reflects that the in-place resume succeeded — otherwise
-    // the "recovering" bubble lingers with no confirmation.
-    this.broadcastSystemNotice(session, '已从崩溃恢复，继续对话。')
-    return true
   }
 
 }

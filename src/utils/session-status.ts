@@ -13,12 +13,11 @@ export function isWaiting(s: SessionInfo): boolean {
  *  the header status dot. Kept separate from the label so colours and
  *  wording can evolve independently. */
 export function statusClass(s: SessionInfo): string {
-  if (s.recovering) return 'working'
   if (s.terminated) return 'terminated'
   // A dormant session (!running && !terminated) stays 'dormant' even when it
-  // carries a stale error (e.g. a spawn_failed whose binary is now fixed) —
+  // carries a stale error (e.g. a spawn_failed whose workspace is now fixed) —
   // it's resumable, not dead. 'err' is reserved for a RUNNING session that
-  // has nonetheless errored (rare; usually caught by `recovering` above).
+  // has nonetheless errored.
   if (!s.running) return 'dormant'
   // Precedence deliberately matches the sidebar chip (SessionCard): an
   // actively-working turn beats a background subagent beats a stale error.
@@ -32,7 +31,6 @@ export function statusClass(s: SessionInfo): string {
 }
 
 export function statusLabel(s: SessionInfo): string {
-  if (s.recovering) return 'Recovering from crash'
   if (s.terminated) {
     const reason = s.terminatedReason
     if (reason === 'query_error') return 'Session ended: upstream error'
@@ -62,9 +60,9 @@ export function statusLabel(s: SessionInfo): string {
 }
 
 /** The status states a compact header tab (nav strip / titlebar tabs) can
- *  carry as a trailing dot. 'working' is included so the fold is TOTAL — a
- *  crash-recovering session (statusClass folds it into 'working') must pulse
- *  on a tab instead of falling through every branch and rendering unmarked.
+ *  carry as a trailing dot. 'working' is included so the fold is TOTAL — an
+ *  actively-working session must pulse on a tab instead of falling through
+ *  every branch and rendering unmarked.
  *  A plain live/idle session still yields null: dot-free reads as "normal",
  *  keeping the pulse and the unread badge as the only attention signals in
  *  the healthy case. */

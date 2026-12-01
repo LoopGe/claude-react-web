@@ -2713,7 +2713,6 @@ function makePumpSession(msgs: SDKMessage[]): {
     lastAssistantUuid: undefined,
     lastSafeResumeUuid: undefined,
     lastTurnAt: undefined,
-    lastCrash: undefined,
     fastModeState: undefined,
     autoInterruptedAt: undefined,
     error: undefined,
@@ -2721,8 +2720,6 @@ function makePumpSession(msgs: SDKMessage[]): {
     terminated: false,
     terminatedReason: undefined,
     running: true,
-    exiting: false,
-    recovering: false,
   } as unknown as Session
   return { session, broadcasts, pluginBroadcasts, taskSnapshots }
 }

@@ -133,7 +133,6 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     mpStore,
     agentStore: agentDefinitionStore,
     autoResume: true,
-    crashRecovery: true,
     uploadStore,
   })
 

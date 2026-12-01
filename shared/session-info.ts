@@ -312,12 +312,6 @@ export interface SessionInfoBase<PM = string> {
    *  persisted — re-derived from the provider registry on every snapshot. */
   steeringSupported?: boolean
   running: boolean
-  /** True while the crash-recovery ladder is mid-flight (between a CLI
-   *  crash and a successful in-place respawn or give-up). Lets the client
-   *  show a 'recovering' badge and reject interaction during the window
-   *  (the server's requireRunnable also blocks sends). Always false for
-   *  non-claude providers and when crashRecovery is disabled. */
-  recovering?: boolean
   terminated: boolean
   terminatedReason?: string
   /** True when the session is `terminated` but only with a *transient*

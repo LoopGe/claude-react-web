@@ -117,12 +117,10 @@ describe('tabDotStatus', () => {
     expect(tabDotStatus(makeSession({ terminated: true, terminatedReason: 'process_killed' }))).toBe('ended')
   })
 
-  it("returns 'working' for an active turn AND a crash recovery", () => {
-    // The fold must be total: a recovering session has working=false, so a
-    // fold that dropped 'working' would render the tab unmarked while the
-    // sidebar card pulses (statusClass folds recovering into 'working').
+  it("returns 'working' for an active turn", () => {
+    // The fold must be total: a fold that dropped 'working' would render the
+    // tab unmarked while the sidebar card pulses.
     expect(tabDotStatus(makeSession({ working: true }))).toBe('working')
-    expect(tabDotStatus(makeSession({ recovering: true }))).toBe('working')
   })
 
   it('returns null only for a plain live session', () => {

@@ -268,12 +268,6 @@ describe('SessionCard status dot matches the header fold', () => {
     expect(statusDot(container)?.classList.contains('status-working')).toBe(true)
   })
 
-  it('folds crash recovery into the working dot', () => {
-    const { container } = render(
-      <SessionCard {...baseProps} session={makeSession({ recovering: true })} />,
-    )
-    expect(statusDot(container)?.classList.contains('status-working')).toBe(true)
-  })
 })
 
 describe('SessionCard unread and status precedence', () => {
