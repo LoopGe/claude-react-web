@@ -4136,7 +4136,7 @@ describe('MessageList', () => {
     expect(container.querySelector('[data-message-id="server-1"]')!.classList.contains('msg-enter')).toBe(false)
   })
 
-  it('renders the turn-tail row: usage pill, no cost/turns/divider', () => {
+  it('renders the turn-tail row: usage icon, no cost/turns/divider', () => {
     // Turn content first \u2014 a lone result is an orphan footer and is
     // suppressed (see the `orphan result rows` block below).
     const msgs = [
@@ -4159,7 +4159,9 @@ describe('MessageList', () => {
 
     expect(container.querySelector('.turn-tail')).toBeTruthy()
     expect(container.querySelector('.msg.result')).toBeNull()
-    expect(container.textContent).toContain('340k tok')
+    // The usage indicator is an icon with the exact accounting in its hover
+    // card (12164062) — the resting row carries no token text at all.
+    expect(container.querySelector('.turn-tail-usage')).toBeTruthy()
     expect(container.textContent).not.toContain('$')
     expect(container.textContent).not.toContain('3 turns')
   })
@@ -4227,10 +4229,11 @@ describe('MessageList', () => {
       )
       // Assert WHICH footer survived, not just how many — a count of 1 would
       // also pass if the keep/drop decision were inverted. The turn-end result
-      // carries usage, so its pill discriminates it from the bare orphan.
+      // carries usage, so its usage indicator discriminates it from the bare
+      // orphan (whose usage is missing, hence no indicator at all).
       const footers = container.querySelectorAll('.turn-tail')
       expect(footers.length).toBe(1)
-      expect(footers[0]?.textContent).toContain('5.1k tok')
+      expect(footers[0]?.querySelector('.turn-tail-usage')).toBeTruthy()
     })
   })
 
