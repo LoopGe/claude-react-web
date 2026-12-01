@@ -56,6 +56,21 @@ describe('SessionStore', () => {
     expect(metas.find((m) => m.id === 'explicit-native')?.provider).toBe('native')
   })
 
+  it('drops a legacy claude meta sandbox intent on the native remap (no resume 501)', async () => {
+    const store = new SessionStore({ stateDir: dir })
+    await store.load()
+    store.upsert({ ...makeMeta('legacy-sandbox'), provider: 'claude', sandbox: { enabled: true } as SessionMeta['sandbox'] })
+    await store.flush()
+    const reloaded = new SessionStore({ stateDir: dir })
+    const metas = await reloaded.load()
+    const m = metas.find((x) => x.id === 'legacy-sandbox')
+    expect(m?.provider).toBe('native')
+    // Native has no sandbox implementation; keeping the intent would 501 every
+    // resume/fork on the only remaining provider. The remap drops it so the
+    // session can still spawn (the sandbox vertical stays dormant).
+    expect(m?.sandbox).toBeUndefined()
+  })
+
   it('is tolerant to a corrupt JSON file', async () => {
     writeFileSync(join(dir, 'sessions.json'), '{not json')
     const store = new SessionStore({ stateDir: dir })
@@ -217,11 +232,14 @@ describe('SessionStore', () => {
     expect(reloaded?.enabledPlugins).toEqual(['plugA@mp1', 'plugB@mp1'])
   })
 
-  it('round-trips sandbox across upsert + reload', async () => {
+  it('round-trips sandbox across upsert + reload for a non-native provider', async () => {
     const store = new SessionStore({ stateDir: dir })
     await store.load()
     const sandbox = { enabled: true, autoAllowBashIfSandboxed: false, network: { allowedDomains: ['github.com'] } }
-    store.upsert(makeMeta('a', { sandbox }))
+    // Sandbox is dormant: native (the only shipped provider) drops the intent
+    // on load because it has no sandbox implementation, so the coerceSandbox
+    // round-trip is pinned through a pass-through provider name.
+    store.upsert(makeMeta('a', { sandbox, provider: 'test' }))
     await store.flush()
 
     const store2 = new SessionStore({ stateDir: dir })
@@ -287,8 +305,9 @@ describe('SessionStore', () => {
     const store = new SessionStore({ stateDir: dir })
     await store.load()
     // A raw `{...sandbox}` read where `enabled` is false or missing is not a
-    // legit "ON" intent — coerceMeta must collapse it to undefined (off).
-    store.upsert(makeMeta('a', { sandbox: { enabled: false } as SessionMeta['sandbox'] }))
+    // legit "ON" intent — coerceSandbox must collapse it to undefined (off).
+    // A pass-through provider keeps the native remap's sandbox drop out of it.
+    store.upsert(makeMeta('a', { sandbox: { enabled: false } as SessionMeta['sandbox'], provider: 'test' }))
     await store.flush()
 
     const store2 = new SessionStore({ stateDir: dir })

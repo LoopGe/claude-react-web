@@ -255,13 +255,14 @@ function coerceMeta(raw: unknown): SessionMeta | null {
   if (!id) return null
   const createdAt = typeof r.createdAt === 'number' ? r.createdAt : Date.now()
   const lastActivityAt = typeof r.lastActivityAt === 'number' ? r.lastActivityAt : createdAt
+  // Phase 4 remap: legacy provider-less metas and stored 'claude' metas
+  // resolve to native — the claude provider is gone. adopt-on-resume keys
+  // on the DISK FACT (a CLI transcript with no native successor), so a
+  // remapped meta still converts its intact CLI JSONL on first resume.
+  const provider = typeof r.provider === 'string' && r.provider !== 'claude' ? r.provider : 'native'
   return {
     id,
-    // Phase 4 remap: legacy provider-less metas and stored 'claude' metas
-    // resolve to native — the claude provider is gone. adopt-on-resume keys
-    // on the DISK FACT (a CLI transcript with no native successor), so a
-    // remapped meta still converts its intact CLI JSONL on first resume.
-    provider: typeof r.provider === 'string' && r.provider !== 'claude' ? r.provider : 'native',
+    provider,
     createdAt,
     lastActivityAt,
     cwd: typeof r.cwd === 'string' ? r.cwd : undefined,
@@ -282,7 +283,11 @@ function coerceMeta(raw: unknown): SessionMeta | null {
     ),
     fastMode: typeof r.fastMode === 'boolean' ? r.fastMode : undefined,
     memory: coerceMemory(r.memory),
-    sandbox: coerceSandbox(r.sandbox),
+    // Native has no sandbox implementation, so a legacy claude session's
+    // sandbox intent is dropped on the remap — keeping it would 501 every
+    // resume/fork on the only remaining provider. The sandbox vertical stays
+    // dormant (the persisted type survives for the wire-format decision).
+    sandbox: provider === 'native' ? undefined : coerceSandbox(r.sandbox),
     effortLevel:
       r.effortLevel === 'low' || r.effortLevel === 'medium' || r.effortLevel === 'high' ||
       r.effortLevel === 'xhigh' || r.effortLevel === 'max'

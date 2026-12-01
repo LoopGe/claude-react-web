@@ -55,7 +55,7 @@ export const PluginContributionSlot = memo(function PluginContributionSlot({ loc
             commandId: a.commandId,
             invokedAt: now,
             sessionId: session.id,
-            session: { provider: session.provider ?? 'claude', cwd: session.cwd ?? '', model: session.model },
+            session: { provider: session.provider ?? 'native', cwd: session.cwd ?? '', model: session.model },
           }
         : {
             source: 'global',

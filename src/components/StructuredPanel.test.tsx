@@ -7,8 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { clearResizeObserverStub, fireResize, stubResizeObserver } from '../test/resize-observer-stub'
 import { StructuredPanel } from './StructuredPanel'
-import { fetchConfig, resetModelOptionsStoreForTest } from '../state/modelOptionsStore'
-import { api } from '../hooks/useApi'
 
 vi.mock('../hooks/useApi', () => ({
   api: { get: vi.fn(), post: vi.fn() },
@@ -26,7 +24,7 @@ vi.mock('../hooks/useStructuredRun', () => ({
   useStructuredRun: () => ({ ...runState, run: runMock, cancel: cancelMock, reset: resetMock }),
 }))
 
-beforeEach(async () => {
+beforeEach(() => {
   measureMock.mockReset()
   runMock.mockReset()
   cancelMock.mockReset()
@@ -34,13 +32,6 @@ beforeEach(async () => {
   runState.running = false
   runState.result = null
   runState.error = null
-  resetModelOptionsStoreForTest()
-  // Warm the shared /config cache with a claude default so the height/scrollbar
-  // tests render with the budget field present and no cold-fetch state update
-  // lands mid-test (App fetches /config on mount before any dialog opens).
-  ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
-    Promise.resolve(url === '/config' ? { defaults: {} } : {}))
-  await fetchConfig()
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   stubResizeObserver()
   vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0)
@@ -48,7 +39,6 @@ beforeEach(async () => {
 
 afterEach(() => {
   clearResizeObserverStub()
-  resetModelOptionsStoreForTest()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -129,70 +119,18 @@ describe('StructuredPanel overlay scrollbar', () => {
   })
 })
 
-describe('StructuredPanel budget field vs effective default', () => {
-  // native has no cost model — runStructured 501s on maxBudgetUsd — so the panel
-  // hides the budget field and omits it from the request when the server's
-  // effective default (GET /config defaultProvider) is native. claude is
-  // unchanged. The provider is read from the shared config store, not a picker
-  // (the panel is session-agnostic).
-
-  /** Re-warm the shared /config cache with the given effective default so the
-   *  panel seeds its provider synchronously (the production-faithful fixture). */
-  async function warmConfig(defaultProvider?: string) {
-    resetModelOptionsStoreForTest()
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
-      Promise.resolve(url === '/config'
-        ? { defaults: {}, ...(defaultProvider ? { defaultProvider } : {}) }
-        : {}))
-    await fetchConfig()
-  }
-
+describe('StructuredPanel budget field (native-only)', () => {
+  // Native is the only provider and has no cost model — runStructured 501s on
+  // maxBudgetUsd — so the panel never renders a budget field nor sends one.
   const advancedToggle = () => screen.getByRole('button', { name: /advanced options/ })
   const promptBox = () => screen.getByPlaceholderText(/List all API endpoints/)
   const runButton = () => screen.getByRole('button', { name: 'Run' })
-  const budgetInput = () => screen.queryByLabelText('Budget (USD)')
 
-  it('native effective default: budget field hidden and omitted from request', async () => {
-    await warmConfig('native')
+  it('has no budget field and never sends maxBudgetUsd', async () => {
     setup()
     fireEvent.click(advancedToggle())
-    expect(budgetInput()).toBeNull()
+    expect(screen.queryByLabelText('Budget (USD)')).toBeNull()
     fireEvent.change(promptBox(), { target: { value: 'list endpoints' } })
-    fireEvent.click(runButton())
-    await waitFor(() => expect(runMock).toHaveBeenCalled())
-    expect(runMock.mock.calls[0][0]).not.toHaveProperty('maxBudgetUsd')
-  })
-
-  it('claude effective default: budget field present and sent', async () => {
-    await warmConfig('claude')
-    setup()
-    fireEvent.click(advancedToggle())
-    const budget = budgetInput()
-    expect(budget).not.toBeNull()
-    fireEvent.change(promptBox(), { target: { value: 'list endpoints' } })
-    fireEvent.change(budget!, { target: { value: '2.5' } })
-    fireEvent.click(runButton())
-    await waitFor(() => expect(runMock).toHaveBeenCalled())
-    expect(runMock.mock.calls[0][0]).toHaveProperty('maxBudgetUsd', 2.5)
-  })
-
-  it('native effective default: a budget typed before the cold config resolves is omitted', async () => {
-    // Cold cache: /config pending. The panel seeds the claude placeholder, so the
-    // budget field is editable and a value lands in state. When the config
-    // resolves native the field hides AND submit must still omit the typed value
-    // (the request guard, not just the hiding, is what prevents the 501).
-    resetModelOptionsStoreForTest()
-    let release!: (body: unknown) => void
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/config') return new Promise((resolve) => { release = resolve })
-      return Promise.resolve({})
-    })
-    render(<StructuredPanel open onClose={vi.fn()} />)
-    fireEvent.click(advancedToggle())
-    fireEvent.change(screen.getByLabelText('Budget (USD)'), { target: { value: '5' } })
-    fireEvent.change(promptBox(), { target: { value: 'list endpoints' } })
-    await act(async () => { release({ defaults: {}, defaultProvider: 'native' }) })
-    await waitFor(() => expect(budgetInput()).toBeNull())
     fireEvent.click(runButton())
     await waitFor(() => expect(runMock).toHaveBeenCalled())
     expect(runMock.mock.calls[0][0]).not.toHaveProperty('maxBudgetUsd')

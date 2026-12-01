@@ -172,7 +172,6 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   const [additionalDirs, setAdditionalDirs] = useState('')
   const [fallbackModel, setFallbackModel] = useState('')
   const [maxTurns, setMaxTurns] = useState('')
-  const [maxBudgetUsd, setMaxBudgetUsd] = useState('')
   const [taskBudget, setTaskBudget] = useState('')
   // Auto-compact window (official token semantics). Seeded from the last
   // choice; written synchronously at submit because the dialog unmounts on
@@ -482,7 +481,6 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       additionalDirectories: csv(additionalDirs),
       fallbackModel: fallbackModel.trim() || undefined,
       maxTurns: maxTurns ? parseInt(maxTurns, 10) || undefined : undefined,
-      maxBudgetUsd: maxBudgetUsd ? parseFloat(maxBudgetUsd) || undefined : undefined,
       taskBudget: taskBudgetValue,
       settings: autoCompactWindowValue != null ? { autoCompactWindow: autoCompactWindowValue } : undefined,
       allowedTools: csv(allowedToolsStr),
@@ -808,30 +806,16 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                     />
                   </div>
                 )}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                  <div className="settings-field">
-                    <label htmlFor={uid + '-max-turns'}>Max turns</label>
-                    <input
-                      className="input"
-                      id={uid + '-max-turns'}
-                      type="number"
-                      placeholder="unlimited"
-                      value={maxTurns}
-                      onChange={(e) => setMaxTurns(e.target.value)}
-                    />
-                  </div>
-                  <div className="settings-field">
-                    <label htmlFor={uid + '-max-budget'}>Max budget (USD)</label>
-                    <input
-                      className="input"
-                      id={uid + '-max-budget'}
-                      type="number"
-                      step="0.01"
-                      placeholder="unlimited"
-                      value={maxBudgetUsd}
-                      onChange={(e) => setMaxBudgetUsd(e.target.value)}
-                    />
-                  </div>
+                <div className="settings-field">
+                  <label htmlFor={uid + '-max-turns'}>Max turns</label>
+                  <input
+                    className="input"
+                    id={uid + '-max-turns'}
+                    type="number"
+                    placeholder="unlimited"
+                    value={maxTurns}
+                    onChange={(e) => setMaxTurns(e.target.value)}
+                  />
                 </div>
                 <div className="settings-field">
                   <label htmlFor={uid + '-task-budget'}>Task budget (tokens)</label>

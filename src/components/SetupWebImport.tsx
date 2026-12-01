@@ -93,8 +93,8 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
   useEffect(() => {
     // probe() 在 await 之前同步 setProbeError(null)（Retry 复用同一条路径，
     // 重探时必须先清掉上一次的失败）。挂载时它本来就是 null，是一次 bail out
-    // 的写入，不是级联渲染——与 SetupPage 的 probeClaudeMcp / probeClaudeHealth
-    // 同一处置。本屏是探测屏，"先渲染探测中、再由 promise 落结果"正是目的。
+    // 的写入，不是级联渲染——与 SetupPage 的 probeClaudeMcp 同一处置。
+    // 本屏是探测屏，"先渲染探测中、再由 promise 落结果"正是目的。
     // eslint-disable-next-line react-hooks/set-state-in-effect
     probe()
     return () => { probeCancelRef.current?.() }
