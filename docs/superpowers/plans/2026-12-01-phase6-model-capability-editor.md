@@ -4,6 +4,7 @@
 
 - Phase: 6 (declaration surface — makes `modelCapabilities` a first-class, editable profile fact)
 - Date: 2026-12-01
+- Status: implemented (`d631c504`) — decision record: `.agents/notes/implemented/feature/2026-12-01-model-capability-editor.md`
 - Revised: 2026-12-01（DSH 对照后：写入期拒绝而非静默丢弃、继承值显式化、删 `Copy catalog values`；并按 Phase 5 刚加固的 spawn-snapshot 不变式撤销「活会话自动重投影」）
 - Depends on: Phase 5 声明式模型能力（`.agents/notes/implemented/feature/2026-12-01-declared-model-capabilities.md`）
 - Target: `server/routes/profiles.ts`, `server/profiles.ts`, `server/session-manager.ts`, `src/hooks/useProfiles.ts`, `src/components/ProfilesSettingsTab.tsx`, `src/components/ModelCapabilitiesSection.tsx`(新), `src/styles/utilities.css`, `CONFIG.md`
