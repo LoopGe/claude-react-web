@@ -55,7 +55,9 @@ export function NumberedCode({ contents, lang, label, line, endLine, revision = 
   // below re-centers an active target on every wrap change.
   const [wrap, setWrap] = useState(true)
   const preRef = useRef<HTMLPreElement>(null)
-  const setCodeOs = useOverlayScrollbar({ autoHide: 'leave' })
+  // 'both': the over-cap fallback (and wrap-off numbered view) is white-space:pre,
+  // so it overflows horizontally too — same treatment as DiffView's diff body.
+  const setCodeOs = useOverlayScrollbar({ orientation: 'both', autoHide: 'leave' })
   const mergedRef = useMergedRef(preRef, setCodeOs)
   const lines = useMemo(() => {
     const raw = contents.split('\n')
@@ -193,7 +195,7 @@ export function NumberedCode({ contents, lang, label, line, endLine, revision = 
             Line navigation is unavailable for files over {MAX_NUMBERED_LINES} lines.
           </div>
         )}
-        <CodeBlock lang={lang} label={label} className="file-viewer-code" showCopy>
+        <CodeBlock lang={lang} label={label} className="file-viewer-code" showCopy preRef={setCodeOs}>
           {highlightedBlock}
         </CodeBlock>
       </>

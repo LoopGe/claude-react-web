@@ -143,6 +143,16 @@ describe('NumberedCode', () => {
     expect(document.querySelector('.code-block-lang')?.textContent).toBe('javascript')
   })
 
+  it('attaches the overlay scrollbar (both axes) to the over-cap fallback body', () => {
+    const contents = Array.from({ length: MAX_NUMBERED_LINES + 1 }, (_, i) => `line ${i}`).join('\n')
+    render(<NumberedCode contents={contents} />)
+    const pre = document.querySelector('.file-viewer-code')!
+    // The native bar is hidden and the overlay tracks live on the parent.
+    expect(pre.hasAttribute('data-os-native-hidden')).toBe(true)
+    expect(pre.parentElement?.querySelector('.os-track-vertical')).not.toBeNull()
+    expect(pre.parentElement?.querySelector('.os-track-horizontal')).not.toBeNull()
+  })
+
   it('shows the filename label in the over-cap fallback bar, like the numbered bar', () => {
     const contents = Array.from({ length: MAX_NUMBERED_LINES + 1 }, (_, i) => `line ${i}`).join('\n')
     render(<NumberedCode contents={contents} lang="javascript" label="Foo.js" />)

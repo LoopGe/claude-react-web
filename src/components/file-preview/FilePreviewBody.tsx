@@ -81,12 +81,10 @@ export function FilePreviewBody({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: a reopened line target forces the source view
     if (line != null) setShowSource(true)
   }, [line, revision])
-  // Custom thin scrollbar on whichever body scrolls: the code view's <pre>
-  // (CodeBlock forwards the preRef — same pattern DiffView uses for the diff
-  // body) or the markdown preview container. The two are mutually exclusive
-  // in the tree, so one ref callback covers both without stealing the
-  // attach/destroy lifecycle from the other.
-  const setCodeOs = useOverlayScrollbar({ autoHide: 'leave' })
+  // Custom thin scrollbar on the markdown preview container. The code view
+  // owns its own overlay scrollbar inside NumberedCode (both the numbered
+  // body and the over-cap CodeBlock fallback).
+  const setMdOs = useOverlayScrollbar({ autoHide: 'leave' })
   // `data === null` means no response has landed yet (initial paint before the
   // fetch effect, or an in-flight request) — don't flash the "needs permission"
   // hint before we actually know the read was denied/missed.
@@ -167,7 +165,7 @@ export function FilePreviewBody({
                 Lightbox. Inner .md pre/.md table scrollbars are already
                 CSS-hidden (overlay-scrollbar.css) — only this outer container
                 scrolls natively, so it gets the overlay thumb too. */}
-            <div className="file-viewer-md" ref={setCodeOs}>
+            <div className="file-viewer-md" ref={setMdOs}>
               {markdownSplit?.frontmatter != null ? (
                 <>
                   <FrontmatterFields source={markdownSplit.frontmatter} />
