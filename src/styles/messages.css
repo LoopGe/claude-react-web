@@ -4,10 +4,12 @@
    `class="pill pill--bar working-timer"`. The semantic classes keep ONLY
    color / background / text-case deltas — pill-anatomy.test.ts pins that
    split, so the pre-unification drift (4 radii, 7 paddings, 6 tint values
-   across one transcript) cannot creep back. background/color are
-   deliberately ABSENT from the base: chat.css loads before messages.css,
-   and the T3 members' colors live there — a base-declared background would
-   win the cascade and repaint them. */
+   across one transcript) cannot creep back. background/color are absent
+   from the base by convention (members own their ground); the `base` layer
+   below makes that safe regardless of sheet order. */
+/* Base pill anatomy in the `base` cascade layer (see index.css): unlayered
+   semantic members beat it regardless of sheet order. */
+@layer base {
 .pill {
   display: inline-flex;
   align-items: center;
@@ -26,6 +28,7 @@
   font-variant-numeric: tabular-nums;
   border: none;
 }
+} /* @layer base */
 /* Turn-tail row (turn-tail spec, 2026-11-30): the left-aligned action row that
    replaced the result divider, and the pure status rows for the retired
    divider family's non-turn members. The row owns layout; the capsule members
@@ -582,6 +585,8 @@
   word-break: break-all;
 }
 /* Collapsed-by-default wrapper for individual tool_result blocks. */
+/* Base fold anatomy in the `base` layer (see index.css). */
+@layer base {
 .tool-result-details {
   margin-top: var(--space-1);
 }
@@ -611,8 +616,11 @@
   border-radius: var(--radius-xs) var(--radius-xs) 0 0;
   margin-bottom: 0;
 }
+} /* @layer base */
 /* Reset margin on .tool-input when it lives inside the details block
-   so padding comes from the [open] container, not double-margin. */
+   so padding comes from the [open] container, not double-margin. Kept
+   UNLAYERED: it overrides the unlayered .tool-input base, and a layered
+   rule would lose to that base regardless of specificity. */
 .tool-result-details[data-state="open"] .tool-input {
   margin-top: 0;
   background: transparent;

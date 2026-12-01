@@ -94,6 +94,8 @@
  * Each per-tool view supplies its own `.tool-card-${name}` class so it
  * can override colours / paddings without touching the shared chrome.
  */
+/* Base chrome in the `base` layer (see index.css). */
+@layer base {
 .tool-card {
   margin-top: var(--space-1-5);
   border: 1px solid var(--border);
@@ -181,6 +183,7 @@
   background: var(--bg);
   font-size: var(--fs-sm);
 }
+} /* @layer base */
 
 /* Inline tool_result section merged into the bottom of a tool card.
    Sits below the card body (or directly under the header for body-less

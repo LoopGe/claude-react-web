@@ -1910,10 +1910,18 @@ button.chat-empty-env-chip:hover {
    fold). The accent survives as the icon ink; the body fold reuses
    .tool-result-details wholesale. */
 .tool-card-recap .tool-card-icon { color: var(--accent-text); }
-.tool-card-recap .tool-card-body { padding: var(--space-1) var(--space-1-5); }
+/* The wrapper owns the between-rows rhythm; the layered .tool-card margin-top
+   would stack on it — same reason .tool-group-card carries no margin. */
+.tool-card-recap { margin-top: 0; }
+/* Fold zone rides the tool-result shell geometry (.tool-card-result-inner):
+   the peek line sits at the same inset as every other card's result preview. */
+.tool-card-recap .tool-card-body { padding: var(--space-0-5) var(--space-1-5) var(--space-1); }
+/* Beats the layered .tool-result-details base margin by layer order alone. */
 .recap-details { margin-top: 0; }
+/* Expanded prose matches the OPEN .tool-input inset: 4px top under the
+   summary's border, 10px sides, 8px bottom. */
 .recap-body {
-  padding: var(--space-1-5) var(--space-2);
+  padding: var(--space-1) var(--space-2-5) var(--space-2);
   font-size: var(--fs-sm);
 }
 

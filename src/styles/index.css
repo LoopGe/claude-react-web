@@ -2,6 +2,13 @@
    the @font-face rules exist before tokens.css declares --font-head/--sans
    that name them. Order among these two is not cascade-significant --
    @font-face never competes with a style rule -- but this reads better. */
+/* Cascade layers: `base` holds the shared anatomy primitives (tool-card chrome,
+   pill / fold bases). Everything else is UNLAYERED and therefore beats `base`
+   regardless of sheet order or equal specificity — a per-card semantic override
+   in an early sheet can no longer lose to a base primitive in a later sheet.
+   Declared first so the layer order is explicit; skins stay unlayered too. */
+@layer base;
+
 @import './brand-fonts.css';
 @import './tokens.css';
 @import './controls.css';

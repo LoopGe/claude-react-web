@@ -72,7 +72,13 @@ export function stylesheets(): string[] {
 }
 
 /** `selector -> declarations` for each rule in a stylesheet. Brace-depth aware,
- *  so an at-rule body (`@media { … }`) does not truncate the scan. */
+ *  so an at-rule body (`@media { … }`) does not truncate the scan.
+ *
+ *  `@layer` wrappers are DESCENDED into (their inner rules surface as their own
+ *  blocks): the base-anatomy primitives live in `@layer base { … }` so that
+ *  unlayered semantic overrides beat them regardless of sheet order, and the
+ *  guards that pin those primitives must still see them. `@media` keeps its
+ *  historical attribution to the opener (leafRules exists for the nested view). */
 export function parseBlocks(css: string): CssBlock[] {
   const out: CssBlock[] = []
   let i = 0
@@ -85,6 +91,11 @@ export function parseBlocks(css: string): CssBlock[] {
     for (; j < css.length && depth > 0; j++) {
       if (css[j] === '{') depth++
       else if (css[j] === '}') depth--
+    }
+    if (/^@layer\b/.test(sel)) {
+      out.push(...parseBlocks(css.slice(open + 1, j - 1)))
+      i = j
+      continue
     }
     const tokens: Record<string, string> = {}
     const decls: Record<string, string> = {}
