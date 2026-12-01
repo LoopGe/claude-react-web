@@ -181,7 +181,7 @@ describe('UsagePanel account gating', () => {
     const section = container.querySelector('.usage-account')!
     expect(section, 'Account section stays visible').toBeDefined()
     expect(section.querySelector('.requires-cli-notice')?.textContent).toContain(
-      'requires the Claude CLI',
+      'not supported by the native provider',
     )
     // The flag wins over any rows: no account values render behind the lock.
     expect(section.textContent).not.toContain('user@example.com')

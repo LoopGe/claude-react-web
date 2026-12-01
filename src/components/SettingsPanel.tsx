@@ -20,7 +20,6 @@ import { PERMISSION_MODES } from '../types'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
 import { providerDiscoversScope, skillScopePrecedence, type SkillRecord } from '../../shared/skills'
-import type { SandboxSetting } from '../../shared/sandbox'
 import type { FirstPartyToolStatus } from '../../shared/first-party'
 import { GIT_TOOLS_SERVER_NAME } from '../../shared/first-party'
 import { classifyControlError } from '../../shared/control-errors'
@@ -652,53 +651,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     )
   }
 
-  // ── Sandbox (per-session command-execution isolation) ──────────────
-  // SDK Settings.sandbox, applied post-spawn via applyFlagSettings and
-  // re-applied on every re-spawn, so it survives resume / fork / clear. Also
-  // runtime-switchable. Same dormant gating as auto-memory above: a dormant
-  // session has no live Query (setSandbox 404s until resumed). Its OWN
-  // capability flag (not memory's) locks it on providers without a sandbox.
-  const sandboxLocked = session.sandboxSupported === false
-  const sandboxDisabled = busy || session.terminated || !session.running || sandboxLocked
-
-  // `null` clears sandbox back to off (project/SDK default).
-  const setSandbox = (next: SandboxSetting | null) =>
-    runAndRefresh(() => api.post<{ session: SessionInfo }>(`/sessions/${session.id}/sandbox`, next))
-
-  // Merge a patch onto the current config, guaranteeing `enabled: true` so a
-  // sub-toggle can never emit a settings object that silently disables it.
-  const setSandboxField = (patch: Partial<SandboxSetting>) =>
-    setSandbox({ ...(session.sandbox ?? { enabled: true }), ...patch })
-
-  const toggleSandbox = (master: boolean) =>
-    master ? setSandbox({ enabled: true }) : setSandbox(null)
-
-  const toggleSandboxBool = (key: 'autoAllowBashIfSandboxed' | 'allowUnsandboxedCommands' | 'failIfUnavailable') =>
-    setSandboxField({ [key]: !(session.sandbox?.[key] ?? false) })
-
-  // Network domain allowlist — comma-separated plain text. Parsing and the
-  // sibling-preserving write stay here; the draft lifecycle is shared.
-  const sandboxDomainsSource = (session.sandbox?.network?.allowedDomains ?? []).join(', ')
-  const sandboxDomains = useSyncedCommitDraft({
-    source: sandboxDomainsSource,
-    onCommit: async (draft) => {
-      const domains = draft.split(',').map((d) => d.trim()).filter(Boolean)
-      if (domains.join(', ') === sandboxDomainsSource) return
-      await setSandboxField({ network: { ...(session.sandbox?.network ?? {}), allowedDomains: domains } })
-    },
-  })
-
-  // Allow-write paths — comma-separated plain text, same draft lifecycle.
-  const sandboxWriteSource = (session.sandbox?.filesystem?.allowWrite ?? []).join(', ')
-  const sandboxWrite = useSyncedCommitDraft({
-    source: sandboxWriteSource,
-    onCommit: async (draft) => {
-      const paths = draft.split(',').map((p) => p.trim()).filter(Boolean)
-      if (paths.join(', ') === sandboxWriteSource) return
-      await setSandboxField({ filesystem: { ...(session.sandbox?.filesystem ?? {}), allowWrite: paths } })
-    },
-  })
-
   const refreshMcp = async (timeoutMs?: number): Promise<McpServerStatus[] | undefined> => {
     try {
       const r = await api.get<{ mcp: McpServerStatus[] }>(`/sessions/${session.id}/mcp-status`, {
@@ -1226,10 +1178,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           stack
           title={<label htmlFor={panelUid + '-permission-mode'}>Permission mode</label>}
           hint={<>Switches take effect on the very next tool call without needing to
-            restart the session. Plan and Autonomous are forwarded to the
-            Claude CLI for enforcement (older CLI versions fall back to the
-            server's own <code>canUseTool</code> callback); the remaining
-            modes are always enforced by the server's own{' '}
+            restart the session. Every mode is enforced by the server's own{' '}
             <code>canUseTool</code> callback.</>}
         >
           <select
@@ -1378,107 +1327,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         </SettingsRow>
       </section>
 
-      {/* A provider without a sandbox (sandboxSupported === false) keeps the
-          section visible with disabled controls + the requires-CLI notice —
-          shown-but-locked, never hidden. */}
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>Sandbox</h4>
-          <span className="settings-group-desc">
-            {!sandboxLocked && !session.running && !session.terminated
-              ? 'Resume the session to change sandbox settings.'
-              : 'Isolates Bash file/network access behind permission rules.'}
-          </span>
-        </div>
-        {sandboxLocked && <RequiresCliNotice />}
-        <SettingsRow
-          title="Run commands in a sandbox"
-          hint={<>Isolates Bash file/network access behind permission rules. macOS needs nothing; Linux
-            /WSL2 require <code>bubblewrap</code> + <code>socat</code>. When off, commands run with
-            the project/SDK default.</>}
-        >
-          <Switch
-            label="Run commands in a sandbox"
-            checked={session.sandbox != null}
-            disabled={sandboxDisabled}
-            onChange={(next) => void toggleSandbox(next)}
-          />
-        </SettingsRow>
-
-        {session.sandbox != null && (
-          <>
-            <SettingsRow
-              title="Auto-allow sandboxed commands"
-              hint="Runs sandboxed Bash without prompting (the SDK's default when unset). Toggle off to require a prompt even for sandboxed commands."
-            >
-              <Switch
-                label="Auto-allow sandboxed commands"
-                checked={session.sandbox.autoAllowBashIfSandboxed === true}
-                disabled={sandboxDisabled}
-                onChange={() => void toggleSandboxBool('autoAllowBashIfSandboxed')}
-              />
-            </SettingsRow>
-
-            <SettingsRow
-              title="Allow unsandboxed fallback"
-              hint="When on, commands that can't run in the sandbox may retry unsandboxed via dangerouslyDisableSandbox. Off forces every command to stay sandboxed."
-            >
-              <Switch
-                label="Allow unsandboxed fallback"
-                checked={session.sandbox.allowUnsandboxedCommands === true}
-                disabled={sandboxDisabled}
-                onChange={() => void toggleSandboxBool('allowUnsandboxedCommands')}
-              />
-            </SettingsRow>
-
-            <SettingsRow
-              title="Fail hard if unavailable"
-              hint="Exit an error if the sandbox can't start. Off (default) degrades gracefully to running unsandboxed."
-            >
-              <Switch
-                label="Fail hard if unavailable"
-                checked={session.sandbox.failIfUnavailable === true}
-                disabled={sandboxDisabled}
-                onChange={() => void toggleSandboxBool('failIfUnavailable')}
-              />
-            </SettingsRow>
-
-            <div className="settings-group-body">
-              <details className="settings-advanced">
-                <summary>Advanced (network / filesystem overrides)</summary>
-                <SettingsRow
-                  stack
-                  title={<label htmlFor={panelUid + '-sandbox-domains'}>Allowed network domains</label>}
-                  hint="Pre-approved hosts sandboxed commands may reach. The SDK prompts for anything not listed. Empty means &quot;prompt / deny by default&quot;."
-                >
-                  <input
-                    id={panelUid + '-sandbox-domains'}
-                    type="text"
-                    className="input"
-                    placeholder="e.g. api.github.com, *.npmjs.org (comma-separated)"
-                    disabled={sandboxDisabled}
-                    {...sandboxDomains.inputProps}
-                  />
-                </SettingsRow>
-                <SettingsRow
-                  stack
-                  title={<label htmlFor={panelUid + '-sandbox-write'}>Extra writable paths</label>}
-                  hint="Paths sandboxed commands may write beyond the working dir / session temp dir."
-                >
-                  <input
-                    id={panelUid + '-sandbox-write'}
-                    type="text"
-                    className="input"
-                    placeholder="e.g. /tmp/build (comma-separated)"
-                    disabled={sandboxDisabled}
-                    {...sandboxWrite.inputProps}
-                  />
-                </SettingsRow>
-              </details>
-            </div>
-          </>
-        )}
-      </section>
       </div>
       )}
 

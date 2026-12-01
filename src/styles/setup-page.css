@@ -174,10 +174,6 @@
     transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-.setup-health-row-ok {
-  border-color: var(--accent);
-}
-
 /* Ring shape comes from the shared `.spinner` class (utilities.css); only the
    flex-context guard lives here — the spinner must not shrink inside the row. */
 .setup-spinner {
@@ -203,19 +199,6 @@
   font-size: var(--fs-base);
   font-weight: 700;
   line-height: 20px;
-}
-
-.setup-code-block {
-  margin: 0;
-  padding: var(--space-2-5) var(--space-3);
-  overflow-x: auto;
-  color: var(--fg);
-  background: var(--bg-elev-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  white-space: pre;
 }
 
 @keyframes setup-step-forward-in {

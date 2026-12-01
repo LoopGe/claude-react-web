@@ -12,7 +12,7 @@ export function RequiresCliNotice({ className }: { className?: string }) {
       role="note"
       className={className ? `requires-cli-notice ${className}` : 'requires-cli-notice'}
     >
-      This feature requires the Claude CLI.
+      This feature is not supported by the native provider.
     </div>
   )
 }

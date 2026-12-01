@@ -2166,9 +2166,8 @@ export function App() {
         toast.error(`Couldn't load MCP servers: ${(err as Error).message}`)
         return
       }
-      // No `provider` field: the server's auth-aware effective default
-      // governs (native with a configured API token, else claude). The
-      // dialog path still sends its explicit selection.
+      // No `provider` field: native is the only provider, so the server's
+      // effective default governs every create path (the dialog omits it too).
       const opened = await handleCreate({
         cwd: effectiveDefaults.cwd,
         model: effectiveDefaults.model,

@@ -7,7 +7,6 @@ import type { FieldPickerOption } from '../FieldPicker'
 import { IconX, IconPencil } from '../icons/ToolIcons'
 import { PermissionModeIcon, permissionModeLabel } from '../permission-mode-display'
 import { api } from '../../hooks/useApi'
-import { fetchConfig, peekConfig } from '../../state/modelOptionsStore'
 import { useRecentCwds, useRecentModels } from '../../hooks/useRecentItems'
 import type { McpServerConfigMeta, NewSessionForm, PermissionMode, SessionGroup } from '../../types'
 import { parseTaskBudgetInput } from '../../../shared/session-info'
@@ -29,8 +28,6 @@ import { ONE_M_CONTEXT_BETA } from '../../constants/contextSteps'
 import { NEW_SESSION_AUTO_COMPACT_WINDOW_KEY } from '../../constants/recentKeys'
 import { clamp } from '../../utils/clamp'
 import { groupNameIssue } from '../../utils/group-name'
-import { PROVIDER_LABELS, providerLabel } from '../../utils/provider-display'
-import { providerSupports } from '../../../shared/provider-capabilities'
 
 /** The form seeds its state (group pre-target, cwd, model, …) on MOUNT and
  *  does not reset on an `open` rising edge. A host that keeps the component
@@ -78,43 +75,10 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   const [cwd, setCwd] = useState<string>(initialCwd ?? recentCwds[0] ?? defaults.cwd ?? '')
   // Opt-in worktree isolation — off by default; only sent when checked.
   const [isolate, setIsolate] = useState(false)
-  // Which agent runtime backs the session. Seeded from the server's effective
-  // default (GET /config `defaultProvider`: native when an API token is
-  // configured, else claude). A warm config cache — App fetches /config on
-  // mount — seeds synchronously; a cold cache resolves through the shared
-  // store fetch below, and Create stays disabled until it lands so a quick
-  // click cannot submit the placeholder. Legacy/missing field → claude. The
-  // draft name is the pre-create capability source (no SessionInfo exists
-  // yet): locked features gate on providerSupports below, not on a hardcoded
-  // provider check.
-  const [provider, setProvider] = useState(() => peekConfig()?.defaultProvider ?? 'claude')
-  const [providerResolved, setProviderResolved] = useState(() => peekConfig() != null)
-  // A manual pick while the cold fetch is in flight wins over the late
-  // default — same principle as the agent-prefill revert below.
-  const providerTouchedRef = useRef(false)
-  useEffect(() => {
-    if (providerResolved) return
-    let cancelled = false
-    fetchConfig()
-      .then((r) => {
-        if (cancelled) return
-        if (!providerTouchedRef.current) setProvider(r.defaultProvider ?? 'claude')
-        setProviderResolved(true)
-      })
-      .catch(() => {
-        if (cancelled) return
-        // Config unreachable: keep the historical default so the form stays
-        // usable (App's own mount fetch treats a failed /config the same way).
-        if (!providerTouchedRef.current) setProvider('claude')
-        setProviderResolved(true)
-      })
-    return () => { cancelled = true }
-  }, [providerResolved])
-  // The plugin picker is functional on both providers: claude and native both
-  // support full plugins (agent extensions) and plugin-skill discovery through
-  // the same enabledPlugins payload. The gate reads the pre-create capability
-  // map — only a provider without plugin support would lock it.
-  const pluginPickerLocked = !providerSupports(provider, 'pluginSkills')
+  // Native is the only provider, so the create payload omits `provider` and
+  // the server's effective default (native) governs — same as the sidebar's
+  // default-session path. Plugins (agent extensions) and plugin-skill
+  // discovery are functional on native, so the plugin picker is never locked.
   const [model, setModel] = useState<string>(defaults.model ?? '')
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default')
   const [systemPrompt, setSystemPrompt] = useState('')
@@ -438,23 +402,8 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     })),
   ]
 
-  const providerOptions: FieldPickerOption[] = [
-    {
-      key: 'claude',
-      label: PROVIDER_LABELS.claude,
-      selected: provider === 'claude',
-      onSelect: () => { providerTouchedRef.current = true; setProvider('claude') },
-    },
-    {
-      key: 'native',
-      label: PROVIDER_LABELS.native,
-      selected: provider === 'native',
-      onSelect: () => { providerTouchedRef.current = true; setProvider('native') },
-    },
-  ]
-
   const submit = () => {
-    if (submitting || !providerResolved) return
+    if (submitting) return
     setSubmitting(true)
     rememberModel(model)
     rememberCwd(cwd)
@@ -516,7 +465,6 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     const env = envEntries.length > 0 ? Object.fromEntries(envEntries) : undefined
 
     onSubmit({
-      provider,
       cwd: cwd.trim() || undefined,
       isolateWorktree: isolate || undefined,
       model: model.trim() || undefined,
@@ -723,17 +671,6 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                   </span>
                 </span>
               </label>
-            </div>
-
-            <div className="settings-field">
-              <label htmlFor={uid + '-provider'}>Provider</label>
-              <FieldPicker
-                id={uid + '-provider'}
-                label={providerLabel(provider)}
-                menuLabel="Providers"
-                searchable={false}
-                options={providerOptions}
-              />
             </div>
 
             <div className="settings-field">
@@ -1078,12 +1015,11 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                       return (
                         <label
                           key={key}
-                          style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)', cursor: pluginPickerLocked ? 'default' : 'pointer' }}
+                          style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)', cursor: 'pointer' }}
                         >
                           <input
                             type="checkbox"
                             checked={enabledPlugins.has(key)}
-                            disabled={pluginPickerLocked}
                             onChange={() => togglePlugin(key)}
                           />
                           <span style={{ flex: 1 }}>{pluginName}</span>
@@ -1170,7 +1106,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
               <button className="btn" onClick={onCancel} disabled={submitting}>
                 Cancel
               </button>
-              <button className="btn btn-primary" onClick={submit} disabled={submitting || !providerResolved}>
+              <button className="btn btn-primary" onClick={submit} disabled={submitting}>
                 {submitting ? 'Creating…' : 'Create'}
               </button>
             </div>

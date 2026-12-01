@@ -8,15 +8,14 @@
 // Adding a step is a one-element edit in STEPS — the Step union, TOTAL_STEPS,
 // the progress map, and the subtitle/short-name lookups all derive from it.
 //
-// Step 0 (Environment) is the CLI-binary check. We keep it at id 0 rather
-// than reusing 1 so persisted ?step=N URLs (if we ever add them) keep their
-// meaning. The progress dots / counters use array index, not id, so
-// 0-indexing here doesn't leak into the UI labels.
+// The wizard starts at Auth Token (id 1): native is the only provider, so the
+// former CLI-environment check is gone. Ids are kept stable (not renumbered)
+// so any persisted ?step=N reference keeps its meaning; the progress dots /
+// counters use array index, not id.
 
 import { isDesktopHost } from '../host-capabilities'
 
 export const STEPS = [
-  { id: 0, short: 'Environment', subtitle: 'Checking the local Claude CLI environment.' },
   { id: 1, short: 'Auth Token', subtitle: 'Configure your Anthropic API credentials to get started.' },
   { id: 2, short: 'Models', subtitle: 'Pick the models you want available in new sessions.' },
   { id: 3, short: 'MCP', subtitle: 'Import MCP servers from your Claude CLI config.' },

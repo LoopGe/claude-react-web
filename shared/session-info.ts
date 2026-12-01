@@ -273,16 +273,15 @@ export interface SessionInfoBase<PM = string> {
   taskOutputStreamSupported?: boolean
   /** Locked-feature capability booleans, each mirroring its
    *  ProviderCapabilities flag for this session's provider (plugins, hooks,
-   *  auto-memory, sandbox, account info). Three-state like
-   *  taskControlSupported: undefined on legacy frames retains the
-   *  Claude-compatible UI (gate with `!== false`); explicit false means the
-   *  provider lacks the feature and the surface shows-but-disables with a
-   *  "requires Claude CLI" note. Not persisted — re-derived from the provider
-   *  registry on every live and dormant projection. */
+   *  auto-memory, account info). Three-state like taskControlSupported:
+   *  undefined on legacy frames retains the full surface (gate with
+   *  `!== false`); explicit false means the provider lacks the feature and the
+   *  surface shows-but-disables with a locked-feature note. Not persisted —
+   *  re-derived from the provider registry on every live and dormant
+   *  projection. */
   pluginsSupported?: boolean
   hooksSupported?: boolean
   memorySupported?: boolean
-  sandboxSupported?: boolean
   accountInfoSupported?: boolean
   /** Whether this session's provider supports selective plugin-SKILL
    *  discovery from enabledPlugins (the create-dialog plugin picker).

@@ -37,7 +37,6 @@ vi.mock('../hooks/useOverlayScrollbar', () => ({ useOverlayScrollbar: () => () =
 
 beforeEach(() => {
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url.startsWith('/health/claude')) return Promise.resolve({ ok: true, version: '1.0.0' })
     if (url === '/profiles') return Promise.resolve({ profiles: [], activeProfileId: 'default' })
     if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
     // hasKey:true pre-fills the token, but the tests type one anyway so the path
@@ -50,21 +49,21 @@ beforeEach(() => {
 
 afterEach(() => { vi.clearAllMocks() })
 
-/** Walk the wizard to the AUTOSTART step (web host). */
+/** Walk the wizard to the AUTOSTART step (web host). The wizard starts at
+ *  Auth Token (native is the only provider; the CLI-environment step is gone). */
 async function driveToAutostartStep() {
-  fireEvent.click(await screen.findByText('Continue'))
-  fireEvent.change(screen.getByPlaceholderText('sk-ant-...'), { target: { value: 'sk-test' } })
+  const token = await screen.findByPlaceholderText('sk-ant-...')
+  fireEvent.change(token, { target: { value: 'sk-test' } })
   for (let i = 0; i < 5; i++) fireEvent.click(screen.getByText('Next'))
   return screen.findByRole('switch', { name: /run automatically at login/i })
 }
 
-/** Walk the 8-step wizard to the last step and return its primary button. */
+/** Walk the 7-step wizard to the last step and return its primary button. */
 async function driveToFinishStep() {
-  // Step 0 disables Continue until the CLI probe settles.
-  fireEvent.click(await screen.findByText('Continue'))
   // By placeholder, not by label text: the progress dots carry aria-labels like
-  // "Step 2 of 8: Auth Token (current step)", so /Auth Token/ is ambiguous.
-  fireEvent.change(screen.getByPlaceholderText('sk-ant-...'), { target: { value: 'sk-test' } })
+  // "Step 1 of 7: Auth Token (current step)", so /Auth Token/ is ambiguous.
+  const token = await screen.findByPlaceholderText('sk-ant-...')
+  fireEvent.change(token, { target: { value: 'sk-test' } })
   for (let i = 0; i < 6; i++) fireEvent.click(screen.getByText('Next'))
   return screen.findByText('Create New Session')
 }
@@ -173,7 +172,6 @@ describe('SetupPage — the autostart step', () => {
       if (url === '/daemon/status') {
         return Promise.resolve({ supported: true, mechanism: 'schtasks', configEnabled: true, osRegistered: true, drift: false, daemonAlive: true, child: { state: 'running', uptimeSec: 1, restartCount: 0, lastError: null } })
       }
-      if (url.startsWith('/health/claude')) return Promise.resolve({ ok: true, version: '1.0.0' })
       if (url === '/profiles') return Promise.resolve({ profiles: [], activeProfileId: 'default' })
       if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
       if (url === '/config/claude-defaults') return Promise.resolve({ hasKey: true, settingsPath: '/tmp/settings.json' })

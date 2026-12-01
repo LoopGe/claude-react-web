@@ -38,12 +38,6 @@ function mkSession(overrides: Partial<SessionInfo> = {}): SessionInfo {
     createdAt: 1,
     lastActivityAt: 1,
     memory: { autoMemoryDirectory: '/old/memory' },
-    sandbox: {
-      enabled: true,
-      autoAllowBashIfSandboxed: true,
-      network: { allowedDomains: ['api.github.com'] },
-      filesystem: { allowWrite: ['/tmp/build'] },
-    },
     ...overrides,
   } as SessionInfo
 }
@@ -137,38 +131,6 @@ describe('SettingsPanel synced commit drafts', () => {
 
     rerender(panel(mkSession({ memory: { autoMemoryDirectory: '/unfocused/memory' } })))
     expect(input.value).toBe('/unfocused/memory')
-  })
-
-  it('commits Sandbox domains as CSV while preserving sibling settings', () => {
-    renderPanel()
-    const input = inputByLabel('Allowed network domains')
-    focusInput(input)
-
-    fireEvent.change(input, { target: { value: ' api.example.com, *.npmjs.org, ,' } })
-    fireEvent.blur(input)
-
-    expect(api.post).toHaveBeenCalledWith('/sessions/s1/sandbox', {
-      enabled: true,
-      autoAllowBashIfSandboxed: true,
-      network: { allowedDomains: ['api.example.com', '*.npmjs.org'] },
-      filesystem: { allowWrite: ['/tmp/build'] },
-    })
-  })
-
-  it('commits Sandbox writable paths on Enter while preserving sibling settings', () => {
-    renderPanel()
-    const input = inputByLabel('Extra writable paths')
-    focusInput(input)
-
-    fireEvent.change(input, { target: { value: ' /tmp/one, /tmp/two ' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-
-    expect(api.post).toHaveBeenCalledWith('/sessions/s1/sandbox', {
-      enabled: true,
-      autoAllowBashIfSandboxed: true,
-      network: { allowedDomains: ['api.github.com'] },
-      filesystem: { allowWrite: ['/tmp/one', '/tmp/two'] },
-    })
   })
 
   it('preserves the real Overlay Escape close-and-blur commit behavior', async () => {

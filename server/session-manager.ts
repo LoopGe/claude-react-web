@@ -11954,12 +11954,10 @@ export class SessionManager {
       pluginsSupported: caps.supportsPlugins,
       hooksSupported: caps.supportsHooks,
       memorySupported: caps.supportsMemory,
-      sandboxSupported: caps.supportsSandbox,
       accountInfoSupported: caps.supportsAccountInfo,
-      // Plugin-skill discovery (the create-dialog picker) is distinct from
-      // plugin agent extensions (pluginsSupported): native consumes
-      // enabledPlugins to narrow its plugin-skill catalog, so both providers
-      // project true here while native's plugins tab stays locked.
+      // Plugin-skill discovery is distinct from plugin agent extensions
+      // (pluginsSupported): native consumes enabledPlugins to narrow its
+      // plugin-skill catalog.
       pluginSkillsSupported: caps.supportsPluginSkills,
       // Host property (the cached node-pty probe), not a provider one — the
       // same value for every session, live or dormant.

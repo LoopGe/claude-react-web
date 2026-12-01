@@ -125,7 +125,7 @@ describe('SessionCard single-line layout', () => {
       expect(hover?.querySelectorAll('.hover-pop-value')).toHaveLength(5)
       expect(hover?.textContent).toContain('Live')
       // The badge hints folded into the card (no nested Tooltip bubbles).
-      expect(hover?.textContent).toContain('Provider: Claude CLI')
+      expect(hover?.textContent).toContain('Provider: Native in-process')
       expect(hover?.textContent).toContain('Permission mode: Default (ask)')
       // The row itself no longer carries the native title.
       expect(container.querySelector('.session-item-title > span[title]')).toBeNull()

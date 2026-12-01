@@ -101,6 +101,9 @@ export type SidebarSection =
 
 /** Shape of Options we expose in the "new session" form. */
 export interface NewSessionForm {
+  /** Carried by New-like-this / Restart to preserve the source session's
+   *  provider. The create dialog omits it — native is the only provider, so
+   *  the server's effective default governs. */
   provider?: string
   cwd?: string
   model?: string
@@ -140,12 +143,8 @@ export interface NewSessionForm {
   isolateWorktree?: boolean
   /** Auto-compact policy window (absolute tokens) applied at spawn via
    *  `Options.settings.autoCompactWindow`. Omitted = auto (the model-tuned
-   *  window). Both providers clamp it under the model window and derive their
-   *  compaction trigger from that effective window — claude by the CLI's
-   *  buffer formula, native by its ratio policy. Spawn-time only: the SDK's
-   *  `applyFlagSettings` channel is inert for this key on current CLIs
-   *  (docs/research/2026-11-25-claude-cli-auto-compact.md §4.2.1); mid-session
-   *  claude changes go through the CLI's own `/autocompact` command. */
+   *  window). Native clamps it under the model window and derives its
+   *  compaction trigger from that effective window (ratio policy). */
   settings?: { autoCompactWindow?: number }
   // Advanced (JSON blobs — rendered as <textarea> and parsed on submit)
   mcpServers?: unknown
@@ -684,6 +683,6 @@ export interface StoredAgentDefinition {
   observer?: string
   observerMessage?: string
   criticalSystemReminder_EXPERIMENTAL?: string
-  /** Native-provider-only hooks; ignored by the Claude CLI provider. */
+  /** Session-scoped hook config executed by the native provider's engine. */
   hooks?: SessionHooksConfig
 }

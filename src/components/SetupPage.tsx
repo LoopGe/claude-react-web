@@ -65,14 +65,6 @@ const DEFAULT_MODELS = [
   'claude-haiku-3-5-20241022',
 ]
 
-interface ClaudeHealth {
-  ok: boolean
-  binary?: string
-  version?: string
-  error?: string
-  reason?: 'not_found' | 'spawn_failed' | 'exec_failed' | 'unknown'
-}
-
 /** A native MCP server discovered in the Claude CLI's global config, as
  *  returned by GET /api/mcp-config/claude-import. Secrets are already masked by
  *  the server; `importErrors` carries allowlist/schema violations that would
@@ -96,14 +88,6 @@ export function SetupPage({ onConfigured }: Props) {
   // ── Wizard step ──
   const [step, setStep] = useState<Step>(FIRST_STEP)
   const [stepDirection, setStepDirection] = useState<'forward' | 'back'>('forward')
-
-  // ── Step 0: CLI environment probe ──
-  // `health === undefined` ⇒ probe still in flight (initial mount or after
-  // a Recheck click); the UI shows a spinner. After settling, `ok: true`
-  // enables the Continue button; `ok: false` shows install instructions
-  // plus the same non-blocking Continue path.
-  const [health, setHealth] = useState<ClaudeHealth | undefined>(undefined)
-  const [healthChecking, setHealthChecking] = useState(true)
 
   // ── Step 1: Auth Token + Base URL ──
   const [authToken, setAuthToken] = useState('')
@@ -386,38 +370,6 @@ export function SetupPage({ onConfigured }: Props) {
       .catch(() => {})
   }, [])
 
-  /** Probe the CLI binary. Used by both the initial Step 0 effect and the
-   *  Recheck button — the second case must bypass the server-side cache
-   *  via `?force=1` because the user just (allegedly) installed the CLI. */
-  const probeClaudeHealth = useCallback(async (force: boolean) => {
-    setHealthChecking(true)
-    try {
-      const result = await api.get<ClaudeHealth>(force ? '/health/claude?force=1' : '/health/claude')
-      setHealth(result)
-    } catch (err) {
-      // The endpoint itself failed (server down, network glitch). Treat as
-      // unknown so the user still sees a useful state and a Recheck affordance.
-      setHealth({
-        ok: false,
-        reason: 'unknown',
-        error: err instanceof Error ? err.message : 'Health check request failed',
-      })
-    } finally {
-      setHealthChecking(false)
-    }
-  }, [])
-
-  // Kick off the initial probe on mount. The eslint disable below is
-  // intentional — probeClaudeHealth's body starts with
-  // setHealthChecking(true) before its first await, which the lint rule
-  // flags as a cascading render. That's the explicit goal here: flip
-  // the in-flight flag synchronously so the first render after mount
-  // already shows the "Probing…" state instead of an empty placeholder.
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void probeClaudeHealth(false)
-  }, [probeClaudeHealth])
-
   // Single timer slot for the transient duplicateMsg banner. Both
   // addModel and removeModel funnel through `flashDuplicateMsg` so:
   //   1. A second flash cancels the previous timer instead of letting
@@ -628,8 +580,8 @@ export function SetupPage({ onConfigured }: Props) {
     // change. Pre-finalize errors (e.g. the Step 1 'Auth token is
     // required' alert raised by goNext) only describe state on the step
     // they came from, and should NOT follow the user backwards — a
-    // 'token required' alert lingering on Step 0 misattributes the
-    // problem and screen-reader-aria-describes the wrong field.
+    // 'token required' alert lingering on an earlier step misattributes
+    // the problem and screen-reader-aria-describes the wrong field.
     //
     // setupCompleted is the unambiguous discriminator: it's set ONLY
     // after the /config/setup POST succeeds, so any error visible while
@@ -703,9 +655,8 @@ export function SetupPage({ onConfigured }: Props) {
             const isCurrent = s === step
             const isVisited = s < step
             const stateLabel = isCurrent ? 'current step' : isVisited ? 'completed' : 'locked'
-            // Display ordinal is 1-based even though Step 0 has id=0 —
-            // the screen-reader label and the "Step N of M" counter both
-            // use idx+1 so users see Step 1..5, not Step 0..4.
+            // Display ordinal is 1-based (array index + 1) — the screen-reader
+            // label and the "Step N of M" counter both use idx+1.
             const displayOrdinal = idx + 1
             return (
               <li key={s} className="setup-progress-item">
@@ -736,70 +687,6 @@ export function SetupPage({ onConfigured }: Props) {
 
         <form onSubmit={(e) => e.preventDefault()} onKeyDown={handleKeyDown} className="setup-form">
           <div key={step} className={`setup-step-body setup-step-${stepDirection}`}>
-            {step === 0 && (
-              <div className="setup-field setup-field-environment">
-                <label className="setup-label">Claude CLI Environment</label>
-
-                {healthChecking && (
-                  <div className="setup-health-row setup-health-row-checking">
-                    <span className="setup-spinner spinner" aria-hidden="true" />
-                    <span className="setup-hint">Probing local Claude CLI…</span>
-                  </div>
-                )}
-
-                {!healthChecking && health?.ok && (
-                  <>
-                    <div className="setup-health-row setup-health-row-ok">
-                      <span className="setup-health-icon" aria-hidden="true">
-                        <IconCheck size={14} />
-                      </span>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <p style={{ ...styles.hint, color: 'var(--fg)' }}>
-                          Claude CLI is ready
-                          {health.version ? ` — ${health.version}` : '.'}
-                        </p>
-                        {health.binary && (
-                          <p className="setup-prefilled-hint">
-                            Detected at <code style={styles.code}>{health.binary}</code>
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {!healthChecking && health && !health.ok && (
-                  <>
-                    <div className="setup-health-row setup-health-row-fail">
-                      <span className="setup-health-icon" aria-hidden="true">
-                        !
-                      </span>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <p style={{ ...styles.hint, color: 'var(--fg)' }}>
-                          Claude CLI was not detected on this server.
-                        </p>
-                        {health.error && <p className="setup-prefilled-hint">{health.error}</p>}
-                      </div>
-                    </div>
-                    <p className="setup-label">Install</p>
-                    <p className="setup-hint">Run this in a terminal on the machine hosting this server:</p>
-                    <pre className="setup-code-block">
-                      <code>npm install -g @anthropic-ai/claude-code</code>
-                    </pre>
-                    <p className="setup-hint">
-                      Or, if the binary already exists somewhere unusual, set{' '}
-                      <code style={styles.code}>CLAUDE_CODE_BINARY</code> to its path and restart the server.
-                      Once installed, click Recheck.
-                    </p>
-                    <p className="setup-hint">
-                      You can still continue without it — sessions will fail to start until the CLI is
-                      available, but you can finish the rest of setup now.
-                    </p>
-                  </>
-                )}
-              </div>
-            )}
-
             {step === 1 && (
               <>
                 <div className="setup-field">
@@ -1402,19 +1289,6 @@ export function SetupPage({ onConfigured }: Props) {
                   Back
                 </button>
               )}
-              {/* Recheck only makes sense on Step 0 after a failed probe.
-               *  We expose it on the left so it sits next to the cause
-               *  (the failure banner is in the form body) rather than
-               *  competing with the primary Continue affordance. */}
-              {step === 0 && health && !health.ok && !healthChecking && (
-                <button
-                  type="button"
-                  onClick={() => void probeClaudeHealth(true)}
-                  style={styles.secondaryBtn}
-                >
-                  Recheck
-                </button>
-              )}
             </div>
             <div style={styles.footerRight}>
               {/* Steps 2/3 used to have a "Skip" button but it was just an
@@ -1423,22 +1297,7 @@ export function SetupPage({ onConfigured }: Props) {
                *  match its behaviour, so we collapsed to Next-only.
                *  Step 4 keeps Skip because there it has a distinct meaning:
                *  finish setup without auto-opening NewSessionDialog. */}
-              {step === 0 && (
-                <button
-                  type="button"
-                  onClick={goNext}
-                  // Disable while the probe is still in flight so the
-                  // result is visible before the user continues.
-                  disabled={submitting || healthChecking}
-                  style={{
-                    ...styles.submitBtn,
-                    ...(healthChecking ? styles.submitBtnDisabled : null),
-                  }}
-                >
-                  Continue
-                </button>
-              )}
-              {step > 0 && step < LAST_STEP && (
+              {step < LAST_STEP && (
                 <button
                   type="button"
                   onClick={goNext}

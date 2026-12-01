@@ -44,9 +44,8 @@ vi.mock('../hooks/useOverlayScrollbar', () => ({ useOverlayScrollbar: () => () =
  *  one path (e.g. the pre-screen's enumeration) and delegate the rest here,
  *  instead of re-implementing the whole map. */
 function defaultGet(url: string): Promise<unknown> {
-  if (url.startsWith('/health/claude')) return Promise.resolve({ ok: true, version: '1.0.0' })
   // 前置屏（SetupWebImport）的枚举探测：源目录里三份可移植文件一份都不在
-  // ⇒ 前置屏自己让位（onContinue），向导直接从 step 0 开始。
+  // ⇒ 前置屏自己让位（onContinue），向导直接从 Auth Token 步开始。
   if (url === '/config/web-import')
     return Promise.resolve({ sourceDir: '/tmp/.claude-react-web', exists: false, credentials: null, mcp: [], marketplaces: [] })
   if (url === '/profiles') return Promise.resolve({ profiles: [], activeProfileId: 'default' })
@@ -93,11 +92,11 @@ async function importDesktopSetupPage() {
 
 /** 桌面宿主的向导之前有一屏"从网页版导入"（SetupWebImport），但本文件默认的
  *  mock 是"源目录里一份可移植文件都没有"——那种情形下前置屏自己让位
- *  （onContinue），所以这里没有那一击，向导直接从 step 0 开始。
- *  Step 0's Continue, the token, then Next up to the Finish step. */
+ *  （onContinue），所以这里没有那一击，向导直接从 Auth Token 步开始。
+ *  The token, then Next up to the Finish step. */
 async function walkToFinish() {
-  fireEvent.click(await screen.findByText('Continue'))      // step 0 → step 1
-  fireEvent.change(screen.getByPlaceholderText('sk-ant-...'), { target: { value: 'sk-test' } })
+  const token = await screen.findByPlaceholderText('sk-ant-...')
+  fireEvent.change(token, { target: { value: 'sk-test' } })
   // Desktop: 1→2→3→4→5→7 —— 5 次 Next（pre-fix the fifth renders step id 6 and throws）。
   for (let i = 0; i < 5; i++) fireEvent.click(screen.getByText('Next'))
 }
@@ -157,7 +156,7 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
 
   // 前置屏只在源目录里**有**可导入的东西时出现（默认 mock 那种空源目录会让它
   // 自己让位），所以这条用例单独给它一份 exists: true + 一行凭证。
-  it('renders the web-import pre-screen first, and Skip reveals step 1 of 7', async () => {
+  it('renders the web-import pre-screen first, and Skip reveals step 1 of 6', async () => {
     vi.mocked(api.get).mockImplementation((url: string) =>
       url === '/config/web-import'
         ? Promise.resolve({
@@ -182,8 +181,8 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
     expect(document.querySelector('.setup-progress')).toBeNull()
 
     fireEvent.click(screen.getByText('Skip'))
-    expect(await screen.findByText('Step 1 of 7')).toBeTruthy()
-    expect(screen.getByText('Continue')).toBeTruthy()
+    expect(await screen.findByText('Step 1 of 6')).toBeTruthy()
+    expect(screen.getByText('Next')).toBeTruthy()
     // 同一个选择器在向导里必须抓得到（否则上面那句 toBeNull 只证明选择器写错了，
     // 证明不了进度点不存在）。
     expect(document.querySelector('.setup-progress')).not.toBeNull()
@@ -196,9 +195,9 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
     await walkToFinish()
 
     expect(await screen.findByText('Create New Session')).toBeTruthy()
-    // Ordinal comes from the array index: Finish is the 7th of 7 desktop
-    // steps — the old id+1 header would have printed "Step 8 of 7".
-    expect(screen.getByText('Step 7 of 7')).toBeTruthy()
+    // Ordinal comes from the array index: Finish is the 6th of 6 desktop
+    // steps — the old id+1 header would have printed "Step 7 of 6".
+    expect(screen.getByText('Step 6 of 6')).toBeTruthy()
   })
 
   it('goes Back from Finish to Updates (the previous array entry), not to a missing step', async () => {
@@ -209,13 +208,13 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
     fireEvent.click(screen.getByText('Back'))
 
     expect(await screen.findByText(/Choose the npm registry/)).toBeTruthy()
-    expect(screen.getByText('Step 6 of 7')).toBeTruthy()
+    expect(screen.getByText('Step 5 of 6')).toBeTruthy()
   })
 
   it('STEPS ids ascend along the array on BOTH hosts — the invariant the remaining id comparisons rely on', async () => {
     // Navigation now walks the array, but visited-dot state (s < step), the
-    // Enter gate (step >= LAST_STEP) and the footer gating (step > 0 &&
-    // step < LAST_STEP) still compare ids against id constants. Those are
+    // Enter gate (step >= LAST_STEP) and the footer gating (step < LAST_STEP)
+    // still compare ids against id constants. Those are
     // correct only while ids ascend monotonically along STEPS — this pins
     // the invariant so a future step edit that violates it turns the suite
     // red instead of silently corrupting the ordinals on one host.

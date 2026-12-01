@@ -18,8 +18,7 @@ export function buildNewLikeThisForm(
   maxGroupSize: number,
 ): NewSessionForm {
   const form: NewSessionForm = {
-    // The copy runs on the same provider — native sessions must not silently
-    // revert to the claude subprocess.
+    // The copy runs on the same provider as the source.
     provider: source.provider,
     // An isolated source runs inside its worktree; the copy must land in the
     // main repo (the source's worktree belongs to the source session and is
@@ -81,8 +80,7 @@ export type RestartSessionBody = Pick<
 
 export function buildRestartSessionBody(source: SessionInfo): RestartSessionBody {
   return {
-    // Same provider as the source — a native session restarted as claude (or
-    // the reverse) would change the whole execution model behind the user.
+    // Same provider as the source — restart preserves the execution model.
     provider: source.provider,
     // An isolated source runs inside its worktree; restart Y must land in the
     // main repo (X's delete removes the worktree dir Y would otherwise be

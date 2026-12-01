@@ -815,9 +815,9 @@ describe('SessionManager', () => {
   it('projects locked-feature booleans for native (plugins + memory supported) and claude (live and dormant)', async () => {
     const claude = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
     const native = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
-    // Plugins, hooks and memory are supported on native too; sandbox/account
-    // stay claude-only.
-    const keys = ['sandboxSupported', 'accountInfoSupported'] as const
+    // Plugins, hooks and memory are supported on native too; account stays
+    // claude-only.
+    const keys = ['accountInfoSupported'] as const
     expect(claude.pluginsSupported).toBe(true)
     expect(native.pluginsSupported).toBe(true)
     expect(claude.memorySupported).toBe(true)

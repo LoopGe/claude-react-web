@@ -3,7 +3,6 @@ import { render, fireEvent, waitFor, screen, act } from '@testing-library/react'
 import { NewSessionDialog } from './NewSessionDialog'
 import type { NewSessionForm } from '../../types'
 import { clearResizeObserverStub, fireResize, stubResizeObserver } from '../../test/resize-observer-stub'
-import { fetchConfig, resetModelOptionsStoreForTest } from '../../state/modelOptionsStore'
 
 // Cleanup is registered globally in src/test-setup.ts — do not re-add a
 // per-file afterEach(cleanup) (CLAUDE.md).
@@ -44,15 +43,6 @@ const baseProps = {
   maxGroupSize: 10,
 }
 
-/** Warm the shared /config cache so the dialog's provider preselect resolves
- *  synchronously — App fetches /config on mount before any dialog opens, so
- *  this is the production-faithful fixture for form-behavior tests. The mock
- *  answers /config with {} (no defaultProvider) → the claude fallback. */
-async function warmConfigCache() {
-  resetModelOptionsStoreForTest()
-  await fetchConfig()
-}
-
 describe('NewSessionDialog plugin picker', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
@@ -69,7 +59,6 @@ describe('NewSessionDialog plugin picker', () => {
       return Promise.resolve({})
     })
     ;(api.post as ReturnType<typeof vi.fn>).mockResolvedValue({ session: { id: 's1' } })
-    await warmConfigCache()
   })
 
   it('renders all enabled plugins pre-checked and omits enabledPlugins when all checked', async () => {
@@ -125,27 +114,16 @@ describe('NewSessionDialog plugin picker', () => {
     expect(onCancel).not.toHaveBeenCalled()
   })
 
-  // The draft provider is internal dialog state (no prop) — the gate is
-  // driven through the real provider selector, like a user would.
-  const selectProvider = (label: string) => {
-    fireEvent.click(screen.getByLabelText('Provider'))
-    const row = Array.from(document.querySelectorAll('.field-picker-item')).find(
-      (el) => el.querySelector('.field-picker-item-name')?.textContent === label,
-    )!
-    fireEvent.click(row)
-  }
   const pluginCheckboxes = (root: HTMLElement) =>
     Array.from(root.querySelectorAll('label'))
       .filter((l) => l.querySelector('input[type="checkbox"]') && /plug[AB]/.test(l.textContent ?? ''))
       .map((l) => l.querySelector('input[type="checkbox"]') as HTMLInputElement)
 
-  it('native draft: plugin picker enabled — no lock, no notice (the T6 capability flip)', async () => {
+  it('plugin picker enabled — no lock, no notice (native supports plugins)', async () => {
     const { baseElement } = render(<NewSessionDialog {...baseProps} />)
     await waitFor(() => expect(baseElement.textContent).toContain('plugA'))
 
-    selectProvider('Native in-process')
-
-    // Native consumes marketplace plugins too: the rows stay pre-checked and
+    // Native consumes marketplace plugins: the rows stay pre-checked and
     // editable, with no requires-CLI notice.
     const boxes = pluginCheckboxes(baseElement)
     expect(boxes).toHaveLength(2)
@@ -155,107 +133,9 @@ describe('NewSessionDialog plugin picker', () => {
     }
     expect(baseElement.querySelector('.requires-cli-notice')).toBeNull()
     expect(baseElement.textContent).toContain('plugins can be toggled live')
-    // A click on a native row changes the selection exactly like claude.
+    // A click changes the selection.
     fireEvent.click(boxes[0])
     expect(boxes[0].checked).toBe(false)
-  })
-
-  it('claude draft: picker enabled with no notice; switching providers keeps it enabled', async () => {
-    const { baseElement } = render(<NewSessionDialog {...baseProps} />)
-    await waitFor(() => expect(baseElement.textContent).toContain('plugA'))
-
-    // Claude (the default): enabled, no notice.
-    for (const box of pluginCheckboxes(baseElement)) expect(box.disabled).toBe(false)
-    expect(baseElement.querySelector('.requires-cli-notice')).toBeNull()
-
-    // Native supports plugins too — the picker stays enabled across switches.
-    selectProvider('Native in-process')
-    for (const box of pluginCheckboxes(baseElement)) expect(box.disabled).toBe(false)
-    expect(baseElement.querySelector('.requires-cli-notice')).toBeNull()
-
-    // And back to Claude — same mounted dialog, no lock in either direction.
-    selectProvider('Claude CLI')
-    for (const box of pluginCheckboxes(baseElement)) expect(box.disabled).toBe(false)
-    expect(baseElement.querySelector('.requires-cli-notice')).toBeNull()
-  })
-
-  const clickCreate = async (root: HTMLElement, onSubmit: ReturnType<typeof vi.fn>) => {
-    const createBtn = Array.from(root.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Create',
-    )!
-    fireEvent.click(createBtn)
-    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
-    return onSubmit.mock.calls[0][0] as NewSessionForm
-  }
-  const pluginBox = (root: HTMLElement, name: 'plugA' | 'plugB') =>
-    pluginCheckboxes(root)[name === 'plugA' ? 0 : 1]
-
-  it('native create carries the intentional enabledPlugins selection', async () => {
-    const onSubmit = vi.fn()
-    const { baseElement } = render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(baseElement.textContent).toContain('plugA'))
-
-    selectProvider('Native in-process')
-    fireEvent.click(pluginBox(baseElement, 'plugB'))
-
-    const form = await clickCreate(baseElement, onSubmit)
-    expect(form.provider).toBe('native')
-    expect(form.enabledPlugins).toEqual(['plugA@mp1'])
-  })
-
-  it('native create omits enabledPlugins when all plugins stay selected', async () => {
-    const onSubmit = vi.fn()
-    const { baseElement } = render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(baseElement.textContent).toContain('plugA'))
-
-    selectProvider('Native in-process')
-    const form = await clickCreate(baseElement, onSubmit)
-    expect(form.provider).toBe('native')
-    // All-selected sentinel: undefined = every enabled plugin (skill).
-    expect(form.enabledPlugins).toBeUndefined()
-  })
-
-  it('native create sends enabledPlugins: [] when all unchecked', async () => {
-    const onSubmit = vi.fn()
-    const { baseElement } = render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(baseElement.textContent).toContain('plugA'))
-
-    selectProvider('Native in-process')
-    fireEvent.click(pluginBox(baseElement, 'plugA'))
-    fireEvent.click(pluginBox(baseElement, 'plugB'))
-
-    const form = await clickCreate(baseElement, onSubmit)
-    expect(form.provider).toBe('native')
-    expect(form.enabledPlugins).toEqual([])
-  })
-
-  it('claude-unchecked subset survives the switch to native (payload pin)', async () => {
-    const onSubmit = vi.fn()
-    const { baseElement } = render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(baseElement.textContent).toContain('plugA'))
-
-    // Narrow under Claude, then switch — the selection is the user's, not
-    // the provider's, so it must ride the create payload unchanged.
-    fireEvent.click(pluginBox(baseElement, 'plugB'))
-    selectProvider('Native in-process')
-
-    const form = await clickCreate(baseElement, onSubmit)
-    expect(form.provider).toBe('native')
-    expect(form.enabledPlugins).toEqual(['plugA@mp1'])
-  })
-
-  it('native-unchecked subset survives the switch back to claude (payload pin)', async () => {
-    const onSubmit = vi.fn()
-    const { baseElement } = render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(baseElement.textContent).toContain('plugA'))
-
-    selectProvider('Native in-process')
-    fireEvent.click(pluginBox(baseElement, 'plugB'))
-    selectProvider('Claude CLI')
-
-    const form = await clickCreate(baseElement, onSubmit)
-    expect(form.provider).toBe('claude')
-    expect(form.enabledPlugins).toEqual(['plugA@mp1'])
   })
 
   it('sends enabledPlugins: [] when all unchecked', async () => {
@@ -287,7 +167,6 @@ describe('NewSessionDialog first-party tools picker', () => {
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
-    await warmConfigCache()
   })
 
   // Both helpers take the element to search from — the dialog portals to
@@ -359,242 +238,6 @@ describe('NewSessionDialog first-party tools picker', () => {
   })
 })
 
-describe('NewSessionDialog provider picker', () => {
-  beforeEach(async () => {
-    vi.clearAllMocks()
-    window.localStorage.clear()
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') {
-        return Promise.resolve({
-          plugins: [{ key: 'plugA@mp1', name: 'plugA', marketplace: 'mp1' }],
-        })
-      }
-      if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      return Promise.resolve({})
-    })
-    await warmConfigCache()
-  })
-  afterEach(() => window.localStorage.clear())
-
-  const providerTrigger = () => screen.getByLabelText('Provider') as HTMLButtonElement
-  const fieldItems = () => Array.from(document.querySelectorAll('.field-picker-item')) as HTMLButtonElement[]
-  const providerRow = (label: string) =>
-    fieldItems().find(
-      (el) => el.querySelector('.field-picker-item-name')?.textContent === label,
-    )!
-  /** The plugin cluster's own heading label (exact text — the hint and other
-   *  labels share the word region but not the exact match). */
-  const pluginCluster = (root: HTMLElement) =>
-    Array.from(root.querySelectorAll('label')).find((l) => l.textContent?.trim() === 'Plugins')
-
-  const clickCreate = async (onSubmit: ReturnType<typeof vi.fn>) => {
-    const createBtn = Array.from(document.body.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Create',
-    )!
-    fireEvent.click(createBtn)
-    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
-    return onSubmit.mock.calls[0][0] as NewSessionForm
-  }
-
-  it('defaults to Claude CLI and keeps the plugin cluster visible', async () => {
-    const { baseElement } = render(<NewSessionDialog {...baseProps} />)
-    expect(providerTrigger().textContent).toContain('Claude CLI')
-    await waitFor(() => expect(pluginCluster(baseElement)).toBeDefined())
-    // The cluster's own control (not a stray "Plugins" mention) holds the rows.
-    expect(pluginCluster(baseElement)!.parentElement!.textContent).toContain('plugA')
-  })
-
-  it('submits provider: claude by default', async () => {
-    const onSubmit = vi.fn()
-    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    const form = await clickCreate(onSubmit)
-    expect(form.provider).toBe('claude')
-  })
-
-  it('submits provider: native with the plugin cluster enabled', async () => {
-    const onSubmit = vi.fn()
-    const { baseElement } = render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(pluginCluster(baseElement)).toBeDefined())
-
-    fireEvent.click(providerTrigger())
-    fireEvent.click(providerRow('Native in-process'))
-    expect(providerTrigger().textContent).toContain('Native in-process')
-
-    // Native consumes marketplace plugins too (the T6 capability flip): the
-    // cluster stays visible and editable, with no requires-CLI notice.
-    expect(pluginCluster(baseElement)).toBeDefined()
-    expect(pluginCluster(baseElement)!.parentElement!.textContent).toContain('plugA')
-    const box = pluginCluster(baseElement)!.parentElement!.querySelector(
-      'input[type="checkbox"]',
-    ) as HTMLInputElement
-    expect(box.disabled).toBe(false)
-    expect(baseElement.querySelector('.requires-cli-notice')).toBeNull()
-
-    const form = await clickCreate(onSubmit)
-    expect(form.provider).toBe('native')
-  })
-
-  it('keeps the plugin cluster enabled when switching back to Claude', async () => {
-    const onSubmit = vi.fn()
-    const { baseElement } = render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(pluginCluster(baseElement)).toBeDefined())
-
-    fireEvent.click(providerTrigger())
-    fireEvent.click(providerRow('Native in-process'))
-    expect(baseElement.querySelector('.requires-cli-notice')).toBeNull()
-
-    fireEvent.click(providerTrigger())
-    fireEvent.click(providerRow('Claude CLI'))
-    expect(providerTrigger().textContent).toContain('Claude CLI')
-    expect(pluginCluster(baseElement)).toBeDefined()
-    expect(pluginCluster(baseElement)!.parentElement!.textContent).toContain('plugA')
-    const box = pluginCluster(baseElement)!.parentElement!.querySelector(
-      'input[type="checkbox"]',
-    ) as HTMLInputElement
-    expect(box.disabled).toBe(false)
-    expect(baseElement.querySelector('.requires-cli-notice')).toBeNull()
-
-    const form = await clickCreate(onSubmit)
-    expect(form.provider).toBe('claude')
-  })
-
-  it('offers exactly the two provider labels', () => {
-    render(<NewSessionDialog {...baseProps} />)
-    fireEvent.click(providerTrigger())
-    const labels = fieldItems().map((el) => el.querySelector('.field-picker-item-name')?.textContent)
-    expect(labels).toEqual(['Claude CLI', 'Native in-process'])
-  })
-})
-
-describe('NewSessionDialog effective-default preselect', () => {
-  const providerTrigger = () => screen.getByLabelText('Provider') as HTMLButtonElement
-  const createButton = () =>
-    Array.from(document.body.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Create',
-    ) as HTMLButtonElement
-  const providerRow = (label: string) =>
-    Array.from(document.querySelectorAll('.field-picker-item')).find(
-      (el) => el.querySelector('.field-picker-item-name')?.textContent === label,
-    )!
-
-  /** Answer /config with the given body; every other mount fetch stays empty. */
-  const mockConfig = (configBody: unknown) => {
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/config') return Promise.resolve(configBody)
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
-      if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      return Promise.resolve({})
-    })
-  }
-
-  beforeEach(() => {
-    vi.clearAllMocks()
-    resetModelOptionsStoreForTest()
-    mockConfig({ configured: true, defaults: {}, defaultProvider: 'native' })
-  })
-  afterEach(() => resetModelOptionsStoreForTest())
-
-  it('preselects the effective default (native when configured)', async () => {
-    const onSubmit = vi.fn()
-    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(providerTrigger().textContent).toContain('Native in-process'))
-
-    fireEvent.click(createButton())
-    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
-    expect((onSubmit.mock.calls[0][0] as NewSessionForm).provider).toBe('native')
-  })
-
-  it('falls back to claude when the config has no defaultProvider (legacy server)', async () => {
-    mockConfig({ configured: true, defaults: {} })
-    const onSubmit = vi.fn()
-    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(createButton().disabled).toBe(false))
-    expect(providerTrigger().textContent).toContain('Claude CLI')
-
-    fireEvent.click(createButton())
-    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
-    expect((onSubmit.mock.calls[0][0] as NewSessionForm).provider).toBe('claude')
-  })
-
-  it('gates Create until the effective default resolves', async () => {
-    let release!: (body: { defaultProvider: string }) => void
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/config') return new Promise((resolve) => { release = resolve })
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
-      if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      return Promise.resolve({})
-    })
-    const onSubmit = vi.fn()
-    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-
-    // Unresolved default: Create is disabled and a click cannot submit the
-    // placeholder provider.
-    expect(createButton().disabled).toBe(true)
-    fireEvent.click(createButton())
-    expect(onSubmit).not.toHaveBeenCalled()
-
-    await act(async () => { release({ defaultProvider: 'native' }) })
-    await waitFor(() => expect(createButton().disabled).toBe(false))
-    expect(providerTrigger().textContent).toContain('Native in-process')
-
-    fireEvent.click(createButton())
-    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
-    expect((onSubmit.mock.calls[0][0] as NewSessionForm).provider).toBe('native')
-  })
-
-  it('a manual provider pick before resolve wins over the late default', async () => {
-    let release!: (body: { defaultProvider: string }) => void
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/config') return new Promise((resolve) => { release = resolve })
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
-      if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      return Promise.resolve({})
-    })
-    const onSubmit = vi.fn()
-    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-
-    // The user picks Claude while the config fetch is still in flight.
-    fireEvent.click(providerTrigger())
-    fireEvent.click(providerRow('Claude CLI'))
-
-    await act(async () => { release({ defaultProvider: 'native' }) })
-    await waitFor(() => expect(createButton().disabled).toBe(false))
-    // The late default must not clobber the deliberate pick.
-    expect(providerTrigger().textContent).toContain('Claude CLI')
-
-    fireEvent.click(createButton())
-    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
-    expect((onSubmit.mock.calls[0][0] as NewSessionForm).provider).toBe('claude')
-  })
-
-  it('falls back to claude and unlocks Create when the config fetch fails', async () => {
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/config') return Promise.reject(new Error('config offline'))
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
-      if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      return Promise.resolve({})
-    })
-    render(<NewSessionDialog {...baseProps} />)
-    await waitFor(() => expect(createButton().disabled).toBe(false))
-    expect(providerTrigger().textContent).toContain('Claude CLI')
-  })
-
-  it('seeds synchronously from a warm config cache (no loading gate)', async () => {
-    // App fetches /config on mount, so the cache is normally warm before the
-    // dialog opens — the preselect then lands in the first render, exactly
-    // like the other mount-seeded fields.
-    await fetchConfig()
-    const onSubmit = vi.fn()
-    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    expect(providerTrigger().textContent).toContain('Native in-process')
-    expect(createButton().disabled).toBe(false)
-
-    fireEvent.click(createButton())
-    expect(onSubmit).toHaveBeenCalled()
-    expect((onSubmit.mock.calls[0][0] as NewSessionForm).provider).toBe('native')
-  })
-})
-
 describe('NewSessionDialog field pickers (model / permission mode / group)', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
@@ -604,7 +247,6 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
-    await warmConfigCache()
   })
   afterEach(() => window.localStorage.clear())
 
@@ -1090,7 +732,6 @@ describe('NewSessionDialog worktree isolation', () => {
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
-    await warmConfigCache()
   })
   afterEach(() => window.localStorage.clear())
 
@@ -1140,7 +781,6 @@ describe('NewSessionDialog project prefill', () => {
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
-    await warmConfigCache()
   })
   afterEach(() => window.localStorage.clear())
 
@@ -1207,7 +847,6 @@ describe('NewSessionDialog auto-compact window', () => {
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
-    await warmConfigCache()
   })
   afterEach(() => window.localStorage.clear())
 
@@ -1326,7 +965,6 @@ describe('NewSessionDialog synchronous Create double-write', () => {
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
-    await warmConfigCache()
   })
   afterEach(() => window.localStorage.clear())
 

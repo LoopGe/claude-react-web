@@ -2,16 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { PROVIDER_LABELS, providerDescription, providerLabel } from './provider-display'
 
 describe('providerLabel', () => {
-  it('labels the two built-in providers', () => {
-    expect(providerLabel('claude')).toBe('Claude CLI')
+  it('labels the built-in provider', () => {
     expect(providerLabel('native')).toBe('Native in-process')
-    expect(PROVIDER_LABELS).toEqual({ claude: 'Claude CLI', native: 'Native in-process' })
+    expect(PROVIDER_LABELS).toEqual({ native: 'Native in-process' })
   })
 
-  it('treats a missing provider as the server default (Claude CLI)', () => {
-    expect(providerLabel(undefined)).toBe('Claude CLI')
+  it('treats a missing provider as the server default (native)', () => {
+    expect(providerLabel(undefined)).toBe('Native in-process')
     // Persisted metas can carry an empty string after a hand-edited file.
-    expect(providerLabel('')).toBe('Claude CLI')
+    expect(providerLabel('')).toBe('Native in-process')
   })
 
   it('passes an unknown provider name through raw', () => {
@@ -20,11 +19,10 @@ describe('providerLabel', () => {
 })
 
 describe('providerDescription', () => {
-  it('spells out the in-process vs subprocess difference', () => {
+  it('spells out the in-process runtime', () => {
     expect(providerDescription('native')).toContain('in-process')
-    expect(providerDescription('native')).toContain('no Claude CLI subprocess')
-    expect(providerDescription('claude')).toContain('Claude CLI as a subprocess')
-    expect(providerDescription(undefined)).toContain('Claude CLI as a subprocess')
+    expect(providerDescription('native')).toContain('Anthropic API')
+    expect(providerDescription(undefined)).toContain('in-process')
   })
 
   it('names an unknown provider instead of mislabelling it', () => {

@@ -1225,7 +1225,7 @@ describe('SettingsPanel plugins tab — per-session enabled state', () => {
 describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () => {
   // The projected native frame: plugins supported (the T6 capability flip) and
   // hooks supported (the engine runs the session-scoped config plus plugin
-  // sources); memory/sandbox/account explicit false. The gate convention is
+  // sources); memory/account explicit false. The gate convention is
   // `!== false`, so a legacy frame (booleans undefined) stays claude-compatible
   // — pinned in its own tests below.
   const nativeSession = {
@@ -1236,7 +1236,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     pluginsSupported: true,
     hooksSupported: true,
     memorySupported: false,
-    sandboxSupported: false,
     accountInfoSupported: false,
   } as unknown as SessionInfo
   const claudeSession = {
@@ -1247,7 +1246,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     pluginsSupported: true,
     hooksSupported: true,
     memorySupported: true,
-    sandboxSupported: true,
     accountInfoSupported: true,
   } as unknown as SessionInfo
 
@@ -1301,7 +1299,7 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     await waitFor(() =>
       expect(container.querySelector('.settings-tab-leaves .active')?.textContent).toBe('Plugins'),
     )
-    expect(notice(container)?.textContent).toContain('requires the Claude CLI')
+    expect(notice(container)?.textContent).toContain('not supported by the native provider')
     // No dead controls behind the notice: the reload/browse actions are gone.
     expect(container.textContent).not.toContain('Reload plugins')
     expect(container.textContent).not.toContain('Browse plugins')
@@ -1374,7 +1372,7 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     await waitFor(() => expect(container.textContent).toContain('Live controls'))
     const memoryGroup = findGroup(container, 'Memory')!
     expect(memoryGroup, 'Memory group stays visible').toBeDefined()
-    expect(memoryGroup.querySelector('.requires-cli-notice')?.textContent).toContain('requires the Claude CLI')
+    expect(memoryGroup.querySelector('.requires-cli-notice')?.textContent).toContain('not supported by the native provider')
     expect(switchEl(container, 'Auto-memory')!.disabled).toBe(true)
     expect(switchEl(container, 'Background memory consolidation')!.disabled).toBe(true)
     const dirInput = container.querySelector<HTMLInputElement>('input[id$="-memory-dir"]')!
@@ -1397,34 +1395,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     expect(notice(container)).toBeNull()
   })
 
-  // ── Sandbox section (General tab): shown-but-locked, no longer hidden ──
-
-  it('native sandbox section stays visible with disabled controls and the notice', async () => {
-    const { container } = renderPanel({ session: nativeSession, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    const sandboxGroup = findGroup(container, 'Sandbox')!
-    expect(sandboxGroup, 'Sandbox group stays visible').toBeDefined()
-    expect(sandboxGroup.querySelector('.requires-cli-notice')?.textContent).toContain('requires the Claude CLI')
-    expect(switchEl(container, 'Run commands in a sandbox')!.disabled).toBe(true)
-    // Only the sandbox controls lock — the rest of the general tab stays.
-    expect(findGroup(container, 'Session')).toBeDefined()
-  })
-
-  it('claude sandbox controls are enabled, no notice', async () => {
-    const { container } = renderPanel({ session: claudeSession, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    expect(switchEl(container, 'Run commands in a sandbox')!.disabled).toBe(false)
-    expect(notice(container)).toBeNull()
-  })
-
-  it('legacy frame (booleans undefined): sandbox section stays enabled', async () => {
-    const { container } = renderPanel({ session: mkSession(), tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    expect(findGroup(container, 'Sandbox')).toBeDefined()
-    expect(switchEl(container, 'Run commands in a sandbox')!.disabled).toBe(false)
-    expect(notice(container)).toBeNull()
-  })
-
   // ── Each surface gates on its OWN boolean, not a shared provider check ──
 
   it('a single false boolean locks only its own surface', async () => {
@@ -1433,9 +1403,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     await waitFor(() => expect(container.textContent).toContain('Live controls'))
     expect(switchEl(container, 'Auto-memory')!.disabled).toBe(true)
     expect(findGroup(container, 'Memory')!.querySelector('.requires-cli-notice')).not.toBeNull()
-    // Sandbox keeps its own (true) flag: enabled, no notice in its group.
-    expect(switchEl(container, 'Run commands in a sandbox')!.disabled).toBe(false)
-    expect(findGroup(container, 'Sandbox')!.querySelector('.requires-cli-notice')).toBeNull()
   })
 
   // ── Account section (Usage tab) ──
@@ -1445,7 +1412,7 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     await waitFor(() => expect(container.textContent).toContain('Session usage'))
     const account = container.querySelector('.usage-account')!
     expect(account, 'Account section').toBeDefined()
-    expect(account.querySelector('.requires-cli-notice')?.textContent).toContain('requires the Claude CLI')
+    expect(account.querySelector('.requires-cli-notice')?.textContent).toContain('not supported by the native provider')
   })
 
   it('claude usage tab shows no locked note', async () => {
@@ -1920,13 +1887,13 @@ describe('SettingsPanel provider row', () => {
       (r) => r.querySelector('.settings-row-title')?.textContent === 'Provider',
     )
 
-  it('labels a missing provider as the Claude CLI default', async () => {
+  it('labels a missing provider as the native default', async () => {
     const { container } = renderPanel({ tab: 'general', session: mkSession() })
     await waitFor(() => expect(container.textContent).toContain('Live controls'))
     const row = providerRow(container)
     expect(row, 'Provider row').toBeDefined()
-    expect(row!.querySelector('.settings-readonly-value')?.textContent).toBe('Claude CLI')
-    expect(row!.querySelector('.settings-row-hint')?.textContent).toContain('subprocess')
+    expect(row!.querySelector('.settings-readonly-value')?.textContent).toBe('Native in-process')
+    expect(row!.querySelector('.settings-row-hint')?.textContent).toContain('in-process')
   })
 
   it('labels a native session as the in-process runtime', async () => {
@@ -1936,6 +1903,6 @@ describe('SettingsPanel provider row', () => {
     const row = providerRow(container)
     expect(row, 'Provider row').toBeDefined()
     expect(row!.querySelector('.settings-readonly-value')?.textContent).toBe('Native in-process')
-    expect(row!.querySelector('.settings-row-hint')?.textContent).toContain('no Claude CLI subprocess')
+    expect(row!.querySelector('.settings-row-hint')?.textContent).toContain('Anthropic API')
   })
 })
