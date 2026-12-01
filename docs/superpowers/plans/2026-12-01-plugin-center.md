@@ -104,14 +104,15 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
 目标：把「Claude 兼容」从散落引用收成一个模块边界，为 Phase 4 的拔取准备好干净的切口。**不改变任何行为**。
 
 - 0a **清点与建模块**：新增 `server/compat/claude-compat.ts`（边界门面），把四簇引用收进来：
-  1. 配置目录：`server/claude-config-dir.ts`（`.claude/.config.json` 解析、override）
-  2. 命令/技能发现：`server/providers/native/commands.ts`（`.claude/commands/*.md`）；注意 `.claude/skills` 是**本应用自己的可写技能根**（Phase 4 的 CF-8d7e05 决定），不属于兼容面，别一起搬
-  3. 记忆兼容读：`server/providers/native-host-memory.ts`（CLAUDE.md / `.claude/mem`）
-  4. 会话格式：`history-reader.ts` CLI 分支、`native-adopt.ts`、`native-resumable-listing.ts`
-- 0b **门面只出接口不搬实现**：门面签名固定为 `readCompatConfig` / `listCompatCommands` / `readCompatMemory` / `convertCompatTranscript` / `listCompatResumable`，实现仍原地，由门面转发。目的：Phase 4 拔取时改动面=门面 + 一个实现文件。
-- 0c **冻结检查**：加一条守护测试 `server/compat/claude-compat.test.ts`，断言「这四个能力之外没有别处 import `native-adopt` / CLI 读取」——沿用 `server/sdk-tools/neutrality.test.ts` 的源码扫描式写法。
+  1. 配置目录：`server/claude-config-dir.ts`（`claudeConfigDir()` + `claudeUserConfigPath()` / `resolveClaudeUserConfigPath()` 的 `.config.json`→`.claude.json` 双序解析）；调用点 `providers/native/native-provider.ts:467`（命令用户根）、`mcp-routes.ts:61`（导入 CLI 的 `mcpServers`）
+  2. 命令发现：`server/providers/native/commands.ts` 的 `discoverCommands()`（`<cwd>/.claude/commands` + `<userRoot>/commands`，项目覆盖用户）；调用点 `native/native-session.ts:2552`。同文件的 `BUILTIN_COMMANDS` / `expandCommandBody` / `pluginCommandRows` 是中性目录，**不是**兼容面，留原地
+  3. 记忆兼容读：`server/providers/native-host-memory.ts` 的 `createMemoryReader()`（CLAUDE.md / `.claude/CLAUDE.md` / `CLAUDE.local.md` 链）；调用点 `native-host-adapters.ts:179`
+  4. 会话格式：`server/providers/native-adopt.ts`（`convertCliTranscript` / `adoptClaudeSessionToNative` / `adoptClaudeMetaToNativeIfPossible`；调用点 `session-manager.ts:2365`）+ `history-reader.ts` 的 **CLI 文件分支**（`findTranscriptFile` / `readLastUserPrompt` / `deleteTranscriptFile(s)` / `readTurnAnchorsFromDisk`）
+- **更正（对设计稿与本文初版）**：`server/providers/native-resumable-listing.ts` **不属于**兼容面——它头部注释写明枚举的是 `<stateDir>/native-sessions`（我们自己的 v3 日志），`native-provider.ts:540` 用它喂 picker 的 native 行，属核心。同理 `.claude` 是**双用途**目录（`.claude/skills` 是本应用的可写技能根、`.claude/worktrees` 是托管 worktree），所以边界只能按**能力**划，不能按目录划；门面也禁止 import `native-resumable-listing` / `session-log/*`。
+- 0b **门面只出接口不搬实现**：实现仍原地，门面只转发；命名以 `claudeCompat*` 收口（`claudeCompatConfigDir` / `claudeCompatUserConfigPath` / `resolveClaudeCompatUserConfigPath` / `discoverClaudeCompatCommands` / `createClaudeCompatMemoryReader` / `convertClaudeCompatTranscript` / `adoptClaudeCompatSession` / `adoptClaudeCompatMetaIfPossible` / `findClaudeCompatTranscript` / `readClaudeCompatLastPrompt` / `deleteClaudeCompatTranscript` / `deleteClaudeCompatTranscripts`）。初版列的 `listCompatResumable` **取消**（理由见上条更正）。目的：Phase 4 拔取时改动面=门面 + 一个实现文件。
+- 0c **冻结检查**：`server/compat/claude-compat.test.ts`，沿用 `server/providers/seam-neutrality.test.ts` 的源码扫描式写法（读源文本而非模块图，才抓得到 type-only import），钉四件事：① 门面的 import 集合精确等于导出的 `CLAUDE_COMPAT_MODULES`；② 全仓只有门面 import `native-adopt`；③ 读 CLI transcript 的五个符号，导入者精确等于白名单（这张表就是 Phase 4 的收窄清单，搬一个删一行）；④ 门面不 import `native-resumable-listing` / `session-log/*`。
 
-验收：`npm run test:server` 全绿；`git grep -l "native-adopt" server | grep -v compat` 只剩白名单；无任何用户可见变化。
+验收：`npm run typecheck` 五套 tsc 全绿；`server/compat` 与八个受影响测试文件全绿（1266 passed / 1 skipped）；`git grep -n "from .*native-adopt" server` 只剩 `compat/` 与其自身测试；零用户可见变化。
 
 风险：门面转发容易变成「多一层不动脑子的转调」。判定标准是 Phase 4 能用门面一句话切掉实现——过不了这条就不算做完。
 
@@ -162,7 +163,7 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
 
 - 4a `transcriptImporters` 贡献点：`list()`（label + 行数据）与 `convert(lines)` → v3 事件；核心校验每条事件并独占写入（插件永不直接写 session log，这条是正确性不变式，不是信任约束）；
 - 4b 拔取（依赖 Phase 0 门面）：Phase 0 门面实现换成插件委托，核心只保留校验与写入；
-- 4c picker 链完整性：`listResumable` → 选择 → adopt → 删除恢复（`native-resumable-listing` 的 `listResumable` / 删除恢复、`session-manager.listResumable` 的合并与去重）整链搬走；禁用插件后 picker 不再列 CLI 会话，**已转换的会话是标准 v3 日志，永久可用**（无孤儿）；
+- 4c picker 链完整性：**Claude CLI 行**（`session-manager.listResumable` 的 CLI 分支 + `readHistorySnapshot` 的 CLI 源）→ 选择 → adopt → 删除恢复整链搬走；`native-resumable-listing`（`<stateDir>/native-sessions` 的 native 行）**留在核心**——那是本应用自己的存储，不是兼容面。禁用插件后 picker 不再列 CLI 会话，**已转换的会话是标准 v3 日志，永久可用**（无孤儿）；
 - 4d 回滚开关：一个 config flag `compat.inProcess`（默认插件路径），出问题能切回核心路径一版，稳定后再删。
 
 验收：禁用插件 → CLI 会话从 picker 消失、已转换会话仍能打开与继续；启用 → 与现在的行为逐字节一致（用 `native-adopt.test.ts` 的既有断言跑插件路径）；转换失败仍是 lossless-by-refusal（不改写源文件）。
