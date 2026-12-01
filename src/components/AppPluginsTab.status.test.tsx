@@ -25,6 +25,7 @@ function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClie
     grantedPermissions: [],
     permissionRequired: false,
     compatible: true,
+    sourceMode: 'store',
     secretsBackend: 'none',
     contributions: {
       commands: [],

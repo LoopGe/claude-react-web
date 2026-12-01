@@ -80,18 +80,34 @@ export const EPHEMERAL_RUNTIME_STATES: ReadonlySet<PluginRuntimeState> = new Set
 // Stored by AppPluginStore (extends JsonFileStore). Big data / cache live
 // in their own partitioned dirs, not in this record.
 
+/** Where a record's files actually live.
+ *  - `store`: copied into `<stateDir>/plugin-store/<id>/<version>/`; `path` is
+ *    that copy, `sourceDir` remembers where it came from. The source may be
+ *    deleted afterwards without affecting the plugin.
+ *  - `dev-linked`: NOT copied; `path` is the author's directory (dev HMR).
+ *  - `legacy`: installed before the store existed, `path` still points at the
+ *    source. Boot keeps working; it can be repaired into `store` later. */
+export type PluginSourceMode = 'store' | 'dev-linked' | 'legacy'
+
 export interface AppPluginRecord {
   id: string
   installedVersion: string
   enabled: boolean
-  /** Install source. `local` = local-directory in-place reference (realpath-
-   *  resolved at install). `marketplace` = installed from a cloned App
-   *  Plugin marketplace; `path` is the plugin's subdir within the clone
-   *  (stable across `gitPull`, so revalidate picks up content changes),
-   *  and `marketplaceId`/`pluginName` link it back for updates/GC. */
+  /** Install source. `path` is the EFFECTIVE plugin dir (the store copy when
+   *  `mode` is `store`, the author's dir for `dev-linked`). `sourceDir` is
+   *  provenance, never a runtime dependency. For a marketplace install,
+   *  `marketplaceId`/`pluginName` link it back for updates/GC. */
   source:
-    | { type: 'local'; path: string; addedAt: number }
-    | { type: 'marketplace'; marketplaceId: string; pluginName: string; path: string; addedAt: number }
+    | { type: 'local'; path: string; mode: PluginSourceMode; sourceDir?: string; addedAt: number }
+    | {
+        type: 'marketplace'
+        marketplaceId: string
+        pluginName: string
+        path: string
+        mode: PluginSourceMode
+        sourceDir?: string
+        addedAt: number
+      }
   manifestHash: string
   /** Manifest as last validated. Re-validated on every load; a mismatch
    *  with the on-disk file transitions to `corrupted`. */
@@ -132,6 +148,10 @@ export interface AppPluginClientInfo {
   permissionRequired: boolean
   /** Whether the host considers this version compatible. */
   compatible: boolean
+  /** Where the installed FILES live. `legacy` / `dev-linked` mean the runtime
+   *  still reads the author's directory, so the UI can offer "move to store"
+   *  (a same-version reinstall with `store: true`). */
+  sourceMode: PluginSourceMode
   /** Secrets storage backend in effect (honest — 'plaintext' when keychain
    *  unavailable). Surfaced as a per-plugin banner in the management UI. */
   secretsBackend: 'keychain' | 'plaintext' | 'none'

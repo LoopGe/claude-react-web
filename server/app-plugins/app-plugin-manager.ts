@@ -17,6 +17,8 @@ import { resolve as resolvePath } from 'node:path'
 import { createLogger } from '../log.js'
 import { HttpError } from '../errors.js'
 import { AppPluginStore } from './app-plugin-store.js'
+import { PluginStore } from './plugin-store.js'
+import { BUILTIN_MARKETPLACE_ID } from './builtin-marketplace.js'
 import { ContributionRegistry } from './contribution-registry.js'
 import { AppPluginEventBus, type AppPluginBroadcaster } from './event-bus.js'
 import { loadManifest, resolvePluginDir } from './manifest-loader.js'
@@ -26,7 +28,7 @@ import { PluginProcessManager } from './plugin-process-manager.js'
 import { ConfigurationStore } from './configuration-store.js'
 import { newInvocationId } from './rpc-peer.js'
 import { diffPermissions, normalisePermissions, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
-import { canTransition, EPHEMERAL_RUNTIME_STATES, type AppPluginClientInfo, type AppPluginRecord, type PluginRuntimeState, type PluginSourceBase } from '../../shared/app-plugins/runtime-state.js'
+import { canTransition, EPHEMERAL_RUNTIME_STATES, type AppPluginClientInfo, type AppPluginRecord, type PluginRuntimeState, type PluginSourceMode, type PluginSourceBase } from '../../shared/app-plugins/runtime-state.js'
 import { isPathInside } from '../../shared/app-plugins/path-security.js'
 import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
 import type { ResolvedPluginContributions } from '../../shared/app-plugins/contributions.js'
@@ -63,6 +65,15 @@ export type InstallSource =
   | { type: 'local'; path: string }
   | { type: 'marketplace'; marketplaceId: string; pluginName: string }
 
+export interface InstallOptions {
+  /** Copy the plugin into the store instead of linking the source directory.
+   *  Default: third-party marketplace installs copy (their source is a clone
+   *  that may be deleted at any time); local installs and the built-in
+   *  marketplace link, which is what a developer editing a plugin wants
+   *  (HMR). Pass `true` to force a copy, `false` to force a link. */
+  store?: boolean
+}
+
 export interface InstallResult {
   id: string
   version: string
@@ -82,6 +93,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
   readonly disabled: boolean
   private readonly sm: SessionManager
   private readonly marketplaceStore?: AppPluginMarketplaceStore
+  private readonly pluginStore: PluginStore
   private readonly contributions = new ContributionRegistry()
   private readonly bus = new AppPluginEventBus()
   private readonly pm: PluginProcessManager
@@ -102,6 +114,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.disabled = !!opts.disabled
     this.sm = opts.sm
     this.marketplaceStore = opts.marketplaceStore
+    this.pluginStore = new PluginStore(this.stateDir)
     this.pm = new PluginProcessManager({
       stateDir: this.stateDir,
       sm: opts.sm,
@@ -279,7 +292,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     return this.store.get(id)
   }
 
-  async install(source: InstallSource): Promise<InstallResult> {
+  async install(source: InstallSource, opts: InstallOptions = {}): Promise<InstallResult> {
     this.guardEnabled()
     // Resolve the on-disk plugin dir + the source record (without addedAt;
     // addedAt is filled per-branch below). `local` realpath-resolves a path
@@ -293,6 +306,30 @@ export class AppPluginManager implements AppPluginBroadcaster {
     if (!validation.ok) {
       throw new HttpError(400, `manifest invalid: ${validation.errors.join('; ')}`)
     }
+    // Land the files. A marketplace install copies into the store so deleting
+    // the clone later cannot break the plugin; a local install links by
+    // default (a developer editing the folder wants HMR). The built-in
+    // marketplace is the exception: its "clone" is the app's own bundled
+    // plugins dir, which ships with each release — linking keeps an installed
+    // translator on the version that came with the binary instead of freezing
+    // an old store copy.
+    const wantStore =
+      opts.store ??
+      (sourceBase.type === 'marketplace' && sourceBase.marketplaceId !== BUILTIN_MARKETPLACE_ID)
+    const landed = await this.landFiles(manifest.id, manifest.version, dir, wantStore, hash)
+    const sourceAt = (addedAt: number): AppPluginRecord['source'] =>
+      sourceBase.type === 'local'
+        ? { type: 'local', path: landed.dir, mode: landed.mode, sourceDir: dir, addedAt }
+        : {
+            type: 'marketplace',
+            marketplaceId: sourceBase.marketplaceId,
+            pluginName: sourceBase.pluginName,
+            path: landed.dir,
+            mode: landed.mode,
+            sourceDir: dir,
+            addedAt,
+          }
+
     const existing = this.store.get(manifest.id)
     if (existing && existing.installedVersion === manifest.version) {
       // Same-version reinstall (e.g. the dir was edited without a version
@@ -302,12 +339,13 @@ export class AppPluginManager implements AppPluginBroadcaster {
       // consent decisions. Preserve the existing source's provenance/type.
       const refreshed = await this.revalidateRecord({
         ...existing,
-        source: { ...existing.source, path: dir },
+        source: sourceAt(existing.source.addedAt),
         manifest,
         manifestHash: hash,
       })
       this.store.upsert(refreshed)
       await this.store.flush()
+      await this.commitStorePointer(manifest.id, manifest.version, landed.mode)
       this.maybeRegisterContributions(refreshed)
       this.refreshSnapshot()
       this.broadcastChanged(refreshed)
@@ -317,12 +355,12 @@ export class AppPluginManager implements AppPluginBroadcaster {
       // Update path: diff permissions. Escalation → permission-required,
       // new version NOT enabled. Route through transition() so the state
       // machine (and B2's deactivate-before-permission-required) stays the
-      // single authority on runtimeState. Preserve source provenance.
+      // single authority on runtimeState. Preserve the source's addedAt.
       const diff = diffPermissions(existing.grantedPermissions, validation.permissions)
       const base: AppPluginRecord = {
         ...existing,
         installedVersion: manifest.version,
-        source: { ...sourceBase, addedAt: existing.source.addedAt },
+        source: sourceAt(existing.source.addedAt),
         manifest,
         manifestHash: hash,
       }
@@ -331,6 +369,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
         : base
       this.store.upsert(record)
       await this.store.flush()
+      await this.commitStorePointer(manifest.id, manifest.version, landed.mode)
       this.maybeRegisterContributions(record)
       this.refreshSnapshot()
       this.broadcastChanged(record)
@@ -339,12 +378,11 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
     // Fresh install: consent is captured by the install call (the UI shows
     // the declared permissions before POSTing). grantedPermissions = declared.
-    const now = Date.now()
     const record: AppPluginRecord = {
       id: manifest.id,
       installedVersion: manifest.version,
       enabled: false,
-      source: { ...sourceBase, addedAt: now },
+      source: sourceAt(Date.now()),
       manifestHash: hash,
       manifest,
       grantedPermissions: validation.permissions,
@@ -352,10 +390,45 @@ export class AppPluginManager implements AppPluginBroadcaster {
     }
     this.store.upsert(record)
     await this.store.flush()
+    await this.commitStorePointer(manifest.id, manifest.version, landed.mode)
     this.refreshSnapshot()
     this.broadcastChanged(record)
-    log.info(`installed ${manifest.id}@${manifest.version} from ${dir}`)
+    log.info(`installed ${manifest.id}@${manifest.version} from ${dir} (${landed.mode})`)
     return { id: manifest.id, version: manifest.version, permissionRequired: false }
+  }
+
+  /** Copy the plugin into the store, or leave it in place for a dev link. The
+   *  copy is verified against the manifest hash we just validated, so an
+   *  inspect→install window in which the source changes aborts BEFORE the
+   *  previous version dir is replaced. */
+  private async landFiles(
+    id: string,
+    version: string,
+    sourceDir: string,
+    wantStore: boolean,
+    manifestHash: string,
+  ): Promise<{ dir: string; mode: PluginSourceMode }> {
+    if (!wantStore) return { dir: sourceDir, mode: 'dev-linked' }
+    try {
+      const staged = await this.pluginStore.stage({ id, version, sourceDir, expectManifestHash: manifestHash })
+      return { dir: staged.dir, mode: 'store' }
+    } catch (err) {
+      const msg = (err as Error).message
+      const status = msg.includes('changed since') ? 409 : 400
+      throw new HttpError(status, `could not copy the plugin into the store: ${msg}`)
+    }
+  }
+
+  /** Flip the store's active pointer after the registry write succeeded. The
+   *  pointer is the store's own truth; the registry mirrors it, so a later
+   *  boot can detect a divergence instead of guessing. */
+  private async commitStorePointer(id: string, version: string, mode: PluginSourceMode): Promise<void> {
+    if (mode !== 'store') return
+    try {
+      await this.pluginStore.setActive(id, version)
+    } catch (err) {
+      log.warn(`[${id}] could not update the store pointer: ${(err as Error).message}`)
+    }
   }
 
   /** Resolve an InstallSource to the on-disk plugin dir + a source record
@@ -468,13 +541,21 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
   async uninstall(id: string, opts: { deleteData?: boolean }): Promise<void> {
     this.guardEnabled()
-    this.requireRecord(id)
+    const record = this.requireRecord(id)
     this.cancelPluginCommands(id, 'disabled')
     await this.pm.kill(id).catch((err) => log.warn(`[${id}] kill: ${(err as Error).message}`))
     this.contributions.unregister(id)
     this.bus.clearPluginEvents(id)
     this.store.remove(id)
     await this.store.flush()
+    // Drop the store copies too, or reconsidering the plugin later would find
+    // stale versions (and they would linger on disk forever). Only for a
+    // managed copy: a dev link / legacy record points at the author's own dir.
+    if (record.source.mode === 'store') {
+      await this.pluginStore.removePlugin(id).catch((err) =>
+        log.warn(`[${id}] could not delete stored files: ${(err as Error).message}`),
+      )
+    }
     if (opts.deleteData) {
       await this.deletePluginData(id).catch((err) => log.warn(`failed to delete data for ${id}: ${(err as Error).message}`))
     }
@@ -806,6 +887,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       grantedPermissions: record.grantedPermissions,
       permissionRequired: diff.isEscalation || record.runtimeState === 'permission-required',
       compatible,
+      sourceMode: record.source.mode,
       secretsBackend: 'none', // B2: 'plaintext' | 'keychain'
       contributions: resolved,
     }
