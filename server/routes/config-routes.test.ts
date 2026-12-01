@@ -303,7 +303,7 @@ describe('GET /config — effective defaultProvider', () => {
   // is exercised through buildApp — the same precedent as web-import's
   // mount-gate tests. The sessionStore points at a temp dir so the lazily-built
   // SessionManager never touches the real state dir.
-  it('reports the auth-aware effective default, live across config changes', async () => {
+  it('reports native as the effective default regardless of credential state', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'crw-cfg-default-provider-'))
     const prevToken = config.authToken
     try {
@@ -313,18 +313,18 @@ describe('GET /config — effective defaultProvider', () => {
       const configuredRes = await app.request('/api/config')
       expect(configuredRes.status).toBe(200)
       const configured = (await configuredRes.json()) as { configured?: boolean; defaultProvider?: string }
-      // The same auth fact `configured` reports, projected as a provider id.
       expect(configured.configured).toBe(true)
       expect(configured.defaultProvider).toBe('native')
 
-      // Same app instance: the field reads the LIVE config, not a boot
-      // snapshot — a setup/profile change flips it without a restart.
+      // Native is the only provider (Phase 4): a tokenless server still
+      // defaults to native — the credential gate lives at the turn boundary
+      // (setup-required), not in the provider default.
       __setConfigForTest({ authToken: '' })
       const unconfiguredRes = await app.request('/api/config')
       expect(unconfiguredRes.status).toBe(200)
       const unconfigured = (await unconfiguredRes.json()) as { configured?: boolean; defaultProvider?: string }
       expect(unconfigured.configured).toBe(false)
-      expect(unconfigured.defaultProvider).toBe('claude')
+      expect(unconfigured.defaultProvider).toBe('native')
     } finally {
       __setConfigForTest({ authToken: prevToken })
       rmSync(stateDir, { recursive: true, force: true })

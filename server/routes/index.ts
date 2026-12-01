@@ -23,7 +23,6 @@ import { buildRecapRouter } from './recap.js'
 import { buildConfigRouter } from './config-routes.js'
 import { buildDaemonRouter } from './daemon-routes.js'
 import { buildProfilesRouter } from './profiles.js'
-import { buildHealthRouter } from './health-routes.js'
 import { buildMpRouter } from './mp-marketplace.js'
 import { buildWebImportRouter } from './web-import.js'
 import { buildGitWriteRouter } from './git-write.js'
@@ -106,7 +105,6 @@ export function buildApiRouter(
   sm: SessionManager,
   configDir?: string,
   mpStore?: MpStore,
-  claudeBinary?: string,
   uploadStore?: UploadStore,
   agentDefinitionStore?: AgentDefinitionStore,
   host: 'web' | 'desktop' = 'web',
@@ -137,7 +135,6 @@ export function buildApiRouter(
 
   // Mount sub-routers in the same order as the original routes.ts
   // to preserve Hono's route-matching priority.
-  app.route('/', buildHealthRouter(claudeBinary))
   app.route('/', buildMetricsRouter({
     // Derived at read time — see buildMetricsRouter's doc comment.
     permissions_pending: () => sm.totalPendingPermissions(),
@@ -194,9 +191,7 @@ export function buildApiRouter(
   app.route('/', buildGitWriteRouter(sm))
   // Update checker — exposes GET /update-info for the in-app upgrade
   // prompt. Stateless, so no SessionManager or store dependency.
-  // claudeBinary is threaded through so the About tab can surface the
-  // CLI version alongside the npm-update info (single round-trip).
-  app.route('/', buildUpdateRouter(claudeBinary, host))
+  app.route('/', buildUpdateRouter(host))
   // Static first-party tool-server listing (GET /first-party-tools) — the
   // in-process analog of the normal MCP "List tools" probe. Stateless, like
   // the update router: serves the code-registered registry directly.

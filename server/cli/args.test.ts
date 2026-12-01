@@ -44,7 +44,6 @@ describe('HELP text', () => {
       '--cwd',
       '--model',
       '--state-dir',
-      '--claude-binary',
       '--dev',
       '--no-dev',
       '--disable-app-plugins',

@@ -1984,53 +1984,13 @@ function AboutTab({
           </div>
         </Field>
       )}
-      {/* Claude Code CLI version — read from `<binary> --version` on the
-          server. Reuses the same probe + cache as GET /health/claude, so
-          this adds zero extra spawns on the happy path. We surface the
-          binary path too so a "wrong CLI" footgun (multiple installs) is
-          easy to diagnose without leaving this tab. */}
-      {info?.claudeCli && (
-        <Field
-          label="Claude Code CLI"
-          hint={
-            info.claudeCli.binary
-              ? `Detected at ${info.claudeCli.binary}`
-              : 'CLI binary not detected on this server.'
-          }
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 'var(--fs-base)', fontFamily: 'var(--mono)' }}>
-              {info.claudeCli.ok ? info.claudeCli.version ?? 'unknown' : 'not detected'}
-            </span>
-            {!info.claudeCli.ok && info.claudeCli.error && (
-              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--danger-text)' }}>
-                {info.claudeCli.error}
-              </span>
-            )}
-          </div>
-        </Field>
-      )}
-      {/* @anthropic-ai/claude-agent-sdk version — read once from
-          node_modules at process start and cached. Hidden when the SDK
-          can't be resolved (unusual install layout); the rest of the
-          panel still works. */}
-      {info?.agentSdk && (
-        <Field
-          label="Agent SDK"
-          hint="Version of @anthropic-ai/claude-agent-sdk resolved from this server's node_modules."
-        >
-          <div style={{ fontSize: 'var(--fs-base)', fontFamily: 'var(--mono)' }}>
-            {info.agentSdk.version}
-          </div>
-        </Field>
-      )}
         </div>
       </section>
       {/* Self-update block: the registry probe, the in-app npm install, and
           the version switcher. All of it is meaningless on the desktop build
           (updates ship as a new app bundle), so it is gated on `selfUpdate`.
-          Everything above — running version, CLI/SDK versions, restart
-          state — stays visible on every host. */}
+          Everything above — running version, restart state — stays visible on
+          every host. */}
       {selfUpdate && (
       <section className="settings-group">
         <div className="settings-group-head">

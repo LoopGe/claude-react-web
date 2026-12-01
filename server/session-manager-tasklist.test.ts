@@ -1,10 +1,10 @@
 // Manager call-site pin for the provider-aware tasklist derive: a DORMANT
 // native session (persisted meta, no live Query) derives its authoritative
-// snapshot from the neutral v3 log under the app state dir, while a claude
-// session keeps the CLI JSONL path. The fold itself is pinned in
-// tasklist-state.test.ts; this file pins the manager's source resolution.
+// snapshot from the neutral v3 log under the app state dir. The fold itself
+// is pinned in tasklist-state.test.ts; this file pins the manager's source
+// resolution.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionStore, type SessionMeta } from './persistence.js'
@@ -13,7 +13,6 @@ import { NativeSessionLog } from './providers/native/session-log/log.js'
 import { nativeHistoryCache } from './providers/native/session-log/cache.js'
 
 const NATIVE_SID = '66666666-6666-4666-8666-666666666666'
-const CLI_SID = '77777777-7777-4777-8777-777777777777'
 
 describe('SessionManager.tasklistSnapshot provider awareness', () => {
   let dir: string
@@ -73,20 +72,6 @@ describe('SessionManager.tasklistSnapshot provider awareness', () => {
       rev: 2,
       tasks: [{ id: '2', subject: 'Ship', status: 'in_progress', stale: false }],
     })
-  })
-
-  it('a dormant claude session still derives from the CLI JSONL (regression)', async () => {
-    const proj = join(dir, 'projects', 'proj')
-    await mkdir(proj, { recursive: true })
-    await writeFile(join(proj, `${CLI_SID}.jsonl`), [
-      JSON.stringify({ type: 'user', timestamp: '2026-01-01T00:00:00Z', message: { content: [{ type: 'text', text: 'do it' }] } }),
-      JSON.stringify({ type: 'assistant', timestamp: '2026-01-01T00:00:01Z', message: { content: [{ type: 'tool_use', id: 'c1', name: 'TaskCreate', input: { subject: 'A' } }] } }),
-      JSON.stringify({ type: 'user', timestamp: '2026-01-01T00:00:02Z', message: { content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'Task #1 created successfully: A' }] } }),
-    ].join('\n') + '\n')
-    store.upsert(meta(CLI_SID)) // no provider pin → default claude
-
-    const snap = await sm.tasklistSnapshot(CLI_SID)
-    expect(snap).toEqual({ rev: 1, tasks: [{ id: '1', subject: 'A', status: 'pending', stale: false }] })
   })
 
   it('404 for an unknown session', async () => {

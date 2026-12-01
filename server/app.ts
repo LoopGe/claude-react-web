@@ -90,11 +90,9 @@ export interface AppOptions {
    *  mounted (add/refresh/remove GitHub marketplaces + install plugins). */
   appPluginMarketplaceStore?: AppPluginMarketplaceStore
   /** Default values exposed via GET /api/config (used by the "new session" form).
-   *  `claudeBinary` is NOT exposed to the UI — it's a server-side concern
-   *  that gets injected into every Query via options.pathToClaudeCodeExecutable.
    *  The default workspace is NOT here: it lives in one place
    *  (`serverDefaultCwd()`), so no surface can advertise a different one. */
-  defaults?: { model?: string; claudeBinary?: string }
+  defaults?: { model?: string }
   /** State directory containing config.json. Passed to the API router
    *  so the setup endpoint can write config changes to disk. */
   configDir?: string
@@ -137,7 +135,6 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
       mcpConfigStore: opts.mcpConfigStore,
       mpStore: opts.mpStore,
       agentStore: opts.agentDefinitionStore,
-      claudeBinary: opts.defaults?.claudeBinary,
       autoResume: true,
       crashRecovery: true,
     })
@@ -247,15 +244,14 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     }
   })
 
-  const apiRouter = buildApiRouter(sessionManager, opts.configDir, opts.mpStore, opts.defaults?.claudeBinary, opts.uploadStore, opts.agentDefinitionStore, opts.host, opts.mcpConfigStore)
+  const apiRouter = buildApiRouter(sessionManager, opts.configDir, opts.mpStore, opts.uploadStore, opts.agentDefinitionStore, opts.host, opts.mcpConfigStore)
   // Expose server defaults to the UI (used to prefill the "new session" form).
   // The fallback model string is sent through to the SDK unchanged when the
   // user doesn't override it; CLI `--model` and UI field both win over this.
   apiRouter.get('/config', (c) =>
     c.json({
       configured: !!serverConfig.authToken,
-      // The auth-aware effective default (native with a configured API token,
-      // else claude), read live — the same fact `configured` reports. The
+      // The effective default (native — the only provider), read live. The
       // create dialog preselects it; provider-less creates resolve it
       // server-side through SessionManager's own effective default.
       defaultProvider: effectiveDefaultProvider(),

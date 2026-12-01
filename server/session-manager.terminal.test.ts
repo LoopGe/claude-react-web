@@ -30,115 +30,28 @@ const { mockCapability } = vi.hoisted(() => ({
 }))
 vi.mock('./terminal-capability.js', () => ({ terminalCapability: mockCapability }))
 
-// --- SDK mock (session-manager.test.ts harness) ------------------------------
-// The real `query({ prompt, options })` spawns the `claude` CLI; replace it
-// with a controllable async generator and record every call so tests can
-// assert NO spawn happened for dormant-session terminal ops.
-interface MockQueryHandle {
-  options: Record<string, unknown>
-  consumed: unknown[]
-  emit: (msg: unknown) => void
-  finish: () => void
-}
-const mockHandles: MockQueryHandle[] = []
+// --- Provider-seam test double (the real claude provider is gone) ---------
+// The fake 'claude' double records every spawn so tests can assert NO spawn
+// happened for dormant-session terminal ops.
+import { mockHandles } from './__test-utils__/fake-claude-provider.js'
 
-vi.mock('@anthropic-ai/claude-agent-sdk', () => {
+vi.mock('./providers/default-providers.js', async () => {
+  const { FakeClaudeProvider } = await import('./__test-utils__/fake-claude-provider.js')
+  const { NativeProvider } = await import('./providers/native/native-provider.js')
+  const { createNativeHostPorts } = await import('./providers/native-host-adapters.js')
+  const { ProviderRegistry } = await import('./providers/registry.js')
   return {
-    getSessionInfo: async (id: string) => ({ sessionId: id }),
-    listSessions: async () => [],
-    listSubagents: async () => [],
-    renameSession: async () => {},
-    query({ prompt, options }: { prompt: unknown; options: Record<string, unknown> }) {
-      const queue: unknown[] = []
-      let waiter: ((v: IteratorResult<unknown>) => void) | null = null
-      let done = false
-
-      const promptIter = (prompt as AsyncIterable<unknown>)?.[Symbol.asyncIterator]?.()
-      let drainInFlight = false
-      const drainOne = () => {
-        if (!promptIter || done || drainInFlight) return
-        drainInFlight = true
-        promptIter.next().then((r) => {
-          if (!r.done) {
-            handle.consumed.push(r.value)
-            const consumedCb = (options as { onUserMessageConsumed?: (m: unknown) => void })
-              .onUserMessageConsumed
-            if (typeof consumedCb === 'function') {
-              try { consumedCb(r.value) } catch { /* never break iteration */ }
-            }
-          }
-        }).finally(() => { drainInFlight = false })
-      }
-      drainOne()
-
-      const pushResolved = (r: IteratorResult<unknown>) => {
-        if (waiter) {
-          const w = waiter
-          waiter = null
-          w(r)
-        }
-      }
-
-      const handle: MockQueryHandle = {
-        options,
-        consumed: [],
-        emit: (msg) => {
-          if (done) return
-          if (waiter) pushResolved({ value: msg, done: false })
-          else queue.push(msg)
-          if ((msg as { type?: string })?.type === 'result') drainOne()
-        },
-        finish: () => {
-          done = true
-          pushResolved({ value: undefined, done: true })
-        },
-      }
-      mockHandles.push(handle)
-
-      const noop = async () => {}
-      const q = {
-        [Symbol.asyncIterator]() {
-          return {
-            next(): Promise<IteratorResult<unknown>> {
-              if (queue.length) return Promise.resolve({ value: queue.shift(), done: false })
-              if (done) return Promise.resolve({ value: undefined, done: true })
-              return new Promise((r) => { waiter = r })
-            },
-            return(): Promise<IteratorResult<unknown>> {
-              done = true
-              return Promise.resolve({ value: undefined, done: true })
-            },
-          }
-        },
-        interrupt: noop,
-        backgroundTasks: async () => false,
-        stopTask: noop,
-        close: () => {
-          done = true
-          pushResolved({ value: undefined, done: true })
-        },
-        setMaxThinkingTokens: noop,
-        setModel: noop,
-        setPermissionMode: noop,
-        applyFlagSettings: noop,
-        supportedModels: async () => [],
-        supportedCommands: async () => [],
-        supportedAgents: async () => [],
-        mcpServerStatus: async () => ({}),
-        readMcpResource: async () => ({ contents: [] }),
-        toggleMcpServer: noop,
-        reconnectMcpServer: noop,
-        setMcpServers: async (servers: Record<string, unknown>) => ({
-          added: Object.keys(servers), removed: [], errors: {},
-        }),
-        setMcpPermissionModeOverride: async () => ({}),
-        getContextUsage: async () => ({}),
-        accountInfo: async () => ({}),
-        generateSessionTitle: async () => 'Mock auto title',
-        readFile: async () => ({ available: false }),
-        seedReadState: noop,
-      }
-      return q
+    createDefaultProviders: (opts: { stateDir?: string; mpStore?: unknown; agentStore?: unknown; uploadStore?: unknown; taskOutputStore?: unknown } = {}) => {
+      const registry = new ProviderRegistry()
+      registry.register(new FakeClaudeProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
+      registry.register(new NativeProvider({
+        stateDir: opts.stateDir,
+        agentStore: opts.agentStore as never,
+        uploadStore: opts.uploadStore as never,
+        taskOutputStore: opts.taskOutputStore as never,
+        ports: createNativeHostPorts({ stateDir: opts.stateDir, uploadStore: opts.uploadStore as never, mpStore: opts.mpStore as never }),
+      }))
+      return registry
     },
   }
 })
@@ -246,7 +159,7 @@ describe('SessionManager embedded terminal', () => {
     cwd = mkdtempSync(join(tmpdir(), 'crw-sm-terminal-cwd-'))
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ store, defaultProvider: 'claude' })
     ptyModule.spawn = (...args) => {
       const p = realSpawn(...args)
       spawned.push(p)

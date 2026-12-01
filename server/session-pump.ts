@@ -2139,7 +2139,6 @@ async function cleanupPump(session: Session, deps: PumpDeps, pumpHandle: Provide
     }
 
     session.running = false
-    session.exiting = false
     session.recovering = false
     session.lastCrash = undefined
     session.terminated = true

@@ -465,13 +465,12 @@ export function __setConfigForTest(overrides: Partial<ServerConfig>): void {
   config = Object.freeze({ ...config, ...overrides })
 }
 
-/** Auth-aware effective default provider: `native` when an API token is
- *  configured, else `claude`. Reads the LIVE config export (not a boot
- *  snapshot), so setup/profile changes flip the default without a restart —
- *  the same auth fact `GET /config` reports as `configured`. An explicit
- *  SessionManager `defaultProvider` override still wins over this. */
-export function effectiveDefaultProvider(): 'native' | 'claude' {
-  return config.authToken ? 'native' : 'claude'
+/** The effective default provider. Native is the only provider (Phase 4 of
+ *  the native-only removal); the function stays as the single source so
+ *  callers need no change. An explicit SessionManager `defaultProvider`
+ *  override still wins over this. */
+export function effectiveDefaultProvider(): 'native' {
+  return 'native'
 }
 
 /** The profile a session should use: its pinned profile when present, else the

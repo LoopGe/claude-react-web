@@ -31,16 +31,29 @@ describe('SessionStore', () => {
     expect(store.list()).toEqual([])
   })
 
-  it('a legacy provider-less meta coerces to claude (the historical fact)', async () => {
+  it('a legacy provider-less meta remaps to native at load (Phase 4)', async () => {
     const store = new SessionStore({ stateDir: dir })
     await store.load()
     store.upsert(makeMeta('no-provider'))
     await store.flush()
     const reloaded = new SessionStore({ stateDir: dir })
     const metas = await reloaded.load()
-    // Provider-less metas predate native — they ARE claude sessions, and
-    // adopt-on-resume keys on the literal. Phase 4 owns the stale-meta remap.
-    expect(metas.find((m) => m.id === 'no-provider')?.provider).toBe('claude')
+    // Provider-less metas predate native; the claude provider is gone, so
+    // they resolve to native. adopt-on-resume keys on the disk fact (the CLI
+    // transcript), not the meta name — the remap never strands a transcript.
+    expect(metas.find((m) => m.id === 'no-provider')?.provider).toBe('native')
+  })
+
+  it('a stored claude meta remaps to native at load; other providers pass through', async () => {
+    const store = new SessionStore({ stateDir: dir })
+    await store.load()
+    store.upsert({ ...makeMeta('legacy-claude'), provider: 'claude' })
+    store.upsert({ ...makeMeta('explicit-native'), provider: 'native' })
+    await store.flush()
+    const reloaded = new SessionStore({ stateDir: dir })
+    const metas = await reloaded.load()
+    expect(metas.find((m) => m.id === 'legacy-claude')?.provider).toBe('native')
+    expect(metas.find((m) => m.id === 'explicit-native')?.provider).toBe('native')
   })
 
   it('is tolerant to a corrupt JSON file', async () => {

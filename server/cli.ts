@@ -145,7 +145,6 @@ async function runServer(args: CliArgs): Promise<void> {
     stateDir,
     cwd: args.cwd,
     model: args.model,
-    claudeBinary: args.claudeBinary,
     appPlugins: !args.disableAppPlugins,
     safeMode: args.safeMode,
     dev: args.dev,

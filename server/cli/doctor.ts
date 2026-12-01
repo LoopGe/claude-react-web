@@ -1,8 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { CliContext, CliGroup } from './types.js'
-import { ParsedOptions, scalar } from './parser.js'
+import { ParsedOptions } from './parser.js'
 import { config, getConfigPath, readConfigFile } from '../config.js'
-import { resolveClaudeBinary } from '../claude-binary.js'
 import { table, maskToken } from './render.js'
 
 export interface DoctorCheck {
@@ -17,7 +16,7 @@ export interface DoctorResult {
   checks: DoctorCheck[]
 }
 
-async function runDoctor(ctx: CliContext, parsed: ParsedOptions): Promise<DoctorResult> {
+async function runDoctor(ctx: CliContext, _parsed: ParsedOptions): Promise<DoctorResult> {
   const checks: DoctorCheck[] = []
   checks.push({
     name: 'authToken',
@@ -48,15 +47,6 @@ async function runDoctor(ctx: CliContext, parsed: ParsedOptions): Promise<Doctor
         ? `set activeProfileId in ${getConfigPath(ctx.stateDir)} to an existing profile id`
         : undefined,
   })
-  const bin = resolveClaudeBinary(scalar(parsed, 'claude-binary'))
-  checks.push({
-    name: 'claude-binary',
-    ok: !!bin,
-    detail: bin ?? 'auto-detect (SDK default)',
-    fix: bin
-      ? undefined
-      : 'install the claude CLI or pass --claude-binary <path to cli.js or claude.exe — an unresolvable .cmd shim is rejected on Windows>',
-  })
   let writable = false
   try { await fs.access(ctx.stateDir, fs.constants.W_OK); writable = true } catch { writable = false }
   checks.push({ name: 'stateDir', ok: writable, detail: ctx.stateDir })
@@ -65,12 +55,12 @@ async function runDoctor(ctx: CliContext, parsed: ParsedOptions): Promise<Doctor
 
 export const doctorGroup: CliGroup = {
   name: 'doctor',
-  summary: 'Check the local setup (auth, claude binary, state dir)',
+  summary: 'Check the local setup (auth, profiles, state dir)',
   subcommands: [],
   default: {
-    usage: 'doctor [--claude-binary <path>]',
+    usage: 'doctor',
     description: 'Run local environment checks. Exits 0 when everything passes, 1 otherwise.',
-    parseSpec: { string: ['claude-binary'] },
+    parseSpec: {},
     run: runDoctor,
     render: (data) => {
       const r = data as DoctorResult

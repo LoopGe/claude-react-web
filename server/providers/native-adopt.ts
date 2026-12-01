@@ -341,7 +341,12 @@ export async function convertCliTranscript(lines: readonly unknown[], facts: Ado
   return { ok: true, events }
 }
 
-export type AdoptResult = { adopted: true } | { adopted: false; reason: string }
+export type AdoptResult =
+  | { adopted: true }
+  /** `noSource` distinguishes "not a legacy session at all" (no CLI
+   *  transcript on disk) from a real conversion refusal — the policy passes
+   *  the former through quietly, never logging it as a failed adoption. */
+  | { adopted: false; reason: string; noSource?: boolean }
 
 /** Publish a native v3 successor for a claude session's CLI transcript.
  *  Non-overwriting: a VALID existing successor means already-converted
@@ -366,7 +371,7 @@ export async function adoptClaudeSessionToNative(opts: {
     await deleteNativeSessionLog(stateDir, id)
   }
   const file = await findTranscriptFile(id)
-  if (!file) return { adopted: false, reason: 'no CLI transcript found on disk' }
+  if (!file) return { adopted: false, noSource: true, reason: 'no CLI transcript found on disk' }
   let lines: unknown[]
   try {
     const raw = await readFile(file.path, 'utf8')
@@ -430,14 +435,20 @@ function nativeHasCredential(profileId: string | undefined): boolean {
   return !!effectiveProfileFor(profileId).authToken
 }
 
-/** Phase 3b lazy adopt-on-resume policy: a claude-provider session converts
- *  to native on its first dormant resume/fork when native is usable — the
- *  successor log is published non-overwriting and the meta flips; the CLI
- *  JSONL stays byte-identical. Tokenless users keep the claude path (native
- *  has no credential for them); a conversion refusal keeps claude too.
- *  Idempotent: an already-published successor just flips the meta.
+/** Lazy adopt-on-resume policy: a session whose log is still a CLI transcript
+ *  converts to native on its first dormant resume/fork when native is usable —
+ *  the successor log is published non-overwriting and the meta flips; the CLI
+ *  JSONL stays byte-identical.
  *
- *  This lives provider-side, not in the manager: the claude↔native naming
+ *  The gate is the DISK FACT, not the meta name (Phase 4): the persistence
+ *  load coercion remaps stored 'claude' metas to 'native', so a legacy session
+ *  arrives here already native-named. A published native successor means
+ *  there is nothing to adopt (a torn native log is the native reader's own
+ *  recovery domain); no CLI transcript means a native session, not a legacy
+ *  adoption candidate. Tokenless sessions are not converted — the transcript
+ *  stays intact until a resume WITH credentials can actually use it.
+ *
+ *  This lives provider-side, not in the manager: the legacy-transcript naming
  *  and the native credential mirror are provider knowledge. The manager
  *  passes the stored meta, its effective default provider name (opaque
  *  string), and the store slice, and never compares provider names itself
@@ -454,21 +465,33 @@ export async function adoptClaudeMetaToNativeIfPossible(opts: {
   store: { getDir(): string; upsert(meta: SessionMeta): void }
 }): Promise<SessionMeta> {
   const { meta, defaultProvider, store } = opts
-  if (meta.provider !== 'claude') return meta
-  // A deployment pinned to claude must not migrate its sessions.
+  // A deployment pinned to another provider must not migrate its sessions.
   if (defaultProvider !== 'native') return meta
-  // The session's OWN profile must carry a token: adopting a claude session
-  // pinned to a tokenless profile (while the active profile has one) would
-  // flip it to native and strand it at the setup gate, abandoning the CLI
-  // auth that would have worked.
+  // The session's OWN profile must carry a token: converting a session pinned
+  // to a tokenless profile (while the active profile has one) would publish a
+  // successor it cannot resume — the conversion waits until the session's own
+  // credential exists, leaving the CLI transcript untouched until then.
   if (!nativeHasCredential(meta.profileId)) return meta
+  const stateDir = store.getDir()
+  if (await hasNativeSessionLog(stateDir, meta.id)) {
+    // A COMPLETE successor means already-converted — nothing to adopt. A
+    // torn/corrupt successor falls through to the converter, which deletes it
+    // and re-converts from the intact CLI source (the native reader cannot
+    // re-convert from CLI JSONL, so a legacy session's only intact copy must
+    // not be bypassed by a bare existence check).
+    const snapshot = await loadNativeSessionLog(stateDir, meta.id).catch(() => null)
+    if (snapshot && snapshot.totalBytes === snapshot.completeBytes) return meta
+  }
   const result = await adoptClaudeSessionToNative({
-    stateDir: store.getDir(),
+    stateDir,
     id: meta.id,
     cwd: meta.cwd,
   })
   if (!result.adopted) {
-    log.warn(`[${meta.id}] adopt-on-resume refused (staying claude): ${result.reason}`)
+    // No CLI transcript: a native session that has not written a log yet —
+    // not a legacy adoption candidate. Quiet pass-through.
+    if (result.noSource) return meta
+    log.warn(`[${meta.id}] adopt-on-resume refused: ${result.reason}`)
     return meta
   }
   const flipped: SessionMeta = { ...meta, provider: 'native' }

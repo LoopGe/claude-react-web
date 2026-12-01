@@ -13,7 +13,7 @@ import {
   watchBackgroundSubagent,
   type SubagentCompletion,
 } from './subagent-watcher.js'
-import { applyTaskEvent, settleTasksOnProcessExit } from './session-pump.js'
+import { applyTaskEvent } from './session-pump.js'
 import type { Session } from './session-types.js'
 import type { TaskRecordUi } from '../shared/tasks.js'
 
@@ -1009,36 +1009,4 @@ describe('BackgroundWatcherRegistry — by-id lookup, settle races, process exit
     expect(notifications(pushed)).toHaveLength(1)
   })
 
-  it('process exit with a terminal transcript: record ends completed (not swept to stopped), one notification', async () => {
-    const { session, pushed } = makeSession()
-    const registry = makeRegistry(() => session)
-    writeTranscript('finished just before the exit')
-    registry.start(session, TOOL_USE, AGENT)
-    expect(session.tasks.get(AGENT)?.status).toBe('running') // the watcher's seed record
-
-    const { claimedTaskIds, done } = registry.settleAllOnProcessExit(session)
-    expect(registry.count('s1')).toBe(0) // claimed synchronously
-    expect(claimedTaskIds).toEqual(new Set([AGENT]))
-    // handleProcessExit's synchronous sweep runs next and must skip the claim.
-    settleTasksOnProcessExit(session, claimedTaskIds)
-    expect(session.tasks.get(AGENT)?.status).toBe('running')
-
-    await done
-    await sleep(50)
-    expect(session.tasks.get(AGENT)?.status).toBe('completed')
-    expect(notifications(pushed)).toHaveLength(1)
-    expect(notifications(pushed)[0]).toMatchObject({ status: 'completed', summary: 'finished just before the exit' })
-  })
-
-  it('process exit skips the transcript for a pause-held watcher (stopped, not the pause narration)', async () => {
-    const { session, pushed } = makeSession()
-    const registry = makeRegistry(() => session)
-    writeTranscript('waiting on my child task')
-    registry.start(session, TOOL_USE, AGENT)
-    expect(await registry.settleByAgentId(session, AGENT, { backgroundTasks: [{ id: 'child', status: 'running' }] })).toBe(false)
-    const { done } = registry.settleAllOnProcessExit(session)
-    await done
-    expect(notifications(pushed)).toHaveLength(1)
-    expect(notifications(pushed)[0]).toMatchObject({ status: 'stopped', summary: '' })
-  })
 })

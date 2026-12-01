@@ -13,8 +13,6 @@ const info = (over: Partial<UpdateInfo> = {}): UpdateInfo => ({ ...BASE, ...over
 
 const OVERLAYS = {
   repoUrl: 'https://github.com/LoopGe/claude-react-web',
-  claudeCli: { ok: true, version: '2.1.311' },
-  agentSdk: { version: '0.3.311' },
 } as const
 
 describe('mergeUpdateInfoSnapshot', () => {
@@ -56,13 +54,11 @@ describe('mergeUpdateInfoSnapshot', () => {
     expect(merged.latest).toBe('1.2.0')
   })
 
-  it('rule 6: a frame after a GET preserves all three overlays', () => {
+  it('rule 6: a frame after a GET preserves the repoUrl overlay', () => {
     const prev = info({ latest: '1.1.0', checkedAt: 200, ...OVERLAYS })
     const merged = mergeUpdateInfoSnapshot(prev, info({ latest: '1.2.0', checkedAt: 300 }))
     expect(merged.latest).toBe('1.2.0')
     expect(merged.repoUrl).toBe(OVERLAYS.repoUrl)
-    expect(merged.claudeCli).toEqual(OVERLAYS.claudeCli)
-    expect(merged.agentSdk).toEqual(OVERLAYS.agentSdk)
   })
 
   it('rule 6: a stale GET still refreshes overlays while its core is rejected', () => {
@@ -70,7 +66,6 @@ describe('mergeUpdateInfoSnapshot', () => {
     const merged = mergeUpdateInfoSnapshot(prev, info({ latest: '1.1.0', checkedAt: 200, ...OVERLAYS }))
     expect(merged.latest).toBe('1.2.0') // core fenced
     expect(merged.repoUrl).toBe(OVERLAYS.repoUrl) // overlays merged
-    expect(merged.agentSdk).toEqual(OVERLAYS.agentSdk)
   })
 
   it('disabled incoming clears latest but keeps overlays', () => {
@@ -78,13 +73,10 @@ describe('mergeUpdateInfoSnapshot', () => {
     const merged = mergeUpdateInfoSnapshot(prev, info({ disabled: true }))
     expect(merged.latest).toBeUndefined()
     expect(merged.repoUrl).toBe(OVERLAYS.repoUrl)
-    expect(merged.claudeCli).toEqual(OVERLAYS.claudeCli)
   })
 
   it('overlays absent on both stay absent', () => {
     const merged = mergeUpdateInfoSnapshot(info({ checkedAt: 100 }), info({ checkedAt: 200 }))
     expect('repoUrl' in merged).toBe(false)
-    expect('claudeCli' in merged).toBe(false)
-    expect('agentSdk' in merged).toBe(false)
   })
 })

@@ -1,28 +1,20 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { metrics } from './metrics.js'
 import {
   captureBirthTime,
-  createJobForProcess,
   killTreeWin32,
   processIdentity,
-  type Win32Job,
 } from './win32-job.js'
 
 // Real-process pins for the Win32 primitives. Every test spawns a child that
 // spawns a sleeping grandchild, and afterEach unconditionally taskkills both
 // pids so a failed assertion never leaks sleepers into the process table.
 const cleanupPids: number[] = []
-const cleanupJobs: Win32Job[] = []
 
 /** Spawn a child that waits for one stdin line, then spawns a sleeping
  *  grandchild (stdio:'ignore'), prints the grandchild's pid to stdout, and
- *  stays alive — the treeSpawnOpts shape from process-monitor.test.ts with
- *  one deliberate addition: the grandchild spawn is GATED on stdin. Windows
- *  Job membership only captures descendants spawned AFTER assignment (a
- *  pre-spawned grandchild stays outside the Job — verified against
- *  AssignProcessToJobObject accounting), so the Job test must assign the
- *  child before releasing the grandchild. */
+ *  stays alive — the grandchild spawn is GATED on stdin so the tree shape is
+ *  deterministic before any identity/kill assertion runs. */
 function spawnTreeChild(): ChildProcess {
   const script =
     `const {spawn}=require('child_process');` +
@@ -86,33 +78,10 @@ function expectAlive(pid: number): void {
 
 describe.runIf(process.platform === 'win32')('win32-job primitives', () => {
   afterEach(() => {
-    // Close tracked Jobs first (kill-on-close reaps any live members), then
-    // taskkill both pids unconditionally as the backstop for non-members.
-    for (const job of cleanupJobs.splice(0)) job.close()
     for (const pid of cleanupPids.splice(0)) {
       spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
     }
   })
-
-  it('createJobForProcess + terminate kills child and grandchild', async () => {
-    const child = spawnTreeChild()
-    const job = createJobForProcess(child.pid!)
-    cleanupJobs.push(job)
-    // Grandchild spawns AFTER assignment, so it joins the Job.
-    const grandchildPid = await releaseGrandchild(child)
-    cleanupPids.push(grandchildPid)
-    expect(job.activeCount()).toBeGreaterThanOrEqual(2)
-
-    const before = metrics.snapshot().counters['containment_job_terminate'] ?? 0
-    job.terminate()
-    job.terminate() // idempotent: no second TerminateJobObject, no second count
-    expect(metrics.snapshot().counters['containment_job_terminate'] ?? 0).toBe(before + 1)
-
-    await expectGone(child.pid!)
-    await expectGone(grandchildPid)
-    job.close()
-    job.close() // idempotent
-  }, 15_000)
 
   it('processIdentity is stable per process and differs across processes', async () => {
     const child = spawnTreeChild()

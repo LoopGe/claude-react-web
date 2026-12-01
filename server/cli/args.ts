@@ -12,7 +12,6 @@ export interface CliArgs {
   stateDir?: string
   /** Explicit config.json path (overrides `<stateDir>/config.json`). */
   config?: string
-  claudeBinary?: string
   token?: string
   disableAppPlugins: boolean
   safeMode: boolean
@@ -72,9 +71,6 @@ export function parseServerArgs(argv: string[]): CliArgs {
       case '--config':
         args.config = next()
         break
-      case '--claude-binary':
-        args.claudeBinary = next()
-        break
       case '--token':
         args.token = next()
         break
@@ -108,7 +104,7 @@ export function parseServerArgs(argv: string[]): CliArgs {
 
 /** Server-mode help text — moved verbatim from cli.ts. */
 export const HELP = `
-claude-react-web — local interactive chat powered by @anthropic-ai/claude-agent-sdk
+claude-react-web — local interactive chat for the Anthropic API (native provider)
 
 Usage:
   claude-react-web [options]
@@ -134,11 +130,6 @@ Options:
                        <state-dir>/config.json. A leading ~ is expanded to the
                        home directory. Useful to share one config across
                        worktrees or dev/prod runs.
-      --claude-binary <path>
-                       Path to the claude CLI binary. Default: resolved from
-                       CLAUDE_CODE_BINARY env or \`which claude\`. Use this if
-                       the SDK's auto-detection picks a wrong native build
-                       (e.g. musl binary on a glibc host).
       --dev            Register the dev-only \`appdebug\` introspection tools
                        (logs, metrics, session internals). Default: auto —
                        on when the server runs from TypeScript source

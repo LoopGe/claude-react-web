@@ -416,12 +416,41 @@ describe('adoptClaudeMetaToNativeIfPossible (Phase 3b policy)', () => {
     expect(await hasNativeSessionLog(stateDir, id)).toBe(false)
   })
 
-  it('a native meta passes through untouched', async () => {
-    const store = fakeStore('/unused')
-    const meta = claudeMeta('x', { provider: 'native' })
+  it('a REMAPPED meta (native-named) with a CLI transcript and no successor still adopts', async () => {
+    // The Phase 4 load coercion remaps stored 'claude' metas to 'native'
+    // BEFORE resume — the gate must key on the disk fact, not the meta name,
+    // or every legacy transcript is stranded.
+    const { stateDir, id } = fixture([userLine('u1', 'hello')])
+    __setConfigForTest({ authToken: 'tok' })
+    const store = fakeStore(stateDir)
+    const out = await adoptClaudeMetaToNativeIfPossible({
+      meta: claudeMeta(id, { provider: 'native' }), defaultProvider: 'native', store,
+    })
+    expect(out.provider).toBe('native')
+    expect(store.upserts).toHaveLength(1)
+    expect(await hasNativeSessionLog(stateDir, id)).toBe(true)
+  })
+
+  it('a published successor short-circuits: no re-conversion, no upsert', async () => {
+    const { stateDir, id } = fixture([userLine('u1', 'hello')])
+    __setConfigForTest({ authToken: 'tok' })
+    expect(await adoptClaudeSessionToNative({ stateDir, id, cwd: '/repo' })).toEqual({ adopted: true })
+    const store = fakeStore(stateDir)
+    const meta = claudeMeta(id, { provider: 'native' })
     const out = await adoptClaudeMetaToNativeIfPossible({ meta, defaultProvider: 'native', store })
     expect(out).toBe(meta)
     expect(store.upserts).toHaveLength(0)
+  })
+
+  it('no CLI transcript and no successor is a quiet pass-through (a native session, not a legacy candidate)', async () => {
+    const { stateDir } = fixture([userLine('u1', 'hello')])
+    __setConfigForTest({ authToken: 'tok' })
+    const store = fakeStore(stateDir)
+    const meta = claudeMeta('never-existed', { provider: 'native' })
+    const out = await adoptClaudeMetaToNativeIfPossible({ meta, defaultProvider: 'native', store })
+    expect(out).toBe(meta)
+    expect(store.upserts).toHaveLength(0)
+    expect(await hasNativeSessionLog(stateDir, 'never-existed')).toBe(false)
   })
 
   it('a refused conversion keeps claude (lossless-by-refusal)', async () => {

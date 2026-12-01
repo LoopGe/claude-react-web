@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { providerSupports, GATED_FEATURES, type GatedFeature } from '../../shared/provider-capabilities.js'
 import { ProviderRegistry } from './registry.js'
-import { ClaudeProvider } from './claude/claude-provider.js'
 import { NativeProvider } from './native/native-provider.js'
 import { makeNativePorts } from './native-host-adapters.js'
 import type { ProviderCapabilities } from './types.js'
@@ -32,7 +31,6 @@ const FLAG: Record<GatedFeature, keyof ProviderCapabilities> = {
 
 describe('pre-create capability map agrees with ProviderCapabilities', () => {
   const registry = new ProviderRegistry()
-  registry.register(new ClaudeProvider())
   registry.register(new NativeProvider({ ports: makeNativePorts() }))
 
   for (const provider of registry.list()) {

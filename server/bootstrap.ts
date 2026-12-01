@@ -24,7 +24,6 @@ import { AppPluginStore } from './app-plugins/app-plugin-store.js'
 import { AppPluginMarketplaceStore } from './app-plugins/marketplace-store.js'
 import { AppPluginManager } from './app-plugins/app-plugin-manager.js'
 import { seedBuiltinMarketplace } from './app-plugins/builtin-marketplace.js'
-import { resolveClaudeBinary } from './claude-binary.js'
 import { enableDevMode, isDevRuntime } from './dev-mode.js'
 import { firstPartyRegistry } from './sdk-tools/registry.js'
 import { registerConfigToolServers } from './sdk-tools/config-tools.js'
@@ -44,8 +43,6 @@ export interface ServerContextOptions {
   /** Optional provider registry for hosts/tests that need a different process
    *  boundary without changing SessionManager composition. */
   providers?: ProviderRegistry
-  /** Explicit claude CLI path; falls back to env/`which claude`. */
-  claudeBinary?: string
   /** Mount the App Plugins subsystem. Default true. */
   appPlugins?: boolean
   /** Load app plugins without activating subprocesses. */
@@ -80,7 +77,6 @@ export interface ServerContext {
     appPlugin: AppPluginStore
     appPluginMarketplace: AppPluginMarketplaceStore
   }
-  claudeBinary?: string
   /** True in a dev runtime (isDevRuntime): the Vite dev origins are trusted
    *  by the request guard. Hosts pass it to attachWebSocket too. */
   trustDevOrigins: boolean
@@ -130,23 +126,12 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     .then((removed) => { if (removed) log.info(`cleaned ${removed} stale CLI diagnostic file(s)`) })
     .catch(() => undefined)
 
-  const claudeBinary = resolveClaudeBinary(opts.claudeBinary)
-  if (claudeBinary) {
-    log.info(`using claude binary: ${claudeBinary}`)
-  } else {
-    log.info(
-      'no claude binary explicitly set — relying on SDK auto-detection ' +
-        '(if sessions fail with "Claude Code native binary not found", pass --claude-binary)',
-    )
-  }
-
   const sessionManager = new SessionManager({
     store,
     providers: opts.providers,
     mcpConfigStore: mcpStore,
     mpStore,
     agentStore: agentDefinitionStore,
-    claudeBinary,
     autoResume: true,
     crashRecovery: true,
     uploadStore,
@@ -228,7 +213,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     mpStore,
     appPluginManager: appPluginsEnabled ? appPluginManager : undefined,
     appPluginMarketplaceStore: appPluginsEnabled ? appPluginMarketplaceStore : undefined,
-    defaults: { model: opts.model, claudeBinary },
+    defaults: { model: opts.model },
     configDir: stateDir,
     bind: opts.bind,
     host: opts.host,
@@ -283,7 +268,6 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     appPluginManager,
     appPluginEnabled: appPluginsEnabled,
     stores,
-    claudeBinary,
     trustDevOrigins,
     shutdown,
   }

@@ -1,60 +1,40 @@
 // server/providers/native/hooks/parity.test.ts
-// T24: the cross-provider parity harness for the native hook engine (Project 1).
+// Parity harness for the native hook engine against the CLI hook contract.
 //
 // PARITY STRATEGY
 // ---------------
-// The parity reference is claude-as-embedded-in-CRW, whose hook execution happens
-// inside the real CLI subprocess. The CLI's ACTUAL behavior is the contract, and
-// it is source-verified against the pinned binary (SDK 0.3.311 / CLI 2.1.311) in
-// docs/research/2026-11-26-cli-hook-semantics.md (cited below as RS §n). A live
-// cross-provider comparison (real CLI subprocess vs native) is nondeterministic
-// in a unit test — real LLM rounds, subprocess timing, and machine settings all
-// vary — so this harness pins parity in two deterministic layers:
+// The reference is the CLI's ACTUAL hook behavior, source-verified against the
+// pinned binary (SDK 0.3.311 / CLI 2.1.311) in
+// docs/research/2026-11-26-cli-hook-semantics.md (cited below as RS §n). The
+// claude provider that once embedded that CLI is gone (Phase 4 of the
+// native-only removal); the RS-derived expectations remain the contract, and
+// this harness pins native against them in two deterministic layers:
 //
-//   1. CONFIG-CHANNEL parity (both providers, same config). The shared
-//      `validateSessionHooksConfig` is the single acceptance gate the routes apply
-//      to BOTH providers, and `toSdkHooksSettings` is the single projection the
-//      manager forwards. The claude provider must deliver that projected config to
-//      the CLI UNCHANGED (pinned here through the SDK-stub fixture that captures
-//      `query()` options — the same fixture claude-provider.test.ts uses); the
-//      native provider must accept the same config and seed its flag source so the
-//      engine observes it (pinned here through a real dispatch). Acceptance parity
-//      (the same invalid config rejected with the same errors) is pinned too.
+//   1. CONFIG acceptance + delivery. The shared `validateSessionHooksConfig`
+//      is the single acceptance gate the routes apply. The native provider
+//      must accept a representative config and seed its flag source so the
+//      engine observes it (pinned here through a real dispatch). Acceptance
+//      parity (the same invalid config rejected with the same errors) is
+//      pinned too.
 //
 //   2. DECISION parity (native vs RS-derived CLI expectations). For each layer-1
 //      event a representative config (command exit-2 block, allow, additionalContext)
 //      is dispatched through the native provider's SINGLE decision point
 //      (`NativeSession.dispatchHook` — the same method every trigger seam calls),
 //      and the merged multi-fact decision + hook/run activity are asserted against
-//      the RS-derived expectation. Because the claude provider forwards the config
-//      to the CLI unchanged (layer 1) and the CLI's behavior for that config IS the
-//      RS contract, matching the RS expectation is matching the claude provider's
-//      observable behavior. The Review Focus failure modes (flood truncation,
+//      the RS-derived expectation. The Review Focus failure modes (flood truncation,
 //      invalid-JSON degrade, invalid-regex matcher, no-context prompt/agent error,
 //      updatedInput `_`-key refusal) and asyncRewake wake delivery are pinned
 //      end-to-end here as well.
 //
 // MACHINE-SETTINGS NEUTRALIZATION
 // -------------------------------
-// Project 1 wires ONLY the flag source (`meta.hooks`); filesystem-settings hooks +
-// gates are Project 2. The native engine therefore never reads machine settings.
-// The claude side is stubbed (no subprocess), and `CLAUDE_CONFIG_DIR` is redirected
-// at a temp empty dir per test so user-scope skill discovery (and any CLI settings,
-// were it live) cannot leak in. The cwd is a fresh temp dir with no `.claude/
-// settings.json`. The flag source is the only source under test on both sides.
+// The native engine reads the flag source (`meta.hooks`) plus the opt-in
+// settings-file bridge; this harness exercises the flag source only.
+// `CLAUDE_CONFIG_DIR` is redirected at a temp empty dir per test so user-scope
+// skill discovery cannot leak in. The cwd is a fresh temp dir with no `.claude/
+// settings.json`.
 //
-// MANUAL CROSS-PROVIDER PROCEDURE (live, out of unit-test scope)
-// ------------------------------------------------------------
-// To verify parity against the real CLI on a machine with credentials:
-//   1. Pick one hooks config (e.g. a PreToolUse command hook that exits 2 on Bash).
-//   2. Create two sessions with the SAME config via the Hooks settings tab — one
-//      `claude`, one `native` — in the same cwd.
-//   3. Trigger the event in each (send a prompt that calls Bash; compact; etc.).
-//   4. Compare the observable outcome: the tool blocked/allowed, the model feedback
-//      text, the injected context, and the HooksPanel Hook Activity rows
-//      (hook_name / event / outcome / exit_code / stdout / stderr). They must agree
-//      for every layer-1 event. Layer-2 events (SessionEnd, Notification, …) are
-//      inert on BOTH sides by design (RS §9.2) and are not compared.
 // The decision record (.agents/notes/implemented/feature/2026-11-26-native-hook-engine.md)
 // lists the knowing parity deviations deferred to Projects 2-4 and follow-ups.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -63,7 +43,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   formatHooksValidationErrors,
-  toSdkHooksSettings,
   validateSessionHooksConfig,
   type HookEvent,
   type SessionHooksConfig,
@@ -76,46 +55,6 @@ import type { NativeSession } from '../native-session.js'
 import type { CanonicalEvent } from '../canonical.js'
 import type { ProviderSessionHandle } from '../../types.js'
 import type { HookDecision } from './types.js'
-import { ClaudeProvider } from '../../claude/claude-provider.js'
-import type { ProviderProfile } from '../../../config.js'
-
-// ── claude SDK stub (config-channel capture) ──────────────────────────────────
-// Mirrors claude-provider.test.ts: capture the options createSession hands to
-// query() so the test can inspect the settings.hooks the CLI would receive. The
-// Proxy answers any handle method with an async no-op and yields a done iterator,
-// so ClaudeSessionHandle constructs without a real subprocess. The other value
-// exports the provider imports are stubbed so the module graph links.
-const captured = vi.hoisted(() => ({ options: null as Record<string, unknown> | null }))
-vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
-  query: vi.fn(({ options }: { options: Record<string, unknown> }) => {
-    captured.options = options
-    return new Proxy(
-      {},
-      {
-        get(_t, prop) {
-          if (prop === Symbol.asyncIterator) {
-            return () => ({ next: async () => ({ done: true, value: undefined }) })
-          }
-          return vi.fn(async () => {})
-        },
-      },
-    )
-  }),
-  getSessionInfo: vi.fn(async () => undefined),
-  listSessions: vi.fn(async () => []),
-  listSubagents: vi.fn(async () => []),
-  renameSession: vi.fn(async () => {}),
-}))
-
-const CLAUDE_PROFILE: ProviderProfile = {
-  id: 'parity',
-  name: 'Parity',
-  authToken: 'parity-token',
-  baseUrl: 'https://gw.example.com',
-  modelList: ['m/one'],
-  recapModel: 'r',
-  commitMessageModel: 'c',
-}
 
 // ── shared fixtures ───────────────────────────────────────────────────────────
 const tempDirs: string[] = []
@@ -139,7 +78,6 @@ beforeEach(async () => {
   await mkdir(join(skillsConfigDir, 'skills'), { recursive: true })
   previousConfigDir = process.env.CLAUDE_CONFIG_DIR
   process.env.CLAUDE_CONFIG_DIR = skillsConfigDir
-  captured.options = null
 })
 
 afterEach(async () => {
@@ -266,7 +204,7 @@ function resultFrames(frames: Array<Record<string, unknown>>): Array<Record<stri
 }
 
 // ── 1. config-channel parity (both providers, same config) ────────────────────
-describe('config-channel parity — same config accepted and delivered by both providers', () => {
+describe('config acceptance + native delivery', () => {
   // A representative config spanning all 13 layer-1 events (command hooks; the
   // prompt/agent availability gates are exercised by the RF4 cases below).
   const FULL_CONFIG: SessionHooksConfig = {
@@ -288,19 +226,6 @@ describe('config-channel parity — same config accepted and delivered by both p
   it('the shared validator accepts the representative config (single gate for both providers)', () => {
     const parsed = validateSessionHooksConfig(FULL_CONFIG)
     expect(parsed.ok).toBe(true)
-  })
-
-  it('claude delivers the projected config to the CLI unchanged (settings.hooks)', () => {
-    const provider = new ClaudeProvider()
-    const projected = toSdkHooksSettings(FULL_CONFIG)
-    provider.createSession({
-      id: 'parity-claude',
-      cwd: '/x',
-      profile: CLAUDE_PROFILE,
-      providerExtras: { sdkOptions: { settings: { hooks: projected } } },
-    } as unknown as Parameters<ClaudeProvider['createSession']>[0])
-    const settings = captured.options?.settings as { hooks?: unknown } | undefined
-    expect(settings?.hooks).toEqual(projected)
   })
 
   it('native accepts the same config and the engine observes it (flag source seeded)', async () => {

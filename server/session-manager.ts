@@ -14,7 +14,6 @@
 // (mid-turn silence exceeding workingStuckMs).
 
 import type { EffortLevel, Options, PermissionMode, SDKCompactBoundaryMessage, SDKMessage, SDKUserMessage, Settings } from '../shared/sdk-shapes/index.js'
-import { reapRetiredJobs, type ProcessExitInfo } from './process-monitor.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd, canonicalCwd } from './cwd-equality.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
@@ -72,7 +71,6 @@ import { TerminalScreenStore } from './terminal-store.js'
 import { terminalCapability } from './terminal-capability.js'
 import { createPushable, type Pushable } from './pushable.js'
 import type { TerminalSnapshot } from '../shared/terminal.js'
-import { invalidateClaudeHealth } from './routes/health-routes.js'
 import { config as defaultConfig, effectiveDefaultProvider, effectiveProfileFor } from './config.js'
 import { findProfile, profileDefaultModel } from './profiles.js'
 import { isSdkForwardedMode, isUserSelectablePermissionMode, permissionModeList } from './permission-modes.js'
@@ -83,7 +81,6 @@ import {
   backgroundSubagentLaunches,
   pruneAndBroadcastTasks,
   reconcileTasksFromStopHook as reconcileTaskMapFromStopHook,
-  settleTasksOnProcessExit,
   type StopHookTaskSummary,
   applySdkAutoCompactFacts,
   parseSdkAutoCompactFacts,
@@ -773,12 +770,6 @@ type TerminalChannelFrame = WsTerminalSnapshot | WsTerminalOutput | WsTerminalSt
  *  was offline across more than 200 withdrawn turns — an acceptable bound. */
 const WITHDRAWN_UUIDS_CAP = 200
 
-/** How long an adopting resume waits for the previous generation's closing
- *  handles to exit before refusing (409). Distinct from the permanent-delete
- *  wait (config permanentDeleteWaitMs): adoption only needs the old CLI to
- *  release the transcript, not the full delete grace. */
-const RESUME_CLOSE_WAIT_MS = 15_000
-
 /** How long a background getContextUsage() probe (auto-compact facts /
  *  turn-end context-usage reconciliation) may wait for the subprocess before
  *  giving up. Control requests have no SDK-side timeout and a busy subprocess
@@ -1035,19 +1026,12 @@ export class SessionManager {
    *  pre-dispatch check can detect (and re-read pressure after) a compaction
    *  that both started and finished while its usage control call was awaited. */
   private autoCompactOperations = new WeakMap<Session, Promise<void>>()
-  /** Real-exit promises for CLIs whose Session was unloaded but which may
-   *  still be closing. Kept across sleep/delete without retaining SDK handles. */
-  private closingHandles = new Map<string, Set<Promise<unknown>>>()
   /** Active deletes and process-wait failures. Completed ordinary and
    *  permanent deletes stay tombstoned so late async work cannot resurrect them. */
   private deletedSessionIds = new Set<string>()
   private ordinaryDeletedSessionIds = new Set<string>()
   private permanentDeleteCounts = new Map<string, number>()
   private completedPermanentDeletes = new Set<string>()
-  /** Permanent-delete attempts that failed only because the old CLI would not
-   *  confirm its exit. Their tombstone lifts once every real process is gone;
-   *  completed ordinary deletes must stay tombstoned until explicit adoption. */
-  private resumeAfterProcessExit = new Set<string>()
   /** Failed permanent clears retain their already-created replacement so a
    *  repeated command retries deletion instead of accumulating empty sessions. */
   private permanentClearReplacementIds = new Map<string, string>()
@@ -1147,13 +1131,11 @@ export class SessionManager {
   private agentStore?: AgentDefinitionStore
   private providers: ProviderRegistry
   /** Explicit `opts.defaultProvider` override (tests / embedded hosts). When
-   *  absent, the effective default is auth-aware and read live. */
+   *  absent, the effective default is native (the only provider). */
   private readonly defaultProviderOverride?: string
-  /** Effective default provider: the explicit override when given, else the
-   *  auth-aware live default (native with a configured API token, else
-   *  claude). A getter over live config, not a boot snapshot — setup/config
-   *  changes reflect immediately. Every `meta.provider ?? …` fallback,
-   *  runStructured and the adoption rank read this one member. */
+  /** Effective default provider: the explicit override when given, else
+   *  native. A getter, not a boot snapshot — every `meta.provider ?? …`
+   *  fallback, runStructured and the adoption rank read this one member. */
   private get defaultProvider(): string {
     return this.defaultProviderOverride ?? effectiveDefaultProvider()
   }
@@ -1340,12 +1322,9 @@ export class SessionManager {
     this.mpStore = opts.mpStore
     this.agentStore = opts.agentStore
     this.providers = opts.providers ?? createDefaultProviders({
-      claudeBinary: opts.claudeBinary,
       mpStore: opts.mpStore,
       agentStore: this.agentStore,
       mcpStore: this.mcpStore,
-      onProcessExit: (info) => this.handleProcessExit(info),
-      logsDir: join(this.store.getDir(), 'logs'),
       stateDir: this.store.getDir(),
       uploadStore: this.uploadStore,
       taskOutputStore: this.taskOutputStore,
@@ -1359,7 +1338,7 @@ export class SessionManager {
       workingStuckMs: opts.workingStuckMs ?? defaultConfig.workingStuckMs,
       unload: (id, opts) => this.unload(id, opts),
       sweepOrphanWorktrees: () => this.sweepOrphansTick(),
-      onGcTick: () => { void this.recordRetentionMetrics(); reapRetiredJobs(); this.recordTerminalActive() },
+      onGcTick: () => { void this.recordRetentionMetrics(); this.recordTerminalActive() },
     })
 
     // RecapManager — owns the lifecycle (pending — ready/error) for the
@@ -1445,185 +1424,6 @@ export class SessionManager {
     )
   }
 
-  /** Handle a CLI process exit detected by ProcessMonitor.
-   *  This fires in real-time (ms) rather than waiting for the 60s GC.
-   *
-   *  - Clean exit (code=0, not killed): abort the controller so the pump
-   *    breaks out of iter.next(); cleanupPump then decides auto-resume vs
-   *    terminate. We do NOT set terminated here — that would race
-   *    cleanupPump's auto-resume attempt.
-   *  - Spawn failure (binary missing / not executable): unload to dormant
-   *    with the error recorded. We don't auto-retry (the binary is still
-   *    gone this instant, a re-spawn would fail identically) but we also
-   *    don't permanently terminate — the binary being missing is a
-   *    transient, user-fixable condition, so the session stays resumable
-   *    and the user can retry once it's restored (reinstall / chmod /
-   *    CLAUDE_CODE_BINARY). See unloadSpawnFailed.
-   *  - Crash (non-zero code / killed): when crashRecovery is enabled,
-   *    record the crash context and defer to cleanupPump's recovery
-   *    ladder (in-place resume until maxCrashRecovery is exhausted, then
-   *    terminate with the transient reason so the client offers Resume /
-   *    Fork-from-last-completed). When disabled, terminate immediately
-   *    (legacy behavior). */
-  private handleProcessExit(info: ProcessExitInfo): void {
-    const { sessionId, code, signal, killed, spawnError } = info
-    const s = this.sessions.get(sessionId)
-    if (!s) return // Session already cleaned up (e.g. by unload)
-    if (s.terminated) return // Already terminated — no action needed
-    // clear() drives its own respawn and has already unregister()-marked the
-    // old process's exit intentional, so this normally doesn't fire during a
-    // clear. Guard anyway for the race where the child's 'exit' beat
-    // destroy()'s unregister — clear() is tearing down + respawning on
-    // purpose, so don't let an old-process exit terminate the session.
-    if (s.clearing) return
-
-    const cleanExit = !killed && code === 0 && !spawnError
-
-    if (cleanExit) {
-      // Normal exit (e.g. idle timeout). Abort the controller so the
-      // pump breaks out of iter.next(), but DON'T set terminated — let
-      // cleanupPump handle auto-resume or termination.
-      log.info(`[session ${sessionId}] CLI exited cleanly (code=0) — deferring to pump cleanup`)
-      // Mark as exiting so the GC timer's checkStuck() skips this session
-      // during the window between abort and cleanupPump finishing.
-      s.exiting = true
-      s.handle.abort()
-      return
-    }
-
-    // Non-clean exit (crash / kill / spawn failure): the CLI subprocess is
-    // gone for real. Any background subagent was running INSIDE it and can
-    // never write another transcript line, so settle its watcher now rather
-    // than stranding the chip until the 2 h maxMs backstop. This runs while
-    // the session is still live in the map (before the recovery ladder /
-    // termination below), so the synthesized frame reaches subscribers. A
-    // subsequent in-place recovery that re-sees the launch ack re-arms a
-    // fresh watcher; a late real completion still overrides an over-eager
-    // `stopped`. Deliberately NOT done on the clean-exit path above (idle
-    // timeout → auto-resume commonly re-arms the same watcher, and a settle
-    // there would flap stopped→done). The watchers are claimed synchronously
-    // here; their transcript reads and synthesized frames land asynchronously
-    // (into whatever session is live under this id by then).
-    const watcherTaskIds = this.settleBackgroundWatchersOnProcessExit(s)
-    // The watcher above only covers the subagent dispatches IT tracks; every
-    // other record in the task map (background shell / workflow / ambient) is
-    // equally orphaned by the exit and would otherwise spin in the TasksPanel
-    // forever, since neither the sweep (no Stop hook) nor a completion frame
-    // can arrive. Same reasoning and same `stopped` landing as the watcher's
-    // fallback; see settleTasksOnProcessExit. Broadcast the info frame too —
-    // the settled records can include subagents the watcher did not track, and
-    // the sidebar count reads the same map. Still before the recovery ladder /
-    // termination below, so the frame reaches subscribers.
-    // `info()`'s only task-derived fields (backgroundSubagentCount / phase /
-    // working) come from SUBAGENT records, so a settle that touched nothing but
-    // shell / workflow / ambient records changes no observable field — broadcast
-    // only when the count actually moved. The settled RECORDS still reach open
-    // panels either way: settleTasksOnProcessExit pushes a task snapshot.
-    // The watcher-claimed records are skipped: their async settle folds the
-    // real outcome (and re-broadcasts the info frame itself).
-    const countBefore = this.backgroundSubagentCount(s)
-    const settledNow = settleTasksOnProcessExit(s, watcherTaskIds)
-    // The settle mutates session.tasks OUTSIDE the pump loop, so the pump's
-    // recordTasksSnapshot never fires for it — persist explicitly or the rows
-    // it terminal-izes vanish across a restart (the exact CLI-death path the
-    // sidecar exists for). Gate on the boolean: a no-op settle writes nothing.
-    if (settledNow) this.persistTasks(s)
-    if (settledNow && this.backgroundSubagentCount(s) !== countBefore) {
-      this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-    }
-
-    // Determine reason / message. spawnError takes priority — it's a
-    // structured failure from ProcessMonitor's 'error' event and carries
-    // the actual errno (ENOENT for "binary missing", EACCES for
-    // "not executable", etc.) which is much more actionable than the
-    // generic "code=null, signal=null" we'd otherwise produce.
-    let reason: 'process_killed' | 'process_exited' | 'spawn_failed'
-    let errorMsg: string
-    if (spawnError) {
-      reason = 'spawn_failed'
-      // Any spawn-time failure proves the cached health snapshot is no
-      // longer trustworthy — the binary may have been moved, replaced,
-      // chmod-ed, or the host may have hit an fd-table cap (EMFILE) or a
-      // sandbox policy (EPERM). Drop the cache unconditionally so the
-      // next /health/claude probe re-runs --version and reports the real
-      // current state. The previous narrow ENOENT/EACCES-only path
-      // silently kept "ok: true" cached after EMFILE / EPERM / ELOOP
-      // failures.
-      invalidateClaudeHealth()
-      const enoent = spawnError.code === 'ENOENT'
-      const eacces = spawnError.code === 'EACCES'
-      if (enoent) {
-        // ENOENT covers both a missing executable and a missing cwd —
-        // attribute the failure to whichever one is actually gone.
-        errorMsg = cwdMissing(s.cwd)
-          ? workingDirMissingMsg(s.cwd!)
-          : 'claude CLI binary not found (ENOENT). Install it ' +
-            '(npm i -g @anthropic-ai/claude-code) or set CLAUDE_CODE_BINARY ' +
-            'to the path of an existing binary.'
-      } else if (eacces) {
-        errorMsg =
-          `claude CLI binary is not executable (EACCES${spawnError.message ? `: ${spawnError.message}` : ''}). ` +
-          'Check file permissions or set CLAUDE_CODE_BINARY to a different path.'
-      } else {
-        errorMsg = `claude CLI failed to start: ${spawnError.message || spawnError.code || 'unknown'}`
-      }
-    } else if (killed) {
-      reason = 'process_killed'
-      errorMsg = `CLI process was killed (signal=${signal})`
-    } else {
-      reason = 'process_exited'
-      errorMsg = `CLI process exited unexpectedly (code=${code}, signal=${signal})`
-    }
-
-    log.error(`[session ${sessionId}] ${errorMsg}`)
-
-    // Spawn failures can't be recovered by auto-retrying (the binary is
-    // unavailable / unusable right now, a re-spawn would fail identically).
-    // But a missing binary is a transient, user-fixable condition — don't
-    // permanently terminate. Unload to dormant with the error recorded so
-    // the user can resume once the binary is restored (reinstall / chmod /
-    // CLAUDE_CODE_BINARY). A later successful resume clears the stale error.
-    if (reason === 'spawn_failed') {
-      this.unloadSpawnFailed(s, reason, errorMsg)
-      return
-    }
-
-    // Crash (killed / non-zero exit). If recovery is disabled, terminate
-    // immediately (legacy behavior).
-    if (!this.crashRecoveryEnabled) {
-      this.terminateCrashedSession(s, reason, errorMsg)
-      return
-    }
-
-    // Defer to the recovery ladder: record the crash context (the
-    // discriminator cleanupPump dispatches on), abort the pump so it
-    // breaks out of iter.next(), and broadcast a "recovering" notice.
-    // Do NOT set terminated / endSubscribers — the ladder may re-spawn
-    // in-place (Step 1) keeping message subscribers attached across the
-    // gap, exactly like clear() does. (denyAll IS safe and required: the
-    // crashed turn's pending tool-permission requests can never resolve —
-    // their SDK awaiter is dead — so deny them now to clear s.pending,
-    // dismiss the client's permission dialog, and avoid phaseOf sticking
-    // on 'working'. endAllSubscribers is independent and stays skipped.)
-    s.lastCrash = { code, signal, killed, spawnError: spawnError ? { code: spawnError.code, message: spawnError.message } : undefined }
-    s.error = errorMsg
-    // Preserve the specific crash reason so crashRecoveryGiveUp can surface
-    // it instead of the generic 'query_error' the cleanupPump tail would stamp.
-    s.terminatedReason = reason
-    s.exiting = true
-    s.recovering = true
-    s.pendingTurns = 0
-    s.workingSince = undefined
-    s.turnActive = false
-    this.permBroker.denyAll(s)
-    this.elicitBroker.cancelAll(s)
-    this.dialogBroker.cancelAll(s)
-    s.handle.abort()
-
-    this.broadcastSystemNotice(s, `${errorMsg} — 正在尝试自动恢复…`)
-    this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-  }
-
   /** Push a synthetic system/error notice to a session's live subscribers.
    *  Ephemeral — NOT entered into the history ring (so it doesn't survive
    *  replay/refresh); used for transient lifecycle notices (recovering,
@@ -1693,46 +1493,11 @@ export class SessionManager {
     })
   }
 
-  /** Settle all background-subagent watchers for a session because its CLI
-   *  subprocess exited — see BackgroundWatcherRegistry.settleAllOnProcessExit.
-   *  Uses the process-exit as the certain completion signal instead of waiting
-   *  out the watcher's 2 h backstop. The claim is synchronous; returns the
-   *  task-record ids the asynchronous settle will fold, for the caller's
-   *  process-exit sweep to skip. */
-  private settleBackgroundWatchersOnProcessExit(session: Session): Set<string> {
-    const { claimedTaskIds, done } = this.backgroundWatchers.settleAllOnProcessExit(session)
-    void done.catch((err) => {
-      log.warn(`[session ${session.id}] background watcher process-exit settle failed:`, err)
-    })
-    return claimedTaskIds
-  }
-
-  /** Unload a spawn-failed session to dormant (resumable) state with the
-   *  error recorded on the persisted meta. A missing/unusable binary is a
-   *  transient, user-fixable condition, so we don't permanently terminate
-   *  (unlike terminateCrashedSession): terminated stays false so resume()
-   *  still accepts the session. unload() destroys the handle, denies
-   *  pending perms, ends subscribers, broadcasts a dormant update, deletes
-   *  from the live map, and writeStore() persists the non-terminal meta WITH
-   *  error/terminatedReason. A later successful resume() -> spawn() clears
-   *  the stale error: snapshotMeta omits `error`, so spawn()'s writeStore
-   *  overwrites it with undefined. unload() runs its body synchronously
-   *  here (no opts.terminated => no await), so the session is gone from
-   *  the map by the time handleProcessExit returns and cleanupPump's
-   *  isLive() guard short-circuits. */
-  private unloadSpawnFailed(s: Session, reason: string, errorMsg: string): void {
-    s.terminatedReason = reason
-    s.error = errorMsg
-    this.broadcastSystemNotice(s, errorMsg) // before unload ends subscribers
-    void this.unload(s.id) // no opts => dormant, not terminated
-  }
-
   /** Terminate a crashed session immediately: the legacy non-recovery path
    *  for crashes when crashRecovery is disabled. Also the final state
    *  written when the recovery ladder gives up (called from cleanupPump's
    *  termination tail). Kept as a helper so the immediate and give-up paths
-   *  stay identical. (spawn_failed no longer terminates — see
-   *  unloadSpawnFailed.) */
+   *  stay identical. */
   private terminateCrashedSession(
     s: Session,
     reason: string,
@@ -1740,7 +1505,6 @@ export class SessionManager {
   ): void {
     s.running = false
     s.recovering = false
-    s.exiting = false
     s.terminated = true
     s.terminatedReason = reason
     s.error = errorMsg
@@ -2194,21 +1958,11 @@ export class SessionManager {
   }
 
   private async doResume(id: string, opts?: { permissionMode?: PermissionMode; allowAdopt?: boolean }): Promise<SessionInfo> {
-    if (opts?.allowAdopt) {
-      const closing = this.closingHandles.get(id)
-      if (closing && closing.size > 0) {
-        const exits = await withTimeout(Promise.all([...closing]), RESUME_CLOSE_WAIT_MS) as ProcessExitInfo[]
-        if (exits.some((exit) => exit?.exitSafetyTimeout)) {
-          throw new HttpError(409, `session ${id} is still closing and cannot be resumed`)
-        }
-      }
-    }
     if (opts?.allowAdopt
       && !this.completedPermanentDeletes.has(id)
-      && !this.permanentDeleteCounts.has(id)
-      && !this.resumeAfterProcessExit.has(id)) {
+      && !this.permanentDeleteCounts.has(id)) {
       // Explicit re-adoption clears an ordinary delete's tombstone. Active or
-      // completed permanent deletion, and a still-closing CLI, remain blocked.
+      // completed permanent deletion remains blocked.
       this.deletedSessionIds.delete(id)
       this.ordinaryDeletedSessionIds.delete(id)
     }
@@ -4089,15 +3843,15 @@ export class SessionManager {
 
     // Same-id replacement (resume()/respawnFresh() spawn with an existing
     // id): if a live handle already sits in the map under this id, destroy it
-    // BEFORE overwriting. Otherwise the previous Query is orphaned and keeps
-    // running — a duplicate claude.exe (observed with racing resume() calls).
-    // destroy() also detaches ProcessMonitor's onExit so the orphan's exit
+    // BEFORE overwriting. Otherwise the previous handle is orphaned and keeps
+    // running — a duplicate session (observed with racing resume() calls).
+    // destroy() detaches the old handle's lifecycle callbacks so its exit
     // can't fire cleanup into the new session.
     const superseded = this.sessions.get(id)
     if (superseded && superseded.handle && superseded.handle !== handle) {
       log.warn(`[session ${id}] spawn superseding a live session — destroying prior handle`)
       try {
-        void this.destroyProviderHandle(id, superseded.handle, 'session superseded by new spawn').catch((err) => {
+        void this.destroyProviderHandle(superseded.handle, 'session superseded by new spawn').catch((err) => {
           log.warn(`[session ${id}] failed to destroy superseded handle:`, err)
         })
       } catch (err) {
@@ -6767,8 +6521,8 @@ export class SessionManager {
   /** Relocate a session's workspace (e.g. the project directory was moved).
    *  Dormant and between-process states only: a live Query's subprocess keeps
    *  its original cwd, so a genuinely running session must be slept first —
-   *  otherwise metadata and the process silently disagree. Recovering /
-   *  exiting windows (no CLI alive) relocate in place — the pending in-place
+   *  otherwise metadata and the process silently disagree. The recovering
+   *  window (no CLI alive) relocates in place — the pending in-place
    *  respawn reads session.cwd fresh — and a terminated zombie lingering in
    *  the live map is unloaded first so the dormant path owns the un-kill /
    *  re-arm-resume semantics. Clears stale spawn_failed / transcript_missing
@@ -6789,17 +6543,16 @@ export class SessionManager {
       }
       const live = this.sessions.get(id)
       // The "sleep it first" 409 exists only because a live CLI keeps the cwd
-      // it was spawned with. A RECOVERING session (process crashed; the ladder
-      // is between attempts) and an EXITING one (clean idle exit, auto-resume
-      // pending) have no CLI either — relocate both in place.
-      if (live && live.running && !live.recovering && !live.exiting) {
+      // it was spawned with. A RECOVERING session (the ladder is between
+      // attempts) has no CLI either — relocate it in place.
+      if (live && live.running && !live.recovering) {
         throw new HttpError(
           409,
           `session ${id} is running — sleep it first, then change the workspace ` +
           `(a live CLI keeps the cwd it was spawned with)`,
         )
       }
-      if (live && (live.recovering || live.exiting)) {
+      if (live && live.recovering) {
         // Between processes: the pending in-place respawn reads session.cwd
         // fresh (createSession's top-level cwd), so a change here re-targets
         // it. Only workspace fields — the error / terminatedReason lifecycle
@@ -11181,14 +10934,11 @@ export class SessionManager {
       return
     }
     this.permanentDeleteCounts.delete(id)
-    // A prior process-wait failure owns recovery until the real exit lands.
-    // Early retry failures must not clear that marker or unblock a live CLI.
-    if (allowResume && !this.resumeAfterProcessExit.has(id)) this.deletedSessionIds.delete(id)
+    if (allowResume) this.deletedSessionIds.delete(id)
   }
 
   private finishPermanentDelete(id: string): void {
     this.permanentDeleteCounts.delete(id)
-    this.resumeAfterProcessExit.delete(id)
     this.deletedSessionIds.delete(id)
     this.ordinaryDeletedSessionIds.delete(id)
     this.completedPermanentDeletes.add(id)
@@ -11196,8 +10946,7 @@ export class SessionManager {
 
   private finishOrdinaryDelete(id: string): void {
     // A completed ordinary delete now owns the tombstone until explicit
-    // adoption; an earlier process-wait failure must not lift it on exit.
-    this.resumeAfterProcessExit.delete(id)
+    // adoption.
     this.failPermanentDelete(id, false)
     if (this.completedPermanentDeletes.has(id)) {
       this.deletedSessionIds.delete(id)
@@ -11209,10 +10958,11 @@ export class SessionManager {
   }
 
   /** Remove a session's provider-side transcript. Providers that own their
-   *  storage (the native log directory) expose `deleteTranscript`; the
-   *  claude provider does not, so it keeps using the JSONL helpers and the
+   *  storage (the native log directory) expose `deleteTranscript`; a provider
+   *  without it falls back to the legacy CLI JSONL helpers (kept so deleting
+   *  a legacy session still cleans its `~/.claude/projects` file), and the
    *  caller keeps invalidating the JSONL page cache. `single` selects
-   *  deleteTranscriptFile vs deleteTranscriptFiles on the claude fallback. */
+   *  deleteTranscriptFile vs deleteTranscriptFiles on the fallback. */
   private async deleteProviderTranscript(providerName: string, id: string, opts: { single: boolean }): Promise<boolean> {
     const provider = this.providers.get(providerName)
     if (provider.deleteTranscript) return provider.deleteTranscript(id)
@@ -11333,29 +11083,6 @@ export class SessionManager {
         const providerName = meta?.provider ?? this.defaultProvider
         const provider = this.providers.get(providerName)
         const deletesViaProvider = Boolean(provider.deleteTranscript)
-        // Process-wait failures are NOT rolled back: a live/wedged CLI must
-        // not become resumable while it can still write the transcript.
-        const closingHandles = this.closingHandles.get(id)
-        try {
-          if (closingHandles && closingHandles.size > 0) {
-            const exits = await withTimeout(
-              Promise.all([...closingHandles]),
-              this.permanentDeleteWaitMs,
-            ) as ProcessExitInfo[]
-            if (exits.some((exit) => exit?.exitSafetyTimeout)) {
-              throw new Error(`CLI process for session ${id} did not exit; permanent deletion aborted`)
-            }
-          }
-        } catch (err) {
-          this.resumeAfterProcessExit.add(id)
-          this.failPermanentDelete(id, false)
-          const current = this.store?.get(id)
-          if (current) this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(current) })
-          if (err instanceof Error && err.message === `Connection timed out after ${this.permanentDeleteWaitMs}ms`) {
-            throw new Error(`CLI process for session ${id} did not exit; permanent deletion aborted`)
-          }
-          throw err
-        }
         let deletedTranscript = false
         try {
           await this.snapshots.delete(id)
@@ -11474,35 +11201,9 @@ export class SessionManager {
       this.broadcastGlobal({ kind: 'removed', id })
   }
 
-  /** Destroy a provider handle and retain it until its real process exit.
-   *  A session id can have several closing handles after same-id respawns. */
-  private destroyProviderHandle(id: string, handle: ProviderSessionHandle, reason?: string): Promise<void> {
-    let handles = this.closingHandles.get(id)
-    if (!handles) {
-      handles = new Set()
-      this.closingHandles.set(id, handles)
-    }
-    const exitPromise = handle.processRealExit ?? handle.processExited
-    handles.add(exitPromise)
-    void exitPromise.then((info) => {
-      // A synthetic safety-timeout is not proof the OS process died. Retain
-      // the promise so every later permanent-delete attempt rejects it too.
-      if ((info as ProcessExitInfo | undefined)?.exitSafetyTimeout) return
-      const current = this.closingHandles.get(id)
-      current?.delete(exitPromise)
-      if (current?.size === 0) {
-        this.closingHandles.delete(id)
-        if (this.resumeAfterProcessExit.delete(id) && !this.permanentDeleteCounts.has(id) && !this.completedPermanentDeletes.has(id)) {
-          this.deletedSessionIds.delete(id)
-          const meta = this.store?.get(id)
-          if (meta?.terminated && meta.terminatedReason === 'deleted') {
-            this.store?.patch(id, { terminated: false, terminatedReason: undefined, error: undefined })
-            const restored = this.store?.get(id)
-            if (restored) this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(restored) })
-          }
-        }
-      }
-    })
+  /** Destroy a provider handle. Native's destroy() resolves once the core is
+   *  closed — there is no subprocess to wait for. */
+  private destroyProviderHandle(handle: ProviderSessionHandle, reason?: string): Promise<void> {
     return Promise.resolve(handle.destroy(reason))
   }
 
@@ -11544,8 +11245,8 @@ export class SessionManager {
     // Stop polling any background subagents' transcripts — a late completion
     // must not broadcast into a session being torn down.
     this.stopBackgroundSubagentWatchers(id)
-    if (opts.awaitDestroy) await this.destroyProviderHandle(id, s.handle, opts.reason ?? 'unload')
-    else void this.destroyProviderHandle(id, s.handle, opts.reason ?? 'unload').catch((err) => {
+    if (opts.awaitDestroy) await this.destroyProviderHandle(s.handle, opts.reason ?? 'unload')
+    else void this.destroyProviderHandle(s.handle, opts.reason ?? 'unload').catch((err) => {
       log.warn(`[session ${id}] provider destroy failed:`, err)
     })
     // Native destroy withdraws pending durable input synchronously, before its
@@ -12008,23 +11709,6 @@ export class SessionManager {
     // remaining slots with the same dispose + flush (keep-file) contract so
     // no shell outlives the server.
     for (const id of [...this.terminals.keys()]) this.disposeTerminal(id)
-    // Await the real CLI process exits before resolving. unload() registered
-    // each handle's processRealExit into closingHandles; a pump ending only
-    // proves the message stream closed, not that the subprocess is gone —
-    // and the CLI's own graceful shutdown (which kills ITS background task
-    // trees) needs the SIGTERM-to-exit window to actually run. 8s covers the
-    // SDK's full graceful-close ladder (stdin EOF → 2s grace → SIGTERM → 5s
-    // SIGKILL) before we proceed. Residual boundary, knowingly adopted: a
-    // child still alive after this wait gets ONE group SIGTERM from the
-    // process-exit sweep when the host actually exits, and no escalation can
-    // run behind it (nothing executes after the exit hook) — the same
-    // external-supervisor boundary deepseek-harness declares for SIGKILL of
-    // the host itself.
-    if (this.closingHandles.size > 0) {
-      const exits: Promise<unknown>[] = []
-      for (const set of this.closingHandles.values()) exits.push(...set)
-      await raceWithFallback(Promise.allSettled(exits), 8000, undefined)
-    }
     // Await remaining pump tasks so SDK subprocesses exit cleanly.
     // unload() without terminate doesn't await the pump (GC speed), but
     // on shutdown we want a clean exit — give each pump up to 5 s.
@@ -12063,12 +11747,12 @@ export class SessionManager {
    *  input has closed — a push to an ended Pushable is silently dropped, so
    *  the UI would paint a bubble the SDK never sees.
    *
-   *  `exiting` (the clean-exit / auto-resume gap) is deliberately NOT a
+   *  The clean-exit / auto-resume gap is deliberately NOT a
    *  rejection reason: autoResume keeps the old handle's input queue OPEN
    *  while it builds resume options, and respawnInPlace drains that queue
    *  (drainQueuedInput) and re-enqueues onto the fresh handle — so a turn
    *  sent during the resume window is carried to the new Query as its next
-   *  input, not lost. Rejecting every exiting send would degrade the normal
+   *  input, not lost. Rejecting every in-gap send would degrade the normal
    *  resume experience for the sake of a transient state the carryover
    *  already handles. Applied to send()/sendContent() only — NOT clear() (the
    *  reset escape hatch must stay usable during recovery) or execInSession
@@ -12241,7 +11925,7 @@ export class SessionManager {
     firstPartyRevision?: string
     slept?: boolean
   }) {
-    const caps = this.capsOf(x.provider ?? 'claude')
+    const caps = this.capsOf(x.provider ?? this.defaultProvider)
     return {
       id: x.id,
       provider: x.provider,
@@ -12472,7 +12156,7 @@ export class SessionManager {
    *  known value from before the Query was unloaded. */
   private infoFromMeta(meta: SessionMeta): SessionInfo {
     return {
-      ...this.projectSharedSessionFields({ ...meta, provider: meta.provider ?? 'claude' }),
+      ...this.projectSharedSessionFields({ ...meta, provider: meta.provider ?? this.defaultProvider }),
       subscribers: 0,
       messageCount: meta.messageCount,
       // Dormant: no live Query, so the SDK isn't reporting a runtime state.
@@ -12774,9 +12458,9 @@ export class SessionManager {
    *                        sleep, delete, resume) and by the health monitor /
    *                        shutdown; delete is its locked public entry.
    *    CLI-event-driven  — autoResume, attemptCrashRecovery, crashRecoveryStep1,
-   *                        respawnInPlace, handleProcessExit, unloadSpawnFailed,
-   *                        terminateCrashedSession, reconcileTasksFromStopHook:
-   *                        driven by the process and already guarded by
+   *                        respawnInPlace, terminateCrashedSession,
+   *                        reconcileTasksFromStopHook:
+   *                        driven by the pump lifecycle and already guarded by
    *                        `clearing` / `terminated` / identity checks.
    *
    *  DEADLOCK RULE: a locked op must never await work that runs in a
@@ -12829,8 +12513,8 @@ export class SessionManager {
     // resume window lands in the still-open queue; respawnInPlace then
     // drains it (drainQueuedInput) and re-enqueues onto the fresh handle, so
     // the turn survives as the new Query's next input instead of being
-    // dropped against an ended Pushable. Sends are no longer rejected on
-    // `exiting` alone — only once the handle is actually closed.
+    // dropped against an ended Pushable. Sends are rejected only once the
+    // handle is actually closed.
     let resumeOpts: Options
     try {
       resumeOpts = await this.buildResumeOpts(session)
@@ -12841,15 +12525,15 @@ export class SessionManager {
       // queue open precisely so a window send would queue, and a plain
       // destroy() would abandon them silently. Drain and report each as an
       // ephemeral notice (NOT history — the session is terminating anyway),
-      // then destroy the old handle so its ProcessMonitor/Pushable are
-      // cleaned up exactly as the pre-window destroy used to, instead of
+      // then destroy the old handle so its Pushable and lifecycle callbacks
+      // are cleaned up exactly as the pre-window destroy used to, instead of
       // lingering on a terminated session.
       const stranded = session.handle.drainQueuedInput?.() ?? []
       this.releaseAttachmentLeasesForMessages(session.id, stranded)
       for (const msg of stranded) {
         this.broadcastSystemNotice(session, `自动恢复失败，消息未送达：${describeUserMessage(msg)}`)
       }
-      await this.destroyProviderHandle(session.id, session.handle, 'auto-resume-failed')
+      await this.destroyProviderHandle(session.handle, 'auto-resume-failed')
       throw err
     }
     // Re-check liveness after the async buildResumeOpts — a concurrent
@@ -13083,7 +12767,7 @@ export class SessionManager {
     // SDK processes it as the next turn. (The SDK's echo of the re-enqueued
     // turn is dropped by the pump's echo filter — no duplicate bubble.)
     const pendingInput = session.handle.drainQueuedInput?.() ?? []
-    await this.destroyProviderHandle(session.id, session.handle, destroyReason)
+    await this.destroyProviderHandle(session.handle, destroyReason)
     if (this.isSessionDeleteTombstoned(session.id) || this.sessions.get(session.id) !== session) {
       throw new HttpError(410, `session ${session.id} was deleted and cannot be restarted`)
     }
@@ -13192,7 +12876,6 @@ export class SessionManager {
     // would keep routing recap / commit-message to the OLD profile's endpoint.
     session.spawnProfileId = spawnProfile.id
     session.running = true
-    session.exiting = false
     session.recovering = false
     session.lastCrash = undefined
     session.error = undefined
@@ -13279,7 +12962,7 @@ export class SessionManager {
    *  subscribers, denies pending perms, persists) and return true so
    *  cleanupPump skips its generic termination tail — which lacks the
    *  broadcast, the terminal synthetic message, and the specific crash
-   *  reason. `reason` defaults to the crash reason handleProcessExit
+   *  reason. `reason` defaults to the crash reason the recovery ladder
    *  preserved on session.terminatedReason. */
   private crashRecoveryGiveUp(session: Session, reason?: string): boolean {
     this.terminateCrashedSession(
@@ -13300,8 +12983,8 @@ export class SessionManager {
 
     // Destroy the (already-aborted) old handle BEFORE the async
     // buildResumeOpts: if the MCP refresh throws, the handle is already
-    // cleaned up (no ProcessMonitor/Pushable leak).
-    await this.destroyProviderHandle(session.id, session.handle, 'crash-recovery')
+    // cleaned up (no Pushable leak).
+    await this.destroyProviderHandle(session.handle, 'crash-recovery')
     let resumeOpts: Options
     try {
       resumeOpts = await this.buildResumeOpts(session)
@@ -13329,7 +13012,7 @@ export class SessionManager {
       return this.crashRecoveryGiveUp(session)
     }
     this.crashRecoveryCounts.set(session, attempt + 1)
-    // Follow the ephemeral "recovering" notice (pushed by handleProcessExit
+    // Follow the ephemeral "recovering" notice (pushed by the recovery ladder
     // to subscribers, not history) with a "recovered" notice so the live
     // transcript reflects that the in-place resume succeeded — otherwise
     // the "recovering" bubble lingers with no confirmation.

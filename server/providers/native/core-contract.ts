@@ -115,7 +115,6 @@ export interface NativeSessionCore {
   /** Resolves when the core's execution actually exits. Native runs in-process,
    *  so this resolves immediately; never rejects. */
   readonly processExited: Promise<unknown>
-  readonly processRealExit?: Promise<unknown>
   /** True while a pre-append failure has parked the head prompt and paused the
    *  turn loop (the durable-retry pause). */
   readonly awaitingDurableRetry?: boolean

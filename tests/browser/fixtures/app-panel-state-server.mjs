@@ -39,7 +39,7 @@ const ids = [
 for (const [sessionIndex, id] of ids.entries()) {
   sessions.upsert({
     id,
-    provider: 'claude',
+    provider: 'native',
     title: `Re-show ${String.fromCharCode(65 + sessionIndex)}`,
     cwd: process.cwd(),
     createdAt: now - (ids.length - sessionIndex) * 1000,
@@ -173,7 +173,7 @@ const refIds = [
 for (const [sessionIndex, id] of refIds.entries()) {
   sessions.upsert({
     id,
-    provider: 'claude',
+    provider: 'native',
     title: `References ${String.fromCharCode(69 + sessionIndex)}`,
     cwd: sessionIndex === 0 ? repoCwd : walkCwd,
     createdAt: now - (refIds.length - sessionIndex) * 500,
@@ -187,7 +187,7 @@ for (const [sessionIndex, id] of refIds.entries()) {
 // idle session so its own send renders the file chip deterministically.
 sessions.upsert({
   id: '99999999-9999-4999-8999-999999999999',
-  provider: 'claude',
+  provider: 'native',
   title: 'PDF preview',
   cwd: repoCwd,
   createdAt: now - 250,
@@ -208,7 +208,7 @@ sessions.upsert({
 const QUOTE_SESSION_ID = '77777777-7777-4777-8777-777777777777'
 sessions.upsert({
   id: QUOTE_SESSION_ID,
-  provider: 'claude',
+  provider: 'native',
   title: 'Select to quote',
   cwd: repoCwd,
   createdAt: now - 125,
@@ -288,7 +288,7 @@ sessions.upsert({
 const MENTION_SESSION_ID = '33333333-3333-4333-8333-333333333333'
 sessions.upsert({
   id: MENTION_SESSION_ID,
-  provider: 'claude',
+  provider: 'native',
   title: 'Mention cards',
   cwd: repoCwd,
   createdAt: now - 200,
@@ -305,7 +305,7 @@ await sessions.flush()
 // other specs rely on the default never-settling (permanently mid-turn) handle.
 class FixtureHandle {
   constructor(opts) {
-    this.provider = 'claude'
+    this.provider = 'native'
     this.cwd = opts.cwd ?? process.cwd()
     this.sessionId = opts.id
     this.autoSettle = opts.id === QUOTE_SESSION_ID
@@ -444,8 +444,10 @@ const capabilities = {
   supportsReadFile: true,
   supportsSubagentTranscripts: false,
   supportsSteering: false,
-  // Registered as 'claude': claude-equivalent values preserve the pre-capability
-  // behavior (this .mjs fixture escapes typecheck, so the flags must be explicit).
+  // Registered as 'native' (the only provider since Phase 4): the fixture
+  // keeps its claude-equivalent capability values so the specs' pre-capability
+  // behavior is unchanged (this .mjs fixture escapes typecheck, so the flags
+  // must be explicit).
   supportsSandbox: true,
   tasksSurviveRestart: true,
   interleavedSubagentHistory: false,
@@ -455,7 +457,7 @@ const capabilities = {
   ownsCliTranscriptJsonl: true,
 }
 const registry = new ProviderRegistry()
-registry.register({ name: 'claude', capabilities, createSession: (opts) => new FixtureHandle(opts) })
+registry.register({ name: 'native', capabilities, createSession: (opts) => new FixtureHandle(opts) })
 
 process.env.VITE_PORT = '5186'
 process.argv = [process.execPath, 'server/cli.ts']

@@ -621,7 +621,7 @@ describe('POST /api/update — install-completion publish + desktop host gate', 
     await primeUpdateInfo()
     const app = new Hono()
     app.onError(createErrorHandler('[test]'))
-    app.route('/', buildUpdateRouter(undefined, 'desktop'))
+    app.route('/', buildUpdateRouter('desktop'))
     const res = await app.request('/update', { method: 'POST' })
     expect(res.status).toBe(400)
     expect(runNpmInstall).not.toHaveBeenCalled()

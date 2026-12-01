@@ -476,11 +476,6 @@ export interface Session {
   pumpTask: Promise<void>
   running: boolean
   terminated: boolean
-  /** Set to true during the window between a clean process exit (abort)
-   *  and cleanupPump deciding whether to auto-resume or terminate.
-   *  Prevents the GC's checkStuck() from misidentifying the session as
-   *  stuck while it is already being cleaned up. */
-  exiting?: boolean
   terminatedReason?: string
   error?: string
   /** Pending turns (user messages sent but no matching `result` yet). A
@@ -952,11 +947,6 @@ export interface SessionManagerOptions {
   /** When set, every new SDK Query is spawned with enabled custom agent
    *  definitions injected into Options.agents. See agent-definition-store. */
   agentStore?: AgentDefinitionStore
-  /** Absolute path to the `claude` CLI binary, injected into every
-   *  Query's Options.pathToClaudeCodeExecutable. Bypasses the SDK's
-   *  internal platform-native-package resolution, which can pick a
-   *  wrong libc variant on some systems. */
-  claudeBinary?: string
   /** Maximum time (ms) a session can stay "working" before the GC
    *  auto-interrupts it. 0 = disabled. */
   workingStuckMs?: number

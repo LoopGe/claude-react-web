@@ -35,8 +35,6 @@ const info = (over: Partial<UpdateInfo> = {}): UpdateInfo => ({ ...BASE, ...over
 
 const OVERLAYS = {
   repoUrl: 'https://github.com/LoopGe/claude-react-web',
-  claudeCli: { ok: true, version: '2.1.311' },
-  agentSdk: { version: '0.3.311' },
 } as const
 
 const emitFrame = (frameInfo: UpdateInfo) => {
@@ -69,8 +67,6 @@ describe('useUpdateInfo — live update-info frames', () => {
 
     emitFrame(info({ latest: '1.2.0', checkedAt: 200 }))
     expect(result.current.info?.repoUrl).toBe(OVERLAYS.repoUrl)
-    expect(result.current.info?.claudeCli).toEqual(OVERLAYS.claudeCli)
-    expect(result.current.info?.agentSdk).toEqual(OVERLAYS.agentSdk)
     cleanup()
   })
 

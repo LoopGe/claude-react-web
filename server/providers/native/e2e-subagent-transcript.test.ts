@@ -4,7 +4,7 @@
 // route, log, permission or transcript component is replaced by a fixture.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -17,7 +17,6 @@ import { SessionManager } from '../../session-manager.js'
 import { ProviderSubagentTranscriptHub } from '../../subagent-transcript-source.js'
 import { SubagentTranscriptHub } from '../../subagent-transcript-hub.js'
 import type { WsServerFrame } from '../../ws-protocol.js'
-import { ClaudeProvider } from '../claude/claude-provider.js'
 import { ProviderRegistry } from '../registry.js'
 import type { ProviderSessionHandle } from '../types.js'
 import type { CanonicalEvent } from './canonical.js'
@@ -58,7 +57,6 @@ interface Fixture {
   store: SessionStore
   agentStore: AgentDefinitionStore
   provider: NativeProvider
-  claude?: ClaudeProvider
   sm: SessionManager
   requests: StreamRequest[]
   scripts: Array<CanonicalEvent[] | Error>
@@ -135,13 +133,12 @@ async function makeEnv(prefix: string): Promise<{ cwd: string; stateDir: string 
   return { cwd, stateDir }
 }
 
-async function makeFixture(stateDir: string, opts: { claude?: boolean } = {}): Promise<Fixture> {
+async function makeFixture(stateDir: string): Promise<Fixture> {
   const store = new SessionStore({ stateDir })
   await store.load()
   const agentStore = new AgentDefinitionStore({ stateDir })
   await agentStore.load()
   const provider = new NativeProvider({ stateDir, agentStore, ports: makeNativePorts({ stateDir }) })
-  const claude = opts.claude ? new ClaudeProvider() : undefined
   const requests: StreamRequest[] = []
   const scripts: Array<CanonicalEvent[] | Error> = []
   let handler: StreamHandler = () => {
@@ -161,11 +158,10 @@ async function makeFixture(stateDir: string, opts: { claude?: boolean } = {}): P
   }) as unknown as NativeProvider['_testStream']
   const registry = new ProviderRegistry()
   registry.register(provider)
-  if (claude) registry.register(claude)
   const sm = new SessionManager({ store, providers: registry, agentStore })
   managers.push(sm)
   return {
-    stateDir, store, agentStore, provider, claude, sm, requests, scripts,
+    stateDir, store, agentStore, provider, sm, requests, scripts,
     setStream: (next) => { handler = next },
   }
 }
@@ -337,7 +333,7 @@ function sidechainAssistant(sessionId: string, agentId: string, uuid: string, te
   }
 }
 
-function dormantMeta(id: string, provider: 'native' | 'claude', cwd: string): SessionMeta {
+function dormantMeta(id: string, provider: 'native', cwd: string): SessionMeta {
   return {
     id, provider, cwd, createdAt: 1, lastActivityAt: 1, lastTurnAt: 1,
     model: 'test-model', messageCount: 1, terminated: false,
@@ -534,9 +530,9 @@ describe('native subagent transcripts end to end', () => {
       .toHaveLength(1)
   }, 30_000)
 
-  it('serves dormant native and Claude routes through their own providers without resuming either session', async () => {
+  it('serves dormant native subagent routes without resuming the session', async () => {
     const { cwd, stateDir } = await makeEnv('native-subagent-provider-routes-')
-    const fx = await makeFixture(stateDir, { claude: true })
+    const fx = await makeFixture(stateDir)
     const nativeId = 'native-dormant'
     const nativeAgent = 'native-agent'
     const log = NativeSessionLog.open({ stateDir, id: nativeId, cwd, resume: false })
@@ -547,51 +543,16 @@ describe('native subagent transcripts end to end', () => {
     await log.close()
     fx.store.upsert(dormantMeta(nativeId, 'native', cwd))
 
-    const claudeId = '123e4567-e89b-42d3-a456-426614174000'
-    const claudeAgent = 'claude-agent'
-    const canonicalCwd = await realpath(cwd)
-    const project = join(configDir, 'projects', canonicalCwd.replace(/[^a-zA-Z0-9]/g, '-'))
-    const subagents = join(project, claudeId, 'subagents')
-    await mkdir(subagents, { recursive: true })
-    await writeFile(join(project, `${claudeId}.jsonl`), `${JSON.stringify({
-      type: 'user', uuid: 'claude-main', timestamp: '2026-11-12T01:00:00.000Z',
-      message: { role: 'user', content: 'main' },
-    })}\n`, 'utf8')
-    await writeFile(join(subagents, `agent-${claudeAgent}.jsonl`), [
-      JSON.stringify({
-        type: 'user', uuid: 'claude-prompt', isSidechain: true, timestamp: '2026-11-12T01:00:01.000Z',
-        message: { role: 'user', content: 'claude dormant prompt' },
-      }),
-      JSON.stringify({
-        type: 'assistant', uuid: 'claude-report', isSidechain: true, timestamp: '2026-11-12T01:00:02.000Z',
-        message: { role: 'assistant', content: [{ type: 'text', text: 'CLAUDE-DORMANT-REPORT' }] },
-      }),
-    ].join('\n') + '\n', 'utf8')
-    fx.store.upsert(dormantMeta(claudeId, 'claude', cwd))
-
     const app = buildApiRouter(fx.sm)
     const resume = vi.spyOn(fx.sm, 'resume')
-    const claudeList = vi.spyOn(fx.claude!.subagentTranscripts, 'listSubagents')
-    const claudeRead = vi.spyOn(fx.claude!.subagentTranscripts, 'readTranscript')
     const nativeList = await app.request(`/sessions/${nativeId}/subagents`)
     expect(nativeList.status).toBe(200)
     expect(await nativeList.json()).toEqual({ subagents: [nativeAgent] })
     const nativeRead = await app.request(`/sessions/${nativeId}/subagents/${nativeAgent}`)
     expect(nativeRead.status).toBe(200)
     expect(JSON.stringify(await nativeRead.json())).toContain('NATIVE-DORMANT-REPORT')
-    expect(claudeList).not.toHaveBeenCalled()
-    expect(claudeRead).not.toHaveBeenCalled()
-
-    const claudeListResponse = await app.request(`/sessions/${claudeId}/subagents`)
-    expect(claudeListResponse.status).toBe(200)
-    expect(await claudeListResponse.json()).toEqual({ subagents: [claudeAgent] })
-    const claudeReadResponse = await app.request(`/sessions/${claudeId}/subagents/${claudeAgent}`)
-    expect(claudeReadResponse.status).toBe(200)
-    const claudeMessages = (await claudeReadResponse.json() as { messages: Frame[] }).messages
-    expect(claudeMessages.map((frame) => frame.uuid)).toEqual(['claude-prompt', 'claude-report'])
     expect(resume).not.toHaveBeenCalled()
     expect(fx.sm.get(nativeId).phase).toBe('dormant')
-    expect(fx.sm.get(claudeId).phase).toBe('dormant')
   }, 30_000)
 
   it('continues a detached Task transcript and keeps Task from restoring nested delegation', async () => {

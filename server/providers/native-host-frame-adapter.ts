@@ -955,9 +955,6 @@ export function wrapNativeCore(
   if (core.awaitingDurableRetry !== undefined) {
     Object.defineProperty(handle, 'awaitingDurableRetry', { get: () => core.awaitingDurableRetry })
   }
-  if (core.processRealExit !== undefined) {
-    Object.defineProperty(handle, 'processRealExit', { value: core.processRealExit })
-  }
   if (core.steeringActive !== undefined) {
     Object.defineProperty(handle, 'steeringActive', { get: () => core.steeringActive })
   }

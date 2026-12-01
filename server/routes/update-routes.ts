@@ -22,7 +22,6 @@ import { Hono } from 'hono'
 import {
   checkForUpdates,
   checkForVersions,
-  getAgentSdkVersion,
   getCachedUpdateInfo,
   getCachedVersions,
   getCurrentVersion,
@@ -37,7 +36,6 @@ import { runNpmInstall } from '../npm-install.js'
 import { config } from '../config.js'
 import { HttpError } from '../errors.js'
 import { createLogger } from '../log.js'
-import { getClaudeHealth } from './health-routes.js'
 import type { UpdateActionResult, UpdateInfo } from '../../shared/update-info.js'
 import { parseSemver } from '../../shared/update-info.js'
 import { getReleaseNotes, REPO_URL } from '../release-notes.js'
@@ -45,38 +43,16 @@ import { publishUpdateInfo } from '../update-info-hub.js'
 
 const log = createLogger('update')
 
-/** Decorate an UpdateInfo with the Claude CLI + agent-SDK version overlays,
-   *  plus the repo URL the release notes come from. All best-effort — failure
-   *  to probe any one leaves that field undefined rather than poisoning the
-   *  whole response (the About tab branches on presence).
-   *
-   *  The CLI probe shares a module-level cache with GET /health/claude, so
-   *  calling this on every /update-info request is cheap (one execFile per
-   *  process lifetime on the happy path). */
-async function withVersionOverlays(
-  info: UpdateInfo,
-  claudeBinary: string | undefined,
-  force: boolean,
-): Promise<UpdateInfo> {
-  const cli = await getClaudeHealth(claudeBinary, force)
-  const sdkVersion = getAgentSdkVersion()
-  const out: UpdateInfo = {
+/** Decorate an UpdateInfo with the repo URL the release notes come from, so
+   *  the client's links can't name a different repository than the notes. */
+function withVersionOverlays(info: UpdateInfo): UpdateInfo {
+  return {
     ...info,
-    // Derived from the same package.json slug release-notes.ts fetches from,
-    // so the client's links can't name a different repository than the notes.
     ...(REPO_URL ? { repoUrl: REPO_URL } : {}),
-    claudeCli: {
-      ok: cli.ok,
-      ...(cli.binary !== undefined ? { binary: cli.binary } : {}),
-      ...(cli.version !== undefined ? { version: cli.version } : {}),
-      ...(cli.error !== undefined ? { error: cli.error } : {}),
-    },
   }
-  if (sdkVersion) out.agentSdk = { version: sdkVersion }
-  return out
 }
 
-export function buildUpdateRouter(claudeBinary?: string, host: 'web' | 'desktop' = 'web'): Hono {
+export function buildUpdateRouter(host: 'web' | 'desktop' = 'web'): Hono {
   const app = new Hono()
 
   app.get('/update-info', async (c) => {
@@ -93,9 +69,7 @@ export function buildUpdateRouter(claudeBinary?: string, host: 'web' | 'desktop'
       // `updateAppliedToDisk` suppression flag (single SSOT — see
       // update-checker.ts withInstalledOverlay).
       const withInstalled = withInstalledOverlay(info)
-      // A user-typed registry override is an explicit "Check now" gesture —
-      // pair it with a forced CLI re-probe so failures show up immediately.
-      return c.json(await withVersionOverlays(withInstalled, claudeBinary, true))
+      return c.json(withVersionOverlays(withInstalled))
     }
     const force = c.req.query('force') === '1'
     if (force) {
@@ -104,14 +78,14 @@ export function buildUpdateRouter(claudeBinary?: string, host: 'web' | 'desktop'
       // checkForUpdates() builds its snapshot from the build-time `current`,
       // but the route contract is to always report the live on-disk state too.
       const withInstalled = withInstalledOverlay(info)
-      return c.json(await withVersionOverlays(withInstalled, claudeBinary, true))
+      return c.json(withVersionOverlays(withInstalled))
     }
     const cached = getCachedUpdateInfo()
     if (cached.checkedAt) {
       // We already have a snapshot — return it without blocking on the
       // network. The cache layer in update-checker.ts decides when the
       // next refresh happens.
-      return c.json(await withVersionOverlays(cached, claudeBinary, false))
+      return c.json(withVersionOverlays(cached))
     }
     // No probe has completed yet (CLI just started, or the first probe
     // was rejected with an error and the snapshot was reset). Kick off
@@ -120,7 +94,7 @@ export function buildUpdateRouter(claudeBinary?: string, host: 'web' | 'desktop'
     void checkForUpdates().catch((err) => {
       log.warn(`background update check failed: ${(err as Error).message ?? err}`)
     })
-    return c.json(await withVersionOverlays({ ...cached, checking: true }, claudeBinary, false))
+    return c.json(withVersionOverlays({ ...cached, checking: true }))
   })
 
   // Published-versions list for the About-tab version switcher. On-demand

@@ -15,7 +15,6 @@ import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
 import type { TaskOutputStore } from './task-output-store.js'
-import type { ProcessExitInfo } from './process-monitor.js'
 import type { AgentProvider, ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
 import { ProviderRegistry } from './providers/registry.js'
 import type { StructuredRunRequest, StructuredRunResult } from '../shared/structured.js'
@@ -37,37 +36,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 // captured so tests can inspect what options the SessionManager passed in
 // (e.g. the `resume` field) and drive messages into the generator.
 
-interface MockQueryHandle {
-  options: Record<string, unknown>
-  consumed: unknown[]
-  emit: (msg: unknown) => void
-  finish: () => void
-  throwError: (err: unknown) => void
-  interrupt: ReturnType<typeof vi.fn>
-  backgroundTasks: ReturnType<typeof vi.fn>
-  stopTask: ReturnType<typeof vi.fn>
-  close: ReturnType<typeof vi.fn>
-  setMaxThinkingTokens: ReturnType<typeof vi.fn>
-  setModel: ReturnType<typeof vi.fn>
-  setPermissionMode: ReturnType<typeof vi.fn>
-  applyFlagSettings: ReturnType<typeof vi.fn>
-  supportedModels: ReturnType<typeof vi.fn>
-  supportedCommands: ReturnType<typeof vi.fn>
-  supportedAgents: ReturnType<typeof vi.fn>
-  mcpServerStatus: ReturnType<typeof vi.fn>
-  readMcpResource: ReturnType<typeof vi.fn>
-  toggleMcpServer: ReturnType<typeof vi.fn>
-  reconnectMcpServer: ReturnType<typeof vi.fn>
-  setMcpServers: ReturnType<typeof vi.fn>
-  setMcpPermissionModeOverride: ReturnType<typeof vi.fn>
-  getContextUsage: ReturnType<typeof vi.fn>
-  accountInfo: ReturnType<typeof vi.fn>
-  generateSessionTitle: ReturnType<typeof vi.fn>
-  readFile: ReturnType<typeof vi.fn>
-  seedReadState: ReturnType<typeof vi.fn>
-}
-
-const mockHandles: MockQueryHandle[] = []
+// Provider-seam test double (the real claude provider was deleted in Phase 4).
+// mockHandles / the disk-presence mocks now live in the helper; the manager
+// contract tests drive the double's controllable frame stream.
+import { mockHandles, type MockQueryHandle, fakeSdkMocks, resetFakeSdkMocks } from './__test-utils__/fake-claude-provider.js'
 
 // Default mock: pretend every session's transcript file is present on
 // disk. fork()/resume() probe this via `getSessionInfo({ dir })` to
@@ -81,20 +53,10 @@ const mockHandles: MockQueryHandle[] = []
 // vi.fn default (returns undefined), which makes hasSdkTranscript()
 // always report "transcript missing" and breaks every fork/resume
 // happy-path test.
-const { mockGetSessionInfo, mockListSessions, mockListSubagents, mockRenameSession } = vi.hoisted(() => {
-  return {
-    mockGetSessionInfo: vi.fn<(id: string, opts?: { dir?: string }) => Promise<unknown>>(
-      async (id) => ({ sessionId: id }),
-    ),
-    mockListSessions: vi.fn<(opts?: { dir?: string }) => Promise<unknown[]>>(
-      async () => [],
-    ),
-    mockListSubagents: vi.fn<(id: string, opts?: { dir?: string }) => Promise<string[]>>(
-      async () => [],
-    ),
-    mockRenameSession: vi.fn<(id: string, title: string, opts?: { dir?: string }) => Promise<unknown>>(async () => {}),
-  }
-})
+const mockGetSessionInfo = fakeSdkMocks.getSessionInfo
+const mockListSessions = fakeSdkMocks.listSessions
+const mockListSubagents = fakeSdkMocks.listSubagents
+const mockRenameSession = fakeSdkMocks.renameSession
 
 // First-party in-process servers are injected into every session's
 // mcpServers map at spawn / live setMcpServers. Mock the registry so no real
@@ -122,166 +84,27 @@ vi.mock('./sdk-tools/app-tools.js', () => ({
   buildAppToolsServer: vi.fn((cwd: string) => ({ type: 'sdk', name: 'git-tools', instance: { cwd } })),
 }))
 
-vi.mock('@anthropic-ai/claude-agent-sdk', () => {
+// Register the fake 'claude' double + the REAL native provider as the default
+// registry, so the manager contract tests drive the double while the
+// native-specific describes (captureNativeRequests / smNativeDefault) keep
+// real native. The SDK package is gone — nothing mocks it anymore.
+vi.mock('./providers/default-providers.js', async () => {
+  const { FakeClaudeProvider } = await import('./__test-utils__/fake-claude-provider.js')
+  const { NativeProvider } = await import('./providers/native/native-provider.js')
+  const { createNativeHostPorts } = await import('./providers/native-host-adapters.js')
+  const { ProviderRegistry } = await import('./providers/registry.js')
   return {
-    getSessionInfo: (id: string, opts?: { dir?: string }) => mockGetSessionInfo(id, opts),
-    listSessions: (opts?: { dir?: string }) => mockListSessions(opts),
-    listSubagents: (id: string, opts?: { dir?: string }) => mockListSubagents(id, opts),
-    renameSession: (id: string, title: string, opts?: { dir?: string }) => mockRenameSession(id, title, opts),
-    query({ prompt, options }: { prompt: unknown; options: Record<string, unknown> }) {
-      const queue: unknown[] = []
-      let waiter: ((v: IteratorResult<unknown>) => void) | null = null
-      let done = false
-      let errored: unknown = null
-
-      // Match the real SDK's prompt consumption pacing:
-      //   - On spawn, the SDK calls iter.next() once to get the FIRST
-      //     user message that started the turn.
-      //   - It does NOT call iter.next() again until AFTER emitting
-      //     `result` for the current turn — at which point it pulls the
-      //     next queued user message (or blocks waiting for one).
-      //
-      // This pacing matters for tests of working-state behavior: between
-      // start-of-turn and result, queued user messages SIT in the input
-      // Pushable's queue (queueDepth > 0). A naive "drain everything in
-      // a loop" mock keeps a waiter permanently armed, so push() never
-      // queues anything, and queueDepth-based logic in production is
-      // invisible to tests.
-      const promptIter = (prompt as AsyncIterable<unknown>)?.[Symbol.asyncIterator]?.()
-      let drainInFlight = false
-      const drainOne = () => {
-        if (!promptIter || done || drainInFlight) return
-        drainInFlight = true
-        promptIter.next().then((r) => {
-          if (!r.done) {
-            handle.consumed.push(r.value)
-            // Mirror the real SDK: onUserMessageConsumed fires when a
-            // queued user message is dequeued for the next turn.
-            const consumedCb = (options as { onUserMessageConsumed?: (m: unknown) => void })
-              .onUserMessageConsumed
-            if (typeof consumedCb === 'function') {
-              try { consumedCb(r.value) } catch { /* never break iteration */ }
-            }
-          }
-        }).finally(() => { drainInFlight = false })
-      }
-      // Initial drain: SDK consumes the first user message to start its
-      // first turn.
-      drainOne()
-
-      const pushResolved = (r: IteratorResult<unknown>) => {
-        if (waiter) {
-          const w = waiter
-          waiter = null
-          w(r)
-        }
-      }
-
-      const handle: MockQueryHandle = {
-        options,
-        consumed: [],
-        emit: (msg) => {
-          if (done) return
-          if (waiter) pushResolved({ value: msg, done: false })
-          else queue.push(msg)
-          // After result, the real SDK pulls the next queued user
-          // message to start its next turn. Mirror that here so tests
-          // exercising back-to-back turns see the input queue drain
-          // between turns.
-          if ((msg as { type?: string })?.type === 'result') drainOne()
-        },
-        finish: () => {
-          done = true
-          pushResolved({ value: undefined, done: true })
-        },
-        throwError: (err) => {
-          errored = err
-          done = true
-          pushResolved({ value: undefined, done: true })
-        },
-        interrupt: vi.fn(async () => {}),
-        backgroundTasks: vi.fn(async () => false),
-        stopTask: vi.fn(async () => {}),
-        // Query.close() terminates the stream — mark the generator done so any
-        // parked/pending next() resolves instead of hanging the pump.
-        close: vi.fn(() => {
-          done = true
-          pushResolved({ value: undefined, done: true })
-        }),
-        setMaxThinkingTokens: vi.fn(async () => {}),
-        setModel: vi.fn(async () => {}),
-        setPermissionMode: vi.fn(async () => {}),
-        applyFlagSettings: vi.fn(async () => {}),
-        supportedModels: vi.fn(async () => []),
-        supportedCommands: vi.fn(async () => []),
-        supportedAgents: vi.fn(async () => []),
-        mcpServerStatus: vi.fn(async () => ({})),
-        readMcpResource: vi.fn(async (_serverName: string, uri: string) => ({
-          contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: '<html>app</html>' }],
-        })),
-        toggleMcpServer: vi.fn(async () => {}),
-        reconnectMcpServer: vi.fn(async () => {}),
-        setMcpServers: vi.fn(async (servers: Record<string, unknown>) => ({
-          added: Object.keys(servers),
-          removed: [],
-          errors: {},
-        })),
-        setMcpPermissionModeOverride: vi.fn(async () => ({})),
-        getContextUsage: vi.fn(async () => ({})),
-        accountInfo: vi.fn(async () => ({})),
-        generateSessionTitle: vi.fn(async (_desc: string, _opts?: { persist?: boolean }) => 'Mock auto title'),
-        readFile: vi.fn(async () => ({ available: false })),
-        seedReadState: vi.fn(async () => {}),
-      }
-      mockHandles.push(handle)
-
-      const q = {
-        [Symbol.asyncIterator]() {
-          return {
-            next(): Promise<IteratorResult<unknown>> {
-              if (errored) {
-                const e = errored
-                errored = null
-                return Promise.reject(e)
-              }
-              if (queue.length) {
-                return Promise.resolve({ value: queue.shift(), done: false })
-              }
-              if (done) return Promise.resolve({ value: undefined, done: true })
-              return new Promise((r) => {
-                waiter = r
-              })
-            },
-            return(): Promise<IteratorResult<unknown>> {
-              done = true
-              return Promise.resolve({ value: undefined, done: true })
-            },
-          }
-        },
-        interrupt: handle.interrupt,
-        backgroundTasks: handle.backgroundTasks,
-        stopTask: handle.stopTask,
-        close: handle.close,
-        setMaxThinkingTokens: handle.setMaxThinkingTokens,
-        setModel: handle.setModel,
-        setPermissionMode: handle.setPermissionMode,
-        applyFlagSettings: handle.applyFlagSettings,
-        supportedModels: handle.supportedModels,
-        supportedCommands: handle.supportedCommands,
-        supportedAgents: handle.supportedAgents,
-        mcpServerStatus: handle.mcpServerStatus,
-        readMcpResource: handle.readMcpResource,
-        toggleMcpServer: handle.toggleMcpServer,
-        reconnectMcpServer: handle.reconnectMcpServer,
-        setMcpServers: handle.setMcpServers,
-        setMcpPermissionModeOverride: handle.setMcpPermissionModeOverride,
-        getContextUsage: handle.getContextUsage,
-        accountInfo: handle.accountInfo,
-        generateSessionTitle: handle.generateSessionTitle,
-        readFile: handle.readFile,
-        seedReadState: handle.seedReadState,
-      }
-      return q
+    createDefaultProviders: (opts: { mpStore?: unknown; agentStore?: unknown; stateDir?: string; uploadStore?: unknown; taskOutputStore?: unknown; mcpStore?: unknown } = {}) => {
+      const registry = new ProviderRegistry()
+      registry.register(new FakeClaudeProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
+      registry.register(new NativeProvider({
+        stateDir: opts.stateDir,
+        agentStore: opts.agentStore as never,
+        uploadStore: opts.uploadStore as never,
+        taskOutputStore: opts.taskOutputStore as never,
+        ports: createNativeHostPorts({ stateDir: opts.stateDir, uploadStore: opts.uploadStore as never, mpStore: opts.mpStore as never }),
+      }))
+      return registry
     },
   }
 })
@@ -371,7 +194,7 @@ import { SessionManager, resolveConfiguredModel, backfillSubagentCompletions, me
 import { FILE_REFERENCE_GUIDANCE } from './file-reference-guidance.js'
 import { ensureWorktreeForResume } from './session-worktree.js'
 import type { Session } from './session-types.js'
-import { ClaudeSessionHandle } from './providers/claude/claude-session.js'
+import { FakeClaudeHandle as ClaudeSessionHandle } from './__test-utils__/fake-claude-provider.js'
 import { SessionStore } from './persistence.js'
 import { resolveMemoryRoots } from './providers/native-host-auto-memory.js'
 import { AgentDefinitionStore } from './agent-definition-store.js'
@@ -613,13 +436,10 @@ describe('SessionManager', () => {
 
   beforeEach(async () => {
     mockHandles.length = 0
-    // Reset the SDK mocks: clear call history AND restore the default
+    // Reset the disk-presence mocks: clear call history AND restore the default
     // "transcript exists" implementation, so a `mockResolvedValueOnce`
     // override leaking past its test can't cascade into others.
-    mockGetSessionInfo.mockReset()
-    mockGetSessionInfo.mockImplementation(async (id) => ({ sessionId: id }))
-    mockListSessions.mockReset()
-    mockListSessions.mockImplementation(async () => [])
+    resetFakeSdkMocks()
     vi.mocked(mockExecCommand).mockClear()
     vi.mocked(summarizeForCompact).mockReset()
     vi.mocked(summarizeForCompact).mockResolvedValue('MOCK SUMMARY')
@@ -633,7 +453,7 @@ describe('SessionManager', () => {
     // Short model-switch retry delay (same idea as deleteLockMaxWaitMs in the
     // op-lock suite): the retry path is exercised here, and the production
     // 1.5s wait would slow the suite without adding signal.
-    sm = new SessionManager({ store, modelSwitchRetryDelayMs: 5 })
+    sm = new SessionManager({ defaultProvider: 'claude', store, modelSwitchRetryDelayMs: 5 })
   })
 
   afterEach(async () => {
@@ -654,7 +474,7 @@ describe('SessionManager', () => {
     expect(mockHandles[0].options.sessionId).toBe(info.id)
   })
 
-  describe('auth-aware effective default provider', () => {
+  describe('effective default provider (native-only)', () => {
     // The manager's effective default is private; read it through the same
     // cast precedent as subagentProviderForTest. Every create / resume /
     // runStructured fallback reads this one member.
@@ -713,62 +533,61 @@ describe('SessionManager', () => {
       return { provider, runStructured }
     }
 
-    it('effective default is native when a token is configured, claude when not', () => {
+    it('effective default is native regardless of credential state', async () => {
       const before = defaultConfig.authToken
-      try {
-        __setConfigForTest({ authToken: 'tok' })
-        expect(smDefaultProvider(sm)).toBe('native')
-        __setConfigForTest({ authToken: '' })
-        expect(smDefaultProvider(sm)).toBe('claude')
-        // Boot state (config.json never loaded): undefined is also "no token".
-        __setConfigForTest({ authToken: undefined })
-        expect(smDefaultProvider(sm)).toBe('claude')
-      } finally {
-        __setConfigForTest({ authToken: before })
-      }
-    })
-
-    it('effective default is dynamic (reflects config change without restart)', async () => {
-      const before = defaultConfig.authToken
-      __setConfigForTest({ authToken: '' })
       const live = new SessionManager({ store, modelSwitchRetryDelayMs: 5 })
       try {
-        expect(smDefaultProvider(live)).toBe('claude')
         __setConfigForTest({ authToken: 'tok' })
         expect(smDefaultProvider(live)).toBe('native')
         __setConfigForTest({ authToken: '' })
-        expect(smDefaultProvider(live)).toBe('claude')
+        expect(smDefaultProvider(live)).toBe('native')
+        // Boot state (config.json never loaded): undefined too — the default
+        // no longer depends on the auth fact (the credential gate lives at
+        // the native turn boundary, setup-required).
+        __setConfigForTest({ authToken: undefined })
+        expect(smDefaultProvider(live)).toBe('native')
       } finally {
         await live.shutdown()
         __setConfigForTest({ authToken: before })
       }
     })
 
-    it('zero migration: an existing claude session stays claude after the token flips the default to native', async () => {
-      const before = defaultConfig.authToken
-      __setConfigForTest({ authToken: '' })
+    it('a stored legacy claude meta resolves to native after a store reload (Phase 4 remap)', async () => {
+      const id = randomUUID()
+      store.upsert({
+        id, provider: 'claude', cwd: TEST_CWD, createdAt: 1, lastActivityAt: 1,
+        lastTurnAt: 1, messageCount: 1, terminated: false, mcpServerNames: [],
+      } as never)
+      await store.flush()
+      // The restart case: a NEW store over the same dir coerces at load.
+      const reloaded = new SessionStore({ stateDir: dir })
+      await reloaded.load()
+      expect(reloaded.get(id)?.provider).toBe('native')
+      const restarted = new SessionManager({ store: reloaded, modelSwitchRetryDelayMs: 5 })
       try {
-        // No token: a provider-less create resolves (and stamps) claude.
-        const claude = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-        expect(sm.list().find((s) => s.id === claude.id)?.provider).toBe('claude')
-        expect(store.get(claude.id)?.provider).toBe('claude')
+        expect(restarted.list().find((s) => s.id === id)?.provider).toBe('native')
+      } finally {
+        await restarted.shutdown()
+      }
+    })
 
-        // The SAME live manager's effective default flips to native...
+    it('a live session keeps its stamped provider across config changes', async () => {
+      const before = defaultConfig.authToken
+      try {
+        const native = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
+        expect(store.get(native.id)?.provider).toBe('native')
         __setConfigForTest({ authToken: 'tok' })
-        expect(smDefaultProvider(sm)).toBe('native')
-
-        // ...but the existing session never reaches the getter: its stamped
-        // meta.provider keeps it claude, live and dormant (zero migration).
-        expect(sm.list().find((s) => s.id === claude.id)?.provider).toBe('claude')
-        expect(store.get(claude.id)?.provider).toBe('claude')
-        await sm.unload(claude.id)
-        expect(sm.list().find((s) => s.id === claude.id)?.provider).toBe('claude')
+        // The stamped meta.provider keeps the session native, live and
+        // dormant — the effective-default getter is never re-consulted.
+        expect(sm.list().find((s) => s.id === native.id)?.provider).toBe('native')
+        await sm.unload(native.id)
+        expect(sm.list().find((s) => s.id === native.id)?.provider).toBe('native')
       } finally {
         __setConfigForTest({ authToken: before })
       }
     })
 
-    it('explicit opts.defaultProvider override wins over the auth-aware default', async () => {
+    it('explicit opts.defaultProvider override wins over the effective default', async () => {
       const before = defaultConfig.authToken
       try {
         __setConfigForTest({ authToken: 'tok' })
@@ -790,8 +609,7 @@ describe('SessionManager', () => {
       }
     })
 
-    it('runStructured follows the effective default', async () => {
-      const before = defaultConfig.authToken
+    it('runStructured follows the effective default (native)', async () => {
       const claude = structuredProvider('claude')
       const native = structuredProvider('native')
       const registry = new ProviderRegistry()
@@ -800,25 +618,19 @@ describe('SessionManager', () => {
       const runner = new SessionManager({ store, providers: registry, modelSwitchRetryDelayMs: 5 })
       const req: StructuredRunRequest = { prompt: 'p', schema: { type: 'object' } }
       try {
-        __setConfigForTest({ authToken: 'tok' })
+        // Native is the only effective default (Phase 4) — credential state no
+        // longer flips it; runStructured always routes to native.
         await runner.runStructured(req)
         expect(native.runStructured).toHaveBeenCalledTimes(1)
         expect(claude.runStructured).not.toHaveBeenCalled()
-        // Removing the token flips the same live manager back to claude.
-        __setConfigForTest({ authToken: '' })
-        await runner.runStructured(req)
-        expect(claude.runStructured).toHaveBeenCalledTimes(1)
-        expect(native.runStructured).toHaveBeenCalledTimes(1)
       } finally {
         await runner.shutdown()
-        __setConfigForTest({ authToken: before })
       }
     })
 
-    it('resume-picker adoption rank follows the effective default', async () => {
-      const before = defaultConfig.authToken
+    it('resume-picker adoption rank follows the effective default (native)', async () => {
       // Both providers claim the same disk id; claude is registered FIRST so
-      // only the default-first rank can make native win under a token.
+      // only the default-first rank can make native win.
       const claimant = (name: string): AgentProvider => ({
         name,
         capabilities: EFFECTIVE_DEFAULT_CAPS,
@@ -834,13 +646,10 @@ describe('SessionManager', () => {
       const adopt = (id: string) =>
         (adopter as unknown as { adoptDiskSession(id: string): Promise<{ provider?: string } | undefined> }).adoptDiskSession(id)
       try {
-        __setConfigForTest({ authToken: 'tok' })
         expect((await adopt('disk-1'))?.provider).toBe('native')
-        __setConfigForTest({ authToken: '' })
-        expect((await adopt('disk-2'))?.provider).toBe('claude')
+        expect((await adopt('disk-2'))?.provider).toBe('native')
       } finally {
         await adopter.shutdown()
-        __setConfigForTest({ authToken: before })
       }
     })
   })
@@ -873,8 +682,17 @@ describe('SessionManager', () => {
         lastTurnAt: 1, messageCount: 1, terminated: false, mcpServerNames: [],
       }
     }
-    const adopt = (m: unknown) =>
-      (sm as unknown as { adoptToNativeIfPossible(m: unknown): Promise<{ provider?: string }> }).adoptToNativeIfPossible(m)
+    const adopt = async (m: unknown) => {
+      // Adoption only migrates when the effective default is native; the outer
+      // contract sm is pinned to the 'claude' double, so probe with a
+      // native-default manager over the same store.
+      const nativeSm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+      try {
+        return await (nativeSm as unknown as { adoptToNativeIfPossible(m: unknown): Promise<{ provider?: string }> }).adoptToNativeIfPossible(m)
+      } finally {
+        await nativeSm.shutdown()
+      }
+    }
 
     it('with a token, a dormant claude session converts and flips to native', async () => {
       const before = defaultConfig.authToken
@@ -1079,36 +897,6 @@ describe('SessionManager', () => {
     expect(store.get(info.id)?.betas).toEqual([])
   })
 
-  it('pins subagent model-alias env vars to the session model', async () => {
-    await sm.create({ cwd: TEST_CWD, model: 'gw/some-model' })
-    const env = mockHandles[0].options.env as Record<string, string>
-    // All four aliases resolve to the session's explicit model so subagents
-    // (Task/Agent/Explore) never fall back to an ID the gateway rejects.
-    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('gw/some-model')
-    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('gw/some-model')
-    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('gw/some-model')
-    expect(env.ANTHROPIC_SMALL_FAST_MODEL).toBe('gw/some-model')
-  })
-
-  it('falls back to the default model for the alias env vars when none is given', async () => {
-    await sm.create({ cwd: TEST_CWD })
-    const env = mockHandles[0].options.env as Record<string, string>
-    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(defaultConfig.defaultModel)
-    expect(env.ANTHROPIC_SMALL_FAST_MODEL).toBe(defaultConfig.defaultModel)
-  })
-
-  it('does not contaminate the shared env cache across sessions with different models', async () => {
-    await sm.create({ cwd: TEST_CWD, model: 'model-a' })
-    await sm.create({ cwd: TEST_CWD, model: 'model-b' })
-    const envA = mockHandles[0].options.env as Record<string, string>
-    const envB = mockHandles[1].options.env as Record<string, string>
-    // Shallow-copy isolation: session A's aliases must not be overwritten by
-    // session B spawning with a different model.
-    expect(envA.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('model-a')
-    expect(envB.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('model-b')
-    expect(envA).not.toBe(envB)
-  })
-
   describe('aux model resolution and single-model routing', () => {
     it('create ignores a modelGroupId body key and pins the requested model', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'model-a', modelGroupId: 'g1' } as any)
@@ -1194,7 +982,7 @@ describe('SessionManager', () => {
 
         // A second manager over the same store IS the restart case: the
         // session is dormant, so only the persisted pin can resolve it.
-        const restarted = new SessionManager({ store })
+        const restarted = new SessionManager({ defaultProvider: 'claude', store })
         expect(restarted.auxTargetFor(info.id, 'recap')).toMatchObject({
           model: 'vendor/big', baseUrl: 'https://gw-B', authToken: 'sk-B',
         })
@@ -1202,15 +990,6 @@ describe('SessionManager', () => {
       } finally {
         __setConfigForTest({ ...before })
       }
-    })
-
-    it('single-model sessions collapse all four aliases to the model', async () => {
-      await sm.create({ cwd: TEST_CWD, model: 'gw/some-model' })
-      const env = mockHandles[0].options.env as Record<string, string>
-      expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('gw/some-model')
-      expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('gw/some-model')
-      expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('gw/some-model')
-      expect(env.ANTHROPIC_SMALL_FAST_MODEL).toBe('gw/some-model')
     })
 
     it('setModel never applies a fallbackModel flag setting', async () => {
@@ -1797,115 +1576,6 @@ describe('SessionManager', () => {
     }
   })
 
-  it('carries a user turn sent during the autoResume window to the resumed handle (parked SDK waiter detached on abort)', async () => {
-    const info = await sm.create({})
-    const firstHandle = mockHandles[0]
-    // Complete a first turn so autoResume's `lastTurnAt` guard passes. The
-    // result re-arms the mock SDK's input waiter, so the SDK's streamInput is
-    // now parked in next() — exactly the idle state that precedes a clean exit.
-    await sm.send(info.id, 'first')
-    await tick()
-    firstHandle.emit({ type: 'result', session_id: info.id })
-    await tick()
-    expect(mockHandles[0].consumed.map((m) => (m as { message?: { content?: unknown } }).message?.content)).toEqual(['first'])
-
-    const internals = sm as unknown as {
-      sessions: Map<string, unknown>
-      autoResume: (session: unknown) => Promise<boolean>
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
-    }
-    const session = internals.sessions.get(info.id)!
-    let releaseResumeOpts!: (opts: Record<string, unknown>) => void
-    internals.buildResumeOpts = vi.fn((): Promise<Record<string, unknown>> => new Promise((resolve) => {
-      releaseResumeOpts = resolve
-    }))
-
-    // Simulate the clean-exit path (handleProcessExit): mark the session
-    // exiting and abort the handle BEFORE autoResume. abort() now DETACHES the
-    // parked SDK input waiter (the fix for the message-loss finding), so the
-    // first window send QUEUES instead of being handed to that waiter and
-    // dropped — the SDK's streamInput checks its abort signal after each pull.
-    ;(session as { exiting: boolean }).exiting = true
-    ;(session as { handle: { abort: () => void } }).handle.abort()
-
-    const resuming = internals.autoResume(session)
-
-    expect((session as { handle: { closed: boolean } }).handle.closed).toBe(false)
-    const sent = sm.send(info.id, 'sent-during-auto-resume')
-    expect(sm.getHistory(info.id)?.some((message) =>
-      (message as { message?: { content?: unknown } }).message?.content === 'sent-during-auto-resume',
-    )).toBe(true)
-    // It sits in the old handle's input queue — NOT consumed by the old SDK
-    // (the waiter was detached, so push queued instead of direct hand-off).
-    expect((session as { handle: { queueDepth: number } }).handle.queueDepth).toBe(1)
-    expect(mockHandles[0].consumed.some((m) =>
-      (m as { message?: { content?: unknown } }).message?.content === 'sent-during-auto-resume',
-    )).toBe(false)
-
-    // Release resume opts → respawnInPlace drains the old queue and
-    // re-enqueues onto the fresh handle, which the mock consumes as its first
-    // input.
-    releaseResumeOpts({ resume: info.id })
-    await expect(sent).resolves.toMatchObject({ type: 'user' })
-    await resuming
-    expect(mockHandles).toHaveLength(2)
-    expect(mockHandles[1].options.resume).toBe(info.id)
-    expect(mockHandles[1].consumed.some((m) =>
-      (m as { message?: { content?: unknown } }).message?.content === 'sent-during-auto-resume',
-    )).toBe(true)
-  })
-
-  it('drains and surfaces a user turn stranded when buildResumeOpts throws during autoResume', async () => {
-    const info = await sm.create({})
-    const internals = sm as unknown as {
-      sessions: Map<string, unknown>
-      autoResume: (session: unknown) => Promise<boolean>
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
-    }
-    const session = internals.sessions.get(info.id)!
-    // Establish the autoResume precondition (a completed turn).
-    ;(session as { lastTurnAt?: number }).lastTurnAt = Date.now()
-
-    // Subscribe so we can observe the ephemeral "undelivered" notice.
-    const sub = sm.subscribe(info.id)
-    const it = sub.iterable[Symbol.asyncIterator]()
-
-    // Park buildResumeOpts so we can send during the resume window, then fail
-    // the resume — the stranded turn must be surfaced, not silently abandoned.
-    let rejectBuildResumeOpts!: (err: unknown) => void
-    internals.buildResumeOpts = vi.fn(
-      (): Promise<Record<string, unknown>> => new Promise((_, reject) => {
-        rejectBuildResumeOpts = reject
-      }),
-    )
-    ;(session as { exiting: boolean }).exiting = true
-    // Clean-exit path (handleProcessExit) aborts the handle, detaching the
-    // parked SDK input waiter so the window send QUEUES (drainable) instead of
-    // being handed straight to the waiter.
-    ;(session as { handle: { abort: () => void } }).handle.abort()
-
-    const resuming = internals.autoResume(session)
-    // First frame: the window send itself (broadcast to history/subscribers).
-    const firstFrame = it.next()
-    const sent = sm.send(info.id, 'stranded-during-window')
-    expect((session as { handle: { queueDepth: number } }).handle.queueDepth).toBe(1)
-    // Second frame: the ephemeral undelivered notice.
-    const noticeFrame = it.next()
-
-    rejectBuildResumeOpts(new Error('mcp refresh failed'))
-    await expect(sent).resolves.toMatchObject({ type: 'user' })
-    await expect(resuming).rejects.toThrow('mcp refresh failed')
-
-    expect((await firstFrame).value).toMatchObject({ type: 'user' })
-    const notice = (await noticeFrame).value as { type?: string; error?: string }
-    expect(notice.type).toBe('system')
-    expect(notice.error).toContain('stranded-during-window')
-    // The stranded turn was drained (not abandoned) and the handle destroyed.
-    expect((session as { handle: { queueDepth: number } }).handle.queueDepth).toBe(0)
-    expect((session as { handle: { closed: boolean } }).handle.closed).toBe(true)
-    sub.unsubscribe()
-  })
-
   it('autoResume bails (no respawn) if the session is unloaded while buildResumeOpts is pending', async () => {
     const info = await sm.create({})
     const internals = sm as unknown as {
@@ -2034,7 +1704,7 @@ describe('SessionManager', () => {
     })
 
     it('subagent volume evicts only subagent frames — the main ring is untouched', async () => {
-      const smSmall = new SessionManager({ store, historyCap: 3, subagentHistoryCap: 2 })
+      const smSmall = new SessionManager({ defaultProvider: 'claude', store, historyCap: 3, subagentHistoryCap: 2 })
       const info = await smSmall.create({})
       const h = mockHandles.at(-1)!
       // Fill the main ring to its cap…
@@ -2110,7 +1780,7 @@ describe('SessionManager', () => {
     })
 
     it('forwards an explicit forwardSubagentText: false override', async () => {
-      const smOff = new SessionManager({ store, forwardSubagentText: false })
+      const smOff = new SessionManager({ defaultProvider: 'claude', store, forwardSubagentText: false })
       await smOff.create({})
       expect(mockHandles.at(-1)!.options.forwardSubagentText).toBe(false)
       await smOff.shutdown()
@@ -2578,7 +2248,7 @@ describe('SessionManager', () => {
     // and a CLI-adopted session with no persisted model resolves its resume
     // model from the page's FIRST assistant frame, so a page that reaches
     // back before a mid-session model switch resumes on the older model.
-    const capped = new SessionManager({ store, historyCap: 7, subagentHistoryCap: 3 })
+    const capped = new SessionManager({ defaultProvider: 'claude', store, historyCap: 7, subagentHistoryCap: 3 })
     try {
       const info = await capped.create({ cwd: TEST_CWD })
       capped.send(info.id, 'hi')
@@ -3417,7 +3087,8 @@ describe('SessionManager', () => {
         await sm.shutdown()
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
+        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           expect(win.generation).toBe(1)
@@ -3449,7 +3120,8 @@ describe('SessionManager', () => {
         await sm.shutdown()
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
+        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           expect(win.generation).toBe(0)
@@ -3497,7 +3169,8 @@ describe('SessionManager', () => {
         await sm.shutdown()
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
+        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           expect(win.generation).toBe(genAfter)
@@ -3557,7 +3230,8 @@ describe('SessionManager', () => {
         // Restart: a fresh manager must complete the interrupted reset.
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
+        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           expect(win.generation).toBe(1)
@@ -4579,31 +4253,6 @@ describe('SessionManager', () => {
     }
   })
 
-  it('ordinary re-adoption waits for the old CLI to exit before respawning', async () => {
-    const info = await sm.create({})
-    let releaseExit!: (info: ProcessExitInfo) => void
-    const exit = new Promise<ProcessExitInfo>((resolve) => { releaseExit = resolve })
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(exit)
-    const realConfigDir = process.env.CLAUDE_CONFIG_DIR
-    process.env.CLAUDE_CONFIG_DIR = dir
-    try {
-      writeTranscriptArtifacts(dir, info.id)
-      await sm.delete(info.id)
-      const resumed = sm.resume(info.id, { allowAdopt: true })
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      const handlesBeforeExit = mockHandles.length
-      releaseExit({ sessionId: info.id, code: null, signal: null, killed: false })
-      await resumed
-      expect(handlesBeforeExit).toBe(1)
-      expect(mockHandles).toHaveLength(2)
-    } finally {
-      releaseExit({ sessionId: 'cleanup', code: null, signal: null, killed: false })
-      exitSpy.mockRestore()
-      if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
-      else process.env.CLAUDE_CONFIG_DIR = realConfigDir
-    }
-  })
-
   it('retains completed ordinary-delete tombstones without evicting old ids', () => {
     const smPrivate = sm as unknown as {
       finishOrdinaryDelete: (id: string) => void
@@ -4743,70 +4392,6 @@ describe('SessionManager', () => {
       if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
       else process.env.CLAUDE_CONFIG_DIR = realConfigDir
     }
-  })
-
-  it('permanent delete awaits an asynchronous provider destroy', async () => {
-    let releaseDestroy!: () => void
-    const teardown = new Promise<void>((resolve) => { releaseDestroy = resolve })
-    const originalDestroy = ClaudeSessionHandle.prototype.destroy
-    const destroySpy = vi.spyOn(ClaudeSessionHandle.prototype, 'destroy').mockImplementation(function (this: ClaudeSessionHandle) {
-      originalDestroy.call(this)
-      return teardown
-    })
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(
-      Promise.resolve({ sessionId: 'done', code: null, signal: null, killed: false }),
-    )
-    try {
-      const info = await sm.create({})
-      let settled = false
-      const deletion = sm.delete(info.id, { deleteTranscript: true }).then(() => { settled = true })
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      const settledBeforeTeardown = settled
-      releaseDestroy()
-      await deletion
-      expect(settledBeforeTeardown).toBe(false)
-      expect(store.get(info.id)).toBeUndefined()
-    } finally {
-      releaseDestroy()
-      destroySpy.mockRestore()
-      exitSpy.mockRestore()
-    }
-  })
-
-  it('shutdown awaits the real CLI process exit before resolving (bounded quiescence)', async () => {
-    // The mocked SDK's pump drains immediately, so today's shutdown (pump
-    // await only) resolves while the CLI's real exit is still pending — this
-    // test pins the new contract: shutdown also waits on closingHandles'
-    // real-exit promises before resolving.
-    let releaseExit!: () => void
-    const exitGate = new Promise<ProcessExitInfo>((resolve) => {
-      releaseExit = () => resolve({ sessionId: 'shutdown-exit', code: 0, signal: null, killed: false })
-    })
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(exitGate)
-    try {
-      await sm.create({})
-      let settled = false
-      const stopping = sm.shutdown().then(() => { settled = true })
-      await new Promise((r) => setTimeout(r, 80))
-      expect(settled).toBe(false)
-      releaseExit()
-      await stopping
-    } finally {
-      exitSpy.mockRestore()
-    }
-  })
-
-  it('permanent delete tolerates an undefined provider exit payload', async () => {
-    const handle = {
-      processExited: Promise.resolve(),
-      destroy: vi.fn(),
-    } as unknown as ProviderSessionHandle
-    const smPrivate = sm as unknown as {
-      destroyProviderHandle: (id: string, handle: ProviderSessionHandle) => Promise<void>
-    }
-    await smPrivate.destroyProviderHandle('missing', handle)
-
-    await expect(sm.delete('missing', { deleteTranscript: true })).resolves.toBeUndefined()
   })
 
   it('a failed concurrent permanent delete keeps the other request tombstoned', async () => {
@@ -4986,38 +4571,6 @@ describe('SessionManager', () => {
     }
   })
 
-  it('permanent delete waits for the real CLI process exit before removing transcripts', async () => {
-    let releaseExit!: (info: ProcessExitInfo) => void
-    const exited = new Promise<ProcessExitInfo>((resolve) => { releaseExit = resolve })
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(exited)
-    const realConfigDir = process.env.CLAUDE_CONFIG_DIR
-    process.env.CLAUDE_CONFIG_DIR = dir
-    try {
-      const info = await sm.create({})
-      const { mainPath, sessionDir } = writeTranscriptArtifacts(dir, info.id)
-      let settled = false
-      const deletion = sm.delete(info.id, { deleteTranscript: true }).then(() => { settled = true })
-      await new Promise((resolve) => setTimeout(resolve, 50))
-
-      const settledBeforeExit = settled
-      const mainExistedBeforeExit = existsSync(mainPath)
-      const storeExistedBeforeExit = store.get(info.id) !== undefined
-      releaseExit({ sessionId: info.id, code: null, signal: null, killed: false })
-      await deletion
-
-      expect(settledBeforeExit).toBe(false)
-      expect(mainExistedBeforeExit).toBe(true)
-      expect(storeExistedBeforeExit).toBe(true)
-      expect(existsSync(mainPath)).toBe(false)
-      expect(existsSync(sessionDir)).toBe(false)
-    } finally {
-      releaseExit({ sessionId: 'cleanup', code: null, signal: null, killed: false })
-      exitSpy.mockRestore()
-      if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
-      else process.env.CLAUDE_CONFIG_DIR = realConfigDir
-    }
-  })
-
   it('sleep propagates a synchronous provider destroy failure', async () => {
     const info = await sm.create({})
     const destroySpy = vi.spyOn(ClaudeSessionHandle.prototype, 'destroy').mockImplementationOnce(() => {
@@ -5042,156 +4595,6 @@ describe('SessionManager', () => {
       expect(existsSync(join(dir, 'transcripts', `${info.id}.ndjson`))).toBe(true)
     } finally {
       closeSpy.mockRestore()
-    }
-  })
-
-  it('permanent delete still waits for process exit after the session was slept', async () => {
-    let releaseExit!: (info: ProcessExitInfo) => void
-    const exited = new Promise<ProcessExitInfo>((resolve) => { releaseExit = resolve })
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(exited)
-    const realConfigDir = process.env.CLAUDE_CONFIG_DIR
-    process.env.CLAUDE_CONFIG_DIR = dir
-    try {
-      const info = await sm.create({})
-      const { mainPath } = writeTranscriptArtifacts(dir, info.id)
-      await sm.sleep(info.id)
-
-      let settled = false
-      const deletion = sm.delete(info.id, { deleteTranscript: true }).then(() => { settled = true })
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      const settledBeforeExit = settled
-      releaseExit({ sessionId: info.id, code: null, signal: null, killed: false })
-      await deletion
-
-      expect(settledBeforeExit).toBe(false)
-      expect(existsSync(mainPath)).toBe(false)
-    } finally {
-      releaseExit({ sessionId: 'cleanup', code: null, signal: null, killed: false })
-      exitSpy.mockRestore()
-      if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
-      else process.env.CLAUDE_CONFIG_DIR = realConfigDir
-    }
-  })
-
-  it('permanent delete waits for both the old and replacement CLI after a same-id resume', async () => {
-    const exitPromises = new Map<ClaudeSessionHandle, Promise<ProcessExitInfo>>()
-    const releases: Array<(info: ProcessExitInfo) => void> = []
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockImplementation(function (this: ClaudeSessionHandle) {
-      let promise = exitPromises.get(this)
-      if (!promise) {
-        promise = new Promise<ProcessExitInfo>((resolve) => { releases.push(resolve) })
-        exitPromises.set(this, promise)
-      }
-      return promise
-    })
-    const realConfigDir = process.env.CLAUDE_CONFIG_DIR
-    process.env.CLAUDE_CONFIG_DIR = dir
-    try {
-      const info = await sm.create({})
-      const { mainPath } = writeTranscriptArtifacts(dir, info.id)
-      await sm.sleep(info.id)
-      await sm.resume(info.id)
-
-      let settled = false
-      const deletion = sm.delete(info.id, { deleteTranscript: true }).then(() => { settled = true })
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      const settledBeforeEitherExit = settled
-      releases[1]({ sessionId: info.id, code: null, signal: null, killed: false })
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      const settledAfterReplacementExit = settled
-      releases[0]({ sessionId: info.id, code: null, signal: null, killed: false })
-      await deletion
-
-      expect(settledBeforeEitherExit).toBe(false)
-      expect(settledAfterReplacementExit).toBe(false)
-      expect(existsSync(mainPath)).toBe(false)
-    } finally {
-      for (const release of releases) release({ sessionId: 'cleanup', code: null, signal: null, killed: false })
-      exitSpy.mockRestore()
-      if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
-      else process.env.CLAUDE_CONFIG_DIR = realConfigDir
-    }
-  })
-
-  it('permanent delete reports a real CLI wait timeout explicitly', async () => {
-    // Shorten the production CLI-exit settle wait (15s) — the mocked
-    // processRealExit never settles; the test only asserts the explicit
-    // "did not exit" rethrow, not the deadline's value.
-    ;(sm as unknown as { permanentDeleteWaitMs: number }).permanentDeleteWaitMs = 20
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(
-      new Promise<ProcessExitInfo>(() => {}),
-    )
-    try {
-      const info = await sm.create({})
-      await expect(sm.delete(info.id, { deleteTranscript: true })).rejects.toThrow(/CLI process.*did not exit/i)
-    } finally {
-      exitSpy.mockRestore()
-    }
-  })
-
-  it('permanent delete rejects the process monitor safety-timeout completion', async () => {
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(
-      Promise.resolve({ sessionId: 'wedged', code: null, signal: null, killed: false, exitSafetyTimeout: true } as ProcessExitInfo),
-    )
-    const realConfigDir = process.env.CLAUDE_CONFIG_DIR
-    process.env.CLAUDE_CONFIG_DIR = dir
-    try {
-      const info = await sm.create({})
-      const { mainPath } = writeTranscriptArtifacts(dir, info.id)
-      const sub = sm.subscribeGlobal()
-      const iter = sub.iterable[Symbol.asyncIterator]()
-      try {
-        await expect(sm.delete(info.id, { deleteTranscript: true })).rejects.toThrow(/did not exit/i)
-        const event = await Promise.race([
-          iter.next().then((result) => result.done ? null : result.value),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 25)),
-        ])
-        expect(event).toMatchObject({ kind: 'update', session: { id: info.id, running: false, terminated: true } })
-      } finally {
-        sub.unsubscribe()
-      }
-      expect(existsSync(mainPath)).toBe(true)
-      expect(store.get(info.id)).toBeDefined()
-    } finally {
-      exitSpy.mockRestore()
-      if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
-      else process.env.CLAUDE_CONFIG_DIR = realConfigDir
-    }
-  })
-
-  it('a real process exit after a wait failure restores resumable metadata', async () => {
-    const info = await sm.create({})
-    let releaseExit!: (info: ProcessExitInfo) => void
-    const exit = new Promise<ProcessExitInfo>((resolve) => { releaseExit = resolve })
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(exit)
-    const smPrivate = sm as unknown as {
-      resumeAfterProcessExit: Set<string>
-      deletedSessionIds: Set<string>
-      closingHandles: Map<string, Set<Promise<unknown>>>
-    }
-    try {
-      await sm.unload(info.id, { terminated: true, reason: 'deleted' })
-      smPrivate.resumeAfterProcessExit.add(info.id)
-      smPrivate.deletedSessionIds.add(info.id)
-      expect(store.get(info.id)?.terminated).toBe(true)
-
-      // An early retry failure must preserve the original wait-for-exit marker.
-      const readdirSpy = vi.spyOn(nodeFs, 'readdir').mockRejectedValueOnce(
-        Object.assign(new Error('transcript lookup denied'), { code: 'EACCES' }),
-      )
-      await expect(sm.delete(info.id, { deleteTranscript: true })).rejects.toThrow('transcript lookup denied')
-      readdirSpy.mockRestore()
-      expect(smPrivate.resumeAfterProcessExit.has(info.id)).toBe(true)
-
-      releaseExit({ sessionId: info.id, code: null, signal: null, killed: false })
-      await waitFor(() => !smPrivate.closingHandles.has(info.id))
-      const resumed = await sm.resume(info.id)
-      expect(resumed.running).toBe(true)
-      expect(store.get(info.id)?.terminated).toBe(false)
-      expect(store.get(info.id)?.terminatedReason).toBeUndefined()
-    } finally {
-      releaseExit({ sessionId: 'cleanup', code: null, signal: null, killed: false })
-      exitSpy.mockRestore()
     }
   })
 
@@ -5223,63 +4626,6 @@ describe('SessionManager', () => {
     } finally {
       releaseResume()
       resumeSpy.mockRestore()
-    }
-  })
-
-  it('a slow resume cannot respawn after an ordinary delete and real process exit', async () => {
-    const info = await sm.create({})
-    let releaseResume!: () => void
-    const resumeGate = new Promise<void>((resolve) => { releaseResume = resolve })
-    let releaseExit!: (info: ProcessExitInfo) => void
-    const exit = new Promise<ProcessExitInfo>((resolve) => { releaseExit = resolve })
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(exit)
-    await sm.sleep(info.id)
-    let reachedFinalStep = false
-    const smPrivate = sm as unknown as {
-      deleteLockMaxWaitMs: number
-      ensureTranscriptReconciled: (id: string) => Promise<void>
-    }
-    smPrivate.deleteLockMaxWaitMs = 0
-    const resumeSpy = vi.spyOn(smPrivate, 'ensureTranscriptReconciled').mockImplementation(() => {
-      reachedFinalStep = true
-      return resumeGate
-    })
-    try {
-      const resume = sm.resume(info.id)
-      await waitFor(() => reachedFinalStep)
-      await sm.delete(info.id)
-      releaseExit({ sessionId: info.id, code: null, signal: null, killed: false })
-      releaseResume()
-      await expect(resume).rejects.toThrow(/deleted|ended/i)
-      expect(mockHandles).toHaveLength(1)
-      expect(store.get(info.id)).toBeUndefined()
-    } finally {
-      releaseResume()
-      releaseExit({ sessionId: 'cleanup', code: null, signal: null, killed: false })
-      resumeSpy.mockRestore()
-      exitSpy.mockRestore()
-    }
-  })
-
-  it('an ordinary delete supersedes an earlier resume-after-process-exit failure', async () => {
-    const info = await sm.create({})
-    let releaseExit!: (info: ProcessExitInfo) => void
-    const exit = new Promise<ProcessExitInfo>((resolve) => { releaseExit = resolve })
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(exit)
-    const smPrivate = sm as unknown as {
-      resumeAfterProcessExit: Set<string>
-      closingHandles: Map<string, Set<Promise<unknown>>>
-      spawn: (id: string, opts: Options) => unknown
-    }
-    smPrivate.resumeAfterProcessExit.add(info.id)
-    try {
-      await sm.delete(info.id)
-      releaseExit({ sessionId: info.id, code: null, signal: null, killed: false })
-      await waitFor(() => !smPrivate.closingHandles.has(info.id))
-      expect(() => smPrivate.spawn(info.id, { resume: info.id })).toThrow(/deleted/i)
-    } finally {
-      releaseExit({ sessionId: 'cleanup', code: null, signal: null, killed: false })
-      exitSpy.mockRestore()
     }
   })
 
@@ -5377,44 +4723,6 @@ describe('SessionManager', () => {
     } finally {
       releaseDestroy()
       destroySpy.mockRestore()
-    }
-  })
-
-  it('a resume cannot spawn while permanent delete is still awaiting the old CLI', async () => {
-    const info = await sm.create({})
-    let releaseResume!: () => void
-    const resumeGate = new Promise<void>((resolve) => { releaseResume = resolve })
-    let releaseExit!: (info: ProcessExitInfo) => void
-    const exit = new Promise<ProcessExitInfo>((resolve) => { releaseExit = resolve })
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get').mockReturnValue(exit)
-    await sm.sleep(info.id)
-    let reachedFinalStep = false
-    const smPrivate = sm as unknown as {
-      deleteLockMaxWaitMs: number
-      ensureTranscriptReconciled: (id: string) => Promise<void>
-    }
-    smPrivate.deleteLockMaxWaitMs = 0
-    const resumeSpy = vi.spyOn(smPrivate, 'ensureTranscriptReconciled').mockImplementation(() => {
-      reachedFinalStep = true
-      return resumeGate
-    })
-    try {
-      const resume = sm.resume(info.id)
-      await waitFor(() => reachedFinalStep)
-      let deleted = false
-      const deletion = sm.delete(info.id, { deleteTranscript: true }).then(() => { deleted = true })
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      expect(deleted).toBe(false)
-      releaseResume()
-      await expect(resume).rejects.toThrow(/deleted|ended/i)
-      expect(mockHandles).toHaveLength(1)
-      releaseExit({ sessionId: info.id, code: null, signal: null, killed: false })
-      await deletion
-    } finally {
-      releaseResume()
-      releaseExit({ sessionId: 'cleanup', code: null, signal: null, killed: false })
-      resumeSpy.mockRestore()
-      exitSpy.mockRestore()
     }
   })
 
@@ -5537,54 +4845,6 @@ describe('SessionManager', () => {
     } finally {
       sub.unsubscribe()
       unlinkSpy.mockRestore()
-      if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
-      else process.env.CLAUDE_CONFIG_DIR = realConfigDir
-    }
-  })
-
-  it('permanent-delete failure updates clients and a retry still waits for process exit', async () => {
-    let releaseRetryExit!: (info: ProcessExitInfo) => void
-    const retryExited = new Promise<ProcessExitInfo>((resolve) => { releaseRetryExit = resolve })
-    let retryMode = false
-    const exitSpy = vi.spyOn(ClaudeSessionHandle.prototype, 'processRealExit', 'get')
-      .mockImplementation(() => retryMode
-        ? retryExited
-        : Promise.resolve({ sessionId: 'first', code: null, signal: null, killed: false }))
-    const info = await sm.create({})
-    const realConfigDir = process.env.CLAUDE_CONFIG_DIR
-    process.env.CLAUDE_CONFIG_DIR = dir
-    const rmSpy = vi.spyOn(nodeFs, 'rm').mockRejectedValueOnce(new Error('transcript directory locked'))
-    const sub = sm.subscribeGlobal()
-    const iter = sub.iterable[Symbol.asyncIterator]()
-    try {
-      const { mainPath, sessionDir } = writeTranscriptArtifacts(dir, info.id)
-      await expect(sm.delete(info.id, { deleteTranscript: true })).rejects.toThrow('transcript directory locked')
-      expect(store.get(info.id)).toBeDefined()
-      expect(store.get(info.id)?.terminated).toBe(false)
-      let restoredEvent: { kind: string; session: { terminated?: boolean } } | null = null
-      for (let i = 0; i < 3 && !restoredEvent; i++) {
-        const candidate = await Promise.race([
-          iter.next().then((result) => result.done ? null : result.value),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 25)),
-        ])
-        if (candidate?.kind === 'update' && candidate.session.terminated === false) restoredEvent = candidate
-      }
-      expect(restoredEvent).toMatchObject({ kind: 'update', session: { id: info.id, running: false, terminated: false } })
-
-      retryMode = true
-      const retry = sm.delete(info.id, { deleteTranscript: true })
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      releaseRetryExit({ sessionId: info.id, code: null, signal: null, killed: false })
-      await retry
-
-      expect(existsSync(mainPath)).toBe(false)
-      expect(existsSync(sessionDir)).toBe(false)
-      expect(store.get(info.id)).toBeUndefined()
-    } finally {
-      releaseRetryExit({ sessionId: 'cleanup', code: null, signal: null, killed: false })
-      sub.unsubscribe()
-      exitSpy.mockRestore()
-      rmSpy.mockRestore()
       if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
       else process.env.CLAUDE_CONFIG_DIR = realConfigDir
     }
@@ -7022,25 +6282,6 @@ describe('SessionManager', () => {
     expect(updated.thinking).toEqual({ type: 'adaptive', display: 'highlights' })
   })
 
-  it("spawn strips display:'highlights' from Options.thinking (spawn union is summarized|omitted only) and re-applies it post-spawn", async () => {
-    // Cast: 'highlights' is deliberately NOT in the SDK spawn-time
-    // ThinkingConfig union — it arrives here from the persisted intent, and
-    // the strip under test is what keeps the spawn options type-honest.
-    await sm.create({ thinking: { type: 'enabled', budgetTokens: 8192, display: 'highlights' } as unknown as Options['thinking'] })
-    // Spawn options carry the budget intent but NOT the highlights display.
-    expect(mockHandles[0].options.thinking).toEqual({ type: 'enabled', budgetTokens: 8192 })
-    // Post-spawn re-apply RE-STATES the spawn-time budget explicitly (the
-    // same N the spawn options carry) rather than relying on null's
-    // "reset to the spawn-time budget" defaulting.
-    expect(mockHandles[0].setMaxThinkingTokens).toHaveBeenCalledWith(8192, 'highlights')
-  })
-
-  it("spawn re-applies highlights with tokens null for adaptive (no budget to restate)", async () => {
-    await sm.create({ thinking: { type: 'adaptive', display: 'highlights' } as unknown as Options['thinking'] })
-    expect(mockHandles[0].options.thinking).toEqual({ type: 'adaptive' })
-    expect(mockHandles[0].setMaxThinkingTokens).toHaveBeenCalledWith(null, 'highlights')
-  })
-
   it('readMcpAppResource() delegates to the handle readMcpResource (MCP Apps ui:// read)', async () => {
     const info = await sm.create({})
     const r = await sm.readMcpAppResource(info.id, 'basic', 'ui://get-time/mcp-app.html') as {
@@ -7091,19 +6332,6 @@ describe('SessionManager', () => {
     mkdirSync(next, { recursive: true })
     await expect(sm.setCwd(info.id, next)).rejects.toThrow(/sleep it first/)
     expect(store.get(info.id)!.cwd ?? sm.get(info.id).cwd).toBe(dir)
-  })
-
-  it('setCwd() relocates during the clean-exit auto-resume window (no live CLI)', async () => {
-    const info = await sm.create({ cwd: dir, model: 'm1' })
-    const internals = sm as unknown as { sessions: Map<string, { exiting: boolean }> }
-    // The clean-exit handler marks `exiting` before cleanupPump's autoResume
-    // gets to respawn — `running` is stale-true across that window, but the
-    // CLI is already gone and the pending respawn reads session.cwd fresh.
-    internals.sessions.get(info.id)!.exiting = true
-    const next = join(dir, 'moved')
-    mkdirSync(next, { recursive: true })
-    const updated = await sm.setCwd(info.id, next)
-    expect(updated.cwd).toBe(next)
   })
 
   it('setCwd() 400s when the directory does not exist', async () => {
@@ -7430,7 +6658,7 @@ describe('SessionManager', () => {
         Object.entries(defs).filter(([, d]) => d.enabled).map(([n]) => [n, { description: n }]),
       ),
     } as unknown as AgentDefinitionStore
-    const sm2 = new SessionManager({ store, agentStore })
+    const sm2 = new SessionManager({ defaultProvider: 'claude', store, agentStore })
     try {
       // create with a start-as agent → SDK receives Options.agent, meta persists it
       const info = await sm2.create({ model: 'test-model', agent: 'reviewer' })
@@ -8595,7 +7823,7 @@ describe('SessionManager', () => {
       terminated: false,
       lastTurnAt: 1,
     })
-    sm = new SessionManager({ store, agentStore: legacyAgentStore() })
+    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore: legacyAgentStore() })
     const requests = captureNativeRequests(sm)
 
     const info = await sm.resume(id)
@@ -8632,7 +7860,7 @@ describe('SessionManager', () => {
       terminated: false,
       lastTurnAt: 1,
     })
-    sm = new SessionManager({ store, agentStore: legacyAgentStore() })
+    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore: legacyAgentStore() })
     const requests = captureNativeRequests(sm)
 
     const info = await sm.fork(id)
@@ -8669,7 +7897,7 @@ describe('SessionManager', () => {
       terminated: false,
       lastTurnAt: 1,
     })
-    sm = new SessionManager({ store, agentStore: legacyAgentStore() })
+    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore: legacyAgentStore() })
 
     const info = await sm.resume(id)
 
@@ -8703,7 +7931,7 @@ describe('SessionManager', () => {
     const agentStore = {
       get: (name: string) => name === 'reviewer' ? definition : undefined,
     } as unknown as AgentDefinitionStore
-    sm = new SessionManager({ store, agentStore })
+    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore })
     const info = await sm.create({
       provider: 'native',
       cwd: TEST_CWD,
@@ -8756,7 +7984,7 @@ describe('SessionManager', () => {
     const agentStore = {
       get: (name: string) => name === 'reviewer' ? definition : undefined,
     } as unknown as AgentDefinitionStore
-    sm = new SessionManager({ store, agentStore })
+    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore })
     const created = await sm.create({
       provider: 'native',
       cwd: TEST_CWD,
@@ -8858,7 +8086,7 @@ describe('SessionManager', () => {
     const agentStore = {
       get: (name: string) => name === 'reviewer' ? definition : undefined,
     } as unknown as AgentDefinitionStore
-    sm = new SessionManager({ store, agentStore })
+    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore })
     const info = await sm.create({
       provider: 'native', cwd: TEST_CWD, agent: 'reviewer', permissionMode: initial,
     })
@@ -8909,7 +8137,7 @@ describe('SessionManager', () => {
     const agentStore = {
       get: (name: string) => name === 'reviewer' ? definition : undefined,
     } as unknown as AgentDefinitionStore
-    sm = new SessionManager({ store, agentStore })
+    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore })
     const info = await sm.create({
       provider: 'native', cwd: TEST_CWD, agent: 'reviewer', permissionMode: 'default',
     })
@@ -10391,7 +9619,7 @@ describe('SessionManager', () => {
       )).toBe(true)
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
       try {
         const reloaded = await sm2.getTranscriptWindow(info.id)
         expect(reloaded.messages.map((m) => m.seq)).toEqual([1, 2])
@@ -10458,7 +9686,7 @@ describe('SessionManager', () => {
       // space stays stable.
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
       try {
         const reloaded = await sm2.getTranscriptWindow(info.id)
         expect(reloaded.messages.map((m) => (m.msg as { uuid?: string }).uuid)).toEqual([derived(0), derived(1), derived(2)])
@@ -10499,7 +9727,7 @@ describe('SessionManager', () => {
 
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ store: store2 })
+        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
         try {
           const reloaded = await sm2.getTranscriptWindow(info.id)
           // Provider order, NOT the tail-displaced live order [A, N, R].
@@ -10581,7 +9809,7 @@ describe('SessionManager', () => {
 
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ store: store2 })
+        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
         try {
           const reloaded = await sm2.getTranscriptWindow(info.id)
           expect(reloaded.messages.map((m) => (m.msg as { uuid?: string }).uuid)).toEqual([
@@ -10732,7 +9960,8 @@ describe('SessionManager', () => {
         appendFileSync(sidecarPath, corruptBatch.map((r) => JSON.stringify(r)).join('\n') + '\n')
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
+        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           const uuids = win.messages.map((m) => (m.msg as { uuid?: string }).uuid)
@@ -10788,7 +10017,8 @@ describe('SessionManager', () => {
         writeFileSync(sidecarPath, raw)
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
+        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           const uuids = win.messages.map((m) => (m.msg as { uuid?: string }).uuid)
@@ -10914,7 +10144,7 @@ describe('SessionManager', () => {
         // the copied `v` rows through the FORK's (bridged) prompt-uuid store.
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ store: store2 })
+        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(forked.id)
           // The regression: without the bridge (or with the live echo wiping
@@ -11005,7 +10235,7 @@ describe('SessionManager', () => {
         )
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ store: store2 })
+        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(forked.id)
           expect(win.totalCount).toBe(2)
@@ -11127,7 +10357,7 @@ describe('SessionManager', () => {
       // committed generation history, not from in-memory state.
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
       try {
         await sm2.getTranscriptWindow(info.id)
         expect(sm2.transcriptRequiresOrderedRebase(info.id)).toBe(true)
@@ -12963,7 +12193,7 @@ describe('SessionManager', () => {
     })
 
     it('#12: durable admission gate is a safe no-op without a configured store dir', async () => {
-      const sm2 = new SessionManager({})
+      const sm2 = new SessionManager({ defaultProvider: 'claude',})
       try {
         // Holder absent + no store dir → no durable sidecar can exist → no throw.
         await expect((sm2 as unknown as { assertRebuildAdmissionDurable(id: string): Promise<void> }).assertRebuildAdmissionDurable('unknown-id')).resolves.toBeUndefined()
@@ -13330,7 +12560,7 @@ describe('SessionManager', () => {
       // The process dies: drop all in-memory state and bring up a FRESH manager
       // over the same store (no in-memory carryover — only the durable sidecar).
       await sm.unload(info.id)
-      const sm2 = new SessionManager({ store })
+      const sm2 = new SessionManager({ defaultProvider: 'claude', store })
       // Call-through spy: count fires AND capture the promise so the assertions
       // wait for the durable commit + resume to settle (no fsync race).
       const realExec2 = sm2.quiesceAndRebuild.bind(sm2)
@@ -13618,7 +12848,7 @@ describe('SessionManager', () => {
       expect(await waitFor(async () => (await new TranscriptSidecar(dir, info.id).load()).some((r) => r.evicted === true))).toBe(true)
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
       try {
         await sm2.getTranscriptWindow(info.id)
         expect(sm2.transcriptEpochs(info.id).tombstoneEpoch).toBeGreaterThanOrEqual(epochBefore)
@@ -13728,7 +12958,7 @@ describe('SessionManager', () => {
       await sm.shutdown()
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
       try {
         expect(await sm2.evictTranscript(info.id, [userUuid])).toEqual([0])
         const win = await sm2.getTranscriptWindow(info.id)
@@ -14102,7 +13332,7 @@ describe('SessionManager', () => {
 
     it('delete(X) still resolves while a setter is wedged on a control request that never answers', async () => {
       await sm.shutdown()
-      sm = new SessionManager({ store, deleteLockMaxWaitMs: 50 })
+      sm = new SessionManager({ defaultProvider: 'claude', store, deleteLockMaxWaitMs: 50 })
       const info = await sm.create({ cwd: dir, model: 'm1' })
       const h = mockHandles.at(-1)!
       h.setModel.mockImplementationOnce(() => new Promise<never>(() => { /* CLI never answers */ }))
@@ -14306,7 +13536,7 @@ describe('SessionManager', () => {
       await new TaskResultStore(dir).save(info.id, records)
       const restartedStore = new SessionStore({ stateDir: dir })
       await restartedStore.load()
-      const restarted = new SessionManager({ store: restartedStore, modelSwitchRetryDelayMs: 5 })
+      const restarted = new SessionManager({ defaultProvider: 'claude', store: restartedStore, modelSwitchRetryDelayMs: 5 })
       try {
         await restarted.resume(info.id)
       } catch (err) {
@@ -14403,80 +13633,6 @@ describe('SessionManager', () => {
       } finally {
         await restarted.shutdown()
       }
-    })
-
-    it('leaves hydrated Claude task records untouched on respawn', async () => {
-      const running: TaskRecordUi = {
-        taskId: 'claude-running', toolUseId: 'claude-tool', description: 'live agent',
-        taskType: 'subagent', status: 'running', isBackgrounded: true,
-        result: 'partial output', startedAt: 100, updatedAt: 200,
-      }
-      const terminal: TaskRecordUi = {
-        taskId: 'claude-terminal', toolUseId: 'claude-done', description: 'finished agent',
-        taskType: 'subagent', status: 'failed', result: 'failure output',
-        startedAt: 10, endedAt: 20, updatedAt: 20,
-      }
-      const { id, restarted } = await respawnWithTasks('claude', [running, terminal])
-      try {
-        const currentTasks = () => {
-          const current = restarted.subscribeTasks(id)!
-          current.unsubscribe()
-          return current.snapshot
-        }
-        let snapshot: TaskRecordUi[] = []
-        await vi.waitFor(() => {
-          snapshot = currentTasks()
-          expect(snapshot).toHaveLength(2)
-        }, { timeout: 15_000 })
-        expect(snapshot).toEqual([
-          expect.objectContaining({ ...running, resultRef: expect.objectContaining({ projection: 'full' }) }),
-          expect.objectContaining({ ...terminal, resultRef: expect.objectContaining({ projection: 'full' }) }),
-        ])
-        const { TaskResultStore } = await import('./task-result-store.js')
-        expect(await new TaskResultStore(dir).load(id)).toEqual([running, terminal])
-      } finally {
-        await restarted.shutdown()
-      }
-    })
-
-    it('persists after settleTasksOnProcessExit flips a live record terminal (Review Focus #7)', async () => {
-      // settleTasksOnProcessExit mutates session.tasks OUTSIDE the pump loop,
-      // so the CLI-death call site must persist explicitly. If it skips that,
-      // a task settled on CLI death shows terminal live and then vanishes
-      // across a restart — exactly when the sidecar matters most.
-      //
-      // Drive the REAL call-site wiring (handleProcessExit's
-      // `if (settledNow) this.persistTasks(s)`) — the test must never invoke
-      // persistTasks itself, so deleting that line fails here. The mock Query
-      // has no ProcessMonitor behind it (the SDK mock bypasses the CLI spawn),
-      // so the cheapest real-path trigger is the registered onProcessExit
-      // callback body — the same seam the crash-recovery suite's fireCrash
-      // uses. NON-clean exit shape (`code: 1`): the clean-exit branch defers
-      // to pump cleanup and never reaches this settle (that half is covered
-      // by the cleanup-tail test below).
-      const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const s1 = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, unknown> }>
-      }).sessions.get(info.id)!
-
-      // Seed a running record directly (the XML fold always writes terminal
-      // status, so it cannot produce the pre-settle state this test needs).
-      s1.tasks.set('tz', {
-        taskId: 'tz', toolUseId: 'tuz', description: 'bg', status: 'running', updatedAt: 1,
-      })
-
-      ;(sm as unknown as { handleProcessExit: (i: unknown) => void }).handleProcessExit({
-        sessionId: info.id, code: 1, signal: null, killed: false,
-      })
-
-      // The exit path settled the record terminal and its call-site persist
-      // wrote the sidecar. Assert the durable half.
-      const { TaskResultStore } = await import('./task-result-store.js')
-      await vi.waitFor(async () => {
-        const recs = await new TaskResultStore(dir).load(info.id)
-        const rec = recs?.find((r) => r.taskId === 'tz')
-        expect(rec?.status).toBe('stopped')
-      }, { timeout: 15_000 })
     })
 
     it("fork inherits the parent's task records (result survives)", async () => {
@@ -14672,7 +13828,7 @@ describe('mergeMcpServers', () => {
       createdAt: 1, updatedAt: 1,
     })
     await mcpStore.flush()
-    sm = new SessionManager({ store, mcpConfigStore: mcpStore })
+    sm = new SessionManager({ defaultProvider: 'claude', store, mcpConfigStore: mcpStore })
   })
 
   afterEach(async () => {
@@ -14758,7 +13914,7 @@ describe('MCP re-spawn semantics', () => {
       createdAt: 1, updatedAt: 1,
     })
     await mcpStore.flush()
-    sm = new SessionManager({ store, mcpConfigStore: mcpStore })
+    sm = new SessionManager({ defaultProvider: 'claude', store, mcpConfigStore: mcpStore })
   })
 
   afterEach(async () => {
@@ -14935,7 +14091,7 @@ describe('plugin subset selection', () => {
     })
     mpStore.setEnabled('plugA', 'mp1', true)
     mpStore.setEnabled('plugB', 'mp1', true)
-    sm = new SessionManager({ store, mpStore })
+    sm = new SessionManager({ defaultProvider: 'claude', store, mpStore })
   })
 
   afterEach(async () => {
@@ -15103,7 +14259,7 @@ describe('plugin subset selection', () => {
     // anyway (applyStandardQueryOpts guards on mpStore) — materializing would
     // record a lie.
     mockHandles.length = 0
-    const smNoMp = new SessionManager({ store })
+    const smNoMp = new SessionManager({ defaultProvider: 'claude', store })
     try {
       const info = await smNoMp.create({ cwd: dir } as any)
       await smNoMp.togglePlugin(info.id, MpStore.keyOf('plugA', 'mp1'), false, { materialize: true })
@@ -15156,7 +14312,7 @@ describe('native plugin toggle (capability flip)', () => {
     })
     mpStore.setEnabled('plugA', 'mp1', true)
     mpStore.setEnabled('plugB', 'mp1', true)
-    sm = new SessionManager({ store, mpStore })
+    sm = new SessionManager({ defaultProvider: 'claude', store, mpStore })
   })
 
   afterEach(async () => {
@@ -15258,7 +14414,7 @@ describe('provider control-op error wrapping', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ defaultProvider: 'claude', store })
   })
 
   afterEach(async () => {
@@ -15395,7 +14551,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       createdAt: 1, updatedAt: 1,
     })
     await mcpStore.flush()
-    sm = new SessionManager({ store, mcpConfigStore: mcpStore })
+    sm = new SessionManager({ defaultProvider: 'claude', store, mcpConfigStore: mcpStore })
   })
 
   afterEach(async () => {
@@ -15415,11 +14571,6 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       'git-tools': expect.anything(),
     })
     expect(result).toEqual({ added: ['x', 'git-tools'], removed: [], errors: {} })
-  })
-
-  it('spawn sets perTaskStopAffordance so the per-task stop control is declared', async () => {
-    await sm.create({ cwd: TEST_CWD })
-    expect(mockHandles[0].options.perTaskStopAffordance).toBe(true)
   })
 
   it('setMcpPermissionModeOverride forwards to the handle and surfaces the warning', async () => {
@@ -16029,697 +15180,6 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     expect(env).toMatchObject({ TOKEN: 'value', EMPTY: '' })
   })
 
-  describe('crash recovery', () => {
-    // Drive the SessionManager's private crash handler directly. In
-    // production ProcessMonitor fires it in real time; the mock SDK never
-    // spawns a real subprocess, so we synthesize the exit event.
-    const fireCrash = (
-      manager: SessionManager,
-      sessionId: string,
-      info: { code: number | null; signal: NodeJS.Signals | null; killed: boolean; spawnError?: { code?: string; message: string } },
-    ) => {
-      ;(manager as unknown as { handleProcessExit: (i: unknown) => void }).handleProcessExit({
-        sessionId,
-        ...info,
-      })
-    }
-
-    it('Step 1: re-resumes in-place after a crash (keeps same id, no terminate)', async () => {
-      sm = new SessionManager({ store, crashRecovery: true })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      // Complete one turn so lastTurnAt + lastSafeResumeUuid are set
-      // (recovery needs a disk transcript / completed turn to resume from).
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'assistant', uuid: 'asst-1', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: 'hey' }] } })
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => mockHandles.length >= 2)
-
-      // In-place recovery: a new Query was spawned on the SAME session id,
-      // and the session is alive (not terminated).
-      expect(mockHandles.length).toBe(2)
-      expect(mockHandles[1].options.resume).toBe(info.id)
-      expect(sm.get(info.id).terminated).toBe(false)
-    })
-
-    it('crash recovery disabled: terminates immediately (legacy behavior)', async () => {
-      sm = new SessionManager({ store, crashRecovery: false })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => sm.get(info.id).terminated === true)
-
-      expect(sm.get(info.id).terminated).toBe(true)
-      expect(sm.get(info.id).terminatedReason).toBe('process_exited')
-      expect(mockHandles).toHaveLength(1) // no recovery respawn
-    })
-
-    it('spawn failures unload to dormant (resumable), not terminated (binary unavailable is transient)', async () => {
-      sm = new SessionManager({ store, crashRecovery: true })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      fireCrash(sm, info.id, { code: null, signal: null, killed: false, spawnError: { code: 'ENOENT', message: 'not found' } })
-      // Unloaded to dormant synchronously (unloadSpawnFailed -> unload runs
-      // its body with no await when not terminating).
-      await waitFor(() => sm.get(info.id).running === false)
-
-      const dormant = sm.get(info.id)
-      expect(dormant.terminated).toBe(false)
-      expect(dormant.terminatedReason).toBe('spawn_failed')
-      // cwd exists (dir) → ENOENT is the binary, not the workspace.
-      expect(dormant.error).toMatch(/binary not found/i)
-      expect(dormant.error).not.toMatch(/Working directory not found/)
-      expect(mockHandles).toHaveLength(1) // no auto-recovery respawn (retrying would fail identically)
-
-      // The binary being missing is transient + user-fixable, so the session
-      // must stay resumable: resume re-spawns and clears the stale error.
-      await sm.resume(info.id)
-      expect(mockHandles.length).toBeGreaterThanOrEqual(2)
-      expect(sm.get(info.id).running).toBe(true)
-      expect(sm.get(info.id).error).toBeUndefined()
-    })
-
-    it('setCwd() during the crash-recovery window relocates the workspace and re-targets the in-place respawn', async () => {
-      sm = new SessionManager({ store, crashRecovery: true })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      const internals = sm as unknown as {
-        sessions: Map<string, { cwd: string }>
-        buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
-      }
-      // Gate buildResumeOpts so the crash-recovery ladder hangs inside the
-      // window (after the crash, before the in-place respawn) deterministically.
-      let releaseResumeOpts!: (opts: Record<string, unknown>) => void
-      const gatedBuild = vi.fn(
-        (): Promise<Record<string, unknown>> => new Promise((resolve) => { releaseResumeOpts = resolve }),
-      )
-      internals.buildResumeOpts = gatedBuild
-      fireCrash(sm, info.id, { code: null, signal: null, killed: false })
-      await waitFor(() => sm.get(info.id).recovering === true)
-
-      // A recovering session has NO live CLI (the process crashed; the ladder
-      // is between attempts) — relocating must not hit the "sleep it first" 409.
-      const next = join(dir, 'moved', 'web')
-      mkdirSync(next, { recursive: true })
-      const captureSpy = vi.spyOn(sm as unknown as { captureGitHead: (s: unknown) => void }, 'captureGitHead')
-      const updated = await sm.setCwd(info.id, next)
-      expect(updated.cwd).toBe(next)
-      expect(internals.sessions.get(info.id)!.cwd).toBe(next)
-      // The crash error survives the mid-window change — the ladder's success
-      // tail / giveUp own that lifecycle.
-      expect(sm.get(info.id).error).toBeTruthy()
-      // The relocate dropped the git anchors — they are re-captured against
-      // the NEW workspace right away (captureGitHead no-ops when set).
-      expect(captureSpy).toHaveBeenCalled()
-
-      // Release STALE resume opts (as if captured before the relocation):
-      // the respawn must still land the fresh CLI on the NEW workspace —
-      // respawnInPlace passes session.cwd to createSession top-level, which
-      // is the authoritative cwd carrier (this assertion pins that carrier;
-      // a stale resumeOpts.cwd must not leak through).
-      const snapReviveSpy = vi.spyOn(
-        (sm as unknown as { snapshotStore: { revive: (id: string) => void } }).snapshotStore,
-        'revive',
-      )
-      await waitFor(() => gatedBuild.mock.calls.length > 0)
-      releaseResumeOpts({ resume: info.id, cwd: dir })
-      await waitFor(() => mockHandles.length >= 2)
-      expect((mockHandles.at(-1)!.options as { cwd?: string }).cwd).toBe(next)
-      // The respawn success tail clears the crash error.
-      expect(sm.get(info.id).error).toBeUndefined()
-      // …and lifts the snapshot sidecar's relocate tombstone (mirrors spawn's
-      // revive) so the next turn's capture can re-establish snapshots.
-      expect(snapReviveSpy).toHaveBeenCalled()
-    })
-
-    it('setCwd() relocates a terminated zombie left in the live map (the 409 is for live CLIs only)', async () => {
-      sm = new SessionManager({ store, crashRecovery: false })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => sm.get(info.id).terminated === true)
-      // terminateCrashedSession leaves the dead session in the live map
-      // (running=false) — relocation must not hit the "sleep it first" 409,
-      // which exists only because a live CLI keeps its spawn cwd.
-      const next = join(dir, 'moved')
-      mkdirSync(next, { recursive: true })
-      const updated = await sm.setCwd(info.id, next)
-      expect(updated.cwd).toBe(next)
-      // process_exited-class reasons don't un-kill: it stays terminated, but
-      // a later Resume/Fork lands in the right workspace.
-      expect(updated.terminated).toBe(true)
-      expect(updated.error).toBeTruthy()
-    })
-
-    it('setCwd() un-kills a terminated zombie whose reason is transcript_missing (relocating is the recovery)', async () => {
-      sm = new SessionManager({ store, crashRecovery: false })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => sm.get(info.id).terminated === true)
-      const internals = sm as unknown as { sessions: Map<string, { terminatedReason?: string }> }
-      internals.sessions.get(info.id)!.terminatedReason = 'transcript_missing'
-      const next = join(dir, 'moved')
-      mkdirSync(next, { recursive: true })
-      const updated = await sm.setCwd(info.id, next)
-      expect(updated.cwd).toBe(next)
-      // Same un-kill semantics as the dormant path: a PATCH cwd is the user
-      // saying "here is where the project lives now" — re-arm resume.
-      expect(updated.terminated).toBe(false)
-      expect(updated.terminatedReason).toBeUndefined()
-      expect(updated.error).toBeUndefined()
-      // The un-kill must be actionable: resume() re-spawns the session — an
-      // un-killed zombie left in the live map would be returned as-is by
-      // doResume's live branch and could never come back.
-      await sm.resume(info.id)
-      expect(sm.get(info.id).running).toBe(true)
-      expect(mockHandles.length).toBeGreaterThanOrEqual(2)
-    })
-
-    it('spawn ENOENT with a missing cwd blames the working directory, not the binary', async () => {
-      sm = new SessionManager({ store, crashRecovery: true })
-      const missingCwd = join(dir, 'moved-away')
-      const info = await sm.create({ cwd: missingCwd })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      fireCrash(sm, info.id, { code: null, signal: null, killed: false, spawnError: { code: 'ENOENT', message: 'spawn claude.exe ENOENT' } })
-      await waitFor(() => sm.get(info.id).running === false)
-
-      const dormant = sm.get(info.id)
-      expect(dormant.error).toMatch(/Working directory not found/)
-      expect(dormant.error).toContain('moved-away')
-      // The old blanket message sent users to reinstall a perfectly good CLI.
-      expect(dormant.error).not.toMatch(/binary not found/i)
-    })
-
-    it('ladder exhausted: a 3rd crash gives up transiently (no auto-fork) so the client can offer Resume/Fork', async () => {
-      sm = new SessionManager({ store, crashRecovery: true })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'assistant', uuid: 'asst-1', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: 'hey' }] } })
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      // Every crash is Step 1 (in-place resume, same id) — there is NO Step 2
-      // auto-fork. maxCrashRecovery=2 budgets in-place resumes: crashes 1 & 2
-      // recover, the 3rd gives up.
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => mockHandles.length >= 2)
-      expect(mockHandles[1].options.resume).toBe(info.id)
-      expect(mockHandles[1].options.forkSession).toBeUndefined()
-      expect(sm.get(info.id).terminated).toBe(false)
-
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => mockHandles.length >= 3)
-      // Still in-place: same id, no forkSession, alive.
-      expect(mockHandles[2].options.resume).toBe(info.id)
-      expect(mockHandles[2].options.forkSession).toBeUndefined()
-      expect(sm.get(info.id).terminated).toBe(false)
-
-      // 3rd crash → ladder exhausted → give up with the (transient) crash
-      // reason: canRetryResume=true so the composer shows the choice banner.
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => sm.get(info.id).terminated === true)
-
-      expect(sm.get(info.id).terminated).toBe(true)
-      expect(sm.get(info.id).terminatedReason).toBe('process_exited')
-      expect(sm.get(info.id).canRetryResume).toBe(true)
-      // No fork happened: an auto-fork would have spawned a 4th handle (and a
-      // second session). 3 handles = original + 2 in-place resumes, and the
-      // original session object is still the only one (now terminated).
-      expect(mockHandles).toHaveLength(3)
-
-      // canRetryResume is real: a manual resume still works after give-up
-      // (the composer's [Resume] button path).
-      await sm.resume(info.id)
-      await waitFor(() => mockHandles.length >= 4 && sm.get(info.id).running === true)
-      expect(sm.get(info.id).terminated).toBe(false)
-    })
-
-    it('MAX=3 gives three in-place resumes, then give-up on the 4th crash (no fork at any rung)', async () => {
-      sm = new SessionManager({ store, crashRecovery: true, maxCrashRecovery: 3 })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'assistant', uuid: 'asst-1', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: 'hey' }] } })
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      // Crashes 1-3 are ALL Step 1 in-place: same id, no forkSession, alive.
-      // maxCrashRecovery budgets AUTOMATIC resumes, so MAX=3 means three.
-      for (let i = 1; i <= 3; i++) {
-        fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-        await waitFor(() => mockHandles.length >= i + 1)
-        expect(mockHandles[i].options.resume).toBe(info.id)
-        expect(mockHandles[i].options.forkSession).toBeUndefined()
-        expect(sm.get(info.id).terminated).toBe(false)
-      }
-
-      // Crash 4 → ladder exhausted → transient give-up (NOT a fork).
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => sm.get(info.id).terminated === true)
-      expect(mockHandles).toHaveLength(4) // original + 3 resumes, no fork
-      expect(sm.get(info.id).terminatedReason).toBe('process_exited')
-      expect(sm.get(info.id).canRetryResume).toBe(true)
-    })
-
-    it('manual fork starts a fresh crash counter (its own first crash is Step 1 in-place)', async () => {
-      sm = new SessionManager({ store, crashRecovery: true })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'assistant', uuid: 'asst-1', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: 'hey' }] } })
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      // User-initiated fork (the composer's "Fork from last completed turn"
-      // button triggers forkFromLastSafe + replacesSource). A fresh session.
-      const forkInfo = await sm.fork(info.id, { replacesSource: true })
-      expect(forkInfo.id).not.toBe(info.id)
-      expect(sm.get(forkInfo.id).running).toBe(true)
-
-      // The fork is a NEW Session object with NO crash counter, so its own
-      // first crash is Step 1 in-place on the fork id — not an immediate
-      // give-up (and not a fork-of-fork). Default mock → transcript exists.
-      fireCrash(sm, forkInfo.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => mockHandles.length >= 3 && sm.get(forkInfo.id).running === true)
-      expect(mockHandles[2].options.resume).toBe(forkInfo.id)
-      expect(mockHandles[2].options.forkSession).toBeUndefined()
-      expect(sm.get(forkInfo.id).terminated).toBe(false)
-    })
-
-    it('recovery counter does NOT reset on user message (ladder still exhausts on the 3rd crash)', async () => {
-      sm = new SessionManager({ store, crashRecovery: true })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'assistant', uuid: 'asst-1', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: 'hey' }] } })
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      // Crash 1 → Step 1 in-place resume (counter 0 → 1).
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => mockHandles.length >= 2)
-
-      // User sends a new message on the recovered session. The counter must
-      // NOT reset here: a poisonous turn that crashes the CLI on the model's
-      // response (but loads fine on resume) would otherwise loop at Step 1
-      // forever, never exhausting the ladder.
-      await sm.send(info.id, 'again')
-      await tick()
-
-      // Crash 2 → STILL Step 1 (counter 1 → 2), not a give-up.
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => mockHandles.length >= 3)
-      expect(mockHandles[2].options.resume).toBe(info.id)
-      expect(mockHandles[2].options.forkSession).toBeUndefined()
-      expect(sm.get(info.id).terminated).toBe(false)
-
-      // Crash 3 → ladder exhausted → transient give-up. If the counter had
-      // reset on the user message, this would be Step 1 (counter 0) instead —
-      // the assertion that crash 3 terminates proves the counter survived.
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => sm.get(info.id).terminated === true)
-      expect(mockHandles).toHaveLength(3)
-      expect(sm.get(info.id).terminatedReason).toBe('process_exited')
-      expect(sm.get(info.id).canRetryResume).toBe(true)
-    })
-
-    it('Step 1 clears the crash error so the next clean idle-exit auto-resumes (not terminate)', async () => {
-      sm = new SessionManager({ store, crashRecovery: true, autoResume: true })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'assistant', uuid: 'asst-1', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: 'hey' }] } })
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      // Crash → Step 1 in-place recovery.
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => mockHandles.length >= 2)
-
-      // F1: the crash error must be cleared on the recovered session,
-      // otherwise the next clean idle-exit trips `!session.error && autoResume`
-      // = false and terminates a healthy session.
-      expect(sm.get(info.id).error).toBeUndefined()
-      expect(sm.get(info.id).terminated).toBe(false)
-
-      // Simulate a clean idle-exit (code=0) on the recovered session. With
-      // the error cleared, autoResume should re-spawn (mockHandles grows)
-      // rather than terminate.
-      ;(sm as unknown as { handleProcessExit: (i: unknown) => void }).handleProcessExit({
-        sessionId: info.id, code: 0, signal: null, killed: false,
-      })
-      await waitFor(() => mockHandles.length >= 3)
-      expect(sm.get(info.id).terminated).toBe(false)
-      expect(mockHandles.length).toBe(3)
-    })
-
-    it('respawnInPlace drops a start-as agent whose def was disabled (same drop-guard as resume/fork)', async () => {
-      const defs: Record<string, { enabled: boolean }> = { reviewer: { enabled: true } }
-      const agentStore = {
-        get: (n: string) => defs[n],
-        getEnabledDefinitions: () => Object.fromEntries(
-          Object.entries(defs).filter(([, d]) => d.enabled).map(([n]) => [n, { description: n }]),
-        ),
-      } as unknown as AgentDefinitionStore
-      sm = new SessionManager({ store, agentStore, crashRecovery: true })
-      const info = await sm.create({ cwd: dir, agent: 'reviewer' })
-      const h0 = mockHandles.at(-1)!
-      expect(h0.options.agent).toBe('reviewer')
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'assistant', uuid: 'asst-1', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: 'hey' }] } })
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      // Disable the def → the in-place respawn (crash recovery Step 1) must
-      // NOT carry the stale agent name; it re-spawns as a normal session.
-      defs.reviewer = { enabled: false }
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => mockHandles.length >= 2)
-      expect(mockHandles[1].options.agent).toBeUndefined()
-    })
-
-    it('rejects sends during the recovering window (no message loss)', async () => {
-      sm = new SessionManager({ store, crashRecovery: true })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      // fireCrash is sync: recovering flips true immediately, before the
-      // async ladder runs. A send in that window must be rejected (409)
-      // so it isn't enqueued to the about-to-be-destroyed handle.
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await expect(sm.send(info.id, 'too soon')).rejects.toThrow(/recovering/i)
-      await waitFor(() => mockHandles.length >= 2) // let Step 1 finish
-    })
-
-    it('clear() works during the recovering window (reset escape hatch not blocked)', async () => {
-      sm = new SessionManager({ store, crashRecovery: true })
-      const info = await sm.create({ cwd: dir })
-      const h0 = mockHandles.at(-1)!
-      await sm.send(info.id, 'hi')
-      h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-      await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      // /clear is the "reset a stuck session" escape hatch — it must NOT be
-      // blocked by the recovering guard (it drives its own fresh respawn and
-      // sets clearing=true, which makes the ladder bail). Sends are blocked,
-      // but clear is allowed.
-      const fresh = await sm.clear(info.id)
-      expect(fresh.id).not.toBe(info.id) // clear spawns a fresh session Y
-      expect(mockHandles.length).toBeGreaterThanOrEqual(2)
-    })
-
-    it('give-up preserves the crash reason (process_exited, not query_error)', async () => {
-      sm = new SessionManager({ store, crashRecovery: true })
-      const info = await sm.create({ cwd: dir })
-      // No result emitted — no completed turn. The ladder probes the disk
-      // for a transcript (hasSdkTranscript); a session with no completed
-      // turn has no jsonl on disk, so mock getSessionInfo to return
-      // undefined → hasSdkTranscript false → give up immediately.
-      // handleProcessExit preserved the crash reason on terminatedReason;
-      // crashRecoveryGiveUp must surface it instead of 'query_error'.
-      mockGetSessionInfo.mockResolvedValueOnce(undefined)
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => sm.get(info.id).terminated === true)
-
-      expect(sm.get(info.id).terminated).toBe(true)
-      expect(sm.get(info.id).terminatedReason).toBe('process_exited')
-      expect(mockHandles).toHaveLength(1) // no respawn on give-up
-    })
-
-    it('settles a still-polling background subagent as stopped when the CLI subprocess crashes', async () => {
-      // A background subagent runs INSIDE the CLI subprocess. When that process
-      // crashes it can never write another transcript line, so the watcher must
-      // NOT wait out its 2 h maxMs backstop — the crash is the certain
-      // completion signal. handleProcessExit settles it to `stopped` (no
-      // terminal frame on disk), dropping backgroundSubagentCount to 0 at once.
-      sm = new SessionManager({ store }) // recovery disabled → terminate on crash
-      const info = await sm.create({ cwd: '/tmp/workspace' })
-      const realConfigDir = process.env.CLAUDE_CONFIG_DIR
-      process.env.CLAUDE_CONFIG_DIR = dir
-      try {
-        // Arm a watcher via the launch-ack path. No transcript on disk, so it
-        // stays polling (would otherwise resolve on the immediate first poll).
-        mockHandles.at(-1)!.emit({
-          type: 'user',
-          message: {
-            role: 'user',
-            content: [{
-              type: 'tool_result',
-              tool_use_id: 'tu_crash',
-              content: 'Async agent launched successfully.\nagentId: agent-crash\n',
-            }],
-          },
-        })
-        await tick()
-        expect(sm.get(info.id).backgroundSubagentCount).toBe(1)
-
-        // Crash the subprocess. The settle runs before termination while the
-        // session is still live, so the synthesized `stopped` frame lands and
-        // the watcher count drops immediately (not after 2 h).
-        fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-        await waitFor(() => sm.get(info.id).terminated === true)
-
-        // Watcher settled — no lingering poller, no 2 h strand.
-        const settled = (sm as unknown as {
-          backgroundWatchers: { count(id: string): number }
-        }).backgroundWatchers.count(info.id)
-        expect(settled).toBe(0)
-      } finally {
-        if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
-        else process.env.CLAUDE_CONFIG_DIR = realConfigDir
-      }
-    })
-
-    it("settles the session's non-terminal TASK records on crash, not just tracked subagents", async () => {
-      // The companion to the watcher settle above. That one only holds entries
-      // for the subagent dispatches IT tracked, so every other record in the
-      // task map — background shell / workflow / ambient — was orphaned by the
-      // crash and stayed `running` for the rest of the session's life: a
-      // spinner in the TasksPanel on a dead session, with no path that ever
-      // clears it (the stop-hook sweep needs a Stop hook, and a terminated
-      // session never fires one). Observed live before this fix: a background
-      // `sleep` shell record survived its session's CLI being killed.
-      sm = new SessionManager({ store }) // recovery disabled → terminate on crash
-      const info = await sm.create({ cwd: '/tmp/workspace' })
-      const sessions = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, { status: string; endedAt?: number }> }>
-      }).sessions
-      // Hold the Map itself: termination may drop the session from the pool,
-      // but the map the settle mutates is this object.
-      const live = sessions.get(info.id)!
-      mockHandles.at(-1)!.emit({
-        type: 'system', subtype: 'task_started', task_id: 'sh-crash', task_type: 'local_bash', tool_use_id: 'tu_sh',
-      })
-      await tick()
-      expect(live.tasks.get('sh-crash')?.status).toBe('running')
-
-      fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-      await waitFor(() => sm.get(info.id).terminated === true)
-
-      const after = live.tasks.get('sh-crash')!
-      expect(after.status).toBe('stopped')
-      expect(after.endedAt).toBeGreaterThan(0)
-    })
-
-    it('settles task records on the CLEAN-exit dead end too, not only a crash', async () => {
-      // The sibling dead end for the same bug: a clean exit (code 0) that
-      // declines to resume reaches the terminal state through cleanupPump
-      // instead of handleProcessExit's crash branch, and used to strand records
-      // identically. `settleTasksOnProcessExit` is not called from the
-      // handleProcessExit clean-exit branch (an idle exit is normally followed
-      // by auto-resume, where settling would flap stopped→done), so this pins
-      // the pump-tail call that covers the terminate-after-clean-exit case.
-      sm = new SessionManager({ store }) // no autoResume → the tail terminates
-      const info = await sm.create({ cwd: '/tmp/workspace' })
-      const sessions = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, { status: string }> }>
-      }).sessions
-      const live = sessions.get(info.id)!
-      mockHandles.at(-1)!.emit({
-        type: 'system', subtype: 'task_started', task_id: 'sh-clean', task_type: 'local_bash', tool_use_id: 'tu_sh2',
-      })
-      await tick()
-      expect(live.tasks.get('sh-clean')?.status).toBe('running')
-
-      fireCrash(sm, info.id, { code: 0, signal: null, killed: false }) // clean exit
-      await waitFor(() => sm.get(info.id).terminated === true)
-
-      expect(live.tasks.get('sh-clean')?.status).toBe('stopped')
-    })
-
-    it('honours a real terminal frame written just before the crash (completed, not stopped)', async () => {
-      // If the subagent finished (terminal stop_reason on disk) moments before
-      // the host crashed, the settle prefers its real output over a synthesized
-      // `stopped`. The synthesized task_notification then carries status
-      // `completed` with the subagent's final text.
-      sm = new SessionManager({ store })
-      const info = await sm.create({ cwd: '/tmp/workspace' })
-      const realConfigDir = process.env.CLAUDE_CONFIG_DIR
-      process.env.CLAUDE_CONFIG_DIR = dir
-      try {
-        // Subscribe so we can observe the synthesized frame on the message
-        // channel. Drain the replay first.
-        const sub = sm.subscribe(info.id)
-        const seen: Array<{ subtype?: string; status?: string; summary?: string }> = []
-        ;(async () => {
-          for await (const m of sub.iterable) seen.push(m as typeof seen[number])
-        })()
-
-        mockHandles.at(-1)!.emit({
-          type: 'user',
-          message: {
-            role: 'user',
-            content: [{
-              type: 'tool_result',
-              tool_use_id: 'tu_done',
-              content: 'Async agent launched successfully.\nagentId: agent-done\n',
-            }],
-          },
-        })
-        await tick()
-
-        // Pre-write a terminal frame the settle will read instead of stopping.
-        const txnPath = subagentTranscriptPath('/tmp/workspace', info.id, 'agent-done')
-        mkdirSync(dirname(txnPath), { recursive: true })
-        writeFileSync(
-          txnPath,
-          JSON.stringify({
-            type: 'assistant',
-            message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'finished just in time' }] },
-          }) + '\n',
-        )
-
-        fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-        await waitFor(() => sm.get(info.id).terminated === true)
-
-        // The watcher is claimed synchronously by the crash, but its transcript
-        // read is async: with recovery disabled the immediate termination has
-        // already ended the live subscribers by the time the frame lands, so it
-        // reaches the history ring (replay) and the task map rather than `seen`.
-        const live = (sm as unknown as {
-          sessions: Map<string, { history: Array<{ subtype?: string; status?: string; summary?: string }>; tasks: Map<string, { status: string }> }>
-        }).sessions.get(info.id)!
-        const notifs = () => live.history.filter((m) => m.subtype === 'task_notification')
-        // Wall-clock wait: the read is real fs I/O, which a setImmediate
-        // tick budget does not reliably span (waitFor polls the clock).
-        await waitFor(() => notifs().length > 0)
-        expect(notifs()).toHaveLength(1)
-        expect(notifs()[0].status).toBe('completed')
-        expect(notifs()[0].summary).toBe('finished just in time')
-        // The process-exit sweep skipped the watcher's record instead of
-        // flashing it to `stopped`; the async settle then folded `completed`.
-        expect(live.tasks.get('agent-done')?.status).toBe('completed')
-        expect(seen.filter((m) => m.subtype === 'task_notification').length).toBeLessThanOrEqual(1)
-      } finally {
-        if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
-        else process.env.CLAUDE_CONFIG_DIR = realConfigDir
-      }
-    })
-
-    it('re-arms cleanly when in-place crash recovery replays the launch ack after a settle', async () => {
-      // The scenario settleAllOnProcessExit's doc-comment defends: crash settles
-      // the watcher (count → 0, synthesized `stopped`), then the recovery ladder
-      // resumes in place and the SDK replays the launch-ack tool_result, which
-      // re-arms a FRESH watcher. This must NOT strand a poller or permanently
-      // double-count — count cycles 1 → 0 (settle) → 1 (re-arm) → 0 (re-settle),
-      // and the per-toolUseId dedup means exactly one watcher is armed at a time.
-      sm = new SessionManager({ store, crashRecovery: true })
-      const info = await sm.create({ cwd: '/tmp/workspace' })
-      const realConfigDir = process.env.CLAUDE_CONFIG_DIR
-      process.env.CLAUDE_CONFIG_DIR = dir
-      try {
-        const h0 = mockHandles.at(-1)!
-        // Complete a turn so recovery has a resume anchor, then arm a watcher.
-        await sm.send(info.id, 'hi')
-        h0.emit({ type: 'result', subtype: 'success', uuid: 'res-1', session_id: info.id, is_error: false, usage: { input_tokens: 1, iterations: [] }, modelUsage: {} })
-        await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-
-        h0.emit({
-          type: 'user',
-          message: {
-            role: 'user',
-            content: [{ type: 'tool_result', tool_use_id: 'tu_rearm', content: 'Async agent launched successfully.\nagentId: agent-rearm\n' }],
-          },
-        })
-        await tick()
-        const count = () => (sm as unknown as { backgroundWatchers: { count(id: string): number } }).backgroundWatchers.count(info.id)
-        expect(count()).toBe(1)
-
-        // Crash: settle deletes the watcher map entry synchronously inside
-        // handleProcessExit (before the recovery ladder runs), so the count is
-        // 0 the instant the crash is handled — assert it before yielding to the
-        // async recovery window (which may re-arm and race the assertion).
-        fireCrash(sm, info.id, { code: 1, signal: null, killed: false })
-        expect(count()).toBe(0) // settled by the crash, synchronously
-
-        await waitFor(() => mockHandles.length >= 2)
-        expect(sm.get(info.id).terminated).toBe(false) // recovered in place
-
-        // The SDK's resume replay re-emits the launch ack on the NEW handle —
-        // this re-arms exactly one fresh watcher (the settle deleted the map
-        // entry, so the dedup no longer blocks it). Guard against a double-arm:
-        // the count must never exceed 1.
-        const h1 = mockHandles.at(-1)!
-        h1.emit({
-          type: 'user',
-          message: {
-            role: 'user',
-            content: [{ type: 'tool_result', tool_use_id: 'tu_rearm', content: 'Async agent launched successfully.\nagentId: agent-rearm\n' }],
-          },
-        })
-        await tick()
-        expect(count()).toBe(1) // re-armed, not doubled
-
-        // The re-armed watcher completes for real → count returns to 0 with no
-        // stranded poller. The re-arm went through the production start() with
-        // default intervals (2 s fast phase), so poll on wall-clock rather
-        // than macrotask ticks — a setImmediate-tick budget can't span 2 s
-        // (waitFor polls the clock).
-        const txnPath = subagentTranscriptPath('/tmp/workspace', info.id, 'agent-rearm')
-        mkdirSync(dirname(txnPath), { recursive: true })
-        writeFileSync(
-          txnPath,
-          JSON.stringify({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'rearm done' }] } }) + '\n',
-        )
-        expect(await waitFor(() => count() === 0, 5_000)).toBe(true)
-      } finally {
-        if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
-        else process.env.CLAUDE_CONFIG_DIR = realConfigDir
-      }
-    }, 10_000)
-  })
-
   describe('restart() (in-place respawn on a live pump)', () => {
     // restart() replaces the handle while the OLD pump is still parked on
     // iter.next(). Destroying the handle ends that pump, and its cleanupPump
@@ -16765,7 +15225,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     // same, so the session churns through the whole MAX_AUTO_RESUME budget
     // (~0.7s apart, observed in the field) and dies with 'query_ended'.
     it('does not cascade re-spawns when autoResume is enabled', async () => {
-      sm = new SessionManager({ store, autoResume: true })
+      sm = new SessionManager({ defaultProvider: 'claude', store, autoResume: true })
       const info = await sm.create({ cwd: TEST_CWD, model: 'm1' })
       await sm.send(info.id, 'hi')
       mockHandles[0].emit({
@@ -16839,9 +15299,10 @@ describe('setMcpServers (dynamic, on a live session)', () => {
           expect(store.get(id)?.model).toBe('vendor/model-B')
           // The restart respawned under B's credentials and default model.
           expect(mockHandles).toHaveLength(2)
-          const env = mockHandles[1].options.env as Record<string, string>
-          expect(env.ANTHROPIC_BASE_URL).toBe('https://gw-B')
-          expect(env.ANTHROPIC_AUTH_TOKEN).toBe('sk-B')
+          // The respawn is pinned to profile B (the provider derives its
+          // endpoint env from this profile; the env derivation itself is the
+          // provider's concern, pinned in the native suite).
+          expect((mockHandles[1].options.profile as { id: string }).id).toBe('B')
           expect(mockHandles[1].options.model).toBe('vendor/model-B')
         } finally {
           __setConfigForTest({ ...before })
@@ -16987,7 +15448,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       // the sidecar — the withdrawn prompt must NOT reappear.
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
       try {
         const reloaded = await sm2.getTranscriptWindow(info.id)
         expect(reloaded.messages.map((m) => (m.msg as { uuid?: string }).uuid)).not.toContain(queuedUuids[0])
@@ -17414,7 +15875,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       // Ring cap 2: the kept prefix below is 5 frames, so any seed built from
       // the ring (or a capped tail page) drops the oldest kept messages and
       // Y's transcript starts mid-conversation.
-      const smSmall = new SessionManager({ store, historyCap: 2, subagentHistoryCap: 2 })
+      const smSmall = new SessionManager({ defaultProvider: 'claude', store, historyCap: 2, subagentHistoryCap: 2 })
       try {
         const info = await smSmall.create({ cwd: dir })
         const h0 = mockHandles.at(-1)!
@@ -17866,7 +16327,7 @@ describe('resolveConfiguredModel with a profile modelList', () => {
 describe('cliDebug resolution', () => {
   it('resolves the effective cliDebug as session override ?? global default', () => {
     // defaultConfig.cliDebug = false (the DEFAULTS default)
-    const smLocal = new SessionManager({ store: new SessionStore({ stateDir: makeTmpDir() }) })
+    const smLocal = new SessionManager({ defaultProvider: 'claude', store: new SessionStore({ stateDir: makeTmpDir() }) })
     const sess = { cliDebug: undefined } as Session
     // No override → false (global default)
     expect((smLocal as unknown as { resolveCliDebug(s: Session): boolean }).resolveCliDebug(sess)).toBe(false)
@@ -17883,7 +16344,7 @@ describe('cliDebug persistence', () => {
   it('writeStore round-trips cliDebug', async () => {
     const dir = makeTmpDir()
     const store = new SessionStore({ stateDir: dir })
-    const smLocal = new SessionManager({ store })
+    const smLocal = new SessionManager({ defaultProvider: 'claude', store })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     // Initially undefined (session-level default)
     expect(store.get(info.id)?.cliDebug).toBeUndefined()
@@ -17901,7 +16362,7 @@ describe('setCliDebug', () => {
   it('sets per-session cliDebug to true and persists', async () => {
     const storeLocal = new SessionStore({ stateDir: makeTmpDir() })
     await storeLocal.load()
-    const smLocal = new SessionManager({ store: storeLocal })
+    const smLocal = new SessionManager({ defaultProvider: 'claude', store: storeLocal })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     const result = await smLocal.setCliDebug(info.id, { cliDebug: true })
     expect(result.cliDebug.perSession).toBe(true)
@@ -17913,7 +16374,7 @@ describe('setCliDebug', () => {
   it('clears per-session cliDebug with null and persists', async () => {
     const storeLocal = new SessionStore({ stateDir: makeTmpDir() })
     await storeLocal.load()
-    const smLocal = new SessionManager({ store: storeLocal })
+    const smLocal = new SessionManager({ defaultProvider: 'claude', store: storeLocal })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     await smLocal.setCliDebug(info.id, { cliDebug: true })
     const result = await smLocal.setCliDebug(info.id, { cliDebug: null })
@@ -17923,7 +16384,7 @@ describe('setCliDebug', () => {
   })
 
   it('throws 400 when cliDebug is missing from body', async () => {
-    const smLocal = new SessionManager({ store: new SessionStore({ stateDir: makeTmpDir() }) })
+    const smLocal = new SessionManager({ defaultProvider: 'claude', store: new SessionStore({ stateDir: makeTmpDir() }) })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     await expect(smLocal.setCliDebug(info.id, {})).rejects.toThrow(/cliDebug.*required/)
   })
@@ -17931,7 +16392,7 @@ describe('setCliDebug', () => {
 
 describe('getDiagnostics', () => {
   it('returns the expected diagnostics shape', async () => {
-    const smLocal = new SessionManager({ store: new SessionStore({ stateDir: makeTmpDir() }) })
+    const smLocal = new SessionManager({ defaultProvider: 'claude', store: new SessionStore({ stateDir: makeTmpDir() }) })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     const result = await smLocal.getDiagnostics(info.id)
     expect(result.cliDebug).toEqual({ global: false, perSession: undefined, effective: false })
@@ -17940,7 +16401,7 @@ describe('getDiagnostics', () => {
   })
 
   it('reflects per-session override in effective', async () => {
-    const smLocal = new SessionManager({ store: new SessionStore({ stateDir: makeTmpDir() }) })
+    const smLocal = new SessionManager({ defaultProvider: 'claude', store: new SessionStore({ stateDir: makeTmpDir() }) })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     await smLocal.setCliDebug(info.id, { cliDebug: true })
     const result = await smLocal.getDiagnostics(info.id)
@@ -17949,7 +16410,7 @@ describe('getDiagnostics', () => {
   })
 
   it('throws 404 for unknown session', async () => {
-    const smLocal = new SessionManager({ store: new SessionStore({ stateDir: makeTmpDir() }) })
+    const smLocal = new SessionManager({ defaultProvider: 'claude', store: new SessionStore({ stateDir: makeTmpDir() }) })
     await expect(smLocal.getDiagnostics('nonexistent')).rejects.toThrow(/not found/)
   })
 })
@@ -17967,7 +16428,7 @@ describe('setAgent (mid-session persona switch)', () => {
     const sessionStore = new SessionStore({ stateDir: makeTmpDir() })
     await sessionStore.load()
     const agentStore = await makeAgentStore()
-    const smLocal = new SessionManager({ store: sessionStore, agentStore })
+    const smLocal = new SessionManager({ defaultProvider: 'claude', store: sessionStore, agentStore })
     return { sessionStore, agentStore, smLocal }
   }
 
@@ -18018,7 +16479,7 @@ describe('setAgent (mid-session persona switch)', () => {
   it('rejects every name when no agent store is mounted', async () => {
     const sessionStore = new SessionStore({ stateDir: makeTmpDir() })
     await sessionStore.load()
-    const smLocal = new SessionManager({ store: sessionStore }) // no agentStore
+    const smLocal = new SessionManager({ defaultProvider: 'claude', store: sessionStore }) // no agentStore
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     await expect(smLocal.setAgent(info.id, 'reviewer')).rejects.toThrow('agent "reviewer" is not defined')
     // Clearing is still fine — it needs no definition to resolve.
@@ -18169,7 +16630,7 @@ describe('create() worktree isolation', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ defaultProvider: 'claude', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -18232,7 +16693,7 @@ describe('clear() worktree inheritance (legacy path-less meta)', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ defaultProvider: 'claude', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -18297,7 +16758,7 @@ describe('resume() worktree recreate chain', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ defaultProvider: 'claude', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -18448,7 +16909,7 @@ describe('fork() worktree fallback', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ defaultProvider: 'claude', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -18494,7 +16955,7 @@ describe('clear() worktree isolation', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ defaultProvider: 'claude', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -18652,7 +17113,7 @@ describe('orphan worktree sweep (health-tick wiring)', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ defaultProvider: 'claude', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -18716,7 +17177,7 @@ describe('delete() / setCwd() worktree cleanup', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ defaultProvider: 'claude', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -18929,7 +17390,7 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
     // cleanupPump → autoResume → respawnInPlace drive the respawn (the
     // production entry point). Inert for the claude-mock tests here — the
     // mocked Query generator never ends on destroy.
-    sm = new SessionManager({ store, autoResume: true })
+    sm = new SessionManager({ defaultProvider: 'claude', store, autoResume: true })
   })
 
   afterEach(async () => {

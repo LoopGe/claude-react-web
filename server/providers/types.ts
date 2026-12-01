@@ -253,19 +253,11 @@ export interface ProviderSessionHandle {
   readonly awaitingDurableRetry?: boolean
   readonly closed: boolean
   readonly abortSignal: AbortSignal
-  /** Resolves when the underlying CLI subprocess actually exits (not merely
-   *  when the pump breaks on the abort signal). Awaited by
-   *  SessionManager.clear() to gate its respawn on the OLD process dying so
-   *  the fresh `--session-id` Query doesn't collide with the
-   *  still-shutting-down child. Typed `unknown` here to avoid a type-cycle
-   *  into process-monitor.ts; the Claude provider narrows it to
-   *  `Promise<ProcessExitInfo>`. Resolves immediately when no real process
-   *  ever spawned. Never rejects. */
+  /** Resolves when the handle's underlying execution has fully closed (for
+   *  a process provider, the real subprocess exit — not merely the pump
+   *  breaking on the abort signal). Resolves immediately when no real
+   *  process ever spawned (the native core). Never rejects. */
   readonly processExited: Promise<unknown>
-  /** Stronger exit gate used by permanent deletion: never resolves for the
-   *  ProcessMonitor safety timeout. Optional for non-process providers/test
-   *  doubles; callers fall back to processExited when absent. */
-  readonly processRealExit?: Promise<unknown>
   abort(): void
   destroy(reason?: string): Promise<void> | void
   /** Interrupt the in-flight turn. With `cancelQueued`, ALSO ask the CLI to

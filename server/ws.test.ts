@@ -13,17 +13,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-// --- SDK mock ---------------------------------------------------------------
-// Same shape as session-manager.test.ts but scope here so the files can run
-// independently (vi.mock hoists and would conflict if shared).
+// --- Provider-seam test double ------------------------------------------------
+// The fake 'claude' double (the real provider was deleted in Phase 4) supplies
+// the controllable frame stream; mockHandles is shared from the helper.
 
-interface MockQueryHandle {
-  options: Record<string, unknown>
-  emit: (msg: unknown) => void
-  finish: () => void
-}
-
-const mockHandles: MockQueryHandle[] = []
+import { mockHandles } from './__test-utils__/fake-claude-provider.js'
 
 // First-party in-process servers are injected at spawn; mock the registry so
 // no real McpServer is constructed (the SDK mock above has no
@@ -45,57 +39,26 @@ vi.mock('./sdk-tools/app-tools.js', () => ({
   APP_TOOLS_SERVER_NAME: 'git-tools',
 }))
 
-vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
-  query({ options }: { prompt: unknown; options: Record<string, unknown> }) {
-    const queue: unknown[] = []
-    let waiter: ((v: IteratorResult<unknown>) => void) | null = null
-    let done = false
-    const pushResolved = (r: IteratorResult<unknown>) => {
-      if (waiter) {
-        const w = waiter
-        waiter = null
-        w(r)
-      }
-    }
-    const handle: MockQueryHandle = {
-      options,
-      emit: (msg) => {
-        if (done) return
-        if (waiter) pushResolved({ value: msg, done: false })
-        else queue.push(msg)
-      },
-      finish: () => {
-        done = true
-        pushResolved({ value: undefined, done: true })
-      },
-    }
-    mockHandles.push(handle)
-    return {
-      [Symbol.asyncIterator]() {
-        return {
-          next(): Promise<IteratorResult<unknown>> {
-            if (queue.length) return Promise.resolve({ value: queue.shift(), done: false })
-            if (done) return Promise.resolve({ value: undefined, done: true })
-            return new Promise((r) => { waiter = r })
-          },
-          return(): Promise<IteratorResult<unknown>> {
-            done = true
-            return Promise.resolve({ value: undefined, done: true })
-          },
-        }
-      },
-      interrupt: vi.fn(async () => {}),
-      setModel: vi.fn(async () => {}),
-      setPermissionMode: vi.fn(async () => {}),
-      applyFlagSettings: vi.fn(async () => {}),
-      supportedModels: vi.fn(async () => []),
-      supportedCommands: vi.fn(async () => []),
-      supportedAgents: vi.fn(async () => []),
-      mcpServerStatus: vi.fn(async () => ({})),
-      getContextUsage: vi.fn(async () => ({})),
-    }
-  },
-}))
+vi.mock('./providers/default-providers.js', async () => {
+  const { FakeClaudeProvider } = await import('./__test-utils__/fake-claude-provider.js')
+  const { NativeProvider } = await import('./providers/native/native-provider.js')
+  const { createNativeHostPorts } = await import('./providers/native-host-adapters.js')
+  const { ProviderRegistry } = await import('./providers/registry.js')
+  return {
+    createDefaultProviders: (opts: { stateDir?: string; mpStore?: unknown; agentStore?: unknown; uploadStore?: unknown; taskOutputStore?: unknown } = {}) => {
+      const registry = new ProviderRegistry()
+      registry.register(new FakeClaudeProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
+      registry.register(new NativeProvider({
+        stateDir: opts.stateDir,
+        agentStore: opts.agentStore as never,
+        uploadStore: opts.uploadStore as never,
+        taskOutputStore: opts.taskOutputStore as never,
+        ports: createNativeHostPorts({ stateDir: opts.stateDir, uploadStore: opts.uploadStore as never, mpStore: opts.mpStore as never }),
+      }))
+      return registry
+    },
+  }
+})
 
 // Imports AFTER vi.mock so they pick up the mocked SDK.
 import { SessionManager } from './session-manager.js'
@@ -143,7 +106,7 @@ describe('WebSocket multiplexer', () => {
     dir = mkdtempSync(join(tmpdir(), 'claude-rw-ws-'))
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ store, defaultProvider: 'claude' })
     server = createServer()
     shutdownWs = attachWebSocket(server, sm)
     await new Promise<void>((resolve) => {
@@ -570,7 +533,7 @@ describe('WebSocket upgrade guard', () => {
     dir = mkdtempSync(join(tmpdir(), 'claude-rw-ws-guard-'))
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ store, defaultProvider: 'claude' })
     server = createServer()
     // Listen FIRST: the guard needs the real bound port.
     await new Promise<void>((resolve) => {
@@ -677,7 +640,7 @@ describe('WebSocket upgrade guard (production)', () => {
     dir = mkdtempSync(join(tmpdir(), 'claude-rw-ws-guard-prod-'))
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store })
+    sm = new SessionManager({ store, defaultProvider: 'claude' })
     server = createServer()
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', () => resolve())

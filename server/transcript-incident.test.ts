@@ -9,7 +9,7 @@
  *   3a2f5b6b…: old assistant text + two distinct compact summaries at the tail.
  *   7e8b9627…: a monitor task_notification event at the tail.
  */
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,6 +18,29 @@ import { SessionManager } from './session-manager.js'
 import { SessionStore } from './persistence.js'
 import { encodeCwd } from './subagent-watcher.js'
 import { metrics } from './metrics.js'
+
+// The fake 'claude' double reads the CLI JSONL via the host history-reader,
+// which is the provider-order source these incident fixtures reconcile against.
+vi.mock('./providers/default-providers.js', async () => {
+  const { FakeClaudeProvider } = await import('./__test-utils__/fake-claude-provider.js')
+  const { NativeProvider } = await import('./providers/native/native-provider.js')
+  const { createNativeHostPorts } = await import('./providers/native-host-adapters.js')
+  const { ProviderRegistry } = await import('./providers/registry.js')
+  return {
+    createDefaultProviders: (opts: { stateDir?: string; mpStore?: unknown; agentStore?: unknown; uploadStore?: unknown; taskOutputStore?: unknown } = {}) => {
+      const registry = new ProviderRegistry()
+      registry.register(new FakeClaudeProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
+      registry.register(new NativeProvider({
+        stateDir: opts.stateDir,
+        agentStore: opts.agentStore as never,
+        uploadStore: opts.uploadStore as never,
+        taskOutputStore: opts.taskOutputStore as never,
+        ports: createNativeHostPorts({ stateDir: opts.stateDir, uploadStore: opts.uploadStore as never, mpStore: opts.mpStore as never }),
+      }))
+      return registry
+    },
+  }
+})
 
 const CWD = tmpdir()
 const cleanups: Array<() => Promise<void>> = []
@@ -70,7 +93,7 @@ async function setup(sidecarMsgs: object[], jsonlMsgs: object[]) {
   process.env.CLAUDE_CONFIG_DIR = dir
   const store = new SessionStore({ stateDir: dir })
   await store.load()
-  const sm = new SessionManager({ store })
+  const sm = new SessionManager({ store, defaultProvider: 'claude' })
   cleanups.push(async () => {
     process.env.CLAUDE_CONFIG_DIR = prev
     await sm.shutdown()
@@ -212,7 +235,7 @@ describe('incident regression: wire/disk twins of one uuid rebuild to a single c
     const gen = win.generation
     const store2 = new SessionStore({ stateDir: dir })
     await store2.load()
-    const sm2 = new SessionManager({ store: store2 })
+    const sm2 = new SessionManager({ store: store2, defaultProvider: 'claude' })
     cleanups.push(() => sm2.shutdown())
     const again = await sm2.getTranscriptWindow(id)
     expect(again.generation).toBe(gen)
