@@ -78,7 +78,9 @@ export class PluginProcess {
   constructor(private readonly opts: PluginProcessOptions) {
     this.pluginId = opts.record.id
     const manifest = opts.record.manifest as PluginManifest
-    const servicePath = resolvePath(opts.record.source.path, manifest.runtime.service)
+    const service = manifest.runtime.service
+    if (!service) throw new Error(`[${this.pluginId}] manifest has no runtime.service`)
+    const servicePath = resolvePath(opts.record.source.path, service)
     const env = cleanEnv()
     this.configurationProps =
       resolvePluginContributions(manifest.id, manifest.contributes ?? {}).configuration.properties

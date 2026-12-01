@@ -144,6 +144,65 @@ export interface PluginWidgetContribution {
   order?: number
 }
 
+// ── v2: panels, header chips, settings pages, transcript importers ───
+//
+// These points need the v2 client runtime (`runtime.client`): the plugin
+// ships prebuilt UI instead of returning command results. Following the
+// manifest-v2 contract, ids here are PLUGIN-LOCAL (`git`), and the resolver
+// qualifies them to `<pluginId>.<id>` so the host registry stays unique.
+
+export type PluginPanelLocation = 'chat.overlay'
+
+/** A session-panel overlay (GitPanel-class). The host owns overlay mutual
+ *  exclusion and the shortcut registry; the plugin only contributes the
+ *  surface it renders inside `runtime.client`. */
+export interface PluginPanelContribution {
+  /** Local id, e.g. `git` → registered as `<pluginId>.git`. */
+  id: string
+  title: string
+  icon?: PluginHostIconId
+  /** Default `chat.overlay` (the only v2 location). */
+  location?: PluginPanelLocation
+  when?: string
+  order?: number
+}
+
+/** An always-visible header chip that opens one of the plugin's panels. */
+export interface PluginHeaderChipContribution {
+  /** Local id, e.g. `git` → registered as `<pluginId>.git`. */
+  id: string
+  title: string
+  /** Local id of a panel declared by THIS plugin. */
+  panelId: string
+  icon?: PluginHostIconId
+  when?: string
+  order?: number
+}
+
+/** A resumable-source provider: the plugin lists external sessions and the
+ *  core converts + validates + writes (the plugin never writes session logs). */
+export interface PluginTranscriptImporterContribution {
+  /** Local id, e.g. `claude-cli` → registered as `<pluginId>.claude-cli`. */
+  id: string
+  /** Row label in the resume picker, e.g. "Claude CLI". */
+  title: string
+  description?: string
+  icon?: PluginHostIconId
+  when?: string
+  order?: number
+}
+
+/** A per-plugin configuration page rendered by the host inside the Plugin
+ *  Center (code, not the declarative `configuration` form). */
+export interface PluginSettingsPageContribution {
+  /** Local id, e.g. `settings` → registered as `<pluginId>.settings`. */
+  id: string
+  title: string
+  description?: string
+  icon?: PluginHostIconId
+  order?: number
+}
+
 // ── Aggregate ────────────────────────────────────────────────────────
 
 export interface PluginContributions {
@@ -153,6 +212,10 @@ export interface PluginContributions {
   configuration?: PluginConfigurationContribution
   statusIndicators?: PluginStatusIndicatorContribution[]
   widgets?: PluginWidgetContribution[]
+  panels?: PluginPanelContribution[]
+  headerChips?: PluginHeaderChipContribution[]
+  transcriptImporters?: PluginTranscriptImporterContribution[]
+  settingsPages?: PluginSettingsPageContribution[]
 }
 
 /** A plugin's contributions after manifest validation, with `when` clauses
@@ -165,6 +228,11 @@ export interface ResolvedPluginContributions {
   configuration: PluginConfigurationContribution
   statusIndicators: PluginStatusIndicatorContribution[]
   widgets: PluginWidgetContribution[]
+  /** v2 points, ids qualified to `<pluginId>.<local>`. */
+  panels: PluginPanelContribution[]
+  headerChips: PluginHeaderChipContribution[]
+  transcriptImporters: PluginTranscriptImporterContribution[]
+  settingsPages: PluginSettingsPageContribution[]
   /** Contribution-level diagnostics (unknown location, duplicate id, etc.)
    *  that did not block registration. Surfaced in the management UI. */
   diagnostics: string[]

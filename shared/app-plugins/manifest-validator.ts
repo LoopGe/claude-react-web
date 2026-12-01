@@ -16,7 +16,11 @@ import type {
   PluginConfigurationProperty,
   PluginContextMenuContribution,
   PluginContributions,
+  PluginHeaderChipContribution,
+  PluginPanelContribution,
+  PluginSettingsPageContribution,
   PluginStatusIndicatorContribution,
+  PluginTranscriptImporterContribution,
   PluginWidgetContribution,
   ResolvedPluginContributions,
 } from './contributions.js'
@@ -48,7 +52,9 @@ export interface ValidateManifestOptions {
   hostVersion: string
   /** Node major version, for engines.node range check. */
   hostNodeMajor: number
-  /** Host-supported manifest major (currently 1). */
+  /** Accepted manifest majors (default 1 and 2). */
+  supportedManifestMajors?: number[]
+  /** Back-compat single-major override (tests / a future hard cut). */
   supportedManifestMajor?: number
 }
 
@@ -62,6 +68,8 @@ const CONTEXT_MENU_LOCATIONS = new Set([
 const ACTION_LOCATIONS = new Set(['chat.header', 'chat.composer', 'sidebar.footer'])
 const WIDGET_LOCATIONS = new Set(['global.bottomLeft'])
 const WIDGET_KINDS = new Set(['stat-grid'])
+const PANEL_LOCATIONS = new Set(['chat.overlay'])
+const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'transcriptImporters', 'settingsPages'] as const
 
 /** Validate a parsed manifest object. Never throws — bad shapes produce
  *  diagnostics. `hostVersion` / `hostNodeMajor` are required because the
@@ -70,16 +78,21 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
   const errors: string[] = []
   const warnings: string[] = []
   const isWin = opts.isWindows ?? false
-  const supportedMajor = opts.supportedManifestMajor ?? 1
+  const supportedMajors =
+    opts.supportedManifestMajors ??
+    (typeof opts.supportedManifestMajor === 'number' ? [opts.supportedManifestMajor] : [1, 2])
 
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, errors: ['manifest is not an object'], warnings, permissions: [] }
   }
   const m = raw as Partial<PluginManifest>
 
-  if (m.manifestVersion !== supportedMajor) {
-    errors.push(`manifestVersion must be ${supportedMajor} (got ${JSON.stringify(m.manifestVersion)})`)
+  if (typeof m.manifestVersion !== 'number' || !supportedMajors.includes(m.manifestVersion)) {
+    errors.push(
+      `manifestVersion must be one of ${supportedMajors.join('|')} (got ${JSON.stringify(m.manifestVersion)})`,
+    )
   }
+  const isV2 = m.manifestVersion === 2
 
   const idErr = validatePluginId(typeof m.id === 'string' ? m.id : '')
   if (idErr) errors.push(`id: ${idErr}`)
@@ -110,15 +123,28 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
     }
   }
 
-  // runtime entry
+  // runtime entry. v1 requires a service module; v2 may be server-only,
+  // client-only, or both — but never neither.
   const rt = m.runtime
-  if (!rt || typeof rt.service !== 'string') {
-    errors.push('runtime.service entry is required')
+  const service = rt?.service
+  const client = rt?.client
+  if (!rt || typeof rt !== 'object') {
+    errors.push('runtime is required')
   } else {
-    const pErr = validateRelativePath(rt.service, { isWindows: isWin })
-    if (pErr) errors.push(`runtime.service: ${pErr}`)
-    else if (!rt.service.endsWith('.mjs')) {
-      errors.push('runtime.service must be a pre-built .mjs module')
+    if (!isV2 && typeof service !== 'string') {
+      errors.push('runtime.service entry is required')
+    }
+    if (isV2 && typeof service !== 'string' && typeof client !== 'string') {
+      errors.push('runtime needs at least one of service / client')
+    }
+    for (const [field, entry] of [['service', service], ['client', client]] as const) {
+      if (typeof entry !== 'string') continue
+      const pErr = validateRelativePath(entry, { isWindows: isWin })
+      if (pErr) errors.push(`runtime.${field}: ${pErr}`)
+      else if (!entry.endsWith('.mjs')) errors.push(`runtime.${field} must be a pre-built .mjs module`)
+    }
+    if (typeof client === 'string' && !isV2) {
+      errors.push('runtime.client requires manifestVersion 2')
     }
   }
 
@@ -133,6 +159,23 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
   const contributes = m.contributes
   if (!contributes || typeof contributes !== 'object') {
     errors.push('contributes is required')
+  } else if (!isV2) {
+    // v2-only points on a v1 manifest are dead weight at best — reject them
+    // instead of silently resolving UI nothing will ever render.
+    for (const key of V2_CONTRIBUTION_KEYS) {
+      const list = (contributes as PluginContributions)[key]
+      if (Array.isArray(list) && list.length > 0) {
+        errors.push(`contributes.${key} requires manifestVersion 2`)
+      }
+    }
+  }
+  if (contributes && typeof contributes === 'object' && isV2 && typeof client !== 'string') {
+    for (const key of V2_CONTRIBUTION_KEYS) {
+      const list = (contributes as PluginContributions)[key]
+      if (Array.isArray(list) && list.length > 0) {
+        errors.push(`contributes.${key} requires runtime.client`)
+      }
+    }
   }
 
   // manifest size budget (defensive — installer also checks the file).
@@ -179,6 +222,10 @@ function packageContributions(c: ContributionResolution): ResolvedPluginContribu
     configuration: c.configuration,
     statusIndicators: c.statusIndicators,
     widgets: c.widgets,
+    panels: c.panels,
+    headerChips: c.headerChips,
+    transcriptImporters: c.transcriptImporters,
+    settingsPages: c.settingsPages,
     diagnostics: c.diagnostics,
   }
 }
@@ -192,7 +239,16 @@ interface ContributionResolution {
   configuration: { properties: PluginConfigurationProperty[] }
   statusIndicators: PluginStatusIndicatorContribution[]
   widgets: PluginWidgetContribution[]
+  panels: PluginPanelContribution[]
+  headerChips: PluginHeaderChipContribution[]
+  transcriptImporters: PluginTranscriptImporterContribution[]
+  settingsPages: PluginSettingsPageContribution[]
   diagnostics: string[]
+}
+
+/** Local id used by v2 points (`git`) — slug-shaped, no separator tricks. */
+function isLocalContributionId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-z0-9][a-z0-9._-]*$/.test(id) && !id.includes('..')
 }
 
 export function resolvePluginContributions(pluginId: string, c: PluginContributions, isWin = false): ContributionResolution {
@@ -202,6 +258,11 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   const actions: PluginActionContribution[] = []
   const statusIndicators: PluginStatusIndicatorContribution[] = []
   const widgets: PluginWidgetContribution[] = []
+  const panels: PluginPanelContribution[] = []
+  const headerChips: PluginHeaderChipContribution[] = []
+  const transcriptImporters: PluginTranscriptImporterContribution[] = []
+  const settingsPages: PluginSettingsPageContribution[] = []
+  const panelLocalIds = new Set<string>()
 
   const seenIds = new Set<string>()
   const requirePrefix = (id: string, kind: string): boolean => {
@@ -319,5 +380,106 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     widgets.push(w)
   }
 
-  return { commands, contextMenus, actions, configuration: { properties: configurationProps }, statusIndicators, widgets, diagnostics }
+  // v2 points. Ids are local (`git`) and qualified here so the host registry
+  // keeps the v1 uniqueness convention (`<pluginId>.<id>`). Dedup is per
+  // point kind: a panel and its chip are both naturally called `git`, and
+  // consumers key by (kind, id), so they must not collide with each other.
+  const qualify = (localId: string): string => `${pluginId}.${localId}`
+  const seenPanelIds = new Set<string>()
+  const seenChipIds = new Set<string>()
+  const seenImporterIds = new Set<string>()
+  const seenPageIds = new Set<string>()
+  for (const panel of c.panels ?? []) {
+    if (!isLocalContributionId(panel.id)) {
+      diagnostics.push(`panel id must be a lowercase slug (got ${JSON.stringify(panel.id)})`)
+      continue
+    }
+    if (seenPanelIds.has(panel.id)) {
+      diagnostics.push(`panel id '${panel.id}' is duplicated`)
+      continue
+    }
+    if (typeof panel.title !== 'string' || panel.title.trim() === '') {
+      diagnostics.push(`panel '${panel.id}' title is required`)
+      continue
+    }
+    if (panel.location != null && !PANEL_LOCATIONS.has(panel.location)) {
+      diagnostics.push(`panel '${panel.id}' has unknown location '${panel.location}'`)
+      continue
+    }
+    if (!checkWhen(panel.when, `panel '${panel.id}'`)) continue
+    seenPanelIds.add(panel.id)
+    panelLocalIds.add(panel.id)
+    panels.push({ ...panel, id: qualify(panel.id) })
+  }
+
+  for (const chip of c.headerChips ?? []) {
+    if (!isLocalContributionId(chip.id)) {
+      diagnostics.push(`headerChip id must be a lowercase slug (got ${JSON.stringify(chip.id)})`)
+      continue
+    }
+    if (seenChipIds.has(chip.id)) {
+      diagnostics.push(`headerChip id '${chip.id}' is duplicated`)
+      continue
+    }
+    if (typeof chip.title !== 'string' || chip.title.trim() === '') {
+      diagnostics.push(`headerChip '${chip.id}' title is required`)
+      continue
+    }
+    if (typeof chip.panelId !== 'string' || !panelLocalIds.has(chip.panelId)) {
+      diagnostics.push(`headerChip '${chip.id}' panelId must reference a panel declared by this plugin`)
+      continue
+    }
+    if (!checkWhen(chip.when, `headerChip '${chip.id}'`)) continue
+    seenChipIds.add(chip.id)
+    headerChips.push({ ...chip, id: qualify(chip.id) })
+  }
+
+  for (const imp of c.transcriptImporters ?? []) {
+    if (!isLocalContributionId(imp.id)) {
+      diagnostics.push(`transcriptImporter id must be a lowercase slug (got ${JSON.stringify(imp.id)})`)
+      continue
+    }
+    if (seenImporterIds.has(imp.id)) {
+      diagnostics.push(`transcriptImporter id '${imp.id}' is duplicated`)
+      continue
+    }
+    if (typeof imp.title !== 'string' || imp.title.trim() === '') {
+      diagnostics.push(`transcriptImporter '${imp.id}' title is required`)
+      continue
+    }
+    if (!checkWhen(imp.when, `transcriptImporter '${imp.id}'`)) continue
+    seenImporterIds.add(imp.id)
+    transcriptImporters.push({ ...imp, id: qualify(imp.id) })
+  }
+
+  for (const page of c.settingsPages ?? []) {
+    if (!isLocalContributionId(page.id)) {
+      diagnostics.push(`settingsPage id must be a lowercase slug (got ${JSON.stringify(page.id)})`)
+      continue
+    }
+    if (seenPageIds.has(page.id)) {
+      diagnostics.push(`settingsPage id '${page.id}' is duplicated`)
+      continue
+    }
+    if (typeof page.title !== 'string' || page.title.trim() === '') {
+      diagnostics.push(`settingsPage '${page.id}' title is required`)
+      continue
+    }
+    seenPageIds.add(page.id)
+    settingsPages.push({ ...page, id: qualify(page.id) })
+  }
+
+  return {
+    commands,
+    contextMenus,
+    actions,
+    configuration: { properties: configurationProps },
+    statusIndicators,
+    widgets,
+    panels,
+    headerChips,
+    transcriptImporters,
+    settingsPages,
+    diagnostics,
+  }
 }
