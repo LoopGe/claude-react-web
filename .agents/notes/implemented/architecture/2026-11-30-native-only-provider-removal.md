@@ -290,12 +290,11 @@ What it costs / discloses:
   accepted consequence of the lazy-adopt verdict; the CLI JSONL stays
   byte-identical, so a later resume with credentials still converts losslessly.
   Convert-on-read was rejected as a larger change.
-- **The sandbox vertical is dormant, not deleted.** The UI, the projection and
-  the create-dialog surface are gone, but the persisted `SessionMeta.sandbox`
-  type, the REST route, `setSandbox` and `supportsSandbox` remain (a wire-format
-  removal is a separate decision). The load coercion DROPS a legacy claude
-  session's sandbox intent on the remap — keeping it would 501 every resume,
-  since native's `createSession` refuses a sandbox-enabled spawn.
+- **The sandbox vertical is gone.** UI, projection, persisted field, REST route,
+  `setSandbox`, the shared validator and the `supportsSandbox` capability were
+  all removed (the last of it in a Phase 4 follow-up). A legacy meta's persisted
+  `sandbox` key is not read on load, so an old sandbox-enabled session resumes
+  normally instead of 501-ing. The permission broker is the execution gate.
 - **Decided capability gaps are permanent.** Sandbox, restart-surviving tasks,
   MCPB extraction and output-styles are dropped by verdict, not deferred — each
   needs its honest surface (the restart notice, the MCPB refusal, HooksPanel-style

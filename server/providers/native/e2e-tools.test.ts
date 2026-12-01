@@ -659,7 +659,7 @@ describe('native P1.6 tools end to end through SessionManager', () => {
     unsubscribe()
   })
 
-  it('persists an auto-generated title, reports no account info, and rejects sandbox creates', async () => {
+  it('persists an auto-generated title, reports no account info, and drops removed create keys', async () => {
     const { project, stateDir } = await makeEnv()
     const fx = await makeFixture(stateDir)
     // No preset title: auto-title must be allowed to name the session.
@@ -707,17 +707,17 @@ describe('native P1.6 tools end to end through SessionManager', () => {
       message: 'provider native does not support account info',
     })
 
-    // sandbox is rejected for native BEFORE worktree provisioning (no orphan
-    // worktree/branch is left behind).
-    await expect(
-      fx.sm.create({
-        provider: 'native',
-        cwd: project,
-        model: 'test-model',
-        isolateWorktree: true,
-        sandbox: { enabled: true },
-      } as unknown as Parameters<SessionManager['create']>[0]),
-    ).rejects.toMatchObject({ status: 501, message: 'provider native does not support sandbox' })
-    expect(existsSync(join(stateDir, 'worktrees'))).toBe(false)
+    // A removed app-level key neither rejects the create nor resurfaces on the
+    // session: it used to 501 before worktree provisioning, now it is unread.
+    const withRemovedKey = await fx.sm.create({
+      provider: 'native',
+      cwd: project,
+      model: 'test-model',
+      sandbox: { enabled: true },
+    } as unknown as Parameters<SessionManager['create']>[0])
+    sessionIds.push({ sm: fx.sm, id: withRemovedKey.id })
+    // It used to 501 here; now the create succeeds and the key never resurfaces.
+    expect((withRemovedKey as unknown as Record<string, unknown>).sandbox).toBeUndefined()
+    expect(fx.sm.list().some((s) => s.id === withRemovedKey.id)).toBe(true)
   })
 })

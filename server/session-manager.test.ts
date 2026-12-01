@@ -508,7 +508,6 @@ describe('SessionManager', () => {
       supportsSubagentTranscripts: false,
       supportsTaskOutputStream: false,
       supportsSteering: false,
-      supportsSandbox: false,
       supportsHooks: false,
       supportsMemory: false,
       tasksSurviveRestart: false,
@@ -16660,20 +16659,6 @@ describe('create() worktree isolation', () => {
     rmRf(plain)
   })
 
-  it('rejects native sandbox BEFORE provisioning a worktree', async () => {
-    await expect(sm.create({
-      provider: 'native',
-      cwd: repo,
-      model: 'test-model',
-      isolateWorktree: true,
-      sandbox: { enabled: true },
-    } as unknown as Parameters<SessionManager['create']>[0]))
-      .rejects.toMatchObject({ status: 501, message: 'provider native does not support sandbox' })
-    // No side effects: the guard runs before provisionWorktree, so no worktree
-    // dir exists and no Claude subprocess handle was spawned either.
-    expect(existsSync(join(dir, 'worktrees'))).toBe(false)
-    expect(mockHandles).toHaveLength(0)
-  })
 })
 
 describe('clear() worktree inheritance (legacy path-less meta)', () => {

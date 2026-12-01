@@ -1,6 +1,6 @@
 /** Runtime shape guards shared by server and client. Single home for the
  *  previously-duplicated isPlainObject / isStringArray definitions that
- *  lived (identically) in hooks.ts, sandbox.ts and tool-profile.ts. */
+ *  lived (identically) in hooks.ts and tool-profile.ts. */
 
 /** Any non-null, non-array object — plain records parsed from JSON,
  *  options bags, arbitrary payloads. */

@@ -8,7 +8,6 @@
 // point: prevents the two `SessionInfo` declarations from drifting.
 
 import type { SessionSkillOverride } from './skills.js'
-import type { SandboxSetting } from './sandbox.js'
 import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from './first-party.js'
 
 /** Coarse-grained session lifecycle. The server is the single source of
@@ -207,10 +206,7 @@ export interface SessionInfoBase<PM = string> {
   fastMode?: boolean
   /** Per-session auto-memory settings; see SessionMemorySettings. */
   memory?: SessionMemorySettings
-  /** Per-session sandbox intent (SDK Settings.sandbox). A present object =
-   *  sandbox ON; undefined = off (project/SDK default). Persisted; survives
-   *  resume/restart/fork; runtime-switchable. */
-  sandbox?: SandboxSetting
+
   /** SDK-reported runtime fast-mode state. 'cooldown' means fast mode is
    *  rate-limited and temporarily inactive. Not persisted (the SDK
    *  re-reports it). NOTE: the CLI reports this field ('off' included) on

@@ -56,19 +56,17 @@ describe('SessionStore', () => {
     expect(metas.find((m) => m.id === 'explicit-native')?.provider).toBe('native')
   })
 
-  it('drops a legacy claude meta sandbox intent on the native remap (no resume 501)', async () => {
+  it('ignores a legacy persisted sandbox key (the vertical is removed)', async () => {
+    // Write the old key straight to disk: coerceMeta no longer reads it, so a
+    // pre-removal meta loads without resurrecting a sandbox intent that native
+    // could not honor (it used to 501 every resume/fork).
+    const path = join(dir, 'sessions.json')
+    writeFileSync(path, JSON.stringify([{ ...makeMeta('legacy'), provider: 'claude', sandbox: { enabled: true } }]))
     const store = new SessionStore({ stateDir: dir })
-    await store.load()
-    store.upsert({ ...makeMeta('legacy-sandbox'), provider: 'claude', sandbox: { enabled: true } as SessionMeta['sandbox'] })
-    await store.flush()
-    const reloaded = new SessionStore({ stateDir: dir })
-    const metas = await reloaded.load()
-    const m = metas.find((x) => x.id === 'legacy-sandbox')
+    const metas = await store.load()
+    const m = metas.find((x) => x.id === 'legacy')
     expect(m?.provider).toBe('native')
-    // Native has no sandbox implementation; keeping the intent would 501 every
-    // resume/fork on the only remaining provider. The remap drops it so the
-    // session can still spawn (the sandbox vertical stays dormant).
-    expect(m?.sandbox).toBeUndefined()
+    expect((m as unknown as Record<string, unknown>).sandbox).toBeUndefined()
   })
 
   it('is tolerant to a corrupt JSON file', async () => {
@@ -232,20 +230,6 @@ describe('SessionStore', () => {
     expect(reloaded?.enabledPlugins).toEqual(['plugA@mp1', 'plugB@mp1'])
   })
 
-  it('round-trips sandbox across upsert + reload for a non-native provider', async () => {
-    const store = new SessionStore({ stateDir: dir })
-    await store.load()
-    const sandbox = { enabled: true, autoAllowBashIfSandboxed: false, network: { allowedDomains: ['github.com'] } }
-    // Sandbox is dormant: native (the only shipped provider) drops the intent
-    // on load because it has no sandbox implementation, so the coerceSandbox
-    // round-trip is pinned through a pass-through provider name.
-    store.upsert(makeMeta('a', { sandbox, provider: 'test' }))
-    await store.flush()
-
-    const store2 = new SessionStore({ stateDir: dir })
-    await store2.load()
-    expect(store2.get('a')?.sandbox).toEqual(sandbox)
-  })
 
   it('round-trips appToolsGit across upsert + reload', async () => {
     const store = new SessionStore({ stateDir: dir })
@@ -301,31 +285,6 @@ describe('SessionStore', () => {
     expect(store.get('a')?.firstPartyTools).toEqual({ 'git-tools': false })
   })
 
-  it('drops a sandbox object whose enabled is not true (present = ON contract)', async () => {
-    const store = new SessionStore({ stateDir: dir })
-    await store.load()
-    // A raw `{...sandbox}` read where `enabled` is false or missing is not a
-    // legit "ON" intent — coerceSandbox must collapse it to undefined (off).
-    // A pass-through provider keeps the native remap's sandbox drop out of it.
-    store.upsert(makeMeta('a', { sandbox: { enabled: false } as SessionMeta['sandbox'], provider: 'test' }))
-    await store.flush()
-
-    const store2 = new SessionStore({ stateDir: dir })
-    await store2.load()
-    const reloaded = store2.get('a')
-    expect(reloaded?.sandbox).toBeUndefined()
-  })
-
-  it('leaves sandbox absent as undefined', async () => {
-    const store = new SessionStore({ stateDir: dir })
-    await store.load()
-    store.upsert(makeMeta('a'))
-    await store.flush()
-
-    const store2 = new SessionStore({ stateDir: dir })
-    await store2.load()
-    expect(store2.get('a')?.sandbox).toBeUndefined()
-  })
 
   it('round-trips enabledPlugins absent as undefined', async () => {
     const store = new SessionStore({ stateDir: dir })

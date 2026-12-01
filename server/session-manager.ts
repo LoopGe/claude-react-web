@@ -123,7 +123,6 @@ import { effortLevelsForModel, supportsFastModeForModel, supportsThinkingForMode
 import type { ModelInfo } from '../shared/model-info.js'
 import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { isTerminalTaskStatus, pageTaskResult, taskResultVersionForRecord, type TaskRecordUi, type TaskResultPage, type TaskResultUnavailable } from '../shared/tasks.js'
-import type { SandboxSetting } from '../shared/sandbox.js'
 import { coerceAccountInfo, type AccountInfoData } from '../shared/account-info.js'
 import { type RewindFilesResult } from '../shared/rewind.js'
 import { coerceStructuredOutput, type StructuredRunRequest, type StructuredRunResult } from '../shared/structured.js'
@@ -1578,7 +1577,6 @@ export class SessionManager {
       betas: s.betas,
       fastMode: s.fastMode,
       memory: s.memory,
-      sandbox: s.sandbox,
       effortLevel: s.effortLevel,
       thinking: s.thinking,
       taskBudget: s.taskBudget,
@@ -1670,7 +1668,7 @@ export class SessionManager {
   }
 
   /** Options we store and expose on SessionInfo (subset of full SDK Options). */
-  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; profileId?: string; permissionMode?: PermissionMode; title?: string; betas?: string[]; additionalDirectories?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; sandbox?: SandboxSetting; cliDebug?: boolean; worktree?: WorktreeInfo } {
+  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; profileId?: string; permissionMode?: PermissionMode; title?: string; betas?: string[]; additionalDirectories?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
     const settingsHooks = typeof opts.settings === 'object' && opts.settings && !Array.isArray(opts.settings)
       ? (opts.settings as { hooks?: SessionHooksConfig }).hooks
       : undefined
@@ -1729,14 +1727,6 @@ export class SessionManager {
       mcpServerNames: (opts as { enabledMcpServers?: string[] }).enabledMcpServers
         ?? (opts.mcpServers ? Object.keys(opts.mcpServers as Record<string, unknown>) : undefined),
       enabledPlugins: (opts as { enabledPlugins?: string[] }).enabledPlugins,
-      // Sandbox intent passed at create (app-level `sandbox` body field) is
-      // the session's initial intent. Normalised: a present sandbox object is
-      // meaningful only as "ON", so it's kept only when `enabled === true`;
-      // `null` and `{enabled:false}` both collapse to undefined (off).
-      sandbox: (() => {
-        const sb = (opts as { sandbox?: SandboxSetting }).sandbox
-        return sb && sb.enabled === true ? sb : undefined
-      })(),
       cliDebug: (opts as { cliDebug?: boolean }).cliDebug,
       worktree: (opts as { worktree?: WorktreeInfo }).worktree,
     }
@@ -1800,19 +1790,6 @@ export class SessionManager {
       ...opts,
       provider: opts.provider ?? this.defaultProvider,
       model: opts.model ?? profileDefaultModel(profile),
-    }
-    // The sandbox is applied post-spawn through the flag-settings layer, which
-    // not every provider implements. Reject a sandbox-enabled create for a
-    // provider without supportsSandbox BEFORE worktree provisioning: a rejected
-    // create must not leave an orphan worktree + branch behind. (Providers that
-    // lack sandbox also guard direct createSession callers; this one runs
-    // earlier so no side effects happen at all.)
-    const createProvider = withDefault.provider ?? this.defaultProvider
-    if (
-      !this.capsOf(createProvider).supportsSandbox
-      && (opts as { sandbox?: SandboxSetting }).sandbox?.enabled === true
-    ) {
-      throw new HttpError(501, `provider ${createProvider} does not support sandbox`)
     }
     // Create-time per-first-party-server override (app-level `firstPartyTools`
     // body field — NOT an SDK Options key; the provider whitelists what
@@ -2624,7 +2601,7 @@ export class SessionManager {
       additionalDirectories: meta.additionalDirectories,
       enabledPlugins: meta.enabledPlugins,
       cliDebug: meta.cliDebug,
-    }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; sandbox?: SandboxSetting; cliDebug?: boolean }
+    }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; cliDebug?: boolean }
     forkOpts.resume = id
     forkOpts.forkSession = true
     // Carry the start-as agent forward only while its def still exists and
@@ -2639,9 +2616,6 @@ export class SessionManager {
     // — snapshotMeta captures it from here). meta already prefers the live
     // session over the persisted store entry.
     forkOpts.memory = coerceMemory(meta.memory)
-    // Carry the sandbox intent onto the new id (fork has no existingMeta —
-    // snapshotMeta captures it from here).
-    forkOpts.sandbox = meta.sandbox
     // Re-apply the source session's OWN MCP selection (same as resume).
     await this.applySessionMcpServers(forkOpts, meta.mcpServerNames, id)
     // Inherit the parent's session-level skill override when the source is
@@ -3498,10 +3472,6 @@ export class SessionManager {
       // persisted meta; create/fork/clear pass the intent on opts where
       // snapshotMeta captured it. `??` so an explicit intent survives.
       memory: existingMeta?.memory ?? metaSnapshot.memory,
-      // Sandbox intent. Resume paths (same id) restore from the persisted
-      // meta; create/fork/clear pass it on opts where snapshotMeta captured
-      // it. A present object = sandbox ON; undefined = off.
-      sandbox: existingMeta?.sandbox ?? metaSnapshot.sandbox,
       // Pure-UI pref overrides + first-party tool pins. An explicit `prefs`
       // arg (fork / clear carrying the source's overrides onto a NEW id, where
       // no persisted meta exists) wins; otherwise restore from the persisted
@@ -3666,11 +3636,6 @@ export class SessionManager {
     // applyFlagSettings by the provider. Leaving it in would hand the CLI
     // arg builder an unknown key.
     delete (sdkOptions as { memory?: unknown }).memory
-    // Same for sandbox: applied post-spawn via applyFlagSettings (the flag-
-    // settings layer), NOT Options.sandbox (whose `enabled` would default
-    // failIfUnavailable=true and hard-fail a session missing sandbox deps).
-    // Strip so the CLI arg builder never sees an `Options.sandbox`.
-    delete (sdkOptions as { sandbox?: unknown }).sandbox
     // Strip cliDebug: not an SDK Option (applied post-spawn via the provider's
     // own resolution). baseSpawnOptions' return rides into sdkOptions through
     // providerExtras — leaving it in would hand the CLI arg builder an unknown key.
@@ -3716,7 +3681,6 @@ export class SessionManager {
       taskBudget: session.taskBudget,
       fastMode: session.fastMode,
       memory: session.memory,
-      sandbox: session.sandbox,
       cliDebug: this.resolveCliDebug(session),
       env: customEnv,
       mcpServers: fullOpts.mcpServers as Record<string, unknown> | undefined,
@@ -5553,7 +5517,6 @@ export class SessionManager {
         mcpServerNames: s.mcpServerNames,
         parentId: s.parentId,
         memory: s.memory,
-        sandbox: s.sandbox,
         // Carry X's session-level skill override onto Y so a pinned restrictive
         // policy survives /clear. fork() forwards this via its 5th spawn() arg;
         // clear() must do the same or Y silently falls back to the global
@@ -5633,7 +5596,7 @@ export class SessionManager {
         // delete-confirm dirty check, worktree cleanup) while running in the
         // inherited worktree dir.
         worktree: settings.worktree,
-      }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; sandbox?: SandboxSetting; parentId?: string }
+      }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; parentId?: string }
       // Carry the base spawn-time skill policy separately from skillOverride.
       // preserveBaseSkillPolicy below makes even an explicit undefined base win
       // over the spawn projection; the RAM override is re-applied afterward.
@@ -5641,8 +5604,6 @@ export class SessionManager {
       // Carry the auto-memory intent onto the fresh session (new id —
       // snapshotMeta captures it from here, same as fork).
       freshOpts.memory = settings.memory
-      // Carry the sandbox intent likewise.
-      freshOpts.sandbox = settings.sandbox
       // Carry the persona, through the same drop-guard resume/fork use: a
       // definition deleted or disabled meanwhile must not be resurrected.
       freshOpts.agent = this.effectiveStartAsAgent({ agent: settings.agent }, 'clear', id)
@@ -6339,7 +6300,7 @@ export class SessionManager {
    *     The ContextBar still reports the actual per-turn model.
    *
    *  No capability gate: `applyFlagSettings` on the handle is the only
-   *  prerequisite (same as setSandbox / setMemorySettings). Deliberately NOT
+   *  prerequisite (same as setMemorySettings). Deliberately NOT
    *  gated on `supportsAgents`, whose meaning is "can enumerate agents", not
    *  "can switch the main-thread one". */
   async setAgent(id: string, name: string | null): Promise<SessionInfo> {
@@ -6912,7 +6873,7 @@ export class SessionManager {
   /** Shared implementation for the "forward a flag to the SDK via
    *  applyFlagSettings, then record the intent locally" pattern shared by
    *  ~10 session setters (setFastMode, setEffortLevel,
-   *  setSandbox, setMemorySettings, togglePlugin, applyHooks, applySettings).
+   *  setMemorySettings, togglePlugin, applyHooks, applySettings).
    *  Each setter differs only in: which flags to send, the action label
    *  (for capability gating + error messages), an optional capability, and
    *  what to mutate on the Session once the SDK call succeeds. Centralizing
@@ -7045,25 +7006,6 @@ export class SessionManager {
     }
   }
 
-  /** Set the per-session sandbox config. `setting` is a validated
-   *  `SandboxSetting` (sandbox ON + behavior knobs) forwarded to the SDK via
-   *  applyFlagSettings (the flag-settings layer — NOT Options.sandbox, whose
-   *  `enabled` would default failIfUnavailable=true and hard-fail a session
-   *  missing sandbox deps). `null` clears it back to off
-   *  (applyFlagSettings({ sandbox: null }) → project/SDK default). Recorded
-   *  locally so it survives resume/restart (re-applied on respawn). No
-   *  capability gate — the applyFlagSettings handle method is the only
-   *  prerequisite, same as setMemorySettings. */
-  async setSandbox(id: string, setting: SandboxSetting | null): Promise<SessionInfo> {
-    // A present sandbox object is meaningful only as "ON" — normalise so both
-    // `null` and a raw `{enabled:false}` clear the setting (apply null; store
-    // undefined), never leaving a truthy-but-off config in the session record.
-    const on = setting != null && setting.enabled === true
-    const flags = on ? { sandbox: setting } : { sandbox: null }
-    return this.applyFlagSettingAndPersist(id, flags, 'sandbox', (s) => {
-      s.sandbox = on ? setting : undefined
-    })
-  }
 
   /** Set per-session UI prefs (pinned-header + auto-recap + tool-group-card
    *  + message-header overrides). Unlike setFastMode / setEffortLevel these
@@ -11793,7 +11735,7 @@ export class SessionManager {
    *  Centralizing it here means the two projections can only differ in the
    *  fields that are GENUINELY live-only (fastModeState, compacting,
    *  effortLevels, thinkingSupported, skillOverride, betas,
-   *  sandbox — dormant sessions have no live Query to report these from)
+   *  dormant sessions have no live handle to report these from)
    *  or computed differently (running/working/phase/recap/counts). */
   private projectSharedSessionFields(x: {
     id: string
@@ -11899,7 +11841,6 @@ export class SessionManager {
       subscribers: s.subscribers.size,
       messageCount: s.history.length + s.subagentHistory.length,
       betas: s.betas,
-      sandbox: s.sandbox,
       fastModeState: s.fastModeState,
       fastModeSupported: s.fastModeSupported,
       compacting: s.compacting,
@@ -12061,7 +12002,7 @@ export class SessionManager {
       subscribers: 0,
       messageCount: meta.messageCount,
       // Dormant: no live Query, so the SDK isn't reporting a runtime state.
-      // Leave betas/sandbox/fastModeState/etc undefined — the UI hides
+      // Leave betas/fastModeState/etc undefined — the UI hides
       // those chips until resume re-populates them from the live Session.
       running: false,
       working: false,
@@ -12322,7 +12263,7 @@ export class SessionManager {
    *    attachGlobalMcpServer, detachGlobalMcpServer, setSkillOverride
    *    applyFlagSettingAndPersist — the sole persist path of setAgent,
    *                        applySettings, applyHooks, setFastMode,
-   *                        setMemorySettings, setSandbox, setEffortLevel,
+   *                        setMemorySettings, setEffortLevel,
    *                        togglePlugin; locked there.
    *
    *  NOT LOCKED:
@@ -12501,8 +12442,8 @@ export class SessionManager {
    *  this session's settings" builder: doResume, respawnFresh, fork, clear.
    *  Each call site still explicitly sets its own purpose-specific extras on
    *  top of this (agent, `resume`/`forkSession`/`resumeSessionAt`, `memory`/
-   *  `sandbox`, the Side Chat systemPrompt) — which of those apply genuinely
-   *  differs per path (e.g. only fork/clear carry `memory`/`sandbox`), so
+   *  the Side Chat systemPrompt) — which of those apply genuinely
+   *  differs per path (e.g. only fork/clear carry `memory`), so
    *  folding them in here would hide at each call site which fields it
    *  actually carries forward. `agent` is deliberately NOT folded in either:
    *  all four builders carry it, but each must run it through

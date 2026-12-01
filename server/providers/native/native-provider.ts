@@ -209,7 +209,6 @@ export class NativeProvider implements AgentProvider {
     supportsSubagentTranscripts: true,
     supportsTaskOutputStream: true,
     supportsSteering: true,
-    supportsSandbox: false,
     // Session-scoped hooks (the flag/config source the Settings Hooks tab
     // edits), plugin hooks and app-agent hooks all run on the native engine.
     // Claude CLI settings-file hooks (user / project / local / managed) are
@@ -317,13 +316,6 @@ export class NativeProvider implements AgentProvider {
   }
 
   createSession(opts: CreateSessionOptions): ProviderSessionHandle {
-    // The native path has no sandbox implementation (no OS-level isolation
-    // layer), so accepting the intent would silently drop it. The manager
-    // rejects this before worktree provisioning for its own create path;
-    // this guard covers direct provider callers (fork / respawn / tests).
-    if (opts.sandbox?.enabled === true) {
-      throw new HttpError(501, 'provider native does not support sandbox')
-    }
     // Prompt sections are stable per conversation in P1 (no hot-plug). The parent
     // prompt advertises Agent (and the agent roster); the subagent prompt does
     // not — nested tools drop Agent, and guidance for a tool the model cannot

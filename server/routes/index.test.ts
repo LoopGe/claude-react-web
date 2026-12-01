@@ -56,7 +56,7 @@ describe('safeJson — requires an object body', () => {
 
 describe('safeJsonValue — accepts any JSON body', () => {
   it('passes a JSON null through, since some bodies mean "clear it"', async () => {
-    // POST /sessions/:id/sandbox takes exactly this — see its handler.
+    // a body that may legitimately be a non-object (null / array / scalar).
     expect(await safeJsonValue(body(null))).toBeNull()
   })
 

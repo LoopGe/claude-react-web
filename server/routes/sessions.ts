@@ -7,14 +7,13 @@ import { serverDefaultCwd, withDefaultCwd } from '../default-cwd.js'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { Options, PermissionMode, Settings } from '../../shared/sdk-shapes/index.js'
 import { SessionManager, cwdMissing, workingDirMissingMsg } from '../session-manager.js'
-import { safeJson, safeJsonOptional, safeJsonValue } from './index.js'
+import { safeJson, safeJsonOptional } from './index.js'
 import type { MpStore } from '../mp-store.js'
 import { agentUnusableReason, normalizeAgentName, type AgentDefinitionStore } from '../agent-definition-store.js'
 import { isUserSelectablePermissionMode, permissionModeList } from '../permission-modes.js'
 import { formatHooksValidationErrors, toSdkHooksSettings, validateSessionHooksConfig } from '../../shared/hooks.js'
 import { coerceThinkingSetting } from '../../shared/session-info.js'
 import { coerceTaskBudget } from '../persistence.js'
-import { validateSandboxSetting } from '../../shared/sandbox.js'
 import { coerceToolProfile } from '../../shared/tool-profile.js'
 import { isBlockedEnvVar } from '../session-env.js'
 import { createLogger } from '../log.js'
@@ -116,7 +115,7 @@ const CREATE_BODY_FIELDS = new Set([
   'betas', 'additionalDirectories', 'effort', 'effortLevel', 'thinking',
   'fallbackModel', 'maxTurns', 'maxBudgetUsd', 'taskBudget',
   'tools', 'allowedTools', 'disallowedTools', 'toolAliases', 'toolConfig',
-  'includePartialMessages', 'includeHookEvents', 'settings', 'memory', 'sandbox',
+  'includePartialMessages', 'includeHookEvents', 'settings', 'memory',
   'cliDebug', 'firstPartyTools',
   'showPinnedUserMessage', 'autoRecap', 'toolGroupCards', 'autoExpandRunningGroups',
   'mcpServers', 'enabledMcpServers', 'enabledPlugins',
@@ -124,8 +123,7 @@ const CREATE_BODY_FIELDS = new Set([
 ])
 
 /** Whitelist + validate the fields that flow from POST /sessions into the SDK
- *  spawn (server/providers/claude/claude-provider.ts createSession copies them
- *  into sdkOptions, which the SDK forwards to the CLI subprocess). The manager
+ *  spawn (the provider copies them into its own spawn options). The manager
  *  historically accepted the whole body via a blind `as Options` cast, so a
  *  malformed value (e.g. `maxTurns: "abc"`) leaked into the subprocess, and any
  *  SDK Option — including the executable path — was settable by the caller.
@@ -133,7 +131,7 @@ const CREATE_BODY_FIELDS = new Set([
  *  `dropped`); the known fields are narrowed to the SDK's documented shapes. */
 function narrowCreateBody(body: Record<string, unknown>): { ok: true; value: Record<string, unknown>; dropped: string[] } | { ok: false; error: string } {
   // `rest` is a fresh object holding ONLY whitelisted keys; every check below
-  // (and the sandbox normalization) operates on it, never on the caller's body.
+  // operates on it, never on the caller's body.
   const rest: Record<string, unknown> = {}
   const dropped: string[] = []
   for (const [key, value] of Object.entries(body)) {
@@ -273,16 +271,6 @@ function narrowCreateBody(body: Record<string, unknown>): { ok: true; value: Rec
     if (m.autoMemoryDirectory !== undefined && (typeof m.autoMemoryDirectory !== 'string' || !m.autoMemoryDirectory.trim())) {
       return { ok: false, error: 'memory.autoMemoryDirectory must be a non-empty string' }
     }
-  }
-  // App-level `sandbox` field (per-session sandbox intent — an SDK
-  // Settings.sandbox key applied post-spawn via applyFlagSettings, NOT an
-  // Options key). Strict validation reusing the shared validator so a typo'd
-  // body (or one reaching for SDK fields we don't expose, e.g. denyRead) is a
-  // 400 before it ever reaches the subprocess.
-  if (rest.sandbox !== undefined && rest.sandbox !== null) {
-    const v = validateSandboxSetting(rest.sandbox)
-    if (!v.ok) return { ok: false, error: v.error }
-    rest.sandbox = v.value
   }
   // App-level `firstPartyTools` map (per-first-party-server enable/disable
   // chosen at create time — NOT an SDK Options key; snapshotMeta ignores it
@@ -1210,20 +1198,6 @@ export function buildSessionRouter(
     return c.json({ session: info })
   })
 
-  // Set the per-session sandbox config (SDK Settings.sandbox, applied via
-  // applyFlagSettings). Body is a full validated SandboxSetting (sandbox ON)
-  // or `null` to clear it back to off (project/SDK default). Persisted so it
-  // survives resume / fork / clear / restart.
-  app.post('/sessions/:id/sandbox', async (c) => {
-    const id = c.req.param('id')
-    const body = await safeJsonValue<unknown>(c.req) // `null` clears the setting
-    if (body === null) {
-      return c.json({ session: await sm.setSandbox(id, null) })
-    }
-    const v = validateSandboxSetting(body)
-    if (!v.ok) return c.json({ error: v.error }, 400)
-    return c.json({ session: await sm.setSandbox(id, v.value) })
-  })
 
   // Session usage — cost/token totals + claude.ai plan rate-limit windows
   // (the structured data behind the CLI's /usage command).

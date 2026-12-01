@@ -9,7 +9,6 @@ import type { McpConfigStore } from './mcp-config.js'
 import type { MpStore } from './mp-store.js'
 import type { AgentDefinitionStore } from './agent-definition-store.js'
 import type { PluginLoadError, SessionInfoBase, SessionMemorySettings, ThinkingSetting, WorktreeInfo } from '../shared/session-info.js'
-import type { SandboxSetting } from '../shared/sandbox.js'
 import type { ProviderRegistry } from './providers/registry.js'
 import type { ProviderSessionHandle } from './providers/types.js'
 import type { FileCopy } from './snapshot/capture.js'
@@ -342,11 +341,7 @@ export interface Session {
    *  Undefined when the roots cannot be resolved (no cwd, or an override that
    *  fails validation), which fails the exemption closed. */
   memoryRoots?: MemoryRoots
-  /** Per-session sandbox intent (SDK Settings.sandbox). Set via setSandbox
-   *  (forwarded to the SDK as applyFlagSettings({ sandbox })), persisted so it
-   *  survives resume/restart, and re-applied on respawn. A present object =
-   *  sandbox ON; undefined = off (project/SDK default). */
-  sandbox?: SandboxSetting
+
   /** SDK-reported runtime fast-mode state ('off' | 'cooldown' | 'on'),
    *  parsed from system/init and result messages. Read-only — reflects what
    *  the backend is actually doing (e.g. 'cooldown' after a rate limit).

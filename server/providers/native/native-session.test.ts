@@ -7942,21 +7942,6 @@ describe('NativeSession', () => {
       }
     })
 
-    it('createSession rejects a sandbox intent with a 501 before opening a log', async () => {
-      const dir = await tempDir('native-sandbox-create-')
-      const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
-      let caught: unknown
-      try {
-        provider.createSession({ id: 'sandboxed', cwd: dir, sandbox: { enabled: true } })
-      } catch (err) {
-        caught = err
-      }
-      expect(caught).toBeInstanceOf(HttpError)
-      expect((caught as HttpError).status).toBe(501)
-      expect((caught as Error).message).toBe('provider native does not support sandbox')
-      // Rejected before the session log was opened.
-      expect(loadNativeSessionLogSync(dir, 'sandboxed')).toBeNull()
-    })
   })
 
   describe('auto-memory settings and spawn seed (Task 4)', () => {

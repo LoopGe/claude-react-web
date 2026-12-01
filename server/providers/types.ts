@@ -6,7 +6,6 @@ import type { PluginLoadError, SessionMemorySettings, ThinkingSetting } from '..
 import type { TaskOutputDelta } from '../../shared/task-output.js'
 import type { ProviderProfile } from '../config.js'
 import type { StructuredRunRequest, StructuredRunResult } from '../../shared/structured.js'
-import type { SandboxSetting } from '../../shared/sandbox.js'
 import type { InProcessHookForward, InProcessSubagentStop, InProcessTaskSnapshot } from './hook-types.js'
 import type { SessionToolProfile } from '../../shared/tool-profile.js'
 import type { SupplementOutcome } from './steering-format.js'
@@ -55,11 +54,7 @@ export interface CreateSessionOptions {
   /** Per-session auto-memory intent (SDK Settings keys applied post-spawn
    *  via applyFlagSettings — the SDK has no spawn-time Options.memory). */
   memory?: SessionMemorySettings
-  /** Per-session sandbox intent (SDK Settings.sandbox, applied post-spawn via
-   *  applyFlagSettings — deliberately NOT Options.sandbox, whose `enabled`
-   *  would default failIfUnavailable=true and hard-fail the whole session when
-   *  sandbox deps are missing; see shared/sandbox.ts). */
-  sandbox?: SandboxSetting
+
   /** Effective per-session CLI debug intent (session override ?? global
    *  default). The provider reads this at spawn to decide whether to pass
    *  debug flags to the CLI. Task 4 wires the actual behavior. */
@@ -453,9 +448,6 @@ export interface ProviderCapabilities {
    *  false), so this flag is about the provider's mechanism, not the CLI
    *  version of a particular spawn (spec §5.5). */
   supportsSteering: boolean
-  /** Sandboxed execution (claude's flag-settings sandbox layer). Providers
-   *  without it reject a sandbox-enabled create with 501. */
-  supportsSandbox: boolean
   /** Hook engine. Native runs the session-scoped hook config its own engine
    *  executes (flag source = the Settings Hooks tab); file-based / plugin /
    *  agent-frontmatter sources and the layer-2 events without a native trigger

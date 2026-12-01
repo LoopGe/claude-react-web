@@ -282,7 +282,6 @@ const CAPABILITIES: ProviderCapabilities = {
   supportsSubagentTranscripts: true,
   supportsTaskOutputStream: false,
   supportsSteering: true,
-  supportsSandbox: true,
   supportsHooks: true,
   supportsMemory: true,
   tasksSurviveRestart: true,

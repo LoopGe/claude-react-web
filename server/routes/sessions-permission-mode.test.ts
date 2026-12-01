@@ -249,7 +249,6 @@ describe('session create body validation (narrowCreateBody)', () => {
       includePartialMessages: true,
       includeHookEvents: false,
       cliDebug: true,
-      sandbox: { enabled: true, network: { allowedDomains: ['example.com'] } },
       toolAliases: { Grep: 'Search' },
       toolConfig: { Bash: { timeout: 1000 } },
     }

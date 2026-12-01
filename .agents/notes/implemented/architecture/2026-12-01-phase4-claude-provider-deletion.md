@@ -133,10 +133,14 @@ Known gaps and deliberate half-measures:
 - **Legacy dormant reads render empty until first resume** (the lazy-adopt
   verdict's accepted cost). The CLI JSONL is never overwritten, so a later resume
   with credentials converts losslessly.
-- **The sandbox vertical is dormant.** `SessionMeta.sandbox`, the REST route,
-  `setSandbox`, the validator and `supportsSandbox` survive with no client
-  reader. A direct API create with sandbox enabled still 501s on native — the
-  honest refusal. Removing the vertical is a separate wire-format decision.
+- **The sandbox vertical is fully removed** (follow-up commit). The UI and
+  projection went in 4e; the persisted `SessionMeta.sandbox` / `SessionInfo.sandbox`,
+  `POST /sessions/:id/sandbox`, `setSandbox`, `shared/sandbox.ts` + its validator,
+  the `supportsSandbox` capability and both 501 guards followed. A legacy meta's
+  persisted `sandbox` key is simply not read on load (pinned by a raw-disk test);
+  an unknown create-body key is dropped by the route whitelist. The permission
+  broker remains the honest execution gate — a DSH-style bounded confinement is
+  a separate future feature, per the Phase 0 verdict.
 - **The fake provider double is still named `claude`**, and the CLI-disk readers
   (`readSubagentTranscript` / `parseSubagentLines`) now have only that double as a
   consumer. Retiring both is one coordinated test-side refactor.

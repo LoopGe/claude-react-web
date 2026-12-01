@@ -101,7 +101,7 @@ export async function runStructuredOnce(
 ): Promise<StructuredRunResult> {
   // Native has no USD cost model (no pricing table, no cost accumulation), so
   // a budget intent cannot be enforced. Accepting it would silently drop the
-  // cap — reject loudly, the same rule createSession applies to sandbox.
+  // cap — reject loudly rather than accept an intent that cannot be honored.
   if (req.maxBudgetUsd !== undefined) {
     throw new HttpError(501, 'provider native does not enforce maxBudgetUsd for structured runs')
   }

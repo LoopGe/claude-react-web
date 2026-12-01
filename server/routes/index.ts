@@ -73,8 +73,7 @@ export async function safeJsonValue<T>(req: JsonBodyReader): Promise<T> {
  *  endpoint at once instead of a hand-rolled copy in each one (they had already
  *  grown to 14 in 4 different spellings, one omitting the array check).
  *
- *  Use safeJsonValue for a body that may legitimately be a non-object —
- *  POST /sessions/:id/sandbox takes a literal `null` to clear the setting.
+ *  Use safeJsonValue for a body that may legitimately be a non-object.
  *  Same Content-Type rule as safeJsonValue (415 when not application/json). */
 export async function safeJson<T>(req: JsonBodyReader): Promise<T> {
   const value = await safeJsonValue<unknown>(req)
