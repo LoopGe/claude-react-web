@@ -861,6 +861,12 @@ describe('ProfilesSettingsTab', () => {
     const saveAll = () => fireEvent.click(screen.getByRole('button', { name: /^Save( changes)?$/i }))
     const openEditor = (container: HTMLElement, model: string) =>
       fireEvent.click(within(capRow(container, model)).getByRole('button', { name: 'Edit' }))
+    /** The editor opens itself on a refused save; this makes a test independent
+     *  of that animation/timing when it just needs the controls to exist. */
+    const ensureEditorOpen = (container: HTMLElement, model: string) => {
+      const toggle = within(capRow(container, model)).getByRole('button', { name: /^(Edit|Hide)$/ })
+      if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle)
+    }
 
     it('derives each row from the shared resolver and labels its source', () => {
       mockCapable()
@@ -904,25 +910,35 @@ describe('ProfilesSettingsTab', () => {
       })
     })
 
-    it('renders server refusals on the offending row and keeps the card dirty', async () => {
+    it('marks a refusable draft after a refused save, and clears the mark when corrected', async () => {
       const update = mockCapable(vi.fn().mockRejectedValue({
         message: 'modelCapabilities were rejected',
         body: { issues: [{ model: 'vendor/unknown', field: 'thinking', reason: 'thinking-not-boolean' }] },
       }))
       const { container } = render(<ProfilesSettingsTab />)
-      // Any edit marks the card dirty; the save is then refused by the server.
-      openEditor(container, 'vendor/unknown')
-      fireEvent.click(within(capGroup(container, 'vendor/unknown', 'Thinking')).getByRole('radio', { name: 'Off' }))
+      // A wrong TYPE is only reachable through the JSON door — the controls can
+      // only produce valid values. The server refuses; the card predicts the
+      // same refusal from the draft it already holds.
+      fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
+      fireEvent.change(screen.getByLabelText('modelCapabilities JSON'), {
+        target: { value: JSON.stringify({ 'vendor/unknown': { thinking: 'yes' } }) },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
       saveAll()
       await vi.waitFor(() => {
         expect(capRow(container, 'vendor/unknown').classList.contains('is-invalid')).toBe(true)
       })
       expect(screen.getByText(/thinking must be true or false/)).toBeTruthy()
       expect(update).toHaveBeenCalled()
-      // Still dirty: a refused save must not look applied (the Save button
-      // remains, and the edited value stays on screen).
-      expect(within(capGroup(container, 'vendor/unknown', 'Thinking')).getByRole('radio', { name: 'Off' })
-        .getAttribute('aria-checked')).toBe('true')
+
+      // The mark is derived from the draft, so fixing the control clears it
+      // without another save — the behaviour DSH's model rows have.
+      ensureEditorOpen(container, 'vendor/unknown')
+      fireEvent.click(within(capGroup(container, 'vendor/unknown', 'Thinking')).getByRole('radio', { name: 'Off' }))
+      await vi.waitFor(() => {
+        expect(capRow(container, 'vendor/unknown').classList.contains('is-invalid')).toBe(false)
+      })
+      expect(screen.queryByText(/thinking must be true or false/)).toBeNull()
     })
 
     it('clears the whole map through Restore defaults', async () => {

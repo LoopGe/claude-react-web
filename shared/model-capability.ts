@@ -125,6 +125,74 @@ export function sameCapabilities(a: ModelCapabilities, b: ModelCapabilities): bo
   return a.effort.every((level, i) => level === b.effort[i])
 }
 
+/** A field a declaration can break. Absent on a whole-entry issue. */
+export type CapabilityField = 'thinking' | 'effort' | 'fastMode'
+
+/** Why a declaration is unusable. One vocabulary for every door: the load
+ *  path logs these, the write path answers 400 with them, and the editor marks
+ *  fields with them — so a rule can only disagree with itself in one place. */
+export type CapabilityIssueReason =
+  | 'empty-model-id'
+  | 'not-an-object'
+  | 'unknown-field'
+  | 'thinking-not-boolean'
+  | 'fastMode-not-boolean'
+  | 'effort-not-array'
+  | 'invalid-effort'
+
+/** One refused declaration, addressable down to its field. */
+export interface CapabilityIssue {
+  /** Declared route the entry belongs to (`''` for the empty-id entry). */
+  model: string
+  field?: CapabilityField
+  reason: CapabilityIssueReason
+  /** Offending value a human needs to see (`thinkingg`, `"high-ish"`). */
+  detail?: string
+}
+
+/** Everything a hand-written or typed declaration can get wrong, per entry.
+ *
+ *  Pure and total: callers choose the policy (the load path drops with a
+ *  warning, the write path refuses with these issues, the editor draws them on
+ *  the control the user touched). Returns at most one issue per entry — the
+ *  first field in reading order — because a save is refused anyway and a run of
+ *  red lines per row is noise.
+ *
+ *  Client-side reuse is the point: the rules are structural, so the settings
+ *  card can predict a refusal without a round trip, and a mark it draws from
+ *  the draft disappears as soon as the draft is corrected.
+ */
+export function declarationIssues(model: string, declaration: unknown): CapabilityIssue[] {
+  if (!model) return [{ model, reason: 'empty-model-id' }]
+  if (typeof declaration !== 'object' || declaration === null || Array.isArray(declaration)) {
+    return [{ model, reason: 'not-an-object' }]
+  }
+  const fields = declaration as Record<string, unknown>
+  const unknownKeys = Object.keys(fields).filter(
+    (k) => k !== 'thinking' && k !== 'effort' && k !== 'fastMode',
+  )
+  if (unknownKeys.length > 0) {
+    return [{ model, reason: 'unknown-field', detail: unknownKeys.join(', ') }]
+  }
+  if (fields.thinking !== undefined && typeof fields.thinking !== 'boolean') {
+    return [{ model, field: 'thinking', reason: 'thinking-not-boolean' }]
+  }
+  if (fields.fastMode !== undefined && typeof fields.fastMode !== 'boolean') {
+    return [{ model, field: 'fastMode', reason: 'fastMode-not-boolean' }]
+  }
+  if (fields.effort !== undefined) {
+    if (!Array.isArray(fields.effort)) {
+      return [{ model, field: 'effort', reason: 'effort-not-array' }]
+    }
+    for (const level of fields.effort) {
+      if (typeof level !== 'string' || !(EFFORT_LEVEL_VALUES as readonly string[]).includes(level)) {
+        return [{ model, field: 'effort', reason: 'invalid-effort', detail: String(level) }]
+      }
+    }
+  }
+  return []
+}
+
 /** The only shape a capability source needs: a profile carrying declarations.
  *  Structural (not the `ProviderProfile` type) so this module stays free of a
  *  profile ↔ capability type cycle. */

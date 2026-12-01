@@ -5,7 +5,8 @@
 import type { ProviderProfile } from './config.js'
 import type { EffortLevel } from '../shared/model-capability.js'
 import {
-  EFFORT_LEVEL_VALUES,
+  declarationIssues,
+  type CapabilityIssue,
   type ModelCapabilityDeclaration,
 } from '../shared/model-capability.js'
 import { isReservedProfileTemplateId } from '../shared/profile-templates.js'
@@ -45,28 +46,14 @@ export function coerceModelContextWindows(raw: unknown): Record<string, number> 
   return entries.length > 0 ? Object.fromEntries(entries) : undefined
 }
 
-/** Why one declaration was refused. Kept small and machine-readable: the
- *  settings surface maps it onto the exact control the user edited, and the
- *  load path turns it back into the log line it has always written. */
-export type CapabilityIssueReason =
-  | 'empty-model-id'
-  | 'not-an-object'
-  | 'unknown-field'
-  | 'thinking-not-boolean'
-  | 'fastMode-not-boolean'
-  | 'effort-not-array'
-  | 'invalid-effort'
-
-/** One refused declaration, addressable down to its field. */
-export interface CapabilityIssue {
-  /** Declared route the entry belongs to (`''` for the empty-id entry). */
-  model: string
-  /** The field the entry broke; absent for a whole-entry problem. */
-  field?: 'thinking' | 'effort' | 'fastMode'
-  reason: CapabilityIssueReason
-  /** Offending value a human needs to see (`thinkingg`, `"high-ish"`). */
-  detail?: string
-}
+/** One refused declaration, addressable down to its field. The vocabulary
+ *  lives in `shared/model-capability` so the settings editor can predict a
+ *  refusal from the draft it already holds, without a round trip. */
+export type {
+  CapabilityField,
+  CapabilityIssue,
+  CapabilityIssueReason,
+} from '../shared/model-capability.js'
 
 /** The result of reading one raw `modelCapabilities` value. */
 export interface ModelCapabilityDescription {
@@ -81,6 +68,10 @@ export interface ModelCapabilityDescription {
  *  independent — and a typo'd key (`thinkingg`) is NOT silently read as "no
  *  thinking": it refuses that entry with `unknown-field`.
  *
+ *  The rules live in {@link declarationIssues} (shared): this function only
+ *  applies the policy — keep what is well-formed, collect what is not — so the
+ *  editor and the server can never disagree about what "well-formed" means.
+ *
  *  Callers choose the policy: the load path warns and drops (a hand-edited
  *  config.json must still boot), the write path answers 400 with these issues
  *  (a settings save must not silently discard what the user typed).
@@ -94,51 +85,17 @@ export function describeModelCapabilities(raw: unknown): ModelCapabilityDescript
   const entries: Array<[string, ModelCapabilityDeclaration]> = []
   const issues: CapabilityIssue[] = []
   for (const [model, declaration] of Object.entries(raw)) {
-    if (!model) {
-      issues.push({ model, reason: 'empty-model-id' })
-      continue
-    }
-    if (typeof declaration !== 'object' || declaration === null || Array.isArray(declaration)) {
-      issues.push({ model, reason: 'not-an-object' })
+    const refused = declarationIssues(model, declaration)
+    if (refused.length > 0) {
+      issues.push(...refused)
       continue
     }
     const fields = declaration as Record<string, unknown>
-    const unknownKeys = Object.keys(fields).filter((k) => k !== 'thinking' && k !== 'effort' && k !== 'fastMode')
-    if (unknownKeys.length > 0) {
-      issues.push({ model, reason: 'unknown-field', detail: unknownKeys.join(', ') })
-      continue
-    }
-    if (fields.thinking !== undefined && typeof fields.thinking !== 'boolean') {
-      issues.push({ model, field: 'thinking', reason: 'thinking-not-boolean' })
-      continue
-    }
-    if (fields.fastMode !== undefined && typeof fields.fastMode !== 'boolean') {
-      issues.push({ model, field: 'fastMode', reason: 'fastMode-not-boolean' })
-      continue
-    }
-    let effort: EffortLevel[] | undefined
-    if (fields.effort !== undefined) {
-      if (!Array.isArray(fields.effort)) {
-        issues.push({ model, field: 'effort', reason: 'effort-not-array' })
-        continue
-      }
-      const levels: EffortLevel[] = []
-      let malformed: string | undefined
-      for (const level of fields.effort) {
-        if (typeof level !== 'string' || !(EFFORT_LEVEL_VALUES as readonly string[]).includes(level)) {
-          malformed = String(level)
-          break
-        }
-        // Duplicate levels collapse: the wire sends one value per level, and a
-        // repeated entry would only make the stored array drift from the union.
-        if (!levels.includes(level as EffortLevel)) levels.push(level as EffortLevel)
-      }
-      if (malformed !== undefined) {
-        issues.push({ model, field: 'effort', reason: 'invalid-effort', detail: malformed })
-        continue
-      }
-      effort = levels
-    }
+    // Duplicate levels collapse: the wire sends one value per level, and a
+    // repeated entry would only make the stored array drift from the union.
+    const effort = Array.isArray(fields.effort)
+      ? Array.from(new Set(fields.effort as string[])) as EffortLevel[]
+      : undefined
     entries.push([model, Object.freeze({
       ...(fields.thinking !== undefined ? { thinking: fields.thinking as boolean } : {}),
       ...(effort !== undefined ? { effort: Object.freeze(effort) } : {}),

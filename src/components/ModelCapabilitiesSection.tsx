@@ -13,25 +13,17 @@
 // spell out what they would inherit, so removing a declaration is a visible
 // decision instead of a guess.
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatedCollapse } from './AnimatedCollapse'
 import { cx } from '../utils/cx'
+import { declarationFailures } from './model-capabilities-validation'
 import {
   EFFORT_LEVEL_VALUES,
   resolveModelCapabilities,
+  type CapabilityIssue,
   type EffortLevel,
   type ModelCapabilityDeclaration,
 } from '../../shared/model-capability'
-
-/** One refusal echoed by `PUT /profiles/:id` (400 body `issues`). Mirrors
- *  `CapabilityIssue` in `server/profiles.ts`; the client cannot import server
- *  code, so the shape is restated here and kept deliberately small. */
-export interface CapabilityIssueView {
-  model: string
-  field?: 'thinking' | 'effort' | 'fastMode'
-  reason: string
-  detail?: string
-}
 
 export interface ModelCapabilitiesSectionProps {
   /** The card's current model ids (the draft, not the saved list). */
@@ -40,9 +32,12 @@ export interface ModelCapabilitiesSectionProps {
   onChange: (next: Record<string, ModelCapabilityDeclaration>) => void
   /** Add an orphan-declared id to the model list. */
   onAddModel: (id: string) => void
-  /** Refusals from the last failed save, rendered onto the offending row. */
-  issues?: readonly CapabilityIssueView[]
-  /** Live sessions still holding the previous declaration (server census). */
+  /** Count of refused saves. The editor validates the draft itself (the same
+   *  rules the server runs), so this only decides WHEN to draw the marks: a
+   *  card that has never been refused must not be red while being typed. */
+  attempts?: number
+  /** Sessions the saved declaration has not reached yet (server-computed
+   *  diff of resolved capabilities, not a count of sessions on this profile). */
   staleSessions?: readonly string[]
   onRestartSessions?: (ids: readonly string[]) => Promise<void>
   disabled?: boolean
@@ -88,7 +83,7 @@ function levelsLabel(effort: readonly EffortLevel[]): string {
   return effort.length === 1 ? `1 level` : `${effort.length} levels`
 }
 
-function issueText(issue: CapabilityIssueView): string {
+function issueText(issue: CapabilityIssue): string {
   switch (issue.reason) {
     case 'empty-model-id':
       return 'empty model id'
@@ -219,17 +214,50 @@ export function ModelCapabilitiesSection({
   declarations,
   onChange,
   onAddModel,
-  issues = [],
+  attempts = 0,
   staleSessions = [],
   onRestartSessions,
   disabled = false,
 }: ModelCapabilitiesSectionProps) {
-  const [expanded, setExpanded] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState<string | null | undefined>(undefined)
   const [confirmRestore, setConfirmRestore] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const [jsonOpen, setJsonOpen] = useState(false)
   const [jsonDraft, setJsonDraft] = useState('')
   const [jsonError, setJsonError] = useState<string | null>(null)
+  const rootRef = useRef<HTMLElement | null>(null)
+
+  // Recomputed every render from the DRAFT, exactly like the server's own rules
+  // (`declarationIssues` is shared). A mark therefore disappears the moment the
+  // offending control is corrected, instead of waiting for another save. The
+  // `attempts` gate keeps the card quiet until a save has actually been refused.
+  const failures = attempts > 0 ? declarationFailures(declarations) : []
+
+  // A refusal that sits in a folded row is invisible, so the first offending
+  // row opens ITSELF until the user makes an explicit open/close choice
+  // (`expanded === undefined` = no choice yet). Derived, not a setState in an
+  // effect: the commit that raises `attempts` already renders the row open,
+  // which is what lets the focus below land on a control that exists.
+  const autoOpenModel = attempts > 0 ? failures[0]?.model : undefined
+  const openModel = expanded === undefined ? autoOpenModel : expanded
+
+  useEffect(() => {
+    if (attempts === 0) return
+    const first = failures[0]
+    if (!first) return
+    // After the collapse opens: the control only exists once the row is expanded.
+    const timer = setTimeout(() => {
+      const row = rootRef.current?.querySelector<HTMLElement>(
+        `[data-capability-row="${first.model}"]`,
+      )
+      row?.scrollIntoView?.({ block: 'center' })
+      row?.parentElement
+        ?.querySelector<HTMLElement>('.settings-cap-body .settings-cap-seg-btn, .settings-cap-body .settings-cap-chip-btn')
+        ?.focus()
+    }, 0)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the refused-save counter; `failures` is derived from the draft of THIS render
+  }, [attempts])
 
   // A card with no models cannot serve anything: the section would be a table
   // of zero rows with no possible keys.
@@ -237,9 +265,9 @@ export function ModelCapabilitiesSection({
 
   const declaredCount = models.filter((m) => declarations[m] !== undefined).length
   const orphans = Object.keys(declarations).filter((m) => !models.includes(m))
-  const issuesFor = (model: string) => issues.filter((i) => i.model === model)
+  const issuesFor = (model: string) => failures.filter((i) => i.model === model)
   const fieldIssue = (model: string, field: Field) =>
-    issues.some((i) => i.model === model && i.field === field)
+    failures.some((i) => i.model === model && i.field === field)
 
   const openJson = () => {
     setJsonDraft(JSON.stringify(declarations, null, 2))
@@ -284,7 +312,7 @@ export function ModelCapabilitiesSection({
   }
 
   return (
-    <section className="settings-profile-section settings-cap-section">
+    <section className="settings-profile-section settings-cap-section" ref={rootRef}>
       <h4 className="settings-profile-section-label">Model capabilities</h4>
       <span className="hint">
         What this app will send to each model id. An undeclared route falls back to the shipped
@@ -375,7 +403,7 @@ export function ModelCapabilitiesSection({
           const inherit = inherited(model)
           const declaration = declarations[model]
           const modelIssues = issuesFor(model)
-          const open = expanded === model
+          const open = openModel === model
           // Declaring exactly what the catalog already says only creates a
           // second place to keep in sync; inheriting expresses the same intent.
           const redundant = !!declaration && inherit.source === 'catalog' &&

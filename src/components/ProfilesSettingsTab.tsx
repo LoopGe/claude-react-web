@@ -32,29 +32,9 @@ import { StatusBadge } from './StatusBadge'
 import { ProfileCreateDialog } from './ProfileCreateDialog'
 import { formatError } from '../utils/format-error'
 import { cx } from '../utils/cx'
-import { ModelCapabilitiesSection, type CapabilityIssueView } from './ModelCapabilitiesSection'
+import { ModelCapabilitiesSection } from './ModelCapabilitiesSection'
+import { declarationFailures } from './model-capabilities-validation'
 import type { ModelCapabilityDeclaration } from '../../shared/model-capability'
-
-/** Per-entry refusals carried by a 400 from `PUT /profiles`. Untrusted wire
- *  data: shape-checked down to the fields the section renders, so a malformed
- *  body degrades to "no row markers" instead of crashing the card. */
-function capabilityIssuesOf(error: unknown): CapabilityIssueView[] {
-  const body = (error as { body?: unknown } | null | undefined)?.body
-  if (!body || typeof body !== 'object') return []
-  const issues = (body as { issues?: unknown }).issues
-  if (!Array.isArray(issues)) return []
-  return issues.flatMap((item): CapabilityIssueView[] => {
-    if (!item || typeof item !== 'object') return []
-    const { model, field, reason, detail } = item as Record<string, unknown>
-    if (typeof model !== 'string' || typeof reason !== 'string') return []
-    return [{
-      model,
-      reason,
-      ...(field === 'thinking' || field === 'effort' || field === 'fastMode' ? { field } : {}),
-      ...(typeof detail === 'string' ? { detail } : {}),
-    }]
-  })
-}
 
 /** Inline result of POST /profiles/:id/test. `ok` true means the token and
  *  baseUrl are valid; otherwise `error` describes the failure. */
@@ -319,7 +299,7 @@ function ProfileCard({
   )
   // Refusals from the last failed save + live sessions the saved declaration
   // has not reached yet. Both are server answers; neither is derived here.
-  const [capIssues, setCapIssues] = useState<CapabilityIssueView[]>([])
+  const [capAttempts, setCapAttempts] = useState(0)
   const [capStaleSessions, setCapStaleSessions] = useState<string[]>([])
   const [capNotice, setCapNotice] = useState<string | null>(null)
   const [modelList, setModelList] = useState<ProfileModelRow[]>(
@@ -388,7 +368,7 @@ function ProfileCard({
       const result = (await onSave(updates)) as ProfileUpdateResult | undefined
       setAuthTokenDirty(false)
       setAuthToken('')
-      setCapIssues([])
+      setCapAttempts(0)
       // Only a save that actually changed the declarations can leave sessions
       // behind: the card submits the whole map every time, so an unrelated
       // edit would otherwise announce stale sessions that are not stale.
@@ -400,12 +380,13 @@ function ProfileCard({
       if (result?.profile) setDeclarations({ ...(result.profile.modelCapabilities ?? {}) })
       setDirty(false)
     } catch (e) {
-      const issues = capabilityIssuesOf(e)
-      setCapIssues(issues)
-      // Entry-level refusals render on their rows; the card-level line only
-      // summarises them (an issue on an id outside this list has no row).
-      setSaveError(issues.length > 0
-        ? `${issues.length} declaration${issues.length === 1 ? '' : 's'} were rejected — see the highlighted rows.`
+      // The refusal is not re-parsed from the wire: the same shared rules run
+      // on this draft, so the raised attempt counter alone marks the offending
+      // fields, and the marks disappear as soon as the draft is corrected.
+      const refused = declarationFailures(declarations)
+      setCapAttempts((n) => n + 1)
+      setSaveError(refused.length > 0
+        ? `${refused.length} declaration${refused.length === 1 ? ' was' : 's were'} rejected — see the marked field${refused.length === 1 ? '' : 's'}.`
         : formatError(e))
     } finally {
       setSaving(false)
@@ -958,7 +939,7 @@ function ProfileCard({
               addModelById(model)
               setCapNotice(`Added ${model} to the model list.`)
             }}
-            issues={capIssues}
+            attempts={capAttempts}
             staleSessions={capStaleSessions}
             onRestartSessions={restartStaleSessions}
             disabled={saving}
