@@ -6,6 +6,11 @@
 // vendored shapes are the app's own wire format from here on (route b of the
 // removal plan eventually dissolves them into the neutral vocabulary).
 //
+// NOTE (Phase 4): the agent SDK is no longer a dependency. Re-running this
+// tool requires a temporary install first:
+//   npm i --no-save @anthropic-ai/claude-agent-sdk@<pin> @anthropic-ai/sdk@<pin>
+// The vendored shared/sdk-shapes/ files are the sole source of truth meanwhile.
+//
 // Re-run semantics: the tool OVERWRITES shared/sdk-shapes (review the git
 // diff afterwards — a hand-edited shape is a wire-format decision, not
 // extraction noise); --dry-run reports counts without writing. After writing,
@@ -348,7 +353,7 @@ const header = (pkg, ver, src) => `// VENDORED type surface — provenance: ${pk
 // Extracted verbatim by scripts/vendor-sdk-types.mjs (native-only plan Phase 2,
 // route a). These shapes are the app's own wire format now: do NOT re-sync
 // casually; a shape change is a wire-format decision. The agent SDK package
-// stays a dependency of server/providers/claude/** only, until its removal.`
+// was removed in Phase 4 — these vendored shapes are the sole source of truth.`
 
 const apiSorted = apiEntries.sort((a, b) => a.file.localeCompare(b.file) || a.node.pos - b.node.pos)
 const agentSorted = agentEntries.sort((a, b) => a.node.pos - b.node.pos)

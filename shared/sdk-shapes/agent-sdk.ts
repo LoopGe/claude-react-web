@@ -2,7 +2,7 @@
 // Extracted verbatim by scripts/vendor-sdk-types.mjs (native-only plan Phase 2,
 // route a). These shapes are the app's own wire format now: do NOT re-sync
 // casually; a shape change is a wire-format decision. The agent SDK package
-// stays a dependency of server/providers/claude/** only, until its removal.
+// was removed in Phase 4 — these vendored shapes are the sole source of truth.
 
 import type { ElicitResult } from '@modelcontextprotocol/sdk/types.js'
 import type { UUID } from 'crypto'

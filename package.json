@@ -1,7 +1,7 @@
 {
   "name": "claude-react-web",
   "version": "0.8.0",
-  "description": "Local interactive chat platform powered by @anthropic-ai/claude-agent-sdk",
+  "description": "Local interactive chat platform for the Anthropic API (native provider)",
   "type": "module",
   "license": "MIT",
   "author": "LoopGe",
@@ -15,7 +15,6 @@
   },
   "keywords": [
     "claude",
-    "claude-agent-sdk",
     "anthropic",
     "chat",
     "react",
@@ -68,7 +67,6 @@
     "analyze:bundle": "npm run build:client && node scripts/analyze-bundle.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.311",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",

@@ -13,32 +13,7 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { tempDir } from '../__test-utils__/index.js'
 
-// Mock SDK before importing anything that touches it, same pattern as
-// session-manager.test.ts.
-vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
-  query() {
-    return {
-      [Symbol.asyncIterator]() {
-        return {
-          next: () => Promise.resolve({ value: undefined, done: true }),
-          return: () => Promise.resolve({ value: undefined, done: true }),
-        }
-      },
-      interrupt: vi.fn(async () => {}),
-      setModel: vi.fn(async () => {}),
-      setPermissionMode: vi.fn(async () => {}),
-      applyFlagSettings: vi.fn(async () => {}),
-      reloadPlugins: vi.fn(async () => {}),
-      supportedModels: vi.fn(async () => []),
-      supportedCommands: vi.fn(async () => []),
-      supportedAgents: vi.fn(async () => []),
-      mcpServerStatus: vi.fn(async () => ({})),
-      getContextUsage: vi.fn(async () => ({})),
-    }
-  },
-}))
-
-// Mock git-clone — the only outgoing network call. gitClone materialises
+// Mock SDK before importing anything that touches it, same pattern as// Mock git-clone — the only outgoing network call. gitClone materialises
 // the test fixture into the requested dest dir; gitPull is a no-op that
 // echoes the captured SHA; gitGetHeadSha returns the fixed test SHA so
 // store round-trips work without a real .git directory.

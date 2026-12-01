@@ -273,10 +273,6 @@ async function boot(): Promise<void> {
   // Desktop state lives under userData, isolated from the web build's
   // ~/.claude-react-web so the two hosts never share sessions/config.
   const stateDir = join(app.getPath('userData'), 'state')
-  // No explicit claudeBinary: the agent SDK resolves its own CLI from the
-  // platform package (@anthropic-ai/claude-agent-sdk-<platform>) that ships
-  // inside the bundle. resolveClaudeBinary() still honors CLAUDE_CODE_BINARY /
-  // `which claude` for a system install, which is the right fallback here.
 
   const cwd = await resolveDefaultCwd(stateDir)
   ctx = await createServerContext({ stateDir, appPlugins: true, cwd, host: 'desktop' })

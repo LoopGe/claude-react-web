@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, t
 // well past the 5s default on Windows. Budget follows the heavy-suite
 // precedent (30s).
 vi.setConfig({ testTimeout: 30_000 })
-import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { Options, SDKMessage } from '../shared/sdk-shapes/index.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import * as nodeFs from 'node:fs/promises'

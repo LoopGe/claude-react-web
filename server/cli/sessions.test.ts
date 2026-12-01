@@ -1,23 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { tempDir, rmRf } from '../__test-utils__/index.js'
-
-vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
-  query() {
-    return {
-      [Symbol.asyncIterator]() { return { next: async () => ({ value: undefined, done: true }), return: async () => ({ value: undefined, done: true }) } },
-      interrupt: vi.fn(async () => {}),
-      setModel: vi.fn(async () => {}),
-      setPermissionMode: vi.fn(async () => {}),
-      applyFlagSettings: vi.fn(async () => {}),
-      reloadPlugins: vi.fn(async () => {}),
-      supportedModels: vi.fn(async () => []),
-      supportedCommands: vi.fn(async () => []),
-      supportedAgents: vi.fn(async () => []),
-      mcpServerStatus: vi.fn(async () => ({})),
-      getContextUsage: vi.fn(async () => ({})),
-    }
-  },
-}))
 
 import { SessionStore } from '../persistence.js'
 import { sessionsGroup } from './sessions.js'

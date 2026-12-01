@@ -5,16 +5,9 @@
 # Packaged layout:
 #   - dist/desktop/{main.mjs,preload.cjs}   the host (from desktop/build.mjs)
 #   - dist/client                           the renderer
-#   - node_modules/@anthropic-ai/**         the agent SDK + its platform
-#                                           package, which carries the `claude`
-#                                           CLI binary (unpacked from asar so
-#                                           it can be executed)
 #
-# The `claude` CLI is NOT a separate resource: @anthropic-ai/claude-agent-sdk
-# declares it as a platform optionalDependency (…-darwin-arm64, …-win32-x64,
-# …-linux-x64, …), so shipping that package is what bundles the binary. Only
-# the package for the TARGET platform is installed by npm, so a per-platform
-# build naturally carries one CLI.
+# The native provider talks to the Anthropic API directly — there is no CLI
+# binary or agent SDK to ship.
 
 appId: com.loopge.claude-react-web
 productName: claude-react-web-desktop
@@ -22,18 +15,12 @@ directories:
   output: dist/desktop/dist
   buildResources: desktop/build
 
-# The main process is a self-contained esbuild bundle EXCEPT for the SDK, which
-# is external because it resolves its bundled CLI relative to itself. Ship it
-# (and its platform package) intact.
+# The main process is a self-contained esbuild bundle; only the native addons
+# (koffi, node-pty) stay external and are shipped intact below.
 files:
   - dist/desktop/main.mjs
   - dist/desktop/preload.cjs
   - dist/client/**
-  # Whole @anthropic-ai scope: the SDK plus whichever platform package npm
-  # installed (e.g. claude-agent-sdk-darwin-arm64, which carries the `claude`
-  # CLI). A bare-scope glob is used because electron-builder's matcher does not
-  # expand a `claude-agent-sdk-*` segment into the sibling platform package.
-  - node_modules/@anthropic-ai/**
   - package.json
 
 # The root package.json is the published CLI's (bin → dist/cli.mjs) and carries
@@ -43,24 +30,20 @@ files:
 extraMetadata:
   main: dist/desktop/main.mjs
 
-# The SDK locates its CLI by walking up from its own module path, and that CLI
-# is a native executable. asar is transparent for reads but NOT for exec, so
-# the whole SDK tree must live on the real filesystem. koffi's native .node
-# addon needs the same treatment (LoadLibrary cannot read it out of asar) — and
-# in koffi 3.1.1 the prebuilt .node ships in the @koromix platform optional
-# package (node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node), NOT
-# under node_modules/koffi/build: its loader tries the @koromix package first.
-# Unpacking only node_modules/koffi/** would leave the actual .node inside
-# app.asar, so the packaged win32 host would silently degrade to the taskkill
-# fallback and lose the kernel kill-on-close guarantee. Both trees are unpacked.
-# node-pty (embedded terminal, optional dep) needs the same treatment: its
-# N-API prebuilds (prebuilds/<platform>/*.node) cannot be dlopen'd out of asar,
-# and its JS lib forks helper processes (conpty_console_list_agent on win32,
-# spawn-helper on unix) that must exist as real files. The whole tree is
-# unpacked.
+# koffi's native .node addon needs the real filesystem (LoadLibrary cannot read
+# it out of asar) — and in koffi 3.1.1 the prebuilt .node ships in the @koromix
+# platform optional package (node_modules/@koromix/koffi-win32-x64/win32_x64/
+# koffi.node), NOT under node_modules/koffi/build: its loader tries the @koromix
+# package first. Unpacking only node_modules/koffi/** would leave the actual
+# .node inside app.asar, so the packaged win32 host would silently degrade to
+# the taskkill fallback and lose the kernel kill-on-close guarantee. Both trees
+# are unpacked. node-pty (embedded terminal, optional dep) needs the same
+# treatment: its N-API prebuilds (prebuilds/<platform>/*.node) cannot be
+# dlopen'd out of asar, and its JS lib forks helper processes
+# (conpty_console_list_agent on win32, spawn-helper on unix) that must exist as
+# real files. The whole tree is unpacked.
 asar: true
 asarUnpack:
-  - node_modules/@anthropic-ai/**
   - node_modules/koffi/**
   - node_modules/@koromix/**
   - node_modules/node-pty/**

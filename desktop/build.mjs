@@ -5,9 +5,7 @@
 //   contextIsolation are loaded as CJS unless .mjs is explicitly supported;
 //   CJS is the portable choice across Electron versions)
 //
-// The claude-agent-sdk stays external for the same reason as build.mjs: it
-// spawns the real CLI at runtime and resolves files relative to itself.
-// koffi stays external too: a native Node-API addon loaded via createRequire
+// koffi stays external: a native Node-API addon loaded via createRequire
 // at runtime (win32 only), shipped through electron-builder's asarUnpack.
 // Electron itself is external (provided by the runtime).
 
@@ -20,7 +18,7 @@ const shared = {
   bundle: true,
   platform: 'node',
   target: 'node20',
-  external: ['electron', '@anthropic-ai/claude-agent-sdk', 'koffi'],
+  external: ['electron', 'koffi'],
   logLevel: 'info',
 }
 
