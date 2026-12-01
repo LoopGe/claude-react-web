@@ -558,11 +558,13 @@ describe('declared model capabilities on the wire', () => {
       const body = (await res.json()) as {
         ok: boolean
         profile?: { modelCapabilities?: unknown }
-        liveSessions?: string[]
+        apply?: { changed: boolean; pending: string[] }
       }
       expect(body.ok).toBe(true)
       expect(body.profile?.modelCapabilities).toEqual(declarations)
-      expect(body.liveSessions).toEqual([])
+      // No session manager in this fixture: nothing can be pending, but the map
+      // really did change.
+      expect(body.apply).toEqual({ changed: true, pending: [] })
 
       expect((await readDisk()).profiles[0].modelCapabilities).toEqual(declarations)
 
@@ -572,6 +574,51 @@ describe('declared model capabilities on the wire', () => {
       expect(list.profiles[0].modelCapabilities).toEqual(declarations)
     } finally {
       await cleanup()
+    }
+  })
+
+  it('separates "the map changed" from "sessions are behind"', async () => {
+    const { promises: fs } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { tmpdir } = await import('node:os')
+    const declarations = { 'vendor/model-a': { thinking: true, effort: ['low'] } }
+    const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-caps-apply-'))
+    await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
+      profiles: [seedProfile({ modelCapabilities: declarations })],
+      activeProfileId: 'default',
+    }))
+    await loadConfig(dir)
+    const sm = {
+      // A census-shaped stub on purpose: the route must not trust it blindly.
+      pendingSessionsOnProfile: () => ['s1', 's2'],
+    } as never
+    const app = new Hono()
+    app.onError(createErrorHandler('[profiles]'))
+    app.route('/', buildProfilesRouter(dir, sm))
+    try {
+      // The card submits the whole map on every save, so renaming a profile
+      // must not announce stale sessions: the declarations did not move.
+      const unchanged = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Renamed', modelCapabilities: declarations }),
+      })
+      expect(unchanged.status).toBe(200)
+      expect(((await unchanged.json()) as { apply?: unknown }).apply)
+        .toEqual({ changed: false, pending: [] })
+
+      const changed = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          modelCapabilities: { 'vendor/model-a': { thinking: true, effort: ['low', 'max'] } },
+        }),
+      })
+      expect(changed.status).toBe(200)
+      expect(((await changed.json()) as { apply?: unknown }).apply)
+        .toEqual({ changed: true, pending: ['s1', 's2'] })
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
     }
   })
 
@@ -672,7 +719,7 @@ describe('declared model capabilities on the wire', () => {
 })
 
 describe('POST /profiles/:id/restart-sessions', () => {
-  it('restarts the requested sessions and reports the ones that refused', async () => {
+  it('reports busy separately, and recomputes what is still pending', async () => {
     const { promises: fs } = await import('node:fs')
     const { join } = await import('node:path')
     const { tmpdir } = await import('node:os')
@@ -682,14 +729,14 @@ describe('POST /profiles/:id/restart-sessions', () => {
       activeProfileId: 'default',
     }))
     await loadConfig(dir)
-    const restarted: string[] = []
     const sm = {
-      liveSessionIdsOnProfile: () => ['s1', 's2', 's3'],
-      restart: async (id: string) => {
-        if (id !== 's1' && id !== 's2') throw new Error('gone')
-        restarted.push(id)
-        return {}
-      },
+      restartSessions: async (ids: string[]) => ({
+        restarted: ['s1'],
+        // s2 was mid-turn: no respawn happened, and nothing scheduled one.
+        busy: ['s2'],
+        skipped: ids.filter((id) => id !== 's1' && id !== 's2'),
+      }),
+      pendingSessionsOnProfile: () => ['s2'],
     } as never
     const app = new Hono()
     app.onError(createErrorHandler('[profiles]'))
@@ -701,7 +748,14 @@ describe('POST /profiles/:id/restart-sessions', () => {
       body: JSON.stringify({ sessionIds: ['s1', 's2', 's3', 'nope'] }),
     })
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ ok: true, restarted: ['s1', 's2'], skipped: ['s3', 'nope'] })
+    expect(await res.json()).toEqual({
+      ok: true,
+      restarted: ['s1'],
+      busy: ['s2'],
+      skipped: ['s3', 'nope'],
+      // Still behind after the attempt: the card keeps its retry affordance.
+      pending: ['s2'],
+    })
     await fs.rm(dir, { recursive: true, force: true })
   })
 

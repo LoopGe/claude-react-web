@@ -22,10 +22,10 @@ export interface ProfilesData {
 
 export interface ProfileUpdateResult {
   profile?: ProviderProfile
-  /** Live sessions still bound to the profile whose spawn snapshot predates
-   *  the save. Empty when nothing changed capability-wise, or when no session
-   *  manager is attached. */
-  liveSessions?: string[]
+  /** The save's two separate answers: did the declaration map change, and
+   *  which live sessions still resolve to the pre-save answer. `changed:false`
+   *  means the map was submitted but identical — an unrelated field changed. */
+  apply?: { changed: boolean; pending: string[] }
 }
 
 // Module-scoped generation timeline shared by ALL hook instances: profiles
@@ -104,10 +104,16 @@ export function useProfiles(): ProfilesData {
 
   const update = useCallback((id: string, input: Record<string, unknown>): Promise<ProfileUpdateResult> =>
     mutate(async () => {
-      const res = await api.put<{ profile?: ProviderProfile; liveSessions?: string[] }>(
-        `/profiles/${id}`, input,
-      )
-      return { profile: res?.profile, liveSessions: res?.liveSessions }
+      const res = await api.put<{
+        profile?: ProviderProfile
+        apply?: { changed?: boolean; pending?: string[] }
+      }>(`/profiles/${id}`, input)
+      return {
+        profile: res?.profile,
+        apply: res?.apply
+          ? { changed: res.apply.changed === true, pending: res.apply.pending ?? [] }
+          : undefined,
+      }
     }), [mutate])
 
   const remove = useCallback((id: string): Promise<void> =>

@@ -113,6 +113,18 @@ export const SHIPPED_MODEL_CAPABILITIES: Readonly<Record<string, ModelCapability
   'claude-haiku-4-7': entry({ thinking: false, effort: NO_LEVELS }),
 })
 
+/** Do two resolved sets describe the same route behaviour?
+ *
+ *  Compared WITHOUT `source`: a route declared with the catalog's own values
+ *  behaves exactly like one that inherits them, and treating those as different
+ *  would make the settings card announce "N sessions still use the previous
+ *  declaration" after an edit that changed nothing on the wire. */
+export function sameCapabilities(a: ModelCapabilities, b: ModelCapabilities): boolean {
+  if (a.thinking !== b.thinking || a.fastMode !== b.fastMode) return false
+  if (a.effort.length !== b.effort.length) return false
+  return a.effort.every((level, i) => level === b.effort[i])
+}
+
 /** The only shape a capability source needs: a profile carrying declarations.
  *  Structural (not the `ProviderProfile` type) so this module stays free of a
  *  profile ↔ capability type cycle. */

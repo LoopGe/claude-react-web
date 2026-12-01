@@ -119,7 +119,8 @@ import type { ClientDebugAnswer, ClientDebugOp } from '../shared/client-debug.js
 import type { WsClientDebugRequest } from '../shared/ws-protocol.js'
 import { HttpError, controlHttpError, type ControlWrapOpts } from './errors.js'
 import { filterClientEnv } from './session-env.js'
-import { resolveModelCapabilities } from '../shared/model-capability.js'
+import { resolveModelCapabilities, sameCapabilities } from '../shared/model-capability.js'
+import type { ProviderProfile } from '../shared/profile.js'
 import type { ModelInfo } from '../shared/model-info.js'
 import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { isTerminalTaskStatus, pageTaskResult, taskResultVersionForRecord, type TaskRecordUi, type TaskResultPage, type TaskResultUnavailable } from '../shared/tasks.js'
@@ -6371,24 +6372,70 @@ export class SessionManager {
     s.lastSdkAutoCompact = undefined
   }
 
-  /** Live sessions still bound to a profile whose saved declaration they do
-   *  NOT hold yet. Their chip mirrors the spawn-time profile object (see
-   *  `applyCapabilityProjection`), so a declaration edit cannot reach them
-   *  without a respawn; the settings card reads this census to tell the user
-   *  and offer an explicit restart. Pure read: no projection, no persist, no
-   *  broadcast, no lock. */
-  liveSessionIdsOnProfile(profileId: string): string[] {
+  /** Sessions whose spawn-time capability answer DIFFERS from the one `next`
+   *  produces — the honest "not applied yet" set.
+   *
+   *  Three deliberate choices:
+   *  - compared per session on the model it actually sends, so a profile-wide
+   *    declaration for a model no session uses is not "pending";
+   *  - compared as RESOLVED capabilities (`sameCapabilities`), so declaring the
+   *    catalog's own values (or saving an unrelated field) reports nothing;
+   *  - `s.spawnProfile` is the authority rather than a fresh config lookup: a
+   *    deferred pin has already moved `profileId` while the process still runs
+   *    the spawn-time profile object, which is exactly what the chip and the
+   *    wire gate resolve.
+   *
+   *  Pure read: no projection, no persist, no broadcast, no lock. */
+  pendingSessionsOnProfile(profileId: string, next: ProviderProfile): string[] {
     const ids: string[] = []
     for (const s of this.sessions.values()) {
       if (this.isSessionDeleteTombstoned(s.id)) continue
       if (s.terminatedReason === 'deleted') continue
-      // The snapshot object is the authority, not a fresh config lookup: a
-      // deferred pin has already changed `profileId` while the process still
-      // runs the spawn-time profile.
-      if (s.spawnProfile.id === profileId) ids.push(s.id)
+      if (s.spawnProfile.id !== profileId) continue
+      const held = resolveModelCapabilities(s.spawnProfile, s.model)
+      const wanted = resolveModelCapabilities(next, s.model)
+      if (!sameCapabilities(held, wanted)) ids.push(s.id)
     }
     return ids
   }
+
+  /** Apply a saved declaration by respawning the sessions that are behind.
+   *
+   *  Busy sessions get their OWN bucket instead of being counted as restarted:
+   *  `restart()` returns early while a turn is in flight, and nothing queues a
+   *  later attempt — reporting them as applied would be a lie the UI cannot
+   *  repair. They stay pending until the user asks again. */
+  async restartSessions(ids: readonly string[]): Promise<{
+    restarted: string[]
+    busy: string[]
+    skipped: string[]
+  }> {
+    const restarted: string[] = []
+    const busy: string[] = []
+    const skipped: string[] = []
+    for (const id of ids) {
+      const s = this.sessions.get(id)
+      if (!s || s.terminatedReason === 'deleted' || this.isSessionDeleteTombstoned(id)) {
+        skipped.push(id)
+        continue
+      }
+      // The same pre-condition `restart()` checks under the op lock. A session
+      // that becomes busy in between is caught there and changes nothing, so
+      // the worst case is a stale "restarted" label, not a lost turn.
+      if (s.pendingTurns > 0 || s.handle.queueDepth > 0 || s.clearing) {
+        busy.push(id)
+        continue
+      }
+      try {
+        await this.restart(id)
+        restarted.push(id)
+      } catch {
+        skipped.push(id)
+      }
+    }
+    return { restarted, busy, skipped }
+  }
+
 
   /** Pin a session to a provider profile. The pin and the profile's default
    *  model are SPAWN-BOUNDARY state: both land on session state and persist

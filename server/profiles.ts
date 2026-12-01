@@ -204,6 +204,31 @@ export function declarationsForModelList(
   return Object.keys(kept).length > 0 ? Object.freeze(kept) : undefined
 }
 
+/** Did this save actually change the declaration map?
+ *
+ *  The settings card submits the whole map on every save (a name change
+ *  included), so "the key was present" is not evidence of an edit. Only a real
+ *  difference may be reported as one — otherwise every unrelated save would
+ *  announce stale sessions. */
+export function sameDeclarationMaps(
+  a: Readonly<Record<string, ModelCapabilityDeclaration>> | undefined,
+  b: Readonly<Record<string, ModelCapabilityDeclaration>> | undefined,
+): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  const aKeys = Object.keys(a)
+  if (aKeys.length !== Object.keys(b).length) return false
+  return aKeys.every((model) => {
+    const left = a[model]
+    const right = b[model]
+    if (!right) return false
+    if (left.thinking !== right.thinking || left.fastMode !== right.fastMode) return false
+    const le = left.effort ?? []
+    const re = right.effort ?? []
+    return le.length === re.length && le.every((level, i) => level === re[i])
+  })
+}
+
 /** modelList[0], or '' for an empty list. */
 export function profileDefaultModel(profile: ProviderProfile): string {
   return profile.modelList[0] ?? ''

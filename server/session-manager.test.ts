@@ -7409,7 +7409,7 @@ describe('SessionManager', () => {
     }
   })
 
-  it('liveSessionIdsOnProfile is a census, not a re-projection', async () => {
+  it('pendingSessionsOnProfile compares resolved capabilities, not a census', async () => {
     const before = {
       profiles: defaultConfig.profiles,
       activeProfileId: defaultConfig.activeProfileId,
@@ -7432,31 +7432,58 @@ describe('SessionManager', () => {
       const onB = await sm.create({
         cwd: TEST_CWD, profileId: 'B', model: 'vendor/b',
       } as Parameters<SessionManager['create']>[0])
-      expect(sm.liveSessionIdsOnProfile('A')).toEqual([onA.id])
-      expect(sm.liveSessionIdsOnProfile('B')).toEqual([onB.id])
-      expect(sm.liveSessionIdsOnProfile('nobody')).toEqual([])
+
+      // Nothing changed: the saved profile is the one it spawned with.
+      expect(sm.pendingSessionsOnProfile('A', profileA as never)).toEqual([])
+      expect(sm.pendingSessionsOnProfile('nobody', profileA as never)).toEqual([])
 
       // Saving a NEW declaration must not touch a running session: its chip
       // resolves the spawn profile object, exactly like the wire gate, so a
       // re-projection here would advertise levels the request will not send.
-      __setConfigForTest({
-        profiles: [
-          { ...profileA, modelCapabilities: { 'vendor/a': { thinking: false, effort: ['max'] as const } } },
-          profileB,
-        ],
-        activeProfileId: 'A',
-      })
+      const changedA = { ...profileA, modelCapabilities: { 'vendor/a': { thinking: false, effort: ['max'] as const } } }
       expect(sm.get(onA.id).effortLevels).toEqual(['low', 'medium', 'high'])
       expect(sm.get(onA.id).thinkingSupported).toBe(true)
-      // ...and the census keeps reporting it as holding the old declaration.
-      expect(sm.liveSessionIdsOnProfile('A')).toEqual([onA.id])
+      // ...but it IS behind, which is the only thing the card reports.
+      expect(sm.pendingSessionsOnProfile('A', changedA as never)).toEqual([onA.id])
+      // A declaration for a model this session does not send is not pending.
+      const otherModel = {
+        ...profileA,
+        modelCapabilities: { ...profileA.modelCapabilities, 'vendor/other': { thinking: true } },
+      }
+      expect(sm.pendingSessionsOnProfile('A', otherModel as never)).toEqual([])
+      // Declaring the catalog's own values resolves identically: not pending.
+      const sameResolved = {
+        ...profileA, modelCapabilities: { 'vendor/a': { thinking: true, effort: ['low', 'medium', 'high'] as const } },
+      }
+      expect(sm.pendingSessionsOnProfile('A', sameResolved as never)).toEqual([])
+      // Another profile's session is never in this profile's answer.
+      expect(sm.pendingSessionsOnProfile('B', changedA as never)).toEqual([])
 
       // A dormant session has no process to restart, so it is not the settings
       // card's business: it resolves from the saved config on resume.
       await sm.unload(onA.id)
-      expect(sm.liveSessionIdsOnProfile('A')).toEqual([])
+      expect(sm.pendingSessionsOnProfile('A', changedA as never)).toEqual([])
+      expect(sm.get(onB.id).profileId).toBe('B')
     } finally {
       __setConfigForTest({ ...before })
+    }
+  })
+
+  it('restartSessions gives a busy session its own bucket instead of "restarted"', async () => {
+    const info = await sm.create({ cwd: TEST_CWD })
+    // A turn in flight: `restart()` would return early without respawning, so
+    // counting it as applied would be a claim nothing backs up.
+    const live = (sm as unknown as { sessions: Map<string, { pendingTurns: number }> })
+      .sessions.get(info.id)!
+    live.pendingTurns = 1
+    try {
+      const res = await sm.restartSessions([info.id, 'gone'])
+      expect(res.busy).toEqual([info.id])
+      expect(res.restarted).toEqual([])
+      expect(res.skipped).toEqual(['gone'])
+    } finally {
+      live.pendingTurns = 0
+      await sm.restart(info.id)
     }
   })
 

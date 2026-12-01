@@ -389,7 +389,10 @@ function ProfileCard({
       setAuthTokenDirty(false)
       setAuthToken('')
       setCapIssues([])
-      setCapStaleSessions(result?.liveSessions ?? [])
+      // Only a save that actually changed the declarations can leave sessions
+      // behind: the card submits the whole map every time, so an unrelated
+      // edit would otherwise announce stale sessions that are not stale.
+      setCapStaleSessions(result?.apply?.changed ? result.apply.pending : [])
       // The server's coercion is the authority for the declarations it stored
       // — adopting them keeps a normalised effort list (or an entry the server
       // refused) from lingering in the draft. The model list is deliberately
@@ -581,17 +584,24 @@ function ProfileCard({
 
   const restartStaleSessions = async (ids: readonly string[]) => {
     try {
-      const res = await api.post<{ restarted?: string[]; skipped?: string[] }>(
+      const res = await api.post<{
+        restarted?: string[]; busy?: string[]; skipped?: string[]; pending?: string[]
+      }>(
         `/profiles/${encodeURIComponent(profile.id)}/restart-sessions`,
         { sessionIds: [...ids] },
       )
       const restarted = res?.restarted?.length ?? 0
+      const busy = res?.busy?.length ?? 0
       const skipped = res?.skipped?.length ?? 0
-      setCapStaleSessions([])
+      // The server recomputes what is still behind: a session that stayed busy
+      // keeps its row in the banner, so "Restart them" is retriable instead of
+      // pretending a mid-turn session picked the new declaration up.
+      setCapStaleSessions(res?.pending ?? [])
       setCapNotice(
         `Restarted ${restarted} session${restarted === 1 ? '' : 's'}`
-        + (skipped > 0 ? `, ${skipped} could not be restarted` : '')
-        + '. A session in the middle of a turn applies the declaration after it finishes.',
+        + (busy > 0 ? `; ${busy} ${busy === 1 ? 'is' : 'are'} mid-turn, restart again after the turn` : '')
+        + (skipped > 0 ? `; ${skipped} could not be restarted` : '')
+        + '.',
       )
     } catch (e) {
       setCapNotice(formatError(e))

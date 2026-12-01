@@ -12,8 +12,9 @@ import {
 } from '../config.js'
 import {
   coerceProfileEntries, declarationsForModelList, describeModelCapabilities, maskToken,
-  normalizeModelList, normalizeProfileId,
+  normalizeModelList, normalizeProfileId, sameDeclarationMaps,
 } from '../profiles.js'
+import type { ModelCapabilityDeclaration } from '../../shared/model-capability.js'
 import { createLogger } from '../log.js'
 import type { SessionManager } from '../session-manager.js'
 
@@ -125,6 +126,10 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     if (!configDir) throw new HttpError(500, 'configDir not set')
     const id = c.req.param('id')
     const body = await safeJson<Record<string, unknown>>(c.req)
+    // Captured inside the write callback, read after the reload: the reply has
+    // to say whether THIS save changed the declarations, and a card submits the
+    // whole map on every save (a name change included).
+    let prevDeclarations: Readonly<Record<string, ModelCapabilityDeclaration>> | undefined
     await queueConfigWrite(configDir, (existing) => {
       const profiles = Array.isArray(existing.profiles) ? existing.profiles : []
       // Resolve through the coercion, exactly as the reader does. Ids are trimmed
@@ -138,6 +143,9 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       if (!hit) throw new HttpError(404, `profile ${id} not found`)
       const idx = hit.index
       const prev = profiles[idx] as Record<string, unknown>
+      // Before the edit (see the capture above).
+      prevDeclarations = prev.modelCapabilities as
+        Readonly<Record<string, ModelCapabilityDeclaration>> | undefined
       const next: Record<string, unknown> = { ...prev }
       // Every field the card can send is either applied or REJECTED — never
       // silently ignored. A blank name / Base URL / empty model list is an
@@ -208,44 +216,48 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     // A live session keeps the profile OBJECT it spawned with: the provider
     // holds that same object for the life of its handle and the wire gate
     // resolves it, so re-projecting a running session from the freshly loaded
-    // config would advertise capabilities its own requests cannot send. Report
-    // the stale set instead; the settings card offers an explicit restart.
+    // config would advertise capabilities its own requests cannot send.
+    //
+    // The reply therefore answers two questions separately:
+    //   changed — did this save alter the declarations at all?
+    //   pending — which sessions still resolve to the pre-save answer?
+    // `changed` matters because the card always sends the whole map: without
+    // it, renaming a profile would announce stale sessions that are not stale.
     const saved = serverConfig.profiles.find((p) => p.id === id)
-    const liveSessions = body.modelCapabilities !== undefined && sm ? sm.liveSessionIdsOnProfile(id) : []
+    const changed = body.modelCapabilities !== undefined
+      && !sameDeclarationMaps(prevDeclarations, saved?.modelCapabilities)
+    const pending = changed && saved && sm ? sm.pendingSessionsOnProfile(id, saved) : []
     return c.json({
       ok: true,
       ...(saved ? { profile: toWire([saved], serverConfig.activeProfileId).profiles[0] } : {}),
-      liveSessions,
+      apply: { changed, pending },
     })
   })
 
   // Apply a saved declaration to the sessions still holding the old one. They
   // must respawn to pick it up (see the PUT note), so this is the user's
-  // explicit action, never an automatic one. Busy sessions are a no-op
-  // (sm.restart refuses to interrupt a turn) and are reported as restarted,
-  // exactly like PUT /profiles/activate reports its own restart fan-out.
+  // explicit action, never an automatic one. The three buckets are the
+  // difference between "we tried" and "it is now in effect": a session mid-turn
+  // is BUSY (nothing queued it for later), and only `restarted` is applied.
   app.post('/profiles/:id/restart-sessions', async (c) => {
     if (!configDir) throw new HttpError(500, 'configDir not set')
     if (!sm) throw new HttpError(500, 'session manager not available')
     const id = c.req.param('id')
-    if (!serverConfig.profiles.some((p) => p.id === id)) throw new HttpError(404, `profile ${id} not found`)
+    const profile = serverConfig.profiles.find((p) => p.id === id)
+    if (!profile) throw new HttpError(404, `profile ${id} not found`)
     const body = await safeJson<{ sessionIds?: unknown }>(c.req)
     const sessionIds = Array.isArray(body.sessionIds)
       ? body.sessionIds.filter((v): v is string => typeof v === 'string')
       : []
-    const restarted: string[] = []
-    const skipped: string[] = []
-    for (const sessionId of sessionIds) {
-      try {
-        await sm.restart(sessionId)
-        restarted.push(sessionId)
-      } catch (e) {
-        skipped.push(sessionId)
-        log.warn(`[profiles] restart session ${sessionId} skipped: ${e instanceof Error ? e.message : String(e)}`)
-      }
-    }
-    log.info(`profile ${id} declarations applied to ${restarted.length} session(s)`)
-    return c.json({ ok: true, restarted, skipped })
+    const result = await sm.restartSessions(sessionIds)
+    // Recomputed, not assumed: a session that stayed busy is still pending, and
+    // the card keeps its retry affordance instead of pretending it is done.
+    const pending = sm.pendingSessionsOnProfile(id, profile)
+    log.info(
+      `profile ${id} declarations applied to ${result.restarted.length} session(s),`
+      + ` ${result.busy.length} busy, ${pending.length} still pending`,
+    )
+    return c.json({ ok: true, ...result, pending })
   })
 
   app.delete('/profiles/:id', async (c) => {
