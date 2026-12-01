@@ -3,6 +3,7 @@ import { buildSessionRouter } from './sessions.js'
 import type { SessionManager } from '../session-manager.js'
 import { createErrorHandler, HttpError } from '../errors.js'
 import { REBUILD_REQUIRED } from '../../shared/ws-protocol.js'
+import { formatSessionMention } from '../../shared/session-mention.js'
 
 function makeApp() {
   const sm = {
@@ -99,5 +100,90 @@ describe('POST /sessions/:id/messages — rebuild admission refusal', () => {
     })
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({ error: REBUILD_REQUIRED })
+  })
+})
+
+describe('POST /sessions/:id/messages — cross-session references', () => {
+  const token = (id: string, label: string) => formatSessionMention({ id, label })
+
+  function makeRefApp(byId: Record<string, unknown[]>, opts: { failWith?: string } = {}) {
+    const sm = {
+      send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u1', receivedAt: 1, text })),
+      sendContent: vi.fn(async (_id: string, content: unknown) => ({ uuid: 'u2', receivedAt: 2, content })),
+      getTranscriptWindow: vi.fn(async (id: string) => {
+        if (opts.failWith) throw Object.assign(new Error('nope'), { code: opts.failWith })
+        const messages = (byId[id] ?? []).map((msg, i) => ({ seq: i + 1, uuid: null, msg }))
+        return { messages, totalCount: messages.length, degraded: false }
+      }),
+    }
+    return { app: buildSessionRouter(sm as unknown as SessionManager), sm }
+  }
+
+  const userRow = (text: string) => ({
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'text', text }] },
+  })
+
+  it('resolves the source session and sends ONE text message with the prefix', async () => {
+    const { app, sm } = makeRefApp({ 's-source': [userRow('source fact')] })
+    const body = `see ${token('s-source', 'Source')} and answer`
+    const res = await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: body }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.send).toHaveBeenCalledTimes(1)
+    const sent = sm.send.mock.calls[0]![1] as string
+    expect(sent.startsWith('[mention-context v1 refs=1 kept=1')).toBe(true)
+    expect(sent).toContain('User: source fact')
+    expect(sent).toContain(token('s-source', 'Source'))
+    expect(sent).toContain('\n\nsee ')
+    expect(sm.sendContent).not.toHaveBeenCalled()
+  })
+
+  it('fail-open: an unreadable source still sends, as an unavailable note', async () => {
+    const { app, sm } = makeRefApp({}, { failWith: 'SESSION_NOT_FOUND' })
+    const res = await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: `see ${token('gone', 'Gone')}` }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.send).toHaveBeenCalledTimes(1)
+    expect(sm.send.mock.calls[0]![1]).toContain('_unavailable: SESSION_NOT_FOUND_')
+  })
+
+  it('does not resolve a self-reference (no prefix, no transcript read)', async () => {
+    const { app, sm } = makeRefApp({})
+    await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: `see ${token('s1', 'Me')}` }),
+    })
+    expect(sm.getTranscriptWindow).not.toHaveBeenCalled()
+    expect(sm.send).toHaveBeenCalledWith('s1', `see ${token('s1', 'Me')}`, undefined)
+  })
+
+  it('content array with an image: one sendContent call, prefixed first text block', async () => {
+    const { app, sm } = makeRefApp({ 's-source': [userRow('fact')] })
+    // Minimal valid 1x1 PNG.
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const content = [
+      { type: 'text', text: `read ${token('s-source', 'Source')}` },
+      { type: 'image', source: { type: 'base64', data: png, media_type: 'image/png' } },
+    ]
+    const res = await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.sendContent).toHaveBeenCalledTimes(1)
+    const sent = sm.sendContent.mock.calls[0]![1] as Array<{ type: string; text?: string }>
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.type).toBe('image')
+    expect(sent[0]!.text!.startsWith('[mention-context v1 refs=1')).toBe(true)
+    expect(sent[0]!.text).toContain('\n\nread ')
   })
 })

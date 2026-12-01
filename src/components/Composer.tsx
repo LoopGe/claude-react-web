@@ -1339,17 +1339,21 @@ export const Composer = memo(function Composer({
                   return
                 }
                 if (e.key === 'Enter') {
-                  // Settled-empty for the CURRENT query (or bare `@`, which
-                  // never searches): nothing to pick, so Enter falls through
-                  // to send. The grammar chipifies ANY @non-space word (prose
-                  // "thanks @bob" included), so no-match Enter is a common
-                  // case, not an edge. While the search is debounce-pending or
-                  // in flight the swallow stays — a fast typist must not send
-                  // a half-formed query, and stale-visible rows still settle.
+                  // Settled-empty for the CURRENT query (or a bare `@`, which
+                  // never searches): Enter falls through to send. Bare `@` may
+                  // still LIST sessions — picking one is a mouse/Tab action, not
+                  // a default: finishing a sentence with "@" must send, never
+                  // silently splice a reference the user did not choose. The
+                  // grammar chipifies ANY @non-space word (prose "thanks @bob"
+                  // included), so no-match Enter is a common case, not an edge.
+                  // While the search is debounce-pending or in flight the
+                  // swallow stays — a fast typist must not send a half-formed
+                  // query, and stale-visible rows still settle.
                   if (
                     !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing &&
-                    atRows[atIndex] == null && !fileSearch.loading &&
-                    (atQuery === '' || fileSearch.settledQuery === atQuery)
+                    (atQuery === '' ||
+                      (atRows[atIndex] == null && !fileSearch.loading &&
+                        fileSearch.settledQuery === atQuery))
                   ) {
                     // Own the close here: the editor's Enter handler sends
                     // next, and the value-driven clear on send never runs
