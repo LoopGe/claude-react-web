@@ -141,9 +141,13 @@ Known gaps and deliberate half-measures:
   an unknown create-body key is dropped by the route whitelist. The permission
   broker remains the honest execution gate — a DSH-style bounded confinement is
   a separate future feature, per the Phase 0 verdict.
-- **The fake provider double is still named `claude`**, and the CLI-disk readers
-  (`readSubagentTranscript` / `parseSubagentLines`) now have only that double as a
-  consumer. Retiring both is one coordinated test-side refactor.
+- **The fake provider double is now `test`** (`server/__test-utils__/fake-test-provider.ts`,
+  follow-up commit): the manager/broker/route suites pin an arbitrary label the
+  seam never special-cases. The only remaining `'claude'` literals are the LEGACY
+  ones that must stay — the persistence remap, its tests, and the adopt
+  converter's provenance stamp. The CLI-JSONL readers (`readSubagentTranscript` /
+  `parseSubagentLines`) survive as that double's fixture backing; no production
+  path reads them.
 - **The notice and the MCP provenance box were retired in a follow-up**
   (`LockedFeatureNotice`, the `.locked-feature-notice` class and
   `--locked-feature-note-*` tokens; the "CLI-discovered" box deleted because

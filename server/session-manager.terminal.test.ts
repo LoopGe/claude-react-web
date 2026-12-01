@@ -33,17 +33,17 @@ vi.mock('./terminal-capability.js', () => ({ terminalCapability: mockCapability 
 // --- Provider-seam test double (the real claude provider is gone) ---------
 // The fake 'claude' double records every spawn so tests can assert NO spawn
 // happened for dormant-session terminal ops.
-import { mockHandles } from './__test-utils__/fake-claude-provider.js'
+import { mockHandles } from './__test-utils__/fake-test-provider.js'
 
 vi.mock('./providers/default-providers.js', async () => {
-  const { FakeClaudeProvider } = await import('./__test-utils__/fake-claude-provider.js')
+  const { FakeTestProvider } = await import('./__test-utils__/fake-test-provider.js')
   const { NativeProvider } = await import('./providers/native/native-provider.js')
   const { createNativeHostPorts } = await import('./providers/native-host-adapters.js')
   const { ProviderRegistry } = await import('./providers/registry.js')
   return {
     createDefaultProviders: (opts: { stateDir?: string; mpStore?: unknown; agentStore?: unknown; uploadStore?: unknown; taskOutputStore?: unknown } = {}) => {
       const registry = new ProviderRegistry()
-      registry.register(new FakeClaudeProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
+      registry.register(new FakeTestProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
       registry.register(new NativeProvider({
         stateDir: opts.stateDir,
         agentStore: opts.agentStore as never,
@@ -159,7 +159,7 @@ describe('SessionManager embedded terminal', () => {
     cwd = mkdtempSync(join(tmpdir(), 'crw-sm-terminal-cwd-'))
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store, defaultProvider: 'claude' })
+    sm = new SessionManager({ store, defaultProvider: 'test' })
     ptyModule.spawn = (...args) => {
       const p = realSpawn(...args)
       spawned.push(p)

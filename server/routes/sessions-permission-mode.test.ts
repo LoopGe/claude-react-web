@@ -214,7 +214,7 @@ describe('session create body validation (narrowCreateBody)', () => {
     const app = buildSessionRouter(sm as unknown as SessionManager, undefined, agentStore as never)
     const full = {
       // NewSessionDialog.submit
-      provider: 'claude',
+      provider: 'test',
       cwd: '/tmp/x',
       model: 'claude-sonnet-4-6',
       agent: 'reviewer',

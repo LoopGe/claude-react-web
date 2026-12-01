@@ -20,7 +20,7 @@ describe('sessions group', () => {
     store.upsert({
       id: 's1',
       title: 'hello',
-      provider: 'claude',
+      provider: 'native',
       createdAt: now,
       lastActivityAt: now,
       messageCount: 1,

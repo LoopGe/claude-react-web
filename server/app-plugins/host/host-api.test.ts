@@ -28,7 +28,7 @@ describe('SessionAdapter — permission gates', () => {
   let adapter: SessionAdapter
   // Minimal SessionManager stub exposing only the surfaces the adapter calls.
   const sm = {
-    listActivity: () => [{ sessionId: 's1', provider: 'claude', running: true, terminated: false, pendingTurns: 0, pendingPermissions: 0, lastActivityAt: 1, historyLength: 0 }],
+    listActivity: () => [{ sessionId: 's1', provider: 'native', running: true, terminated: false, pendingTurns: 0, pendingPermissions: 0, lastActivityAt: 1, historyLength: 0 }],
     getCachedContextUsage: (id: string) => (id === 's1' ? { totalTokens: 90_000, maxTokens: 100_000, rawMaxTokens: 100_000, percentage: 90, model: 'm' } : null),
     compact: async (id: string) => ({ id: `fresh-${id}` }),
   } as unknown as SessionManager

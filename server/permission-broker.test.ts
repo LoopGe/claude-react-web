@@ -29,12 +29,12 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
   }
   return {
     id: 'test-session',
-    provider: 'claude',
+    provider: 'test',
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
     pluginSubscribers: new Map(),
     handle: {
-      provider: 'claude',
+      provider: 'test',
       messages,
       enqueueUserMessage: vi.fn(),
       sendControlMessage: vi.fn(),
@@ -1763,7 +1763,7 @@ describe('memory-root exemption', () => {
 
   it('no memoryRoots (claude session): out-of-cwd Write behavior is unchanged (prompts)', async () => {
     const { own, outside } = await memoryLayout()
-    const session = makeFakeSession({ provider: 'claude', permissionMode: 'default', cwd: outside })
+    const session = makeFakeSession({ provider: 'test', permissionMode: 'default', cwd: outside })
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-claude-session'))
     expect(session.pending.size).toBe(1)

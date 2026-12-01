@@ -168,8 +168,8 @@ describe('history_read_context', () => {
 describe('history_list_sessions', () => {
   it('projects, filters by cwd, sorts by recency and caps', async () => {
     host.list.mockReturnValue([
-      { id: 'old', title: 'Old', cwd: '/repo', provider: 'claude', model: 'm', lastTurnAt: 10, lastActivityAt: 99, messageCount: 3 },
-      { id: 'new', title: 'New', cwd: '/other', provider: 'claude', lastActivityAt: 500, messageCount: 7 },
+      { id: 'old', title: 'Old', cwd: '/repo', provider: 'native', model: 'm', lastTurnAt: 10, lastActivityAt: 99, messageCount: 3 },
+      { id: 'new', title: 'New', cwd: '/other', provider: 'native', lastActivityAt: 500, messageCount: 7 },
       { id: 'mid', cwd: '/repo', lastTurnAt: 100, lastActivityAt: 100, messageCount: 1 },
     ])
     const r = await callTool('history_list_sessions', { cwd: '/repo', limit: 1 })

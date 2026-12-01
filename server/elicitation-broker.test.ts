@@ -16,12 +16,12 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
   }
   return {
     id: 'test-session',
-    provider: 'claude',
+    provider: 'test',
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
     pluginSubscribers: new Map(),
     handle: {
-      provider: 'claude',
+      provider: 'test',
       messages,
       enqueueUserMessage: vi.fn(),
       sendControlMessage: vi.fn(),

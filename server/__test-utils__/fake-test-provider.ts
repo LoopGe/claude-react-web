@@ -1,20 +1,18 @@
-// A MINIMAL test double for the provider seam, named 'claude' for historical
-// continuity with the manager-suite assertions (the real claude provider was
-// deleted in Phase 4 of the native-only removal). This is NOT a reimplementation
-// of the deleted provider: it exists so the SessionManager contract tests can
-// drive a controllable frame stream and input queue without the SDK package.
-// The provider-agnostic manager behavior (rings, broadcasts, tombstones,
-// op-lock, seq store, schedules, permissions, terminal, tasklist) is what these
-// tests pin; the double's name is an arbitrary label the manager never
-// special-cases (seam neutrality). Claude-specific SDK plumbing (env tier vars,
-// plugin-delivery threshold, CLI steering version gate, process-exit recovery)
-// is GONE with the real provider — those assertions live in the native suite or
-// are deleted, not replicated here.
+// A MINIMAL test double for the provider seam, registered as 'test'. It exists
+// so the SessionManager contract tests can drive a controllable frame stream and
+// input queue beside the REAL native provider (which the native-specific
+// describes use). The provider-agnostic manager behavior (rings, broadcasts,
+// tombstones, op-lock, seq store, schedules, permissions, terminal, tasklist) is
+// what these tests pin; 'test' is an arbitrary label the manager never
+// special-cases (seam neutrality). It is NOT a second shipped provider — the
+// claude provider was deleted in Phase 4 of the native-only removal, and its
+// SDK-specific plumbing is not replicated here.
 //
 // Host reads (transcript probe / history pages / resumable listing / subagent
-// transcripts) delegate to the SAME SDK-free host readers the real provider
-// used (history-reader / jsonl-cache / subagent-transcripts), backed by
-// injectable vi.fn mocks so tests control disk presence.
+// transcripts) delegate to the SDK-free host readers (history-reader /
+// jsonl-cache / subagent-transcripts), backed by injectable vi.fn mocks so tests
+// control disk presence. Those CLI-JSONL readers survive for this double's
+// fixtures — no production path reads them.
 
 import { vi } from 'vitest'
 import type { AgentMessage, AgentUserMessage } from '../agent-message.js'
@@ -182,8 +180,8 @@ export function createMockQuery(prompt: AsyncIterable<unknown>, options: Record<
 }
 
 // ── The handle the manager sees ──────────────────────────────────────────────
-export class FakeClaudeHandle implements ProviderSessionHandle {
-  readonly provider = 'claude'
+export class FakeTestHandle implements ProviderSessionHandle {
+  readonly provider = 'test'
   private isClosed = false
   constructor(
     private readonly q: MockQueryHandle & AsyncIterable<unknown>,
@@ -293,19 +291,19 @@ const CAPABILITIES: ProviderCapabilities = {
   hostAutoMemoryStore: false,
 }
 
-export interface FakeClaudeProviderOptions {
+export interface FakeTestProviderOptions {
   mpStore?: MpStore
   agentStore?: AgentDefinitionStore
 }
 
-export class FakeClaudeProvider implements AgentProvider {
-  readonly name = 'claude'
+export class FakeTestProvider implements AgentProvider {
+  readonly name = 'test'
   readonly capabilities = CAPABILITIES
   readonly subagentTranscripts = {
     listSubagents: (ref: ProviderSessionRef): Promise<string[]> => fakeSdkMocks.listSubagents(ref.id, { dir: ref.cwd }),
     readTranscript: (ref: ProviderSessionRef, agentId: string): Promise<unknown[]> => readSubagentTranscript(ref.id, agentId),
   }
-  constructor(private readonly opts: FakeClaudeProviderOptions = {}) {}
+  constructor(private readonly opts: FakeTestProviderOptions = {}) {}
 
   createSession(opts: CreateSessionOptions): ProviderSessionHandle {
     // Record the spawn options the manager passed (passthrough) plus the
@@ -345,7 +343,7 @@ export class FakeClaudeProvider implements AgentProvider {
     // re-applies post-spawn through the flag-settings layer (spawn-time values
     // are never null — nulls only arrive via the live route).
     if (opts.memory) void q.applyFlagSettings({ ...opts.memory })
-    return new FakeClaudeHandle(q, input, abortController)
+    return new FakeTestHandle(q, input, abortController)
   }
 
   async getSessionInfo(id: string, opts?: { dir?: string }): Promise<ResumableSession | undefined> {

@@ -113,7 +113,7 @@ describe('mp-ops', () => {
     const sm = {
       list: () => [
         { id: 'nat', running: true, provider: 'native' },
-        { id: 'cl', running: true, provider: 'claude' },
+        { id: 'cl', running: true, provider: 'test' },
         { id: 'nat-sleep', running: false, provider: 'native' },
       ],
       togglePlugin: vi.fn(async () => ({})),
@@ -139,7 +139,7 @@ describe('mp-ops', () => {
     const sm = {
       list: () => [
         { id: 'nat-bad', running: true, provider: 'native' },
-        { id: 'cl', running: true, provider: 'claude' },
+        { id: 'cl', running: true, provider: 'test' },
         { id: 'nat-ok', running: true, provider: 'native' },
       ],
       togglePlugin: vi.fn(async () => ({})),
@@ -231,7 +231,7 @@ describe('mp-ops', () => {
       const sm = {
         list: () => [
           { id: 'nat', running: true, provider: 'native' },
-          { id: 'cl', running: true, provider: 'claude' },
+          { id: 'cl', running: true, provider: 'test' },
         ],
         togglePlugin: vi.fn(async () => ({})),
         reloadPlugins: vi.fn(async () => ({})),

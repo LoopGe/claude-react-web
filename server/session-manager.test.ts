@@ -39,7 +39,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 // Provider-seam test double (the real claude provider was deleted in Phase 4).
 // mockHandles / the disk-presence mocks now live in the helper; the manager
 // contract tests drive the double's controllable frame stream.
-import { mockHandles, type MockQueryHandle, fakeSdkMocks, resetFakeSdkMocks } from './__test-utils__/fake-claude-provider.js'
+import { mockHandles, type MockQueryHandle, fakeSdkMocks, resetFakeSdkMocks } from './__test-utils__/fake-test-provider.js'
 
 // Default mock: pretend every session's transcript file is present on
 // disk. fork()/resume() probe this via `getSessionInfo({ dir })` to
@@ -84,19 +84,19 @@ vi.mock('./sdk-tools/app-tools.js', () => ({
   buildAppToolsServer: vi.fn((cwd: string) => ({ type: 'sdk', name: 'git-tools', instance: { cwd } })),
 }))
 
-// Register the fake 'claude' double + the REAL native provider as the default
+// Register the fake 'test' double + the REAL native provider as the default
 // registry, so the manager contract tests drive the double while the
 // native-specific describes (captureNativeRequests / smNativeDefault) keep
 // real native. The SDK package is gone — nothing mocks it anymore.
 vi.mock('./providers/default-providers.js', async () => {
-  const { FakeClaudeProvider } = await import('./__test-utils__/fake-claude-provider.js')
+  const { FakeTestProvider } = await import('./__test-utils__/fake-test-provider.js')
   const { NativeProvider } = await import('./providers/native/native-provider.js')
   const { createNativeHostPorts } = await import('./providers/native-host-adapters.js')
   const { ProviderRegistry } = await import('./providers/registry.js')
   return {
     createDefaultProviders: (opts: { mpStore?: unknown; agentStore?: unknown; stateDir?: string; uploadStore?: unknown; taskOutputStore?: unknown; mcpStore?: unknown } = {}) => {
       const registry = new ProviderRegistry()
-      registry.register(new FakeClaudeProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
+      registry.register(new FakeTestProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
       registry.register(new NativeProvider({
         stateDir: opts.stateDir,
         agentStore: opts.agentStore as never,
@@ -194,7 +194,7 @@ import { SessionManager, resolveConfiguredModel, backfillSubagentCompletions, me
 import { FILE_REFERENCE_GUIDANCE } from './file-reference-guidance.js'
 import { ensureWorktreeForResume } from './session-worktree.js'
 import type { Session } from './session-types.js'
-import { FakeClaudeHandle as ClaudeSessionHandle } from './__test-utils__/fake-claude-provider.js'
+import { FakeTestHandle as ClaudeSessionHandle } from './__test-utils__/fake-test-provider.js'
 import { SessionStore } from './persistence.js'
 import { resolveMemoryRoots } from './providers/native-host-auto-memory.js'
 import { AgentDefinitionStore } from './agent-definition-store.js'
@@ -453,7 +453,7 @@ describe('SessionManager', () => {
     // Short model-switch retry delay (same idea as deleteLockMaxWaitMs in the
     // op-lock suite): the retry path is exercised here, and the production
     // 1.5s wait would slow the suite without adding signal.
-    sm = new SessionManager({ defaultProvider: 'claude', store, modelSwitchRetryDelayMs: 5 })
+    sm = new SessionManager({ defaultProvider: 'test', store, modelSwitchRetryDelayMs: 5 })
   })
 
   afterEach(async () => {
@@ -590,11 +590,11 @@ describe('SessionManager', () => {
       const before = defaultConfig.authToken
       try {
         __setConfigForTest({ authToken: 'tok' })
-        const pinnedClaude = new SessionManager({ store, defaultProvider: 'claude', modelSwitchRetryDelayMs: 5 })
+        const pinnedTest = new SessionManager({ store, defaultProvider: 'test', modelSwitchRetryDelayMs: 5 })
         try {
-          expect(smDefaultProvider(pinnedClaude)).toBe('claude')
+          expect(smDefaultProvider(pinnedTest)).toBe('test')
         } finally {
-          await pinnedClaude.shutdown()
+          await pinnedTest.shutdown()
         }
         __setConfigForTest({ authToken: '' })
         const pinnedNative = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
@@ -609,7 +609,7 @@ describe('SessionManager', () => {
     })
 
     it('runStructured follows the effective default (native)', async () => {
-      const claude = structuredProvider('claude')
+      const claude = structuredProvider('test')
       const native = structuredProvider('native')
       const registry = new ProviderRegistry()
       registry.register(claude.provider)
@@ -639,7 +639,7 @@ describe('SessionManager', () => {
         getSessionInfo: async (id) => ({ sessionId: id, cwd: TEST_CWD, lastModified: 1234, createdAt: 1000, known: false, running: false, terminated: false }),
       })
       const registry = new ProviderRegistry()
-      registry.register(claimant('claude'))
+      registry.register(claimant('test'))
       registry.register(claimant('native'))
       const adopter = new SessionManager({ store, providers: registry, modelSwitchRetryDelayMs: 5 })
       const adopt = (id: string) =>
@@ -677,13 +677,13 @@ describe('SessionManager', () => {
     })
     function claudeMeta(id: string) {
       return {
-        id, provider: 'claude', cwd: TEST_CWD, createdAt: 1, lastActivityAt: 1,
+        id, provider: 'test', cwd: TEST_CWD, createdAt: 1, lastActivityAt: 1,
         lastTurnAt: 1, messageCount: 1, terminated: false, mcpServerNames: [],
       }
     }
     const adopt = async (m: unknown) => {
       // Adoption only migrates when the effective default is native; the outer
-      // contract sm is pinned to the 'claude' double, so probe with a
+      // contract sm is pinned to the 'test' double, so probe with a
       // native-default manager over the same store.
       const nativeSm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
       try {
@@ -717,8 +717,8 @@ describe('SessionManager', () => {
       try {
         __setConfigForTest({ authToken: '' })
         const kept = await adopt(store.get(id))
-        expect(kept.provider).toBe('claude')
-        expect(store.get(id)?.provider).toBe('claude')
+        expect(kept.provider).toBe('test')
+        expect(store.get(id)?.provider).toBe('test')
         expect(await hasNativeSessionLog(store.getDir(), id)).toBe(false)
       } finally {
         __setConfigForTest({ authToken: before })
@@ -733,7 +733,7 @@ describe('SessionManager', () => {
       try {
         __setConfigForTest({ authToken: 'tok' })
         const kept = await adopt(store.get(id))
-        expect(kept.provider).toBe('claude')
+        expect(kept.provider).toBe('test')
         expect(await hasNativeSessionLog(store.getDir(), id)).toBe(false)
       } finally {
         __setConfigForTest({ authToken: before })
@@ -756,14 +756,14 @@ describe('SessionManager', () => {
       // `this.defaultProvider` (the explicit override) keeps this manager from
       // migrating its claude-pinned deployment's sessions. Regression guard
       // for the delegation in adoptToNativeIfPossible.
-      const pinned = new SessionManager({ store, defaultProvider: 'claude', modelSwitchRetryDelayMs: 5 })
+      const pinned = new SessionManager({ store, defaultProvider: 'test', modelSwitchRetryDelayMs: 5 })
       try {
         __setConfigForTest({ authToken: 'tok' })
         const kept = await (pinned as unknown as {
           adoptToNativeIfPossible(m: unknown): Promise<{ provider?: string }>
         }).adoptToNativeIfPossible(store.get(id))
-        expect(kept.provider).toBe('claude')
-        expect(store.get(id)?.provider).toBe('claude')
+        expect(kept.provider).toBe('test')
+        expect(store.get(id)?.provider).toBe('test')
         expect(await hasNativeSessionLog(store.getDir(), id)).toBe(false)
       } finally {
         __setConfigForTest({ authToken: before })
@@ -780,14 +780,14 @@ describe('SessionManager', () => {
       }
     }
 
-    it('tokenless resume of a claude session still rides claude (no setup gate)', async () => {
+    it('tokenless resume of a non-native session still rides its provider (no setup gate)', async () => {
       const before = defaultConfig.authToken
       const id = randomUUID()
-      store.upsert(metaWith(id, 'claude') as never)
+      store.upsert(metaWith(id, 'test') as never)
       try {
         __setConfigForTest({ authToken: '' })
         const info = await sm.resume(id)
-        expect(info.provider).toBe('claude')
+        expect(info.provider).toBe('test')
       } finally {
         __setConfigForTest({ authToken: before })
       }
@@ -981,7 +981,7 @@ describe('SessionManager', () => {
 
         // A second manager over the same store IS the restart case: the
         // session is dormant, so only the persisted pin can resolve it.
-        const restarted = new SessionManager({ defaultProvider: 'claude', store })
+        const restarted = new SessionManager({ defaultProvider: 'test', store })
         expect(restarted.auxTargetFor(info.id, 'recap')).toMatchObject({
           model: 'vendor/big', baseUrl: 'https://gw-B', authToken: 'sk-B',
         })
@@ -1703,7 +1703,7 @@ describe('SessionManager', () => {
     })
 
     it('subagent volume evicts only subagent frames — the main ring is untouched', async () => {
-      const smSmall = new SessionManager({ defaultProvider: 'claude', store, historyCap: 3, subagentHistoryCap: 2 })
+      const smSmall = new SessionManager({ defaultProvider: 'test', store, historyCap: 3, subagentHistoryCap: 2 })
       const info = await smSmall.create({})
       const h = mockHandles.at(-1)!
       // Fill the main ring to its cap…
@@ -1779,7 +1779,7 @@ describe('SessionManager', () => {
     })
 
     it('forwards an explicit forwardSubagentText: false override', async () => {
-      const smOff = new SessionManager({ defaultProvider: 'claude', store, forwardSubagentText: false })
+      const smOff = new SessionManager({ defaultProvider: 'test', store, forwardSubagentText: false })
       await smOff.create({})
       expect(mockHandles.at(-1)!.options.forwardSubagentText).toBe(false)
       await smOff.shutdown()
@@ -2240,14 +2240,14 @@ describe('SessionManager', () => {
     expect(store.get(info.id)?.model).toBe(FULL)
   })
 
-  it('resume() caps a claude seed page at historyCap — the subagent budget is native-only', async () => {
+  it('resume() caps a non-native seed page at historyCap — the subagent budget is native-only', async () => {
     // The wider seed page exists to stop sidechain lines crowding main-thread
     // messages out of a NATIVE log's page tail. A claude page has no
     // sidechain lines, so widening it only changes where the page starts —
     // and a CLI-adopted session with no persisted model resolves its resume
     // model from the page's FIRST assistant frame, so a page that reaches
     // back before a mid-session model switch resumes on the older model.
-    const capped = new SessionManager({ defaultProvider: 'claude', store, historyCap: 7, subagentHistoryCap: 3 })
+    const capped = new SessionManager({ defaultProvider: 'test', store, historyCap: 7, subagentHistoryCap: 3 })
     try {
       const info = await capped.create({ cwd: TEST_CWD })
       capped.send(info.id, 'hi')
@@ -2271,7 +2271,7 @@ describe('SessionManager', () => {
         expect(limits.length).toBeGreaterThan(0)
         // 7, not 7 + 3: the native budget must not leak into the claude arm.
         expect(limits.every((limit) => limit === 7)).toBe(true)
-        expect(readPage).toHaveBeenCalledWith('claude', info.id, { limit: 7 })
+        expect(readPage).toHaveBeenCalledWith('test', info.id, { limit: 7 })
       } finally {
         readPage.mockRestore()
       }
@@ -3086,8 +3086,8 @@ describe('SessionManager', () => {
         await sm.shutdown()
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
-        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'test' })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           expect(win.generation).toBe(1)
@@ -3119,8 +3119,8 @@ describe('SessionManager', () => {
         await sm.shutdown()
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
-        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'test' })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           expect(win.generation).toBe(0)
@@ -3168,8 +3168,8 @@ describe('SessionManager', () => {
         await sm.shutdown()
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
-        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'test' })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           expect(win.generation).toBe(genAfter)
@@ -3229,8 +3229,8 @@ describe('SessionManager', () => {
         // Restart: a fresh manager must complete the interrupted reset.
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
-        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'test' })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           expect(win.generation).toBe(1)
@@ -4089,7 +4089,7 @@ describe('SessionManager', () => {
     expect(activity).toHaveLength(1)
     expect(activity[0]).toMatchObject({
       sessionId: info.id,
-      provider: 'claude',
+      provider: 'test',
       cwd: TEST_CWD,
       model: 'test-model',
       running: true,
@@ -6657,7 +6657,7 @@ describe('SessionManager', () => {
         Object.entries(defs).filter(([, d]) => d.enabled).map(([n]) => [n, { description: n }]),
       ),
     } as unknown as AgentDefinitionStore
-    const sm2 = new SessionManager({ defaultProvider: 'claude', store, agentStore })
+    const sm2 = new SessionManager({ defaultProvider: 'test', store, agentStore })
     try {
       // create with a start-as agent → SDK receives Options.agent, meta persists it
       const info = await sm2.create({ model: 'test-model', agent: 'reviewer' })
@@ -7822,7 +7822,7 @@ describe('SessionManager', () => {
       terminated: false,
       lastTurnAt: 1,
     })
-    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore: legacyAgentStore() })
+    sm = new SessionManager({ defaultProvider: 'test', store, agentStore: legacyAgentStore() })
     const requests = captureNativeRequests(sm)
 
     const info = await sm.resume(id)
@@ -7859,7 +7859,7 @@ describe('SessionManager', () => {
       terminated: false,
       lastTurnAt: 1,
     })
-    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore: legacyAgentStore() })
+    sm = new SessionManager({ defaultProvider: 'test', store, agentStore: legacyAgentStore() })
     const requests = captureNativeRequests(sm)
 
     const info = await sm.fork(id)
@@ -7896,7 +7896,7 @@ describe('SessionManager', () => {
       terminated: false,
       lastTurnAt: 1,
     })
-    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore: legacyAgentStore() })
+    sm = new SessionManager({ defaultProvider: 'test', store, agentStore: legacyAgentStore() })
 
     const info = await sm.resume(id)
 
@@ -7930,7 +7930,7 @@ describe('SessionManager', () => {
     const agentStore = {
       get: (name: string) => name === 'reviewer' ? definition : undefined,
     } as unknown as AgentDefinitionStore
-    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore })
+    sm = new SessionManager({ defaultProvider: 'test', store, agentStore })
     const info = await sm.create({
       provider: 'native',
       cwd: TEST_CWD,
@@ -7983,7 +7983,7 @@ describe('SessionManager', () => {
     const agentStore = {
       get: (name: string) => name === 'reviewer' ? definition : undefined,
     } as unknown as AgentDefinitionStore
-    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore })
+    sm = new SessionManager({ defaultProvider: 'test', store, agentStore })
     const created = await sm.create({
       provider: 'native',
       cwd: TEST_CWD,
@@ -8085,7 +8085,7 @@ describe('SessionManager', () => {
     const agentStore = {
       get: (name: string) => name === 'reviewer' ? definition : undefined,
     } as unknown as AgentDefinitionStore
-    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore })
+    sm = new SessionManager({ defaultProvider: 'test', store, agentStore })
     const info = await sm.create({
       provider: 'native', cwd: TEST_CWD, agent: 'reviewer', permissionMode: initial,
     })
@@ -8136,7 +8136,7 @@ describe('SessionManager', () => {
     const agentStore = {
       get: (name: string) => name === 'reviewer' ? definition : undefined,
     } as unknown as AgentDefinitionStore
-    sm = new SessionManager({ defaultProvider: 'claude', store, agentStore })
+    sm = new SessionManager({ defaultProvider: 'test', store, agentStore })
     const info = await sm.create({
       provider: 'native', cwd: TEST_CWD, agent: 'reviewer', permissionMode: 'default',
     })
@@ -8558,12 +8558,12 @@ describe('SessionManager', () => {
 
       const claudeRow = list.find((s) => s.sessionId === claude.id)
       expect(claudeRow).toBeDefined()
-      expect(claudeRow!.provider).toBe('claude')
+      expect(claudeRow!.provider).toBe('test')
       expect(claudeRow!.known).toBe(true)
 
       const cliRow = list.find((s) => s.sessionId === 'cli-only')
       expect(cliRow).toBeDefined()
-      expect(cliRow!.provider).toBe('claude')
+      expect(cliRow!.provider).toBe('test')
       expect(cliRow!.known).toBe(false)
 
       // No cross-annotation: the ONLY native-badged row is the native session,
@@ -8658,11 +8658,11 @@ describe('SessionManager', () => {
 
         const info = await smNativeDefault.resume('cli-orphan', { allowAdopt: true })
         expect(info.id).toBe('cli-orphan')
-        expect(info.provider).toBe('claude')
+        expect(info.provider).toBe('test')
         expect(info.running).toBe(true)
         // Adopted under the OWNING provider, so later resume/fork/clear stay
         // on it (provider is pinned in the persisted meta).
-        expect(store.get('cli-orphan')?.provider).toBe('claude')
+        expect(store.get('cli-orphan')?.provider).toBe('test')
         const handle = mockHandles[mockHandles.length - 1]
         expect(handle.options.resume).toBe('cli-orphan')
       } finally {
@@ -8851,7 +8851,7 @@ describe('SessionManager', () => {
         id: info.id,
         phase: 'live',
         // Unknown/older metas default to claude; a fresh create persists it.
-        provider: 'claude',
+        provider: 'test',
         running: true,
         terminated: false,
         pendingTurns: 0,
@@ -9618,7 +9618,7 @@ describe('SessionManager', () => {
       )).toBe(true)
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
       try {
         const reloaded = await sm2.getTranscriptWindow(info.id)
         expect(reloaded.messages.map((m) => m.seq)).toEqual([1, 2])
@@ -9685,7 +9685,7 @@ describe('SessionManager', () => {
       // space stays stable.
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
       try {
         const reloaded = await sm2.getTranscriptWindow(info.id)
         expect(reloaded.messages.map((m) => (m.msg as { uuid?: string }).uuid)).toEqual([derived(0), derived(1), derived(2)])
@@ -9726,7 +9726,7 @@ describe('SessionManager', () => {
 
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
         try {
           const reloaded = await sm2.getTranscriptWindow(info.id)
           // Provider order, NOT the tail-displaced live order [A, N, R].
@@ -9808,7 +9808,7 @@ describe('SessionManager', () => {
 
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
         try {
           const reloaded = await sm2.getTranscriptWindow(info.id)
           expect(reloaded.messages.map((m) => (m.msg as { uuid?: string }).uuid)).toEqual([
@@ -9959,8 +9959,8 @@ describe('SessionManager', () => {
         appendFileSync(sidecarPath, corruptBatch.map((r) => JSON.stringify(r)).join('\n') + '\n')
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
-        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'test' })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           const uuids = win.messages.map((m) => (m.msg as { uuid?: string }).uuid)
@@ -10016,8 +10016,8 @@ describe('SessionManager', () => {
         writeFileSync(sidecarPath, raw)
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        store2.upsert({ ...store2.get(info.id)!, provider: 'claude' })
-        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+        store2.upsert({ ...store2.get(info.id)!, provider: 'test' })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(info.id)
           const uuids = win.messages.map((m) => (m.msg as { uuid?: string }).uuid)
@@ -10143,7 +10143,7 @@ describe('SessionManager', () => {
         // the copied `v` rows through the FORK's (bridged) prompt-uuid store.
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(forked.id)
           // The regression: without the bridge (or with the live echo wiping
@@ -10234,7 +10234,7 @@ describe('SessionManager', () => {
         )
         const store2 = new SessionStore({ stateDir: dir })
         await store2.load()
-        const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
         try {
           const win = await sm2.getTranscriptWindow(forked.id)
           expect(win.totalCount).toBe(2)
@@ -10356,7 +10356,7 @@ describe('SessionManager', () => {
       // committed generation history, not from in-memory state.
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
       try {
         await sm2.getTranscriptWindow(info.id)
         expect(sm2.transcriptRequiresOrderedRebase(info.id)).toBe(true)
@@ -12192,7 +12192,7 @@ describe('SessionManager', () => {
     })
 
     it('#12: durable admission gate is a safe no-op without a configured store dir', async () => {
-      const sm2 = new SessionManager({ defaultProvider: 'claude',})
+      const sm2 = new SessionManager({ defaultProvider: 'test',})
       try {
         // Holder absent + no store dir → no durable sidecar can exist → no throw.
         await expect((sm2 as unknown as { assertRebuildAdmissionDurable(id: string): Promise<void> }).assertRebuildAdmissionDurable('unknown-id')).resolves.toBeUndefined()
@@ -12559,7 +12559,7 @@ describe('SessionManager', () => {
       // The process dies: drop all in-memory state and bring up a FRESH manager
       // over the same store (no in-memory carryover — only the durable sidecar).
       await sm.unload(info.id)
-      const sm2 = new SessionManager({ defaultProvider: 'claude', store })
+      const sm2 = new SessionManager({ defaultProvider: 'test', store })
       // Call-through spy: count fires AND capture the promise so the assertions
       // wait for the durable commit + resume to settle (no fsync race).
       const realExec2 = sm2.quiesceAndRebuild.bind(sm2)
@@ -12847,7 +12847,7 @@ describe('SessionManager', () => {
       expect(await waitFor(async () => (await new TranscriptSidecar(dir, info.id).load()).some((r) => r.evicted === true))).toBe(true)
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
       try {
         await sm2.getTranscriptWindow(info.id)
         expect(sm2.transcriptEpochs(info.id).tombstoneEpoch).toBeGreaterThanOrEqual(epochBefore)
@@ -12957,7 +12957,7 @@ describe('SessionManager', () => {
       await sm.shutdown()
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
       try {
         expect(await sm2.evictTranscript(info.id, [userUuid])).toEqual([0])
         const win = await sm2.getTranscriptWindow(info.id)
@@ -13331,7 +13331,7 @@ describe('SessionManager', () => {
 
     it('delete(X) still resolves while a setter is wedged on a control request that never answers', async () => {
       await sm.shutdown()
-      sm = new SessionManager({ defaultProvider: 'claude', store, deleteLockMaxWaitMs: 50 })
+      sm = new SessionManager({ defaultProvider: 'test', store, deleteLockMaxWaitMs: 50 })
       const info = await sm.create({ cwd: dir, model: 'm1' })
       const h = mockHandles.at(-1)!
       h.setModel.mockImplementationOnce(() => new Promise<never>(() => { /* CLI never answers */ }))
@@ -13359,14 +13359,14 @@ describe('SessionManager', () => {
 
   describe('global attachment search segments', () => {
     function managerWithHistory(messages: Array<Record<string, unknown>>): SessionManager {
-      const info = { id: 's-search', title: 'Search', cwd: TEST_CWD, provider: 'claude', lastTurnAt: 10, lastActivityAt: 10 }
+      const info = { id: 's-search', title: 'Search', cwd: TEST_CWD, provider: 'test', lastTurnAt: 10, lastActivityAt: 10 }
       const provider = { readHistoryEntries: async () => messages.map((message, index) => ({ index, message })) }
       return {
         list: () => [info],
         sessions: new Map(),
         store: undefined,
-        providers: new Map([['claude', provider]]),
-        defaultProvider: 'claude',
+        providers: new Map([['test', provider]]),
+        defaultProvider: 'test',
         searchMessages: SessionManager.prototype.searchMessages,
       } as unknown as SessionManager
     }
@@ -13408,7 +13408,7 @@ describe('SessionManager', () => {
             { type: 'file', attachment: { id: 'upload-1', name: 'report.pdf', size: 42, digest: 'a'.repeat(64) } },
           ] } })],
         ]),
-        defaultProvider: 'claude',
+        defaultProvider: 'test',
         searchMessages: SessionManager.prototype.searchMessages,
       } as unknown as SessionManager
 
@@ -13526,7 +13526,7 @@ describe('SessionManager', () => {
       expect(s1.tasks.get('t2')?.description).not.toBe('STALE')
     })
 
-    const respawnWithTasks = async (provider: 'native' | 'claude', records: TaskRecordUi[]) => {
+    const respawnWithTasks = async (provider: 'native' | 'test', records: TaskRecordUi[]) => {
       const info = await sm.create({ provider, cwd: TEST_CWD, model: 'test-model' })
       // Simulate records left by a previous process: spawn cleanly first, then
       // seed the sidecar before a fresh manager resumes from the same state dir.
@@ -13535,7 +13535,7 @@ describe('SessionManager', () => {
       await new TaskResultStore(dir).save(info.id, records)
       const restartedStore = new SessionStore({ stateDir: dir })
       await restartedStore.load()
-      const restarted = new SessionManager({ defaultProvider: 'claude', store: restartedStore, modelSwitchRetryDelayMs: 5 })
+      const restarted = new SessionManager({ defaultProvider: 'test', store: restartedStore, modelSwitchRetryDelayMs: 5 })
       try {
         await restarted.resume(info.id)
       } catch (err) {
@@ -13827,7 +13827,7 @@ describe('mergeMcpServers', () => {
       createdAt: 1, updatedAt: 1,
     })
     await mcpStore.flush()
-    sm = new SessionManager({ defaultProvider: 'claude', store, mcpConfigStore: mcpStore })
+    sm = new SessionManager({ defaultProvider: 'test', store, mcpConfigStore: mcpStore })
   })
 
   afterEach(async () => {
@@ -13913,7 +13913,7 @@ describe('MCP re-spawn semantics', () => {
       createdAt: 1, updatedAt: 1,
     })
     await mcpStore.flush()
-    sm = new SessionManager({ defaultProvider: 'claude', store, mcpConfigStore: mcpStore })
+    sm = new SessionManager({ defaultProvider: 'test', store, mcpConfigStore: mcpStore })
   })
 
   afterEach(async () => {
@@ -14090,7 +14090,7 @@ describe('plugin subset selection', () => {
     })
     mpStore.setEnabled('plugA', 'mp1', true)
     mpStore.setEnabled('plugB', 'mp1', true)
-    sm = new SessionManager({ defaultProvider: 'claude', store, mpStore })
+    sm = new SessionManager({ defaultProvider: 'test', store, mpStore })
   })
 
   afterEach(async () => {
@@ -14258,7 +14258,7 @@ describe('plugin subset selection', () => {
     // anyway (applyStandardQueryOpts guards on mpStore) — materializing would
     // record a lie.
     mockHandles.length = 0
-    const smNoMp = new SessionManager({ defaultProvider: 'claude', store })
+    const smNoMp = new SessionManager({ defaultProvider: 'test', store })
     try {
       const info = await smNoMp.create({ cwd: dir } as any)
       await smNoMp.togglePlugin(info.id, MpStore.keyOf('plugA', 'mp1'), false, { materialize: true })
@@ -14311,7 +14311,7 @@ describe('native plugin toggle (capability flip)', () => {
     })
     mpStore.setEnabled('plugA', 'mp1', true)
     mpStore.setEnabled('plugB', 'mp1', true)
-    sm = new SessionManager({ defaultProvider: 'claude', store, mpStore })
+    sm = new SessionManager({ defaultProvider: 'test', store, mpStore })
   })
 
   afterEach(async () => {
@@ -14413,7 +14413,7 @@ describe('provider control-op error wrapping', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ defaultProvider: 'claude', store })
+    sm = new SessionManager({ defaultProvider: 'test', store })
   })
 
   afterEach(async () => {
@@ -14550,7 +14550,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       createdAt: 1, updatedAt: 1,
     })
     await mcpStore.flush()
-    sm = new SessionManager({ defaultProvider: 'claude', store, mcpConfigStore: mcpStore })
+    sm = new SessionManager({ defaultProvider: 'test', store, mcpConfigStore: mcpStore })
   })
 
   afterEach(async () => {
@@ -14598,7 +14598,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     expect(result).toEqual(['agent-1', 'agent-2'])
   })
 
-  it.each(['claude', 'native'] as const)('uses the %s provider reader for live and metadata-only sessions', async (providerName) => {
+  it.each(['test', 'native'] as const)('uses the %s provider reader for live and metadata-only sessions', async (providerName) => {
     const info = await sm.create({ provider: providerName, cwd: TEST_CWD })
     const provider = subagentProviderForTest(sm, providerName)
     provider.capabilities.supportsSubagentTranscripts = true
@@ -14714,7 +14714,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
 
   it('returns 501 when a capable provider has no subagent reader', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
-    subagentProviderForTest(sm, 'claude').subagentTranscripts = undefined
+    subagentProviderForTest(sm, 'test').subagentTranscripts = undefined
 
     expect(() => sm.resolveSubagentTranscriptProvider(info.id)).toThrowError(expect.objectContaining({ status: 501 }))
     await expect(sm.listSubagents(info.id)).rejects.toMatchObject({ status: 501 })
@@ -15224,7 +15224,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     // same, so the session churns through the whole MAX_AUTO_RESUME budget
     // (~0.7s apart, observed in the field) and dies with 'query_ended'.
     it('does not cascade re-spawns when autoResume is enabled', async () => {
-      sm = new SessionManager({ defaultProvider: 'claude', store, autoResume: true })
+      sm = new SessionManager({ defaultProvider: 'test', store, autoResume: true })
       const info = await sm.create({ cwd: TEST_CWD, model: 'm1' })
       await sm.send(info.id, 'hi')
       mockHandles[0].emit({
@@ -15447,7 +15447,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       // the sidecar — the withdrawn prompt must NOT reappear.
       const store2 = new SessionStore({ stateDir: dir })
       await store2.load()
-      const sm2 = new SessionManager({ defaultProvider: 'claude', store: store2 })
+      const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
       try {
         const reloaded = await sm2.getTranscriptWindow(info.id)
         expect(reloaded.messages.map((m) => (m.msg as { uuid?: string }).uuid)).not.toContain(queuedUuids[0])
@@ -15874,7 +15874,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       // Ring cap 2: the kept prefix below is 5 frames, so any seed built from
       // the ring (or a capped tail page) drops the oldest kept messages and
       // Y's transcript starts mid-conversation.
-      const smSmall = new SessionManager({ defaultProvider: 'claude', store, historyCap: 2, subagentHistoryCap: 2 })
+      const smSmall = new SessionManager({ defaultProvider: 'test', store, historyCap: 2, subagentHistoryCap: 2 })
       try {
         const info = await smSmall.create({ cwd: dir })
         const h0 = mockHandles.at(-1)!
@@ -16326,7 +16326,7 @@ describe('resolveConfiguredModel with a profile modelList', () => {
 describe('cliDebug resolution', () => {
   it('resolves the effective cliDebug as session override ?? global default', () => {
     // defaultConfig.cliDebug = false (the DEFAULTS default)
-    const smLocal = new SessionManager({ defaultProvider: 'claude', store: new SessionStore({ stateDir: makeTmpDir() }) })
+    const smLocal = new SessionManager({ defaultProvider: 'test', store: new SessionStore({ stateDir: makeTmpDir() }) })
     const sess = { cliDebug: undefined } as Session
     // No override → false (global default)
     expect((smLocal as unknown as { resolveCliDebug(s: Session): boolean }).resolveCliDebug(sess)).toBe(false)
@@ -16343,7 +16343,7 @@ describe('cliDebug persistence', () => {
   it('writeStore round-trips cliDebug', async () => {
     const dir = makeTmpDir()
     const store = new SessionStore({ stateDir: dir })
-    const smLocal = new SessionManager({ defaultProvider: 'claude', store })
+    const smLocal = new SessionManager({ defaultProvider: 'test', store })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     // Initially undefined (session-level default)
     expect(store.get(info.id)?.cliDebug).toBeUndefined()
@@ -16361,7 +16361,7 @@ describe('setCliDebug', () => {
   it('sets per-session cliDebug to true and persists', async () => {
     const storeLocal = new SessionStore({ stateDir: makeTmpDir() })
     await storeLocal.load()
-    const smLocal = new SessionManager({ defaultProvider: 'claude', store: storeLocal })
+    const smLocal = new SessionManager({ defaultProvider: 'test', store: storeLocal })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     const result = await smLocal.setCliDebug(info.id, { cliDebug: true })
     expect(result.cliDebug.perSession).toBe(true)
@@ -16373,7 +16373,7 @@ describe('setCliDebug', () => {
   it('clears per-session cliDebug with null and persists', async () => {
     const storeLocal = new SessionStore({ stateDir: makeTmpDir() })
     await storeLocal.load()
-    const smLocal = new SessionManager({ defaultProvider: 'claude', store: storeLocal })
+    const smLocal = new SessionManager({ defaultProvider: 'test', store: storeLocal })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     await smLocal.setCliDebug(info.id, { cliDebug: true })
     const result = await smLocal.setCliDebug(info.id, { cliDebug: null })
@@ -16383,7 +16383,7 @@ describe('setCliDebug', () => {
   })
 
   it('throws 400 when cliDebug is missing from body', async () => {
-    const smLocal = new SessionManager({ defaultProvider: 'claude', store: new SessionStore({ stateDir: makeTmpDir() }) })
+    const smLocal = new SessionManager({ defaultProvider: 'test', store: new SessionStore({ stateDir: makeTmpDir() }) })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     await expect(smLocal.setCliDebug(info.id, {})).rejects.toThrow(/cliDebug.*required/)
   })
@@ -16391,7 +16391,7 @@ describe('setCliDebug', () => {
 
 describe('getDiagnostics', () => {
   it('returns the expected diagnostics shape', async () => {
-    const smLocal = new SessionManager({ defaultProvider: 'claude', store: new SessionStore({ stateDir: makeTmpDir() }) })
+    const smLocal = new SessionManager({ defaultProvider: 'test', store: new SessionStore({ stateDir: makeTmpDir() }) })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     const result = await smLocal.getDiagnostics(info.id)
     expect(result.cliDebug).toEqual({ global: false, perSession: undefined, effective: false })
@@ -16400,7 +16400,7 @@ describe('getDiagnostics', () => {
   })
 
   it('reflects per-session override in effective', async () => {
-    const smLocal = new SessionManager({ defaultProvider: 'claude', store: new SessionStore({ stateDir: makeTmpDir() }) })
+    const smLocal = new SessionManager({ defaultProvider: 'test', store: new SessionStore({ stateDir: makeTmpDir() }) })
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     await smLocal.setCliDebug(info.id, { cliDebug: true })
     const result = await smLocal.getDiagnostics(info.id)
@@ -16409,7 +16409,7 @@ describe('getDiagnostics', () => {
   })
 
   it('throws 404 for unknown session', async () => {
-    const smLocal = new SessionManager({ defaultProvider: 'claude', store: new SessionStore({ stateDir: makeTmpDir() }) })
+    const smLocal = new SessionManager({ defaultProvider: 'test', store: new SessionStore({ stateDir: makeTmpDir() }) })
     await expect(smLocal.getDiagnostics('nonexistent')).rejects.toThrow(/not found/)
   })
 })
@@ -16427,7 +16427,7 @@ describe('setAgent (mid-session persona switch)', () => {
     const sessionStore = new SessionStore({ stateDir: makeTmpDir() })
     await sessionStore.load()
     const agentStore = await makeAgentStore()
-    const smLocal = new SessionManager({ defaultProvider: 'claude', store: sessionStore, agentStore })
+    const smLocal = new SessionManager({ defaultProvider: 'test', store: sessionStore, agentStore })
     return { sessionStore, agentStore, smLocal }
   }
 
@@ -16478,7 +16478,7 @@ describe('setAgent (mid-session persona switch)', () => {
   it('rejects every name when no agent store is mounted', async () => {
     const sessionStore = new SessionStore({ stateDir: makeTmpDir() })
     await sessionStore.load()
-    const smLocal = new SessionManager({ defaultProvider: 'claude', store: sessionStore }) // no agentStore
+    const smLocal = new SessionManager({ defaultProvider: 'test', store: sessionStore }) // no agentStore
     const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
     await expect(smLocal.setAgent(info.id, 'reviewer')).rejects.toThrow('agent "reviewer" is not defined')
     // Clearing is still fine — it needs no definition to resolve.
@@ -16629,7 +16629,7 @@ describe('create() worktree isolation', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ defaultProvider: 'claude', store })
+    sm = new SessionManager({ defaultProvider: 'test', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -16678,7 +16678,7 @@ describe('clear() worktree inheritance (legacy path-less meta)', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ defaultProvider: 'claude', store })
+    sm = new SessionManager({ defaultProvider: 'test', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -16743,7 +16743,7 @@ describe('resume() worktree recreate chain', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ defaultProvider: 'claude', store })
+    sm = new SessionManager({ defaultProvider: 'test', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -16894,7 +16894,7 @@ describe('fork() worktree fallback', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ defaultProvider: 'claude', store })
+    sm = new SessionManager({ defaultProvider: 'test', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -16940,7 +16940,7 @@ describe('clear() worktree isolation', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ defaultProvider: 'claude', store })
+    sm = new SessionManager({ defaultProvider: 'test', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -17098,7 +17098,7 @@ describe('orphan worktree sweep (health-tick wiring)', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ defaultProvider: 'claude', store })
+    sm = new SessionManager({ defaultProvider: 'test', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -17162,7 +17162,7 @@ describe('delete() / setCwd() worktree cleanup', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ defaultProvider: 'claude', store })
+    sm = new SessionManager({ defaultProvider: 'test', store })
   })
   afterEach(async () => {
     await sm.shutdown()
@@ -17375,7 +17375,7 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
     // cleanupPump → autoResume → respawnInPlace drive the respawn (the
     // production entry point). Inert for the claude-mock tests here — the
     // mocked Query generator never ends on destroy.
-    sm = new SessionManager({ defaultProvider: 'claude', store, autoResume: true })
+    sm = new SessionManager({ defaultProvider: 'test', store, autoResume: true })
   })
 
   afterEach(async () => {

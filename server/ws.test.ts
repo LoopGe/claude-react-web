@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 // The fake 'claude' double (the real provider was deleted in Phase 4) supplies
 // the controllable frame stream; mockHandles is shared from the helper.
 
-import { mockHandles } from './__test-utils__/fake-claude-provider.js'
+import { mockHandles } from './__test-utils__/fake-test-provider.js'
 
 // First-party in-process servers are injected at spawn; mock the registry so
 // no real McpServer is constructed (the SDK mock above has no
@@ -40,14 +40,14 @@ vi.mock('./sdk-tools/app-tools.js', () => ({
 }))
 
 vi.mock('./providers/default-providers.js', async () => {
-  const { FakeClaudeProvider } = await import('./__test-utils__/fake-claude-provider.js')
+  const { FakeTestProvider } = await import('./__test-utils__/fake-test-provider.js')
   const { NativeProvider } = await import('./providers/native/native-provider.js')
   const { createNativeHostPorts } = await import('./providers/native-host-adapters.js')
   const { ProviderRegistry } = await import('./providers/registry.js')
   return {
     createDefaultProviders: (opts: { stateDir?: string; mpStore?: unknown; agentStore?: unknown; uploadStore?: unknown; taskOutputStore?: unknown } = {}) => {
       const registry = new ProviderRegistry()
-      registry.register(new FakeClaudeProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
+      registry.register(new FakeTestProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
       registry.register(new NativeProvider({
         stateDir: opts.stateDir,
         agentStore: opts.agentStore as never,
@@ -106,7 +106,7 @@ describe('WebSocket multiplexer', () => {
     dir = mkdtempSync(join(tmpdir(), 'claude-rw-ws-'))
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store, defaultProvider: 'claude' })
+    sm = new SessionManager({ store, defaultProvider: 'test' })
     server = createServer()
     shutdownWs = attachWebSocket(server, sm)
     await new Promise<void>((resolve) => {
@@ -533,7 +533,7 @@ describe('WebSocket upgrade guard', () => {
     dir = mkdtempSync(join(tmpdir(), 'claude-rw-ws-guard-'))
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store, defaultProvider: 'claude' })
+    sm = new SessionManager({ store, defaultProvider: 'test' })
     server = createServer()
     // Listen FIRST: the guard needs the real bound port.
     await new Promise<void>((resolve) => {
@@ -640,7 +640,7 @@ describe('WebSocket upgrade guard (production)', () => {
     dir = mkdtempSync(join(tmpdir(), 'claude-rw-ws-guard-prod-'))
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    sm = new SessionManager({ store, defaultProvider: 'claude' })
+    sm = new SessionManager({ store, defaultProvider: 'test' })
     server = createServer()
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', () => resolve())

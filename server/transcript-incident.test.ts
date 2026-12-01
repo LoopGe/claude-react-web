@@ -22,14 +22,14 @@ import { metrics } from './metrics.js'
 // The fake 'claude' double reads the CLI JSONL via the host history-reader,
 // which is the provider-order source these incident fixtures reconcile against.
 vi.mock('./providers/default-providers.js', async () => {
-  const { FakeClaudeProvider } = await import('./__test-utils__/fake-claude-provider.js')
+  const { FakeTestProvider } = await import('./__test-utils__/fake-test-provider.js')
   const { NativeProvider } = await import('./providers/native/native-provider.js')
   const { createNativeHostPorts } = await import('./providers/native-host-adapters.js')
   const { ProviderRegistry } = await import('./providers/registry.js')
   return {
     createDefaultProviders: (opts: { stateDir?: string; mpStore?: unknown; agentStore?: unknown; uploadStore?: unknown; taskOutputStore?: unknown } = {}) => {
       const registry = new ProviderRegistry()
-      registry.register(new FakeClaudeProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
+      registry.register(new FakeTestProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
       registry.register(new NativeProvider({
         stateDir: opts.stateDir,
         agentStore: opts.agentStore as never,
@@ -93,7 +93,7 @@ async function setup(sidecarMsgs: object[], jsonlMsgs: object[]) {
   process.env.CLAUDE_CONFIG_DIR = dir
   const store = new SessionStore({ stateDir: dir })
   await store.load()
-  const sm = new SessionManager({ store, defaultProvider: 'claude' })
+  const sm = new SessionManager({ store, defaultProvider: 'test' })
   cleanups.push(async () => {
     process.env.CLAUDE_CONFIG_DIR = prev
     await sm.shutdown()
@@ -235,7 +235,7 @@ describe('incident regression: wire/disk twins of one uuid rebuild to a single c
     const gen = win.generation
     const store2 = new SessionStore({ stateDir: dir })
     await store2.load()
-    const sm2 = new SessionManager({ store: store2, defaultProvider: 'claude' })
+    const sm2 = new SessionManager({ store: store2, defaultProvider: 'test' })
     cleanups.push(() => sm2.shutdown())
     const again = await sm2.getTranscriptWindow(id)
     expect(again.generation).toBe(gen)

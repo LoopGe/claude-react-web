@@ -3,7 +3,7 @@ import { endAllSubscribers, type Session } from './session-types.js'
 
 function fakeSession(): Session {
   return {
-    id: 's1', provider: 'claude', createdAt: 0, lastActivityAt: 0,
+    id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0,
     handle: {} as any, pumpTask: Promise.resolve(), running: true, terminated: false,
     subscribers: new Map(), permissionSubscribers: new Map(),
     elicitationSubscribers: new Map(), dialogSubscribers: new Map(),
