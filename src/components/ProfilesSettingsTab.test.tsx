@@ -835,9 +835,9 @@ describe('ProfilesSettingsTab', () => {
       },
     ]
 
-    function mockCapable(update = vi.fn().mockResolvedValue(undefined)) {
+    function mockCapable(update = vi.fn().mockResolvedValue(undefined), profiles = capable) {
       vi.mocked(useProfiles.useProfiles).mockReturnValue({
-        profiles: capable,
+        profiles,
         activeProfileId: 'a',
         refresh: vi.fn(),
         create: vi.fn(),
@@ -939,6 +939,109 @@ describe('ProfilesSettingsTab', () => {
         expect(capRow(container, 'vendor/unknown').classList.contains('is-invalid')).toBe(false)
       })
       expect(screen.queryByText(/thinking must be true or false/)).toBeNull()
+    })
+
+    it('keeps the section and its orphan on screen when the model list is empty', () => {
+      const empty = [{ ...capable[0], modelList: [] as string[], modelCapabilities: { 'vendor/orphan': { fastMode: true } } }]
+      mockCapable(vi.fn(), empty as ProviderProfile[])
+      const { container } = render(<ProfilesSettingsTab />)
+      // No table (there is nothing to tabulate), but the declarations are still
+      // reachable: an entry for an id outside the list can be removed here.
+      expect(screen.getByText(/This profile serves no models yet/)).toBeTruthy()
+      expect(container.querySelector('.settings-cap-table')).toBeNull()
+      expect(container.querySelector('[data-capability-orphan="vendor/orphan"]')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Edit JSON' })).toBeTruthy()
+    })
+
+    it('marks an orphan declaration and says why, since it has no editor', async () => {
+      const update = mockCapable(vi.fn().mockRejectedValue({
+        message: 'modelCapabilities were rejected',
+        body: { issues: [{ model: 'vendor/orphan', field: 'thinking', reason: 'thinking-not-boolean' }] },
+      }))
+      const { container } = render(<ProfilesSettingsTab />)
+      fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
+      fireEvent.change(screen.getByLabelText('modelCapabilities JSON'), {
+        target: { value: JSON.stringify({ 'vendor/orphan': { thinking: 'yes' } }) },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalled()
+        const orphan = container.querySelector<HTMLElement>('[data-capability-orphan="vendor/orphan"]')!
+        expect(orphan.classList.contains('is-invalid')).toBe(true)
+      })
+      // The reason is printed under the row: the row has no controls to fix.
+      expect(container.querySelector('.settings-cap-orphans .settings-cap-issues')?.textContent)
+        .toMatch(/thinking: thinking must be true or false/)
+      expect(within(container.querySelector<HTMLElement>('[data-capability-orphan="vendor/orphan"]')!)
+        .getByRole('button', { name: 'Remove' })).toBeTruthy()
+    })
+
+    it('shows an empty-id entry as an undeletable orphan, not as a blank row', () => {
+      const withEmptyId = [{
+        ...capable[0],
+        modelCapabilities: { '': { thinking: true }, 'vendor/orphan': { fastMode: true } },
+      }]
+      mockCapable(vi.fn(), withEmptyId as ProviderProfile[])
+      const { container } = render(<ProfilesSettingsTab />)
+      const row = container.querySelector<HTMLElement>('[data-capability-orphan=""]')!
+      expect(within(row).getByText('(empty id)')).toBeTruthy()
+      // It cannot be promoted into the model list — there is no id to serve.
+      expect(within(row).getByRole('button', { name: 'Add to model list' }).hasAttribute('disabled'))
+        .toBe(true)
+      expect(within(row).getByRole('button', { name: 'Remove' }).hasAttribute('disabled')).toBe(false)
+    })
+
+    it('turns the first effort pick into an explicit list instead of ignoring the click', () => {
+      mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      const wrap = capWrap(container, 'claude-opus-4-8')
+      // Inheriting 5 levels; a level chip is clickable, and the first click
+      // starts the explicit list rather than being disabled behind a hint.
+      const medium = within(wrap).getByRole('button', { name: 'medium' })
+      expect(medium.hasAttribute('disabled')).toBe(false)
+      fireEvent.click(medium)
+      expect(within(capRow(container, 'claude-opus-4-8')).getByText('1 level')).toBeTruthy()
+      expect(within(wrap).queryByRole('button', { name: /Inherit \(5 levels\)/ })?.getAttribute('aria-pressed'))
+        .toBe('false')
+      fireEvent.click(within(wrap).getByRole('button', { name: 'high' }))
+      expect(within(capRow(container, 'claude-opus-4-8')).getByText('2 levels')).toBeTruthy()
+    })
+
+    it('says a saved declaration is behind, and offers the restart that is missing', async () => {
+      const update = mockCapable(vi.fn().mockResolvedValue({
+        apply: { changed: true, pending: ['s1'] },
+      }))
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      fireEvent.click(within(capGroup(container, 'claude-opus-4-8', 'Thinking')).getByRole('radio', { name: 'Off' }))
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalled()
+        expect(screen.getByText(/Saved — 1 running session still uses the previous declaration/))
+          .toBeTruthy()
+      })
+      // Singular wording, and the action that actually applies it.
+      expect(screen.getByRole('button', { name: 'Restart it' })).toBeTruthy()
+    })
+
+    it('never claims sessions are behind when the saved map did not change', async () => {
+      // A change to the name only: `changed` is false, and a pending list that
+      // contradicts it is ignored rather than announced.
+      const update = mockCapable(vi.fn().mockResolvedValue({
+        apply: { changed: false, pending: ['s1', 's2'] },
+      }))
+      const { container } = render(<ProfilesSettingsTab />)
+      const nameInput = container.querySelector<HTMLInputElement>('input[aria-label="Profile name"]')
+        ?? container.querySelector<HTMLInputElement>('input[value="A"]')!
+      fireEvent.change(nameInput, { target: { value: 'A2' } })
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalled()
+        expect(screen.getByText(/Saved — the declaration did not change/)).toBeTruthy()
+      })
+      expect(screen.queryByRole('button', { name: /Restart (it|them)/ })).toBeNull()
     })
 
     it('clears the whole map through Restore defaults', async () => {

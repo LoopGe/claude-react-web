@@ -34,6 +34,7 @@ import { formatError } from '../utils/format-error'
 import { cx } from '../utils/cx'
 import { ModelCapabilitiesSection } from './ModelCapabilitiesSection'
 import { declarationFailures } from './model-capabilities-validation'
+import { CLEAN, reduceCapApply, type CapApplyState } from './model-capabilities-apply'
 import type { ModelCapabilityDeclaration } from '../../shared/model-capability'
 
 /** Inline result of POST /profiles/:id/test. `ok` true means the token and
@@ -297,10 +298,12 @@ function ProfileCard({
   const [declarations, setDeclarations] = useState<Record<string, ModelCapabilityDeclaration>>(
     () => ({ ...(profile.modelCapabilities ?? {}) }),
   )
-  // Refusals from the last failed save + live sessions the saved declaration
-  // has not reached yet. Both are server answers; neither is derived here.
+  // Refusals from the last failed save + the saved declaration's standing
+  // against the running sessions. `capApply` is the explicit state machine
+  // (`model-capabilities-apply`): "saved" and "in effect" are two facts and
+  // only the server may report the second one.
   const [capAttempts, setCapAttempts] = useState(0)
-  const [capStaleSessions, setCapStaleSessions] = useState<string[]>([])
+  const [capApply, setCapApply] = useState<CapApplyState>(CLEAN)
   const [capNotice, setCapNotice] = useState<string | null>(null)
   const [modelList, setModelList] = useState<ProfileModelRow[]>(
     () => (profile.modelList ?? []).map((id) => ({ uid: randomId(), id })),
@@ -369,10 +372,15 @@ function ProfileCard({
       setAuthTokenDirty(false)
       setAuthToken('')
       setCapAttempts(0)
-      // Only a save that actually changed the declarations can leave sessions
-      // behind: the card submits the whole map every time, so an unrelated
-      // edit would otherwise announce stale sessions that are not stale.
-      setCapStaleSessions(result?.apply?.changed ? result.apply.pending : [])
+      // "The map changed" and "sessions are behind" are two server facts. A
+      // save that changed nothing cannot have left anything behind, so the
+      // client keeps that gate even though the server already answers `[]`.
+      const changed = result?.apply?.changed === true
+      setCapApply((s) => reduceCapApply(s, {
+        type: 'saved',
+        changed,
+        pending: changed ? (result?.apply?.pending ?? []) : [],
+      }))
       // The server's coercion is the authority for the declarations it stored
       // — adopting them keeps a normalised effort list (or an entry the server
       // refused) from lingering in the draft. The model list is deliberately
@@ -385,6 +393,7 @@ function ProfileCard({
       // fields, and the marks disappear as soon as the draft is corrected.
       const refused = declarationFailures(declarations)
       setCapAttempts((n) => n + 1)
+      setCapApply((s) => reduceCapApply(s, { type: 'refused' }))
       setSaveError(refused.length > 0
         ? `${refused.length} declaration${refused.length === 1 ? ' was' : 's were'} rejected — see the marked field${refused.length === 1 ? '' : 's'}.`
         : formatError(e))
@@ -436,6 +445,9 @@ function ProfileCard({
     setModelList((prev) => [...prev, { uid: randomId(), id: m }])
     setDirty(true)
     setCapNotice(null)
+    // A new row can turn an orphan into a served declaration (or the reverse
+    // on remove): the capability draft moves with the list.
+    setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
   }
   const addModel = () => {
     const m = newModel.trim()
@@ -448,6 +460,7 @@ function ProfileCard({
     const model = modelList.find((r) => r.uid === rowUid)?.id
     setModelList((prev) => prev.filter((r) => r.uid !== rowUid))
     setDirty(true)
+    setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
     // Unlink references to the removed row. Precondition: the row exists (×
     // is only clickable on a live row) — nothing to unlink if it is gone.
     if (model === undefined) return
@@ -495,6 +508,7 @@ function ProfileCard({
       setCapNotice(conflict
         ? `Renamed ${oldId} to ${newId}; the old declaration was dropped because ${newId} already has one.`
         : `Moved the declaration from ${oldId} to ${newId}.`)
+      setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
     }
     setDirty(true)
   }
@@ -563,7 +577,7 @@ function ProfileCard({
     )
   }
 
-  const restartStaleSessions = async (ids: readonly string[]) => {
+  const restartPendingSessions = async (ids: readonly string[]) => {
     try {
       const res = await api.post<{
         restarted?: string[]; busy?: string[]; skipped?: string[]; pending?: string[]
@@ -577,7 +591,7 @@ function ProfileCard({
       // The server recomputes what is still behind: a session that stayed busy
       // keeps its row in the banner, so "Restart them" is retriable instead of
       // pretending a mid-turn session picked the new declaration up.
-      setCapStaleSessions(res?.pending ?? [])
+      setCapApply((s) => reduceCapApply(s, { type: 'restarted', pending: res?.pending ?? [] }))
       setCapNotice(
         `Restarted ${restarted} session${restarted === 1 ? '' : 's'}`
         + (busy > 0 ? `; ${busy} ${busy === 1 ? 'is' : 'are'} mid-turn, restart again after the turn` : '')
@@ -934,14 +948,19 @@ function ProfileCard({
           <ModelCapabilitiesSection
             models={modelList.map((r) => r.id)}
             declarations={declarations}
-            onChange={(next) => { setDeclarations(next); setDirty(true); setCapNotice(null) }}
+            onChange={(next) => {
+              setDeclarations(next)
+              setDirty(true)
+              setCapNotice(null)
+              setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
+            }}
             onAddModel={(model) => {
               addModelById(model)
               setCapNotice(`Added ${model} to the model list.`)
             }}
             attempts={capAttempts}
-            staleSessions={capStaleSessions}
-            onRestartSessions={restartStaleSessions}
+            apply={capApply}
+            onRestartSessions={restartPendingSessions}
             disabled={saving}
           />
 

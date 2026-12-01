@@ -2727,17 +2727,22 @@ button.tool-group-failed-jump:focus-visible {
   color: var(--danger-text);
   font-size: var(--fs-xs);
 }
-.settings-cap-stale {
+.settings-cap-apply {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
+/* The only state that needs weight: a saved declaration some session has not
+   picked up. "Clean" and "draft" are context, not warnings. */
+.settings-cap-apply.is-pending {
   padding: var(--space-2) var(--space-3);
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   border-radius: var(--radius-sm);
   color: var(--fg);
-  font-size: var(--fs-xs);
 }
 .settings-cap-notice {
   color: var(--fg-muted);
@@ -2771,6 +2776,14 @@ button.tool-group-failed-jump:focus-visible {
 .settings-cap-orphan-note {
   font-style: italic;
 }
+/* An orphan row carries a note and two buttons instead of the five capability
+   cells, so it gets its own tracks instead of spilling into the 6-column grid. */
+.settings-cap-row--orphan {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+.settings-cap-orphans .settings-cap-issues {
+  padding: 0 var(--space-3) var(--space-2);
+}
 @media (max-width: 720px) {
   .settings-cap-head {
     display: none;
@@ -2778,6 +2791,11 @@ button.tool-group-failed-jump:focus-visible {
   .settings-cap-row {
     grid-template-columns: minmax(0, 1fr) auto;
     row-gap: var(--space-1);
+  }
+  /* Orphan rows keep the same two-track shape: id on its own line, then
+     Add / Remove side by side. */
+  .settings-cap-row--orphan {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .settings-cap-row > .settings-cap-model {
     grid-column: 1 / -1;
