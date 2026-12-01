@@ -38,6 +38,23 @@ describe('PinnedUserMessageHeader', () => {
     expect(pinnedSpy).toHaveBeenLastCalledWith(expect.objectContaining({ activeId: 'b', text: 'B' }))
     expect(screen.getByTestId('pinned')).toBeTruthy()
   })
+
+  it('forwards the preview handler and hidden count to the dropdown', () => {
+    const store = new PinnedMessageStore()
+    const onPreview = () => {}
+    render(
+      <PinnedUserMessageHeader
+        store={store}
+        userMessages={[]}
+        onJumpTo={() => {}}
+        onPreview={onPreview}
+        omittedCount={7}
+        onClick={() => {}}
+      />,
+    )
+    act(() => store.set({ id: 'a', text: 'A' }))
+    expect(pinnedSpy).toHaveBeenLastCalledWith(expect.objectContaining({ onPreview, omittedCount: 7 }))
+  })
 })
 
 /** Mirrors Chat's subscription: presence only, so a boundary crossing must not

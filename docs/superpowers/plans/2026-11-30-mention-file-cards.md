@@ -513,7 +513,6 @@ Expected: FAIL — module not found.
 //    so select-to-quote never swallows card chrome.
 //  - Missing mentions are clickable on purpose: openMentionResource's
 //    read-failed frame IS the answer to a dead reference.
-```tsx
 import { useEffect, useMemo } from 'react'
 import { FileGlyph } from '../FileGlyph'
 import { IconFolder } from '../icons/ToolIcons'

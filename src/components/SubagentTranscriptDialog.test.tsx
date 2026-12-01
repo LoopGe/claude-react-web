@@ -15,15 +15,21 @@ import { readNativeSubagentTranscript } from '../../server/providers/native/suba
 import { makeNativePorts } from '../../server/providers/native-host-adapters'
 
 // 不 mock hook 本体——灌真实 store,验证 MessageList 从草稿 store 渲染。
-vi.mock('../hooks/useWsHub', () => ({
-  useWsHub: () => ({
+vi.mock('../hooks/useWsHub', () => {
+  // One shape, both accessors — MessageList's mention-stat hook reads the
+  // optional one; useWsHub keeps its original call-time-identity behavior.
+  const shape = () => ({
     addListener: () => () => {},
     addSessionListener: () => () => {},
     subscribe: () => () => {},
     subscribeSubagentTranscript: () => () => {},
-  }),
-  useWsHubStatus: () => 'online',
-}))
+  })
+  return {
+    useWsHub: shape,
+    useOptionalWsHub: shape,
+    useWsHubStatus: () => 'online',
+  }
+})
 vi.mock('../hooks/useApi', () => ({ api: { get: vi.fn().mockResolvedValue({ messages: [] }) } }))
 vi.mock('../hooks/useMcpApps', () => ({
   McpAppsProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,

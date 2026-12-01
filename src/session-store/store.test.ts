@@ -635,3 +635,66 @@ describe('SessionStore: queued placeholder chronological placement', () => {
     expect(a.getSnapshot().fullMessages).toBe(a.getSnapshot().messages)
   })
 })
+
+describe('SessionStore.seqForUuid', () => {
+  it('maps a window message uuid to its seq, and only for the current window', () => {
+    const store = new SessionStore('s-seq-uuid')
+    store.dispatch({
+      type: 'WINDOW_PAGE',
+      at: 'tail',
+      generation: 0,
+      headSeq: 5,
+      messages: pageMsgs([2, 3, 4], (u) => userMsg(u, 'hi')),
+      hasMore: true,
+      tombstones: [],
+    })
+    expect(store.seqForUuid('u2')).toBe(2)
+    expect(store.seqForUuid('u4')).toBe(4)
+    expect(store.seqForUuid('u9')).toBeNull()
+  })
+
+  it('drops entries the window no longer holds (a new version invalidates the index)', () => {
+    const store = new SessionStore('s-seq-evict')
+    store.dispatch({
+      type: 'WINDOW_PAGE',
+      at: 'tail',
+      generation: 0,
+      headSeq: 3,
+      messages: pageMsgs([1, 2], (u) => userMsg(u, 'hi')),
+      hasMore: false,
+      tombstones: [],
+    })
+    expect(store.seqForUuid('u2')).toBe(2)
+    // A generation bump installs a NEW window object; the cached index must
+    // not answer for a message from the dead universe.
+    store.dispatch({ type: 'WINDOW_BUMP', generation: 1, headSeq: 0 })
+    store.dispatch({
+      type: 'WINDOW_PAGE',
+      at: 'tail',
+      generation: 1,
+      headSeq: 9,
+      messages: pageMsgs([7, 8], (u) => userMsg(u, 'hi')),
+      hasMore: false,
+      tombstones: [],
+    })
+    expect(store.seqForUuid('u2')).toBeNull()
+    expect(store.seqForUuid('u7')).toBe(7)
+  })
+
+  it('returns null for a parked (pending) frame that has not reached the log', () => {
+    const store = new SessionStore('s-seq-pending')
+    store.dispatch({
+      type: 'WINDOW_PAGE',
+      at: 'tail',
+      generation: 0,
+      headSeq: 2,
+      messages: pageMsgs([1], (u) => userMsg(u, 'hi')),
+      hasMore: false,
+      tombstones: [],
+    })
+    // seq 3 arrives ahead of its predecessor 2 → parked in `pending`.
+    store.dispatch({ type: 'WINDOW_LIVE', generation: 0, seq: 3, message: userMsg('u3', 'later') })
+    expect(store.seqForUuid('u3')).toBeNull()
+    expect(store.seqForUuid('u1')).toBe(1)
+  })
+})

@@ -50,17 +50,23 @@ vi.mock('react-virtuoso', async () => {
 
 // useSessionStreamError calls useWsHubStatus — keep the channel "online" so a
 // real store error passes through unchanged.
-vi.mock('../hooks/useWsHub', () => ({
-  useWsHub: () => ({
+vi.mock('../hooks/useWsHub', () => {
+  // One shape, both accessors — MessageList's mention-stat hook reads the
+  // optional one; useWsHub keeps its original call-time-identity behavior.
+  const shape = () => ({
     addListener: () => () => {},
     addSessionListener: () => () => {},
     subscribe: () => () => {},
     setLastMessageUuid: vi.fn(),
     isReplayBurstOpen: () => false,
     send: vi.fn(),
-  }),
-  useWsHubStatus: () => 'online' as const,
-}))
+  })
+  return {
+    useWsHub: shape,
+    useOptionalWsHub: shape,
+    useWsHubStatus: () => 'online' as const,
+  }
+})
 
 // api.post is the send endpoint. api.get is unused by the drawer itself but
 // imported transitively; keep it a no-op stub.
@@ -118,8 +124,10 @@ const noopPaging: TranscriptPaging = {
   loadingOlder: false,
   olderError: null,
   recovery: null,
+  jump: null,
   loadOlder: vi.fn(async () => 0),
   retryReconcile: vi.fn(async () => {}),
+  loadThroughSeq: vi.fn(async () => 'loaded' as const),
 }
 
 const noopPermissions: UsePermissionChannel = {
@@ -468,7 +476,7 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
 
   it('shows the loading float when paging.loadingOlder is true', async () => {
     const props = makeProps({
-      paging: { loadingOlder: true, olderError: null, recovery: null, loadOlder: vi.fn(async () => 0), retryReconcile: vi.fn(async () => {}) },
+      paging: { loadingOlder: true, olderError: null, recovery: null, jump: null, loadOlder: vi.fn(async () => 0), retryReconcile: vi.fn(async () => {}), loadThroughSeq: vi.fn(async () => 'loaded' as const) },
     })
     const { container } = render(<SideChatDrawer {...props} />)
     await act(() => sleep(50))
@@ -481,7 +489,7 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
   it('shows the error float with a retry button when paging.olderError is set', async () => {
     const retry = vi.fn(async () => 0)
     const props = makeProps({
-      paging: { loadingOlder: false, olderError: 'Could not load', recovery: null, loadOlder: retry, retryReconcile: vi.fn(async () => {}) },
+      paging: { loadingOlder: false, olderError: 'Could not load', recovery: null, jump: null, loadOlder: retry, retryReconcile: vi.fn(async () => {}), loadThroughSeq: vi.fn(async () => 'loaded' as const) },
     })
     const { container } = render(<SideChatDrawer {...props} />)
     await act(() => sleep(50))

@@ -53,6 +53,22 @@ Two placement constraints are load-bearing:
   `.subagent-swarm`'s children already used, and `pill-anatomy.test.ts` pins it.
   Rule for future members: a pill with more than one child or text run spaces
   them with `gap`, never with JSX whitespace.
+- **Button members keep the UA's own ground (fixed 2026-11-30).** `.pill`
+  declares no `background` on purpose — chat.css loads first, so a base ground
+  would win the cascade and repaint the T3 members that own theirs there. That
+  is invisible on a `<span>` and NOT on a `<button>`: while `appearance: auto`
+  stands, the UA paints its `ButtonFace` gray (`rgb(192,192,192)` in Chrome — a
+  neutral no theme token produces). The turn-usage pill shipped exactly that
+  way: a solid gray capsule sitting beside two transparent outlined ones, its
+  hover `color` change the only state anyone could read as intentional.
+  `.turn-tail-usage` now declares `appearance: none` + `background:
+  transparent`, and `pill-anatomy.test.ts` scans every `<button>` site composing
+  `.pill` and demands a RESTING background — state rules (`.copied`, `:hover`)
+  never count, because the capsule has to read right at rest — plus
+  `appearance: none` whenever that resting background is `transparent`/`none`.
+  The two other button members already pass untouched: `.tool-chip` and
+  `.subagent-swarm` paint grounds of their own. Rule for future members: a
+  button pill owns its ground, or it inherits the UA's.
 
 ## Related
 

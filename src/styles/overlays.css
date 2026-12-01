@@ -213,6 +213,17 @@
    width the shared .panel-overlay-card defaults to. min-height:0 lets the
    inner session list scroll within the max-height:100% card. Glass surface
    comes from the broadened glass selectors in glass.css. */
+/* Question preview card: fill the reading column like the other content
+   panels, and let the embedded search-preview own its padding/scrolling.
+   Selected via :has so the card stays Overlay's default wrapper (which is
+   where the dialog role + focus trap live). */
+.panel-overlay > .panel-overlay-card:has(> .search-preview) {
+  width: 100%;
+  max-width: var(--chat-reading-max-width);
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
 .panel-overlay > .panel-overlay-card.resume-overlay-panel {
   width: 100%;
   max-width: var(--chat-reading-max-width);
@@ -468,7 +479,8 @@
      sticks at border+padding = 9px even at height:0). */
   box-sizing: border-box;
   min-height: 0;
-  max-height: calc(5 * 34px + 1px);
+  /* ~4 two-line entries (question line + up to two answer lines). */
+  max-height: calc(4 * 62px + 1px);
   overflow-y: auto;
   border-top: 1px solid var(--border);
   padding: var(--space-1);
@@ -483,20 +495,92 @@
   padding: var(--space-1-5) var(--space-2-5);
   border: none;
   background: transparent;
-  color: var(--fg-muted);
+  color: var(--fg);
   font: inherit;
   font-size: var(--fs-sm);
   line-height: 1.4;
   text-align: left;
   cursor: pointer;
   border-radius: var(--radius-sm);
-  /* Wrap the full question text (multi-line) instead of truncating — the
-     whole point of the list is to read past questions, so ellipsis would
-     hide exactly what the user came to see. */
+  /* Two-line row: the question is the bounded 80-char preview on ONE line
+     (ellipsis), the answer is up to two muted lines. The full prompt is a
+     click away (loaded row scrolls; unloaded row opens the preview overlay),
+     so the list itself must stay compact. */
   white-space: normal;
   word-break: break-word;
   transition: background var(--motion-duration-fast) var(--motion-ease-standard),
               color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.pinned-user-message-list-row {
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+}
+/* Inside the row the item shrinks to leave the action slot; the two-line
+   clamp still lives on the item itself. */
+.pinned-user-message-list-row .pinned-user-message-list-item {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+/* Secondary action — a read-only preview of a question the transcript has
+   not loaded. Primary action (clicking the row) is the jump. */
+.pinned-user-message-list-peek {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-standard),
+              color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.pinned-user-message-list-spinner {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 7px;
+}
+.pinned-user-message-list-peek:hover {
+  background: var(--btn-hover-bg);
+  color: var(--fg);
+}
+/* Jump progress / failure line under the list. */
+.pinned-user-message-list-status {
+  padding: 6px 10px 4px;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  text-align: center;
+}
+.pinned-user-message-list-status-error {
+  color: var(--danger);
+}
+.pinned-user-message-list-omitted {
+  padding: 6px 10px 4px;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  text-align: center;
+}
+.pinned-user-message-list-question {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pinned-user-message-list-response {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--fg-muted);
 }
 .pinned-user-message-list-item:hover {
   background: var(--btn-hover-bg);

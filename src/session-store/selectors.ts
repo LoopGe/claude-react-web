@@ -93,6 +93,17 @@ export function useSessionSelector<T>(
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
+/**
+ * Stable `uuid → seq` resolver for the rendered window (see
+ * `SessionStore.seqForUuid`). The store caches the index per window version,
+ * so callers may invoke it in a memo over every visible row. Returned
+ * callback identity is stable per session, which keeps those memos stable.
+ */
+export function useSessionSeqForUuid(sessionId: string): (uuid: string) => number | null {
+  const store = sessionStoreRegistry.getOrCreate(sessionId)
+  return useCallback((uuid: string) => store.seqForUuid(uuid), [store])
+}
+
 /** `useSessionField` for call sites that may not have a session id (tests,
  *  static transcripts): without one the subscription is inert and returns
  *  null. Same re-render contract as useSessionField when a id IS provided.

@@ -35,6 +35,8 @@ export interface SessionSyncHub {
   subscribe(sessionId: string, opts?: { force?: boolean }): () => void
 }
 
+import type { SessionOutlineSnapshot } from '../../shared/session-outline'
+
 export type SessionSyncGet = <T>(path: string) => Promise<T>
 export type SessionSyncPost = <T>(path: string, body?: unknown) => Promise<T>
 
@@ -43,21 +45,60 @@ export type SessionSyncPost = <T>(path: string, body?: unknown) => Promise<T>
  *  `blocked` — an incapable legacy tab blocks the rebuild, passive notice
  *  (capable tabs keep working on the old generation, no Retry). View-local
  *  (synchronizer paging snapshot), independent of the transient intent.error. */
+/** Page size of a jump — the same 200 the tail page, loadOlder and the gap
+ *  fill use. Not a product knob (DSH fixes its page budgets in the Host too). */
+const JUMP_PAGE_LIMIT = 200
+/** Defensive bound on a jump (500 × 200 = 100k messages). The real stop
+ *  conditions are `target reached` (loaded) and `history exhausted`; this
+ *  only guarantees the loop terminates if some future bug defeats both. */
+const MAX_JUMP_PAGES = 500
+
 export interface TranscriptRecovery {
   kind: 'degraded' | 'blocked'
   message?: string
+}
+
+/** Progress of an in-flight `loadThroughSeq` (pinned-dropdown jump). Null
+ *  when nothing is jumping. `loaded` counts messages pulled in so far. */
+export interface TranscriptJumpProgress {
+  uuid: string
+  targetSeq: number
+  /** Seq of the window front when the jump started. */
+  fromSeq: number
+  /** Messages pulled in so far (fromSeq - current oldestSeq). */
+  loaded: number
 }
 
 export interface TranscriptPagingSnapshot {
   loadingOlder: boolean
   olderError: string | null
   recovery: TranscriptRecovery | null
+  jump: TranscriptJumpProgress | null
 }
+
+/** Outcome of a jump. `loaded` is the only success; every other value leaves
+ *  the window where it was and hands the user the preview path instead. */
+export type TranscriptJumpResult =
+  /** Target seq is inside the rendered window — scroll to it. */
+  | 'loaded'
+  /** History exhausted (or a zero-progress page) before reaching the target:
+   *  the seq was tombstoned / trimmed server-side. */
+  | 'not-found'
+  /** Defensive page cap hit (≈100k messages). Not a product limit. */
+  | 'exhausted-guard'
+  /** The window's generation moved (clear/rebase) or the run was stopped. */
+  | 'generation-changed'
 
 function recoveryFromPage(page: { degraded?: boolean; rebuildBlocked?: 'client-upgrade-required' }): TranscriptRecovery | null {
   if (page.degraded) return { kind: 'degraded' }
   if (page.rebuildBlocked) return { kind: 'blocked' }
   return null
+}
+
+function sameJump(a: TranscriptJumpProgress | null, b: TranscriptJumpProgress | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.uuid === b.uuid && a.targetSeq === b.targetSeq && a.fromSeq === b.fromSeq && a.loaded === b.loaded
 }
 
 function sameRecovery(a: TranscriptRecovery | null, b: TranscriptRecovery | null): boolean {
@@ -105,6 +146,11 @@ interface SyncRunState {
   fillGapRerun: boolean
   /** Older-history in-flight guard (at most one loadOlder per run). */
   olderInFlight: boolean
+  /** A jump owns the head-paging lane: loadOlder yields while it runs. */
+  jumpInFlight: boolean
+  /** Supersedes in-flight jumps. Every jump captures the value it started
+   *  with and bails once it changes (the UI's second click wins). */
+  jumpToken: number
 }
 
 function createRun(): SyncRunState {
@@ -116,6 +162,8 @@ function createRun(): SyncRunState {
     fillGapRunning: false,
     fillGapRerun: false,
     olderInFlight: false,
+    jumpInFlight: false,
+    jumpToken: 0,
   }
 }
 
@@ -140,7 +188,7 @@ export class SessionSynchronizer {
   private storeUnsub: (() => void) | null = null
 
   // Paging snapshot (owned here, NOT in the store reducer).
-  private paging: TranscriptPagingSnapshot = { loadingOlder: false, olderError: null, recovery: null }
+  private paging: TranscriptPagingSnapshot = { loadingOlder: false, olderError: null, recovery: null, jump: null }
   private readonly post: SessionSyncPost
   /** Monotonic local floor of the last full reset (clear/compact/recovery) the
    *  client has applied (spec §8.3). A rebase whose lastFullResetGeneration is
@@ -189,7 +237,7 @@ export class SessionSynchronizer {
     // Reset the paging snapshot for the new run. The setPaging call fires a
     // notification ONLY if a value actually changed (e.g. an olderError from
     // the previous run), so a clean start is silent.
-    this.setPaging({ loadingOlder: false, olderError: null, recovery: null })
+    this.setPaging({ loadingOlder: false, olderError: null, recovery: null, jump: null })
 
     const { hub } = this
 
@@ -208,6 +256,7 @@ export class SessionSynchronizer {
 
     const release = hub.subscribe(sessionId, { force: true })
     void this.refetchTail(run)
+    void this.refetchOutline(run)
 
     this.teardown = () => {
       run.cancelled = true
@@ -463,6 +512,11 @@ export class SessionSynchronizer {
         if (frame.lastFullResetGeneration != null) {
           this.lastFullResetGeneration = Math.max(this.lastFullResetGeneration, frame.lastFullResetGeneration)
         }
+        // The outline is generation-scoped like the window: every attach is a
+        // cheap whole-value refetch (it also covers a snapshot that landed in
+        // a generation the page has since left). Same generation keeps the
+        // old entries until the new snapshot replaces them (no menu flicker).
+        void this.refetchOutline(run)
         // replayReady is false while the open path's first page is in flight
         // (it adopts the server generation) AND after a failed open — that
         // failure surfaces as an error band and is retried by the next
@@ -524,6 +578,16 @@ export class SessionSynchronizer {
           // REPLACES the legacy MESSAGE dispatch here (dispatching both
           // would append the message to the ordered log twice).
           store.dispatch({ type: 'WINDOW_LIVE', seq: frame.seq, generation: frame.generation, message })
+          // Same durable row feeds the outline fold — the client half of
+          // `fold(all) === snapshot(cut) + apply(tail)`.
+          const uuid = (message as { uuid?: unknown }).uuid
+          store.dispatch({
+            type: 'OUTLINE_LIVE_ROW',
+            generation: frame.generation,
+            seq: frame.seq,
+            uuid: typeof uuid === 'string' ? uuid : null,
+            msg: message,
+          })
           // Hole detection, snapshot convention (Task 7's plan decision —
           // the reducer keeps returning SessionState; no return-value side
           // channel): the parked-frame hole travels on the window and is
@@ -815,6 +879,10 @@ export class SessionSynchronizer {
     //  · !hasOlder — the last page reported nothing older.
     if (!snap.hasOlder || snap.oldestSeq == null) return 0
 
+    // A jump owns the head-paging lane (it walks the same `before=` cursor;
+    // two loops would fetch and dispatch the same pages twice).
+    if (run.jumpInFlight) return 0
+
     // At most one in-flight request per run.
     if (run.olderInFlight) return 0
     run.olderInFlight = true
@@ -889,7 +957,8 @@ export class SessionSynchronizer {
     if (
       prev.loadingOlder === next.loadingOlder &&
       prev.olderError === next.olderError &&
-      sameRecovery(prev.recovery, next.recovery)
+      sameRecovery(prev.recovery, next.recovery) &&
+      sameJump(prev.jump, next.jump)
     ) {
       return
     }
@@ -924,6 +993,107 @@ export class SessionSynchronizer {
 
   // ── Private: validated fetch ────────────────────────────────────
 
+  // ── loadThroughSeq (jump) ─────────────────────────────────────
+
+  /** Pull older pages until `targetSeq` is inside the rendered window, so the
+   *  pinned dropdown can land on a question that has never been loaded.
+   *
+   *  This is the DSH `loadThrough(seq)` shape: page backwards along the seq
+   *  space instead of re-anchoring the window around the target. Keeping one
+   *  contiguous window means every existing invariant (pending drain, hole
+   *  fill, hasOlder, front-trim) keeps working untouched; the price is
+   *  ceil(distance / 200) requests, all on loopback.
+   *
+   *  Cancellation: a new jump bumps `run.jumpToken` (this call then returns
+   *  'generation-changed'), `stop()` invalidates the run, and a window
+   *  generation change (clear/rebase) aborts rather than paging into a dead
+   *  seq space. */
+  async loadThroughSeq(targetSeq: number, uuid: string): Promise<TranscriptJumpResult> {
+    const run = this.run
+    if (!run || run.cancelled) return 'generation-changed'
+
+    const { store, sessionId } = this
+    const start = store.getSnapshot()
+    // Inside the rendered window ⇒ already loaded (the window is contiguous
+    // apart from tombstones). A target ABOVE newestSeq cannot be reached by
+    // paging backwards — that is a caller/outline race, not a jump.
+    if (start.oldestSeq != null && start.newestSeq != null && targetSeq >= start.oldestSeq && targetSeq <= start.newestSeq) {
+      return 'loaded'
+    }
+    if (start.newestSeq != null && targetSeq > start.newestSeq) return 'not-found'
+
+    const token = ++run.jumpToken
+    run.jumpInFlight = true
+    this.setPaging({
+      ...this.paging,
+      jump: { uuid, targetSeq, fromSeq: start.oldestSeq ?? 0, loaded: 0 },
+    })
+
+    const bail = (): boolean => run.cancelled || this.run !== run || run.jumpToken !== token
+
+    try {
+      // A defensive bound, not a product limit: 500 × 200 = 100k messages.
+      // The real stop conditions are "target reached" and "history exhausted"
+      // (DSH parity), plus the zero-progress guard below.
+      for (let pages = 1; pages <= MAX_JUMP_PAGES; pages++) {
+        if (bail()) return 'generation-changed'
+        const cur = store.getSnapshot()
+        const before = cur.oldestSeq
+        // An empty window cannot be paged `before=null`; the open path has
+        // already fetched the tail, so an empty window here means the
+        // transcript is genuinely empty.
+        if (before == null) return 'not-found'
+
+        const page = await this.fetchValidatedPage(
+          run,
+          `/sessions/${sessionId}/messages?before=${before}&limit=${JUMP_PAGE_LIMIT}`,
+        )
+        // null = the run was stopped/replaced while the page was in flight.
+        if (page == null) return 'generation-changed'
+        if (bail()) return 'generation-changed'
+        // A page from another seq universe must not be folded into this
+        // window: pageLoaded would silently ignore it and the loop would spin
+        // until the zero-progress guard misreported it as not-found.
+        if (cur.generation >= 0 && page.generation !== cur.generation) return 'generation-changed'
+
+        store.dispatch({
+          type: 'WINDOW_PAGE',
+          at: 'head',
+          generation: page.generation,
+          headSeq: page.headSeq,
+          messages: page.messages,
+          tombstones: page.tombstones,
+          hasMore: page.hasMore,
+        })
+
+        const after = store.getSnapshot()
+        const loaded = start.oldestSeq != null && after.oldestSeq != null
+          ? Math.max(0, start.oldestSeq - after.oldestSeq)
+          : 0
+        this.setPaging({
+          ...this.paging,
+          jump: { uuid, targetSeq, fromSeq: start.oldestSeq ?? 0, loaded },
+        })
+
+        if (after.oldestSeq != null && after.oldestSeq <= targetSeq) return 'loaded'
+        // Nothing older left: the target seq was tombstoned or never existed
+        // in this generation.
+        if (!after.hasOlder) return 'not-found'
+        // Zero progress: the page was all tombstones / already applied. Never
+        // loop on it — that is the one way this could hang.
+        if (after.oldestSeq === before) return 'not-found'
+      }
+      return 'exhausted-guard'
+    } finally {
+      // Skip the state write when the run was replaced: start() already reset
+      // the snapshot, and this stale closure must not clear the NEW run's jump.
+      if (this.run === run && run.jumpToken === token) {
+        run.jumpInFlight = false
+        this.setPaging({ ...this.paging, jump: null })
+      }
+    }
+  }
+
   /** Every transcript page read — tail, gap-fill, AND loadOlder — funnels
    *  through this validation. Returns null when the run was invalidated
    *  (stop/start), so every caller can bail without dispatching.
@@ -956,6 +1126,20 @@ export class SessionSynchronizer {
         (run.minGeneration != null && page.generation < run.minGeneration)
       if (!stale) return page
       if (retries >= 5) throw new Error('transcript generation moved')
+    }
+  }
+
+  /** Whole-session prompt index (the pinned question dropdown). One small
+   *  whole-value GET per start/attach; a failure is silent — the dropdown
+   *  falls back to the loaded window rather than showing an error band. */
+  private async refetchOutline(run: SyncRunState): Promise<void> {
+    try {
+      const snapshot = await this.get<SessionOutlineSnapshot>(`/sessions/${this.sessionId}/outline`)
+      if (run.cancelled || this.run !== run) return
+      if (snapshot == null || typeof snapshot.generation !== 'number') return
+      this.store.dispatch({ type: 'OUTLINE_SNAPSHOT', snapshot })
+    } catch {
+      // Enhancement only: keep whatever outline the store already holds.
     }
   }
 }

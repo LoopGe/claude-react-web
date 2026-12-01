@@ -32,6 +32,8 @@ import { useWorkflowContext } from '../hooks/useWorkflowContext'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ErrorBoundary } from './ErrorBoundary'
 import { ResultConsumedCtx } from './message-list/result-consumed-context'
+import { MentionStatCtx } from './message-list/mention-stat-context'
+import { useMentionStatValue } from '../hooks/useMentionStat'
 import { extractUserText, makeResultConsumed, toolResultConsumedKey } from './message-list/rendering'
 import { MessageView } from './message-list/MessageView'
 import { userBodyFoldKey } from './message-list/fold-key'
@@ -275,7 +277,7 @@ interface Props {
    *  pinned-header dropdown to list every question for direct jump. Fires
    *  only when the list identity changes (length + every id), not on every
    *  render. */
-  onUserMessagesChange?: (msgs: { id: string; text: string; index: number }[]) => void
+  onUserMessagesChange?: (msgs: { id: string; text: string; index: number; uuid: string | null }[]) => void
   /** Override the empty-state content shown when there are no messages and
    *  replay is ready. Defaults to a generic "Type a message below to start
    *  the conversation." prompt. Side Chat overrides this to communicate the
@@ -631,6 +633,13 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
   // payload (content-generation match). Version-stable subscription: a
   // task_progress refresh doesn't rebuild.
   const taskResultVersions = useTaskResultVersions(sessionId)
+  // Session-level mention-existence cache for the card rows under sent user
+  // messages (git-snapshot-invalidated, coalesced batches). One instance per
+  // Chat panel, so the cache survives row unmount/remount from Virtuoso
+  // scrolling. Lives on MessageList — the same per-panel instance the memo'd
+  // rows hang under; a session SWITCH resets it inside the hook (the panel is
+  // memo'd and does NOT remount on swap).
+  const mentionStat = useMentionStatValue(sessionId)
   const builtRows = useMemo(
     () => buildTranscriptRows({
       items,
@@ -1189,7 +1198,7 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
   }, [turnFinalAssistantIndices])
   // Cache of the last lifted user-message list, for dedup (see the effect
   // below). Declared before the effect that reads it.
-  const userMsgListRef = useRef<{ id: string; text: string; index: number }[]>([])
+  const userMsgListRef = useRef<{ id: string; text: string; index: number; uuid: string | null }[]>([])
 
   // Lift the full user-message list {id, text} to the parent for the
   // pinned-header dropdown. Dedup by length + ids so we only re-emit when the
@@ -1199,10 +1208,16 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
     if (!onUserMessagesChange) return
     const msgs = userMsgIndices.map((idx) => {
       const it = renderableItems[idx]
-      return { id: it.id, text: extractUserText(it.msg) ?? '', index: idx }
+      const uuid = (it.msg as { uuid?: unknown }).uuid
+      return {
+        id: it.id,
+        text: extractUserText(it.msg) ?? '',
+        index: idx,
+        uuid: typeof uuid === 'string' ? uuid : null,
+      }
     })
     const prev = userMsgListRef.current
-    if (prev.length === msgs.length && prev.every((p, i) => p.id === msgs[i].id && p.text === msgs[i].text && p.index === msgs[i].index)) {
+    if (prev.length === msgs.length && prev.every((p, i) => p.id === msgs[i].id && p.text === msgs[i].text && p.index === msgs[i].index && p.uuid === msgs[i].uuid)) {
       return
     }
     userMsgListRef.current = msgs
@@ -1796,6 +1811,7 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
     <TaskInfoProvider value={taskInfoMap}>
     <McpAppsProvider sessionId={sessionId}>
     <ResultConsumedCtx.Provider value={resultConsumedCtx}>
+    <MentionStatCtx.Provider value={mentionStat}>
     {/* data-following mirrors the follow gate for the test suite's
         FOLLOWING/AWAY assertions (see useTranscriptScroll's setFollowing) —
         no runtime CSS or JS reads it; drop it with the tests if the
@@ -1912,6 +1928,7 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
       </div>
       </div>
     </div>
+    </MentionStatCtx.Provider>
     </ResultConsumedCtx.Provider>
     </McpAppsProvider>
     </TaskInfoProvider>

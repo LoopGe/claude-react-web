@@ -55,7 +55,8 @@ import {
   extractToolProfile,
   type SessionToolProfile,
 } from '../shared/tool-profile.js'
-import { imagePayloadOfContent, taskNotificationToolUseId } from '../shared/user-frames.js'
+import { imagePayloadOfContent, isHumanUserMessage, taskNotificationToolUseId } from '../shared/user-frames.js'
+import { applyOutlineRow, type SessionOutlineSnapshot, type SessionOutlineState } from '../shared/session-outline.js'
 import type { WsMessageConsumed, WsMessageSteered, WsMessageQueued, WsMessagesWithdrawn, WsMessagesEvicted, WsTranscriptRebased, WsRebuildWaiting, RebuildBlocker, WsTerminalSnapshot, WsTerminalOutput, WsTerminalState } from './ws-protocol.js'
 import type { TurnChangesPayload, TurnDiffOptions, TurnDiffPayload, WsTurnChanges } from '../shared/turn-changes.js'
 import { toolTargetPaths } from './snapshot/tool-targets.js'
@@ -72,8 +73,8 @@ import { terminalCapability } from './terminal-capability.js'
 import { createPushable, type Pushable } from './pushable.js'
 import type { TerminalSnapshot } from '../shared/terminal.js'
 import { invalidateClaudeHealth } from './routes/health-routes.js'
-import { config as defaultConfig, DEFAULT_PROFILE, effectiveDefaultProvider, type ProviderProfile } from './config.js'
-import { findProfile, profileDefaultModel, resolveActiveProfile } from './profiles.js'
+import { config as defaultConfig, effectiveDefaultProvider, effectiveProfileFor } from './config.js'
+import { findProfile, profileDefaultModel } from './profiles.js'
 import { isSdkForwardedMode, isUserSelectablePermissionMode, permissionModeList } from './permission-modes.js'
 import { createAsyncSubscription } from './async-subscription.js'
 import {
@@ -189,7 +190,7 @@ import { extractMessageSearchSegments } from '../shared/search/extract.js'
 import { countMessageSearchMatches, locateMessageSearchMatch } from '../shared/search/segments.js'
 import type { MessageSearchHit } from '../shared/search-results.js'
 import type { ProviderRegistry } from './providers/registry.js'
-import { adoptClaudeSessionToNative } from './providers/native-adopt.js'
+import { adoptClaudeMetaToNativeIfPossible } from './providers/native-adopt.js'
 import {
   emptyHooksConfig,
   formatHooksValidationErrors,
@@ -362,17 +363,6 @@ function resolveConfiguredModel(
   return matches.length === 1 ? matches[0] : model
 }
 export { resolveConfiguredModel }
-
-/** The profile a session should use: its pinned profile when present, else the
- *  active profile. A dangling pin self-heals to the active profile. */
-export function effectiveProfileFor(profileId: string | undefined): ProviderProfile {
-  if (profileId) {
-    const found = findProfile(defaultConfig.profiles, profileId)
-    if (found) return found
-    log.warn(`[profile] ${profileId} no longer exists — falling back to active profile`)
-  }
-  return resolveActiveProfile(defaultConfig.profiles, defaultConfig.activeProfileId, DEFAULT_PROFILE)
-}
 
 /** Merge result frames from the sidecar back into a disk-read history seed.
  *  The SDK doesn't persist result to the on-disk transcript, so a seed read
@@ -1225,6 +1215,11 @@ export class SessionManager {
    *  ingests only record into a complete seq space. Dropped on unload —
    *  the sidecar file survives, so a later resume re-hydrates from it. */
   private readonly transcriptStores = new Map<string, TranscriptHolder>()
+  /** Memoized session-outline snapshots. Keyed by holder identity and
+   *  invalidated by (generation, headSeq, tombstoneEpoch) — a live append, an
+   *  eviction, or a reset each moves one of them, so there is no incremental
+   *  maintenance and no manual cleanup (a dropped holder takes its entry). */
+  private readonly outlineSnapshots = new WeakMap<TranscriptStore, { key: string; snapshot: SessionOutlineSnapshot }>()
   /** Manager-owned browser-subscriber capability registry (spec §8.1/§8.3).
    *  Only BROWSER subscribes register here (frame-bridge passes opts); the
    *  transport fan-out still lives on Session.subscribers. The ordered-rebuild
@@ -2671,48 +2666,19 @@ export class SessionManager {
     return undefined
   }
 
-  /** Mirror the native provider's credential resolution (native-provider.ts:
-   *  `opts.profile ?? (hasProfiles ? activeProfile() : fallbackProfile())`):
-   *  a pinned profile wins; with profiles configured the active profile
-   *  applies; with NO profiles the legacy fallback is `config.authToken`.
-   *  Using effectiveProfileFor alone would miss the legacy path (it resolves
-   *  profiles, never the bare config token) and falsely refuse every
-   *  legacy-config native session. */
-  private nativeHasCredential(profileId: string | undefined): boolean {
-    if (defaultConfig.profiles.length === 0) return !!defaultConfig.authToken
-    return !!effectiveProfileFor(profileId).authToken
-  }
-
-  /** Phase 3b lazy adopt-on-resume: a claude-provider session converts to
-   *  native on its first dormant resume/fork when native is usable — the
-   *  successor log is published non-overwriting and the meta flips; the CLI
-   *  JSONL stays byte-identical. Tokenless users keep the claude path (native
-   *  has no credential for them); a conversion refusal keeps claude too.
-   *  Idempotent: an already-published successor just flips the meta. */
+  /** Phase 3b lazy adopt-on-resume entry point. The policy (which provider
+   *  names convert, when the target is usable, the meta flip) lives
+   *  provider-side in providers/native-adopt.ts — the manager hands over the
+   *  stored meta, its own effective default provider name as an opaque
+   *  string, and the store slice, and never compares provider names itself
+   *  (seam neutrality, pinned by providers/seam-neutrality.test.ts). */
   private async adoptToNativeIfPossible(meta: SessionMeta): Promise<SessionMeta> {
-    if (meta.provider !== 'claude') return meta
-    // The manager's effective default INCLUDING any explicit override — a
-    // deployment pinned to claude must not migrate its sessions.
-    if (this.defaultProvider !== 'native') return meta
-    // The session's OWN profile must carry a token: adopting a claude session
-    // pinned to a tokenless profile (while the active profile has one) would
-    // flip it to native and strand it at the setup gate, abandoning the CLI
-    // auth that would have worked.
-    if (!this.nativeHasCredential(meta.profileId)) return meta
     if (!this.store) return meta
-    const result = await adoptClaudeSessionToNative({
-      stateDir: this.store.getDir(),
-      id: meta.id,
-      cwd: meta.cwd,
+    return adoptClaudeMetaToNativeIfPossible({
+      meta,
+      defaultProvider: this.defaultProvider,
+      store: this.store,
     })
-    if (!result.adopted) {
-      log.warn(`[session ${meta.id}] adopt-on-resume refused (staying claude): ${result.reason}`)
-      return meta
-    }
-    const flipped: SessionMeta = { ...meta, provider: 'native' }
-    this.store.upsert(flipped)
-    log.info(`[session ${meta.id}] adopt-on-resume: session is now native`)
-    return flipped
   }
 
   /** Probe the SDK's on-disk transcript for a session.
@@ -10993,6 +10959,39 @@ export class SessionManager {
     }
   }
 
+  /** Whole-session prompt/answer index (the pinned "show all questions"
+   *  dropdown). Folds EVERY row the store holds — not just an on-screen page —
+   *  through the same `applyOutlineRow` the client uses for live rows, and
+   *  memoizes on (generation, headSeq, tombstoneEpoch). Degraded holders
+   *  answer with the empty shape: their seq space may be missing history, and
+   *  `asOfSeq: -1` lets the client fold every live row it receives. */
+  async getSessionOutline(id: string): Promise<SessionOutlineSnapshot> {
+    const t = await this.ensureTranscriptReconciled(id)
+    if (t.degraded) {
+      return { generation: t.store.generation, asOfSeq: -1, ownerSeq: null, entries: [], totalCount: 0, omittedCount: 0 }
+    }
+    const key = `${t.store.generation}:${t.store.headSeq}:${t.store.tombstoneEpoch}`
+    const cached = this.outlineSnapshots.get(t.store)
+    if (cached?.key === key) return cached.snapshot
+
+    const state: SessionOutlineState = { entries: [], ownerSeq: null }
+    t.store.forEachRow((row) => { applyOutlineRow(state, row) })
+    // Whole-value and COMPLETE (DSH parity): every prompt the transcript has
+    // ever held, newest last. There is no tail cap — a cap made old questions
+    // permanently invisible while the dropdown kept claiming they were merely
+    // "hidden". `omittedCount` stays on the wire as a deprecated 0.
+    const snapshot: SessionOutlineSnapshot = {
+      generation: t.store.generation,
+      asOfSeq: t.store.headSeq - 1,
+      ownerSeq: state.ownerSeq,
+      entries: state.entries,
+      totalCount: state.entries.length,
+      omittedCount: 0,
+    }
+    this.outlineSnapshots.set(t.store, { key, snapshot })
+    return snapshot
+  }
+
   /** True when the session's transcript reconcile swallowed a failure. */
   async isTranscriptDegraded(id: string): Promise<boolean> {
     const t = await this.ensureTranscriptReconciled(id)
@@ -11067,7 +11066,13 @@ export class SessionManager {
     const t = await this.ensureTranscriptReconciled(id)
     if (t.degraded) throw new HttpError(423, 'transcript-degraded')
     const seqs = t.store.evict(uuids)
-    for (const seq of seqs) void t.sidecar.appendRow({ seq, evicted: true })
+    // The tombstone must remember whether it was a HUMAN prompt: the session
+    // outline's response cursor (`ownerSeq`) advances through tombstoned human
+    // rows, and a cold rehydrate has no msg left to classify.
+    for (const seq of seqs) {
+      const msg = t.store.messageAt(seq)?.msg
+      void t.sidecar.appendRow({ seq, evicted: true, human: isHumanUserMessage(msg as never) || undefined })
+    }
     return seqs
   }
 

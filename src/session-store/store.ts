@@ -49,6 +49,12 @@ export class SessionStore {
   private cachedMergeMessages: ServerMirror['messages'] | null = null
   private cachedMergePlaceholders: ClientIntent['pendingPlaceholders'] | null = null
   private cachedMerged: { items: TranscriptItem[]; messages: SdkMessage[]; queuedItems: TranscriptItem[]; fullMessages: SdkMessage[] } | null = null
+  /** uuid → seq index over the window's `Map<seq, msg>`. Keyed by the Map's
+   *  IDENTITY: every window operator clones on write and returns the SAME
+   *  reference when nothing changed (see seq-window.ts), so identity IS the
+   *  version. Built once per window version, then O(1) per lookup — a linear
+   *  scan per call would be O(window × rows) on the pinned-dropdown merge. */
+  private cachedSeqIndex: { source: Map<number, SdkMessage>; index: Map<string, number> } | null = null
 
   constructor(sessionId: string) {
     registerStoreForDebug(sessionId, this)
@@ -67,6 +73,23 @@ export class SessionStore {
 
   getSnapshot(): SessionSnapshot {
     return this.snapshot
+  }
+
+  /** Seq of a message currently in the rendered window, or null when it is
+   *  not on screen (never loaded, front-trimmed, or only parked in `pending`).
+   *  This is the bridge from a uuid the outline/merge speaks to the seq the
+   *  transcript protocol speaks (jump target resolution). */
+  seqForUuid(uuid: string): number | null {
+    const win = this.state.mirror.window.window
+    if (this.cachedSeqIndex?.source !== win) {
+      const index = new Map<string, number>()
+      for (const [seq, msg] of win) {
+        const u = (msg as { uuid?: unknown }).uuid
+        if (typeof u === 'string') index.set(u, seq)
+      }
+      this.cachedSeqIndex = { source: win, index }
+    }
+    return this.cachedSeqIndex.index.get(uuid) ?? null
   }
 
   subscribe(listener: Listener): () => void {
@@ -136,6 +159,8 @@ export class SessionStore {
     const win = mirror.window
     return {
       replayReady: mirror.replayReady,
+      outline: mirror.outline,
+      outlinePending: mirror.outlinePending,
       items,
       messages,
       queuedItems,

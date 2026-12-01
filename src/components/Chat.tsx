@@ -51,7 +51,9 @@ import { useOptionalOpenResource } from '../resources/context'
 import { snapshotDiffResource } from '../../shared/resource-address'
 import { openMentionResource } from '../utils/mention-resource'
 import { PinnedUserMessageHeader } from './PinnedUserMessageHeader'
+import { SessionSearchPreview } from './SessionSearchPreview'
 import { PinnedMessageStore } from '../utils/pinned-message-store'
+import { mergeOutlineRows, type LoadedUserRow, type PinnedMessageRow } from '../utils/outline-merge'
 import { api } from '../hooks/useApi'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { useSessionStreamError } from '../session-sync/useSessionStreamError'
@@ -100,7 +102,7 @@ import { useScheduledSends } from '../hooks/useScheduledSends'
 import { useTaskList } from '../hooks/useTaskList'
 import { SessionSearchPanel } from './SessionSearchPanel'
 import type { MessagePreviewTarget } from '../hooks/useMessagePreview'
-import { useSessionTaskCounts, useSessionField, useSessionSelector, getSessionStore, selectHasActivePhase, selectHasTranscriptBackground, selectHasLiveSyncSubagent } from '../session-store/selectors'
+import { useSessionTaskCounts, useSessionField, useSessionSeqForUuid, useSessionSelector, getSessionStore, selectHasActivePhase, selectHasTranscriptBackground, selectHasLiveSyncSubagent } from '../session-store/selectors'
 import { isTerminalTaskStatus } from '../../shared/tasks'
 import { computeWaiting, computeTurnActive, autoTitleDescription, isHumanUserMessage, countQueuedUserTurns } from '../session-store/normalize'
 import { createDedupGuard, shouldMountWorkingBubble, shouldOfferBackgroundAction } from '../utils/task-actions'
@@ -600,10 +602,51 @@ export const Chat = memo(function Chat({
   // Full list of rendered user messages, lifted from MessageList for the
   // pinned-header dropdown. Dedup is done in MessageList (length+ids), so a
   // setState here only fires when the set genuinely changed.
-  const [userMessages, setUserMessages] = useState<{ id: string; text: string; index: number }[]>([])
-  const handleUserMessagesChange = useCallback((msgs: { id: string; text: string; index: number }[]) => {
+  const [userMessages, setUserMessages] = useState<LoadedUserRow[]>([])
+  const handleUserMessagesChange = useCallback((msgs: LoadedUserRow[]) => {
     setUserMessages(msgs)
   }, [])
+  // The pinned dropdown is the SERVER outline merged with the loaded rows:
+  // the outline carries every prompt in the session (plus each span's
+  // bounded answer), the loaded rows supply the navigator id/index. When the
+  // outline is absent (fetch failed / not yet landed) this degrades to
+  // today's loaded-window list.
+  const outline = useSessionField(session.id, 'outline')
+  // Unloaded question → read-only snapshot overlay (the same preview component
+  // the search panel embeds). Kept out of the transcript on purpose: jumping
+  // into an arbitrary sequence is the window-reanchor work, so this state
+  // never touches the live store or the scroll invariants.
+  const [outlinePreviewUuid, setOutlinePreviewUuid] = useState<string | null>(null)
+  // Unloaded-row jump (loadThrough): the uuid to land on once the pages land,
+  // and the one-line failure shown under the list when the jump cannot reach
+  // it. The target is held by UUID (not index) because the landing row's
+  // index is only known after the pages are applied.
+  const [pendingOutlineJump, setPendingOutlineJump] = useState<string | null>(null)
+  /** Monotonic jump attempt; only the latest one may write jump state. */
+  const outlineJumpAttemptRef = useRef(0)
+  const [outlineJumpError, setOutlineJumpError] = useState<string | null>(null)
+  const outlinePreviewPresence = usePresenceValue(outlinePreviewUuid)
+  // Stable target identity: `useMessagePreview` refetches on target identity,
+  // so an inline object would abort/reload the page on every Chat render.
+  const outlinePreviewTarget = useMemo<MessagePreviewTarget | null>(
+    () => (outlinePreviewPresence.value
+      ? { kind: 'uuid', uuid: outlinePreviewPresence.value, query: '' }
+      : null),
+    [outlinePreviewPresence.value],
+  )
+  // Seq for every loaded row: the window's seq is the same space the outline
+  // indexes, so the dropdown can talk seq to the transcript protocol (jump
+  // target resolution) without trusting a uuid→seq guess. Placeholder rows
+  // that never entered the seq space stay null.
+  const seqForUuid = useSessionSeqForUuid(session.id)
+  const loadedUserRows = useMemo(
+    () => userMessages.map((row) => (row.uuid ? { ...row, seq: seqForUuid(row.uuid) } : row)),
+    [userMessages, seqForUuid],
+  )
+  const pinnedMessageRows = useMemo(
+    () => mergeOutlineRows(outline, loadedUserRows),
+    [outline, loadedUserRows],
+  )
   // In-panel resume picker (variant="panel"). Only renders when this panel
   // is the resume target; the global / empty-state flow uses the App-root
   // modal instead. Mounted conditionally like the git overlay, so the
@@ -1924,6 +1967,58 @@ export const Chat = memo(function Chat({
   // lockstep; the disposer ref plus the unmount effect below keep the
   // registry free of entries for closed panels.
   const scrollNavRef = useRef<ScrollNavigator | null>(null)
+
+  /** Pinned-dropdown primary action for a row the transcript has never
+   *  loaded: page backwards until its seq is on screen, then land on it.
+   *  Loaded rows never reach here (they scroll directly). Failures fall back
+   *  to the preview eye instead of a transcript re-anchor. */
+  const handleOutlineJump = useCallback(async (row: PinnedMessageRow) => {
+    if (row.seq == null || row.uuid == null) return
+    // A degraded (un-reconciled) session serves a read-only old-generation
+    // snapshot — paging into it would land on content the server no longer
+    // considers authoritative.
+    if (paging.recovery?.kind === 'degraded') {
+      setOutlineJumpError('Read-only recovery snapshot — open the preview instead.')
+      return
+    }
+    setOutlineJumpError(null)
+    // A second click supersedes the first: the loser's result must not write
+    // state (its 'generation-changed' is OUR cancellation, not a stale
+    // snapshot), and its uuid must not stay parked waiting to land.
+    const attempt = ++outlineJumpAttemptRef.current
+    const result = await paging.loadThroughSeq(row.seq, row.uuid)
+    if (outlineJumpAttemptRef.current !== attempt) return
+    if (result === 'loaded') {
+      // The seq is inside the window, but the ROW can still be missing: a
+      // question the server tombstoned keeps its seq slot, so a covering page
+      // lands without it and the landing effect would wait forever.
+      if (seqForUuid(row.uuid) == null) {
+        setOutlineJumpError('This question is no longer in the transcript.')
+        return
+      }
+      setPendingOutlineJump(row.uuid)
+    } else if (result === 'not-found') {
+      setOutlineJumpError('This question is no longer in the transcript.')
+    } else if (result === 'exhausted-guard') {
+      setOutlineJumpError('Too much history to load — open the preview instead.')
+    } else if (result === 'generation-changed') {
+      setOutlineJumpError('The transcript was reset — try again.')
+    }
+  }, [paging, seqForUuid])
+
+  // Land on the jumped row once it exists in the render log. The index is
+  // read from the CURRENT list (paging prepends shift it), and the rAF lets
+  // Virtuoso finish measuring the newly inserted rows before the scroll.
+  useEffect(() => {
+    if (!pendingOutlineJump) return
+    const row = loadedUserRows.find((m) => m.uuid === pendingOutlineJump)
+    if (!row) return
+    const raf = requestAnimationFrame(() => {
+      scrollNavRef.current?.to(row.index)
+      setPendingOutlineJump(null)
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [pendingOutlineJump, loadedUserRows])
   const scrollNavDisposeRef = useRef<(() => void) | null>(null)
   const registerNavigate = useCallback((nav: ScrollNavigator) => {
     scrollNavRef.current = nav
@@ -2908,6 +3003,31 @@ export const Chat = memo(function Chat({
         />
       </Overlay>
 
+      {/* Question preview (variant="panel"): a read-only snapshot around an
+          outline row whose transcript page is not loaded. Column-scoped like
+          the settings/git overlays; Esc or the backdrop dismisses it. */}
+      {outlinePreviewPresence.value && (
+        <Overlay
+          variant="panel"
+          ariaLabel="Question preview"
+          open={!outlinePreviewPresence.isExiting}
+          onClose={() => setOutlinePreviewUuid(null)}
+        >
+          {outlinePreviewTarget && (
+            <SessionSearchPreview
+              sessionId={session.id}
+              ariaLabel="Question preview"
+              backLabel="Close preview"
+              target={outlinePreviewTarget}
+              toolGroupCards={effectiveToolGroupCards}
+              autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
+              cwd={session.cwd}
+              onBack={() => setOutlinePreviewUuid(null)}
+            />
+          )}
+        </Overlay>
+      )}
+
       {/* In-panel resume picker (variant="panel"). Column-scoped overlay
           mirroring the Settings/Git overlays: only covers this chat panel,
           not the whole app. The chosen session replaces THIS panel's slot
@@ -2981,7 +3101,13 @@ export const Chat = memo(function Chat({
               key="pinned"
               store={pinnedStore}
               clearing={effectiveClearing}
-              userMessages={userMessages}
+              userMessages={pinnedMessageRows}
+              omittedCount={outline?.omittedCount ?? 0}
+              onPreview={(uuid) => setOutlinePreviewUuid(uuid)}
+              onJump={(row) => void handleOutlineJump(row)}
+              jumpingUuid={paging.jump?.uuid ?? null}
+              jumpLoaded={paging.jump?.loaded ?? null}
+              jumpError={outlineJumpError}
               onJumpTo={(id) => {
                 const msg = userMessages.find((m) => m.id === id)
                 if (msg) scrollNavRef.current?.to(msg.index)

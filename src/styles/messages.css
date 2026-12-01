@@ -45,7 +45,17 @@
   gap: var(--space-2);
   min-width: 0;
 }
-.turn-tail-usage { color: var(--fg-muted); cursor: pointer; }
+/* Rendered on a <button>, and the button member with no background of its own
+   (.tool-chip / .subagent-swarm paint one): the .pill base declares none on
+   purpose (sheet header), which is invisible on a <span> but leaves the UA's
+   ButtonFace gray showing through here. appearance:none drops the widget. */
+.turn-tail-usage {
+  color: var(--fg-muted);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+}
 .turn-tail-usage:hover { color: var(--fg); border-color: var(--btn-hover-border); }
 .turn-tail-ctx { color: var(--fg-muted); }
 .turn-tail-provenance { color: var(--fg-muted); }

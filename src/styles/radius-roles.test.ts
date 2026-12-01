@@ -191,6 +191,9 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       // its main row is square-cornered by design — the shell's overflow
       // clip (inherited from the .tool-card family) owns the rounding.
       '.file-card',
+      // The mention file card re-declares the card md (same face role as
+      // .msg-file-chip, its sibling capsule).
+      '.mention-card',
     ],
   },
   // Decorative letter tiles inside a card (the compact file card's type
@@ -238,7 +241,8 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
     token: MICRO,
     selectors: [
       '.icon-btn',
-      '.action-btn',
+      // .action-btn LEFT this role when the labeled verb capsule went
+      // full-round with .tool-status (card-button unification follow-up).
       '.search-panel-icon-btn',
       '.subagent-card-open',
       '.git-action-btn',

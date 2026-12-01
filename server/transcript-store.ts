@@ -24,6 +24,11 @@
  * in Task 3; node:fs is deliberately not touched here.
  */
 
+export interface TranscriptRow extends SeqMessage {
+  evicted: boolean
+  human?: boolean
+}
+
 export interface SeqMessage {
   seq: number
   uuid: string | null
@@ -51,6 +56,11 @@ export interface HydrateRow {
   uuid: string | null
   evicted?: boolean
   msg?: unknown
+  /** Persisted human-ness of a tombstone row. Only meaningful when `evicted`
+   *  and `msg` is absent (a hydrated tombstone has no message to inspect);
+   *  undefined = unknown (legacy sidecar), which must NOT advance the outline
+   *  response cursor. */
+  human?: boolean
   /** When set, register this row's uuid against this OTHER seq instead of
    *  its own. foldSidecarRows uses it for a healed whole-message duplicate:
    *  the duplicate's seq is tombstoned, but its original uuid must still
@@ -61,9 +71,10 @@ export interface HydrateRow {
 
 interface InternalEntry extends SeqMessage {
   evicted?: boolean
+  human?: boolean
 }
 
-import { imagePayloadOfMessage } from '../shared/user-frames.js'
+import { imagePayloadOfMessage, isHumanUserMessage } from '../shared/user-frames.js'
 import { assistantMessageShapeOf } from '../shared/assistant-message.js'
 
 export class TranscriptStore {
@@ -137,6 +148,24 @@ export class TranscriptStore {
     this.messages.set(seq, { seq, uuid, msg })
     this.indexAssistantMessage(seq, msg)
     return seq
+  }
+
+  /** One transcript row as the session outline fold consumes it. `human`
+   *  distinguishes a tombstoned human prompt from a tombstoned tool/assistant
+   *  row: a hydrated tombstone carries the persisted flag, a live one is
+   *  derived from the retained msg. undefined = unknown (legacy file). */
+  forEachRow(cb: (row: TranscriptRow) => void): void {
+    for (let seq = 0; seq < this.nextSeq; seq++) {
+      const entry = this.messages.get(seq)
+      if (!entry) continue
+      cb({
+        seq,
+        uuid: entry.uuid,
+        msg: entry.msg,
+        evicted: entry.evicted === true,
+        human: entry.human ?? (entry.msg !== undefined ? isHumanUserMessage(entry.msg as never) : undefined),
+      })
+    }
   }
 
   /** seq → 已登记消息（供 /messages 持久化行与 WS 帧）；未登记返回 undefined */
@@ -406,6 +435,7 @@ export class TranscriptStore {
         uuid: row.uuid,
         msg: row.msg,
         evicted: row.evicted === true ? true : undefined,
+        human: row.human === true ? true : undefined,
       })
       if (row.evicted === true) evictedCount++
       if (row.uuid !== null) this.uuidToSeq.set(row.uuid, row.aliasToSeq ?? row.seq)

@@ -31,6 +31,8 @@ import { findTranscriptFile } from '../history-reader.js'
 import { SUPPORTED_IMAGE_MEDIA_TYPES } from '../../shared/image-media.js'
 import { isImageRefBlock } from '../../shared/image-attachment.js'
 import { createLogger } from '../log.js'
+import { config as defaultConfig, effectiveProfileFor } from '../config.js'
+import type { SessionMeta } from '../persistence.js'
 
 const log = createLogger('native-adopt')
 
@@ -414,4 +416,63 @@ export async function adoptClaudeSessionToNative(opts: {
     try { await unlink(tempPath) } catch { /* best-effort temp cleanup */ }
     return { adopted: false, reason: `successor publication failed: ${e instanceof Error ? e.message : String(e)}` }
   }
+}
+
+/** Mirror the native provider's credential resolution (native-provider.ts:
+ *  `opts.profile ?? (hasProfiles ? activeProfile() : fallbackProfile())`):
+ *  a pinned profile wins; with profiles configured the active profile
+ *  applies; with NO profiles the legacy fallback is `config.authToken`.
+ *  Using effectiveProfileFor alone would miss the legacy path (it resolves
+ *  profiles, never the bare config token) and falsely refuse every
+ *  legacy-config native session. */
+function nativeHasCredential(profileId: string | undefined): boolean {
+  if (defaultConfig.profiles.length === 0) return !!defaultConfig.authToken
+  return !!effectiveProfileFor(profileId).authToken
+}
+
+/** Phase 3b lazy adopt-on-resume policy: a claude-provider session converts
+ *  to native on its first dormant resume/fork when native is usable — the
+ *  successor log is published non-overwriting and the meta flips; the CLI
+ *  JSONL stays byte-identical. Tokenless users keep the claude path (native
+ *  has no credential for them); a conversion refusal keeps claude too.
+ *  Idempotent: an already-published successor just flips the meta.
+ *
+ *  This lives provider-side, not in the manager: the claude↔native naming
+ *  and the native credential mirror are provider knowledge. The manager
+ *  passes the stored meta, its effective default provider name (opaque
+ *  string), and the store slice, and never compares provider names itself
+ *  (seam neutrality, pinned by seam-neutrality.test.ts).
+ *
+ *  PRECONDITION: the caller serializes adoption per session id (the manager's
+ *  opLock). The flip upserts a wholesale snapshot of the meta captured before
+ *  the async conversion window; concurrent meta writers for the same id would
+ *  be clobbered. */
+export async function adoptClaudeMetaToNativeIfPossible(opts: {
+  meta: SessionMeta
+  /** The manager's effective default INCLUDING any explicit override. */
+  defaultProvider: string
+  store: { getDir(): string; upsert(meta: SessionMeta): void }
+}): Promise<SessionMeta> {
+  const { meta, defaultProvider, store } = opts
+  if (meta.provider !== 'claude') return meta
+  // A deployment pinned to claude must not migrate its sessions.
+  if (defaultProvider !== 'native') return meta
+  // The session's OWN profile must carry a token: adopting a claude session
+  // pinned to a tokenless profile (while the active profile has one) would
+  // flip it to native and strand it at the setup gate, abandoning the CLI
+  // auth that would have worked.
+  if (!nativeHasCredential(meta.profileId)) return meta
+  const result = await adoptClaudeSessionToNative({
+    stateDir: store.getDir(),
+    id: meta.id,
+    cwd: meta.cwd,
+  })
+  if (!result.adopted) {
+    log.warn(`[${meta.id}] adopt-on-resume refused (staying claude): ${result.reason}`)
+    return meta
+  }
+  const flipped: SessionMeta = { ...meta, provider: 'native' }
+  store.upsert(flipped)
+  log.info(`[${meta.id}] adopt-on-resume: session is now native`)
+  return flipped
 }

@@ -724,6 +724,17 @@ export function buildSessionRouter(
     return c.json(page)
   })
 
+  // Whole-session prompt/answer index — the pinned question dropdown's data
+  // source. No parameters and no pagination: the server folds the entire seq
+  // store and returns one whole-value snapshot (bounded entries + previews),
+  // with `asOfSeq` for the client's live-row tail fold. 404 for an unknown
+  // session (sm.get); degraded transcripts answer with the empty shape.
+  app.get('/sessions/:id/outline', async (c) => {
+    const id = c.req.param('id')
+    sm.get(id) // live-or-persisted existence check; unknown → HttpError 404
+    return c.json(await sm.getSessionOutline(id))
+  })
+
   // Session-scoped full-history search (the search dialog). Hits are grouped
   // by turn and carry seq jump targets; the index is incremental per session.
   app.get('/sessions/:id/search', async (c) => {
@@ -1377,7 +1388,7 @@ export function buildSessionRouter(
         return { path, exists: true, isDir: s.isDirectory() }
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') log.debug(`mention-stat ${path}: ${code ?? err}`)
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') log.debug(`mention-stat ${JSON.stringify(path)}: ${code ?? err}`)
         return { path, exists: false, isDir: false }
       }
     }))

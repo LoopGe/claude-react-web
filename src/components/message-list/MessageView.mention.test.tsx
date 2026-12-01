@@ -3,6 +3,8 @@ import { fireEvent, render } from '@testing-library/react'
 import type { SdkMessage } from '../../types'
 import { fileResource } from '../../../shared/resource-address'
 import { ResourceLinkProvider } from '../../resources/ResourceLinkContext'
+import { MentionStatCtx } from './mention-stat-context'
+import type { MentionStat } from '../../hooks/useMentionStat'
 import { MessageView } from './MessageView'
 
 // The transcript's link context resolves through useOptionalOpenResource;
@@ -46,6 +48,102 @@ function renderUser(
     ),
   )
 }
+
+/** User message under the full provider stack the wired feature needs:
+ *  ResourceLinkProvider (chips/cards clickable) + a stub MentionStatCtx —
+ *  empty stats, request() captured, so the row renders the unknown-state
+ *  fallback with NO fetch. Mirrors the real user branch of MessageView. */
+function renderUserWithStats(content: string) {
+  const request = vi.fn()
+  const stat = { stats: new Map<string, MentionStat>(), request }
+  const view = (
+    <MessageView
+      msg={userMessage(content)}
+      sessionId="s1"
+      foldExpanded={false}
+      foldSearchHit={false}
+      onToggleFold={() => {}}
+      consumedKey="user-mention"
+    />
+  )
+  const utils = render(
+    <MentionStatCtx.Provider value={stat}>
+      <ResourceLinkProvider sessionId="s1" baseDir="/repo">
+        {view}
+      </ResourceLinkProvider>
+    </MentionStatCtx.Provider>,
+  )
+  return { ...utils, request }
+}
+
+describe('MessageView: mention card row wiring', () => {
+  it('a sent message with mentions renders one card row below the prose, deduped, quote mentions excluded', () => {
+    // Grammar note: a quote SEGMENT is a line-leading `>` run (the select-to-
+    // quote opaque form) — an inline `"` span is not one; @nope.md inside the
+    // blockquote must yield neither a card nor a probe.
+    const { container, request } = renderUserWithStats('see @docs/a.md and @docs/a.md plus:\n> quoted @nope.md')
+    const cards = container.querySelectorAll('.mention-card')
+    expect(cards).toHaveLength(1)
+    expect(cards[0]!.querySelector('.file-card-name')!.textContent).toBe('a.md')
+    // The quoted @nope.md displays (as quote chrome) but never yields a card.
+    const cardNames = [...container.querySelectorAll('.mention-card .file-card-name')].map((n) => n.textContent)
+    expect(cardNames).not.toContain('nope.md')
+    // Dedup happens inside MentionCardRow, so only the single docs/a.md path
+    // is ever probed.
+    expect(request).toHaveBeenCalledWith(['docs/a.md'])
+    const row = container.querySelector('.msg-mention-row')!
+    expect(row.parentElement!.classList.contains('msg-body')).toBe(true)
+    const chip = container.querySelector('.msg-mention-chip')!
+    // Double display: the inline prose chips survive untouched.
+    expect(container.querySelectorAll('.msg-mention-chip')).toHaveLength(2)
+    // Document order: every chip precedes the card row.
+    expect(chip.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('a message without mentions renders no .msg-mention-row', () => {
+    const { container } = renderUserWithStats('plain prose, no references at all')
+    expect(container.querySelector('.msg-mention-row')).toBeNull()
+  })
+
+  it('bash-mode messages render no card row', () => {
+    // Two text blocks: a single block containing <bash-input> is left whole by
+    // the mention splitter (the bash guard), so the chip path needs a
+    // separate leading block. userContent still detects bash mode.
+    const msg = {
+      type: 'user',
+      uuid: 'user-mention',
+      parent_tool_use_id: null,
+      message: {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'note @docs/a.md\n' },
+          { type: 'text', text: '<bash-input>ls @docs/a.md</bash-input>' },
+        ],
+      },
+    } as unknown as SdkMessage
+    const request = vi.fn()
+    const { container } = render(
+      <MentionStatCtx.Provider value={{ stats: new Map<string, MentionStat>(), request }}>
+        <ResourceLinkProvider sessionId="s1" baseDir="/repo">
+          <MessageView
+            msg={msg}
+            sessionId="s1"
+            foldExpanded={false}
+            foldSearchHit={false}
+            onToggleFold={() => {}}
+            consumedKey="user-mention"
+          />
+        </ResourceLinkProvider>
+      </MentionStatCtx.Provider>,
+    )
+    // Chips may still render per current behavior; cards must NOT, and the
+    // excluded mentions must never reach the probe.
+    expect(container.querySelector('.msg-mention-row')).toBeNull()
+    expect(container.querySelector('.mention-card')).toBeNull()
+    expect(container.querySelector('.msg-mention-chip')).toBeTruthy()
+    expect(request).not.toHaveBeenCalled()
+  })
+})
 
 describe('MessageView: sent @file/@folder mentions', () => {
   it('renders mention chips inline with the surrounding text', () => {

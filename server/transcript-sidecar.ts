@@ -6,7 +6,7 @@
  * Row shapes (spec §2):
  *   - message row:  { seq, uuid, type, subtype, msg }   (msg = the live wire
  *     shape — the same object the ring/replay carries, post tool_result trim)
- *   - tombstone row:{ seq, evicted: true }
+ *   - tombstone row:{ seq, evicted: true, human?: true }
  * Rows are appended in seq order by the pump path; tombstones may also be
  * appended when a message is evicted after the fact (foldSidecarRows folds
  * them back onto the base row at load time).
@@ -522,6 +522,7 @@ export function foldSidecarRowsV2(rows: readonly SidecarRow[]): {
       msg: row.msg,
       // Preserve a tombstone that preceded this base row (v1 stickiness).
       evicted: row.evicted === true ? true : (v1Stickiness ? bySeq.get(row.seq)?.evicted : undefined),
+      human: bySeq.get(row.seq)?.human,
     })
     if (typeof row.occurrenceId === 'string') occToSeq.set(row.occurrenceId, row.seq)
     if (Array.isArray(row.aliases)) {
@@ -532,8 +533,12 @@ export function foldSidecarRowsV2(rows: readonly SidecarRow[]): {
     // v1 tombstone keys by seq; v2 tombstone keys by occurrenceId.
     if (typeof row.seq === 'number') {
       const e = bySeq.get(row.seq)
-      if (e) e.evicted = true
-      else if (v1Stickiness) bySeq.set(row.seq, { seq: row.seq, uuid: null, evicted: true })
+      if (e) {
+        e.evicted = true
+        if (row.human === true) e.human = true
+      } else if (v1Stickiness) {
+        bySeq.set(row.seq, { seq: row.seq, uuid: null, evicted: true, human: row.human === true ? true : undefined })
+      }
       return
     }
     const occ = typeof row.occurrenceId === 'string' ? row.occurrenceId : null
@@ -849,8 +854,12 @@ export function foldSidecarRows(rows: readonly SidecarRow[]): HydrateRow[] {
     if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 0) continue
     if (row.evicted === true) {
       const existing = bySeq.get(seq)
-      if (existing) existing.evicted = true
-      else bySeq.set(seq, { seq, uuid: null, evicted: true })
+      if (existing) {
+        existing.evicted = true
+        if (row.human === true) existing.human = true
+      } else {
+        bySeq.set(seq, { seq, uuid: null, evicted: true, human: row.human === true ? true : undefined })
+      }
       continue
     }
     // Two distinct BASE rows sharing one seq is corruption (spec §9): a
@@ -863,6 +872,7 @@ export function foldSidecarRows(rows: readonly SidecarRow[]): HydrateRow[] {
       uuid,
       msg: row.msg,
       evicted: bySeq.get(seq)?.evicted,
+      human: bySeq.get(seq)?.human,
     })
   }
   const folded = [...bySeq.values()].sort((a, b) => a.seq - b.seq)

@@ -62,4 +62,21 @@ describe('file-path title truncation', () => {
     // (unclipped) title would let it escape into the actions zone.
     expect(rule).toContain('min-width: 32px')
   })
+
+  it('status badges are icon-only dots at every width — no dense collapse tier left', () => {
+    // The running/done/failed labels were dropped along with the 479px
+    // container tier that used to hide them: one form, everywhere. The
+    // padding: 0 matters as much as the box — the failed chip is a BUTTON
+    // (jump affordance) and the UA's default padding would squash the icon
+    // inside the fixed 18px box.
+    const slot = ruleBody('.tool-status-slot')
+    expect(slot).toContain('width: var(--size-26px)')
+    expect(slot).toContain('height: var(--size-26px)')
+    const pill = ruleBody('.tool-status')
+    expect(pill).toContain('width: var(--size-18px)')
+    expect(pill).toContain('height: var(--size-18px)')
+    expect(pill).toContain('padding: 0')
+    expect(pill).toContain('justify-content: center')
+    expect(css).not.toContain('@container (max-width: 479px)')
+  })
 })

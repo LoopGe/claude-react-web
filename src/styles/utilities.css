@@ -171,6 +171,12 @@
   flex-wrap: nowrap;
   margin-left: auto;
 }
+/* Dense cards no longer need an action-chrome collapse tier: the status
+   badge and the background verb are icon-only at EVERY width (see
+   .tool-status above and .icon-btn in controls.css), so the ~30-60px the
+   old 479px tier reclaimed by hiding labels simply never costs anything.
+   The old 240px tier was superseded long before that; this stays as the
+   breadcrumb for why there is no @container geometry here anymore. */
 .tool-card-body {
   background: var(--bg);
   font-size: var(--fs-sm);
@@ -397,18 +403,35 @@
   flex-shrink: 999;
 }
 
-/* Tool status dot — an icon-only state capsule at the right end of the
- * header (running / done / failed). The word label is gone permanently: the
- * glyph + colour carry the state, the word lives in the aria-label and
- * HoverHint. Three colour variants below; one 18×18 geometry for every
- * surface (tool cards, file cards, tool-group badges). */
+/* The badge's LAYOUT box: a transparent 26×26 — the same footprint an
+   .icon-btn sibling occupies — so `--gap-actions` between cluster members
+   spaces equal-size boxes and reads as equal VISUAL gaps. The painted
+   circle lives inside it at 18px. (An earlier pass resized the CIRCLE to
+   26 — that is what turned the done dot into a balloon.) */
+.tool-status-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-26px);
+  height: var(--size-26px);
+  flex-shrink: 0;
+}
+/* The ONE status form: an 18px colored dot circle around the state icon —
+   icon-only by contract (running/done/failed words were dropped: a labeled
+   capsule beside a row of icon ghosts was permanent shape drift; the words
+   live in HoverHint/aria-label). The old `.tool-status-compact` escape
+   hatch and the dense-tier label collapse folded into this single rule.
+   State reads through its tint, not through text. */
 .tool-status {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-0-5);
   width: var(--size-18px);
   height: var(--size-18px);
+  /* Explicit zero: the failed badge is a BUTTON (jump affordance) and the
+     UA's default padding would eat the fixed 18px box down to a squashed
+     icon. The old label-era padding covered this implicitly. */
+  padding: 0;
   border-radius: var(--radius-pill);
   flex-shrink: 0;
   border: 1px solid transparent;

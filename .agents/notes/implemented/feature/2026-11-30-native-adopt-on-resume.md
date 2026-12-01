@@ -67,11 +67,17 @@ JSONL is only ever READ.
 
 `adoptToNativeIfPossible` in `doResume` and `doFork`, AFTER the refusal gates
 (tombstone/cwd; mutable/rebuild/Side-Chat/completed-turn) and BEFORE the
-transcript probe — a refused operation never converts its source. Gate:
-`this.defaultProvider === 'native'` (override-aware, not the bare config
-fact); tokenless users keep claude. Success flips `meta.provider` + upsert.
-Picker dedup rides the existing provider-consistency guards + the idempotent
-flip (no new code). Load coercion stays Phase 4's (claude still resolves).
+transcript probe — a refused operation never converts its source. The method
+is a thin delegation: the policy (`adoptClaudeMetaToNativeIfPossible`, the
+`meta.provider === 'claude'` + `defaultProvider === 'native'` gates, the
+native credential mirror, the flip + upsert) lives provider-side in
+`server/providers/native-adopt.ts` — seam item ④ (pinned by
+`seam-neutrality.test.ts`) forbids provider-name comparisons inside
+`session-manager.ts`, so the manager only passes its override-aware default
+provider name as an opaque string. Tokenless users keep claude. Success flips
+`meta.provider` + upsert. Picker dedup rides the existing
+provider-consistency guards + the idempotent flip (no new code). Load
+coercion stays Phase 4's (claude still resolves).
 
 ## Alternatives considered
 

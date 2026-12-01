@@ -180,7 +180,11 @@ function makeSync(sid: string): SessionSynchronizer {
 
 /** All `?limit=200`-only (no `before`) fetches — the tail-page requests. */
 function tailFetchUrls(): string[] {
-  return mockApiGet.mock.calls.map((c) => c[0] as string).filter((u) => !u.includes('before='))
+  // Session OUTLINE fetches are a separate concern (the dropdown index); this
+  // helper counts transcript paging only.
+  return mockApiGet.mock.calls
+    .map((c) => c[0] as string)
+    .filter((u) => u.includes('/messages') && !u.includes('before='))
 }
 
 /** All fetches with a `before` cursor (gap-fill + loadOlder). */

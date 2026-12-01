@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { parseBlocks, readCss } from './contrast-test-utils'
+import { leafRules, parseBlocks, readCss } from './contrast-test-utils'
 
 /** Pins for the message-card pill unification (decision record:
  *  .agents/notes/implemented/simplification/2026-11-28-message-pill-unification.md).
@@ -55,6 +55,23 @@ const ANATOMY = [
 /** T1 keeps per-context display (quote is inline-flex for its children),
  *  alignment and weight; its base owns only the chip surface + box. */
 const T1_ANATOMY = ['border-radius', 'padding', 'vertical-align']
+
+/** Production source files under `src` (tests excluded) — the scan every
+ *  render-site guard below reads. */
+function sourceFiles(dir: string): string[] {
+  const out: string[] = []
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === 'node_modules' || e.name.startsWith('.')) continue
+    const p = `${dir}/${e.name}`
+    if (e.isDirectory()) out.push(...sourceFiles(p))
+    else if (/\.(tsx|ts)$/.test(e.name) && !/\.test\.(ts|tsx)$/.test(e.name)) out.push(p)
+  }
+  return out
+}
+
+/** Cascade order of the sheets, read from index.css's `@import`s, so a
+ *  last-declaration-wins walk matches what the browser resolves. */
+const SHEET_ORDER = [...readCss('index.css').matchAll(/@import '\.\/([\w.-]+\.css)';/g)].map((m) => m[1]!)
 
 const messages = parseBlocks(readCss('messages.css'))
 const chat = parseBlocks(readCss('chat.css'))
@@ -186,17 +203,6 @@ describe('DOM composition (every member site carries its base class)', () => {
    *  contains an EXACT member token must also carry the tier's base token(s).
    *  Selector strings (`.tool-chip`) miss the exact-token test; prose never
    *  appears inside string literals here. */
-  function sourceFiles(dir: string): string[] {
-    const out: string[] = []
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (e.name === 'node_modules' || e.name.startsWith('.')) continue
-      const p = `${dir}/${e.name}`
-      if (e.isDirectory()) out.push(...sourceFiles(p))
-      else if (/\.(tsx|ts)$/.test(e.name) && !/\.test\.(ts|tsx)$/.test(e.name)) out.push(p)
-    }
-    return out
-  }
-
   const BASES = new Map<string, string[]>()
   for (const m of T2_MEMBERS) BASES.set(m, ['pill'])
   for (const m of T3_MEMBERS) BASES.set(m, ['pill', 'pill--bar'])
@@ -223,5 +229,101 @@ describe('DOM composition (every member site carries its base class)', () => {
       }
     }
     expect(violations, `member classes rendered without their base class:\n${violations.join('\n')}`).toEqual([])
+  })
+})
+
+describe('pill members rendered on a <button> (the UA form-control ground)', () => {
+  /** Every `<button>` site composing the `.pill` base, as its RESTING class
+   *  tokens. An interpolated `${copied ? ' copied' : ''}` branch is a STATE
+   *  token, so it is dropped: a resting ground must never be credited to a
+   *  `.copied`-style rule. */
+  function buttonPillSites(): Array<{ site: string; tokens: string[] }> {
+    const out: Array<{ site: string; tokens: string[] }> = []
+    for (const file of sourceFiles(fileURLToPath(new URL('../', import.meta.url)))) {
+      const text = readFileSync(file, 'utf8')
+      for (const m of text.matchAll(/<button\b/g)) {
+        const after = text.slice(m.index + m[0].length)
+        // The opening tag ends at a `>` that is not the tail of `=>` or a
+        // comparison, so an arrow-function prop can't truncate the scan.
+        const end = after.search(/(?<![<=-])>/)
+        const tag = after.slice(0, end === -1 ? 600 : end)
+        const tokens = new Set<string>()
+        for (
+          const c of tag.matchAll(
+            /className=(?:"([^"]*)"|'([^']*)'|\{"([^"]*)"\}|\{'([^']*)'\}|\{`([^`]*)`\})/g,
+          )
+        ) {
+          const raw = (c[1] ?? c[2] ?? c[3] ?? c[4] ?? c[5] ?? '').replace(/\$\{[^}]*\}/g, ' ')
+          for (const t of raw.split(/\s+/)) if (/^[a-z][a-z0-9-]*$/.test(t)) tokens.add(t)
+        }
+        if (!tokens.has('pill')) continue
+        out.push({
+          site: `${file.replace(/.*\/src\//, 'src/')}:${text.slice(0, m.index).split('\n').length}`,
+          tokens: [...tokens],
+        })
+      }
+    }
+    return out
+  }
+
+  const STATE_PSEUDO =
+    /:(?:hover|active|focus|focus-visible|focus-within|disabled|visited|first-child|last-child|nth-child|not)/
+
+  /** The background / appearance a site resolves to AT REST: only a selector
+   *  part whose every class is a site token qualifies (state parts and
+   *  state-pseudo parts are out), last declaration in cascade order wins.
+   *  leafRules, not parseBlocks, so a background declared inside a media query
+   *  is visible too. */
+  function restingPaint(tokens: string[]) {
+    const site = new Set(tokens)
+    let background: { value: string; where: string } | undefined
+    let appearance: string | undefined
+    for (const sheet of SHEET_ORDER) {
+      for (const rule of leafRules(readCss(sheet))) {
+        const qualified = rule.parts.some((part) => {
+          if (STATE_PSEUDO.test(part)) return false
+          const classes = [...part.matchAll(/\.([a-z][a-z0-9-]*)/g)].map((m) => m[1]!)
+          return classes.length > 0 && classes.every((c) => site.has(c))
+        })
+        if (!qualified) continue
+        const bg = rule.decls['background'] ?? rule.decls['background-color']
+        if (bg !== undefined) background = { value: bg, where: `${sheet} → ${rule.sel}` }
+        const ap = rule.decls['appearance'] ?? rule.decls['-webkit-appearance'] ?? rule.decls['-moz-appearance']
+        if (ap !== undefined) appearance = ap
+      }
+    }
+    return { background, appearance }
+  }
+
+  it('each one neutralizes the native ButtonFace paint (the .pill base declares no background)', () => {
+    // `.pill` declares no background on purpose, which is invisible on a
+    // <span> and NOT on a <button>: `appearance: auto` keeps the UA widget, so
+    // an un-neutralized button member renders Chrome's ButtonFace
+    // (rgb(192,192,192) — a neutral grey no token produces) instead of the
+    // themed ground. That is how the turn-usage pill shipped (2026-11-30).
+    const sites = buttonPillSites()
+    expect(sites.length).toBeGreaterThan(0)
+    const violations: string[] = []
+    for (const { site, tokens } of sites) {
+      const { background, appearance } = restingPaint(tokens)
+      const label = `${site} <button class="${tokens.join(' ')}">`
+      if (!background) {
+        violations.push(`${label}: no resting background — the UA paints ButtonFace for the themed one`)
+        continue
+      }
+      if (/(?:^|\s)(?:transparent|none)(?:$|\s)/.test(background.value) && appearance !== 'none') {
+        violations.push(
+          `${label}: resting background is ${background.value} (${background.where}) but no \`appearance: none\``,
+        )
+      }
+    }
+    expect(violations, `button pill members letting the UA paint their ground:\n${violations.join('\n')}`).toEqual([])
+  })
+
+  it('the turn-usage pill keeps its explicit neutralization (the ButtonFace regression)', () => {
+    const blocks = ruleBlocks(messages, 'turn-tail-usage')
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]!.decls['background']).toBe('transparent')
+    expect(blocks[0]!.decls['appearance']).toBe('none')
   })
 })
