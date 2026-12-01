@@ -3401,8 +3401,8 @@ export class SessionManager {
       toolProfile: toolProfile ?? extractToolProfile(fullOpts),
       // The profile this subprocess is spawned WITH, recorded for the aux
       // calls: an unpinned session keeps running on it even after the user
-      // activates another profile (RAM-only — see Session.spawnProfileId).
-      spawnProfileId: profile.id,
+      // activates another profile (RAM-only — see Session.spawnProfile).
+      spawnProfile: profile,
       model: metaSnapshot.model,
       permissionMode: requestedMode,
       handle: undefined as unknown as ProviderSessionHandle,
@@ -6334,10 +6334,18 @@ export class SessionManager {
 
   /** Project the session's resolved capability facts onto the SessionInfo
    *  fields the client chips read. The single writer: spawn, model switch and
-   *  profile pin all call it, and the provider resolves the SAME declaration
-   *  for the wire, so the chip and the request cannot disagree. */
+   *  profile pin all call it.
+   *
+   *  Resolves against the SPAWN profile OBJECT, not a fresh config lookup: the
+   *  provider holds that same object for the life of the handle
+   *  (`NativeSession.profile` is a readonly snapshot), so this is the only way
+   *  the chip and the wire gate cannot disagree. A config edit or a deferred
+   *  profile pin replaces the config's profile objects — resolving those would
+   *  advertise capabilities the running process does not have. Both land on
+   *  the next respawn, which re-stamps `spawnProfile` (same rule as
+   *  `auxTargetFor`: mirror the PROCESS, not the pin). */
   private applyCapabilityProjection(s: Session): void {
-    const capabilities = resolveModelCapabilities(effectiveProfileFor(s.profileId), s.model)
+    const capabilities = resolveModelCapabilities(s.spawnProfile ?? effectiveProfileFor(s.profileId), s.model)
     // A mutable copy: SessionInfo's array is rewritten in place on switch and
     // must never alias the shared catalog/default array.
     s.effortLevels = [...capabilities.effort]
@@ -6351,9 +6359,10 @@ export class SessionManager {
    *  setModel additionally runs syncEffectiveSettings BEFORE this, which may
    *  resolve the model the CLI actually landed on. */
   private applyModelDerivedState(s: Session): void {
-    // The route changed — re-resolve its declared capabilities. A switch
-    // between routes changes what the chip offers; a declaration edit lands on
-    // the next switch (a live session keeps its resolved set until then).
+    // The route changed — re-resolve its declared capabilities against the
+    // SPAWN profile. A switch between routes changes what the chip offers; a
+    // declaration EDIT lands only on the next respawn (the spawn profile object
+    // is stale until then, deliberately — see applyCapabilityProjection).
     this.applyCapabilityProjection(s)
     // The CLI's cached auto-compact threshold was computed for the OLD model's
     // window. resolveAutoCompactThreshold gates on the model name so a stale
@@ -11368,7 +11377,7 @@ export class SessionManager {
     // re-resolve a running session's model or credentials, only a restart
     // does. A dormant session has no subprocess, so its persisted pin decides,
     // else the active profile it would be resumed with.
-    const profile = effectiveProfileFor(live ? live.spawnProfileId ?? live.profileId : session.profileId)
+    const profile = effectiveProfileFor(live ? live.spawnProfile.id : session.profileId)
     const fallback = session.model
     // autoClassifierModel is a GLOBAL setting (no profile carries it), so it is
     // only meaningful for a session running on the profile it was written for.
@@ -12620,7 +12629,7 @@ export class SessionManager {
     ) as Options & { enabledMcpServers?: unknown }
     delete sdkOptions.enabledMcpServers
     // The profile this respawn actually spawns under — stamped onto
-    // spawnProfileId below so auxTargetFor mirrors the NEW subprocess.
+    // spawnProfile below so auxTargetFor mirrors the NEW subprocess.
     const spawnProfile = effectiveProfileFor(session.profileId)
     try { session.handle = provider.createSession({
       id: session.id,
@@ -12701,7 +12710,11 @@ export class SessionManager {
     // runs with (the createSession `profile` argument above). auxTargetFor
     // mirrors THIS field, so without the re-stamp a setProfile('now') restart
     // would keep routing recap / commit-message to the OLD profile's endpoint.
-    session.spawnProfileId = spawnProfile.id
+    session.spawnProfile = spawnProfile
+    // The spawn profile changed, so the capability chips must be re-resolved
+    // against it: the wire gate now reads the NEW profile's declarations, and
+    // leaving the old projection would be the same chip/wire split in reverse.
+    this.applyCapabilityProjection(session)
     session.running = true
     session.error = undefined
     session.terminatedReason = undefined

@@ -32,6 +32,7 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
     provider: 'test',
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
+    spawnProfile: { id: 'default', name: 'default', authToken: '', baseUrl: '', modelList: [], recapModel: '', commitMessageModel: '' },
     pluginSubscribers: new Map(),
     handle: {
       provider: 'test',

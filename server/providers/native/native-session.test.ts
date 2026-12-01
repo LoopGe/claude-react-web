@@ -7514,6 +7514,36 @@ describe('NativeSession', () => {
       }
     })
 
+    it('resolves capabilities from the profile OBJECT passed at spawn (the chip pins that same object)', async () => {
+      const dir = await tempDir('native-cap-profile-object-')
+      const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+      const requests: CapturedRequest[] = []
+      ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([textTurn('ok')], requests)
+      // A route no shipped catalog entry covers: only THIS profile's declaration
+      // reaches it. SessionManager.spawnProfile stores the very object handed
+      // here, which is what keeps the projected chip and this wire gate in step.
+      const profile = {
+        id: 'gw', name: 'gw', authToken: 'sk-gw', baseUrl: 'https://gw',
+        modelList: ['vendor/reasoner'], recapModel: '', commitMessageModel: '',
+        modelCapabilities: { 'vendor/reasoner': { thinking: true, effort: ['low', 'high'] as const } },
+      }
+      const session = provider.createSession({
+        id: 'cap-profile-object', cwd: dir, profile,
+      } as Parameters<NativeProvider['createSession']>[0])
+      try {
+        for await (const ev of seamOf(session).streamFor({
+          model: 'vendor/reasoner', system: 'sys', tools: [], messages: prefix,
+          signal: new AbortController().signal,
+        })) { void ev }
+        expect(requests).toHaveLength(1)
+        expect(requests[0].capabilities).toMatchObject({
+          thinking: true, effort: ['low', 'high'], fastMode: false, source: 'declared',
+        })
+      } finally {
+        await session.destroy()
+      }
+    })
+
     it('fork seam: production forwards appendMessages/maxTokens and strips effort/fast mode under forkProfile', async () => {
       const dir = await tempDir('native-fork-seam-prod-')
       const origConfig = { ...config }

@@ -1,9 +1,6 @@
-# Declared model capabilities (Phase 5)
+# Agent Note: Declared model capabilities (Phase 5)
 
-- Date: 2026-12-01
-- Status: implemented
-- Supersedes: the `opus` / `sonnet` substring classifier (`server/effort-capability.ts`, deleted)
-- Related: `docs/superpowers/plans/2026-12-01-phase5-declared-model-capabilities.md`, `.agents/notes/implemented/architecture/2026-11-30-native-only-provider-removal.md`
+Status: implemented
 
 ## Problem
 
@@ -35,11 +32,17 @@ funnel every native request (main round, subagent, fork, hook) passes through.
 to carry the resolved set; `buildRequestBody` never reads `model` to decide.
 
 The session projection (`SessionManager.applyCapabilityProjection`) resolves the
-same fact from `effectiveProfileFor(profileId)` + `model`, written by spawn and
-by `applyModelDerivedState` (model switch) — one writer, so the chip and the
-wire cannot disagree.
+same fact from the session's **spawn profile OBJECT** (`Session.spawnProfile`,
+the very object `NativeSession.profile` holds) + `model`. Resolving a fresh
+`effectiveProfileFor(profileId)` instead would read the LIVE config, and a
+config edit or a deferred profile pin replaces those objects — the chip would
+then advertise capabilities the running handle's wire gate strips. The
+projection is written by spawn, `applyModelDerivedState` (model switch) and
+`respawnInPlace` (which re-stamps the spawn profile), so the chip and the wire
+move together and never one before the other. Same rule as `auxTargetFor`:
+mirror the PROCESS, not the pin.
 
-## Rejected alternatives
+## Alternatives considered
 
 - **Default `thinking: true` for undeclared routes** (the original plan's
   direction). It converts a *silent* misclassification into a *mid-turn 400*:
@@ -59,7 +62,7 @@ wire cannot disagree.
   discipline (`coerceModelContextWindows`): load never blocks. Malformed entries
   are dropped with a warning; strictness belongs at write doors.
 
-## Known limitations
+## Consequences
 
 - Always-on-thinking routes 400 on `thinking: {type:'disabled'}`, which the
   suggestion/progress forks now state unconditionally (the wire gate drops it
@@ -72,3 +75,27 @@ wire cannot disagree.
 - Editing declarations is config-file only; there is no Settings editor (and no
   `modelContextWindows` editor either — the plan's "follow the precedent" was
   based on one that does not exist).
+- A declaration edit reaches a LIVE session only on its next respawn. Until then
+  the chip and the wire both keep the spawn-time answer — deliberately, so they
+  cannot disagree; `respawnInPlace` re-projects when it re-stamps the profile.
+- **The deferred-pin window is a known hybrid on the MODEL axis.**
+  `setProfile(id, B, 'deferred')` moves `s.model` to B's default immediately while
+  the handle keeps running A's model, so the projection resolves
+  (spawnProfile A, model B) and the wire resolves (A, the handle's live model).
+  The profile axis is exact; the model axis is not, for that window only. It is
+  the same spawn-boundary semantics the deferred pin already has for credentials
+  (`auxTargetFor` mirrors the process), and it closes on the respawn. Making the
+  chip read the handle's live model would need a new handle method — a follow-up,
+  not a silent guess.
+- The fail-soft default means an undeclared gateway route that DOES reason is
+  still hidden until declared. That is the accepted trade (see Alternatives):
+  a one-line config fix instead of a mid-turn 400.
+
+## Related
+
+- [Native-only provider removal](../architecture/2026-11-30-native-only-provider-removal.md)
+  — the parent decision; this closes its last open work item (the keyword
+  classifier). Supersedes the `opus` / `sonnet` substring table
+  (`server/effort-capability.ts`, deleted).
+- [Phase 5 plan](../../../../docs/superpowers/plans/2026-12-01-phase5-declared-model-capabilities.md)
+  — the staged plan this record answers.

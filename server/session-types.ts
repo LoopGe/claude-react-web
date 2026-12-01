@@ -3,6 +3,7 @@
 
 import type { CanUseTool, EffortLevel, ElicitationResult, FastModeState, OnElicitation, OnUserDialog, PermissionMode, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage, UserDialogResult } from '../shared/sdk-shapes/index.js'
 import type { Pushable } from './pushable.js'
+import type { ProviderProfile } from './config.js'
 import type { MemoryRoots } from './memory-permission.js'
 import type { SessionStore } from './persistence.js'
 import type { McpConfigStore } from './mcp-config.js'
@@ -765,15 +766,21 @@ export interface Session {
    *  resume-from-disk so the (possibly out-of-date) profile never pins a
    *  session forever. */
   toolProfile?: SessionToolProfile
-  /** The profile this session's subprocess was actually spawned with.
-   *  RAM-only, and NOT the same as `profileId` (which is the user's pin, and
-   *  undefined for a session that follows the active profile): an unpinned
-   *  session spawned while profile A was active keeps running on A's endpoint
-   *  and key even after the user activates B — nothing re-resolves a running
-   *  session's model or credentials. Auxiliary LLM calls (recap / commit
-   *  message / classifier) resolve their endpoint + token from THIS field, so
-   *  they always mirror what the subprocess is really using. */
-  spawnProfileId?: string
+  /** The profile OBJECT this session's subprocess was actually spawned with —
+   *  the very object handed to `createSession`, which the provider keeps for the
+   *  life of the handle (`NativeSession.profile` is a readonly snapshot).
+   *
+   *  RAM-only, and NOT the same as `profileId` (the user's pin, undefined for a
+   *  session that follows the active profile): an unpinned session spawned while
+   *  profile A was active keeps running on A's endpoint and key even after the
+   *  user activates B — nothing re-resolves a running session's model or
+   *  credentials. Both readers mirror the PROCESS, not the pin:
+   *  `auxTargetFor` takes its endpoint + token from `spawnProfile.id`, and
+   *  capability projection resolves declarations against the object itself, so
+   *  the client chip cannot advertise a capability the running wire gate strips
+   *  (a config edit or a deferred pin replaces the config's profile OBJECTS).
+   *  Re-stamped on respawn. Required: a session always has a spawn profile. */
+  spawnProfile: ProviderProfile
   /** Per-session override for the pinned "current question" header.
    *  Undefined = inherit the global config default; a boolean pins it.
    *  Persisted via SessionMeta and mirrored into SessionInfo. Pure UI

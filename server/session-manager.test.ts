@@ -15344,7 +15344,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
         }
       })
 
-      it('re-stamps spawnProfileId so aux calls follow the respawned profile', async () => {
+      it('re-stamps spawnProfile so aux calls follow the respawned profile', async () => {
         const before = { profiles: defaultConfig.profiles, activeProfileId: defaultConfig.activeProfileId }
         try {
           __setConfigForTest({ profiles: [profile('A'), profile('B')], activeProfileId: 'A' })
@@ -15352,7 +15352,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
           await sm.setProfile(id, 'B', 'now')
           await tick()
           // auxTargetFor resolves a LIVE session's endpoint from the profile
-          // its subprocess was actually spawned with (spawnProfileId). After
+          // its subprocess was actually spawned with (spawnProfile). After
           // the restart that is B — pre-fix the stale A stamp kept routing
           // recap / commit-message to the OLD endpoint.
           expect(sm.auxTargetFor(id, 'recap')).toMatchObject({
@@ -15382,6 +15382,39 @@ describe('setMcpServers (dynamic, on a live session)', () => {
           // The live subprocess still runs A's credentials, and aux routing
           // must mirror the PROCESS, not the pin.
           expect(sm.auxTargetFor(id, 'recap')).toMatchObject({ baseUrl: 'https://gw-A' })
+        } finally {
+          __setConfigForTest({ ...before })
+        }
+      })
+
+      it('capability chips mirror the PROCESS, not the pin — a deferred pin cannot advertise what the wire will strip', async () => {
+        const before = { profiles: defaultConfig.profiles, activeProfileId: defaultConfig.activeProfileId }
+        try {
+          // B declares capabilities for its route; A declares nothing (fail-soft).
+          const declaringB = {
+            ...profile('B'),
+            modelCapabilities: { 'vendor/model-B': { thinking: true, effort: ['low', 'high'] as const } },
+          }
+          __setConfigForTest({ profiles: [profile('A'), declaringB], activeProfileId: 'A' })
+          const id = await livePinnedToA()
+          expect(sm.get(id).thinkingSupported).toBe(false)
+
+          // The pin + model move, but the handle still runs A's profile object —
+          // the wire gate resolves A's (absent) declaration. Projecting from a
+          // fresh config lookup would offer B's thinking/effort here and the
+          // request would silently strip them: the exact chip/wire split the
+          // declared-capability model exists to prevent.
+          const deferred = await sm.setProfile(id, 'B', 'deferred')
+          expect(deferred.profileId).toBe('B')
+          expect(deferred.model).toBe('vendor/model-B')
+          expect(deferred.thinkingSupported).toBe(false)
+          expect(deferred.effortLevels).toEqual([])
+
+          // The respawn re-stamps the spawn profile, so chip and wire converge
+          // on B together — never one before the other.
+          const restarted = await sm.restart(id)
+          expect(restarted.thinkingSupported).toBe(true)
+          expect(restarted.effortLevels).toEqual(['low', 'high'])
         } finally {
           __setConfigForTest({ ...before })
         }

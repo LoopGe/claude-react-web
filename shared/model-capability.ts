@@ -59,7 +59,10 @@ export interface ModelCapabilities {
  *  a one-line config fix), and effort/fast mode are Anthropic wire features. */
 export const DEFAULT_MODEL_CAPABILITIES: Readonly<ModelCapabilities> = Object.freeze({
   thinking: false,
-  effort: [] as readonly EffortLevel[],
+  // Frozen, not a bare literal: Object.freeze is SHALLOW, and the resolver
+  // returns this very object for every undeclared route — a mutable-cast push
+  // would otherwise poison every later default resolution.
+  effort: Object.freeze([]) as readonly EffortLevel[],
   fastMode: false,
   source: 'default',
 })
@@ -132,9 +135,10 @@ export function resolveModelCapabilities(
 ): ModelCapabilities {
   const declared = model ? source?.modelCapabilities?.[model] : undefined
   const known = model ? catalog[model] : undefined
-  if (!declared && !known) {
-    return { thinking: false, effort: [], fastMode: false, source: 'default' }
-  }
+  // The frozen constant IS the default answer — one definition, so a change to
+  // it cannot leave this branch behind. Its effort array is frozen and empty;
+  // consumers that mirror it into a mutable field copy it (see ModelCapabilities).
+  if (!declared && !known) return DEFAULT_MODEL_CAPABILITIES
   return {
     thinking: declared?.thinking ?? known?.thinking ?? false,
     effort: copyLevels(declared?.effort ?? known?.effort),
