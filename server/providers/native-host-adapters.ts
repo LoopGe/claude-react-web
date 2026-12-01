@@ -21,7 +21,7 @@ import type { MpStore } from '../mp-store.js'
 import { normalize, paginateRenderable } from '../history-reader.js'
 import { normalizeSubagentLine } from '../subagent-transcripts.js'
 import { projectNativeEventToSdkLine } from './native-host-frame-adapter.js'
-import { createMemoryReader } from './native-host-memory.js'
+import { createClaudeCompatMemoryReader } from '../compat/claude-compat.js'
 import { loadSettingsFileHooks } from './native-settings-hooks.js'
 import { createAutoMemoryPort, resolveMemoryRoots } from './native-host-auto-memory.js'
 import type { UploadStore } from '../upload-store.js'
@@ -60,7 +60,8 @@ export interface NativeHostPortsDeps {
    *  sessions). */
   mpStore?: MpStore
   /** CLAUDE.md chain-reader override (tests inject fixture-backed readers);
-   *  absent = the real host reader, createMemoryReader(). */
+   *  absent = the real host reader via the Claude compat seam,
+   *  createClaudeCompatMemoryReader(). */
   memory?: NativeMemoryPort
   /** Auto-memory port override (tests inject fixture-backed ports); absent =
    *  the real host port over the resolved stateDir. */
@@ -176,7 +177,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
       normalizeSubagentLine: (line, sessionId) => normalizeSubagentLine(line, sessionId),
       projectEventToSdkLine: (event, sessionId) => projectNativeEventToSdkLine(event, sessionId),
     },
-    memory: deps.memory ?? createMemoryReader(),
+    memory: deps.memory ?? createClaudeCompatMemoryReader(),
     autoMemory: deps.autoMemory ?? createAutoMemoryPort({ stateDir }),
     worktree: createWorktreePort(),
   }

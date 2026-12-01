@@ -7,7 +7,7 @@
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
 import { HttpError } from '../../errors.js'
 import { SETUP_REQUIRED_STATUS, SETUP_REQUIRED_PREFIX } from '../../../shared/setup-required.js'
-import { claudeConfigDir } from '../../claude-config-dir.js'
+import { claudeCompatConfigDir } from '../../compat/claude-compat.js'
 import { normalizeAdditionalDirectories } from '../../additional-directories.js'
 import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../../../shared/transcript-format.js'
 import type { SessionMeta } from '../../persistence.js'
@@ -462,9 +462,9 @@ export class NativeProvider implements AgentProvider {
         skills: sdkOptions?.skills,
         enabledPlugins: opts.enabledPlugins,
         // The user-scope command root resolves host-side here (the CLI config
-        // dir); the neutral core receives it as a plain path and never derives
-        // host config itself.
-        commandsUserRoot: claudeConfigDir(),
+        // dir, via the Claude compat seam); the neutral core receives it as a
+        // plain path and never derives host config itself.
+        commandsUserRoot: claudeCompatConfigDir(),
         toolProfile: extractToolProfile(sdkOptions),
         promptSuggestions: opts.promptSuggestions ?? true,
         agentProgressSummaries: opts.agentProgressSummaries ?? true,

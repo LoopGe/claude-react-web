@@ -187,7 +187,7 @@ import { extractMessageSearchSegments } from '../shared/search/extract.js'
 import { countMessageSearchMatches, locateMessageSearchMatch } from '../shared/search/segments.js'
 import type { MessageSearchHit } from '../shared/search-results.js'
 import type { ProviderRegistry } from './providers/registry.js'
-import { adoptClaudeMetaToNativeIfPossible } from './providers/native-adopt.js'
+import { adoptClaudeCompatMetaIfPossible } from './compat/claude-compat.js'
 import {
   emptyHooksConfig,
   formatHooksValidationErrors,
@@ -2355,14 +2355,14 @@ export class SessionManager {
   }
 
   /** Phase 3b lazy adopt-on-resume entry point. The policy (which provider
-   *  names convert, when the target is usable, the meta flip) lives
-   *  provider-side in providers/native-adopt.ts — the manager hands over the
+   *  names convert, when the target is usable, the meta flip) lives behind the
+   *  Claude compat seam (compat/claude-compat.ts) — the manager hands over the
    *  stored meta, its own effective default provider name as an opaque
    *  string, and the store slice, and never compares provider names itself
    *  (seam neutrality, pinned by providers/seam-neutrality.test.ts). */
   private async adoptToNativeIfPossible(meta: SessionMeta): Promise<SessionMeta> {
     if (!this.store) return meta
-    return adoptClaudeMetaToNativeIfPossible({
+    return adoptClaudeCompatMetaIfPossible({
       meta,
       defaultProvider: this.defaultProvider,
       store: this.store,

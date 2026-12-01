@@ -75,13 +75,13 @@ import { NativeTaskManager, taskNotificationXml, type TaskNotificationFacts } fr
 import { NativeSkillCatalog, LISTING_BUDGET_FRACTION, type NativeSkillCommand, type NativeSkillInvocationView, type NativeSkillView } from './skills.js'
 import {
   BUILTIN_COMMANDS,
-  discoverCommands,
   expandCommandBody,
   mcpPromptArguments,
   mcpPromptCommandRows,
   pluginCommandRows,
   type NativeCommand,
 } from './commands.js'
+import { discoverClaudeCompatCommands } from '../../compat/claude-compat.js'
 import { renderMcpPromptMessages } from './mcp/prompt-render.js'
 import { createSkillTool } from './tools/skill.js'
 import { createTaskOutputTool } from './tools/task-output.js'
@@ -2549,7 +2549,7 @@ export class NativeSession implements NativeSessionCore {
     const generation = ++this.commandGeneration
     const pluginPort = this.opts.ports.plugin
     const reload = Promise.all([
-      discoverCommands(this.opts.cwd, this.opts.commandsUserRoot),
+      discoverClaudeCompatCommands(this.opts.cwd, this.opts.commandsUserRoot),
       pluginPort ? pluginPort.listContributions(this.enabledPlugins) : Promise.resolve([]),
     ]).then(async ([commands, contributions]) => {
       if (generation <= this.committedCommandGeneration) return
