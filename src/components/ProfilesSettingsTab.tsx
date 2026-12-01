@@ -16,7 +16,7 @@ import { CSS as DndCSS } from '@dnd-kit/utilities'
 import { api } from '../hooks/useApi'
 import { prepareFlip } from '../utils/flip'
 import { useIsMobile } from '../hooks/useIsMobile'
-import { useProfiles } from '../hooks/useProfiles'
+import { useProfiles, type ProfileUpdateResult } from '../hooks/useProfiles'
 import { useProfileListDnd, type ProfileModelRow } from '../hooks/useProfileListDnd'
 import { HoverHint } from './HoverHint'
 import { useAppDndSensors } from '../dnd/sensors'
@@ -32,6 +32,29 @@ import { StatusBadge } from './StatusBadge'
 import { ProfileCreateDialog } from './ProfileCreateDialog'
 import { formatError } from '../utils/format-error'
 import { cx } from '../utils/cx'
+import { ModelCapabilitiesSection, type CapabilityIssueView } from './ModelCapabilitiesSection'
+import type { ModelCapabilityDeclaration } from '../../shared/model-capability'
+
+/** Per-entry refusals carried by a 400 from `PUT /profiles`. Untrusted wire
+ *  data: shape-checked down to the fields the section renders, so a malformed
+ *  body degrades to "no row markers" instead of crashing the card. */
+function capabilityIssuesOf(error: unknown): CapabilityIssueView[] {
+  const body = (error as { body?: unknown } | null | undefined)?.body
+  if (!body || typeof body !== 'object') return []
+  const issues = (body as { issues?: unknown }).issues
+  if (!Array.isArray(issues)) return []
+  return issues.flatMap((item): CapabilityIssueView[] => {
+    if (!item || typeof item !== 'object') return []
+    const { model, field, reason, detail } = item as Record<string, unknown>
+    if (typeof model !== 'string' || typeof reason !== 'string') return []
+    return [{
+      model,
+      reason,
+      ...(field === 'thinking' || field === 'effort' || field === 'fastMode' ? { field } : {}),
+      ...(typeof detail === 'string' ? { detail } : {}),
+    }]
+  })
+}
 
 /** Inline result of POST /profiles/:id/test. `ok` true means the token and
  *  baseUrl are valid; otherwise `error` describes the failure. */
@@ -279,7 +302,7 @@ function ProfileCard({
   canDelete: boolean
   expanded: boolean
   onToggleExpand: () => void
-  onSave: (updates: Record<string, unknown>) => Promise<void>
+  onSave: (updates: Record<string, unknown>) => Promise<ProfileUpdateResult>
   onDelete: () => Promise<void>
   onActivate: () => unknown
   onRegisterDirtySave: (save: (() => Promise<void>) | null) => void
@@ -289,6 +312,16 @@ function ProfileCard({
   const [baseUrl, setBaseUrl] = useState(profile.baseUrl ?? '')
   const [authToken, setAuthToken] = useState('')
   const [authTokenDirty, setAuthTokenDirty] = useState(false)
+  // Declared capabilities: only the explicit declarations, never the resolved
+  // view — "inherit" must survive a round-trip as an absent field.
+  const [declarations, setDeclarations] = useState<Record<string, ModelCapabilityDeclaration>>(
+    () => ({ ...(profile.modelCapabilities ?? {}) }),
+  )
+  // Refusals from the last failed save + live sessions the saved declaration
+  // has not reached yet. Both are server answers; neither is derived here.
+  const [capIssues, setCapIssues] = useState<CapabilityIssueView[]>([])
+  const [capStaleSessions, setCapStaleSessions] = useState<string[]>([])
+  const [capNotice, setCapNotice] = useState<string | null>(null)
   const [modelList, setModelList] = useState<ProfileModelRow[]>(
     () => (profile.modelList ?? []).map((id) => ({ uid: randomId(), id })),
   )
@@ -341,17 +374,36 @@ function ProfileCard({
         modelList: modelList.length > 0 ? modelList.map((r) => r.id) : null,
         recapModel: recapModel.trim() || null,
         commitMessageModel: commitMessageModel.trim() || null,
+        // Whole-map replacement, `null` = clear. Inherited fields are absent
+        // from the object by construction, so a save can never freeze the
+        // catalog's current answer into the user's config.
+        modelCapabilities: Object.keys(declarations).length > 0 ? declarations : null,
       }
       // Dirty-token pattern: only send authToken when the user typed a new one.
       if (authTokenDirty && authToken.trim()) {
         updates.authToken = authToken.trim()
       }
-      await onSave(updates)
+      // `undefined` is possible from callers that only await the write (and
+      // from test doubles); treat it as "no echo, nothing to reconcile".
+      const result = (await onSave(updates)) as ProfileUpdateResult | undefined
       setAuthTokenDirty(false)
       setAuthToken('')
+      setCapIssues([])
+      setCapStaleSessions(result?.liveSessions ?? [])
+      // The server's coercion is the authority for the declarations it stored
+      // — adopting them keeps a normalised effort list (or an entry the server
+      // refused) from lingering in the draft. The model list is deliberately
+      // NOT adopted: its ids come back normalised and the rows hold uid state.
+      if (result?.profile) setDeclarations({ ...(result.profile.modelCapabilities ?? {}) })
       setDirty(false)
     } catch (e) {
-      setSaveError(formatError(e))
+      const issues = capabilityIssuesOf(e)
+      setCapIssues(issues)
+      // Entry-level refusals render on their rows; the card-level line only
+      // summarises them (an issue on an id outside this list has no row).
+      setSaveError(issues.length > 0
+        ? `${issues.length} declaration${issues.length === 1 ? '' : 's'} were rejected — see the highlighted rows.`
+        : formatError(e))
     } finally {
       setSaving(false)
     }
@@ -394,12 +446,18 @@ function ProfileCard({
   // on another row's control and a dnd live-move can queue in one gesture,
   // and snapshot-based replacements last-write-wins the earlier edit away
   // (the hook's setModelList contract is updater-only for the same reason).
+  const addModelById = (raw: string) => {
+    const m = raw.trim()
+    if (!m || modelList.some((r) => r.id === m)) return
+    setModelList((prev) => [...prev, { uid: randomId(), id: m }])
+    setDirty(true)
+    setCapNotice(null)
+  }
   const addModel = () => {
     const m = newModel.trim()
     if (!m || modelList.some((r) => r.id === m)) return
-    setModelList((prev) => [...prev, { uid: randomId(), id: m }])
+    addModelById(m)
     setNewModel('')
-    setDirty(true)
   }
   const removeModel = (rowUid: string) => {
     setEditDraft((d) => (d?.uid === rowUid ? null : d))
@@ -411,6 +469,14 @@ function ProfileCard({
     if (model === undefined) return
     setRecapModel((prev) => (prev === model ? '' : prev))
     setCommitMessageModel((prev) => (prev === model ? '' : prev))
+    // A declaration without a served id is dead weight, and leaving it behind
+    // would silently reopen the orphan bucket the moment the row goes away.
+    if (declarations[model] !== undefined) {
+      setDeclarations((prev) => Object.fromEntries(
+        Object.entries(prev).filter(([id]) => id !== model),
+      ))
+      setCapNotice(`Removed the ${model} declaration together with the model.`)
+    }
   }
   /** Commit a row's inline id edit (Enter/blur). A rename is a rename, not
    *  delete+add: recap/commit pointing at the old id follow it. Empty and
@@ -429,6 +495,23 @@ function ProfileCard({
     setModelList((prev) => prev.map((r) => (r.uid === rowUid ? { ...r, id: newId } : r)))
     setRecapModel((prev) => (prev === oldId ? newId : prev))
     setCommitMessageModel((prev) => (prev === oldId ? newId : prev))
+    // A rename is a rename for the declaration too. On a collision the new id
+    // wins: it is the row the user is looking at, and keeping both would leave
+    // an orphan behind.
+    if (declarations[oldId] !== undefined) {
+      const conflict = declarations[newId] !== undefined
+      setDeclarations((prev) => {
+        const moved = prev[oldId]
+        if (!moved) return prev
+        const next = { ...prev }
+        delete next[oldId]
+        if (next[newId] === undefined) next[newId] = moved
+        return next
+      })
+      setCapNotice(conflict
+        ? `Renamed ${oldId} to ${newId}; the old declaration was dropped because ${newId} already has one.`
+        : `Moved the declaration from ${oldId} to ${newId}.`)
+    }
     setDirty(true)
   }
   // FLIP selectors scoped to this profile card so two cards briefly
@@ -494,6 +577,25 @@ function ProfileCard({
         </div>
       </DragGhost>
     )
+  }
+
+  const restartStaleSessions = async (ids: readonly string[]) => {
+    try {
+      const res = await api.post<{ restarted?: string[]; skipped?: string[] }>(
+        `/profiles/${encodeURIComponent(profile.id)}/restart-sessions`,
+        { sessionIds: [...ids] },
+      )
+      const restarted = res?.restarted?.length ?? 0
+      const skipped = res?.skipped?.length ?? 0
+      setCapStaleSessions([])
+      setCapNotice(
+        `Restarted ${restarted} session${restarted === 1 ? '' : 's'}`
+        + (skipped > 0 ? `, ${skipped} could not be restarted` : '')
+        + '. A session in the middle of a turn applies the declaration after it finishes.',
+      )
+    } catch (e) {
+      setCapNotice(formatError(e))
+    }
   }
 
   const canTest = (authTokenDirty && !!authToken.trim()) || !!profile.authTokenMasked
@@ -836,6 +938,21 @@ function ProfileCard({
               </div>
             </div>
           </section>
+
+          {capNotice && <div className="settings-cap-notice">{capNotice}</div>}
+          <ModelCapabilitiesSection
+            models={modelList.map((r) => r.id)}
+            declarations={declarations}
+            onChange={(next) => { setDeclarations(next); setDirty(true); setCapNotice(null) }}
+            onAddModel={(model) => {
+              addModelById(model)
+              setCapNotice(`Added ${model} to the model list.`)
+            }}
+            issues={capIssues}
+            staleSessions={capStaleSessions}
+            onRestartSessions={restartStaleSessions}
+            disabled={saving}
+          />
 
           </div>
           <DragOverlayPortal>{renderDragGhost()}</DragOverlayPortal>

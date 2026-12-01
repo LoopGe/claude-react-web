@@ -10,7 +10,10 @@ import { PROFILE_TEMPLATE_ACTIVE, PROFILE_TEMPLATE_BLANK } from '../../shared/pr
 import {
   config as serverConfig, DEFAULT_PROFILE, loadConfig, queueConfigWrite,
 } from '../config.js'
-import { coerceProfileEntries, maskToken, normalizeModelList, normalizeProfileId } from '../profiles.js'
+import {
+  coerceProfileEntries, declarationsForModelList, describeModelCapabilities, maskToken,
+  normalizeModelList, normalizeProfileId,
+} from '../profiles.js'
 import { createLogger } from '../log.js'
 import type { SessionManager } from '../session-manager.js'
 
@@ -32,6 +35,12 @@ function toWire(profiles: readonly unknown[], activeProfileId: string) {
         authTokenMasked: maskToken(typeof raw.authToken === 'string' ? raw.authToken : undefined),
         baseUrl: raw.baseUrl,
         modelList: raw.modelList,
+        // Declared capabilities travel with every profile: the settings card
+        // reads them from THIS listing (not /config/full), and the client needs
+        // the raw declarations — it resolves the effective values itself from
+        // the shipped catalog, so shipping resolved capabilities would let a
+        // stale catalog reach the UI.
+        ...(raw.modelCapabilities ? { modelCapabilities: { ...(raw.modelCapabilities as Record<string, unknown>) } } : {}),
         recapModel: raw.recapModel,
         commitMessageModel: raw.commitMessageModel,
         isActive: raw.id === activeProfileId,
@@ -79,13 +88,19 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       }
     }
     const id = 'p_' + Math.random().toString(36).slice(2, 10)
+    const modelList = normalizeModelList(body.modelList, templateSource?.modelList ?? DEFAULT_PROFILE.modelList)
+    // Declarations are copied from the template only for ids this profile will
+    // actually serve: an unreachable declaration would make the new card open
+    // in the orphan state a copy is supposed to start without.
+    const capabilities = declarationsForModelList(templateSource?.modelCapabilities, modelList)
     const created: Record<string, unknown> = {
       id,
       name,
       authToken: typeof body.authToken === 'string' ? body.authToken.trim() : '',
       baseUrl: typeof body.baseUrl === 'string' && body.baseUrl.trim()
         ? body.baseUrl.trim().replace(/\/+$/, '') : templateSource?.baseUrl ?? DEFAULT_PROFILE.baseUrl,
-      modelList: normalizeModelList(body.modelList, templateSource?.modelList ?? DEFAULT_PROFILE.modelList),
+      modelList,
+      ...(capabilities ? { modelCapabilities: capabilities } : {}),
       // An explicitly-sent value wins on create too — including '' and null
       // ("unset", the same rule PUT /profiles/:id applies, since the settings
       // tab sends `value || null`). Only an ABSENT field templates from the
@@ -162,12 +177,75 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       if (body.commitMessageModel === null || typeof body.commitMessageModel === 'string') {
         next.commitMessageModel = typeof body.commitMessageModel === 'string' ? body.commitMessageModel.trim() : ''
       }
+      // Declared capabilities: `null` clears the whole map, an object replaces
+      // it wholesale (the same shape modelList uses). An INVALID declaration is
+      // refused instead of coerced — these values were typed in the settings
+      // card, and silently dropping them would leave the user believing the
+      // save applied. The load path keeps its warn+drop policy: a hand-edited
+      // config.json must still boot.
+      if (body.modelCapabilities !== undefined) {
+        if (body.modelCapabilities === null) {
+          delete next.modelCapabilities
+        } else if (typeof body.modelCapabilities !== 'object' || Array.isArray(body.modelCapabilities)) {
+          throw new HttpError(400, 'modelCapabilities must be an object or null')
+        } else {
+          const description = describeModelCapabilities(body.modelCapabilities)
+          if (description.issues.length > 0) {
+            throw new HttpError(400, 'modelCapabilities were rejected', {
+              error: 'modelCapabilities were rejected',
+              issues: description.issues,
+            })
+          }
+          if (description.value) next.modelCapabilities = description.value
+          else delete next.modelCapabilities
+        }
+      }
       profiles[idx] = next
       existing.profiles = profiles
     })
     await loadConfig(configDir)
     log.info(`profile updated id=${id}`)
-    return c.json({ ok: true })
+    // A live session keeps the profile OBJECT it spawned with: the provider
+    // holds that same object for the life of its handle and the wire gate
+    // resolves it, so re-projecting a running session from the freshly loaded
+    // config would advertise capabilities its own requests cannot send. Report
+    // the stale set instead; the settings card offers an explicit restart.
+    const saved = serverConfig.profiles.find((p) => p.id === id)
+    const liveSessions = body.modelCapabilities !== undefined && sm ? sm.liveSessionIdsOnProfile(id) : []
+    return c.json({
+      ok: true,
+      ...(saved ? { profile: toWire([saved], serverConfig.activeProfileId).profiles[0] } : {}),
+      liveSessions,
+    })
+  })
+
+  // Apply a saved declaration to the sessions still holding the old one. They
+  // must respawn to pick it up (see the PUT note), so this is the user's
+  // explicit action, never an automatic one. Busy sessions are a no-op
+  // (sm.restart refuses to interrupt a turn) and are reported as restarted,
+  // exactly like PUT /profiles/activate reports its own restart fan-out.
+  app.post('/profiles/:id/restart-sessions', async (c) => {
+    if (!configDir) throw new HttpError(500, 'configDir not set')
+    if (!sm) throw new HttpError(500, 'session manager not available')
+    const id = c.req.param('id')
+    if (!serverConfig.profiles.some((p) => p.id === id)) throw new HttpError(404, `profile ${id} not found`)
+    const body = await safeJson<{ sessionIds?: unknown }>(c.req)
+    const sessionIds = Array.isArray(body.sessionIds)
+      ? body.sessionIds.filter((v): v is string => typeof v === 'string')
+      : []
+    const restarted: string[] = []
+    const skipped: string[] = []
+    for (const sessionId of sessionIds) {
+      try {
+        await sm.restart(sessionId)
+        restarted.push(sessionId)
+      } catch (e) {
+        skipped.push(sessionId)
+        log.warn(`[profiles] restart session ${sessionId} skipped: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    log.info(`profile ${id} declarations applied to ${restarted.length} session(s)`)
+    return c.json({ ok: true, restarted, skipped })
   })
 
   app.delete('/profiles/:id', async (c) => {

@@ -517,3 +517,215 @@ describe('profiles router: POST /profiles template', () => {
     }
   })
 })
+
+describe('declared model capabilities on the wire', () => {
+  /** Temp config dir + router, loaded so GET reads the seeded profiles. */
+  async function seed(profiles: Array<Record<string, unknown>>, activeProfileId = 'default') {
+    const { promises: fs } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { tmpdir } = await import('node:os')
+    const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-caps-'))
+    await fs.writeFile(join(dir, 'config.json'), JSON.stringify({ profiles, activeProfileId }))
+    await loadConfig(dir)
+    const readDisk = async () =>
+      JSON.parse(await fs.readFile(join(dir, 'config.json'), 'utf8')) as {
+        profiles: Array<Record<string, unknown>>
+      }
+    return { dir, app: appWith(dir), readDisk, cleanup: () => fs.rm(dir, { recursive: true, force: true }) }
+  }
+
+  const seedProfile = (extra: Record<string, unknown> = {}) => ({
+    id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example',
+    modelList: ['vendor/model-a'], recapModel: 'r', commitMessageModel: 'c',
+    ...extra,
+  })
+
+  it('stores the map, projects it on GET, and echoes the saved profile', async () => {
+    const { app, readDisk, cleanup } = await seed([seedProfile()])
+    try {
+      const declarations = {
+        'vendor/model-a': { thinking: true, effort: ['low', 'max'] },
+        // A declaration for an id outside modelList is kept: the read path
+        // never deletes user data, and the card surfaces it as an orphan.
+        'vendor/ghost': { fastMode: true },
+      }
+      const res = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelCapabilities: declarations }),
+      })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        ok: boolean
+        profile?: { modelCapabilities?: unknown }
+        liveSessions?: string[]
+      }
+      expect(body.ok).toBe(true)
+      expect(body.profile?.modelCapabilities).toEqual(declarations)
+      expect(body.liveSessions).toEqual([])
+
+      expect((await readDisk()).profiles[0].modelCapabilities).toEqual(declarations)
+
+      const list = (await (await app.request('/profiles')).json()) as {
+        profiles: Array<{ modelCapabilities?: unknown }>
+      }
+      expect(list.profiles[0].modelCapabilities).toEqual(declarations)
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('answers 400 with per-field issues and leaves the file untouched', async () => {
+    const { app, readDisk, cleanup } = await seed([
+      seedProfile({ modelCapabilities: { 'vendor/model-a': { thinking: false } } }),
+    ])
+    try {
+      const res = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          modelCapabilities: {
+            'vendor/model-a': { thinkingg: true },
+            'vendor/model-b': { effort: ['turbo'] },
+          },
+        }),
+      })
+      expect(res.status).toBe(400)
+      const body = (await res.json()) as { error: string; issues: unknown[] }
+      expect(body.issues).toEqual([
+        { model: 'vendor/model-a', reason: 'unknown-field', detail: 'thinkingg' },
+        { model: 'vendor/model-b', field: 'effort', reason: 'invalid-effort', detail: 'turbo' },
+      ])
+      // Refusal is atomic: `queueConfigWrite` throws before writeAtomic, so the
+      // previous declaration is still the one on disk.
+      expect((await readDisk()).profiles[0].modelCapabilities).toEqual({
+        'vendor/model-a': { thinking: false },
+      })
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('refuses a non-object with a plain 400 instead of silently clearing', async () => {
+    const { app, readDisk, cleanup } = await seed([
+      seedProfile({ modelCapabilities: { 'vendor/model-a': { thinking: true } } }),
+    ])
+    try {
+      for (const bad of [[], 'nope', 7]) {
+        const res = await app.request('/profiles/default', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ modelCapabilities: bad }),
+        })
+        expect(res.status).toBe(400)
+      }
+      expect((await readDisk()).profiles[0].modelCapabilities).toEqual({
+        'vendor/model-a': { thinking: true },
+      })
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('clears the whole map when the client sends null', async () => {
+    const { app, readDisk, cleanup } = await seed([
+      seedProfile({ modelCapabilities: { 'vendor/model-a': { thinking: true } } }),
+    ])
+    try {
+      const res = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelCapabilities: null }),
+      })
+      expect(res.status).toBe(200)
+      expect((await readDisk()).profiles[0].modelCapabilities).toBeUndefined()
+      const list = (await (await app.request('/profiles')).json()) as {
+        profiles: Array<{ modelCapabilities?: unknown }>
+      }
+      // Absent, not `{}` — the reader's undefined and an empty map must stay
+      // distinguishable on the client (an empty map would render as declared).
+      expect(list.profiles[0].modelCapabilities).toBeUndefined()
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('copies template declarations only for the ids the copy serves', async () => {
+    const { app, readDisk, cleanup } = await seed([
+      seedProfile({
+        modelCapabilities: { 'vendor/model-a': { thinking: true }, 'vendor/ghost': { fastMode: true } },
+      }),
+    ])
+    try {
+      const res = await app.request('/profiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Copy', modelList: ['vendor/model-a', 'vendor/model-b'] }),
+      })
+      expect(res.status).toBe(201)
+      const created = (await readDisk()).profiles.find((p) => p.name === 'Copy')
+      expect(created?.modelCapabilities).toEqual({ 'vendor/model-a': { thinking: true } })
+    } finally {
+      await cleanup()
+    }
+  })
+})
+
+describe('POST /profiles/:id/restart-sessions', () => {
+  it('restarts the requested sessions and reports the ones that refused', async () => {
+    const { promises: fs } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { tmpdir } = await import('node:os')
+    const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-restart-'))
+    await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
+      profiles: [{ id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example', modelList: ['m', 'n'] }],
+      activeProfileId: 'default',
+    }))
+    await loadConfig(dir)
+    const restarted: string[] = []
+    const sm = {
+      liveSessionIdsOnProfile: () => ['s1', 's2', 's3'],
+      restart: async (id: string) => {
+        if (id !== 's1' && id !== 's2') throw new Error('gone')
+        restarted.push(id)
+        return {}
+      },
+    } as never
+    const app = new Hono()
+    app.onError(createErrorHandler('[profiles]'))
+    app.route('/', buildProfilesRouter(dir, sm))
+
+    const res = await app.request('/profiles/default/restart-sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionIds: ['s1', 's2', 's3', 'nope'] }),
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, restarted: ['s1', 's2'], skipped: ['s3', 'nope'] })
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it('404s for an unknown profile', async () => {
+    const { promises: fs } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { tmpdir } = await import('node:os')
+    const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-restart-404-'))
+    await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
+      profiles: [{ id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example', modelList: ['m'] }],
+      activeProfileId: 'default',
+    }))
+    await loadConfig(dir)
+    const sm = { liveSessionIdsOnProfile: () => [], restart: async () => ({}) } as never
+    const app = new Hono()
+    app.onError(createErrorHandler('[profiles]'))
+    app.route('/', buildProfilesRouter(dir, sm))
+
+    const res = await app.request('/profiles/p_nope/restart-sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionIds: ['s1'] }),
+    })
+    expect(res.status).toBe(404)
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+})

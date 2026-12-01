@@ -19,6 +19,10 @@ export interface ApiError extends Error {
    *  control-error bodies carry it — see shared/control-errors). Rendered as
    *  a secondary toast line / card note; undefined otherwise. */
   hint?: string
+  /** The parsed response body, when the server sent one. Typed contracts that
+   *  need more than a message (e.g. `PUT /profiles` returning per-entry
+   *  `issues`) read it from here instead of re-fetching. Untrusted. */
+  body?: unknown
 }
 
 /** Map a non-ok Response + parsed body to an ApiError. Shared by every
@@ -66,6 +70,7 @@ export function toApiError(res: Response, body: unknown): ApiError {
   err.status = res.status
   if (code) err.code = code
   if (hint) err.hint = hint
+  if (body && typeof body === 'object') err.body = body
   return err
 }
 

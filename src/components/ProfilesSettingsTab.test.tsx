@@ -814,4 +814,161 @@ describe('ProfilesSettingsTab', () => {
       })
     })
   })
+
+  describe('model capabilities', () => {
+    /** One catalog route, one declared gateway route, and one declaration with
+     *  no served id (the orphan bucket). */
+    const capable: ProviderProfile[] = [
+      {
+        id: 'a',
+        name: 'A',
+        isActive: true,
+        authTokenMasked: '****cdef',
+        baseUrl: 'https://gw1',
+        modelList: ['claude-opus-4-8', 'vendor/unknown'],
+        modelCapabilities: {
+          'vendor/unknown': { thinking: true, effort: ['low', 'high'] },
+          'vendor/orphan': { fastMode: true },
+        },
+        recapModel: '',
+        commitMessageModel: '',
+      },
+    ]
+
+    function mockCapable(update = vi.fn().mockResolvedValue(undefined)) {
+      vi.mocked(useProfiles.useProfiles).mockReturnValue({
+        profiles: capable,
+        activeProfileId: 'a',
+        refresh: vi.fn(),
+        create: vi.fn(),
+        update,
+        remove: vi.fn(),
+        activate: vi.fn(),
+      })
+      return update
+    }
+
+    const capRow = (container: HTMLElement, model: string) =>
+      container.querySelector<HTMLElement>(`[data-capability-row="${model}"]`)!
+    /** The row's wrapper — the expanded editor lives beside the summary row,
+     *  not inside it, so controls must be scoped to the wrapper. */
+    const capWrap = (container: HTMLElement, model: string) =>
+      capRow(container, model).parentElement as HTMLElement
+    /** Thinking and fast mode share option names ("On"/"Off"), so a query has
+     *  to be scoped to the radiogroup by its label, not just the row. */
+    const capGroup = (container: HTMLElement, model: string, name: 'Thinking' | 'Fast mode') =>
+      within(capWrap(container, model)).getByRole('radiogroup', { name })
+    const saveAll = () => fireEvent.click(screen.getByRole('button', { name: /^Save( changes)?$/i }))
+    const openEditor = (container: HTMLElement, model: string) =>
+      fireEvent.click(within(capRow(container, model)).getByRole('button', { name: 'Edit' }))
+
+    it('derives each row from the shared resolver and labels its source', () => {
+      mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      const catalogRow = capRow(container, 'claude-opus-4-8')
+      expect(within(catalogRow).getByText('catalog')).toBeTruthy()
+      expect(within(catalogRow).getByText('5 levels')).toBeTruthy()
+      const declaredRow = capRow(container, 'vendor/unknown')
+      expect(within(declaredRow).getByText('declared')).toBeTruthy()
+      expect(within(declaredRow).getByText('2 levels')).toBeTruthy()
+      // The orphan declaration has no serveable row but must stay visible.
+      expect(container.querySelector('[data-capability-orphan="vendor/orphan"]')).toBeTruthy()
+    })
+
+    it('spells out what Inherit would resolve to', () => {
+      mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      const wrap = capWrap(container, 'claude-opus-4-8')
+      // Thinking is inherited from the catalog (on), effort has 5 levels.
+      expect(within(capGroup(container, 'claude-opus-4-8', 'Thinking')).getByRole('radio', { name: 'Inherit (on)' })).toBeTruthy()
+      expect(within(wrap).getByRole('button', { name: 'Inherit (5 levels)' })).toBeTruthy()
+    })
+
+    it('saves only the fields the user actually declared', async () => {
+      const update = mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      fireEvent.click(within(capGroup(container, 'claude-opus-4-8', 'Thinking')).getByRole('radio', { name: 'On' }))
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelCapabilities: {
+            'claude-opus-4-8': { thinking: true },
+            // The untouched declaration rides along unchanged — a save is a
+            // whole-map replacement, not a patch of one row.
+            'vendor/unknown': { thinking: true, effort: ['low', 'high'] },
+            'vendor/orphan': { fastMode: true },
+          },
+        }))
+      })
+    })
+
+    it('renders server refusals on the offending row and keeps the card dirty', async () => {
+      const update = mockCapable(vi.fn().mockRejectedValue({
+        message: 'modelCapabilities were rejected',
+        body: { issues: [{ model: 'vendor/unknown', field: 'thinking', reason: 'thinking-not-boolean' }] },
+      }))
+      const { container } = render(<ProfilesSettingsTab />)
+      // Any edit marks the card dirty; the save is then refused by the server.
+      openEditor(container, 'vendor/unknown')
+      fireEvent.click(within(capGroup(container, 'vendor/unknown', 'Thinking')).getByRole('radio', { name: 'Off' }))
+      saveAll()
+      await vi.waitFor(() => {
+        expect(capRow(container, 'vendor/unknown').classList.contains('is-invalid')).toBe(true)
+      })
+      expect(screen.getByText(/thinking must be true or false/)).toBeTruthy()
+      expect(update).toHaveBeenCalled()
+      // Still dirty: a refused save must not look applied (the Save button
+      // remains, and the edited value stays on screen).
+      expect(within(capGroup(container, 'vendor/unknown', 'Thinking')).getByRole('radio', { name: 'Off' })
+        .getAttribute('aria-checked')).toBe('true')
+    })
+
+    it('clears the whole map through Restore defaults', async () => {
+      const update = mockCapable()
+      render(<ProfilesSettingsTab />)
+      fireEvent.click(screen.getByRole('button', { name: 'Restore defaults' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({ modelCapabilities: null }))
+      })
+    })
+
+    it('removes a model and its declaration together', async () => {
+      const update = mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      const row = container.querySelectorAll('.settings-model-list > .settings-model-row')[1]
+      fireEvent.click(row.querySelector('button[aria-label="Remove"]')!)
+      expect(screen.getByText(/Removed the vendor\/unknown declaration/)).toBeTruthy()
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelList: ['claude-opus-4-8'],
+          modelCapabilities: { 'vendor/orphan': { fastMode: true } },
+        }))
+      })
+    })
+
+    it('carries a declaration along with a model rename', async () => {
+      const update = mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      const input = container.querySelectorAll<HTMLInputElement>(
+        '.settings-model-list > .settings-model-row input[aria-label^="Model ID"]',
+      )[1]
+      fireEvent.change(input, { target: { value: 'vendor/renamed' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelList: ['claude-opus-4-8', 'vendor/renamed'],
+          modelCapabilities: {
+            'vendor/renamed': { thinking: true, effort: ['low', 'high'] },
+            'vendor/orphan': { fastMode: true },
+          },
+        }))
+      })
+    })
+  })
 })

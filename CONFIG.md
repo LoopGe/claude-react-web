@@ -99,6 +99,19 @@ Coercion is load-time and never blocks startup: a malformed entry (non-object, u
 
 Web import does **not** transfer this mapping: a declaration describes one route's wire behavior on one endpoint, and the importing machine's gateway is not that endpoint. (Context windows are a model fact and do travel; capabilities are a route fact and do not.)
 
+#### Editing from Settings
+
+Settings → Providers edits this map through the profile routes, so the file contract above holds for hand-edited `config.json` too:
+
+- **Read.** `GET /profiles` projects `modelCapabilities` on each profile (a copy, not the live object). The key is absent when nothing is declared — the wire never synthesizes `{}`. The editor derives per-field display values from it at render time (`declared` / `catalog` / `default`), so an inherited field shows what it inherits (`Inherit (on)`), not a blank.
+- **Write is whole-map.** `PUT /profiles/:id` replaces the entire mapping; there is no per-key patch. `"modelCapabilities": null` deletes it ("Restore defaults"). Fields the user leaves on `Inherit` are omitted from the payload, and deleting a model from `modelList` deletes its declaration with it (renaming migrates it, and a collision keeps the new id with a notice).
+- **Semantic errors are refused, not dropped.** A payload that fails validation returns `400 {error, issues: [{model, field?, reason, detail?}]}` with `reason` one of `not-an-object`, `empty-model-id`, `unknown-field`, `thinking-not-boolean`, `fastMode-not-boolean`, `effort-not-array`, `invalid-effort`. Nothing is written: the profile write throws before the atomic write, so a refused save leaves the file byte-identical. The editor highlights the offending rows/fields and keeps the card dirty. (Load-time coercion stays warn-and-drop — a hand-edited file must still boot.)
+- **Success receipt.** `PUT` returns the profile it wrote plus `liveSessions`: the ids of running sessions spawned on this profile. Saving does **not** re-project those sessions — a session's chips and its wire requests both come from the declaration snapshot taken at spawn, so a silent re-projection would make the chip claim support the request does not send. `POST /profiles/:id/restart-sessions` with `{sessionIds}` restarts them and reports `{restarted, skipped}` — a session that cannot be restarted (unknown, gone, refusing the restart) lands in `skipped` instead of failing the request.
+- **Template copies are filtered.** Creating a profile from another profile or from the stock template copies declarations only for models that survived into the new `modelList`; a declaration for a route the new profile does not serve is not carried over.
+- **Orphans survive.** Keys outside `modelList` are legal and preserved across load and save ("declare before you add"). The editor lists them separately with *Add to model list* / *Remove*.
+
+A declaration tells the app how to shape the request; it does not promise the endpoint accepts it. A gateway that rejects an unexpected field answers 400 at request time, which is why the fail-soft default above exists.
+
 ---
 
 ### `recapModel`

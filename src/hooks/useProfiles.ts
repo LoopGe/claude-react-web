@@ -8,13 +8,24 @@ export interface ProfilesData {
   activeProfileId?: string
   refresh: () => Promise<void>
   create: (input: Record<string, unknown>) => Promise<ProviderProfile | undefined>
-  update: (id: string, input: Record<string, unknown>) => Promise<void>
+  /** Echoes the saved profile (the server's authoritative coercion result) and
+   *  the ids of live sessions that still hold the previous declaration. A
+   *  rejected declaration throws with the 400 body on `error.body`. */
+  update: (id: string, input: Record<string, unknown>) => Promise<ProfileUpdateResult>
   remove: (id: string) => Promise<void>
   activate: (id: string, restartSessions?: string[]) => Promise<{
     activeProfileId?: string
     restarted?: string[]
     skipped?: string[]
   }>
+}
+
+export interface ProfileUpdateResult {
+  profile?: ProviderProfile
+  /** Live sessions still bound to the profile whose spawn snapshot predates
+   *  the save. Empty when nothing changed capability-wise, or when no session
+   *  manager is attached. */
+  liveSessions?: string[]
 }
 
 // Module-scoped generation timeline shared by ALL hook instances: profiles
@@ -91,8 +102,13 @@ export function useProfiles(): ProfilesData {
       return res?.profile
     }), [mutate])
 
-  const update = useCallback((id: string, input: Record<string, unknown>): Promise<void> =>
-    mutate(() => api.put(`/profiles/${id}`, input).then(() => undefined)), [mutate])
+  const update = useCallback((id: string, input: Record<string, unknown>): Promise<ProfileUpdateResult> =>
+    mutate(async () => {
+      const res = await api.put<{ profile?: ProviderProfile; liveSessions?: string[] }>(
+        `/profiles/${id}`, input,
+      )
+      return { profile: res?.profile, liveSessions: res?.liveSessions }
+    }), [mutate])
 
   const remove = useCallback((id: string): Promise<void> =>
     mutate(() => api.delete(`/profiles/${id}`).then(() => undefined)), [mutate])

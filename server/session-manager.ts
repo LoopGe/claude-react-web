@@ -6371,6 +6371,25 @@ export class SessionManager {
     s.lastSdkAutoCompact = undefined
   }
 
+  /** Live sessions still bound to a profile whose saved declaration they do
+   *  NOT hold yet. Their chip mirrors the spawn-time profile object (see
+   *  `applyCapabilityProjection`), so a declaration edit cannot reach them
+   *  without a respawn; the settings card reads this census to tell the user
+   *  and offer an explicit restart. Pure read: no projection, no persist, no
+   *  broadcast, no lock. */
+  liveSessionIdsOnProfile(profileId: string): string[] {
+    const ids: string[] = []
+    for (const s of this.sessions.values()) {
+      if (this.isSessionDeleteTombstoned(s.id)) continue
+      if (s.terminatedReason === 'deleted') continue
+      // The snapshot object is the authority, not a fresh config lookup: a
+      // deferred pin has already changed `profileId` while the process still
+      // runs the spawn-time profile.
+      if (s.spawnProfile.id === profileId) ids.push(s.id)
+    }
+    return ids
+  }
+
   /** Pin a session to a provider profile. The pin and the profile's default
    *  model are SPAWN-BOUNDARY state: both land on session state and persist
    *  immediately, and (when apply==='now' and the session is idle) restart()

@@ -7409,6 +7409,57 @@ describe('SessionManager', () => {
     }
   })
 
+  it('liveSessionIdsOnProfile is a census, not a re-projection', async () => {
+    const before = {
+      profiles: defaultConfig.profiles,
+      activeProfileId: defaultConfig.activeProfileId,
+    }
+    const profileA = {
+      id: 'A', name: 'A', authToken: 'sk-A', baseUrl: 'https://gw-A',
+      modelList: ['vendor/a'],
+      modelCapabilities: { 'vendor/a': { thinking: true, effort: ['low', 'medium', 'high'] as const } },
+      recapModel: '', commitMessageModel: '',
+    }
+    const profileB = {
+      id: 'B', name: 'B', authToken: 'sk-B', baseUrl: 'https://gw-B',
+      modelList: ['vendor/b'], recapModel: '', commitMessageModel: '',
+    }
+    try {
+      __setConfigForTest({ profiles: [profileA, profileB], activeProfileId: 'A' })
+      const onA = await sm.create({
+        cwd: TEST_CWD, profileId: 'A', model: 'vendor/a',
+      } as Parameters<SessionManager['create']>[0])
+      const onB = await sm.create({
+        cwd: TEST_CWD, profileId: 'B', model: 'vendor/b',
+      } as Parameters<SessionManager['create']>[0])
+      expect(sm.liveSessionIdsOnProfile('A')).toEqual([onA.id])
+      expect(sm.liveSessionIdsOnProfile('B')).toEqual([onB.id])
+      expect(sm.liveSessionIdsOnProfile('nobody')).toEqual([])
+
+      // Saving a NEW declaration must not touch a running session: its chip
+      // resolves the spawn profile object, exactly like the wire gate, so a
+      // re-projection here would advertise levels the request will not send.
+      __setConfigForTest({
+        profiles: [
+          { ...profileA, modelCapabilities: { 'vendor/a': { thinking: false, effort: ['max'] as const } } },
+          profileB,
+        ],
+        activeProfileId: 'A',
+      })
+      expect(sm.get(onA.id).effortLevels).toEqual(['low', 'medium', 'high'])
+      expect(sm.get(onA.id).thinkingSupported).toBe(true)
+      // ...and the census keeps reporting it as holding the old declaration.
+      expect(sm.liveSessionIdsOnProfile('A')).toEqual([onA.id])
+
+      // A dormant session has no process to restart, so it is not the settings
+      // card's business: it resolves from the saved config on resume.
+      await sm.unload(onA.id)
+      expect(sm.liveSessionIdsOnProfile('A')).toEqual([])
+    } finally {
+      __setConfigForTest({ ...before })
+    }
+  })
+
   it('rename() updates title on a live session', async () => {
     const info = await sm.create({ title: 'before' })
     const updated = await sm.rename(info.id, 'after')

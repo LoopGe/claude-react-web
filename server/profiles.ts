@@ -45,61 +45,98 @@ export function coerceModelContextWindows(raw: unknown): Record<string, number> 
   return entries.length > 0 ? Object.fromEntries(entries) : undefined
 }
 
-/** Keep exact model-id declarations whose fields are well-formed. One bad
- *  entry is dropped independently (with a warning) so it cannot hide usable
- *  declarations, and a typo'd key (`thinkingg`) is NOT silently read as
- *  "no thinking" — it drops that entry loudly. Keys stay verbatim: lookup is
- *  the complete request model id.
+/** Why one declaration was refused. Kept small and machine-readable: the
+ *  settings surface maps it onto the exact control the user edited, and the
+ *  load path turns it back into the log line it has always written. */
+export type CapabilityIssueReason =
+  | 'empty-model-id'
+  | 'not-an-object'
+  | 'unknown-field'
+  | 'thinking-not-boolean'
+  | 'fastMode-not-boolean'
+  | 'effort-not-array'
+  | 'invalid-effort'
+
+/** One refused declaration, addressable down to its field. */
+export interface CapabilityIssue {
+  /** Declared route the entry belongs to (`''` for the empty-id entry). */
+  model: string
+  /** The field the entry broke; absent for a whole-entry problem. */
+  field?: 'thinking' | 'effort' | 'fastMode'
+  reason: CapabilityIssueReason
+  /** Offending value a human needs to see (`thinkingg`, `"high-ish"`). */
+  detail?: string
+}
+
+/** The result of reading one raw `modelCapabilities` value. */
+export interface ModelCapabilityDescription {
+  /** Every well-formed declaration, frozen; undefined when none survived. */
+  value: Record<string, ModelCapabilityDeclaration> | undefined
+  /** Refused declarations, in declaration order. */
+  issues: CapabilityIssue[]
+}
+
+/** Read one raw `modelCapabilities` value, reporting what it refused instead
+ *  of only logging it. One bad entry never hides the usable ones — entries are
+ *  independent — and a typo'd key (`thinkingg`) is NOT silently read as "no
+ *  thinking": it refuses that entry with `unknown-field`.
  *
- *  Load never throws. A hand-edited config.json must still boot; the
- *  declaration simply disappears from the resolved view, and the profile
- *  keeps working on the catalog/default tiers.
+ *  Callers choose the policy: the load path warns and drops (a hand-edited
+ *  config.json must still boot), the write path answers 400 with these issues
+ *  (a settings save must not silently discard what the user typed).
+ *
+ *  Keys stay verbatim: lookup is the complete request model id.
  */
-export function coerceModelCapabilities(
-  raw: unknown,
-): Record<string, ModelCapabilityDeclaration> | undefined {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+export function describeModelCapabilities(raw: unknown): ModelCapabilityDescription {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { value: undefined, issues: [] }
+  }
   const entries: Array<[string, ModelCapabilityDeclaration]> = []
+  const issues: CapabilityIssue[] = []
   for (const [model, declaration] of Object.entries(raw)) {
     if (!model) {
-      log.warn('dropping a model capability declaration with an empty model id')
+      issues.push({ model, reason: 'empty-model-id' })
       continue
     }
     if (typeof declaration !== 'object' || declaration === null || Array.isArray(declaration)) {
-      log.warn(`dropping model capability declaration for ${model}: not an object`)
+      issues.push({ model, reason: 'not-an-object' })
       continue
     }
     const fields = declaration as Record<string, unknown>
     const unknownKeys = Object.keys(fields).filter((k) => k !== 'thinking' && k !== 'effort' && k !== 'fastMode')
     if (unknownKeys.length > 0) {
-      log.warn(`dropping model capability declaration for ${model}: unknown field(s) ${unknownKeys.join(', ')}`)
+      issues.push({ model, reason: 'unknown-field', detail: unknownKeys.join(', ') })
       continue
     }
     if (fields.thinking !== undefined && typeof fields.thinking !== 'boolean') {
-      log.warn(`dropping model capability declaration for ${model}: thinking must be a boolean`)
+      issues.push({ model, field: 'thinking', reason: 'thinking-not-boolean' })
       continue
     }
     if (fields.fastMode !== undefined && typeof fields.fastMode !== 'boolean') {
-      log.warn(`dropping model capability declaration for ${model}: fastMode must be a boolean`)
+      issues.push({ model, field: 'fastMode', reason: 'fastMode-not-boolean' })
       continue
     }
     let effort: EffortLevel[] | undefined
     if (fields.effort !== undefined) {
       if (!Array.isArray(fields.effort)) {
-        log.warn(`dropping model capability declaration for ${model}: effort must be an array`)
+        issues.push({ model, field: 'effort', reason: 'effort-not-array' })
         continue
       }
       const levels: EffortLevel[] = []
-      let malformed = false
+      let malformed: string | undefined
       for (const level of fields.effort) {
         if (typeof level !== 'string' || !(EFFORT_LEVEL_VALUES as readonly string[]).includes(level)) {
-          log.warn(`dropping model capability declaration for ${model}: invalid effort level ${String(level)}`)
-          malformed = true
+          malformed = String(level)
           break
         }
+        // Duplicate levels collapse: the wire sends one value per level, and a
+        // repeated entry would only make the stored array drift from the union.
         if (!levels.includes(level as EffortLevel)) levels.push(level as EffortLevel)
       }
-      if (malformed) continue
+      if (malformed !== undefined) {
+        issues.push({ model, field: 'effort', reason: 'invalid-effort', detail: malformed })
+        continue
+      }
       effort = levels
     }
     entries.push([model, Object.freeze({
@@ -108,7 +145,63 @@ export function coerceModelCapabilities(
       ...(fields.fastMode !== undefined ? { fastMode: fields.fastMode as boolean } : {}),
     })])
   }
-  return entries.length > 0 ? Object.freeze(Object.fromEntries(entries)) : undefined
+  return {
+    value: entries.length > 0 ? Object.freeze(Object.fromEntries(entries)) : undefined,
+    issues,
+  }
+}
+
+/** The one sentence an issue becomes, shared by the load warning and any
+ *  caller that has to show it as text. */
+export function capabilityIssueMessage(issue: CapabilityIssue): string {
+  const head = issue.model
+    ? `dropping model capability declaration for ${issue.model}: `
+    : 'dropping a model capability declaration with an empty model id'
+  switch (issue.reason) {
+    case 'empty-model-id':
+      return head
+    case 'not-an-object':
+      return `${head}not an object`
+    case 'unknown-field':
+      return `${head}unknown field(s) ${issue.detail ?? ''}`
+    case 'thinking-not-boolean':
+      return `${head}thinking must be a boolean`
+    case 'fastMode-not-boolean':
+      return `${head}fastMode must be a boolean`
+    case 'effort-not-array':
+      return `${head}effort must be an array`
+    case 'invalid-effort':
+      return `${head}invalid effort level ${issue.detail ?? ''}`
+  }
+}
+
+/** Keep exact model-id declarations whose fields are well-formed. One bad
+ *  entry is dropped independently (with a warning) so it cannot hide usable
+ *  declarations. Load never throws — see {@link describeModelCapabilities}.
+ */
+export function coerceModelCapabilities(
+  raw: unknown,
+): Record<string, ModelCapabilityDeclaration> | undefined {
+  const description = describeModelCapabilities(raw)
+  for (const issue of description.issues) log.warn(capabilityIssueMessage(issue))
+  return description.value
+}
+
+/** The declarations a new profile keeps when it is copied from a template:
+ *  only the ids it will actually serve. A declaration for a model outside the
+ *  new list is unreachable by construction, so carrying it over would only
+ *  recreate the orphan state a copy is supposed to start without. */
+export function declarationsForModelList(
+  capabilities: Readonly<Record<string, ModelCapabilityDeclaration>> | undefined,
+  modelList: readonly string[],
+): Record<string, ModelCapabilityDeclaration> | undefined {
+  if (!capabilities) return undefined
+  const kept: Record<string, ModelCapabilityDeclaration> = {}
+  for (const model of modelList) {
+    const declaration = capabilities[model]
+    if (declaration !== undefined) kept[model] = declaration
+  }
+  return Object.keys(kept).length > 0 ? Object.freeze(kept) : undefined
 }
 
 /** modelList[0], or '' for an empty list. */

@@ -72,9 +72,9 @@ mirror the PROCESS, not the pin.
 - Declarations are not transferred by web import: a declaration is a route's
   wire behavior on one endpoint, and the importing machine's gateway is a
   different route. Context windows (a model fact) still travel.
-- Editing declarations is config-file only; there is no Settings editor (and no
-  `modelContextWindows` editor either — the plan's "follow the precedent" was
-  based on one that does not exist).
+- Editing declarations was config-file only when this shipped; a Settings editor
+  now exists ([Phase 6](2026-12-01-model-capability-editor.md)). `modelContextWindows`
+  still has no editor.
 - A declaration edit reaches a LIVE session only on its next respawn. Until then
   the chip and the wire both keep the spawn-time answer — deliberately, so they
   cannot disagree; `respawnInPlace` re-projects when it re-stamps the profile.

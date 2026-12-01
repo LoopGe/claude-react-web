@@ -2553,6 +2553,236 @@ button.tool-group-failed-jump:focus-visible {
   flex: 0 1 auto;
   min-width: 0;
 }
+/* ── Declared model capabilities (profile card) ─────────────────────
+   One row per exact model id: what the app would send, where the answer
+   came from, and an expandable editor. The table is deliberately denser
+   than the field stack above it — declarations are compared across rows,
+   not read one at a time. */
+.settings-cap-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.settings-cap-count {
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+.settings-cap-toolbar {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.settings-cap-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.settings-cap-head,
+.settings-cap-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) repeat(3, minmax(0, 0.8fr)) minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+}
+.settings-cap-head {
+  color: var(--fg-muted);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--border);
+}
+.settings-cap-row-wrap + .settings-cap-row-wrap {
+  border-top: 1px solid var(--border);
+}
+.settings-cap-row.is-invalid {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+.settings-cap-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-sm);
+}
+.settings-cap-cell {
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+.settings-cap-source {
+  justify-self: start;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: var(--fs-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.settings-cap-source.is-declared {
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.settings-cap-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-elev-2, transparent) 60%, transparent);
+}
+.settings-cap-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.settings-cap-field.is-invalid .settings-cap-field-label {
+  color: var(--danger-text);
+}
+.settings-cap-field-label {
+  color: var(--fg-muted);
+  font-size: var(--fs-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.settings-cap-field-hint {
+  margin: 0;
+}
+.settings-cap-seg,
+.settings-cap-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.settings-cap-seg-btn,
+.settings-cap-chip-btn {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.settings-cap-seg-btn:hover:not(:disabled),
+.settings-cap-chip-btn:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: var(--fg-muted);
+}
+.settings-cap-seg-btn.is-active,
+.settings-cap-chip-btn.is-active {
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.settings-cap-seg-btn:disabled,
+.settings-cap-chip-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.settings-cap-field.is-invalid .settings-cap-seg,
+.settings-cap-field.is-invalid .settings-cap-chips {
+  outline: 1px solid var(--danger);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.settings-cap-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.settings-cap-preview-label {
+  color: var(--fg-muted);
+  font-size: var(--fs-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.settings-cap-chip {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent-text);
+  font-size: var(--fs-2xs);
+}
+.settings-cap-chip.is-off {
+  border-color: var(--border);
+  color: var(--fg-muted);
+}
+.settings-cap-note {
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
+.settings-cap-note.is-warning {
+  color: var(--warn-text, var(--fg));
+}
+.settings-cap-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+}
+.settings-cap-stale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font-size: var(--fs-xs);
+}
+.settings-cap-notice {
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
+.settings-cap-json {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.settings-cap-json-input {
+  min-height: 140px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-sm);
+  resize: vertical;
+}
+.settings-cap-json-error {
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+}
+.settings-cap-json-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+.settings-cap-orphans {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+.settings-cap-orphan-note {
+  font-style: italic;
+}
+@media (max-width: 720px) {
+  .settings-cap-head {
+    display: none;
+  }
+  .settings-cap-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--space-1);
+  }
+  .settings-cap-row > .settings-cap-model {
+    grid-column: 1 / -1;
+  }
+}
 /* Pending profile-change actions in the per-session settings panel
    (SessionProfileSelect): shown only while the picker differs from the
    session's current profile. */

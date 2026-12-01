@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from './config.js'
 import {
-  coerceProfileEntries, coerceProfiles, findProfile, maskToken,
+  coerceModelCapabilities, coerceProfileEntries, coerceProfiles, declarationsForModelList,
+  describeModelCapabilities, findProfile, maskToken,
   normalizeModelList, profileDefaultModel, profileFromLegacyFields, resolveActiveProfile,
 } from './profiles.js'
 
@@ -261,5 +262,83 @@ describe('maskToken', () => {
     expect(maskToken('sk-ant-abcdef')).toBe('****cdef')
     expect(maskToken('')).toBeUndefined()
     expect(maskToken(undefined)).toBeUndefined()
+  })
+})
+
+describe('describeModelCapabilities', () => {
+  it('freezes the well-formed entries and reports every refusal by field', () => {
+    const { value, issues } = describeModelCapabilities({
+      // Duplicate levels collapse: the stored union is what the wire can send.
+      'ok-model': { thinking: true, effort: ['low', 'low', 'max'], fastMode: false },
+      typo: { thinkingg: true },
+      'bad-thinking': { thinking: 'yes' },
+      'bad-fast': { fastMode: 1 },
+      'bad-effort-type': { effort: 'high' },
+      'bad-level': { effort: ['medium', 'turbo'] },
+      '': { thinking: true },
+      'not-object': 'nope',
+    })
+
+    expect(Object.keys(value ?? {})).toEqual(['ok-model'])
+    expect(value?.['ok-model'].effort).toEqual(['low', 'max'])
+    expect(Object.isFrozen(value)).toBe(true)
+    expect(Object.isFrozen(value?.['ok-model'])).toBe(true)
+
+    expect(issues).toEqual([
+      { model: 'typo', reason: 'unknown-field', detail: 'thinkingg' },
+      { model: 'bad-thinking', field: 'thinking', reason: 'thinking-not-boolean' },
+      { model: 'bad-fast', field: 'fastMode', reason: 'fastMode-not-boolean' },
+      { model: 'bad-effort-type', field: 'effort', reason: 'effort-not-array' },
+      { model: 'bad-level', field: 'effort', reason: 'invalid-effort', detail: 'turbo' },
+      { model: '', reason: 'empty-model-id' },
+      { model: 'not-object', reason: 'not-an-object' },
+    ])
+  })
+
+  it('reads a non-object as no declarations at all', () => {
+    for (const raw of [null, undefined, [], 'nope', 42]) {
+      expect(describeModelCapabilities(raw)).toEqual({ value: undefined, issues: [] })
+    }
+  })
+
+  it('keeps an empty declaration object — "declared, everything inherited" is a legal state', () => {
+    const { value, issues } = describeModelCapabilities({ m: {} })
+    expect(issues).toEqual([])
+    expect(value).toEqual({ m: {} })
+  })
+
+  it('agrees with coerceModelCapabilities, which still warns on the load path', () => {
+    const raw = { good: { thinking: true }, typo: { thinkingg: true } }
+    const described = describeModelCapabilities(raw)
+    logWarn.mockClear()
+    const coerced = coerceModelCapabilities(raw)
+    expect(coerced).toEqual(described.value)
+    expect(logWarn).toHaveBeenCalledTimes(described.issues.length)
+    expect(logWarn).toHaveBeenCalledWith(
+      'dropping model capability declaration for typo: unknown field(s) thinkingg',
+    )
+  })
+})
+
+describe('declarationsForModelList', () => {
+  const caps = {
+    'm1': { thinking: true },
+    'm2': { effort: ['low'] as const },
+    ghost: { fastMode: true },
+  }
+
+  it('keeps only the ids the profile serves, in list order', () => {
+    expect(declarationsForModelList(caps, ['m2', 'm1'])).toEqual({
+      m2: { effort: ['low'] },
+      m1: { thinking: true },
+    })
+  })
+  it('drops the field entirely when nothing survives', () => {
+    expect(declarationsForModelList(caps, ['other'])).toBeUndefined()
+    expect(declarationsForModelList(undefined, ['m1'])).toBeUndefined()
+  })
+  it('is frozen like the reader-side coercion', () => {
+    const kept = declarationsForModelList(caps, ['m1'])
+    expect(Object.isFrozen(kept)).toBe(true)
   })
 })
