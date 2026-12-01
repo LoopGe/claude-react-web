@@ -338,9 +338,9 @@ describe('RichPromptInput paste', () => {
     )
     const el = editor(container)
     paste(el, { 'text/plain': 'anything' })
-    // The policy gets the raw text plus the insertion context (current value +
-    // caret offset) so it can keep a paste landing in a quote run verbatim-quoted.
-    expect(onPasteText).toHaveBeenCalledWith('anything', expect.objectContaining({ value: '' }))
+    // The policy gets the raw text plus the draft text following the insertion
+    // point (empty here) for the shared chip trailing-space guard.
+    expect(onPasteText).toHaveBeenCalledWith('anything', '')
     expect(el.textContent).toBe('')
   })
 

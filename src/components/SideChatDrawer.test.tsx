@@ -430,7 +430,7 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
     expect(store.getSnapshot().items.length).toBe(beforeCount)
   })
 
-  it('keeps a quoted paste-ref opaque on send (same composeOutgoing chokepoint as the main composer)', async () => {
+  it('expands a collapsed paste on send (same composeOutgoing chokepoint as the main composer)', async () => {
     const props = makeProps()
     seedPage(props.session.id, [])
     const { container } = render(<SideChatDrawer {...props} />)
@@ -449,12 +449,6 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
       )
     })
 
-    // Wrap the live ref in a line-leading quote (typing '> ' before the chip).
-    await act(() => {
-      editor.textContent = '> [Pasted text #1 +15 lines]'
-      editor.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-
     postMock.mockResolvedValueOnce({ ok: true, message: { uuid: 'side-uuid', receivedAt: 1 } })
     const sendBtn = container.querySelector('.side-chat-drawer-actions .btn-primary') as HTMLButtonElement
     await act(async () => {
@@ -462,13 +456,14 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
       await sleep(50)
     })
 
-    // The quoted ref ships LITERAL — the stored body is not spliced into the quote
-    // (a bare expandPastedText(input.trim()) would expand it and break opacity).
+    // The drawer ships the EXPANDED body, not the placeholder — proving it runs
+    // the same composeOutgoing chokepoint as the main composer. (Quote-content
+    // opacity is a side-map property now, pinned in the quote tests / E2E.)
     // objectContaining: the body also carries clientOperationId (queued-bubble
-    // dedup); the assertion here is about the quote text staying opaque.
+    // dedup); the assertion here is about the expansion.
     expect(postMock).toHaveBeenCalledWith(
       `/sessions/${props.session.id}/messages`,
-      expect.objectContaining({ text: '> [Pasted text #1 +15 lines]' }),
+      expect.objectContaining({ text: body }),
     )
   })
 

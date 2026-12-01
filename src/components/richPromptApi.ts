@@ -1,5 +1,5 @@
 import { offsetOf, placeCaretAtOffset } from './richPromptCaret'
-import type { PasteInsertionContext, PastePlan } from '../utils/pastedText'
+import type { PastePlan } from '../utils/pastedText'
 
 /**
  * Offset-based selection helpers over the rich-prompt contenteditable editor.
@@ -75,19 +75,16 @@ export function selectAll(el: HTMLElement): void {
  * state instead would rebuild the DOM behind the browser's back and make every
  * paste un-undoable.
  *
- * The editor hands over the insertion `context` (current value + caret offset)
- * so the policy can keep a paste landing inside a line-leading quote run
- * verbatim-quoted rather than collapsing it to a reference the run would swallow.
  */
 export function pasteAtCaret(
   placePastedText: (
     raw: string,
     insert: (text: string) => void,
     plan?: PastePlan,
-    context?: PasteInsertionContext,
+    after?: string,
   ) => void,
-): (raw: string, context?: PasteInsertionContext) => string | null {
-  return (raw: string, context?: PasteInsertionContext) => {
+): (raw: string, after?: string) => string | null {
+  return (raw: string, after?: string) => {
     let textToInsert: string | null = null
     placePastedText(
       raw,
@@ -95,7 +92,7 @@ export function pasteAtCaret(
         textToInsert = text
       },
       undefined,
-      context,
+      after,
     )
     return textToInsert
   }

@@ -108,7 +108,7 @@ import { computeWaiting, computeTurnActive, autoTitleDescription, isHumanUserMes
 import { createDedupGuard, shouldMountWorkingBubble, shouldOfferBackgroundAction } from '../utils/task-actions'
 import { composeOutgoing } from '../utils/outgoing-text'
 import { planSubmission } from '../utils/submission'
-import { parseReferences, type PastedTextMap } from '../utils/pastedText'
+import { parseQuoteReferences, parseReferences, type PastedTextMap } from '../utils/pastedText'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { permanentDeleteMenuItem, type SessionDeleteHandler } from './session-delete-menu'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -161,8 +161,9 @@ const pendingDrafts = new Map<string, string>()
 
 /**
  * Read a session's draft: the composer text — which keeps its
- * `[Pasted text #N]` references, so the collapse survives a reload or a panel
- * switch — plus the bodies those references resolve against.
+ * `[Pasted text #N]` / `[Quote #N]` references, so the collapse and the quote
+ * chips survive a reload or a panel switch — plus the bodies those references
+ * resolve against.
  *
  * A reference whose body did not survive (over quota, storage cleared) is
  * dropped from the text rather than restored. Restoring it would leave a
@@ -190,7 +191,14 @@ function readDraft(sessionId: string): { text: string; texts: PastedTextMap } {
   const refs = parseReferences(text)
   for (let i = refs.length - 1; i >= 0; i--) {
     const ref = refs[i]!
-    if (texts[ref.id]) continue
+    const entry = texts[ref.id]
+    if (entry && (entry.kind ?? 'paste') === 'paste') continue
+    text = text.slice(0, ref.index) + text.slice(ref.index + ref.match.length)
+  }
+  const quoteRefs = parseQuoteReferences(text)
+  for (let i = quoteRefs.length - 1; i >= 0; i--) {
+    const ref = quoteRefs[i]!
+    if (texts[ref.id]?.kind === 'quote') continue
     text = text.slice(0, ref.index) + text.slice(ref.index + ref.match.length)
   }
 
@@ -209,7 +217,7 @@ function writeDraft(sessionId: string, draft: string): void {
   }
 }
 
-/** Persist the bodies a draft's references resolve against. Paste-only. */
+/** Persist the bodies a draft's references resolve against (pastes + quotes). */
 function writeDraftBodies(sessionId: string, texts: PastedTextMap): void {
   try {
     if (Object.keys(texts).length === 0) {
@@ -888,16 +896,19 @@ export const Chat = memo(function Chat({
   }, [commands])
 
   // A paste too large to sit in the textarea collapses to a `[Pasted text #N]`
-  // reference; its body is held here and spliced back in on send — and
-  // persisted separately so the collapse survives a reload.
+  // reference, and a select-to-quote passage becomes `[Quote #N]`; the bodies
+  // are held here and spliced back in on send — and persisted separately so
+  // both survive a reload.
   const persistPastedBodies = useCallback(
     (texts: PastedTextMap) => writeDraftBodies(session.id, texts),
     [session.id],
   )
-  const { add: addPastedText, expand: expandPastedText } = usePastedTexts(
+  const { add: addPastedText, expand: expandPastedText, contentOf } = usePastedTexts(
     restoredDraft.texts,
     persistPastedBodies,
   )
+  const addQuote = useCallback((content: string) => addPastedText(content, 'quote'), [addPastedText])
+  const quoteContentOf = useCallback((id: number) => contentOf(id, 'quote'), [contentOf])
 
   /** Write-through setter: mirror every change to sessionStorage so the
    *  draft survives a tab reload or a session switch-and-back.
@@ -2687,6 +2698,8 @@ export const Chat = memo(function Chat({
               onPasteFiles={addDraftFiles}
               onRemovePastedImage={onRemovePastedImage}
               onAddPastedText={addPastedText}
+              onAddQuote={addQuote}
+              quoteContentOf={quoteContentOf}
               onSend={handleSend}
               onInterrupt={handleInterrupt}
               canInterrupt={session.working}

@@ -971,8 +971,8 @@ describe('Composer pasted-text references', () => {
     fireEvent.paste(editor, { clipboardData: { getData: () => LONG_PASTE } })
 
     expect(onAddPastedText).toHaveBeenCalledWith(LONG_PASTE)
-    // setInput should have been called with the reference string.
-    expect(setInput).toHaveBeenCalledWith(REF)
+    // setInput should have been called with the reference + chip trailing space.
+    expect(setInput).toHaveBeenCalledWith(`${REF} `)
   })
 
   it('inserts a short paste inline without collapsing', () => {

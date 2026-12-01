@@ -1,4 +1,4 @@
-import { type PastedTextToken } from './pastedText'
+import { formatQuoteRef, type PastedTextToken } from './pastedText'
 import { quoteTextOf } from './quote-text'
 
 /**
@@ -47,14 +47,14 @@ export const MENTION_CHIP_SELECTOR = '.file-mention-chip'
 const MENTION_DIR_ATTR = 'data-dir'
 
 /**
- * Marks a blockquote quote chip. `QUOTE_CHIP_ATTR` carries the EXACT blockquote
- * run (the serialization — `> …` markers and line breaks verbatim); the chip's
- * rendered text is the DECODED excerpt (`quoteTextOf`), which is NOT the value.
- * This is the one chip kind whose display ≠ serialization: the DOM → text walk
- * and the caret arithmetic read the attribute, never `textContent`.
- * `QUOTE_REMOVE_ATTR` marks the composer-only whole-run removal button.
+ * Marks a quote placeholder chip. `QUOTE_REF_ATTR` carries the side-map id;
+ * the chip's serialization is the placeholder label (`[Quote #N]`), while its
+ * rendered text is the DECODED excerpt (`quoteTextOf`) resolved from the map —
+ * display ≠ serialization, so the DOM → text walk derives the label from the
+ * id, never from `textContent`.
+ * `QUOTE_REMOVE_ATTR` marks the composer-only whole-chip removal button.
  */
-export const QUOTE_CHIP_ATTR = 'data-quote-text'
+export const QUOTE_REF_ATTR = 'data-quote-ref'
 export const QUOTE_CHIP_CLASS = 'chip-inline quote-chip'
 export const QUOTE_CHIP_SELECTOR = '.quote-chip'
 export const QUOTE_REMOVE_ATTR = 'data-quote-remove'
@@ -73,7 +73,7 @@ function isChipElement(element: Element): boolean {
   return (
     element.hasAttribute(CHIP_ATTR) ||
     element.hasAttribute(MENTION_CHIP_ATTR) ||
-    element.hasAttribute(QUOTE_CHIP_ATTR)
+    element.hasAttribute(QUOTE_REF_ATTR)
   )
 }
 
@@ -188,20 +188,19 @@ export function collectSegments(root: Node, stop?: StopPoint): DomSegment[] {
     if (node.nodeType !== ELEMENT_NODE) return
     const element = node as Element
     if (isChipElement(element)) {
-      // Quote chip: display ≠ serialization. The value contribution is the exact
-      // blockquote run in the attribute, NOT the decoded excerpt the chip shows.
-      const quoteRun = element.getAttribute(QUOTE_CHIP_ATTR)
-      if (quoteRun !== null) {
-        // Atomic: a quote run has no interior text position (its rendered excerpt
-        // does not map character-for-character onto the serialization). A stop
-        // inside it — a double-click on the excerpt — resolves to the chip's
-        // START, so the whole run stays one unit and the caret gate keeps it
-        // settled (start-exclusive) rather than demoting it.
+      // Quote chip: display ≠ serialization. The value contribution is the
+      // placeholder label derived from the id, NOT the decoded excerpt the
+      // chip shows.
+      const quoteId = element.getAttribute(QUOTE_REF_ATTR)
+      if (quoteId !== null) {
+        // Atomic: a quote chip has no interior text position (its rendered
+        // excerpt does not map onto the label). A stop inside it — a
+        // double-click on the excerpt — resolves to the chip's START.
         if (stop !== undefined && (stop.container === element || element.contains(stop.container))) {
           reached = true
           return
         }
-        push(quoteRun, null, element)
+        push(formatQuoteRef(Number(quoteId)), null, element)
         return
       }
       const label = element.textContent ?? ''
@@ -268,8 +267,7 @@ export function collectSegments(root: Node, stop?: StopPoint): DomSegment[] {
 }
 
 /**
- * Demote any mention OR quote run whose serialized range spans the caret to
- * editable text.
+ * Demote any mention whose serialized range spans the caret to editable text.
  *
  * An unquoted mention has no closing delimiter — every prefix (`@s`, `@sr`,
  * `@src/`) is grammatically complete — so a context-free chipify would turn the
@@ -281,18 +279,9 @@ export function collectSegments(root: Node, stop?: StopPoint): DomSegment[] {
  * trailing space). With no caret (unfocused editor / draft restore) every
  * mention is settled.
  *
- * A quote run uses the SAME gate, and because the whole run is ONE token the
- * demotion is whole-run: a caret entering a multi-line blockquote de-chipifies
- * every line at once into editable `> …` text, and leaving re-settles it. The
- * range length is the SERIALIZATION length (the exact run, line breaks counted),
- * never the decoded excerpt the chip displays — so the gate's offsets line up
- * with the value the caret arithmetic indexes into.
- *
- * ArrowRight crossing a settled chip lands the caret at the run end, where the
- * end-inclusive gate demotes it to editable `> …` text for that one keystroke;
- * the next caret move past the end re-settles it. This demote-on-cross is
- * accepted — it is the same end-inclusive semantics the mention gate uses, not a
- * defect to special-case.
+ * Refs and quotes are placeholders with explicit delimiters — always atomic,
+ * never demoted (a quote chip cannot be entered for editing; removal is the ×
+ * button or an atomic Backspace).
  */
 function demoteCaretMentions(
   tokens: PastedTextToken[],
@@ -302,11 +291,11 @@ function demoteCaretMentions(
   let start = 0
   let demoted = false
   const out = tokens.map((token) => {
-    const length = token.kind === 'ref' ? token.label.length : token.text.length
+    const length = token.kind === 'ref' || token.kind === 'quote' ? token.label.length : token.text.length
     const end = start + length
     const spansCaret = start < caretOffset && caretOffset <= end
     start = end
-    if ((token.kind === 'mention' || token.kind === 'quote') && spansCaret) {
+    if (token.kind === 'mention' && spansCaret) {
       demoted = true
       return { kind: 'text', text: token.text } as PastedTextToken
     }
@@ -352,20 +341,23 @@ function appendQuoteMark(doc: Document, parent: Element, className: string): voi
 
 /**
  * Build the composer's atomic quote chip: a `contenteditable=false` span whose
- * `data-quote-text` is the EXACT blockquote run (the serialization) and whose
- * visible text is the DECODED excerpt. The whole-run removal button swaps the
- * quote mark for a × on hover (CSS). The full decoded text rides a native `title`:
- * the bridge is React-free (it runs in a layout effect rebuilt per reconcile), so
- * the chip cannot host the React `HoverPopover` the sent presentation uses — not
- * because of overflow clipping (a portalled popover escapes `overflow: hidden`).
- * The sent-message presentation (`QuotePreview`) shares these classes and the mark.
+ * `data-quote-ref` is the side-map id (the serialization is the `[Quote #N]`
+ * label) and whose visible text is the DECODED excerpt resolved from the map.
+ * With no resolvable content (a host without a quote map, e.g. the side chat)
+ * the chip displays the label itself — still atomic, still round-tripping.
+ * The whole-chip removal button swaps the quote mark for a × on hover (CSS).
+ * The full decoded text rides a native `title`: the bridge is React-free (it
+ * runs in a layout effect rebuilt per reconcile), so the chip cannot host the
+ * React `HoverPopover` the sent presentation uses — not because of overflow
+ * clipping (a portalled popover escapes `overflow: hidden`). The sent-message
+ * presentation (`QuotePreview`) shares these classes and the mark.
  */
-function buildQuoteChip(doc: Document, exactText: string): Element {
+function buildQuoteChip(doc: Document, id: number, content: string | undefined): Element {
   const chip = doc.createElement('span')
   chip.className = QUOTE_CHIP_CLASS
   chip.setAttribute('contenteditable', 'false')
-  chip.setAttribute(QUOTE_CHIP_ATTR, exactText)
-  const excerpt = quoteTextOf(exactText)
+  chip.setAttribute(QUOTE_REF_ATTR, String(id))
+  const excerpt = content !== undefined ? quoteTextOf(content) : formatQuoteRef(id)
   chip.setAttribute('title', excerpt)
   const remove = doc.createElement('button')
   remove.type = 'button'
@@ -390,13 +382,15 @@ function buildQuoteChip(doc: Document, exactText: string): Element {
  * Build DOM for `tokens`. The caller owns `doc` (usually `document`).
  *
  * `caretOffset` applies the same caret gate as `domRepresentsValue`: a mention
- * or quote run spanning the caret renders as editable text, every other one as
- * a chip.
+ * spanning the caret renders as editable text, every other token as a chip.
+ * `quoteContentOf` resolves a quote id to its stored blockquote run for the
+ * chip's excerpt display; absent, quote chips display their label.
  */
 export function renderTokens(
   doc: Document,
   tokens: PastedTextToken[],
   caretOffset?: number,
+  quoteContentOf?: (id: number) => string | undefined,
 ): DocumentFragment {
   const fragment = doc.createDocumentFragment()
   for (const token of demoteCaretMentions(tokens, caretOffset)) {
@@ -405,7 +399,7 @@ export function renderTokens(
       continue
     }
     if (token.kind === 'quote') {
-      fragment.appendChild(buildQuoteChip(doc, token.text))
+      fragment.appendChild(buildQuoteChip(doc, token.id, quoteContentOf?.(token.id)))
       continue
     }
     const chip = doc.createElement('span')
@@ -433,9 +427,9 @@ export function renderTokens(
  * Adjacent text is merged, so `serializeTokens` is the inverse of
  * `renderTokens` for any token list `tokenize` can produce. The quote chip keeps
  * that structural invertibility even though its display ≠ serialization: the
- * walk reads `data-quote-text` (the exact run `renderTokens` wrote), so a quote
- * token round-trips through the chip unchanged — the decoded excerpt is never
- * mistaken for the value.
+ * walk derives the label from `data-quote-ref`, so a quote token round-trips
+ * through the chip unchanged — the decoded excerpt is never mistaken for the
+ * value.
  */
 export function serializeTokens(root: Node): PastedTextToken[] {
   return serializeSegments(collectSegments(root))
@@ -465,9 +459,9 @@ export function serializeSegments(segments: DomSegment[]): PastedTextToken[] {
       })
       continue
     }
-    const quoteRun = element?.getAttribute(QUOTE_CHIP_ATTR)
-    if (quoteRun != null) {
-      tokens.push({ kind: 'quote', text: quoteRun })
+    const quoteId = element?.getAttribute(QUOTE_REF_ATTR)
+    if (quoteId != null) {
+      tokens.push({ kind: 'quote', id: Number(quoteId), label: segment.text })
       continue
     }
     const last = tokens[tokens.length - 1]
@@ -484,7 +478,7 @@ function tokensEqual(a: PastedTextToken, b: PastedTextToken): boolean {
     case 'text':
       return a.text === (b as { text: string }).text
     case 'quote':
-      return a.text === (b as { text: string }).text
+      return a.id === (b as { id: number }).id
     case 'ref':
       return a.id === (b as { id: number }).id
     case 'mention': {

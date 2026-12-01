@@ -19,15 +19,19 @@
 // (the opaque normal-flow panel-swap drag handle, cursor:grab), so mousedown grabs
 // the header and builds no text selection. A Range selects the span regardless of
 // scroll position and feeds the SAME readTextSelection / selectedText projection.
-// The floating Quote button, the visible-text projection, the composer's atomic
-// chip (DOM→text bridge), the outgoing blockquote composition and the sent inert
-// chip all run as shipped. The sent-text oracle is the server's own seq-store read
+//
+// The composer chip is a PLACEHOLDER: the draft string carries an inline
+// `[Quote #N]` label, the exact blockquote run lives in the draft-bodies side
+// map, and the Markdown line rules (line-leading marker, blank-line isolation)
+// are applied at send-time expansion. So typing beside a settled chip stays on
+// the same line, and the sent-text oracle is the server's own seq-store read
 // (`GET /sessions/:id/messages`) — independent of the rendered DOM, so it pins
 // what the MODEL receives, not just what the chip shows.
 //
-// Also proved on a real engine: the composer chip's ×-button whole-run removal,
-// arrow-key atomic crossing, typed order immediately after a settled chip, the
-// remembered mid-draft caret insert, and quoted file-handle / paste-ref opacity.
+// Also proved on a real engine: the composer chip's ×-button whole-chip removal,
+// arrow-key atomic crossing, same-line typing immediately after a settled chip,
+// the remembered mid-draft caret insert, draft-bodies persistence across reload,
+// and quoted file-handle / paste-ref opacity.
 
 import { expect, test as base, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 
@@ -100,10 +104,14 @@ async function draftValue(page: Page): Promise<string> {
   return page.evaluate((key) => window.sessionStorage.getItem(key) ?? '', DRAFT_KEY)
 }
 
-/** Seed the composer draft (and optional paste bodies) through the SAME
+/** Seed the composer draft (and optional paste/quote bodies) through the SAME
  *  sessionStorage keys the app persists, then reload so `tokenize` restores the
  *  chips — the shipped draft-restore path, not a synthetic editor mutation. */
-async function seedDraft(page: Page, text: string, bodies?: Record<string, { id: number; content: string }>) {
+async function seedDraft(
+  page: Page,
+  text: string,
+  bodies?: Record<string, { id: number; content: string; kind?: 'paste' | 'quote' }>,
+) {
   await page.evaluate(([k, b, t, bs]) => {
     window.sessionStorage.setItem(k as string, t as string)
     if (bs) window.sessionStorage.setItem(b as string, JSON.stringify(bs))
@@ -239,34 +247,49 @@ test.beforeEach(async ({ page }) => {
   await openSession(page, Q)
 })
 
-test('quote: a real mouse drag and physical click on the Quote button (pointer gesture)', async ({ page, pageErrors }) => {  // The pointer gesture, end to end: a native mouse drag over rendered prose
-  // builds a selection the toolbar reads on pointerup, and a PHYSICAL Playwright
-  // click on the button (hit target, z-index, pointer-events, placement) inserts
-  // the composer chip. Center-scroll brings the prose into the scroll viewport so
-  // the drag coords land on text, not the panel-header drag handle. Runs first on
-  // a fresh transcript. (The remaining tests select via a real Range — rangeSelect
-  // — which is robust to the scroll states they inherit.)
-  const para = panel(page).locator('.msg.assistant .md p', { hasText: 'Second paragraph with 中文内容 preserved.' }).first()
-  await para.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
-  await page.waitForTimeout(150)
-  await dragSelect(page, para, para)
-  const toolbar = quoteToolbar(page)
-  await expect(toolbar).toBeVisible({ timeout: 5_000 })
-  await toolbar.click()
-  await expect(toolbar).toHaveCount(0)
-  const chip = editor(page).locator('.quote-chip')
-  await expect(chip).toHaveCount(1)
-  await expect(chip).toHaveAttribute('data-quote-text', '> Second paragraph with 中文内容 preserved.')
+// When this spec runs in ISOLATION, its first navigation bears the vite dev
+// server's cold on-demand transform of the whole app module graph (DCL waits
+// for the deferred module scripts), which exceeds the default 90s on this
+// machine. In the full app-config suite an earlier spec warms the graph first.
+// The describe-level timeout extends the test's budget INCLUDING its beforeEach
+// hook (an in-body test.setTimeout would not — the hook runs first).
+test.describe('pointer gesture (cold-start budget)', () => {
+  test.setTimeout(240_000)
+  test('quote: a real mouse drag and physical click on the Quote button (pointer gesture)', async ({ page, pageErrors }) => {
+    // The pointer gesture, end to end: a native mouse drag over rendered prose
+    // builds a selection the toolbar reads on pointerup, and a PHYSICAL Playwright
+    // click on the button (hit target, z-index, pointer-events, placement) inserts
+    // the composer chip. Center-scroll brings the prose into the scroll viewport so
+    // the drag coords land on text, not the panel-header drag handle. Runs first on
+    // a fresh transcript. (The remaining tests select via a real Range — rangeSelect
+    // — which is robust to the scroll states they inherit.)
+    const para = panel(page).locator('.msg.assistant .md p', { hasText: 'Second paragraph with 中文内容 preserved.' }).first()
+    await para.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await page.waitForTimeout(150)
+    await dragSelect(page, para, para)
+    const toolbar = quoteToolbar(page)
+    await expect(toolbar).toBeVisible({ timeout: 5_000 })
+    await toolbar.click()
+    await expect(toolbar).toHaveCount(0)
+    const chip = editor(page).locator('.quote-chip')
+    await expect(chip).toHaveCount(1)
+    // The chip is a placeholder: id attr + decoded-excerpt display; the exact run
+    // lives in the draft-bodies side map (pinned by the send oracle below).
+    await expect(chip).toHaveAttribute('data-quote-ref', '1')
+    await expect(chip.locator('.quote-chip-text')).toHaveText('Second paragraph with 中文内容 preserved.')
 
-  expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
+    expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
+  })
 })
 
 test('quote: assistant prose — Quote button → composer chip → send ships line-leading blockquote → inert sent chip', async ({ page, request, pageErrors }) => {
   const para = panel(page).locator('.msg.assistant .md p', { hasText: 'First paragraph about the tokenizer.' }).first()
   const chip = await quoteSelection(page, para)
-  // The chip's value is the EXACT blockquote run; its visible text is decoded.
-  await expect(chip).toHaveAttribute('data-quote-text', '> First paragraph about the tokenizer.')
+  // The chip's value is the `[Quote #1]` label; its visible text is the decoded
+  // excerpt resolved from the side map.
+  await expect(chip).toHaveAttribute('data-quote-ref', '1')
   await expect(chip.locator('.quote-chip-text')).toHaveText('First paragraph about the tokenizer.')
+  await expect.poll(() => draftValue(page)).toBe('[Quote #1] ')
   // Composer chip is removable (× button present).
   await expect(chip.locator('.quote-chip-remove')).toHaveCount(1)
 
@@ -288,7 +311,7 @@ test('quote: multi-line + CJK selection preserves block structure', async ({ pag
   const second = panel(page).locator('.msg.assistant .md p', { hasText: 'Second paragraph with 中文内容 preserved.' }).first()
   const chip = await quoteSelection(page, first, second)
   const run = '> First paragraph about the tokenizer.\n> Second paragraph with 中文内容 preserved.'
-  await expect(chip).toHaveAttribute('data-quote-text', run)
+  await expect(chip.locator('.quote-chip-text')).toHaveText('First paragraph about the tokenizer.\nSecond paragraph with 中文内容 preserved.')
 
   const wire = await sendAndRead(page, request, '中文内容 preserved.')
   expect(wire).toBe(run)
@@ -303,7 +326,7 @@ test('quote: fenced code-block selection preserves every line', async ({ page, r
   const code = panel(page).locator('.msg.assistant .code-block pre code').first()
   const chip = await quoteSelection(page, code)
   const run = '> export function add(a: number, b: number): number {\n>   return a + b\n> }'
-  await expect(chip).toHaveAttribute('data-quote-text', run)
+  await expect(chip.locator('.quote-chip-text')).toHaveText('export function add(a: number, b: number): number {\n  return a + b\n}')
 
   const wire = await sendAndRead(page, request, 'return a + b')
   expect(wire).toBe(run)
@@ -315,7 +338,7 @@ test('quote: tool-output code (Read result) — the primary code-quoting surface
   const body = await openToolResult(page, 'tool-card-read')
   const chip = await quoteSelection(page, body)
   const run = "> export function greet(name: string): string {\n>   return '你好, ' + name\n> }"
-  await expect(chip).toHaveAttribute('data-quote-text', run)
+  await expect(chip.locator('.quote-chip-text')).toHaveText("export function greet(name: string): string {\n  return '你好, ' + name\n}")
 
   const wire = await sendAndRead(page, request, '你好, ')
   expect(wire).toBe(run)
@@ -326,7 +349,7 @@ test('quote: tool-output code (Read result) — the primary code-quoting surface
 test('quote: tool-output file handle stays literal — no attachment resurrection (opacity)', async ({ page, request, pageErrors }) => {
   const body = await openToolResult(page, 'tool-card-bash')
   const chip = await quoteSelection(page, body)
-  await expect(chip).toHaveAttribute('data-quote-text', `> ${HANDLE}`)
+  await expect(chip.locator('.quote-chip-text')).toHaveText(HANDLE)
 
   const wire = await sendAndRead(page, request, 'upload:up-quote-fixture')
   // The handle ships verbatim inside one line-leading blockquote line.
@@ -345,7 +368,7 @@ test('quote: own earlier user message', async ({ page, request, pageErrors }) =>
   const mine = panel(page).locator('.msg.user', { hasText: 'How does the tokenizer treat CJK input?' }).first()
   const body = mine.locator('.msg-body p', { hasText: 'How does the tokenizer' }).first()
   const chip = await quoteSelection(page, body)
-  await expect(chip).toHaveAttribute('data-quote-text', '> How does the tokenizer treat CJK input?')
+  await expect(chip.locator('.quote-chip-text')).toHaveText('How does the tokenizer treat CJK input?')
 
   const wire = await sendAndRead(page, request, 'How does the tokenizer treat CJK input?')
   expect(wire).toBe('> How does the tokenizer treat CJK input?')
@@ -353,82 +376,89 @@ test('quote: own earlier user message', async ({ page, request, pageErrors }) =>
   expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
 })
 
-test('quote: draft reload restores the chip via tokenize', async ({ page, pageErrors }) => {
+test('quote: draft reload restores the chip from the label + bodies map', async ({ page, pageErrors }) => {
   const para = panel(page).locator('.msg.assistant .md p', { hasText: 'First paragraph about the tokenizer.' }).first()
   await quoteSelection(page, para)
-  // The persist is debounced; poll until the raw blockquote string lands.
-  await expect.poll(() => draftValue(page)).toBe('> First paragraph about the tokenizer.\n')
+  // The persist is debounced; poll until the label lands in the draft and the
+  // exact run (tagged kind:'quote') lands in the bodies map.
+  await expect.poll(() => draftValue(page)).toBe('[Quote #1] ')
+  await expect.poll(() => page.evaluate((key) => window.sessionStorage.getItem(key) ?? '', BODIES_KEY))
+    .toContain('"kind":"quote"')
 
   await page.reload({ waitUntil: 'domcontentloaded' })
   const showSidebar = page.getByRole('button', { name: 'Show sidebar' })
   if (await showSidebar.isVisible()) await showSidebar.click()
   await openSession(page, Q)
 
-  // The restored draft re-recognizes the run → settled chip, exact serialization.
+  // The restored draft re-tokenizes the label → settled chip, excerpt resolved
+  // from the restored bodies map.
   const chip = editor(page).locator('.quote-chip')
   await expect(chip).toHaveCount(1)
-  await expect(chip).toHaveAttribute('data-quote-text', '> First paragraph about the tokenizer.')
+  await expect(chip).toHaveAttribute('data-quote-ref', '1')
   await expect(chip.locator('.quote-chip-text')).toHaveText('First paragraph about the tokenizer.')
 
   expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
 })
 
-test('quote: composer chip ×-button removes the whole run on a real engine', async ({ page, pageErrors }) => {
+test('quote: composer chip ×-button removes the whole chip on a real engine', async ({ page, pageErrors }) => {
   const para = panel(page).locator('.msg.assistant .md p', { hasText: 'First paragraph about the tokenizer.' }).first()
   const chip = await quoteSelection(page, para)
-  await expect(chip).toHaveAttribute('data-quote-text', '> First paragraph about the tokenizer.')
+  await expect(chip).toHaveAttribute('data-quote-ref', '1')
 
-  // Hover reveals the ×; clicking it splices the EXACT run out atomically.
+  // Hover reveals the ×; clicking it splices the label out atomically.
   await chip.hover()
   await chip.locator('.quote-chip-remove').click()
   await expect(editor(page).locator('.quote-chip')).toHaveCount(0)
-  // No blockquote marker survives in the draft (only separator whitespace may).
-  await expect.poll(() => draftValue(page)).not.toContain('>')
+  // Only the auto trailing space survives the label splice — ordinary text.
+  await expect.poll(() => draftValue(page)).toBe(' ')
 
   expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
 })
 
 test('quote: arrow key crosses a settled chip as one atomic unit', async ({ page, pageErrors }) => {
-  // Leading prose + quote + trailing prose: the caret can sit OUTSIDE the run
-  // on both sides, so the chip is settled and the crossing is observable.
-  await seedDraft(page, 'before\n\n> q\n\nafter')
+  // Leading prose + quote label + trailing prose: the caret can sit OUTSIDE the
+  // label on both sides, so the chip is settled and the crossing is observable.
+  await seedDraft(page, 'before[Quote #1]after', { '1': { id: 1, content: '> q', kind: 'quote' } })
   const chip = editor(page).locator('.quote-chip')
   await expect(chip).toHaveCount(1)
-  await expect(chip).toHaveAttribute('data-quote-text', '> q')
+  await expect(chip).toHaveAttribute('data-quote-ref', '1')
 
   const caret = () => editor(page).evaluate((el) => (el as unknown as { selectionOffsets(): { start: number } | null }).selectionOffsets()?.start ?? -1)
   const placeCaret = (off: number) => editor(page).evaluate((el, o) => (el as unknown as { placeCaretIn(n: number): void }).placeCaretIn(o), off)
-  // Park the caret at the run START (offset 8 = 'before'.length + 2). The gate
-  // is start-exclusive, so the chip stays settled with the caret at its start.
-  await placeCaret(8)
-  expect(await caret()).toBe(8)
+  // Park the caret at the chip START (offset 6 = 'before'.length). Quotes are
+  // atomic placeholders — no caret-gate demotion — so the chip stays settled.
+  await placeCaret(6)
+  expect(await caret()).toBe(6)
   await expect(chip).toHaveCount(1)
-  // ONE ArrowRight crosses the WHOLE atomic chip — the caret jumps past the run
-  // end (>= 11) in a single keypress. A chip with interior caret stops would
-  // advance only one character (and offsetOf clamps an interior stop to the
-  // chip start, 8), so a >= 3 jump proves the run is crossed as one unit.
+  // ONE ArrowRight crosses the WHOLE atomic chip — the caret jumps past the
+  // label end (6 + '[Quote #1]'.length = 16) in a single keypress. A chip with
+  // interior caret stops would advance only one character, so the full jump
+  // proves the label is crossed as one unit.
   await page.keyboard.press('ArrowRight')
-  expect(await caret()).toBeGreaterThanOrEqual(11)
+  expect(await caret()).toBe(16)
 
   expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
 })
 
-test('quote: typing immediately after a settled chip keeps typed order', async ({ page, pageErrors }) => {
-  // A settled chip with a trailing separator: caret at the draft end is PAST
-  // the run end, so the chip stays settled while typing adjacent prose.
-  await seedDraft(page, '> q\n')
+test('quote: typing immediately after a settled chip stays on the same line', async ({ page, request, pageErrors }) => {
+  // The headline placeholder-model behavior: a space (or any text) typed right
+  // after the chip appends INLINE — no newline jump, no inserted separators.
+  // The Markdown blank-line isolation appears only in the SENT text.
+  await seedDraft(page, '[Quote #1]', { '1': { id: 1, content: '> q', kind: 'quote' } })
   const chip = editor(page).locator('.quote-chip')
   await expect(chip).toHaveCount(1)
-  // Caret at the draft end (value offset 4 = '> q\n'.length), PAST the run end
-  // (3) so the chip is settled while typing adjacent prose.
-  await editor(page).evaluate((el) => (el as unknown as { placeCaretIn(n: number): void }).placeCaretIn(4))
-  await page.keyboard.type('xy')
-  // Exact draft: the two chars append in typed order after the run, separated by
-  // the ONE blank line joinTokens guarantees between a quote run and following
-  // prose (pins the order and that the separator is not duplicated). The chip
+  // Caret at the draft end (value offset 10 = '[Quote #1]'.length).
+  await editor(page).evaluate((el) => (el as unknown as { placeCaretIn(n: number): void }).placeCaretIn(10))
+  await page.keyboard.type(' xy')
+  // Exact draft: the chars append in typed order on the SAME line, and the chip
   // stays settled throughout.
-  await expect.poll(() => draftValue(page)).toBe('> q\n\nxy')
+  await expect.poll(() => draftValue(page)).toBe('[Quote #1] xy')
   await expect(chip).toHaveCount(1)
+
+  // Send-time expansion applies the line rules: line-leading run + blank line
+  // before the following prose.
+  const wire = await sendAndRead(page, request, 'xy')
+  expect(wire).toBe('> q\n\n xy')
 
   expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
 })
@@ -444,8 +474,11 @@ test('quote: a non-empty draft inserts at the remembered mid-text caret', async 
   // remembered caret, not append at the draft end.
   const para = panel(page).locator('.msg.assistant .md p', { hasText: 'First paragraph about the tokenizer.' }).first()
   const chip = await quoteSelection(page, para)
-  await expect(chip).toHaveAttribute('data-quote-text', '> First paragraph about the tokenizer.')
+  await expect(chip.locator('.quote-chip-text')).toHaveText('First paragraph about the tokenizer.')
+  // The label splices INLINE at the remembered caret — no separators in the draft.
+  await expect.poll(() => draftValue(page)).toBe('hello[Quote #1] world')
 
+  // Expansion restores the line rules around the mid-line label.
   const wire = await sendAndRead(page, request, 'First paragraph about the tokenizer.')
   expect(wire).toBe('hello\n> First paragraph about the tokenizer.\n\n world')
 
@@ -453,21 +486,29 @@ test('quote: a non-empty draft inserts at the remembered mid-text caret', async 
 })
 
 test('quote: a quoted paste-ref is not expanded while a live ref expands (opacity)', async ({ page, request, pageErrors }) => {
-  // A live collapsed paste (#1, with a body) AND the same ref string quoted.
-  // The quote run is opaque: the live ref expands, the quoted one stays literal.
+  // A live collapsed paste (#1, with a body) AND a quote (#2) whose stored run
+  // contains the same ref string literally. The quote's content is opaque: the
+  // live ref expands, the quoted one stays literal (spliced content is never
+  // re-scanned by the combined reverse-walk expansion).
   const body = 'line one\nline two\nline three'
   await seedDraft(
     page,
-    '[Pasted text #1 +3 lines]\n\n> [Pasted text #1 +3 lines]',
-    { '1': { id: 1, content: body } },
+    '[Pasted text #1 +3 lines][Quote #2]',
+    {
+      '1': { id: 1, content: body },
+      '2': { id: 2, content: '> [Pasted text #1 +3 lines]', kind: 'quote' },
+    },
   )
   // Both chips restore: the paste-ref chip and the quote chip.
   await expect(editor(page).locator('.pasted-text-chip')).toHaveCount(1)
   await expect(editor(page).locator('.quote-chip')).toHaveCount(1)
-  await expect(editor(page).locator('.quote-chip')).toHaveAttribute('data-quote-text', '> [Pasted text #1 +3 lines]')
+  await expect(editor(page).locator('.quote-chip')).toHaveAttribute('data-quote-ref', '2')
+  await expect(editor(page).locator('.quote-chip .quote-chip-text')).toHaveText('[Pasted text #1 +3 lines]')
 
   const wire = await sendAndRead(page, request, 'line one')
-  expect(wire).toBe(`${body}\n\n> [Pasted text #1 +3 lines]`)
+  // The quote's leading guard inserts one `\n` after the mid-line paste body;
+  // its trailing remainder is empty, so no blank line is appended.
+  expect(wire).toBe(`${body}\n> [Pasted text #1 +3 lines]`)
   // The quoted ref is NOT expanded into the body a second time.
   expect(wire.split('line one').length - 1).toBe(1)
 
@@ -481,29 +522,19 @@ test('quote: a quoted paste-ref is not expanded while a live ref expands (opacit
   expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
 })
 
-test('quote: pasting a long body into a forming quote ships quoted lines, not an orphaned placeholder', async ({ page, request, pageErrors }) => {
-  // The insertion-time complement to the opacity test above: type '> ' (a
-  // forming, blank-decoded quote line) then paste a body past the collapse
-  // threshold. A collapsed ref here would be swallowed by the quote run and ship
-  // as a literal placeholder (content loss), so the policy inserts the body as
-  // quoted lines instead. The seq-store oracle pins what the MODEL receives.
+test('quote: hand-typed blockquote text stays plain in the composer (no chip)', async ({ page, request, pageErrors }) => {
+  // The placeholder model deliberately drops hand-typed `> …` chipification:
+  // typed blockquote lines are ordinary editable text in the draft. The SENT
+  // side still recognizes the run and renders the inert quote chip.
   await editor(page).click()
-  await page.keyboard.type('> ')
-  const body = Array.from({ length: 16 }, (_, i) => `paste line ${i + 1}`).join('\n')
-  await editor(page).evaluate((el, text) => {
-    const dt = new DataTransfer()
-    dt.setData('text/plain', text)
-    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
-  }, body)
+  await page.keyboard.type('> hello')
+  await expect(editor(page).locator('.quote-chip')).toHaveCount(0)
+  await expect.poll(() => draftValue(page)).toBe('> hello')
 
-  // The draft holds the body inline as quoted lines — no collapsed reference.
-  await expect.poll(() => draftValue(page)).toContain('> paste line 1')
-  await expect.poll(() => draftValue(page)).not.toContain('[Pasted text #')
-
-  const wire = await sendAndRead(page, request, 'paste line 1')
-  expect(wire).toContain('> paste line 1')
-  expect(wire).toContain('> paste line 16')
-  expect(wire).not.toContain('[Pasted text #')
+  const wire = await sendAndRead(page, request, 'hello')
+  expect(wire).toBe('> hello')
+  const sent = panel(page).locator('.msg.user', { hasText: 'hello' }).last()
+  await expect(sent.locator('.quote-chip[data-quote-preview]')).toHaveCount(1)
 
   expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
 })

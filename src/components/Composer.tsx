@@ -14,6 +14,7 @@ import type { ComposerSnippet, ComposerSnippetsApi } from '../hooks/useComposerS
 import { useToast } from '../hooks/useToast'
 import { writeClipboard } from '../hooks/useCopy'
 import { usePastedTextEditing } from '../hooks/usePastedTextEditing'
+import { substituteQuoteRefs } from '../utils/pastedText'
 import { ComposerImagePreviews } from './ComposerImagePreviews'
 import { ComposerFilePreviews } from './ComposerFilePreviews'
 import type { DraftFile } from '../hooks/useFileDrafts'
@@ -141,6 +142,11 @@ interface Props {
    *  `[Pasted text #N]` reference should carry. Nothing else sees the body
    *  until the message is sent, when the parent expands the reference. */
   onAddPastedText: (content: string) => number
+  /** Store a formatted blockquote run and return the id its `[Quote #N]`
+   *  reference should carry. Same send-time expansion as pastes. */
+  onAddQuote?: (content: string) => number
+  /** Resolve a quote id to its stored run, for the chip's excerpt display. */
+  quoteContentOf?: (id: number) => string | undefined
   onSend: () => void
   onInterrupt: () => void
   /** True only while there's an outstanding turn the server can interrupt.
@@ -262,6 +268,8 @@ export const Composer = memo(function Composer({
   onPasteImages,
   onRemovePastedImage,
   onAddPastedText,
+  onAddQuote,
+  quoteContentOf,
   onSend,
   onInterrupt,
   canInterrupt,
@@ -671,7 +679,7 @@ export const Composer = memo(function Composer({
   const handleCut = useCallback(async () => {
     const { start, end } = savedSelection
     if (start === end) return
-    const sel = input.slice(start, end)
+    const sel = substituteQuoteRefs(input.slice(start, end), quoteContentOf)
     // `allowFallback: false` because this is the one path where a `true` result
     // DELETES user text. Only a resolving `writeText` promise verifies that the
     // text reached the clipboard; the legacy fallback cannot, so it is not
@@ -680,17 +688,19 @@ export const Composer = memo(function Composer({
     // which is strictly better than silently losing the draft.
     if (await writeClipboard(sel, { allowFallback: false })) insertAtSavedSelection('')
     else toast.error('Cut failed — use Ctrl+X instead.')
-  }, [savedSelection, input, insertAtSavedSelection, toast])
+  }, [savedSelection, input, insertAtSavedSelection, toast, quoteContentOf])
 
   const handleCopy = useCallback(async () => {
     const { start, end } = savedSelection
     if (start === end) return
-    const sel = input.slice(start, end)
+    // Quote labels substitute to their stored runs, matching the editor's
+    // native onCopy — the clipboard gets the quoted text, not `[Quote #N]`.
+    const sel = substituteQuoteRefs(input.slice(start, end), quoteContentOf)
     // Plain `writeClipboard`, not `useCopy`: the menu closes on click so there
     // is no element to flip, and success stays silent the way the native Ctrl+C
     // this stands in for does.
     if (!(await writeClipboard(sel))) toast.error('Copy failed — use Ctrl+C instead.')
-  }, [savedSelection, input, toast])
+  }, [savedSelection, input, toast, quoteContentOf])
 
   const handlePaste = useCallback(async () => {
     try {
@@ -699,12 +709,8 @@ export const Composer = memo(function Composer({
       // Goes to the range snapshotted when the menu opened, not the live
       // caret: the menu holds focus, so the editor is blurred while this
       // runs. insertAtSavedSelection also restores focus afterwards. The
-      // insertion context (value + saved start) lets the policy keep a paste
-      // landing inside a quote run verbatim-quoted, same as the Ctrl+V path.
-      placePastedText(raw, insertAtSavedSelection, undefined, {
-        value: input,
-        offset: savedSelection.start,
-      })
+      // collapsed ref's trailing-space guard reads the text after the range.
+      placePastedText(raw, insertAtSavedSelection, undefined, input.slice(savedSelection.end))
     } catch {
       toast.error('Paste failed — use Ctrl+V instead.')
     }
@@ -1197,6 +1203,8 @@ export const Composer = memo(function Composer({
             onPasteText={pasteAtCaret(placePastedText)}
             onContextMenu={handleEditorContextMenu}
             onMentionClick={onMentionClick}
+            addQuote={onAddQuote}
+            quoteContentOf={quoteContentOf}
             onNewline={() => {
               // Insert at the live caret (not the context-menu snapshot).
               // execCommand is a jsdom no-op (it does not exist there) but

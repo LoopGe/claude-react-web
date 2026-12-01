@@ -1,11 +1,16 @@
-import { describe, it, expect, vi } from 'vitest'
-import { createRef, useState } from 'react'
-import { render, fireEvent, createEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createRef, useRef, useState } from 'react'
+import { render, fireEvent, createEvent, act } from '@testing-library/react'
 import { RichPromptInput, type RichPromptHandle } from './RichPromptInput'
-import { QUOTE_CHIP_ATTR,
-  QUOTE_CHIP_SELECTOR, QUOTE_REMOVE_ATTR, MENTION_CHIP_SELECTOR } from '../utils/richPromptDom'
+import {
+  QUOTE_REF_ATTR,
+  QUOTE_CHIP_SELECTOR,
+  QUOTE_REMOVE_ATTR,
+  MENTION_CHIP_SELECTOR,
+  serializeTokens,
+} from '../utils/richPromptDom'
 import { placeCaretAtOffset, offsetOf } from './richPromptCaret'
-import { quoteTextOf, formatQuoteText } from '../utils/quote-text'
+import { joinTokens, formatQuoteRef } from '../utils/pastedText'
 import { pasteAtCaret } from './richPromptApi'
 import { usePastedTexts } from '../hooks/usePastedTexts'
 import { usePastedTextEditing } from '../hooks/usePastedTextEditing'
@@ -13,6 +18,13 @@ import { composeOutgoing } from '../utils/outgoing-text'
 
 // RTL cleanup is registered globally in src/test-setup.ts (globals: false means
 // it never self-registers); no per-file afterEach here.
+
+// The quote model: the value carries only the inline `[Quote #N]` label; the
+// formatted blockquote run lives in a side map (addQuote / quoteContentOf).
+// Line-level Markdown guards are applied at SEND-time expansion, never in the
+// value — so nothing here expects inserted `\n` separators around a chip.
+
+const LABEL1 = formatQuoteRef(1) // '[Quote #1]' — 10 chars
 
 function editor(container: HTMLElement): HTMLDivElement {
   return container.querySelector('[role="textbox"]') as HTMLDivElement
@@ -50,279 +62,362 @@ function caretValueOffset(el: HTMLDivElement): number {
   return offsetOf(el, sel.anchorNode!, sel.anchorOffset)
 }
 
-describe('RichPromptInput quote chip', () => {
-  it('renders a restored draft blockquote as a settled chip (decoded excerpt, exact serialization)', () => {
-    const { container } = render(
-      <RichPromptInput value={'see\n\n> a\n> b\n\nnow'} onChange={vi.fn()} ariaLabel="Q" />,
-    )
-    const el = editor(container)
+beforeEach(() => {
+  document.getSelection()?.removeAllRanges()
+})
+
+/** Mount with an in-memory quote side map. `bodies` seeds restored entries;
+ *  `addQuote` allocates the next id and stores the formatted run. The
+ *  quoteContentOf closure is rebuilt per render (like a host's inline arrow),
+ *  so a rerender always re-runs the reconcile effect. */
+function mountQuote(
+  initial: string,
+  opts: { bodies?: Record<number, string>; disabled?: boolean; withAddQuote?: boolean } = {},
+) {
+  const bodies = new Map<number, string>(
+    Object.entries(opts.bodies ?? {}).map(([k, v]) => [Number(k), v]),
+  )
+  let nextId = 1 + Math.max(0, ...bodies.keys())
+  const addQuote = vi.fn((content: string) => {
+    const id = nextId++
+    bodies.set(id, content)
+    return id
+  })
+  const onChange = vi.fn()
+  const ref = createRef<HTMLDivElement & RichPromptHandle>()
+  const view = (value: string) => (
+    <RichPromptInput
+      value={value}
+      onChange={onChange}
+      editorRef={ref}
+      ariaLabel="Q"
+      disabled={opts.disabled}
+      addQuote={opts.withAddQuote === false ? undefined : addQuote}
+      quoteContentOf={(id) => bodies.get(id)}
+    />
+  )
+  const utils = render(view(initial))
+  const el = editor(utils.container)
+  return {
+    el,
+    handle: ref.current!,
+    onChange,
+    addQuote,
+    bodies,
+    rerender: (value: string) => utils.rerender(view(value)),
+  }
+}
+
+describe('RichPromptInput quote chip — rendering and draft restore', () => {
+  it('restores a draft label as a settled chip (decoded excerpt, label serialization)', () => {
+    const value = `see ${LABEL1} now`
+    const { el } = mountQuote(value, { bodies: { 1: '> a\n> b' } })
     const chip = el.querySelector(QUOTE_CHIP_SELECTOR)!
     expect(chip).not.toBeNull()
     expect(chip.getAttribute('contenteditable')).toBe('false')
-    expect(chip.getAttribute(QUOTE_CHIP_ATTR)).toBe('> a\n> b')
-    expect(chip.querySelector('.quote-chip-text')!.textContent).toBe(quoteTextOf('> a\n> b'))
-    // The editor's serialized value still round-trips the exact run.
-    expect(el.textContent).toContain('a\nb') // decoded excerpt is what renders
+    expect(chip.getAttribute(QUOTE_REF_ATTR)).toBe('1')
+    expect(chip.querySelector('.quote-chip-text')!.textContent).toBe('a\nb')
+    expect(chip.getAttribute('title')).toBe('a\nb')
+    // Display ≠ serialization: the value contribution is the label, not the excerpt.
+    expect(joinTokens(serializeTokens(el))).toBe(value)
   })
 
-  it('keeps a forming blockquote editable while the caret is at its end', () => {
-    const onChange = vi.fn()
-    const { container, rerender } = render(
-      <RichPromptInput value=">" onChange={onChange} ariaLabel="Q" />,
+  it('displays the label itself when the side map has no entry for the id', () => {
+    const { el } = mountQuote('[Quote #7]')
+    const chip = el.querySelector(QUOTE_CHIP_SELECTOR)!
+    expect(chip.getAttribute(QUOTE_REF_ATTR)).toBe('7')
+    expect(chip.querySelector('.quote-chip-text')!.textContent).toBe('[Quote #7]')
+    expect(chip.getAttribute('title')).toBe('[Quote #7]')
+    expect(joinTokens(serializeTokens(el))).toBe('[Quote #7]')
+  })
+
+  it('displays the label when the host wires no quoteContentOf at all (side chat)', () => {
+    const { container } = render(
+      <RichPromptInput value={LABEL1} onChange={vi.fn()} ariaLabel="Q" />,
     )
     const el = editor(container)
-    placeCaretAtOffset(el, 1)
-    typeText(el, '> q')
-    expect(onChange).toHaveBeenLastCalledWith('> q')
-    rerender(<RichPromptInput value="> q" onChange={onChange} ariaLabel="Q" />)
-    // caret at the run end → whole run stays editable text, no atomic chip.
-    expect(el.querySelector(QUOTE_CHIP_SELECTOR)).toBeNull()
-    expect(el.textContent).toBe('> q')
+    const chip = el.querySelector(QUOTE_CHIP_SELECTOR)!
+    expect(chip.querySelector('.quote-chip-text')!.textContent).toBe(LABEL1)
+    expect(joinTokens(serializeTokens(el))).toBe(LABEL1)
   })
 
-  it('chipifies the run once the caret departs past its end (newline)', () => {
+  it('keeps hand-typed blockquote lines as ordinary text (no chipification)', () => {
     const onChange = vi.fn()
     const { container, rerender } = render(
-      <RichPromptInput value="> q" onChange={onChange} ariaLabel="Q" />,
+      <RichPromptInput value="" onChange={onChange} ariaLabel="Q" />,
     )
     const el = editor(container)
     typeText(el, '> q\n')
     expect(onChange).toHaveBeenLastCalledWith('> q\n')
     rerender(<RichPromptInput value={'> q\n'} onChange={onChange} ariaLabel="Q" />)
-    const chip = el.querySelector(QUOTE_CHIP_SELECTOR)!
-    expect(chip).not.toBeNull()
-    expect(chip.getAttribute(QUOTE_CHIP_ATTR)).toBe('> q')
-  })
-
-  it('removes the whole run atomically when the chip is deleted from the DOM', () => {
-    const onChange = vi.fn()
-    const { container } = render(
-      <RichPromptInput value={'a\n\n> q\n\nb'} onChange={onChange} ariaLabel="Q" />,
-    )
-    const el = editor(container)
-    el.querySelector(QUOTE_CHIP_SELECTOR)!.remove()
-    fireEvent.input(el)
-    expect(onChange).toHaveBeenCalledWith('a\n\n\n\nb')
-  })
-
-  it('removes the exact run via the × button and reports the spliced value', () => {
-    const onChange = vi.fn()
-    const { container } = render(
-      <RichPromptInput value={'a\n\n> q\n\nb'} onChange={onChange} ariaLabel="Q" />,
-    )
-    const el = editor(container)
-    const btn = el.querySelector(`[${QUOTE_REMOVE_ATTR}]`)!
-    expect(btn).not.toBeNull()
-    fireEvent.click(btn)
-    expect(onChange).toHaveBeenCalledWith('a\n\n\n\nb')
-    // The chip is gone from the rebuilt DOM.
     expect(el.querySelector(QUOTE_CHIP_SELECTOR)).toBeNull()
-  })
-
-  it('copies the exact Markdown blockquote (not the decoded excerpt) when the selection touches a quote chip', () => {
-    const { container } = render(
-      <RichPromptInput value={'a\n\n> a\n> b\n\nz'} onChange={vi.fn()} ariaLabel="Q" />,
-    )
-    const el = editor(container)
-    const chip = el.querySelector(QUOTE_CHIP_SELECTOR)!
-    // Select across the whole chip.
-    const range = el.ownerDocument.createRange()
-    range.setStartBefore(chip)
-    range.setEndAfter(chip)
-    const sel = el.ownerDocument.getSelection()!
-    sel.removeAllRanges()
-    sel.addRange(range)
-    const setData = vi.fn()
-    fireEvent.copy(el, { clipboardData: { setData } })
-    expect(setData).toHaveBeenCalledWith('text/plain', '> a\n> b')
+    expect(el.textContent).toBe('> q\n')
   })
 
   it('leaves a mention chip and a quote chip coexisting (mention path unaffected)', () => {
-    const { container } = render(
-      <RichPromptInput value={'@src/a.ts\n\n> q'} onChange={vi.fn()} ariaLabel="Q" />,
-    )
-    const el = editor(container)
+    const { el } = mountQuote(`@src/a.ts ${LABEL1}`, { bodies: { 1: '> q' } })
     expect(el.querySelector(MENTION_CHIP_SELECTOR)).not.toBeNull()
     expect(el.querySelector(QUOTE_CHIP_SELECTOR)).not.toBeNull()
   })
 })
 
-describe('RichPromptInput quote chip — caret space after typing adjacent to a chip', () => {
-  // The value `onChange` reports is `joinTokens(serializeTokens(el))`, whose
-  // blank-line guard inserts `\n\n` between a quote run and separator-less prose.
-  // The caret must be measured in THAT value space, not the raw DOM-serialization
-  // space — otherwise the reconcile restores it before the inserted newlines and
-  // subsequent keystrokes land in reverse order on separate lines.
-  it('keeps the caret after the typed char when typing immediately after a settled quote chip', () => {
-    const onChange = vi.fn()
-    const { container, rerender } = render(
-      <RichPromptInput value="> q" onChange={onChange} ariaLabel="Q" />,
-    )
-    const el = editor(container)
-    placeCaretAtOffset(el, 3) // caret at the settled chip's end
-    typeAtCaret(el, 'x')
-    expect(onChange).toHaveBeenLastCalledWith('> q\n\nx')
-    rerender(<RichPromptInput value={'> q\n\nx'} onChange={onChange} ariaLabel="Q" />)
-    // Caret must sit AFTER the 'x' (value offset 6), not between the inserted newlines.
-    expect(caretValueOffset(el)).toBe('> q\n\nx'.length)
-
-    // The next keystroke must append in typed order, not invert.
-    typeAtCaret(el, 'y')
-    expect(onChange).toHaveBeenLastCalledWith('> q\n\nxy')
-    rerender(<RichPromptInput value={'> q\n\nxy'} onChange={onChange} ariaLabel="Q" />)
-    expect(caretValueOffset(el)).toBe('> q\n\nxy'.length)
-  })
-
-  it('keeps typed order when typing after a quote chip that follows leading prose', () => {
-    const onChange = vi.fn()
-    const { container, rerender } = render(
-      <RichPromptInput value={'a\n\n> q'} onChange={onChange} ariaLabel="Q" />,
-    )
-    const el = editor(container)
-    placeCaretAtOffset(el, 'a\n\n> q'.length) // caret at the chip's end
-    typeAtCaret(el, 'x')
-    expect(onChange).toHaveBeenLastCalledWith('a\n\n> q\n\nx')
-    rerender(<RichPromptInput value={'a\n\n> q\n\nx'} onChange={onChange} ariaLabel="Q" />)
-    expect(caretValueOffset(el)).toBe('a\n\n> q\n\nx'.length)
-
-    typeAtCaret(el, 'y')
-    expect(onChange).toHaveBeenLastCalledWith('a\n\n> q\n\nxy')
-    rerender(<RichPromptInput value={'a\n\n> q\n\nxy'} onChange={onChange} ariaLabel="Q" />)
-    expect(caretValueOffset(el)).toBe('a\n\n> q\n\nxy'.length)
-  })
-})
-
 describe('RichPromptInput insertQuoteAtCaret (select-to-quote insert)', () => {
-  function mount(value: string, onChange = vi.fn()) {
-    const ref = createRef<HTMLDivElement & RichPromptHandle>()
-    const { container } = render(
-      <RichPromptInput value={value} onChange={onChange} editorRef={ref} ariaLabel="Q" />,
-    )
-    return { el: editor(container), handle: ref.current!, onChange }
-  }
-
-  it('inserts a settled quote chip into an empty draft', () => {
-    const { el, handle, onChange } = mount('')
+  it('inserts a settled label chip into an empty draft and stores the formatted run', () => {
+    const { el, handle, onChange, addQuote } = mountQuote('')
     handle.insertQuoteAtCaret('hello')
-    expect(onChange).toHaveBeenLastCalledWith('> hello\n')
+    expect(addQuote).toHaveBeenCalledWith('> hello')
+    expect(onChange).toHaveBeenLastCalledWith(`${LABEL1} `)
     const chip = el.querySelector(QUOTE_CHIP_SELECTOR)!
-    expect(chip).not.toBeNull()
-    expect(chip.getAttribute(QUOTE_CHIP_ATTR)).toBe('> hello')
+    expect(chip.getAttribute(QUOTE_REF_ATTR)).toBe('1')
+    expect(chip.querySelector('.quote-chip-text')!.textContent).toBe('hello')
+    expect(chip.getAttribute('title')).toBe('hello')
+    // Caret lands PAST the auto trailing space (mention-pick convention).
+    expect(caretValueOffset(el)).toBe(LABEL1.length + 1)
   })
 
-  it('makes the run line-leading with a blank-line separator after mid-line prose', () => {
-    const { el, handle, onChange } = mount('hello world')
-    placeCaretAtOffset(el, 'hello world'.length)
+  it('splices the label at the live mid-line caret, no duplicated space', () => {
+    const { el, handle, onChange } = mountQuote('hello world')
+    placeCaretAtOffset(el, 5)
     handle.insertQuoteAtCaret('q')
-    expect(onChange).toHaveBeenLastCalledWith('hello world\n> q\n')
-    expect(el.querySelector(QUOTE_CHIP_SELECTOR)!.getAttribute(QUOTE_CHIP_ATTR)).toBe('> q')
+    // The following text already starts with a space → no extra one.
+    expect(onChange).toHaveBeenLastCalledWith(`hello${LABEL1} world`)
+    expect(onChange.mock.calls.at(-1)![0]).not.toContain('\n')
+    expect(caretValueOffset(el)).toBe(5 + LABEL1.length)
   })
 
-  it('inserts before existing prose with a blank-line separator', () => {
-    const { el, handle, onChange } = mount('prose')
+  it('inserts before existing prose with one separating space, no blank line', () => {
+    const { el, handle, onChange } = mountQuote('prose')
     placeCaretAtOffset(el, 0)
     handle.insertQuoteAtCaret('q')
-    expect(onChange).toHaveBeenLastCalledWith('> q\n\nprose')
-    expect(el.querySelector(QUOTE_CHIP_SELECTOR)).not.toBeNull()
+    expect(onChange).toHaveBeenLastCalledWith(`${LABEL1} prose`)
   })
 
-  it('appends at the draft end when the editor has no live caret (blurred)', () => {
-    const { el, handle, onChange } = mount('draft')
-    // No selection inside the editor → insert at the end.
-    el.ownerDocument.getSelection()!.removeAllRanges()
+  it('appends at the draft end when the editor never held a caret', () => {
+    const { handle, onChange } = mountQuote('draft')
+    document.getSelection()!.removeAllRanges()
     handle.insertQuoteAtCaret('q')
-    expect(onChange).toHaveBeenLastCalledWith('draft\n> q\n')
-    expect(el.querySelector(QUOTE_CHIP_SELECTOR)).not.toBeNull()
-  })
-
-  it('formats a multi-line selection as one multi-line quote run', () => {
-    const { el, handle, onChange } = mount('')
-    handle.insertQuoteAtCaret('line one\nline two')
-    expect(onChange).toHaveBeenLastCalledWith('> line one\n> line two\n')
-    expect(el.querySelector(QUOTE_CHIP_SELECTOR)!.getAttribute(QUOTE_CHIP_ATTR)).toBe('> line one\n> line two')
+    expect(onChange).toHaveBeenLastCalledWith(`draft${LABEL1} `)
   })
 
   it('inserts at the remembered mid-draft caret once the selection leaves the editor', () => {
-    const { el, handle, onChange } = mount('hello world')
-    // Caret mid-text; a caret move inside the editor is remembered.
+    const { el, handle, onChange } = mountQuote('hello world')
     placeCaretAtOffset(el, 5)
     el.ownerDocument.dispatchEvent(new Event('selectionchange'))
     // Selecting transcript text moves the selection out of the editor.
-    el.ownerDocument.getSelection()!.removeAllRanges()
+    document.getSelection()!.removeAllRanges()
     handle.insertQuoteAtCaret('q')
-    expect(onChange).toHaveBeenLastCalledWith('hello\n> q\n\n world')
-    expect(el.querySelector(QUOTE_CHIP_SELECTOR)!.getAttribute(QUOTE_CHIP_ATTR)).toBe('> q')
+    expect(onChange).toHaveBeenLastCalledWith(`hello${LABEL1} world`)
   })
 
   it('tracks the latest caret, not the first remembered one', () => {
-    const { el, handle, onChange } = mount('hello world')
+    const { el, handle, onChange } = mountQuote('hello world')
     placeCaretAtOffset(el, 5)
     el.ownerDocument.dispatchEvent(new Event('selectionchange'))
     placeCaretAtOffset(el, 8)
     el.ownerDocument.dispatchEvent(new Event('selectionchange'))
-    el.ownerDocument.getSelection()!.removeAllRanges()
+    document.getSelection()!.removeAllRanges()
     handle.insertQuoteAtCaret('q')
-    expect(onChange).toHaveBeenLastCalledWith('hello wo\n> q\n\nrld')
+    expect(onChange).toHaveBeenLastCalledWith(`hello wo${LABEL1} rld`)
   })
 
   it('clamps a remembered caret to a draft that has since shrunk', () => {
-    const onChange = vi.fn()
-    const ref = createRef<HTMLDivElement & RichPromptHandle>()
-    const { rerender } = render(
-      <RichPromptInput value="hello world" onChange={onChange} editorRef={ref} ariaLabel="Q" />,
-    )
-    const el = ref.current!
+    const { el, handle, onChange, rerender } = mountQuote('hello world')
     placeCaretAtOffset(el, 8)
     el.ownerDocument.dispatchEvent(new Event('selectionchange'))
-    // Selection leaves the editor, then the draft is replaced by a shorter one.
-    el.ownerDocument.getSelection()!.removeAllRanges()
-    rerender(<RichPromptInput value="hi" onChange={onChange} editorRef={ref} ariaLabel="Q" />)
-    ref.current!.insertQuoteAtCaret('q')
-    expect(onChange).toHaveBeenLastCalledWith('hi\n> q\n')
+    document.getSelection()!.removeAllRanges()
+    rerender('hi')
+    handle.insertQuoteAtCaret('q')
+    expect(onChange).toHaveBeenLastCalledWith(`hi${LABEL1} `)
+  })
+
+  it('formats a multi-line selection as one multi-line run in the side map', () => {
+    const { el, handle, onChange, addQuote } = mountQuote('')
+    handle.insertQuoteAtCaret('line one\nline two')
+    expect(addQuote).toHaveBeenCalledWith('> line one\n> line two')
+    expect(onChange).toHaveBeenLastCalledWith(`${LABEL1} `)
+    expect(el.querySelector('.quote-chip-text')!.textContent).toBe('line one\nline two')
   })
 
   it('is a no-op when the editor is disabled (a terminated session is still selectable)', () => {
-    const onChange = vi.fn()
-    const ref = createRef<HTMLDivElement & RichPromptHandle>()
-    const { container } = render(
-      <RichPromptInput value="draft" onChange={onChange} editorRef={ref} ariaLabel="Q" disabled />,
-    )
-    const el = editor(container)
+    const { el, handle, onChange, addQuote } = mountQuote('draft', { disabled: true })
     expect(el.getAttribute('contenteditable')).toBe('false')
-    ref.current!.insertQuoteAtCaret('q')
+    handle.insertQuoteAtCaret('q')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(addQuote).not.toHaveBeenCalled()
+    expect(el.querySelector(QUOTE_CHIP_SELECTOR)).toBeNull()
+  })
+
+  it('is a no-op when the host wires no addQuote (side chat)', () => {
+    const { el, handle, onChange } = mountQuote('draft', { withAddQuote: false })
+    handle.insertQuoteAtCaret('q')
     expect(onChange).not.toHaveBeenCalled()
     expect(el.querySelector(QUOTE_CHIP_SELECTOR)).toBeNull()
   })
 })
 
-describe('RichPromptInput paste into a quote run (insertion-time opacity)', () => {
-  // A long paste landing on a line-leading quote line must stay verbatim-quoted:
-  // a collapsed `[Pasted text #N]` ref there is swallowed by the quote run
-  // (tokenize's quote-first merge) and composeOutgoing's map-blind opacity ships
-  // it as a literal placeholder — the pasted body would never reach the model.
-  // The policy therefore inserts formatQuoteText(body) inline instead.
-  function mountPasteHarness(initial: string) {
+describe('RichPromptInput quote chip — atomicity and removal', () => {
+  it('never demotes to editable text when the caret sits at the chip boundary', () => {
+    // A mention spanning the caret demotes to text; a quote placeholder is
+    // always atomic. Caret at the chip's end is INSIDE the mention caret gate
+    // (start < caret <= end) — the reconcile must still keep the chip.
+    const { el, rerender } = mountQuote(`${LABEL1}x`, { bodies: { 1: '> q' } })
+    placeCaretAtOffset(el, LABEL1.length)
+    rerender(`${LABEL1}x`) // fresh quoteContentOf identity re-runs the reconcile
+    const chip = el.querySelector(QUOTE_CHIP_SELECTOR)
+    expect(chip).not.toBeNull()
+    expect(chip!.getAttribute('contenteditable')).toBe('false')
+    expect(caretValueOffset(el)).toBe(LABEL1.length)
+  })
+
+  it('removes the whole label atomically when the browser deletes the chip', () => {
+    // happy-dom does not implement contenteditable editing; a native Backspace
+    // against a contenteditable=false chip removes the WHOLE element. Simulate
+    // exactly that DOM mutation and let the serializer report the value.
+    const { el, onChange } = mountQuote(`${LABEL1}x`, { bodies: { 1: '> q' } })
+    el.querySelector(QUOTE_CHIP_SELECTOR)!.remove()
+    fireEvent.input(el)
+    expect(onChange).toHaveBeenLastCalledWith('x')
+  })
+
+  it('removes exactly one occurrence when the same label appears twice', () => {
+    const { el, onChange } = mountQuote(`${LABEL1} and ${LABEL1}`, { bodies: { 1: '> q' } })
+    const chips = el.querySelectorAll(QUOTE_CHIP_SELECTOR)
+    expect(chips.length).toBe(2)
+    chips[1]!.remove()
+    fireEvent.input(el)
+    expect(onChange).toHaveBeenLastCalledWith(`${LABEL1} and `)
+  })
+
+  it('removes the label via the × button, splicing by offset and restoring the caret', () => {
+    const { el, onChange } = mountQuote(`a ${LABEL1} b`, { bodies: { 1: '> q' } })
+    const btn = el.querySelector(`[${QUOTE_REMOVE_ATTR}]`)!
+    expect(btn).not.toBeNull()
+    fireEvent.click(btn)
+    expect(onChange).toHaveBeenLastCalledWith('a  b')
+    expect(el.querySelector(QUOTE_CHIP_SELECTOR)).toBeNull()
+    expect(caretValueOffset(el)).toBe(2) // where the chip began
+  })
+
+  it('× on the second of two identical labels removes THAT chip, not the first', () => {
+    const { el, onChange } = mountQuote(`${LABEL1} and ${LABEL1}`, { bodies: { 1: '> q' } })
+    const btns = el.querySelectorAll(`[${QUOTE_REMOVE_ATTR}]`)
+    fireEvent.click(btns[1]!)
+    expect(onChange).toHaveBeenLastCalledWith(`${LABEL1} and `)
+    expect(el.querySelectorAll(QUOTE_CHIP_SELECTOR).length).toBe(1)
+  })
+})
+
+describe('RichPromptInput quote chip — copy substitution', () => {
+  function selectRange(el: HTMLDivElement, configure: (range: Range) => void) {
+    const range = el.ownerDocument.createRange()
+    configure(range)
+    const sel = el.ownerDocument.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+  }
+
+  it('copies the stored Markdown run (not the excerpt or label) for a whole-chip selection', () => {
+    const { el } = mountQuote(`a ${LABEL1} z`, { bodies: { 1: '> a\n> b' } })
+    const chip = el.querySelector(QUOTE_CHIP_SELECTOR)!
+    selectRange(el, (r) => {
+      r.setStartBefore(chip)
+      r.setEndAfter(chip)
+    })
+    const setData = vi.fn()
+    fireEvent.copy(el, { clipboardData: { setData } })
+    expect(setData).toHaveBeenCalledWith('text/plain', '> a\n> b')
+  })
+
+  it('expands a partial chip selection to the whole chip before substituting', () => {
+    const { el } = mountQuote(`a ${LABEL1} z`, { bodies: { 1: '> a\n> b' } })
+    const excerpt = el.querySelector('.quote-chip-text')!.firstChild as Text
+    selectRange(el, (r) => {
+      r.setStart(excerpt, 0)
+      r.setEnd(excerpt, 1)
+    })
+    const setData = vi.fn()
+    fireEvent.copy(el, { clipboardData: { setData } })
+    expect(setData).toHaveBeenCalledWith('text/plain', '> a\n> b')
+  })
+
+  it('keeps the native copy for a selection that touches no quote chip', () => {
+    const { el } = mountQuote('abc')
+    const text = el.firstChild as Text
+    selectRange(el, (r) => {
+      r.setStart(text, 1)
+      r.setEnd(text, 2)
+    })
+    const setData = vi.fn()
+    fireEvent.copy(el, { clipboardData: { setData } })
+    expect(setData).not.toHaveBeenCalled()
+  })
+})
+
+describe('RichPromptInput quote chip — typing beside a chip stays inline', () => {
+  // joinTokens has no line guards: text typed next to a quote chip lands on the
+  // SAME line in the value, with no inserted `\n`. The Markdown line rules are
+  // deferred to send-time expansion.
+  it('keeps typed text on the chip line and the caret after the typed char', () => {
+    const { el, onChange, rerender } = mountQuote(LABEL1, { bodies: { 1: '> q' } })
+    placeCaretAtOffset(el, LABEL1.length)
+    typeAtCaret(el, 'x')
+    expect(onChange).toHaveBeenLastCalledWith(`${LABEL1}x`)
+    rerender(`${LABEL1}x`)
+    expect(caretValueOffset(el)).toBe(LABEL1.length + 1)
+
+    typeAtCaret(el, 'y')
+    expect(onChange).toHaveBeenLastCalledWith(`${LABEL1}xy`)
+    rerender(`${LABEL1}xy`)
+    expect(caretValueOffset(el)).toBe(LABEL1.length + 2)
+    expect(onChange.mock.calls.at(-1)![0]).not.toContain('\n')
+  })
+
+  it('keeps typed order when the chip follows leading prose', () => {
+    const value = `a ${LABEL1}`
+    const { el, onChange, rerender } = mountQuote(value, { bodies: { 1: '> q' } })
+    placeCaretAtOffset(el, value.length)
+    typeAtCaret(el, 'x')
+    expect(onChange).toHaveBeenLastCalledWith(`${value}x`)
+    rerender(`${value}x`)
+    expect(caretValueOffset(el)).toBe(value.length + 1)
+
+    typeAtCaret(el, 'y')
+    expect(onChange).toHaveBeenLastCalledWith(`${value}xy`)
+    expect(onChange.mock.calls.at(-1)![0]).not.toContain('\n')
+  })
+})
+
+describe('RichPromptInput send-time expansion (composeOutgoing + expand)', () => {
+  // Full integration harness: one usePastedTexts side map backs BOTH placeholder
+  // kinds; quotes enter via insertQuoteAtCaret, pastes via the paste pipeline.
+  function mountSend(initial = '') {
     const api: { value: string; expand: (t: string) => string } = {
       value: initial,
       expand: (t) => t,
     }
     function Harness() {
       const [value, setValue] = useState(initial)
-      const { add, expand } = usePastedTexts()
+      const { add, expand, contentOf } = usePastedTexts()
       const { placePastedText } = usePastedTextEditing({ addPastedText: add })
+      const ref = useRef<HTMLDivElement & RichPromptHandle>(null)
       api.value = value
       api.expand = expand
       return (
         <RichPromptInput
           value={value}
           onChange={setValue}
+          editorRef={ref}
+          ariaLabel="Q"
           onPasteText={pasteAtCaret(placePastedText)}
-          ariaLabel="M"
+          addQuote={(c) => add(c, 'quote')}
+          quoteContentOf={contentOf}
         />
       )
     }
     const { container } = render(<Harness />)
-    return { el: editor(container), api }
+    const el = editor(container)
+    // The handle methods are monkey-patched onto the editor element itself.
+    return { el, handle: el as HTMLDivElement & RichPromptHandle, api }
   }
 
   function paste(el: HTMLElement, text: string) {
@@ -336,30 +431,83 @@ describe('RichPromptInput paste into a quote run (insertion-time opacity)', () =
 
   const longBody = Array.from({ length: 16 }, (_, i) => `line ${i + 1}`).join('\n')
 
-  it('type "> " then paste a long body → the body ships as quoted lines, not an orphaned placeholder', () => {
-    const { el, api } = mountPasteHarness('')
+  it('adds the line-leading guard when the label follows mid-line prose', () => {
+    const { el, handle, api } = mountSend('hello world')
+    placeCaretAtOffset(el, 'hello world'.length)
+    act(() => handle.insertQuoteAtCaret('q'))
+    expect(api.value).toBe(`hello world${LABEL1} `)
+    // The auto trailing space is trimmed before expansion.
+    expect(composeOutgoing(api.value, api.expand).full).toBe('hello world\n> q')
+  })
+
+  it('isolates following prose with a blank line at expansion', () => {
+    const { el, handle, api } = mountSend('prose')
+    placeCaretAtOffset(el, 0)
+    act(() => handle.insertQuoteAtCaret('q'))
+    expect(api.value).toBe(`${LABEL1} prose`)
+    // The separating space rides into the prose line's lead — Markdown-inert
+    // (same artifact class as the mid-line insert's original ' world').
+    expect(composeOutgoing(api.value, api.expand).full).toBe('> q\n\n prose')
+  })
+
+  it('expands a chip with adjacent typed text into guarded Markdown', () => {
+    const { el, handle, api } = mountSend('')
+    act(() => handle.insertQuoteAtCaret('q'))
+    typeAtCaret(el, 'x')
+    expect(api.value).toBe(`${LABEL1} x`)
+    expect(composeOutgoing(api.value, api.expand).full).toBe('> q\n\n x')
+  })
+
+  it('turns a single following newline into a blank line (lazy-continuation guard)', () => {
+    const { el, handle, api } = mountSend('')
+    act(() => handle.insertQuoteAtCaret('q'))
+    typeAtCaret(el, '\nx')
+    expect(api.value).toBe(`${LABEL1} \nx`)
+    expect(composeOutgoing(api.value, api.expand).full).toBe('> q\n\n \nx')
+  })
+
+  it('keeps a literal paste-ref inside quoted content opaque (no second expansion)', () => {
+    const { handle, api } = mountSend('')
+    act(() => handle.insertQuoteAtCaret('[Pasted text #1]'))
+    const { full } = composeOutgoing(api.value, api.expand)
+    expect(full).toBe('> [Pasted text #1]')
+  })
+
+  it('expands BOTH placeholder kinds sharing one map (paste then quote)', () => {
+    const { el, handle, api } = mountSend('')
+    paste(el, longBody)
+    expect(api.value).toBe('[Pasted text #1 +15 lines] ')
+    act(() => handle.insertQuoteAtCaret('q'))
+    expect(api.value).toBe(`[Pasted text #1 +15 lines] ${formatQuoteRef(2)} `)
+    // The separating space between the two chips rides into the paste body's
+    // last-line trail — Markdown-inert trailing whitespace.
+    expect(composeOutgoing(api.value, api.expand).full).toBe(`${longBody} \n> q`)
+  })
+
+  it('leaves a quote label verbatim when the map entry is of the paste kind', () => {
+    const { el, api } = mountSend('')
+    paste(el, longBody) // allocates id 1 with kind 'paste'
+    typeText(el, LABEL1)
+    expect(api.value).toBe(LABEL1)
+    expect(composeOutgoing(api.value, api.expand).full).toBe(LABEL1)
+  })
+
+  it('collapsed paste before existing whitespace does not double the space (same guard as quote)', () => {
+    const { el, api } = mountSend('hello world')
+    placeCaretAtOffset(el, 5)
+    paste(el, longBody)
+    // The following text already starts with a space → no extra one, exactly
+    // the quote insertion guard (chipTrailingSpace is shared).
+    expect(api.value).toBe('hello[Pasted text #1 +15 lines] world')
+  })
+
+  it('collapses a long paste beside hand-typed "> " normally (no quote special case)', () => {
+    const { el, api } = mountSend('')
     typeText(el, '> ')
     paste(el, longBody)
-    // The body lands inline as quoted lines — no collapsed ref for the run to swallow.
-    expect(api.value).toBe('> ' + formatQuoteText(longBody))
-    const { full } = composeOutgoing(api.value, api.expand)
-    expect(full).not.toContain('[Pasted text #')
-    expect(full).toContain('> line 1')
-    expect(full).toContain('> line 16')
-  })
-
-  it('pasting at the end of a forming quote line keeps the body quoted', () => {
-    const { el, api } = mountPasteHarness('')
-    typeText(el, '> hello')
-    paste(el, longBody)
-    expect(api.value).toBe('> hello' + formatQuoteText(longBody))
-    expect(composeOutgoing(api.value, api.expand).full).not.toContain('[Pasted text #')
-  })
-
-  it('still collapses a long paste OUTSIDE a quote to a live ref that expands on send', () => {
-    const { el, api } = mountPasteHarness('')
-    paste(el, longBody)
-    expect(api.value).toBe('[Pasted text #1 +15 lines]')
-    expect(composeOutgoing(api.value, api.expand).full).toBe(longBody)
+    // Hand-typed quote markers are ordinary text; the paste pipeline has no
+    // quote-context branch — the ref lands inline and expands to the raw body.
+    expect(api.value).toBe('> [Pasted text #1 +15 lines] ')
+    expect(composeOutgoing(api.value, api.expand).full).toBe(`> ${longBody}`)
   })
 })

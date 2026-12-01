@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
-import { isLineTerminator, joinTokens, tokenize, type PasteInsertionContext } from '../utils/pastedText'
+import { chipTrailingSpace, formatQuoteRef, joinTokens, substituteQuoteRefs, tokenize } from '../utils/pastedText'
 import { formatQuoteText } from '../utils/quote-text'
-import { renderTokens, serializeTokens, domRepresentsValue, mentionChipFacts, MENTION_CHIP_ATTR, QUOTE_CHIP_ATTR, QUOTE_REMOVE_ATTR } from '../utils/richPromptDom'
+import { renderTokens, serializeTokens, domRepresentsValue, mentionChipFacts, MENTION_CHIP_ATTR, QUOTE_REF_ATTR, QUOTE_REMOVE_ATTR } from '../utils/richPromptDom'
 import { syncEditorHeight } from '../utils/editor-height'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
-import { offsetOf, valueOffsetOf, slashWordBefore, atWordBefore, caretOnFirstLine, placeCaretAtOffset } from './richPromptCaret'
+import { offsetOf, slashWordBefore, atWordBefore, caretOnFirstLine, placeCaretAtOffset } from './richPromptCaret'
 import { isSupportedImageMediaType } from '../../shared/image-media'
 import { selectionOffsets, placeCaretIn, selectAll } from './richPromptApi'
 
@@ -34,12 +34,12 @@ export interface RichPromptHandle {
   /** Splice the forming `@word` before the caret with `text` (a picked mention
    *  or an open-quote drill string), leaving the caret at the replacement's end. */
   replaceAtWord(text: string): void
-  /** Insert a select-to-quote passage as a line-leading blockquote run at the
-   *  caret — the live caret, else the last caret remembered while the editor
-   *  held the selection (the toolbar click blurs it), else the draft end —
-   *  settling it as an atomic quote chip with the caret left PAST the run's end.
-   *  `text` is the selected VISIBLE text; it is formatted with `formatQuoteText`
-   *  here. */
+  /** Insert a select-to-quote passage as an atomic `[Quote #N]` placeholder
+   *  chip at the caret — the live caret, else the last caret remembered while
+   *  the editor held the selection (the toolbar click blurs it), else the draft
+   *  end — with the caret left PAST the label. `text` is the selected VISIBLE
+   *  text; it is formatted with `formatQuoteText` and stored in the quote side
+   *  map here. The Markdown line rules are applied at send-time expansion. */
   insertQuoteAtCaret(text: string): void
   /** Offset pair for the current selection, or null when nothing is selected. */
   selectionOffsets(): { start: number; end: number } | null
@@ -64,18 +64,24 @@ interface Props {
   onSubmit?: () => void
   /** Shift+Enter or Ctrl/Cmd+Enter. */
   onNewline?: () => void
-  /** Called with a raw paste and the insertion context (current value + caret
-   *  offset); returns WHAT to insert. A string is inserted (usually the raw
-   *  clipboard text, or a `[Pasted text #N]` reference for a collapsed paste);
-   *  `null` means insert nothing. The context lets the policy keep a paste that
-   *  would land inside a line-leading quote run verbatim-quoted instead of a
-   *  reference the run would swallow.
+  /** Called with a raw paste and the draft text following the insertion point;
+   *  returns WHAT to insert. A string is inserted (usually the raw clipboard
+   *  text, or a `[Pasted text #N]` reference + chip trailing space for a
+   *  collapsed paste); `null` means insert nothing. `after` lets the policy
+   *  apply the same trailing-space guard quote insertion uses.
    *
    *  The callback answers with the text rather than placing it, because the
    *  editor has to perform the insert: that is what puts it on the browser's
    *  undo stack. A caller that spliced its own state instead would make every
    *  paste un-undoable. */
-  onPasteText?: (raw: string, context: PasteInsertionContext) => string | null
+  onPasteText?: (raw: string, after: string) => string | null
+  /** Store a formatted blockquote run in the quote side map and return its id.
+   *  Required for `insertQuoteAtCaret`; hosts without it (side chat) never
+   *  register a quote insert. */
+  addQuote?: (content: string) => number
+  /** Resolve a quote id to its stored blockquote run, for the chip's excerpt
+   *  display and copy substitution. Absent → quote chips display their label. */
+  quoteContentOf?: (id: number) => string | undefined
   /** Image handler — supported `image/*` clipboard items are collected and
    *  handed over as ONE batch (each entry is the `getAsFile()` result). The
    *  editor never accepts image bytes itself; the parent attaches them as
@@ -136,6 +142,8 @@ export function RichPromptInput({
   onPasteFiles,
   onContextMenu,
   onMentionClick,
+  addQuote,
+  quoteContentOf,
   onKeyDown: onKeyDownProp,
 }: Props) {
   const localRef = useRef<HTMLDivElement>(null)
@@ -155,7 +163,7 @@ export function RichPromptInput({
   // Set while an IME composition is in flight. Re-rendering the DOM from
   // `value` mid-composition moves the caret and can drop the candidate.
   const composingRef = useRef(false)
-  // Last caret offset (VALUE space) seen while the selection was inside the
+  // Last caret offset seen while the selection was inside the
   // editor. A select-to-quote insert blurs the editor — the document selection
   // moves to the transcript — so the live caret is gone by the time the Quote
   // button is clicked. This remembers where the user was typing so the quote
@@ -230,23 +238,21 @@ export function RichPromptInput({
     const next = value.slice(0, at.start) + text + value.slice(off)
     const target = at.start + text.length
     const doc = el.ownerDocument
-    el.replaceChildren(renderTokens(doc, tokenize(next), target))
+    el.replaceChildren(renderTokens(doc, tokenize(next), target, quoteContentOf))
     placeCaretAtOffset(el, target)
     onChange(next)
   }
 
-  /** Insert a quoted passage as a settled atomic chip at the caret.
+  /** Insert a quoted passage as an atomic placeholder chip at the caret.
    *
-   *  Like {@link replaceAtWord}, this rebuilds the DOM and places the caret
-   *  BEFORE reporting the new value, so the value-driven reconcile measures the
-   *  RESTORED caret (past the run's end) and keeps the chip settled rather than
-   *  demoting it back to editable text.
-   *
-   *  The splice carries the SAME two composition guarantees `joinTokens` gives
-   *  a hand-composed quote token: a leading `\n` when the run would otherwise
-   *  start mid-line, and a blank line before following prose that has no break
-   *  of its own. The caret lands AFTER the trailing separator, so it is past the
-   *  run's end (the caret gate is end-inclusive) and the chip settles.
+   *  The formatted run goes into the quote side map; the value gains the inline
+   *  `[Quote #N]` label plus a trailing space (the mention-pick convention, so
+   *  typing continues separated from the chip) — skipped when the following
+   *  text already starts with whitespace, so a mid-draft insert never doubles
+   *  the gap. No line separators: typing beside the chip stays on the same
+   *  line. The Markdown line rules (line-leading marker, blank line before
+   *  following prose) are applied when the label is expanded at send time
+   *  (`expandPastedTextRefs`).
    *
    *  The insert offset is the live caret when the selection is inside the
    *  editor; otherwise the last caret remembered while it was (the
@@ -257,26 +263,25 @@ export function RichPromptInput({
     // A terminated session's transcript is still selectable, so a Quote click
     // can arrive while the editor is disabled (contentEditable=false). No-op:
     // there is no draft to mutate.
-    if (disabled) return
+    if (disabled || !addQuote) return
     const el = ref.current
     if (!el) return
     const doc = el.ownerDocument
     const selection = doc.getSelection()
     const live =
       selection !== null && selection.rangeCount > 0 && el.contains(selection.anchorNode)
-        ? valueOffsetOf(el, selection.anchorNode!, selection.anchorOffset)
+        ? offsetOf(el, selection.anchorNode!, selection.anchorOffset)
         : null
     const off =
       live ?? (lastCaretRef.current === null ? value.length : Math.min(lastCaretRef.current, value.length))
-    const run = formatQuoteText(text)
-    const before = value.slice(0, off)
+    const id = addQuote(formatQuoteText(text))
+    const label = formatQuoteRef(id)
     const after = value.slice(off)
-    const lead = before.length > 0 && !isLineTerminator(before[before.length - 1]!) ? '\n' : ''
-    const trail = after.length > 0 && !isLineTerminator(after[0]!) ? '\n\n' : '\n'
-    const next = before + lead + run + trail + after
-    const caret = (before + lead + run + trail).length
+    const space = chipTrailingSpace(after)
+    const next = value.slice(0, off) + label + space + after
+    const caret = off + label.length + space.length
     el.focus()
-    el.replaceChildren(renderTokens(doc, tokenize(next), caret))
+    el.replaceChildren(renderTokens(doc, tokenize(next), caret, quoteContentOf))
     placeCaretAtOffset(el, caret)
     lastCaretRef.current = caret
     onChange(next)
@@ -349,6 +354,8 @@ export function RichPromptInput({
     // no markup AND lands on the browser's undo stack, so Ctrl+Z still steps
     // back over a paste.
     e.preventDefault()
+    const el = ref.current
+    if (!el) return
     // Collect image items first — a clipboard can carry BOTH an image and a
     // text/plain body, and bailing here would let the text body through
     // uncollapsed. The editor never holds image bytes; the parent attaches
@@ -380,19 +387,12 @@ export function RichPromptInput({
     // stack, and a caller that spliced its own state instead would make every
     // paste invisible to Ctrl+Z.
     if (onPasteText) {
-      // Insertion context for the collapse policy: the current value and the
-      // caret / selection-start offset in VALUE space, so a paste landing inside
-      // a line-leading quote run stays verbatim-quoted (a reference there would
-      // be swallowed by the run and ship as a literal placeholder). No live
-      // selection → the insert appends at the draft end.
-      const el = ref.current
-      const selection = el?.ownerDocument.getSelection() ?? null
-      const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
-      const offset =
-        el && range && el.contains(range.startContainer)
-          ? valueOffsetOf(el, range.startContainer, range.startOffset)
-          : value.length
-      const toInsert = onPasteText(raw, { value, offset })
+      // The text following the insertion point (the selection's end, or the
+      // draft end when the editor holds no selection) — the collapsed-ref
+      // trailing-space guard reads it, identically to quote insertion.
+      const offs = selectionOffsets(el)
+      const after = value.slice(offs?.end ?? value.length)
+      const toInsert = onPasteText(raw, after)
       if (toInsert === null) return
       insertPlainTextAtCaret(toInsert)
       return
@@ -417,20 +417,12 @@ export function RichPromptInput({
     // editable text (the forming `@query`), so both the equality check and the
     // rebuild render with the same caret gate. No caret (unfocused / draft
     // restore) → every mention is settled and chipifies.
-    //
-    // Measure in VALUE space (valueOffsetOf), not the raw DOM serialization: the
-    // rebuilt DOM's serialization equals `value` (joinTokens of its tokens), and
-    // a quote chip abutting separator-less prose makes joinTokens insert
-    // separators the live DOM lacks. A raw-space caret would restore BEFORE those
-    // inserted separators, inverting the order of subsequent keystrokes. For
-    // mention/ref chips and plain text the two spaces coincide, so this is a
-    // no-op there.
     const doc = el.ownerDocument
     const selection = doc.getSelection()
     const hadCaret =
       selection !== null && selection.rangeCount > 0 && el.contains(selection.anchorNode)
     const caret = hadCaret
-      ? valueOffsetOf(el, selection!.anchorNode!, selection!.anchorOffset)
+      ? offsetOf(el, selection!.anchorNode!, selection!.anchorOffset)
       : null
     const tokens = tokenize(value)
     if (domRepresentsValue(el, tokens, caret ?? undefined)) return
@@ -438,13 +430,13 @@ export function RichPromptInput({
     // collapses to the start of the editor — so the next keystroke would be
     // written in front of the whole draft. Put the caret back once the new DOM
     // exists.
-    el.replaceChildren(renderTokens(doc, tokens, caret ?? undefined))
+    el.replaceChildren(renderTokens(doc, tokens, caret ?? undefined, quoteContentOf))
     // On an empty rebuild there are no segments for the caret to sit in, so
     // placeCaretAtOffset reports failure without placing anything — collapse
     // explicitly rather than trusting every engine to drop a detached
     // selection at the editor start.
     if (caret !== null && !placeCaretAtOffset(el, caret)) selection!.collapse(el, 0)
-  }, [value, ref])
+  }, [value, ref, quoteContentOf])
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -531,7 +523,7 @@ export function RichPromptInput({
     const onSelectionChange = () => {
       const sel = doc.getSelection()
       if (sel !== null && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
-        lastCaretRef.current = valueOffsetOf(el, sel.anchorNode!, sel.anchorOffset)
+        lastCaretRef.current = offsetOf(el, sel.anchorNode!, sel.anchorOffset)
       }
     }
     doc.addEventListener('selectionchange', onSelectionChange)
@@ -580,20 +572,20 @@ export function RichPromptInput({
       onContextMenu={onContextMenu}
       onClick={(e) => {
         const target = e.target as Element
-        // Whole-run removal: the composer quote chip's × button. The chip is
-        // atomic, so removal splices the EXACT run out of the value (located by
-        // its serialized offset, not by string search — identical runs must not
-        // be confused) and restores the caret where the run began.
+        // Whole-chip removal: the composer quote chip's × button. The chip is
+        // atomic, so removal splices its label out of the value (located by its
+        // serialized offset, not by string search — identical labels must not
+        // be confused) and restores the caret where the chip began.
         const removeBtn = target.closest(`[${QUOTE_REMOVE_ATTR}]`)
         if (removeBtn !== null) {
           const el = e.currentTarget
-          const chip = removeBtn.closest(`[${QUOTE_CHIP_ATTR}]`)!
-          const run = chip.getAttribute(QUOTE_CHIP_ATTR)!
+          const chip = removeBtn.closest(`[${QUOTE_REF_ATTR}]`)!
+          const label = formatQuoteRef(Number(chip.getAttribute(QUOTE_REF_ATTR)))
           const start = offsetOf(el, chip, 0)
-          const next = value.slice(0, start) + value.slice(start + run.length)
+          const next = value.slice(0, start) + value.slice(start + label.length)
           const doc = el.ownerDocument
           el.focus()
-          el.replaceChildren(renderTokens(doc, tokenize(next), start))
+          el.replaceChildren(renderTokens(doc, tokenize(next), start, quoteContentOf))
           placeCaretAtOffset(el, start)
           onChange(next)
           return
@@ -604,12 +596,13 @@ export function RichPromptInput({
         if (chip !== null) onMentionClick(mentionChipFacts(chip)!)
       }}
       onCopy={(e) => {
-        // A quote chip's rendered text is the DECODED excerpt, so a native copy
-        // would put the excerpt (no `>` markers) on the clipboard. When the
-        // selection touches a quote chip, write the SERIALIZED slice instead —
-        // the exact Markdown blockquote — expanding to whole runs so a partial
-        // chip selection still copies the complete quote. Non-quote selections
-        // keep the native copy (mentions/refs already serialize as textContent).
+        // A quote chip's rendered text is the DECODED excerpt and its value is
+        // the `[Quote #N]` label — neither is what the user wants on the
+        // clipboard. When the selection touches a quote chip, expand to whole
+        // chips (a partial chip selection still copies the complete quote) and
+        // write the value slice with each quote label substituted by its stored
+        // blockquote run. Non-quote selections keep the native copy
+        // (mentions/refs already serialize as textContent).
         const el = e.currentTarget
         const selection = el.ownerDocument.getSelection()
         if (!selection || selection.rangeCount === 0) return
@@ -620,16 +613,17 @@ export function RichPromptInput({
         let start = offs.start
         let end = offs.end
         let touched = false
-        for (const chip of el.querySelectorAll(`[${QUOTE_CHIP_ATTR}]`)) {
+        for (const chip of el.querySelectorAll(`[${QUOTE_REF_ATTR}]`)) {
           if (!range.intersectsNode(chip)) continue
           touched = true
           const chipStart = offsetOf(el, chip, 0)
-          const chipEnd = chipStart + chip.getAttribute(QUOTE_CHIP_ATTR)!.length
+          const chipEnd = chipStart + formatQuoteRef(Number(chip.getAttribute(QUOTE_REF_ATTR))).length
           start = Math.min(start, chipStart)
           end = Math.max(end, chipEnd)
         }
         if (!touched) return
-        e.clipboardData.setData('text/plain', value.slice(start, end))
+        const copied = substituteQuoteRefs(value.slice(start, end), quoteContentOf)
+        e.clipboardData.setData('text/plain', copied)
         e.preventDefault()
       }}
       onInput={(e) => {

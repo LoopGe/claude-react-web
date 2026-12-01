@@ -1,4 +1,4 @@
-# Agent Note: 选中即引用（Markdown blockquote 传输 + 原子 chip + DOM-text 桥）
+# Agent Note: 选中即引用（占位符 + 侧表 + 发送时展开 + 原子 chip）
 
 Status: implemented
 
@@ -10,28 +10,45 @@ quote chip，以 Markdown blockquote 传输；模型当普通引用上下文读�
 
 ## Decision
 
-移植 DSH 的机制到我们的**文本字符串驱动** composer（tokenize 纯函数生成 chip，草稿
-是 sessionStorage raw 字符串），用聚焦 Quote 工具栏而非 DSH 通用插件框架。**用户选定**：
-DSH 式原子 chip（解码 excerpt 显示）；选区源 = prose + 工具输出 + thinking；直接在 main 上做。
+移植 DSH 的机制到我们的**文本字符串驱动** composer，用聚焦 Quote 工具栏而非 DSH 通用插件框架。
+**用户选定**：DSH 式原子 chip（解码 excerpt 显示）；选区源 = prose + 工具输出 + thinking；
+直接在 main 上做。
+
+**2026-12-01 设计变更：占位符模型**（取代首版的"值即精确 run"）。首版里 quote token 携带精确
+blockquote run，`joinTokens` 用行首 + 空行两条组合保护维持 Markdown 行级约束。保护对 `tokenize`
+输出结构性 inert，但 **live DOM 的 `serializeTokens` 输出不是 tokenize 输出**：chip 紧贴用户敲的
+空格时保护触发，往值里插 `\n\n`，reconcile 重建 DOM——表现为"chip 后敲空格直接跳行"。
+用户拍板改占位符模型，并明确接受两项能力损失：**放弃手写 `> …` 的 composer chip 化**、
+**quote chip 不可进入编辑**（原子，同粘贴 chip）。
+
+现行设计：
 
 - **传输即 Markdown blockquote**（`> line`，`formatQuoteText`），零服务端协议改动；
   现有 `POST /messages` 文本路径承载，模型读普通 Markdown。
-- **token 模型**：`tokenize`（`src/utils/pastedText.ts`）识别 line-leading blockquote run
-  （`messageQuoteRanges`，`src/utils/quote-text.ts`），quote token 携带**精确匹配 run**，
-  保 `joinTokens(tokenize(s))===s` 不变量（嵌套 `>>`/缺空格/尾空白/CRLF 皆然）；
-  joinTokens 的 line-leading + 空行分隔 guard 对 tokenize 输出结构性 inert。手写 `>` 同样 chip 化。
-- **DOM→text 桥扩展**（承重件）：settled chip 显示解码 excerpt（`quoteTextOf`），序列化存
-  `data-quote-text`；`collectSegments`/`serializeTokens` 与 caret 运算读该属性而非 textContent
-  （mention chip 的 textContent===序列化路径不动）。caret 用 **value 空间**（`valueOffsetOf`）度量——
-  joinTokens 插入的分隔符 live DOM 没有，raw 空间 caret 会落在分隔符之前而倒置后续击键。
-  多行 caret gate（`start < caret <= end`）：caret 进 run 整 run 降级可编辑、离开 re-settle、
-  原子整删、方向键整跨。`insertQuoteAtCaret` 落在 live caret，否则 last-caret 记忆
-  （`lastCaretRef`，value 空间——工具栏点击使 editor 失焦），否则草稿末尾。草稿经 tokenize
-  恢复 chip（无独立持久化）。
-- **解析器不透明**：quote run 穿过 `composeOutgoing`（`src/utils/outgoing-text.ts`，trim 夹到
-  最外 quote span、expand 只跑 gap）与 `splitUserContentSegments`（`src/utils/file-blocks.ts`，
-  先认 blockquote run，bash-mode XML 豁免）；引用里的 file-handle/paste-ref 保持字面，
-  不复活附件、不拼接粘贴。
+- **占位符 token 模型**：quote 与 paste ref 同构——`{ kind:'quote', id, label }`，label
+  `[Quote #N]`（`formatQuoteRef`/`parseQuoteReferences`，`src/utils/pastedText.ts`）。
+  精确 run 存侧表（`PastedTextMap` 条目带 `kind?: 'paste'|'quote'`，缺省 paste，旧持久化兼容；
+  `usePastedTexts` 一张 map 一个 id 计数器，`add(content, kind)`/`contentOf(id)`）。
+  `joinTokens` 无任何组合保护，所有 kind 原样拼接，round-trip 不变量平凡成立。
+  手写 `> …` 是普通 text。
+- **行级约束挪到发送时展开**：`expandPastedTextRefs` 单次逆序合并展开两种占位符（偏移基于
+  原始输入，splice 内容永不重扫 → 双向 opacity）。quote splice 读原始输入邻居补保护：
+  前邻非换行符 → 前置 `\n`（行首）；后邻非空且首字符非换行符 → `\n\n`、是换行符 → `\n`
+  （空行隔离，防 Markdown lazy continuation 吞并后续 prose）。`composeOutgoing` 简化为
+  `expand(input.trim())`——label 是非空白行内 token，trim 自然停在边界、碰不到存储内容。
+- **DOM→text 桥**：chip 携带 `data-quote-ref`（id），值贡献 = label（`collectSegments` 从 id
+  推导，非 textContent）；显示 = `quoteTextOf(content)`，经 `renderTokens` 的 `quoteContentOf`
+  解析参数从侧表取（缺失时显示 label 本身，仍原子仍 round-trip）。quote **不参与光标门降级**
+  （永远原子）；stop 落 chip 内部解析到 chip 起点。`valueOffsetOf` 已删除——保护消失后 value
+  空间与 raw 空间处处相等，统一 `offsetOf`。`insertQuoteAtCaret` 存 run 进侧表、在光标处 splice
+  label（live caret → `lastCaretRef` 记忆 → 草稿末尾三级回退），**不插行分隔符**，附一个尾随空格，光标落空格后。空格规则抽成共享 `chipTrailingSpace(after)`（mention-pick 惯例；后邻已以空白开头则跳过，避免 mid-draft 插入双倍间隙），**粘贴 chip 折叠插入走同一规则**（`usePastedTextEditing.placePastedText` 收 `after` 参数）——quote/paste 是同一组件，插入行为不允许分叉（用户明确反馈）。空格在发送展开时随空行保护进入下一段段首（Markdown 惰性，与 mid-line 插入既有 ' world' 同类 artifact）或被 trim 吃掉。
+  草稿恢复 = tokenize label + 侧表（`readDraft` 剔除不可解析的两种 ref；`writeDraftBodies`
+  同 key 持久化带 kind 的 map）。
+- **复制路径**：选区触碰 quote chip 时扩展到整 chip，`substituteQuoteRefs` 把 label 换回存储
+  run 写 clipboard（无行级保护）；context menu 的 Copy/Cut 同样替换。
+- **解析器不透明**：`splitUserContentSegments`（`src/utils/file-blocks.ts`，先认 blockquote run，
+  bash-mode XML 豁免）作用于**发送后**文本——展开产物仍是真实 `> …`，渲染路径不变。
+  引用里的 file-handle/paste-ref 保持字面（splice 内容不重扫），不复活附件、不拼接粘贴。
 - **选区投影**：`src/utils/text-selection.ts`（移植 DSH 可见文本投影）；源标
   `data-text-interaction-source`（prose `.msg-body`/工具输出 `.tool-input`/thinking），
   chrome 标 `data-text-interaction-exclude`（工具卡 header/fold summary/附件 chip；
@@ -44,7 +61,8 @@ DSH 式原子 chip（解码 excerpt 显示）；选区源 = prose + 工具输出
   `.quote-chip*` 主题变量类与 mark。
 
 完整接口、桥扩展、不透明 threading、测试见
-[选中即引用设计](../../../../docs/superpowers/specs/2026-11-24-select-to-quote-design.md)。
+[选中即引用设计](../../../../docs/superpowers/specs/2026-11-24-select-to-quote-design.md)
+（首版设计文档，占位符变更以本 note 为准）。
 
 ## Alternatives considered
 
@@ -57,32 +75,40 @@ DSH 式原子 chip（解码 excerpt 显示）；选区源 = prose + 工具输出
 - **composer chip 用 React HoverPopover。** 桥是 React-free（layout effect 每次 reconcile 重建），
   不能挂 React root；native title 是当下接受的 UX 选择（非技术必需——HoverPopover portal 到 body，
   ancestor overflow:hidden 不夹它）。已发送 chip 用 HoverPopover。未来 editor 级 delegated-hover popover 不排除。
+- **（2026-12-01）保留 run-in-value，给光标门/保护打补丁修空格跳行。** 空格若吸收进 run，
+  光标落 run 末尾触发 end-inclusive 降级，chip 打字时散开；若豁免尾空白则保护与光标门语义
+  互相纠缠。占位符把行级约束整体挪到发送时，是架构修法而非分支堆积；用户选定，接受手写识别
+  与可编辑性两项损失。
 
 ## Consequences
 
-- 桥正确性（显示≠序列化 + value 空间 caret + 多行 gate）是最难件，由 round-trip + caret 测试钉死；
-  换来 DSH 式原子 chip 外观与无损序列化。
-- 解析器不透明 threading 不破坏现有 mention/file/paste 处理（无 quote 路径字节级不变）；
-  换来引用 file-handle/paste-ref 字面安全。
-- 零服务端改动；模型读普通 Markdown。
+- chip 后打字（含空格）留在同一行；发送布局与 composer 显示的差异由展开承担——粘贴 chip
+  已有"一行占位符展开成多行"先例，属可接受类。
+- 行级保护读**原始输入**邻居：相邻占位符互相展开时可能多一个空行（纯外观，接受）。
+- quote 不可编辑、手写 `> …` 不 chip 化（用户明确接受）；发送侧渲染识别保留，手写 run 发出后
+  仍渲染 inert chip。
+- 草稿持久化从"纯字符串自足"变为"字符串 + bodies map"（复用粘贴侧表基础设施）；旧草稿里的
+  字面 `> …` 恢复为普通文本，不迁移。
+- 桥正确性（显示≠序列化 + 原子 stop）由 round-trip 测试钉死；value 空间 caret 机制随保护删除。
+- 零服务端改动；模型读普通 Markdown。不透明覆盖三条发送路径（主/scheduled/side-chat）+ snippet
+  保存，统一走 composeOutgoing chokepoint。
+- 首版的 paste-into-quote 插入特判（`offsetInQuoteLine`）随占位符模型删除：quote 是原子占位符，
+  粘贴不可能落进 run；手写 `> ` 行是普通文本，长粘贴正常折叠。首版记录的 U+2028/2029 孤儿化
+  边缘随之消失。
 - composer chip native title（非样式 popover）是接受的 UX 降级；已发送 chip 有 HoverPopover。
 - 启动 bundle 不增长（QuoteSelectionToolbar lazy；QuotePreview 依赖已 eager）；两主题 CSS 变量。
 - 已知接受例外：inert chip 不画 search mark（ordinal 仍前进）；嵌套 `>>` 客户端解码一层 vs 服务端
   markdown index 的计数微差（同 searchable LaTeX 例外类）。
-- 不透明覆盖三条发送路径（主/scheduled/side-chat）+ snippet 保存，统一走 composeOutgoing chokepoint；
-  落进 quote run 的活粘贴在**插入时**按引用行 verbatim 插入（不折叠成 ref），发送时不透明保持 map-blind。
-- 后续 follow-up（极窄 exotic 边缘，非真实手势）：`offsetInQuoteLine` 把 U+2028/U+2029 当行边界，但
-  `messageQuoteRanges` 的 run 正则 `[^\r\n]*` 会消费它们——草稿已含这两个字符时 paste-into-quote 仍可能
-  孤儿化。根因是 messageQuoteRanges 既有不对称（m-flag `^` 认 U+2028/2029 作 run 起点、`[^\r\n]` 忽略
-  它们作扩展）；LF/CR/CRLF 全正确。修复须对齐 helper 与 run 正则有效 span（或归一 composer value 分隔符）。
 
 ## Testing
 
-- 单元（node）：quote-text util、tokenize/joinTokens round-trip、解析器不透明。
-- 客户端（happy-dom）：投影、工具栏 show/dismiss/placement、桥（data-quote-text/value 空间 caret）、
-  原子整删/方向键跨/多行 gate、草稿恢复、已发送 inert chip + 手写 parity。
+- 单元（node）：quote-text util、tokenize/joinTokens round-trip（label 模型）、合并展开行级保护
+  各分支、kind 不匹配/不可解析原样、双向 opacity、substituteQuoteRefs、usePastedTexts kind/contentOf。
+- 客户端（happy-dom）：投影、工具栏 show/dismiss/placement、桥（data-quote-ref/label 值贡献/
+  content 缺失 fallback）、原子整删/方向键跨/不降级、chip 后同行打字、草稿恢复、已发送 inert chip。
 - 浏览器 E2E（`tests/browser/select-to-quote.spec.ts`，app-config fixture harness）：鼠标拖拽 +
   物理点击 Quote 按钮（hit target）、prose/多行+CJK/代码块/工具输出代码引用→chip→发送→seq-store oracle
-  断言 line-leading blockquote→inert chip；file-handle/paste-ref 不透明；草稿 reload 恢复；× 整删、
-  方向键原子跨、击键顺序、mid-draft caret 记忆。quote session 的 fixture handle 每轮 settle
-  （发 success result + drain input queue），使 send 落 seq store 供 oracle 读。
+  断言 line-leading blockquote→inert chip；file-handle/paste-ref 不透明；草稿 reload 经 label+bodies
+  恢复；× 整删、方向键原子跨、chip 后同行打字 + 发送时空行隔离、mid-draft caret 记忆、手写 `>` 不 chip 化。
+  quote session 的 fixture handle 每轮 settle（发 success result + drain input queue），使 send 落
+  seq store 供 oracle 读。
