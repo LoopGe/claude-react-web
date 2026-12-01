@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-The [native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+The [native-only provider removal](../architecture/2026-11-30-native-only-provider-removal.md)
 must never leave a tokenless user facing a wall of dead sessions. Reads are
 already credential-independent (dormant history pages from disk). The gap:
 a native session whose API key is absent (removed mid-session, or Phase 4's
@@ -150,7 +150,7 @@ and lint green.
 
 ## Related
 
-- [Native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+- [Native-only provider removal](../architecture/2026-11-30-native-only-provider-removal.md)
   — Phase 3c of the plan; Phase 4 activates the full tokenless cutover.
 - [Lazy adopt-on-resume](2026-11-30-native-adopt-on-resume.md) — Phase 3b;
   the adoption gate interplay (adoption never creates a setup refusal).

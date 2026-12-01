@@ -8,7 +8,7 @@ The first-party tool servers (`server/sdk-tools/`) were the LAST runtime
 imports of `@anthropic-ai/claude-agent-sdk` outside the claude provider:
 `tool()` in seven server files and `createSdkMcpServer()` in the registry and
 `app-tools.ts`. Every other host import of the package is type-only. Phase 1
-of the [native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+of the [native-only provider removal](2026-11-30-native-only-provider-removal.md)
 removes these so the SDK package has no runtime consumer left once the claude
 provider is deleted.
 
@@ -94,7 +94,7 @@ it structurally); Phase 2's type internalization owns the rest of the shape.
 
 ## Related
 
-- [Native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+- [Native-only provider removal](2026-11-30-native-only-provider-removal.md)
   — the plan this is Phase 1 of.
 - [Provider seam neutralization](2026-11-18-provider-seam-neutralization.md)
   — the neutrality-pin discipline this directory's pin mirrors.

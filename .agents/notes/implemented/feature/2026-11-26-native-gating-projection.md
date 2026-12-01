@@ -206,7 +206,7 @@ submit-path follow-up under Deferred. The settings plugins tab lock
 (`pluginsSupported`) and every other gate in this note stand. The picker tests
 now pin the functional behavior.
 
-The [native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+The [native-only provider removal](../architecture/2026-11-30-native-only-provider-removal.md)
 (Phase 4, 2026-12-01) partially supersedes this record: native is now the only
 provider, so the pre-create capability map (`shared/provider-capabilities.ts`,
 `providerSupports`, `GATED_FEATURES`, the agreement pin), the create-dialog

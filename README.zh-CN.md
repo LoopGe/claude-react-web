@@ -36,9 +36,9 @@
 
 <!-- 维护提示：本文件与 README.md 一一对应，改动请同步两份。 -->
 
-[`@anthropic-ai/claude-agent-sdk`](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) 的本地浏览器界面。以单个 `npx` 可执行文件分发，同时提供 API 与构建好的 React 客户端 —— 把完整的 Claude Code 体验搬进真正的浏览器。
+Anthropic API 的本地浏览器界面。以单个 `npx` 可执行文件分发，同时提供 API 与构建好的 React 客户端 —— 把完整的 Claude Code 体验搬进真正的浏览器。
 
-每个聊天会话在服务端各自持有一个有状态的 SDK `Query`，因此多轮对话、运行中打断、切换模型、切换权限模式，都在驱动一个真实的 `claude` CLI 子进程。你在浏览器里的操作，会真实反映到一个 Agent 进程上。
+每个聊天会话在服务端各自运行一个进程内 Agent 循环，因此多轮对话、运行中打断、切换模型、切换权限模式，都在驱动一个真实的 Agent —— 没有 CLI 子进程，也不需要额外安装二进制。
 
 ## 为什么选 claude-react-web？
 
@@ -51,8 +51,7 @@
 ## 环境要求
 
 - **Node.js ≥ 20**
-- **`claude` CLI** —— 默认拉起 `@anthropic-ai/claude-agent-sdk` 自带的原生二进制，把实际运行的 Claude Code 钉在 `package-lock.json` 锁定的版本上。`CLAUDE_CODE_BINARY` / `--claude-binary` 可覆盖；最终兜底才是 `PATH` 里的 `which claude`。
-- 一份 **Anthropic 凭证**（`authToken`，以及可选的 `baseUrl`）。见[快速开始](#快速开始)。
+- 一份 **Anthropic API key**（`authToken`，以及可选的 `baseUrl`）。见[快速开始](#快速开始)。仅支持 API key 认证 —— 没有订阅/OAuth 登录。
 
 ## 快速开始
 
@@ -82,7 +81,7 @@ npm run start
 
 </details>
 
-首次运行会生成一份初始 `~/.claude-react-web/config.json`。发送消息前请先在其中填入凭证 —— 服务端会把它们转发给 Claude SDK 子进程：
+首次运行会生成一份初始 `~/.claude-react-web/config.json`。发送消息前请先在其中填入凭证 —— 服务端的每次 Anthropic API 请求都会使用它们：
 
 ```json
 {
@@ -167,7 +166,6 @@ npm run start
 | `--cwd <path>`                 | 向新会话通告的默认工作目录（仅提示性质）                                                                                                      |
 | `--model <name>`               | 向新会话通告的默认模型（仅提示性质）                                                                                                          |
 | `--state-dir <path>`           | 存放会话元数据与 `config.json` 的目录（默认 `~/.claude-react-web`）                                                                           |
-| `--claude-binary <path>`       | `claude` CLI 可执行文件路径，优先于 SDK 捆绑二进制、`CLAUDE_CODE_BINARY` 与 `PATH` 自动探测 —— 需要指定原生构建时使用（例如比 SDK 捆绑版本更新的 CLI） |
 | `--dev` / `--no-dev`           | 注册仅供开发使用的 `appdebug` 内省工具（日志、指标、会话内部状态）。默认：从 TypeScript 源码运行时开启，`dist/cli.mjs` 下关闭                 |
 | `--disable-app-plugins`        | 整体关闭 App Plugins（Mods）子系统                                                                                                            |
 | `--safe-mode`                  | 以安全模式加载 App Plugins —— 仅静态界面贡献，不启动后台子进程                                                                                |
@@ -177,7 +175,7 @@ npm run start
 <summary>完整 <code>--help</code> 输出</summary>
 
 ```
-claude-react-web — local interactive chat powered by @anthropic-ai/claude-agent-sdk
+claude-react-web — local interactive chat for the Anthropic API (native provider)
 
 Usage:
   claude-react-web [options]
@@ -198,12 +196,6 @@ Options:
       --model <name>   Default model advertised to new sessions (informational)
       --state-dir <p>  Where to keep session metadata and config.json
                        (default: ~/.claude-react-web)
-      --claude-binary <path>
-                       Path to the claude CLI binary. Default: the native
-                       binary bundled with @anthropic-ai/claude-agent-sdk
-                       (pinned to the lockfile version); falls back to
-                       CLAUDE_CODE_BINARY env or `which claude`. Use this
-                       if you need a specific native build.
       --dev            Register the dev-only `appdebug` introspection tools
                        (logs, metrics, session internals). Default: auto —
                        on when the server runs from TypeScript source
@@ -240,12 +232,11 @@ claude-react-web update
 
 ### 环境变量
 
-Anthropic 凭证放在 `config.json`（`authToken` / `baseUrl`）而非环境变量中 —— 服务端会把它们注入每个 SDK 子进程。下面这些变量用于调节服务端自身，全部可选：
+Anthropic 凭证放在 `config.json`（`authToken` / `baseUrl`）而非环境变量中 —— native provider 每次请求时读取它们。下面这些变量用于调节服务端自身，全部可选：
 
 | 变量                        | 作用                                                                                                     | 默认值               |
 | --------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------- |
-| `CLAUDE_CODE_BINARY`        | `claude` CLI 可执行文件路径（等同于 `--claude-binary`）                                                  | 优先使用 SDK 捆绑二进制 |
-| `CLAUDE_CONFIG_DIR`         | 迁移 CLI 的整个配置目录。会话记录、`settings.json` 与用户级技能都从该目录解析，且该值会转发给 SDK 子进程 | `~/.claude`          |
+| `CLAUDE_CONFIG_DIR`         | 迁移应用读取的 Claude 配置目录：历史会话记录、`settings.json`（可选 hooks 桥）与用户级技能 | `~/.claude`          |
 | `LOG_LEVEL`                 | 日志级别（`error` / `warn` / `info` / `debug` / `trace`）                                                | `info`               |
 | `LOG_SCOPES`                | 按作用域过滤日志，逗号分隔（`*` 匹配全部）                                                               | 全部作用域           |
 | `DEBUG_SESSION`             | 设为 `1` 等价于 `LOG_LEVEL=debug`（向后兼容别名）                                                        | —                    |
@@ -254,9 +245,9 @@ Anthropic 凭证放在 `config.json`（`authToken` / `baseUrl`）而非环境变
 | `EVENT_LOOP_PROBE_QUIET_MS` | 超过该阻塞时长（毫秒）的采样窗口才会被上报                                                               | `100`                |
 | `METRICS`                   | 设为 `0` 关闭指标采集（`GET /api/metrics` 返回空快照）                                                   | 开启                 |
 
-环境中其他 `ANTHROPIC_*` 变量会原样转发给 SDK 子进程（`ANTHROPIC_API_KEY` 除外，它被有意剥离，以 `authToken` 的 Bearer 流程为准）。
+请求凭证始终是配置的 `authToken`（Bearer 流程）。只有在 `~/.claude/settings.json` 的 `env` 块里发现的 `ANTHROPIC_API_KEY` 会作为设置页预填提供 —— 不读取进程环境变量，任何 env key 都不会用于认证对话轮。
 
-设置 `CLAUDE_CONFIG_DIR` 会一致地迁移 CLI 的全部状态：会话记录、`settings.json`、用户级技能与 CLI 全局配置（存在 `.config.json` 时用它，否则用 `.claude.json`）都从它解析，且解析后的绝对路径会转发给 CLI 子进程，因此 CLI 写入的位置与 SDK、界面读取的位置完全一致。请在**服务端进程**上设置它 —— 会话级的 `env.CLAUDE_CONFIG_DIR` 会被拒绝，否则单个会话就会与所有读方脱节。项目级技能始终留在项目内（`<cwd>/.claude/skills`）。
+设置 `CLAUDE_CONFIG_DIR` 会一致地迁移应用读取的配置状态：历史会话记录、`settings.json`、用户级技能与全局配置（存在 `.config.json` 时用它，否则用 `.claude.json`）都从它解析。请在**服务端进程**上设置它 —— 会话级的 `env.CLAUDE_CONFIG_DIR` 会被拒绝，否则单个会话就会与所有读方脱节。项目级技能始终留在项目内（`<cwd>/.claude/skills`）。
 
 ### 配置文件
 
@@ -269,22 +260,24 @@ cp config.example.json ~/.claude-react-web/config.json
 
 ## 架构
 
-服务端**每个标签页对应一个存活的 provider 会话**。默认的 `claude` provider 包装一个 SDK `Query`；后台 pump 将其抽干，并通过每个标签页单独的多路复用连接，把每条消息扇出给所有 WebSocket 订阅者。
+服务端**每个标签页对应一个存活的 provider 会话**。`native` provider 以进程内 Agent 循环对接 Anthropic Messages API；后台 pump 将其抽干，并通过每个标签页单独的多路复用连接，把每条消息扇出给所有 WebSocket 订阅者。
 
 ```mermaid
 flowchart LR
   Browser["浏览器 UI<br/>React 19"]
   Server["Hono 服务 :3456<br/>会话池 · pump · 各类 broker"]
-  SDK["Claude Agent SDK<br/>拉起 claude CLI"]
-  Disk[("会话记录<br/>~/.claude/projects")]
+  Native["native provider<br/>进程内 Agent 循环"]
+  API["Anthropic Messages API"]
+  Disk[("会话日志<br/>~/.claude-react-web/native-sessions")]
 
   Browser <-->|"WebSocket + REST /api"| Server
-  Server -->|"每个会话一个 Query"| SDK
-  SDK --> Disk
+  Server -->|"每个标签页一个会话"| Native
+  Native --> API
+  Native --> Disk
   Server -.->|"history-reader · resume / fork"| Disk
 ```
 
-元数据持久化在 `~/.claude-react-web/sessions.json`，因此会话可跨越重启；SDK 自身把完整对话历史存放在 CLI 的配置目录中 —— 默认为 `~/.claude/projects/`，设置 `CLAUDE_CONFIG_DIR` 后会随之迁移 —— 并通过 `options.resume` 恢复。
+元数据持久化在 `~/.claude-react-web/sessions.json`，因此会话可跨越重启；provider 在状态目录下为每个会话追加自己的中性事件日志，并从该日志恢复。旧的 Claude CLI 会话记录仍可读，并在首次 resume/fork 时转换为 native 日志（源文件永不覆盖）。
 
 <details>
 <summary>详细架构图与源码结构</summary>
@@ -312,13 +305,13 @@ graph TB
   end
 
   Reg["Provider Registry<br/>(pluggable AgentProvider)"]
-  Claude["claude provider → SDK Query"]
-  SDK["Claude Agent SDK<br/>spawns claude CLI subprocess"]
+  Claude["native provider<br/>中性内核 + 宿主适配器"]
+  SDK["Anthropic Messages API<br/>对话轮 · 子代理 · 结构化运行"]
   Anthro["Anthropic Messages API<br/>recap · commit-message · plugin ai-broker"]
   Stores["Disk-backed stores<br/>sessions.json · config.json · MCP · marketplace→plugins · snippets · UI state · app-plugins"]
   Plugins["App Plugins (Mods)<br/>marketplace · local installs · per-plugin Node service"]
   Git["Git Layer — git.ts owns all execution"]
-  Disk[("~/.claude/projects/<br/>full transcripts · resumed via options.resume")]
+  Disk[("native 会话日志<br/>中性 v3 事件 · 从磁盘恢复")]
 
   Routers --> Pool
   Pool --> Reg --> Claude --> SDK
@@ -341,7 +334,7 @@ server/
                         # elicitation, reset, usage, ui-state
   session-manager.ts    # 多会话池、provider 接线、WS 扇出、空闲回收
   session-pump.ts       # 抽干每个 provider 流 → 历史环形缓冲 + 订阅者 + 任务状态
-  providers/            # AgentProvider 接口与注册表；claude provider 包装 SDK Query
+  providers/            # AgentProvider 接口与注册表；native/ 是进程内 Agent 循环
   permission-broker.ts  # 暂存 canUseTool 请求直到客户端裁决
   elicitation-broker.ts # MCP OAuth 授权请求
   user-dialog-broker.ts # 用户对话框（拒绝回退提示）
@@ -422,7 +415,7 @@ npm run verify
 
 **本项目为非官方社区作品**，与 Anthropic 无隶属、背书或赞助关系。"Claude" 与 "Claude Code" 是 Anthropic PBC 的商标。请自行确保你的使用方式符合 Anthropic 的服务条款及相关使用政策。
 
-你的 `authToken` 保存在本机的 `~/.claude-react-web/config.json` 中。它会被注入本地 SDK 子进程，同时也会由服务端以 Bearer token 形式发往你配置的 `baseUrl`，用于服务端自身的辅助 API 调用：会话摘要、AI 提交信息、压缩摘要、自动分类、App Plugin 的 `ai.request` 代理，以及设置中的连接测试。它不会流向任何你未配置的地址。
+你的 `authToken` 保存在本机的 `~/.claude-react-web/config.json` 中。它由服务端以 Bearer token 形式发往你配置的 `baseUrl` —— 用于 Agent 对话轮，以及服务端自身的辅助 API 调用：会话摘要、AI 提交信息、压缩摘要、自动分类、App Plugin 的 `ai.request` 代理，以及设置中的连接测试。它不会流向任何你未配置的地址。
 
 ## 更新日志
 

@@ -80,7 +80,7 @@ not a config error).
 Per-profile, and the credentials follow the model: recaps, compact summaries, commit messages and
 the classifier all authenticate against the **session's** profile — the one that session is pinned
 to, or the active profile when it has no pin — never a different one. A session pinned elsewhere
-therefore spends its own subscription, exactly like its CLI subprocess does. (Switching the active
+therefore spends its own credential, exactly like its agent turns do. (Switching the active
 profile therefore changes where an _unpinned_ session's aux calls authenticate, matching the fact
 that a running unpinned session keeps its spawn-time credentials until it is restarted.)
 
@@ -212,7 +212,7 @@ between the session's own hooks config and plugin hooks. Set it via `config.json
 | Type    | `number` (messages) |
 | Default | `500`               |
 
-Maximum number of messages kept in memory per session. When the cap is reached, the oldest messages are discarded from the in-memory ring buffer. This does **not** affect the full conversation stored on disk by the SDK (`~/.claude/projects/`, or under `CLAUDE_CONFIG_DIR` when that is set) — the complete history is always available for resume.
+Maximum number of messages kept in memory per session. When the cap is reached, the oldest messages are discarded from the in-memory ring buffer. This does **not** affect the full conversation the provider appends to its per-session log under the state dir (`native-sessions/`) — the complete history is always available for resume.
 
 ```json
 {
@@ -250,7 +250,7 @@ Must be a positive integer. Boot-time only (requires a server restart); not writ
 | Type    | `boolean` |
 | Default | `true`    |
 
-Forward subagent text/thinking blocks into the message stream (SDK `Options.forwardSubagentText`) so the client's SubagentOverlay can render the full nested transcript — thinking, text, and tool calls interleaved — instead of only tool cards.
+Forward subagent text/thinking blocks into the message stream (the provider's `forwardSubagentText` option) so the client's SubagentOverlay can render the full nested transcript — thinking, text, and tool calls interleaved — instead of only tool cards.
 
 ```json
 {
@@ -258,7 +258,7 @@ Forward subagent text/thinking blocks into the message stream (SDK `Options.forw
 }
 ```
 
-Spawn-time only: the flag is applied when each session's SDK subprocess starts, so flipping it requires a server restart and only affects sessions created afterward (existing sessions keep their spawn-time behavior until re-resumed). It is an SDK `Options` key, not a `Settings` key, so it cannot be toggled at runtime through the settings panel.
+Spawn-time only: the flag is applied when each session spawns, so flipping it requires a server restart and only affects sessions created afterward (existing sessions keep their spawn-time behavior until re-resumed). It is a spawn option, not a flag-settings key, so it cannot be toggled at runtime through the settings panel.
 
 ---
 
@@ -269,7 +269,7 @@ Spawn-time only: the flag is applied when each session's SDK subprocess starts, 
 | Type    | `number` (milliseconds) |
 | Default | `3600000` (1 hour)      |
 
-How long a session may stay in the "working" state with no SDK activity before it is considered stuck and auto-interrupted. Set to `0` to disable the watchdog entirely.
+How long a session may stay in the "working" state with no provider activity before it is considered stuck and auto-interrupted. Set to `0` to disable the watchdog entirely.
 
 ```json
 {
@@ -288,7 +288,7 @@ Must be a non-negative integer.
 | Type    | `boolean` |
 | Default | `true`    |
 
-Enable the **native provider's** in-place auto-compact. When an idle native session's context crosses the auto-compact window, the host summarizes the conversation and resets the model history in place (same session id; the log gains an append-only `session/compact` boundary). The `claude` provider compacts through the CLI instead, so this flag only affects `provider: 'native'` sessions.
+Enable the **native provider's** in-place auto-compact. When an idle native session's context crosses the auto-compact window, the host summarizes the conversation and resets the model history in place (same session id; the log gains an append-only `session/compact` boundary). Native is the only provider, so this flag governs every session.
 
 ```json
 {
@@ -336,7 +336,7 @@ Context window (tokens) the **native provider** assumes when a model route has n
 }
 ```
 
-Must be a positive safe integer; anything else is ignored and the default applies. Read live (config reload-safe). The `claude` provider resolves capacity through the CLI and does not read this field.
+Must be a positive safe integer; anything else is ignored and the default applies. Read live (config reload-safe).
 
 The fallback is an over-estimate for routes that are genuinely smaller AND fail discovery (a gateway without the Models API, or a transient discovery timeout): proactive compaction is skipped until the API rejects an over-window request. Set this to the capacity your gateway actually serves, and use per-model `modelContextWindows` overrides for mixed-capacity deployments.
 
@@ -452,7 +452,7 @@ Values outside the 2–5 range are clamped. This replaced the previous per-brows
 | Type    | `string`               |
 | Default | _(none — must be set)_ |
 
-Anthropic credential forwarded to each Claude SDK subprocess as an `Authorization: Bearer <token>` header. Works against both the official API and Anthropic-compatible proxies. The server warns at startup when this is unset, and API calls fail until it is configured. Can also be filled in from the in-app settings panel.
+Anthropic credential sent with every API request as an `Authorization: Bearer <token>` header. Works against both the official API and Anthropic-compatible proxies. The server warns at startup when this is unset, and API calls fail until it is configured. Can also be filled in from the in-app settings panel.
 
 ```json
 {
@@ -469,7 +469,7 @@ Anthropic credential forwarded to each Claude SDK subprocess as an `Authorizatio
 | Type    | `string`                      |
 | Default | `"https://api.anthropic.com"` |
 
-API endpoint the SDK talks to. Override to point at a proxy or relay. Any trailing slash is stripped during load.
+API endpoint the server talks to. Override to point at a proxy or relay. Any trailing slash is stripped during load.
 
 ```json
 {
@@ -603,7 +603,7 @@ Set to `false` to stop injecting git tools by default:
 | Type    | `number` (tokens) |
 | Default | `128000`          |
 
-Maximum output tokens for a single model response, passed to the `claude` CLI subprocess as `CLAUDE_CODE_MAX_OUTPUT_TOKENS`. `0` means "use the CLI's own default" (64000), which truncates long single responses with `API Error: Claude's response exceeded the 64000 output token maximum`.
+Legacy knob from the removed CLI provider (it used to set `CLAUDE_CODE_MAX_OUTPUT_TOKENS`). The native turn loop does **not** read it — it uses its own default max output tokens — so the field is currently inert for agent turns. Wiring it into the native request is open work.
 
 Raise it when the model's own output ceiling allows (current-generation models support up to 128K output); a value above what the model supports gains nothing. The value also feeds the auto-compact threshold formula (`window − min(maxOutputTokens, 20000) − 13000`).
 

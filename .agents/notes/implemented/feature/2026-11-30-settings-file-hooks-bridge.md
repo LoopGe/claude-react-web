@@ -7,7 +7,7 @@ Status: implemented
 The native hook engine deliberately does not read Claude CLI settings-file
 hooks (`.claude/settings.json` user/project/local/managed) — they are another
 provider's config surface. With the
-[native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+[native-only provider removal](../architecture/2026-11-30-native-only-provider-removal.md)
 decided, users' existing settings-file hooks would silently stop working when
 the claude provider is deleted. The Phase 0 verdict (2026-11-30, DSH
 `hooks-claude-code` precedent) chose an **opt-in in-place compatibility
@@ -116,7 +116,7 @@ explicit config field. Knowing deviations, each surfaced rather than silent:
 
 ## Related
 
-- [Native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+- [Native-only provider removal](../architecture/2026-11-30-native-only-provider-removal.md)
   — Phase 3a of the plan; the DSH reference carries the contract's evidence.
 - [Native hook engine](2026-11-26-native-hook-engine.md) — the multi-source
   seam this fills (flag → settings → plugin → agent).

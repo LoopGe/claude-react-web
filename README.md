@@ -36,9 +36,9 @@
 
 <!-- Maintainers: README.zh-CN.md mirrors this file. Update both together. -->
 
-A local browser UI for [`@anthropic-ai/claude-agent-sdk`](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk). Ships as a single `npx` binary that serves both the API and a built React client — a full Claude Code-style experience, in a real browser.
+A local browser UI for the Anthropic API. Ships as a single `npx` binary that serves both the API and a built React client — a full Claude Code-style experience, in a real browser.
 
-Each chat session holds its own stateful SDK `Query` on the server, so multi-turn conversations, mid-run interruption, model switching, and permission-mode changes all drive a live `claude` CLI subprocess. What you do in the browser is reflected in a real agent process.
+Each chat session runs its own in-process agent loop on the server, so multi-turn conversations, mid-run interruption, model switching, and permission-mode changes all drive a real agent — no CLI subprocess, no extra binary to install.
 
 ## Why claude-react-web?
 
@@ -51,8 +51,7 @@ Each chat session holds its own stateful SDK `Query` on the server, so multi-tur
 ## Requirements
 
 - **Node.js ≥ 20**
-- The **`claude` CLI** — by default the native binary bundled with `@anthropic-ai/claude-agent-sdk` is spawned, pinning the running Claude Code to the version locked in `package-lock.json`. `CLAUDE_CODE_BINARY` / `--claude-binary` override it; as a last resort it falls back to `which claude` on `PATH`.
-- An **Anthropic credential** (`authToken`, plus an optional `baseUrl`). See [Quick start](#quick-start).
+- An **Anthropic API key** (`authToken`, plus an optional `baseUrl`). See [Quick start](#quick-start). Authentication is API-key only — there is no subscription/OAuth sign-in.
 
 ## Quick start
 
@@ -82,7 +81,7 @@ npm run start
 
 </details>
 
-On first run a starter `~/.claude-react-web/config.json` is scaffolded. Set your credentials there before sending messages — the server forwards them to the Claude SDK subprocess:
+On first run a starter `~/.claude-react-web/config.json` is scaffolded. Set your credentials there before sending messages — the server uses them for every Anthropic API request:
 
 ```json
 {
@@ -168,7 +167,6 @@ On first run a starter `~/.claude-react-web/config.json` is scaffolded. Set your
 | `--model <name>`               | Default model advertised to new sessions (informational)                                                                                                                          |
 | `--state-dir <path>`           | Where session metadata and `config.json` live (default: `~/.claude-react-web`)                                                                                                    |
 | `--config <path>`              | Read/write `config.json` at an explicit path instead of `<state-dir>/config.json` (a leading `~` expands to the home dir). Handy to share one config across worktrees or dev/prod runs |
-| `--claude-binary <path>`       | Path to the `claude` CLI binary. Overrides the SDK-bundled binary, `CLAUDE_CODE_BINARY`, and `PATH` auto-detection — useful when you need a specific native build (e.g. a newer CLI than the pinned SDK bundle) |
 | `--dev` / `--no-dev`           | Register the dev-only `appdebug` introspection tools (logs, metrics, session internals). Default: on when running from TypeScript source, off for `dist/cli.mjs`                  |
 | `--disable-app-plugins`        | Disable the App Plugins (Mods) subsystem entirely                                                                                                                                 |
 | `--safe-mode`                  | Load App Plugins without background subprocesses — static UI contributions only                                                                                                   |
@@ -178,7 +176,7 @@ On first run a starter `~/.claude-react-web/config.json` is scaffolded. Set your
 <summary>Full <code>--help</code> output</summary>
 
 ```
-claude-react-web — local interactive chat powered by @anthropic-ai/claude-agent-sdk
+claude-react-web — local interactive chat for the Anthropic API (native provider)
 
 Usage:
   claude-react-web [options]
@@ -199,12 +197,6 @@ Options:
       --model <name>   Default model advertised to new sessions (informational)
       --state-dir <p>  Where to keep session metadata and config.json
                        (default: ~/.claude-react-web)
-      --claude-binary <path>
-                       Path to the claude CLI binary. Default: the native
-                       binary bundled with @anthropic-ai/claude-agent-sdk
-                       (pinned to the lockfile version); falls back to
-                       CLAUDE_CODE_BINARY env or `which claude`. Use this
-                       if you need a specific native build.
       --dev            Register the dev-only `appdebug` introspection tools
                        (logs, metrics, session internals). Default: auto —
                        on when the server runs from TypeScript source
@@ -241,12 +233,11 @@ claude-react-web update
 
 ### Environment variables
 
-Anthropic credentials live in `config.json` (`authToken` / `baseUrl`), not in env vars — the server injects them into each SDK subprocess. The variables below tune the server itself and are all optional:
+Anthropic credentials live in `config.json` (`authToken` / `baseUrl`), not in env vars — the native provider reads them per request. The variables below tune the server itself and are all optional:
 
 | Variable                    | What it does                                                                                                                                                          | Default                 |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `CLAUDE_CODE_BINARY`        | Path to the `claude` CLI binary (same as `--claude-binary`)                                                                                                           | SDK-bundled binary is used first |
-| `CLAUDE_CONFIG_DIR`         | Relocates the CLI's entire config directory. Transcripts, `settings.json`, and user-scope skills all resolve under it, and the value is relayed to the SDK subprocess | `~/.claude`             |
+| `CLAUDE_CONFIG_DIR`         | Relocates the Claude config directory the app reads for legacy transcripts, `settings.json` (the opt-in hooks bridge) and user-scope skills                          | `~/.claude`             |
 | `LOG_LEVEL`                 | Log verbosity (`error` / `warn` / `info` / `debug` / `trace`)                                                                                                         | `info`                  |
 | `LOG_SCOPES`                | Comma-separated scope filter for logs (`*` matches all)                                                                                                               | all scopes              |
 | `DEBUG_SESSION`             | Set to `1` to force `LOG_LEVEL=debug` (back-compat alias)                                                                                                             | —                       |
@@ -255,9 +246,9 @@ Anthropic credentials live in `config.json` (`authToken` / `baseUrl`), not in en
 | `EVENT_LOOP_PROBE_QUIET_MS` | Blocking threshold above which a probe window is reported                                                                                                             | `100`                   |
 | `METRICS`                   | Set to `0` to disable metrics collection (`GET /api/metrics` returns an empty snapshot)                                                                               | enabled                 |
 
-Any other `ANTHROPIC_*` variable in the environment is forwarded to the SDK subprocess as-is (except `ANTHROPIC_API_KEY`, which is intentionally stripped in favour of the `authToken` Bearer flow).
+The request credential is always the configured `authToken` (Bearer flow). An `ANTHROPIC_API_KEY` found in the `env` block of `~/.claude/settings.json` is offered as a setup pre-fill only — the process environment is not read, and no env key ever authenticates a turn.
 
-Setting `CLAUDE_CONFIG_DIR` moves the CLI's whole state consistently: session transcripts, `settings.json`, user-scope skills, and the CLI's global config (`.config.json` when present, else `.claude.json`) all resolve through it, and the resolved path is relayed to the CLI subprocess so it writes exactly where the SDK and the UI read. Set it for the server process — a per-session `env.CLAUDE_CONFIG_DIR` is rejected, since that would split one session away from every reader. Project-scope skills stay under the project (`<cwd>/.claude/skills`).
+Setting `CLAUDE_CONFIG_DIR` moves the config state the app reads consistently: legacy session transcripts, `settings.json`, user-scope skills, and the global config (`.config.json` when present, else `.claude.json`) all resolve through it. Set it for the server process — a per-session `env.CLAUDE_CONFIG_DIR` is rejected, since that would split one session away from every reader. Project-scope skills stay under the project (`<cwd>/.claude/skills`).
 
 ### Configuration file
 
@@ -270,22 +261,24 @@ cp config.example.json ~/.claude-react-web/config.json
 
 ## Architecture
 
-The server keeps **one live provider session per tab**. The default `claude` provider wraps an SDK `Query`; a background pump drains it and fans every message out to each WebSocket subscriber over a single multiplexed connection per tab.
+The server keeps **one live provider session per tab**. The `native` provider runs an in-process agent loop against the Anthropic Messages API; a background pump drains it and fans every message out to each WebSocket subscriber over a single multiplexed connection per tab.
 
 ```mermaid
 flowchart LR
   Browser["Browser UI<br/>React 19"]
   Server["Hono server :3456<br/>session pool · pump · brokers"]
-  SDK["Claude Agent SDK<br/>spawns the claude CLI"]
-  Disk[("transcripts<br/>~/.claude/projects")]
+  Native["native provider<br/>in-process agent loop"]
+  API["Anthropic Messages API"]
+  Disk[("session logs<br/>~/.claude-react-web/native-sessions")]
 
   Browser <-->|"WebSocket + REST /api"| Server
-  Server -->|"one Query per session"| SDK
-  SDK --> Disk
+  Server -->|"one session per tab"| Native
+  Native --> API
+  Native --> Disk
   Server -.->|"history-reader · resume / fork"| Disk
 ```
 
-Metadata is persisted in `~/.claude-react-web/sessions.json`, so sessions survive restarts; the SDK itself stores full conversation history in the CLI's config directory — `~/.claude/projects/` unless `CLAUDE_CONFIG_DIR` moves it — and resumes it via `options.resume`.
+Metadata is persisted in `~/.claude-react-web/sessions.json`, so sessions survive restarts; the provider appends its own neutral event log per session under the state dir and resumes from it. Legacy Claude CLI transcripts are still readable and convert to a native log on the first resume/fork (the source file is never overwritten).
 
 <details>
 <summary>Detailed diagram and source layout</summary>
@@ -313,13 +306,13 @@ graph TB
   end
 
   Reg["Provider Registry<br/>(pluggable AgentProvider)"]
-  Claude["claude provider → SDK Query"]
-  SDK["Claude Agent SDK<br/>spawns claude CLI subprocess"]
+  Claude["native provider<br/>neutral core + host adapter"]
+  SDK["Anthropic Messages API<br/>turns · subagents · structured runs"]
   Anthro["Anthropic Messages API<br/>recap · commit-message · plugin ai-broker"]
   Stores["Disk-backed stores<br/>sessions.json · config.json · MCP · marketplace→plugins · snippets · UI state · app-plugins"]
   Plugins["App Plugins (Mods)<br/>marketplace · local installs · per-plugin Node service"]
   Git["Git Layer — git.ts owns all execution"]
-  Disk[("~/.claude/projects/<br/>full transcripts · resumed via options.resume")]
+  Disk[("native session logs<br/>neutral v3 events · resumed from disk")]
 
   Routers --> Pool
   Pool --> Reg --> Claude --> SDK
@@ -342,7 +335,7 @@ server/
                         # elicitation, reset, usage, ui-state
   session-manager.ts    # multi-session pool, provider wiring, WS fan-out, idle GC
   session-pump.ts       # drains each provider stream → history ring + subscribers + task state
-  providers/            # AgentProvider interface + registry; claude provider wraps the SDK Query
+  providers/            # AgentProvider interface + registry; native/ is the in-process agent loop
   permission-broker.ts  # parks canUseTool requests until the client decides
   elicitation-broker.ts # MCP OAuth elicitation requests
   user-dialog-broker.ts # user dialogs (refusal-fallback prompt)
@@ -426,7 +419,7 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/) (`ty
 
 **This is an unofficial, community-built project.** It is not affiliated with, endorsed by, or sponsored by Anthropic. "Claude" and "Claude Code" are trademarks of Anthropic PBC. You are responsible for ensuring your use complies with Anthropic's terms of service and any applicable usage policies.
 
-Your `authToken` is stored in `~/.claude-react-web/config.json` on your own machine. It is injected into the local SDK subprocess, and is also sent as a Bearer token from the server to the `baseUrl` you configure, for the server's own auxiliary API calls: session recaps, AI commit messages, compaction summaries, the auto-classifier, the App Plugin `ai.request` broker, and the settings connection test. It goes nowhere you have not configured.
+Your `authToken` is stored in `~/.claude-react-web/config.json` on your own machine. It is sent as a Bearer token from the server to the `baseUrl` you configure — for agent turns and for the server's auxiliary API calls: session recaps, AI commit messages, compaction summaries, the auto-classifier, the App Plugin `ai.request` broker, and the settings connection test. It goes nowhere you have not configured.
 
 ## Changelog
 

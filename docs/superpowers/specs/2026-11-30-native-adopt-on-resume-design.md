@@ -1,7 +1,7 @@
 # Native adopt-on-resume design (native-only plan Phase 3b)
 
 > 2026-11-30. Decision record: the
-> [native-only provider removal plan](../../../.agents/notes/proposed/architecture/2026-11-30-native-only-provider-removal.md)
+> [native-only provider removal plan](../../../.agents/notes/implemented/architecture/2026-11-30-native-only-provider-removal.md)
 > Phase 0 verdict — lazy adopt-on-resume, the DSH read/write-split precedent
 > (read open migrates in memory, write open publishes a non-overwriting
 > successor, lossless-by-refusal). This spec is the implementation design.

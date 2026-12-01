@@ -10,7 +10,7 @@ core is neutral. The residual was ~29 production files outside the claude
 provider importing `@anthropic-ai/claude-agent-sdk` type-only (the
 `SDKMessage` union hub `agent-message.ts`, `Options`, permissions, MCP config
 shapes, elicitation/dialog callbacks, spawn types). Phase 2 (route a) of the
-[native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+[native-only provider removal](2026-11-30-native-only-provider-removal.md)
 internalizes that surface so the package can drop out with the provider in
 Phase 4 — without changing a single wire or disk shape.
 
@@ -112,7 +112,7 @@ decision, and the vendored headers say so. What this knowingly carries:
 
 ## Related
 
-- [Native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+- [Native-only provider removal](2026-11-30-native-only-provider-removal.md)
   — the plan this is Phase 2 of.
 - [First-party tool servers off the SDK](2026-11-30-sdk-tools-inprocess-hosting.md)
   — Phase 1, the runtime-import half.

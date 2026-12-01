@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-The [native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+The [native-only provider removal](../architecture/2026-11-30-native-only-provider-removal.md)
 deletes the claude provider in Phase 4; existing claude sessions (CLI JSONL
 under `~/.claude/projects`) must survive. The Phase 0 verdict chose **lazy
 adopt-on-resume** (the DSH read/write-split precedent): convert only what is
@@ -126,7 +126,7 @@ manager + session-log suites pass; typecheck green.
 
 ## Related
 
-- [Native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+- [Native-only provider removal](../architecture/2026-11-30-native-only-provider-removal.md)
   — Phase 3b of the plan.
 - [Design spec](../../../../docs/superpowers/specs/2026-11-30-native-adopt-on-resume-design.md)
   — the mapping table and resolved implementation decisions.

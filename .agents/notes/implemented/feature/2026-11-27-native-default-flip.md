@@ -232,7 +232,7 @@ the settings plugins tab (untouched).
   plugins tab lock and every other gate stand.
 - [Native structured output](2026-11-26-native-structured-output.md) (G2) —
   its deferred live-panel routing and budget omission are activated here.
-- [Native-only provider removal](../../proposed/architecture/2026-11-30-native-only-provider-removal.md)
+- [Native-only provider removal](../architecture/2026-11-30-native-only-provider-removal.md)
   (Phase 4, 2026-12-01) — supersedes the auth-aware default:
   `effectiveDefaultProvider()` now returns `native` unconditionally, the dialog
   preselect + provider picker are removed (the dialog omits `provider`), the
