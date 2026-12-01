@@ -2913,6 +2913,25 @@ button.file-card-main:hover {
   font-weight: 600;
 }
 
+/* In the composer, an atomic chip must SHOW when it is part of the selection.
+   The base `user-select: none` suppresses the native highlight entirely, so a
+   selection sweeping across a chip lit up the surrounding text but left the
+   chip looking untouched (and kept it out of `selection.toString()`). Switch
+   the editor's chips to `user-select: all` — the whole chip selects as one unit
+   (matching its atomic Backspace / arrow-cross semantics) — and paint a themed
+   highlight so the selected state is unmistakable. Scoped to `.rich-prompt` so
+   sent-message chips keep their inert, copy-skipping base behavior. Applies to
+   every composer chip kind (quote / paste / mention) alike. */
+.rich-prompt .chip-inline {
+  user-select: all;
+}
+
+.rich-prompt .chip-inline::selection,
+.rich-prompt .chip-inline *::selection {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 /* @file/@folder mention chip inline in a sent user message. Same surface
    vocabulary as the file chip above; mono + smaller so the `@path` token reads
    as a reference inside the prose. The button variant (a resource link context
