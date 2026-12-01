@@ -21,10 +21,13 @@ import type { DraftFile } from '../hooks/useFileDrafts'
 import { selectionOffsets, placeCaretIn, pasteAtCaret } from './richPromptApi'
 import { RichPromptInput, type RichPromptHandle } from './RichPromptInput'
 import { AnimatedCollapse } from './AnimatedCollapse'
-import type { PastedImage, SlashCommand } from '../types'
+import type { PastedImage, SessionInfo, SlashCommand } from '../types'
 import { CommandPicker, pickerFlatCommands } from './CommandPicker'
 import { atWordBefore } from './richPromptCaret'
 import { formatFileMention } from '../../shared/file-mention'
+import { formatSessionMention } from '../../shared/session-mention'
+import { api } from '../hooks/useApi'
+import type { AtPickerRow } from './at-picker-rows'
 import { useFileSearch, type FileSearchResult } from '../hooks/useFileSearch'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { Markdown } from './Markdown'
@@ -429,30 +432,83 @@ export const Composer = memo(function Composer({
 
   // ---- @ file/folder picker: search, flat order, settle/drill/dismiss ----
   const fileSearch = useFileSearch(sessionId ?? null, atQuery, atPickerOpen)
-  /** The picker's flat render/nav order: folders first, then files. An open
+  /** Sessions are loaded once per composer lifetime, on the first `@`. A failed
+   *  load resets the latch so a later `@` retries; the picker degrades to
+   *  file-only rather than blocking on a broken /sessions. */
+  const [sessionRows, setSessionRows] = useState<SessionInfo[] | null>(null)
+  const sessionsLatchRef = useRef(false)
+  useEffect(() => {
+    if (!atPickerOpen || sessionsLatchRef.current) return
+    sessionsLatchRef.current = true
+    let cancelled = false
+    void api.get<{ sessions: SessionInfo[] }>('/sessions')
+      .then((res) => { if (!cancelled) setSessionRows(res.sessions ?? []) })
+      .catch(() => { sessionsLatchRef.current = false; if (!cancelled) setSessionRows(null) })
+    return () => { cancelled = true }
+  }, [atPickerOpen])
+
+  /** Session candidates: excluding the current one (self-reference buys nothing),
+   *  filtered locally by title/cwd. A quoted span or a trailing-slash drill is a
+   *  FILE scope, so sessions stay out of both. */
+  const sessionAtRows = useMemo<AtPickerRow[]>(() => {
+    if ((atQuoted && !atQuery.endsWith('/')) || atQuery.endsWith('/')) return []
+    const q = atQuery.toLowerCase()
+    return (sessionRows ?? [])
+      .filter((s) => s.id !== sessionId)
+      .filter((s) =>
+        q === '' ||
+        (s.title ?? '').toLowerCase().includes(q) ||
+        (s.cwd ?? '').toLowerCase().includes(q))
+      .map((s) => {
+        const title = (s.title ?? '').trim()
+        return {
+          kind: 'session' as const,
+          id: s.id,
+          label: title !== '' ? title : `Session ${s.id.slice(0, 8)}`,
+          subtitle: s.cwd,
+        }
+      })
+  }, [sessionRows, atQuery, atQuoted, sessionId])
+
+  /** The picker's flat render/nav order: sessions, folders, then files. An open
    *  quoted span that is not a trailing-slash drill restricts to files. The
    *  keyboard-selected index resolves against THIS order (CommandPicker parity). */
-  const atFlat = useMemo(() => {
+  const atRows = useMemo<AtPickerRow[]>(() => {
     const visible = atQuoted && !atQuery.endsWith('/')
       ? fileSearch.results.filter((r) => !r.dir)
       : fileSearch.results
-    return [...visible.filter((r) => r.dir), ...visible.filter((r) => !r.dir)]
-  }, [fileSearch.results, atQuoted, atQuery])
+    const fileRows: AtPickerRow[] = [
+      ...visible.filter((r) => r.dir),
+      ...visible.filter((r) => !r.dir),
+    ].map((result) => ({ kind: 'file', result }))
+    return [...sessionAtRows, ...fileRows]
+  }, [fileSearch.results, atQuoted, atQuery, sessionAtRows])
 
-  /** Settle a candidate: splice the canonical mention + a trailing space so the
-   *  caret lands past its end and the chip forms immediately (Task 2 gate). */
-  const settleAtResult = useCallback((r: FileSearchResult) => {
+  // Keep the highlight in range when rows shrink (a typed query narrows the
+  // candidate list between keystrokes); Enter must settle what is highlighted.
+  useEffect(() => {
+    if (atIndex >= atRows.length) setAtIndex(0)
+  }, [atRows.length, atIndex])
+
+  /** Settle a candidate: splice the canonical token + a trailing space so the
+   *  caret lands past its end and the chip forms immediately (Task 2 gate).
+   *  Session tokens are structured (`@[Label](claude-session:…)`) and go through
+   *  the same handle splice; the label is display-only. */
+  const settleAt = useCallback((row: AtPickerRow) => {
     const h = editorRef.current as unknown as RichPromptHandle | null
     if (!h) return
-    h.replaceAtWord(formatFileMention(r.path, r.dir) + ' ')
+    const token = row.kind === 'session'
+      ? formatSessionMention({ id: row.id, label: row.label })
+      : formatFileMention(row.result.path, row.result.dir)
+    h.replaceAtWord(token + ' ')
     setAtPickerOpen(false)
     atDismissedQueryRef.current = null
   }, [])
 
   const confirmAtPicker = useCallback(() => {
-    const r = atFlat[atIndex]
-    if (r) settleAtResult(r)
-  }, [atFlat, atIndex, settleAtResult])
+    const row = atRows[atIndex]
+    if (row) settleAt(row)
+  }, [atRows, atIndex, settleAt])
 
   /** Drill into a folder: splice the editable open `@dir/` form. replaceAtWord
    *  restores the caret and its onChange re-scans it, so the picker stays open
@@ -1259,15 +1315,15 @@ export const Composer = memo(function Composer({
                   return
                 }
               }
-              // @ file/folder picker routing (mirrors the slash block). The
-              // editor keeps focus; arrows wrap, Enter settles (or sends when
-              // the search settled empty), Tab drills a folder / settles a
-              // file, Shift+Tab and Escape dismiss.
+              // @ session/file/folder picker routing (mirrors the slash block).
+              // The editor keeps focus; arrows wrap, Enter settles (or sends when
+              // the candidate list settled empty), Tab drills a folder / settles a
+              // file or session, Shift+Tab and Escape dismiss.
               if (atPickerOpen) {
                 if (e.key === 'ArrowUp' && !e.ctrlKey && !e.metaKey) {
                   e.preventDefault()
                   setAtIndex((i) => {
-                    const n = atFlat.length
+                    const n = atRows.length
                     if (n <= 1) return 0
                     return i > 0 ? i - 1 : n - 1
                   })
@@ -1276,7 +1332,7 @@ export const Composer = memo(function Composer({
                 if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey) {
                   e.preventDefault()
                   setAtIndex((i) => {
-                    const n = atFlat.length
+                    const n = atRows.length
                     if (n <= 1) return 0
                     return i < n - 1 ? i + 1 : 0
                   })
@@ -1292,7 +1348,7 @@ export const Composer = memo(function Composer({
                   // a half-formed query, and stale-visible rows still settle.
                   if (
                     !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing &&
-                    atFlat[atIndex] == null && !fileSearch.loading &&
+                    atRows[atIndex] == null && !fileSearch.loading &&
                     (atQuery === '' || fileSearch.settledQuery === atQuery)
                   ) {
                     // Own the close here: the editor's Enter handler sends
@@ -1312,9 +1368,9 @@ export const Composer = memo(function Composer({
                     dismissAtPicker()
                     return
                   }
-                  const r = atFlat[atIndex]
-                  if (r?.dir) drillAtResult(r)
-                  else if (r) settleAtResult(r)
+                  const row = atRows[atIndex]
+                  if (row?.kind === 'file' && row.result.dir) drillAtResult(row.result)
+                  else if (row) settleAt(row)
                   return
                 }
                 if (e.key === 'Escape') {
@@ -1378,12 +1434,12 @@ export const Composer = memo(function Composer({
         {atPickerOpen && (
           <Suspense fallback={null}>
             <FilePicker
-              results={atFlat}
+              rows={atRows}
               loading={fileSearch.loading}
               query={atQuery}
               selectedIndex={atIndex}
               anchorRef={editorRef}
-              onPick={settleAtResult}
+              onPick={settleAt}
               onDrill={drillAtResult}
               onClose={dismissAtPicker}
             />

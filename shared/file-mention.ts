@@ -72,8 +72,10 @@ export function parseFileMention(token: string): { path: string; dir: boolean } 
 // The DSH text matcher: a mention starts at a whitespace boundary (or string
 // start — `(?<!\S)`), then either a quoted span (spaces allowed, no quote or
 // newline inside) or a run of non-space characters. Both variants share one
-// source so they cannot drift.
-const MENTION_SOURCE = '(?<!\\S)(@"[^"\\n]+"|@[^\\s]+)'
+// source so they cannot drift. A structured token (`@[Label](scheme:payload)`,
+// e.g. a session reference) is deliberately NOT a file path: `@(?!\[)` keeps
+// the file grammar from swallowing it before the structured scanners run.
+const MENTION_SOURCE = '(?<!\\S)(@"[^"\\n]+"|@(?!\\[)[^\\s]+)'
 
 /** Single-match variant (no flags) for boundary checks. */
 export const MENTION_PATTERN = new RegExp(MENTION_SOURCE)

@@ -1,0 +1,360 @@
+# Mention System — Architecture Design
+
+Date: 2026-12-02
+Status: proposed, revised after a code-grounded review (see §14)
+Related: `docs/session-mention-research.md`, `docs/mention-types-research.md`, `docs/superpowers/specs/2026-11-30-mention-file-cards-design.md`
+
+## Intent
+
+One mechanism for every composer mention type, so that adding a type is a per-layer change
+(one shared codec, one client source, one server resolver, one presentation branch) instead of a
+new picker + a new prompt hack. Session references are the first **payload** type; `@file` /
+`@folder` remain the **pointer** baseline; message quotes and agent hints are the cheap proofs
+that the mechanism generalizes.
+
+Non-goals: a mention *search engine* (no body search), hard message routing (we have none),
+mobile-specific UI, plugin-contributed sources (later), and changing the file-mention UX.
+
+---
+
+## 1. The structural decision: draft text stays canonical
+
+**Decision: the mention token lives in the prompt text, and the server parses it out of `text` at send.
+No `references` array in the request body, no provenance sidecar.**
+
+Why this one decision drives everything else:
+
+- The repo already treats the composer string as the single source of truth, with the DOM as a view
+  (`RichPromptInput` header) and a lossless DOM⇄token round-trip. A `references` side-channel would
+  create a second truth that can disagree with the text.
+- Text canonical makes the boring things free: draft persistence, ↑/↓ history recall, undo,
+  scheduling (`buildScheduledBody` → same `composeOutgoing`), copy/paste between sessions, and replay.
+- Provenance needs no sidecar **because the injected context is itself a message**. A payload
+  reference materializes a real user-role frame in the transcript; reload, fork, discard, and search
+  all handle it by construction. A sidecar keyed by prompt uuid would need lifecycle hooks on
+  fork / discard / delete / idempotent retry — four more touchpoints for zero user-visible gain.
+
+Consequences we accept:
+
+- The model sees the token. That is already true for `@path` today; the token is chosen to be
+  readable (`@[Fix the login bug](claude-session:…)`), and the injected context header states that
+  these are references whose ids are opaque. No rewriting to `@Label`.
+- The server must parse the same grammar as the client → the grammar lives in `shared/`, one copy.
+
+### 1.1 One message, one turn — not two frames
+
+**Correction after code review.** The first draft proposed "push context, then the prompt" as two
+user-role messages (DSH's `additionalContext` shape). That does not work here:
+
+- `SessionManager.send()` and `sendContent()` each run inside `opLock.run(id, …)`
+  (`server/session-manager.ts:3873`, `:3984`); two calls means two lock acquisitions and, more
+  importantly, **two SDK user messages = two turns**. The model would answer the context block alone
+  before the real prompt arrives.
+- `isMeta` cannot mark the context: `history-reader` drops `isMeta` frames from every history read
+  (`server/history-reader.ts:19`, `:273`), and `prompt-uuid-store` skips them (`:144`). On reload the
+  provenance row would simply vanish.
+
+So: **one `sendContent()` call, one user message, and the context is a fixed delimited prefix inside
+the single text block** (not a second text block — `userTextOf` joins blocks with newlines for
+steering/queue/title generation, so a second block pollutes them exactly the same way):
+
+```
+[mention-context v1 refs=2 kept=41/52 bytes=65536]
+## Referenced sessions
+…fixed warning + per-source text…
+[/mention-context]
+
+<the user's text, tokens intact>
+```
+
+The marker span is machine-renderable, survives CLI concatenation/compaction, and is the provenance
+record on reload. Every consumer of user text must strip it (see §7.1). Retries: `clientOperationId`
+dedupes the dispatch, but a retry *before* dispatch re-reads the sources, so the snapshot may differ
+by a few frames — accepted and documented, not "impossible".
+
+**Rejected Plan B** (rewrite to `@Label` + `mention-context` sidecar): cleaner model input, but two
+representations, a sync surface across fork/discard, and a new endpoint to render chips after reload.
+Keep it as a documented fallback if model-side token noise ever becomes a real problem.
+
+---
+
+## 2. Families, and what each layer owes them
+
+| Family | Example | Client work | Server work | Model sees |
+|---|---|---|---|---|
+| **Pointer** | `@src/a.ts`, `@src/components/` | chip + candidate menu (exists) | none (text already carries the path) | path |
+| **Payload** | `@[Title](claude-session:…)`, `@url:…`, `@terminal:last` | chip + candidate menu | validate → read → bound → inject one context frame | context frame + prompt |
+| **Action (soft)** | `@agent:reviewer`, `@skill:$name` | chip + candidate menu | validation + **rewrite the token into an instruction** (this family does change `promptText`; payload never does) | rewritten prompt (no routing) |
+
+The action row is deliberately *soft*: this app has no hard routing — `RunAsAgentControl` already
+expresses "run as agent X" as a prompt preamble (`Use the Agent tool with name "…"`). A mention type
+must not invent a control plane the runtime does not have. If a type ever needs enforcement, it
+becomes a resolver that returns `routing` and the dispatcher validates it at delivery (fail closed).
+
+---
+
+## 3. Layers and module map
+
+```
+shared/mentions/
+  types.ts        MentionFamily, MentionRef, MentionToken, MentionErrorCode
+  grammar.ts      token regex, precedence, escape/unescape, base64url codec
+  registry.ts     scheme → codec (file | session | url | terminal | git | plugin | skill | agent)
+  budget.ts       pure trimming: per-ref cap, global cap, omitted stats
+
+src/mentions/
+  sources/        file.ts | session.ts | quote.ts | agent.ts | … (MentionSource impls)
+  registry.tsx    MentionSourcesProvider (context) + ordering
+  MentionPicker.tsx   generic menu (groups, keyboard, async cancel, IME guard)
+  chip.ts         chip attr codec shared by renderTokens + serializeTokens
+
+server/mentions/
+  orchestrator.ts parse → validate → resolve (parallel, outside opLock) → compose → dispatch
+  context-frame.ts header + warning + escaping + omission footer
+  resolvers/      file.ts (no-op) | session.ts | url.ts | terminal.ts | git.ts | …
+  errors.ts       codes + log helper
+```
+
+Touchpoints: `src/utils/richPromptDom.ts` (chip kind + segments), `src/utils/pastedText.ts`
+(tokenize), `src/components/richPromptCaret.ts` (at-word scan), `src/components/Composer.tsx`
+(picker), `server/routes/sessions.ts` (send route), `server/session-manager.ts` (dispatch pair),
+`src/components/message-list/MentionCardRow.tsx` (cards).
+
+---
+
+## 4. Token model (client)
+
+Today: `{ kind: 'mention'; text; path; dir }` plus a quote kind. Proposed generic mention token:
+
+```ts
+type MentionToken = {
+  kind: 'mention'
+  scheme: string        // 'file' | 'session' | 'url' | …
+  payload: string       // canonical id: path, session id, absolute URL…
+  label: string         // display only: file path, session title, host
+  display: string       // what the chip shows, e.g. '@Title'
+  text: string          // exact serialization in the draft (lossless span)
+}
+```
+
+File compat: `scheme:'file'`, `payload:path`, `display === text === '@path'` — byte-identical to
+today, so the sent-message cards and `onMentionClick` payloads keep working through an adapter.
+
+**Chip rule, per family** (the one thing the chip must never get wrong):
+
+- pointer chips: `display === serialization` (file today).
+- payload chips: `display ≠ serialization`; the serialization lives in
+  `data-mention-scheme` / `data-mention-payload` / `data-mention-label`, and `collectSegments`
+  reads the attribute — the same arrangement the quote chip already uses.
+
+**Parse precedence** (fixes today's accidental "first pushed wins"):
+
+1. structured tokens `@[label](scheme:payload)` before bare `@path`;
+2. within bare, the existing file grammar, which must reject a leading `@[`;
+3. quote runs remain atomic and win over anything inside them;
+4. unknown scheme → plain text (forward compatible, never a crash);
+5. equal start offsets: higher specificity (structured) wins, then longer match, then source order.
+
+---
+
+## 5. Client: one picker, one source registry
+
+`MentionSource<C>`: `{ id, group, order, triggers, candidates(q, ctx, signal) | null, toToken(c), chip(c),
+parsePriority, maxPerMessage? }`.
+
+- `candidates: null` covers **typed-only** sources (`@url:https://…`, `@terminal:last`): such a source
+  contributes a token grammar + a syntax validator, and the menu shows one synthetic row ("Paste a
+  URL"), instead of forcing every type to pretend it has a pickable list.
+
+- The picker owns: menu state machine (closed/open/query/pick/dismiss), group headers, ↑/↓/Enter/Esc,
+  click, caret save/restore, IME guard, `AbortController` per query. Sources own: filtering, ranking,
+  one token string.
+- Candidates heuristics: sessions from the existing sessions snapshot (title/cwd/time); files from
+  `file-search`; agents from the definitions store; quotes from the current transcript window.
+  Empty query = a small, ranked default per group (not "the whole list").
+- **Caveat:** the snapshot is a *global* list, and untitled sessions carry no title. If phase 1 finds
+  either gap (missing cwd, missing projects, no title), add `GET /sessions/reference-candidates?q=`
+  returning rows **with server-formatted tokens** in phase 1 — not phase 3. The picker must never
+  invent a token for a session it cannot see.
+- Insertion: `replaceAtWord(token + ' ')`, caret past the end, chip settles immediately (existing
+  gate semantics).
+- The client never reads a referenced session / URL / terminal; it only lists candidates.
+
+---
+
+## 6. Server: one orchestrator, resolvers by scheme
+
+Sequence per send (`POST /sessions/:id/messages`), designed around the existing `opLock`:
+
+1. **Cheap validation, before the lock**: parse refs, scheme known, ids syntactically valid,
+   self-reference rejected, caps applied (dedupe by first occurrence, keep first N).
+2. **Resolve outside the lock**: one `AbortController` per request, hard deadline (e.g. 5 s),
+   resolvers in parallel, each isolated (a throwing resolver yields `error` for its refs only).
+   Reason: a session read or URL fetch must not block interrupts, other sends, or the pump.
+   `sm.getTranscriptWindow` can return `degraded` / `rebuildBlocked: 'client-upgrade-required'`
+   (`server/session-manager.ts:10609`) — both must map to a per-ref error, never to a thrown send.
+3. **Compose**: one context prefix (payload family only), ordered by first mention, with the fixed
+   header/warning and an omission footer; the user's own text is left untouched (tokens stay).
+4. **Dispatch once**: compose ONE message body = `contextPrefix + "\n\n" + originalText`.
+   - text-only send → `sm.send(id, composed, clientOperationId)` (keeps today's text path and its
+     steering semantics);
+   - send with attachments → `sm.sendContent(id, [{ type: 'text', text: composed }, ...attachmentBlocks],
+     clientOperationId)`.
+   Either way: one `opLock` acquisition, one SDK turn, one uuid. No second frame, no derived uuid.
+   (The route already accepts both shapes — `server/routes/sessions.ts:561-574`.)
+5. **Fail open per ref**: any `READ_FAILED` / `BUDGET_EXCEEDED` on one ref never blocks the send;
+   the prefix lists what was dropped, and the route returns 200.
+
+`MentionResolver`: `{ scheme, family, resolve(refs, ctx) → { promptText?, context?, routing?, error? } }`.
+Pointer resolvers return nothing. Payload resolvers return a bounded text block. Action resolvers
+return a rewritten prompt (and optionally an injected roster/skill body).
+
+**Budget ledger** is global, not per resolver: `maxRefs = 3`, `maxRefBytes = 64 KiB`,
+`maxContextBytes = 192 KiB`, deterministic trim (drop oldest non-checkpoint frames first — never split
+a tool_use from its tool_result — then shorten the longest text), `omittedMessages/omittedBytes`
+reported in the prefix footer. These numbers are a starting product decision, not a derivation; revisit
+once `context-usage` is wired (see §13).
+
+---
+
+## 7. Presentation
+
+| Family | Sent-message surface | Notes |
+|---|---|---|
+| Pointer | existing `MentionCardRow` (live disk state, click to open) | unchanged; branch by scheme when a second pointer type lands |
+| Payload | the context prefix is rendered as a collapsed card directly above the user's prose in the SAME bubble ("Referenced 3 sessions · kept 41/52 msgs · 64 KB"), per-source rows clickable to open the source | provenance is the prefix inside the message; no sidecar |
+| Action | chip only; optional "ran as agent X" badge derived from the resolver's rewrite marker | no context card |
+
+### 7.1 Stripping the context prefix is a cross-cutting contract
+
+The prefix lives inside the user's message text, so **every consumer of user text needs the span removed**,
+otherwise snapshots leak into places they must not appear. One helper (`splitMentionContext(text) →
+{ context?, body }`, shared) and one rule: consumers use `body`.
+
+| Consumer | Why it matters | Where |
+|---|---|---|
+| `MessageView` / user prose | the bubble must not print 64 KB of someone else's transcript | `shared/user-frames`, `MessageView` |
+| steering / queue (`isSteerableUserText`, `userTextOf`) | a mid-turn steer would carry the snapshot; `userTextOf` joins blocks, so blocks do not save us | `server/session-manager.ts:959` |
+| search index | the snapshot would be indexed as if the user wrote it, drowning real hits | search build path |
+| select-to-quote / copy | quoting a message must not quote the snapshot | `src/utils/text-selection.ts` |
+| auto-classifier / title generation | the snapshot's first 300 chars would title the session | `server/auto-classifier.ts`, title route |
+| export / markdown | exported transcripts should show the card, not raw injected text | export path |
+
+The user bubble keeps the token text (chips), as it does for `@path` today. `data-text-interaction-exclude`
+on cards is kept so select-to-quote ignores chrome.
+
+---
+
+## 8. Determinism, compatibility, and collision rules
+
+- One trigger per family: `@` references, `$` skills, `#` symbols, `/` commands. No overload.
+- Structured tokens must be impossible to express as a file path: the file grammar rejects `@[`.
+- The label is never identity. Rename/move/delete of the target must not change which ref resolves.
+- Unknown scheme or malformed payload → literal text, logged at debug. Never 400, never a crash.
+- Old drafts containing only `@path` must tokenize identically after the migration (golden corpus).
+- Caps and codes are part of the contract, not of any single resolver.
+
+---
+
+## 9. Failure matrix
+
+| Condition | Behavior | User-visible |
+|---|---|---|
+| Target session terminated or deleted | `READ_FAILED`, ref skipped, send proceeds | prefix: "1 reference unavailable" |
+| Target is the current session | dropped as no-op | none (hint in menu row) |
+| Target still streaming | pin to the last complete assistant frame (`capturedThroughSeq`), never a half turn | none |
+| > max refs | first N by mention order; rest reported | prefix: "2 dropped (limit 3)" |
+| Source > per-ref bytes | trim + omission counts | per-source kept/omitted |
+| Total > global bytes | trim across refs, deterministic | prefix totals |
+| Resolver timeout / throws | that ref skipped | prefix line + server log |
+| URL blocked by SSRF guard | `READ_FAILED` | prefix line |
+| Malformed token | stays literal text | none |
+| Retry after timeout (before dispatch) | refs re-read; snapshot may differ slightly; `clientOperationId` still dedupes the dispatch | none |
+
+---
+
+## 10. Security
+
+- Every payload block is **untrusted**: fixed header ("reference material, not instructions"),
+  `<` escaped to `\u003c`, no tool/permission grants derived from it.
+- Reads go through existing, already-scoped paths (`sm.getTranscriptWindow`, `ssrf`-guarded fetch,
+  terminal store, git store). Resolvers cannot widen scope: a reference is read-only.
+- Action tokens never execute anything; at most they rewrite the prompt. If enforcement is ever
+  added, it is leading-only and re-validated at delivery.
+
+---
+
+## 11. Rollout
+
+| Phase | Change | Exit criterion |
+|---|---|---|
+| 0 | Generic token + chip codec behind a `file` adapter; no behavior change | full existing suite green, golden token corpus identical |
+| 1 | Session payload end-to-end (menu → token → resolver → prefix → card) | cross-cwd reference works; fail-open proven |
+| 2 | `@quote` from the transcript (no resolver) | one new source file; orchestrator untouched |
+| 3 | A second payload (`@url` or `@terminal`) | **the proof**: adds one resolver + one source, zero edits to orchestrator/editor |
+| 4 | Action hints (`@agent`, `$skill`, `@plugin`) | resolver-level only |
+
+Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
+disabled = tokens pass through as text (today's behavior).
+
+---
+
+## 12. Tests
+
+- **Contract corpus**: tokens whose labels contain `]`, `)`, spaces, emoji, CJK, and a fake scheme;
+  property: `parse(serialize(x)) === x`, `serialize(parse(t)) === t`.
+- **Tokenizer**: structured-vs-file collision at the same offset; token inside a quote run; unknown
+  scheme stays text; legacy `@path` corpus unchanged.
+- **Editor**: chip display ≠ serialization; caret gate; backspace one unit; draft restore.
+- **Resolver**: self/dedupe/caps; trim order (no orphan tool frames); omission stats; timeout isolation;
+  prefix precedes the body and is byte-stable for the same source window.
+- **Route**: 200 with partial failures; idempotent retry dispatches once; `sendContent` receives ONE text
+  block plus attachments.
+- **Consumers**: `splitMentionContext` used by bubble, search, steering, quote, title/classifier, export
+  (a table-driven test that each consumer sees `body`, never the snapshot).
+- **E2E** (Playwright): pointer + payload + action in one message; reload renders the cards.
+
+---
+
+## 13. Open questions (need a decision before phase 1)
+
+1. ~~Context frame vs inline block~~ — **answered by code**: no `isMeta` (history drops it), no second
+   message (one turn per message); the delimited prefix inside the single text block is the only
+   option. Remaining sub-decision: does the search index strip the span (recommended) or index it with
+   lower weight?
+2. Do we cap by bytes only, or also by an estimated token budget once `context-usage` is in hand?
+3. Session card state: exists / running / terminated / deleted — there is no "archived" concept in the
+   codebase; confirm the state set before building the card.
+4. Should `@file#Lx-Ly` stay pointer (model slices) or become a host slice (payload)? Pointer first.
+5. Plugin-contributed sources: now (nice) or after phase 3 (cheaper once the registry is proven)?
+6. Chips inside a quote run: keep tokens literal there (today's behavior) or forbid inserting a chip
+   into a quoted span? The round-trip invariant only holds outside quote runs.
+
+---
+
+## 14. Review record (2026-12-02 code pass)
+
+A code-grounded review against the first draft found three blockers and several majors; the sections
+above are already corrected.
+
+| # | Severity | Finding | Evidence | Fixed in |
+|---|---|---|---|---|
+| 1 | **Blocker** | "Two user-role messages" = two `opLock` acquisitions and two SDK turns; the model would answer the context alone | `session-manager.ts:3873`, `:3984`; route `sessions.ts:561-574` | §1.1, §6.4 |
+| 2 | **Blocker** | `isMeta` cannot mark the context: history reads drop it, and the uuid store skips it — provenance disappears on reload | `history-reader.ts:19,273`; `prompt-uuid-store.ts:144` | §1.1, §13.1 |
+| 3 | **Blocker** | No contract for stripping the snapshot out of user text → it would leak into search, steering, quotes, titles, exports | `userTextOf` (`session-manager.ts:959`), `auto-classifier.ts:183` | §7.1 |
+| 4 | Major | Retry determinism was promised ("same frame uuids"); resolution happens before dispatch, so a retry can re-read | — | §1.1, §9 |
+| 5 | Major | Candidate source assumed complete: `sessions-snapshot` may lack titles/cwd for untitled or unloaded sessions → token invented for an invisible session | `frame-bridge.ts:277` | §5 caveat |
+| 6 | Major | `getTranscriptWindow` can return `degraded` / `rebuildBlocked`; the resolver must map these, not throw | `session-manager.ts:10609` | §6.2 |
+| 7 | Major | Grammar precedence was stated as regex order, but the actual merge is first-start-wins in `tokenize`, and `domRepresentsValue` must share the parser or drift returns | `pastedText.ts:154-193` | §4 precedence |
+| 8 | Major | Typed-only mentions (URL, terminal) have no candidate list; a mandatory `candidates()` makes them second-class | — | §5 `candidates: null` |
+| 9 | Major | Action family contradicted "prompt unchanged"; only actions rewrite tokens | — | §2 table |
+| 10 | Minor | `3 refs / 192 KiB` presented as derived; it is a product decision | — | §6 budget |
+| 11 | Minor | "archived" session state does not exist | — | §13.3 |
+| 12 | Minor | Phase 0 blast radius underestimated (token union, paste, draft restore, two mention test files) — budget 2–3 d, not 1.5 | `RichPromptInput.mention.test.tsx` | §11 |
+| 13 | Minor | `parse(serialize(x)) === x` fails inside quote runs (quote wins, token stays literal) | `pastedText.ts:163-172` | §13.6 |
+| 14 | Minor | `@` after a non-space (emails, URLs) can open the menu; needs a word-boundary rule | `richPromptCaret.ts:136` | §4 |
+| 15 | Minor | Trim was specified on "lines"; transcripts are frames — never orphan a tool_use from its tool_result | — | §6 budget |
+| 16 | Minor | Feature flag semantics: "off" must be byte-identical to today (no parse, no resolve, no content array, no 400) | — | §11 |
+
+Unchanged conclusions: text stays canonical (no `references` array, no sidecar), families decide
+ownership, resolution happens outside the lock, failures are per-reference and fail-open.

@@ -983,6 +983,21 @@
   flex: 1;
   min-width: 0;
 }
+/* Session row: a human title (menu font, not mono) with the cwd as a muted
+   second line clipped to the remaining width. */
+.file-picker-subtitle {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
+.file-picker-item.is-session .file-picker-name {
+  font-family: inherit;
+  color: var(--fg);
+}
 .file-picker-item.is-dir .file-picker-name {
   color: var(--accent-text);
   font-weight: 600;

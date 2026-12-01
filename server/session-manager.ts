@@ -18,6 +18,7 @@ import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd, canonicalCwd } from './cwd-equality.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { isEmptyResultFrame } from '../shared/results.js'
+import { splitMentionContext } from '../shared/session-mention.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
 import { COMPACT_SUMMARY_TIMEOUT_MS } from '../shared/compact-deadline.js'
 import type { FileAttachmentRef } from '../shared/attachments.js'
@@ -955,14 +956,18 @@ export function isSteerableUserText(msg: AnyAgentUserMessage): boolean {
 
 /** Extract the plain text of a steerable user message (string content, or
  *  text blocks joined with newlines). Callers gate on isSteerableUserText
- *  first; a non-steerable message yields the empty string. */
+ *  first; a non-steerable message yields the empty string.
+ *
+ *  The injected `[mention-context …]` prefix is stripped: a mid-turn steer must
+ *  carry the human's words, not a referenced session's snapshot (spec §7.1). */
 export function userTextOf(msg: AnyAgentUserMessage): string {
   const content = (msg as { message?: { content?: unknown } }).message?.content
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map((b) => (b as { text?: string }).text ?? '')
-    .join('\n')
+  const text = typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? content.map((b) => (b as { text?: string }).text ?? '').join('\n')
+      : ''
+  return splitMentionContext(text).body
 }
 
 interface AutoCompactPressure {

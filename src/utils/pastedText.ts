@@ -16,6 +16,7 @@
  */
 
 import { MENTION_PATTERN_G, parseFileMention } from '../../shared/file-mention'
+import { findSessionMentions } from '../../shared/session-mention'
 
 /** The grammar's quoted alternative (`@"[^"\n]+"`): a COMPLETE quoted mention.
  *  Used to tell a settled `@"…"` span from an open-quote opener fragment that the
@@ -168,6 +169,10 @@ export type PastedTextToken =
   | { kind: 'text'; text: string }
   | { kind: 'ref'; id: number; label: string }
   | { kind: 'mention'; text: string; path: string; dir: boolean }
+  /** A cross-session reference (`@[Label](claude-session:…)`). Structured and
+   *  atomic: never demoted by the caret gate, never a file path. `text` is the
+   *  exact serialization; `id` is the identity the server resolves. */
+  | { kind: 'session'; text: string; id: string; label: string }
   | { kind: 'quote'; id: number; label: string }
 
 /**
@@ -196,6 +201,21 @@ export function tokenize(text: string): PastedTextToken[] {
       index: ref.index,
       length: ref.match.length,
       token: { kind: 'quote', id: ref.id, label: ref.match },
+    })
+  }
+  // Structured session references scan FIRST: the file grammar deliberately
+  // rejects `@[` now, but keeping this first also makes the precedence explicit
+  // instead of relying on "stable sort happened to keep my push order".
+  for (const mention of findSessionMentions(text)) {
+    hits.push({
+      index: mention.index,
+      length: mention.length,
+      token: {
+        kind: 'session',
+        text: mention.text,
+        id: mention.id,
+        label: mention.label,
+      },
     })
   }
   // matchAll, not .exec/.test on the shared global regex (it carries lastIndex).

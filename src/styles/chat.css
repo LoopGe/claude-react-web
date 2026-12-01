@@ -2956,6 +2956,46 @@ button.msg-mention-chip:hover {
   background: var(--btn-hover-bg);
 }
 
+/* Cross-session reference chip: same surface as a mention chip, but its visible
+   text is a human title (prose font) rather than a mono path. Inert in the
+   transcript — the token lives in the tooltip, not in the label. */
+.session-mention-chip {
+  font-family: inherit;
+}
+
+/* Provenance card for a message that cited other sessions: the injected
+   snapshot stays collapsed here, out of the user's prose. */
+.mention-context-card {
+  margin-bottom: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  font-size: var(--fs-sm);
+}
+.mention-context-card > summary {
+  padding: var(--space-1) var(--space-2);
+  color: var(--fg-muted);
+  cursor: pointer;
+  list-style: none;
+}
+.mention-context-card > summary::-webkit-details-marker {
+  display: none;
+}
+.mention-context-card[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+.mention-context-card-body {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-2);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg-muted);
+}
+
 /* Inline prose run: text fragments + mention chips flow as one sentence. The
    fragments' markdown root and paragraphs render inline (they are prose
    pieces, not blocks); pre-wrap keeps the literal boundary whitespace the

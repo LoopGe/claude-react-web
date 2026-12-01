@@ -27,8 +27,46 @@ import { worktreePathOf } from '../session-worktree.js'
 import { imagePayloadOfMessage } from '../../shared/user-frames.js'
 import { metrics } from '../metrics.js'
 import { TASK_RESULT_PAGE_MAX_CHARS } from '../../shared/tasks.js'
+import { collectSessionReferences } from '../../shared/session-mention.js'
+import { composeSessionContext, withSessionContext } from '../session-reference.js'
+import type { ScheduledSendContentBlock } from '../../shared/scheduled-send.js'
 
 const log = createLogger('http')
+
+/** Resolve the session references a message text cites. Returns null when there
+ *  are none (the common case — no snapshot read, zero cost) or when resolution
+ *  throws: a reference is additive, so a resolver bug must never fail a send. */
+async function sessionContextFor(
+  source: SessionManager,
+  text: string,
+  targetId: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const refs = collectSessionReferences(text, { limit: 3, excludeId: targetId })
+  if (refs.length === 0) return null
+  try {
+    return await composeSessionContext(source, targetId, refs, { signal })
+  } catch (err) {
+    log.warn(`session-reference resolve failed, sending without context: ${String(err)}`)
+    return null
+  }
+}
+
+/** Prepend the composed context to the FIRST text block, leaving every other
+ *  block (images, files) untouched and in order. A content array with no text
+ *  block gets one, so the context is never silently dropped. */
+function withContextInContent(
+  content: ScheduledSendContentBlock[],
+  context: string,
+): ScheduledSendContentBlock[] {
+  const first = content.findIndex((b) => b.type === 'text')
+  if (first < 0) return [{ type: 'text', text: context }, ...content]
+  return content.map((b, i) =>
+    i === first && b.type === 'text'
+      ? { type: 'text' as const, text: withSessionContext(context, b.text) }
+      : b,
+  )
+}
 
 /** Cumulative base64 image payload of one history page. */
 function recordHistoryPageImages(messages: readonly unknown[]): void {
@@ -558,18 +596,33 @@ export function buildSessionRouter(
   })
 
   // Send user message — text or content array (multimodal).
+  //
+  // Cross-session references (`@[Label](claude-session:…)`) are resolved HERE,
+  // outside the session's opLock: the snapshot read must not hold the target's
+  // lock while it pages another session's transcript. The composed context is
+  // prepended to the FIRST text block and sent as one message — two user messages
+  // would be two SDK turns (spec §1.1).
   app.post('/sessions/:id/messages', async (c) => {
     const id = c.req.param('id')
     const body = await safeJson<{ text?: unknown; content?: unknown; clientOperationId?: unknown }>(c.req)
     const v = validateSendBody(body)
     if (!v.ok) return c.json({ error: v.error }, v.status)
     if ('content' in v.body) {
-      log.info(`POST /sessions/${id}/messages — content array with ${v.body.content.length} blocks`)
-      const accepted = await sm.sendContent(id, v.body.content, v.clientOperationId)
+      const content = v.body.content
+      const scanText = content
+        .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
+        .map((b) => b.text)
+        .join('\n')
+      const context = await sessionContextFor(sm, scanText, id, c.req.raw.signal)
+      const composed = context === null ? content : withContextInContent(content, context)
+      log.info(`POST /sessions/${id}/messages — content array with ${composed.length} blocks`)
+      const accepted = await sm.sendContent(id, composed, v.clientOperationId)
       return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
     }
-    log.info(`POST /sessions/${id}/messages — ${v.body.text.length} chars`)
-    const accepted = await sm.send(id, v.body.text, v.clientOperationId)
+    const context = await sessionContextFor(sm, v.body.text, id, c.req.raw.signal)
+    const sentText = withSessionContext(context, v.body.text)
+    log.info(`POST /sessions/${id}/messages — ${sentText.length} chars`)
+    const accepted = await sm.send(id, sentText, v.clientOperationId)
     return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
   })
 

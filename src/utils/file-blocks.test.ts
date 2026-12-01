@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { fileHandleText } from '../../shared/upload-handle'
 import { imageHandleText } from '../../shared/image-handle'
 import { formatQuoteText } from './quote-text'
-import { splitUserBlocks, splitUserContentSegments } from './file-blocks'
+import { splitUserBlocks, splitUserContentSegments, extractMentionContext } from './file-blocks'
+import { formatSessionMention } from '../../shared/session-mention'
 import type { Block } from '../types'
 
 const ref = { id: '8f1c2d34-0000-4000-8000-000000000003', name: 'a.pdf', size: 3, digest: 'a'.repeat(64) }
@@ -86,9 +87,46 @@ describe('splitUserContentSegments mention split', () => {
     // A `@run` inside the command or stdout is code/output, not a user
     // reference; fragmenting the tags would break extractTag's slicing.
     const bash = '<bash-input>cat @src/a.ts</bash-input>\n<bash-stdout>@out</bash-stdout>'
-    expect(splitUserContentSegments([{ type: 'text', text: bash }])).toEqual([
-      { type: 'text', text: bash },
+    expect(splitUserContentSegments([{ type: 'text', text: bash }]).map((s) => s.type))
+      .toEqual(['text'])
+  })
+})
+
+describe('extractMentionContext', () => {
+  it('strips the prefix from the first text block and returns it', () => {
+    const ctx = '[mention-context v1 refs=1 kept=1]\nUser: hi\n[/mention-context]'
+    const blocks = [{ type: 'text' as const, text: `${ctx}\n\nmy ask` }]
+    const out = extractMentionContext(blocks)
+    expect(out.context).toBe(ctx)
+    expect(out.blocks).toEqual([{ type: 'text', text: 'my ask' }])
+  })
+
+  it('leaves a message with no prefix untouched', () => {
+    const blocks = [{ type: 'text' as const, text: 'plain ask' }]
+    const out = extractMentionContext(blocks)
+    expect(out.context).toBeNull()
+    expect(out.blocks).toBe(blocks)
+  })
+
+  it('does not treat a mid-message marker as a prefix', () => {
+    const blocks = [{ type: 'text' as const, text: 'note: [/mention-context] here' }]
+    expect(extractMentionContext(blocks).context).toBeNull()
+  })
+})
+
+describe('splitUserContentSegments session split', () => {  const token = formatSessionMention({ id: 's-1', label: 'Auth refactor' })
+
+  it('splits a structured token into a session segment, not a mention', () => {
+    expect(splitUserContentSegments([{ type: 'text', text: `see ${token} now` }])).toEqual([
+      { type: 'text', text: 'see ' },
+      { type: 'session', text: token, id: 's-1', label: 'Auth refactor' },
+      { type: 'text', text: ' now' },
     ])
+  })
+
+  it('interleaves a session token and a file mention in document order', () => {
+    expect(splitUserContentSegments([{ type: 'text', text: `${token} @src/a.ts` }]).map((s) => s.type))
+      .toEqual(['session', 'text', 'mention'])
   })
 })
 

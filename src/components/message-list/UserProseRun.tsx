@@ -15,6 +15,7 @@ import { compileMarkdown } from '../../utils/markdown-cache'
 import type { UserContentSegment } from '../../utils/file-blocks'
 import { QuotePreview } from '../QuotePreview'
 import { UserMentionChip } from './UserMentionChip'
+import { UserSessionChip } from './UserSessionChip'
 
 export interface ProseRunItem {
   segment: UserContentSegment
@@ -77,6 +78,8 @@ export function UserProseRun({ items, searchQuery, textActive, mentionActive }: 
           active={mentionActive.has(index)}
         />,
       )
+    } else if (segment.type === 'session') {
+      out.push(<UserSessionChip key={`session-${index}`} text={segment.text} label={segment.label} />)
     } else if (segment.type === 'quote') {
       // Inert sent quote: the exact run; QuotePreview decodes the excerpt.
       out.push(<QuotePreview key={`quote-${index}`} text={segment.text} />)

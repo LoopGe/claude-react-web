@@ -17,6 +17,7 @@ import {
   tokenize,
   type PastedTextMap,
 } from './pastedText'
+import { formatSessionMention } from '../../shared/session-mention'
 
 /** Build the side map the composer holds while placeholders are in the text.
  *  Omitting the kind leaves the entry untagged — the legacy persisted shape,
@@ -713,5 +714,33 @@ describe('shouldCollapsePaste', () => {
 
   it('leaves a long-but-ordinary single line inline', () => {
     expect(shouldCollapsePaste('x'.repeat(1_000))).toBe(false)
+  })
+})
+
+describe('tokenize session references', () => {
+  const token = (id: string, label: string) => formatSessionMention({ id, label })
+
+  it('splits a structured token into its own kind, not a file mention', () => {
+    expect(tokenize(`see ${token('s1', 'Auth refactor')} now`)).toEqual([
+      { kind: 'text', text: 'see ' },
+      { kind: 'session', text: token('s1', 'Auth refactor'), id: 's1', label: 'Auth refactor' },
+      { kind: 'text', text: ' now' },
+    ])
+  })
+
+  it('is lossless through joinTokens', () => {
+    const text = `a ${token('s1', 'One')} b @src/x.ts ${token('s2', '[two] 100%')}`
+    expect(joinTokens(tokenize(text))).toBe(text)
+  })
+
+  it('keeps a following file mention as a file mention', () => {
+    const text = `${token('s1', 'One')} @src/a.ts`
+    expect(tokenize(text).map((t) => t.kind)).toEqual(['session', 'text', 'mention'])
+  })
+
+  it('leaves an undecodable structured token as literal text', () => {
+    expect(tokenize('x @[Bad](claude-session:%%%) y')).toEqual([
+      { kind: 'text', text: 'x @[Bad](claude-session:%%%) y' },
+    ])
   })
 })

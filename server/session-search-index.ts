@@ -15,6 +15,7 @@ import { extractMessageSearchSegments } from '../shared/search/extract.js'
 import { countMessageSearchMatches, locateMessageSearchMatch, type MessageSearchSegment } from '../shared/search/segments.js'
 import { shouldHideByDefault } from '../shared/message-visibility.js'
 import { userMessageHasToolResult } from '../shared/user-frames.js'
+import { splitMentionContext } from '../shared/session-mention.js'
 import type { TranscriptPageMessage, TranscriptPageResponse } from '../shared/transcript-page.js'
 import type {
   SessionSearchHit,
@@ -156,7 +157,15 @@ function consume(state: IndexState, messages: readonly TranscriptPageMessage[]):
       }
     }
 
-    const segments = extractMessageSearchSegments(msg as Parameters<typeof extractMessageSearchSegments>[0])
+    const rawSegments = extractMessageSearchSegments(msg as Parameters<typeof extractMessageSearchSegments>[0])
+    // The injected `[mention-context …]` prefix is not the user's prose: strip it
+    // before indexing, or a referenced session's transcript becomes searchable
+    // as if the user wrote it (spec §7.1).
+    const segments = rawSegments.map((segment) =>
+      segment.type === 'text'
+        ? { ...segment, text: splitMentionContext(segment.text).body }
+        : segment,
+    )
     if (isRealUserPrompt(msg)) {
       state.turn.turnNo += 1
       state.turn.turnSeq = entry.seq
