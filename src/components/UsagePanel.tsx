@@ -20,7 +20,7 @@ import {
 } from '../../shared/usage'
 import { ACCOUNT_PROVIDER_LABELS, type AccountInfoData } from '../../shared/account-info'
 import { clamp } from '../utils/clamp'
-import { RequiresCliNotice } from './RequiresCliNotice'
+import { LockedFeatureNotice } from './LockedFeatureNotice'
 
 interface Props {
   sessionId: string
@@ -30,7 +30,7 @@ interface Props {
   account?: AccountInfoData | null
   /** Capability projection (SessionInfo.accountInfoSupported). Explicit
    *  false = the provider has no account/plan surface: the Account section
-   *  shows the requires-CLI notice instead of rows. Undefined (legacy
+   *  shows the locked-feature notice instead of rows. Undefined (legacy
    *  frames) keeps the rows-when-present behavior. */
   accountInfoSupported?: boolean
   loading: boolean
@@ -224,7 +224,7 @@ export const UsagePanel = memo(function UsagePanel({
           {accountInfoSupported === false ? (
             <section className="usage-section usage-account">
               <h3 className="usage-section-title">Account</h3>
-              <RequiresCliNotice />
+              <LockedFeatureNotice />
             </section>
           ) : accountRows.length > 0 && (
             <section className="usage-section usage-account">

@@ -25,9 +25,8 @@ import type { FirstPartyToolStatus } from '../../shared/first-party'
 // The component renders null when no row has anything to show, so callers
 // without MCP/plugins or resolvable built-ins keep the plain empty state.
 //
-// MCP names are the host-injected spawn set only — CLI-discovered servers
-// (user/project scope) never travel in this field, so the row honestly
-// represents what this app injected rather than everything the CLI sees.
+// MCP names are the host-injected spawn set only, so the row honestly
+// represents what this app injected rather than every server reachable.
 //
 // Freshness is row-asymmetric by design: the MCP row tracks the live session
 // snapshot (dynamic setMcpServers updates mcpServerNames), built-ins re-read

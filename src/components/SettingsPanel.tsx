@@ -36,7 +36,7 @@ import { ErrorBoundary } from './ErrorBoundary'
 import { useExitPresence } from '../hooks/useExitPresence'
 import { AnimatedCollapse, AnimatedDetails } from './AnimatedCollapse'
 import { HooksPanel } from './HooksPanel'
-import { RequiresCliNotice } from './RequiresCliNotice'
+import { LockedFeatureNotice } from './LockedFeatureNotice'
 import { UsagePanel } from './UsagePanel'
 import { DiagnosticsPanel } from './DiagnosticsPanel'
 import { PerformancePanel } from './PerformancePanel'
@@ -248,7 +248,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // Locked-feature gates: each surface reads its own capability boolean
   // projected from the provider registry into SessionInfo. `!== false` keeps
   // legacy frames (booleans undefined) claude-compatible; explicit false
-  // shows the surface locked with a RequiresCliNotice instead of hiding it.
+  // shows the surface locked with a LockedFeatureNotice instead of hiding it.
   const pluginsSupported = session.pluginsSupported !== false
   const hooksSupported = session.hooksSupported !== false
 
@@ -626,7 +626,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // Dormant sessions have no live Query (setMemorySettings 404s), so the
   // controls are disabled until resumed. A provider without the memory
   // pipeline (memorySupported === false) locks them permanently — the
-  // section stays visible with a RequiresCliNotice.
+  // section stays visible with a LockedFeatureNotice.
   const memoryLocked = session.memorySupported === false
   const memoryDisabled = busy || session.terminated || !session.running || memoryLocked
 
@@ -860,35 +860,25 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   }, [effectiveMcp, mcpOverride])
 
   // Partition the effective list into the provenance boxes rendered on the
-  // MCP tab. Precedence is client-side truth first: a name defined in the
-  // global library (disabled included — see allGlobalNames) always lands in
-  // the Global box (any SDK-reported scope badge still shows on its card);
-  // otherwise an SDK-reported `source` means the CLI reports a config scope
-  // for it — EXCEPT 'sdk', which marks a host-registered in-process server,
-  // not a CLI config scope, and must not sit under the CLI-discovered head
-  // contradicting its own badge (such servers fall through to the session
-  // bucket; today every host-registered server is first-party and already
-  // filtered out, so this is a coherence guard, not a live path). The
-  // remainder have neither marker — session-inline injections (or
-  // agent-definition servers), a deterministic by-elimination bucket:
-  // mcpServerNames only ever lists host-injected servers (spawn map +
-  // dynamic set), so CLI-discovered ones can never land here as pending.
+  // MCP tab. Client-side truth first: a name defined in the global library
+  // (disabled included — see allGlobalNames) lands in the Global box; the
+  // remainder are session-inline injections (or agent-definition servers).
+  // Native's only `source` value is 'sdk' (a host-registered in-process
+  // server), so there is no config-scope provenance to bucket separately.
   // Known accepted edge: an inline server deliberately named after a global
   // library entry (inline wins at merge time) still buckets as Global —
   // disambiguating needs server-side provenance stamping on McpServerStatus.
-  const { globalMcpServers, scopedMcpServers, sessionMcpServers } = useMemo(() => {
+  const { globalMcpServers, sessionMcpServers } = useMemo(() => {
     const globalMcpServers: McpServerStatus[] = []
-    const scopedMcpServers: McpServerStatus[] = []
     const sessionMcpServers: McpServerStatus[] = []
     for (const srv of effectiveMcpWithOverride) {
       if (allGlobalNames.has(srv.name)) globalMcpServers.push(srv)
-      else if (srv.source && srv.source !== 'sdk') scopedMcpServers.push(srv)
       else sessionMcpServers.push(srv)
     }
-    return { globalMcpServers, scopedMcpServers, sessionMcpServers }
+    return { globalMcpServers, sessionMcpServers }
   }, [effectiveMcpWithOverride, allGlobalNames])
 
-  // The three provenance boxes, data-driven so the card wiring is written
+  // The two provenance boxes, data-driven so the card wiring is written
   // once (a per-box prop divergence would otherwise be a silent bug).
 
   // mcp-status is only ever fetched for running sessions (the server 410s
@@ -899,7 +889,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   const mcpStatusLoading = loadingMeta && session.running
   const mcpBoxes: Array<{ title: string; desc: string; servers: McpServerStatus[]; isGlobal: boolean }> = [
     { title: 'Global config', desc: 'From your global MCP library.', servers: globalMcpServers, isGlobal: true },
-    { title: 'CLI-discovered', desc: 'The Claude CLI reports a config scope (user / project / local / …) for these servers.', servers: scopedMcpServers, isGlobal: false },
     { title: 'Session only', desc: 'Added inline to this session (or via agent definitions) — not persisted.', servers: sessionMcpServers, isGlobal: false },
   ]
 
@@ -1073,7 +1062,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           The module-level SESSION_TAB_GROUPS is fully static: a stable
           identity keeps the memoized nav from re-diffing on WS-driven
           re-renders. Locked tabs (native plugins/hooks) stay selectable and
-          render a RequiresCliNotice panel — no leaf is hidden. */}
+          render a LockedFeatureNotice panel — no leaf is hidden. */}
       <SettingsTabNav groups={SESSION_TAB_GROUPS} active={tab} onSelect={switchTab} />
 
       {/* All settings feedback (success/error) flows through the global
@@ -1243,7 +1232,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
               : 'Auto-memory directory and background consolidation for this session.'}
           </span>
         </div>
-        {memoryLocked && <RequiresCliNotice />}
+        {memoryLocked && <LockedFeatureNotice />}
         <SettingsRow
           title="Auto-memory"
           hint={<>Lets Claude read from and write to this project's auto-memory directory; recalled
@@ -1645,7 +1634,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           /* Locked: the tab stays selectable, but the editor is not mounted —
              no config read, no controls that would save into a void. */
           <div className="settings-stack">
-            <RequiresCliNotice />
+            <LockedFeatureNotice />
           </div>
         )
       )}
@@ -1720,7 +1709,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
            the lock instead of offering reload/browse actions that would 501.
            The auto-load effect is gated on the same flag, so no reload fires. */
         <div className="settings-stack">
-          <RequiresCliNotice />
+          <LockedFeatureNotice />
         </div>
       )
       )}
@@ -2327,25 +2316,16 @@ const STATUS_COLORS: Record<string, string> = {
 }
 
 /** Provenance badge for one MCP server card: tone class + tooltip. The boxed
- *  groups on the tab are the primary source distinction; this badge is the
- *  per-card confirmation (and the only marker on dual-provenance cards).
- *  `sdk` means a host-registered in-process server — same family as the
- *  first-party cards, so it shares their green tone. Any other value is a
- *  CLI config scope from an open set (user/project/local/…): shown verbatim,
- *  neutrally toned. Null when the server has no SDK-reported source. */
+ *  groups on the tab are the primary distinction; this badge marks a
+ *  host-registered in-process server (`source: 'sdk'` — the same family as the
+ *  first-party cards, so it shares their green tone). Null for a spawned or
+ *  remote server, which carries no source marker. */
 function sourceBadgeOf(server: McpServerStatus): { className: string; text: string; title: string } | null {
-  if (!server.source) return null
-  if (server.source === 'sdk') {
-    return {
-      className: 'settings-card-badge built-in',
-      text: 'in-process',
-      title: 'Host-registered in-process server (definition source: sdk)',
-    }
-  }
+  if (server.source !== 'sdk') return null
   return {
-    className: 'settings-card-badge scope',
-    text: server.source,
-    title: `Definition source: ${server.source}`,
+    className: 'settings-card-badge built-in',
+    text: 'in-process',
+    title: 'Host-registered in-process server (definition source: sdk)',
   }
 }
 

@@ -140,12 +140,11 @@ Known gaps and deliberate half-measures:
 - **The fake provider double is still named `claude`**, and the CLI-disk readers
   (`readSubagentTranscript` / `parseSubagentLines`) now have only that double as a
   consumer. Retiring both is one coordinated test-side refactor.
-- **`RequiresCliNotice` keeps its name** (component, CSS class, theme tokens)
-  while its text now reads "This feature is not supported by the native
-  provider." The rename is cosmetic and touches styles plus two consumers.
-- **The SettingsPanel "CLI-discovered" MCP group description** still names the
-  Claude CLI; the native MCP `source` producer needs verifying before the wording
-  changes.
+- **The notice and the MCP provenance box were retired in a follow-up**
+  (`LockedFeatureNotice`, the `.locked-feature-notice` class and
+  `--locked-feature-note-*` tokens; the "CLI-discovered" box deleted because
+  native's only `source` value is `'sdk'`, so `McpServerStatus.source` narrowed to
+  that literal and the config-scope badge went with it).
 - **The keyword model-capability classifier survives** — replacing it with
   declared per-route capabilities is open work in the removal note, not a
   deletion.

@@ -526,10 +526,10 @@ export interface McpServerStatus {
   serverInfo?: { name?: string; version?: string }
   error?: string
   scope?: string
-  /** SDK 0.3.274 provenance: `sdk` = an in-process server this host
-   *  registered; otherwise the config scope the definition came from
-   *  (user/project/local/dynamic/managed/plugin/…). Absent on older CLIs. */
-  source?: string
+  /** Definition provenance. `sdk` = an in-process server this host registered
+   *  (the first-party tool servers); absent for a spawned/remote server. Native
+   *  emits no other value — there is no CLI config-scope provenance. */
+  source?: 'sdk'
   config?: unknown
   tools?: McpServerTool[]
 }

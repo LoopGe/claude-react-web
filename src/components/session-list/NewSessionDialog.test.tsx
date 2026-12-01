@@ -124,14 +124,14 @@ describe('NewSessionDialog plugin picker', () => {
     await waitFor(() => expect(baseElement.textContent).toContain('plugA'))
 
     // Native consumes marketplace plugins: the rows stay pre-checked and
-    // editable, with no requires-CLI notice.
+    // editable, with no locked-feature notice.
     const boxes = pluginCheckboxes(baseElement)
     expect(boxes).toHaveLength(2)
     for (const box of boxes) {
       expect(box.disabled).toBe(false)
       expect(box.checked).toBe(true)
     }
-    expect(baseElement.querySelector('.requires-cli-notice')).toBeNull()
+    expect(baseElement.querySelector('.locked-feature-notice')).toBeNull()
     expect(baseElement.textContent).toContain('plugins can be toggled live')
     // A click changes the selection.
     fireEvent.click(boxes[0])

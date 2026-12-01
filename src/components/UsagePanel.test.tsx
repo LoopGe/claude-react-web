@@ -176,11 +176,11 @@ describe('UsagePanel account gating', () => {
     )
   }
 
-  it('shows the requires-CLI note instead of rows when accountInfoSupported is false', () => {
+  it('shows the locked-feature note instead of rows when accountInfoSupported is false', () => {
     const { container } = renderAccountPanel({ accountInfoSupported: false, account })
     const section = container.querySelector('.usage-account')!
     expect(section, 'Account section stays visible').toBeDefined()
-    expect(section.querySelector('.requires-cli-notice')?.textContent).toContain(
+    expect(section.querySelector('.locked-feature-notice')?.textContent).toContain(
       'not supported by the native provider',
     )
     // The flag wins over any rows: no account values render behind the lock.
@@ -189,27 +189,27 @@ describe('UsagePanel account gating', () => {
 
   it('shows the note even before any usage data has loaded', () => {
     const { container } = renderAccountPanel({ accountInfoSupported: false, data: null })
-    expect(container.querySelector('.usage-account .requires-cli-notice')).not.toBeNull()
+    expect(container.querySelector('.usage-account .locked-feature-notice')).not.toBeNull()
   })
 
   it('renders account rows without a notice when supported', () => {
     const { container } = renderAccountPanel({ accountInfoSupported: true, account })
     const section = container.querySelector('.usage-account')!
     expect(section.textContent).toContain('user@example.com')
-    expect(section.querySelector('.requires-cli-notice')).toBeNull()
+    expect(section.querySelector('.locked-feature-notice')).toBeNull()
   })
 
   it('legacy frame (accountInfoSupported undefined): rows render, no notice', () => {
     const { container } = renderAccountPanel({ account })
     const section = container.querySelector('.usage-account')!
     expect(section.textContent).toContain('user@example.com')
-    expect(section.querySelector('.requires-cli-notice')).toBeNull()
+    expect(section.querySelector('.locked-feature-notice')).toBeNull()
   })
 
   it('legacy frame with no account data: no Account section at all (unchanged)', () => {
     const { container } = renderAccountPanel({})
     expect(container.querySelector('.usage-account')).toBeNull()
-    expect(container.querySelector('.requires-cli-notice')).toBeNull()
+    expect(container.querySelector('.locked-feature-notice')).toBeNull()
   })
 })
 

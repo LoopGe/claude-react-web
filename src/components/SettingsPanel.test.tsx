@@ -551,14 +551,15 @@ describe('SettingsPanel MCP source grouping', () => {
   const mkServer = (over: Record<string, unknown>) =>
     ({ status: 'connected', tools: [{ name: 'a_tool', description: 'A tool.' }], ...over })
 
-  /** The three canonical provenances plus the dual one: global-server is in
-   *  the global library, scoped-server reports a CLI config scope, and
-   *  session-server has neither marker (inline / agent-definition injection). */
+  /** Provenance fixtures: global-server and dual-server are in the global
+   *  library; scoped-server and session-server are not. `source: 'sdk'` marks a
+   *  host-registered in-process server (the only value native emits) and drives
+   *  the card badge, not the box — global-library membership decides the box. */
   const servers = [
     mkServer({ name: 'global-server' }),
-    mkServer({ name: 'scoped-server', source: 'project' }),
+    mkServer({ name: 'scoped-server', source: 'sdk' }),
     mkServer({ name: 'session-server' }),
-    mkServer({ name: 'dual-server', source: 'user' }),
+    mkServer({ name: 'dual-server', source: 'sdk' }),
   ]
 
   /** Render the session panel on its MCP tab. `mcpServers` feeds the default
@@ -619,19 +620,17 @@ describe('SettingsPanel MCP source grouping', () => {
     await waitFor(() => expect(container.textContent).toContain('session-server'))
 
     const globalGroup = findGroup(container, 'Global config')
-    const cliGroup = findGroup(container, 'CLI-discovered')
     const sessionGroup = findGroup(container, 'Session only')
     expect(globalGroup, 'Global config box').toBeDefined()
-    expect(cliGroup, 'CLI-discovered box').toBeDefined()
     expect(sessionGroup, 'Session only box').toBeDefined()
 
-    // Each card lands in exactly one box.
+    // Each card lands in exactly one box. A non-global name lands in Session
+    // only regardless of its `source` — native has no config-scope provenance.
     expect(globalGroup!.textContent).toContain('global-server')
-    expect(cliGroup!.textContent).toContain('scoped-server')
     expect(sessionGroup!.textContent).toContain('session-server')
+    expect(sessionGroup!.textContent).toContain('scoped-server')
     expect(globalGroup!.textContent).not.toContain('scoped-server')
     expect(globalGroup!.textContent).not.toContain('session-server')
-    expect(cliGroup!.textContent).not.toContain('global-server')
   })
 
   it('keeps a dual-provenance server in the Global box with both badges', async () => {
@@ -644,9 +643,7 @@ describe('SettingsPanel MCP source grouping', () => {
       c.textContent?.includes('dual-server'),
     )!
     expect(card.querySelector('.settings-card-badge.global'), 'global badge').toBeDefined()
-    expect(card.querySelector('.settings-card-badge.scope'), 'scope badge').toBeDefined()
-    // dual-server must NOT have been partitioned into the CLI-discovered box.
-    expect(findGroup(container, 'CLI-discovered')!.textContent).not.toContain('dual-server')
+    expect(card.querySelector('.settings-card-badge.built-in'), 'in-process badge').toBeDefined()
   })
 
   it('stamps source-tone badges per provenance', async () => {
@@ -661,16 +658,15 @@ describe('SettingsPanel MCP source grouping', () => {
     const scopedCard = [...container.querySelectorAll('.settings-card')].find((c) =>
       c.textContent?.includes('scoped-server'),
     )!
-    expect(scopedCard.querySelector('.settings-card-badge.scope'), 'scope badge').toBeDefined()
+    expect(scopedCard.querySelector('.settings-card-badge.built-in'), 'in-process badge').toBeDefined()
     expect(scopedCard.querySelector('.settings-card-badge.global')).toBeNull()
   })
 
-  it('renders no provenance boxes when nothing has a source marker', async () => {
+  it('renders only the Session-only box for a server outside the global library', async () => {
     const { container } = renderGroupedPanel([mkServer({ name: 'session-server' })])
     await waitFor(() => expect(container.textContent).toContain('session-server'))
 
     expect(findGroup(container, 'Global config')).toBeUndefined()
-    expect(findGroup(container, 'CLI-discovered')).toBeUndefined()
     // The one non-empty box still renders, and no "No MCP servers" empty state
     // (the effective list is not empty).
     expect(findGroup(container, 'Session only')).toBeDefined()
@@ -682,7 +678,6 @@ describe('SettingsPanel MCP source grouping', () => {
     await waitFor(() => expect(container.textContent).toContain('No MCP servers'))
 
     expect(findGroup(container, 'Global config')).toBeUndefined()
-    expect(findGroup(container, 'CLI-discovered')).toBeUndefined()
     expect(findGroup(container, 'Session only')).toBeUndefined()
   })
 
@@ -761,13 +756,12 @@ describe('SettingsPanel MCP source grouping', () => {
     // not persisted". The fallback box groups everything and suppresses the
     // by-elimination session badge.
     const { container } = renderGroupedPanel(
-      [mkServer({ name: 'mystery-server' }), mkServer({ name: 'scoped-server', source: 'project' })],
+      [mkServer({ name: 'mystery-server' }), mkServer({ name: 'scoped-server', source: 'sdk' })],
       { '/mcp-config': new Error('store unreadable') },
     )
     await waitFor(() => expect(container.textContent).toContain('mystery-server'))
 
     expect(findGroup(container, 'Global config')).toBeUndefined()
-    expect(findGroup(container, 'CLI-discovered')).toBeUndefined()
     expect(findGroup(container, 'Session only')).toBeUndefined()
     const fallback = findGroup(container, 'All servers')!
     expect(fallback, 'fallback box').toBeDefined()
@@ -779,14 +773,12 @@ describe('SettingsPanel MCP source grouping', () => {
     expect(mysteryCard.querySelector('.settings-card-badge.session')).toBeNull()
   })
 
-  it('keeps an sdk-source server out of the CLI-discovered box', async () => {
-    // source==='sdk' marks a host-registered in-process server, not a CLI
-    // config scope — the CLI-discovered head would contradict the card's
-    // own in-process badge.
+  it('buckets an sdk-source server as Session only with its in-process badge', async () => {
+    // source==='sdk' marks a host-registered in-process server; it is not a
+    // global-library name, so it lands in the Session only box.
     const { container } = renderGroupedPanel([mkServer({ name: 'host-srv', source: 'sdk' })])
     await waitFor(() => expect(container.textContent).toContain('host-srv'))
 
-    expect(findGroup(container, 'CLI-discovered')).toBeUndefined()
     const sessionGroup = findGroup(container, 'Session only')!
     expect(sessionGroup, 'Session only box').toBeDefined()
     const card = [...sessionGroup.querySelectorAll('.settings-card')].find((c) =>
@@ -1251,7 +1243,7 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
 
   const leaves = (container: HTMLElement) =>
     [...container.querySelectorAll<HTMLButtonElement>('.settings-tab-leaves button')].map((b) => b.textContent)
-  const notice = (container: HTMLElement) => container.querySelector('.requires-cli-notice')
+  const notice = (container: HTMLElement) => container.querySelector('.locked-feature-notice')
   const switchEl = (container: HTMLElement, label: string) =>
     container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
   /** The `.settings-group` box whose head title matches exactly. */
@@ -1372,7 +1364,7 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     await waitFor(() => expect(container.textContent).toContain('Live controls'))
     const memoryGroup = findGroup(container, 'Memory')!
     expect(memoryGroup, 'Memory group stays visible').toBeDefined()
-    expect(memoryGroup.querySelector('.requires-cli-notice')?.textContent).toContain('not supported by the native provider')
+    expect(memoryGroup.querySelector('.locked-feature-notice')?.textContent).toContain('not supported by the native provider')
     expect(switchEl(container, 'Auto-memory')!.disabled).toBe(true)
     expect(switchEl(container, 'Background memory consolidation')!.disabled).toBe(true)
     const dirInput = container.querySelector<HTMLInputElement>('input[id$="-memory-dir"]')!
@@ -1402,7 +1394,7 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     const { container } = renderPanel({ session, tab: 'general' })
     await waitFor(() => expect(container.textContent).toContain('Live controls'))
     expect(switchEl(container, 'Auto-memory')!.disabled).toBe(true)
-    expect(findGroup(container, 'Memory')!.querySelector('.requires-cli-notice')).not.toBeNull()
+    expect(findGroup(container, 'Memory')!.querySelector('.locked-feature-notice')).not.toBeNull()
   })
 
   // ── Account section (Usage tab) ──
@@ -1412,7 +1404,7 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     await waitFor(() => expect(container.textContent).toContain('Session usage'))
     const account = container.querySelector('.usage-account')!
     expect(account, 'Account section').toBeDefined()
-    expect(account.querySelector('.requires-cli-notice')?.textContent).toContain('not supported by the native provider')
+    expect(account.querySelector('.locked-feature-notice')?.textContent).toContain('not supported by the native provider')
   })
 
   it('claude usage tab shows no locked note', async () => {
