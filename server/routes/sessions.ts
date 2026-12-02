@@ -10,7 +10,7 @@ import { SessionManager, cwdMissing, workingDirMissingMsg } from '../session-man
 import { safeJson, safeJsonOptional } from './index.js'
 import type { MpStore } from '../mp-store.js'
 import { agentUnusableReason, normalizeAgentName, type AgentDefinitionStore } from '../agent-definition-store.js'
-import { isUserSelectablePermissionMode, permissionModeList } from '../permission-modes.js'
+import { isAcceptedPermissionMode, permissionModeList } from '../permission-modes.js'
 import type { SdkAgentPermissionMode } from '../../shared/permission-modes.js'
 import { formatHooksValidationErrors, toSdkHooksSettings, validateSessionHooksConfig } from '../../shared/hooks.js'
 import { coerceThinkingSetting } from '../../shared/session-info.js'
@@ -367,7 +367,7 @@ export function buildSessionRouter(
       return c.json({ error: 'evictingSource must be a boolean' }, 400)
     }
     const evicting = evictingSource === true
-    if (rest.permissionMode != null && !isUserSelectablePermissionMode(rest.permissionMode)) {
+    if (rest.permissionMode != null && !isAcceptedPermissionMode(rest.permissionMode)) {
       return c.json({ error: `permissionMode must be one of ${permissionModeList()}` }, 400)
     }
     // Start-as custom agent (`agent` = an AgentDefinitionStore name). It must be
@@ -610,7 +610,7 @@ export function buildSessionRouter(
   // user back to default.
   app.post('/sessions/:id/resume', async (c) => {
     const body = await safeJsonOptional<{ permissionMode?: string; allowAdopt?: boolean }>(c.req, { permissionMode: undefined })
-    const mode = typeof body.permissionMode === 'string' && isUserSelectablePermissionMode(body.permissionMode)
+    const mode = typeof body.permissionMode === 'string' && isAcceptedPermissionMode(body.permissionMode)
       ? body.permissionMode as PermissionMode
       : undefined
     // allowAdopt is opt-in per call: only explicit user actions (the resume
@@ -1079,7 +1079,7 @@ export function buildSessionRouter(
   app.post('/sessions/:id/permission-mode', async (c) => {
     const body = await safeJson<{ mode?: PermissionMode }>(c.req)
     if (!body.mode) return c.json({ error: 'mode is required' }, 400)
-    if (!isUserSelectablePermissionMode(body.mode)) {
+    if (!isAcceptedPermissionMode(body.mode)) {
       return c.json({ error: `mode must be one of ${permissionModeList()}` }, 400)
     }
     const info = await sm.setPermissionMode(c.req.param('id'), body.mode)

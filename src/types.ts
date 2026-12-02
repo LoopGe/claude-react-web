@@ -7,7 +7,7 @@ import type { SupportedImageMediaType } from '../shared/image-media'
 import type { ImageAttachmentRef } from '../shared/image-attachment'
 import type { SessionHooksConfig } from '../shared/hooks'
 import {
-  USER_SELECTABLE_PERMISSION_MODES,
+  PERMISSION_PRESETS,
   type SdkAgentPermissionMode,
 } from '../shared/permission-modes'
 
@@ -15,17 +15,14 @@ import {
  *  is locked to the SDK at compile time) so the client union cannot drift. */
 export type PermissionMode = SdkAgentPermissionMode
 
-// User-selectable permission modes (dropdowns/chip menus).
-export const PERMISSION_MODES: readonly PermissionMode[] = USER_SELECTABLE_PERMISSION_MODES
+// User-selectable permission modes (dropdowns/chip menus) — the three presets.
+export const PERMISSION_MODES: readonly PermissionMode[] = PERMISSION_PRESETS.map((p) => p.mode)
 
-// Keyboard cycle mirrors the interactive Claude Code flow as closely as this
-// backend can support: `auto` is unavailable here and `dontAsk` is deliberately
-// excluded so a shortcut cannot accidentally enter no-prompt lockdown mode.
+// Keyboard cycle follows the same risk order as the picker: Ask → Auto → Bypass.
 export const PERMISSION_MODE_CYCLE: PermissionMode[] = [
   'default',
-  'acceptEdits',
-  'bypassPermissions',
   'auto',
+  'bypassPermissions',
 ]
 
 /** Reasoning effort level — controls how many tokens the model spends.

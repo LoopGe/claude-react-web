@@ -6,8 +6,8 @@ import type { SdkAgentPermissionMode } from './permission-modes.js'
 import type { SessionHooksConfig } from './hooks.js'
 
 export {
-  USER_SELECTABLE_PERMISSION_MODES as SDK_AGENT_PERMISSION_MODES,
-  isUserSelectablePermissionMode as isSdkAgentPermissionMode,
+  SDK_PERMISSION_MODES as SDK_AGENT_PERMISSION_MODES,
+  isAcceptedPermissionMode as isSdkAgentPermissionMode,
   permissionModeList,
   type SdkAgentPermissionMode,
 } from './permission-modes.js'

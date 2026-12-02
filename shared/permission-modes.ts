@@ -11,10 +11,11 @@
 
 import type { PermissionMode } from './sdk-shapes/index.js'
 
-/** The permission modes this host offers in user-facing pickers.
- *  `plan` is NOT here: planning is a soft workflow phase (`planMode`),
- *  orthogonal to permissions, so there is no execution mode to pick. */
-export const USER_SELECTABLE_PERMISSION_MODES = [
+/** Every SDK permission mode this host accepts on the wire. `plan` is NOT
+ *  here: planning is a soft workflow phase (`planMode`), orthogonal to
+ *  permissions. Legacy values stay accepted for persisted sessions, old
+ *  clients and agent definitions; they are no longer offered to users. */
+export const SDK_PERMISSION_MODES = [
   'default',
   'acceptEdits',
   'bypassPermissions',
@@ -22,15 +23,86 @@ export const USER_SELECTABLE_PERMISSION_MODES = [
   'auto',
 ] as const satisfies readonly PermissionMode[]
 
-/** Union of the user-selectable modes (same set as the SDK PermissionMode
- *  values this host accepts). Client-side PermissionMode is this type. */
-export type SdkAgentPermissionMode = (typeof USER_SELECTABLE_PERMISSION_MODES)[number]
+/** Union of all SDK permission modes this host accepts. */
+export type SdkAgentPermissionMode = (typeof SDK_PERMISSION_MODES)[number]
 
-export function isUserSelectablePermissionMode(value: unknown): value is SdkAgentPermissionMode {
-  return typeof value === 'string' && (USER_SELECTABLE_PERMISSION_MODES as readonly string[]).includes(value)
+/** User-facing presets. The picker is deliberately smaller than the SDK
+ *  vocabulary: Ask / Auto / Bypass, ordered from least to most permissive. */
+export type PermissionPresetId = 'ask' | 'auto' | 'bypass'
+
+export interface PermissionPreset {
+  id: PermissionPresetId
+  mode: SdkAgentPermissionMode
+  label: string
+  description: string
+}
+
+export const PERMISSION_PRESETS: readonly PermissionPreset[] = [
+  {
+    id: 'ask',
+    mode: 'default',
+    label: 'Always ask',
+    description: 'Confirm each tool call that needs permission before it runs.',
+  },
+  {
+    id: 'auto',
+    mode: 'auto',
+    label: 'Ask when needed',
+    description: 'Only risky actions ask for confirmation. Safe edits and reads run automatically.',
+  },
+  {
+    id: 'bypass',
+    mode: 'bypassPermissions',
+    label: 'Allow everything',
+    description: 'Unrestricted internet access and edits to any file on this computer.',
+  },
+] as const satisfies readonly PermissionPreset[]
+
+/** New sessions start in Auto. This is only a creation default: legacy
+ *  sessions that carry no permissionMode keep the broker's `default` fallback. */
+export const DEFAULT_NEW_SESSION_PERMISSION_MODE = 'auto' as const satisfies SdkAgentPermissionMode
+
+/** Project an accepted SDK mode onto the nearest user-facing preset. Legacy
+ *  `acceptEdits` behaves closest to Auto; `dontAsk` is safest as Ask.
+ *  Unknown runtime values fall back to Ask. */
+export function presetForMode(mode: SdkAgentPermissionMode | string | undefined): PermissionPresetId {
+  switch (mode) {
+    case 'default':
+    case 'dontAsk':
+      return 'ask'
+    case 'acceptEdits':
+    case 'auto':
+      return 'auto'
+    case 'bypassPermissions':
+      return 'bypass'
+    default:
+      return 'ask'
+  }
+}
+
+/** The one SDK mode a preset writes. Kept as a switch so a new preset id
+ *  fails type-checking until it is given a canonical mode. */
+export function canonicalModeForPreset(id: PermissionPresetId): SdkAgentPermissionMode {
+  switch (id) {
+    case 'ask':
+      return 'default'
+    case 'auto':
+      return 'auto'
+    case 'bypass':
+      return 'bypassPermissions'
+  }
+}
+
+export function isAcceptedPermissionMode(value: unknown): value is SdkAgentPermissionMode {
+  return typeof value === 'string' && (SDK_PERMISSION_MODES as readonly string[]).includes(value)
+}
+
+/** True only for the three canonical modes the UI may write. */
+export function isPresetPermissionMode(value: unknown): value is SdkAgentPermissionMode {
+  return typeof value === 'string' && (['default', 'auto', 'bypassPermissions'] as readonly string[]).includes(value)
 }
 
 /** Canonical error-message fragment listing the accepted modes. */
-export function permissionModeList(modes: readonly PermissionMode[] = USER_SELECTABLE_PERMISSION_MODES): string {
+export function permissionModeList(modes: readonly PermissionMode[] = SDK_PERMISSION_MODES): string {
   return modes.join(', ')
 }

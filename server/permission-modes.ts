@@ -1,7 +1,7 @@
 import type { PermissionMode } from '../shared/sdk-shapes/index.js'
 import {
-  USER_SELECTABLE_PERMISSION_MODES as SHARED_USER_SELECTABLE_PERMISSION_MODES,
-  isUserSelectablePermissionMode,
+  SDK_PERMISSION_MODES as SHARED_SDK_PERMISSION_MODES,
+  isAcceptedPermissionMode,
   permissionModeList,
 } from '../shared/permission-modes.js'
 
@@ -9,10 +9,10 @@ import {
 // import sites keep working. The list itself lives in shared/ with a
 // compile-time `satisfies readonly PermissionMode[]` lockstep to the SDK.
 export {
-  isUserSelectablePermissionMode,
+  isAcceptedPermissionMode,
   permissionModeList,
 }
-export const USER_SELECTABLE_PERMISSION_MODES = SHARED_USER_SELECTABLE_PERMISSION_MODES
+export const ACCEPTED_PERMISSION_MODES = SHARED_SDK_PERMISSION_MODES
 
 /** Plan approval no longer carries a target execution mode: approving a plan
  *  leaves permissionMode untouched. The old PLAN_APPROVAL_TARGET_MODES /

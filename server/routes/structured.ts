@@ -11,7 +11,7 @@ import { Hono } from 'hono'
 import { SessionManager } from '../session-manager.js'
 import { HttpError } from '../errors.js'
 import { createLogger } from '../log.js'
-import { permissionModeList, USER_SELECTABLE_PERMISSION_MODES } from '../permission-modes.js'
+import { permissionModeList, ACCEPTED_PERMISSION_MODES } from '../permission-modes.js'
 import { safeJson } from './index.js'
 import { serverDefaultCwd } from '../default-cwd.js'
 import type { StructuredPermissionMode, StructuredRunRequest } from '../../shared/structured.js'
@@ -28,7 +28,7 @@ const TIMEOUT_MS = 120_000
 // Derived from the shared vocabulary, not hand-copied. Plan mode is a session
 // workflow toggle (`SessionInfo.planMode`), not a permission mode a headless
 // run can select, so it is already absent from this set.
-const PERMISSION_MODES: ReadonlySet<StructuredPermissionMode> = new Set(USER_SELECTABLE_PERMISSION_MODES)
+const PERMISSION_MODES: ReadonlySet<StructuredPermissionMode> = new Set(ACCEPTED_PERMISSION_MODES)
 
 let active = 0
 

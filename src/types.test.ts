@@ -3,12 +3,11 @@ import { PERMISSION_MODE_CYCLE, PERMISSION_MODES } from './types'
 import type { SdkMessage } from './types'
 
 describe('frontend permission mode lists', () => {
-  it('keeps dontAsk out of the keyboard cycle but includes auto', () => {
-    expect(PERMISSION_MODES).toContain('dontAsk')
-    expect(PERMISSION_MODES).toContain('auto')
-    expect(PERMISSION_MODE_CYCLE).toEqual(['default', 'acceptEdits', 'bypassPermissions', 'auto'])
-    expect(PERMISSION_MODE_CYCLE).toContain('auto')
-    expect(PERMISSION_MODE_CYCLE).not.toContain('dontAsk')
+  it('offers only the three presets in risk order', () => {
+    expect(PERMISSION_MODES).toEqual(['default', 'auto', 'bypassPermissions'])
+    expect(PERMISSION_MODE_CYCLE).toEqual(['default', 'auto', 'bypassPermissions'])
+    expect(PERMISSION_MODES).not.toContain('acceptEdits')
+    expect(PERMISSION_MODES).not.toContain('dontAsk')
   })
 })
 

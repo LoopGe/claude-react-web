@@ -5,10 +5,10 @@
 // wire, so the client renders a guaranteed-clean shape.
 import type { SdkAgentPermissionMode } from './permission-modes.js'
 
-/** Permission mode for a structured run: the shared user-selectable surface.
+/** Permission mode for a structured run: the full accepted wire surface.
  *  Plan is a soft session flag now, not a permission mode, so it cannot land
  *  here at all. Derived (not hand-copied) so a new SDK mode landing in
- *  USER_SELECTABLE_PERMISSION_MODES propagates here automatically.
+ *  SDK_PERMISSION_MODES propagates here automatically.
  *  `'auto'` rides the CLI's own classifier under the provider's
  *  `permissionPrompts: 'none'` denial surface (rules / hooks / auto-mode
  *  still decide — anything that would otherwise prompt is denied, so the
