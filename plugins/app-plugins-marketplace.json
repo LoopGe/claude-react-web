@@ -5,7 +5,7 @@
       "name": "translator",
       "dir": "translator",
       "description": "Select text in a message, right-click → Translate (LLM translation into a configurable target language).",
-      "version": "1.0.0"
+      "version": "2.0.0"
     },
     {
       "name": "system-stats",

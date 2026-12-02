@@ -118,13 +118,17 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
 
 ### Phase 1 — manifest v2 + runtime v2 + store + consent（本期最大的一块）
 
-目标：一条 v2 插件能从「检查」走到「进程内激活」，translator 迁过来，v1 子进程运行时下线。
+目标：一条 v2 插件能从「检查」走到「进程内激活」，三个内置插件迁过来（1e/1f），再由 1g 让 v1 子进程运行时下线。
 
 - 1a **store 与安装语义**（D2）：`server/app-plugins/plugin-store.ts`（新，路径布局、复制、版本目录、回滚指针）；`app-plugin-manager.install` 改为 copy→校验→落记录；`source.path` 语义改为 `sourceDir`；`link` 模式标注 `dev-linked` 并只在开发者模式可见。记录形状变更要写迁移：老记录（指源目录）在启动时可原地继续用，但 UI 标「未落入 store，点修复」。
 - 1b **manifest v2**（`shared/app-plugins/manifest.ts`）：`manifestVersion: 2`，新增 `runtime.client`、`contributes.panels / headerChips / transcriptImporters / settingsPages`；v1 字段含义全部保留；`engines.pluginApi` 准备转必填。校验器（`shared/app-plugins/manifest-validator.ts`）与加载器（`server/app-plugins/manifest-loader.ts`）按新贡献点扩展（`when` 语法不变）。
 - 1c **服务端运行时 v2**（新 `server/app-plugins/runtime-v2/`）：进程内 ESM 加载器，`ctx` 由现有适配器拼装（`host/host-api.ts` 的 ai / storage / secrets / config / session / workspace / git / network 八个服务一一映射，v1 的 JSON-RPC 编解码消失，**参数校验与权限检查留在原处**）；`activate(ctx)` / `deactivate()`；激活抛错 → 错误边界 + 自动 `disabled` 并把错误上到列表（不拿 host 陪葬）；HMR 仅对 `dev-linked` 生效（watch → deactivate → activate）。
 - 1d **客户端运行时 v2**：`src/app-plugins/runtime/client-loader.ts`（新）：按 `runtime.client` 取 D3 路由的 bundle，`import()` 后调用默认导出的 `activate(hostApi)`；每个插件的界面节点包一层按 pluginId 的 error boundary（崩了只禁这一块的 surface 并提示）；host 侧提供 `plugin-api` 的 runtime 包（Phase 1 先用 `src/app-plugins/plugin-api.ts` 手写实现，Phase 5 抽成包）。
-- 1e **translator 迁移 + 子进程运行时退役**：`plugins/translator` 改 v2（服务端 `dist/service.mjs` 进程内；客户端把 `translate` 弹层搬进 `runtime.client`，不再由 host 渲染 plugin command result）；`plugin-process-manager` / `plugin-process` / `rpc-peer` 删除（保留 `shared/app-plugins/rpc-protocol.ts` 一版以防第三方 v1 插件，标注 deprecated）。停用 v1 之前必须先有「v1 插件在 v2 host 上的行为」：加载 v1 manifest → `incompatible` 且文案指向迁移文档。
+- 1e **translator 迁移**（已完成）：`plugins/translator` 改 v2（`manifestVersion: 2`，`version 2.0.0`，服务端 `dist/service.mjs` 进程内 `activate` + `commands.register('translate', …)`，`ctx.storage` / `ctx.ai` 经 `hostCaller` 适配回 `translate.mjs` 的 `callHost` 形状）。
+  - 偏差（有意，不是遗漏）：`translate` 弹层**仍由 host 的 `PluginCommandResultHost` 渲染**，没有搬进 `runtime.client`。原因：v2 客户端 bundle 是独立 ESM、由宿主 `fetch` 后 `import()`，拿不到 React，也拿不到 `invocationAnchors` / `useFloatingSurface` / `useOutsideMouseDown` 这套定位与焦点策略；1d 的 `PluginClientHostApi` 只有 `executeCommand` / `log`，没有 surface 挂载或结果渲染器注册。强行搬迁等于让插件自绘浮层，锚点跟随、降级居中、Esc/外部点击关闭全部要重做一遍。结论：把「客户端结果渲染器」留到 Phase 2 的 client surface（Panel/Chip 接线时一并设计），迁移阶段保持 host 渲染。
+  - 顺带修的真问题：Retry（`_skipCache`）在 v1 里把「跳过读缓存」和「不写缓存」绑成同一开关，导致重试拿到的新译文永远不落缓存。现拆成 `useCache`（写）与 `skipCacheRead`（跳过读），重试重新问模型并刷新缓存。
+- 1f **其余内置插件迁 v2**（新增，原 1e 退役步骤的前置）：`system-stats`（v1，`dist/service.mjs` 736 KB 打包件，Windows PDH）与 `quota-monitor`（v1，`src/service.ts` 18 KB / `dist` 42 KB，七个供应商适配器）也必须迁 v2。证据：`plugins/app-plugins-marketplace.json` 的内置目录就是这三个；若只迁 translator 就把 v1 判 `incompatible`，等于内置功能少两个——这是用户可见回归，不能算 Phase 1 完成。
+- 1g **子进程运行时退役**（原 1e 后半）：前置 = 1f 完成且三个内置插件都在 v2 上跑过。之后 `plugin-process-manager` / `plugin-process` / `rpc-peer` 删除（保留 `shared/app-plugins/rpc-protocol.ts` 一版以防第三方 v1 插件，标注 deprecated）；v1 manifest 在加载器处直接判 `incompatible`，文案指向迁移文档；`host/host-api.ts` 与 `session-plugin-subscription` 的 RPC 面随之下线（`runtime-v2/host-services.ts` 已复用同一批适配器，不重复实现）。
 
 验收（逐条可测）：
 - 本地目录 `copy` 安装后删掉源目录，插件仍能启用并跑通一条命令；
@@ -132,7 +136,9 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
 - 同 id 装 v1.0 → v1.1 → 回滚到 v1.0，目录不重建、`installedVersion` 正确；
 - 无 `acceptTrust` 的 install 返回 400，且磁盘零变化；
 - inspect 与 install 之间改一个字节 → 409；
-- translator v2 在主流程/崩溃/禁用三种状态下都不影响聊天；
+- translator 以 v2 进程内激活跑通 `translate`（弹层仍由 host 渲染，见 1e 偏差），enable/disable 不进 v1 子进程池；
+- 三个内置插件（translator / system-stats / quota-monitor）都在 v2 池里跑过一条命令，才允许删 v1 运行时；
+- v1 manifest 加载 → `incompatible`，错误文案指向迁移文档；
 - 旧记录（指源目录）能启动、能修复、不丢权限授予。
 
 风险：`host-api.ts` 的八个适配器是「过程序边界」设计的（例如 `network-broker` 的域名白名单），进程内化之后它们变成**建议性约定**。必须逐个写注记，并禁止任何文档把它们写成安全边界——这正是信任模型 B 的代价，写不清就会有人当它是沙箱。

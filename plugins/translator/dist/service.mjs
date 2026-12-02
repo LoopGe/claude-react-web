@@ -1,88 +1,78 @@
-// Translate plugin — background service.
+// Translate plugin — runtime v2 service module (in-process).
 //
-// Speaks the App Plugin JSON-RPC child protocol over stdio (newline-
-// delimited JSON-RPC 2.0). On executeCommand it reads the selected text
-// from the message-selection context, calls the host's ai.request (the
-// host's LLM credentials — no network.fetch needed), caches the result in
-// host storage, and returns a Popover with the translation + detected
-// source language.
+// Runtime v2 contract: this module is dynamically imported by the host and
+// `activate(ctx)` registers a handler per manifest command. There is no stdio
+// JSON-RPC loop and no child process; the host adapters behind `ctx` already
+// enforce the same permission grants v1 enforced over the wire.
 //
-// This child loop is the same ~40-line pattern the fixtures use; the real
-// plugin SDK (@claude-react-web/plugin-api) will replace it later. The
-// translation logic itself lives in ./translate.mjs (pure, unit-tested).
+// The translation flow itself lives in ./translate.mjs (pure, unit-tested).
+// That module still speaks `callHost(method, params)` — it predates runtime
+// v2 and is deliberately left alone — so `hostCaller(ctx)` adapts the two
+// methods it uses onto `ctx.storage` / `ctx.ai`.
 
-import readline from 'node:readline'
 import { translate } from './translate.mjs'
 
-const rl = readline.createInterface({ input: process.stdin })
-let nextId = 1
-const pending = new Map()
+export const TARGET_KEY = 'translator.claude-react-web.target'
+export const MODEL_KEY = 'translator.claude-react-web.model'
+export const CACHE_KEY = 'translator.claude-react-web.cache'
 
-function send(msg) {
-  process.stdout.write(JSON.stringify(msg) + '\n')
+/** Adapt the legacy `callHost(method, params)` shape onto a runtime-v2 ctx.
+ *  Only the methods translate.mjs actually calls are implemented: an unknown
+ *  method is a programming error in the plugin, not a host failure. */
+export function hostCaller(ctx) {
+  return async (method, params) => {
+    switch (method) {
+      case 'storage.get':
+        return ctx.storage.get(params.scope, params.key)
+      case 'storage.set':
+        return ctx.storage.set(params.scope, params.key, params.value)
+      case 'ai.request':
+        return ctx.ai.request(params)
+      default:
+        throw new Error(`unsupported host method '${method}'`)
+    }
+  }
 }
 
-/** Call a host (Host API) method and await the response. */
-function callHost(method, params) {
-  return new Promise((resolve, reject) => {
-    const id = nextId++
-    pending.set(id, { resolve, reject })
-    send({ jsonrpc: '2.0', id, method, params })
-  })
-}
-
-// Plugin config (target language + cache flag), set at activate.
-let config = { 'translator.claude-react-web.target': 'zh-CN', 'translator.claude-react-web.cache': true }
-
-const handlers = {
-  activate: async (params) => {
-    if (params?.configuration) config = { ...config, ...params.configuration }
-    return { ok: true }
-  },
-  deactivate: async () => ({ ok: true }),
-  executeCommand: async ({ invocationId, context }) => {
+/** Build the handler for `translator.claude-react-web.translate`.
+ *
+ *  Command id note: the manifest keeps the v1 fully-qualified id (the host
+ *  registry and context menus key on it), while runtime v2 registrations are
+ *  local slugs — the manager strips `<pluginId>.` before lookup. */
+export function createTranslateHandler(ctx) {
+  return async (context) => {
+    const cfg = await ctx.config.get()
     const text = context?.selection?.text ?? ''
-    const target = config['translator.claude-react-web.target'] || 'zh-CN'
-    const useCache = config['translator.claude-react-web.cache'] !== false && !context?._skipCache
-    const model = config['translator.claude-react-web.model'] || undefined
-    // The command's context carries the session it was invoked from; passing
-    // it along makes the host's ai.request spend THAT session's profile.
-    return translate({ invocationId, text, target, useCache, model, sessionId: context?.sessionId, callHost })
-  },
+    const target = cfg[TARGET_KEY] || 'zh-CN'
+    const cacheEnabled = cfg[CACHE_KEY] !== false
+    // `_skipCache` is the host's Retry affordance (Popover Retry re-runs the
+    // command with it set): re-ask the model instead of replaying the answer
+    // the user rejected, but still refresh the cached entry. It is not part of
+    // the typed command context.
+    const skipCacheRead = !!context?._skipCache
+    const useCache = cacheEnabled
+    const model = cfg[MODEL_KEY] || undefined
+    return translate({
+      invocationId: context?.invocationId,
+      text,
+      target,
+      useCache,
+      skipCacheRead,
+      model,
+      // The command's context carries the session it was invoked from; passing
+      // it along makes the host's ai.request spend THAT session's profile.
+      sessionId: context?.sessionId,
+      callHost: hostCaller(ctx),
+    })
+  }
 }
 
-rl.on('line', (line) => {
-  let msg
-  try {
-    msg = JSON.parse(line)
-  } catch {
-    return
-  }
-  if (!msg || typeof msg !== 'object') return
-
-  // Response to one of our host calls.
-  if ('id' in msg && ('result' in msg || 'error' in msg)) {
-    const p = pending.get(msg.id)
-    if (!p) return
-    pending.delete(msg.id)
-    if (msg.error) p.reject(new Error(msg.error.message))
-    else p.resolve(msg.result)
-    return
-  }
-
-  // Inbound request/notification from the host.
-  if ('method' in msg) {
-    const handler = handlers[msg.method]
-    Promise.resolve(handler ? handler(msg.params) : undefined).then(
-      (result) => {
-        if (msg.id != null) send({ jsonrpc: '2.0', id: msg.id, result: result ?? null })
-      },
-      (err) => {
-        if (msg.id != null) {
-          send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: err.message } })
-        }
-      },
-    )
-  }
-})
-
+export default {
+  activate(ctx) {
+    ctx.commands.register('translate', createTranslateHandler(ctx))
+  },
+  deactivate() {
+    // Nothing to release: the runtime drops the handler table on teardown and
+    // there is no subprocess, socket, or timer.
+  },
+}
