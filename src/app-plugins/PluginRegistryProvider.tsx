@@ -17,6 +17,7 @@ import type { WsServerFrame } from '../ws-types'
 import type { AppPluginClientInfo } from '../../shared/app-plugins/runtime-state.js'
 import { PluginRegistryContext, type PluginRegistryApi } from './plugin-registry-context'
 import { hydrateWidgetStates } from './usePluginWidgetStream'
+import { ClientPluginRuntimeLoader } from './runtime/client-loader'
 
 export function PluginRegistryProvider({ children }: { children: ReactNode }) {
   const [plugins, setPlugins] = useState<AppPluginClientInfo[]>([])
@@ -28,6 +29,8 @@ export function PluginRegistryProvider({ children }: { children: ReactNode }) {
   // authoritative; once it has spoken, a late REST response (mount hydrate or
   // a post-mutation refresh) must NOT clobber the fresher WS state.
   const wsHydratedRef = useRef(false)
+  const clientLoaderRef = useRef<ClientPluginRuntimeLoader | null>(null)
+  if (clientLoaderRef.current === null) clientLoaderRef.current = new ClientPluginRuntimeLoader()
 
   const refresh = useCallback(async () => {
     // If WS already hydrated, skip the REST fetch — it can only be stale
@@ -54,6 +57,30 @@ export function PluginRegistryProvider({ children }: { children: ReactNode }) {
   // Keep the ref in sync with state (in an effect, not during render).
   useEffect(() => {
     pluginsRef.current = plugins
+  }, [plugins])
+
+  // runtime-v2 client bundles: activate every enabled plugin that ships one,
+  // and tear down bundles that were disabled/uninstalled. The loader dedupes
+  // concurrent activation and owns panel cleanup on deactivate.
+  useEffect(() => {
+    const loader = clientLoaderRef.current!
+    const desired: AppPluginClientInfo[] = []
+    for (const p of plugins) {
+      if (!p.enabled || !p.compatible || !p.hasClientRuntime) continue
+      if (p.runtimeState === 'incompatible' || p.runtimeState === 'corrupted') continue
+      desired.push(p)
+    }
+    const desiredIds = new Set(desired.map((p) => p.id))
+    for (const p of desired) {
+      void loader.activate({ id: p.id, version: p.version }).catch((err) => {
+        console.error(`[plugin:${p.id}] client activation failed`, err)
+      })
+    }
+    for (const p of plugins) {
+      if (desiredIds.has(p.id)) continue
+      if (!loader.isActive(p.id)) continue
+      void loader.deactivate(p.id, p.enabled ? 'reload' : 'disable')
+    }
   }, [plugins])
 
   // Sync with WS frames. Registered once (stable hub). Uses the updater form

@@ -123,6 +123,8 @@ import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, 
 import { useToast } from '../hooks/useToast'
 import { Overlay } from './Overlay'
 import { ErrorBoundary } from './ErrorBoundary'
+import { PluginPanelHost } from '../app-plugins/PluginPanelHost'
+import { PluginSurfaceBoundary } from '../app-plugins/PluginSurfaceBoundary'
 import { useSessionCatalog } from '../hooks/useSessionCatalog'
 import { useExitPresence, usePresenceValue } from '../hooks/useExitPresence'
 import { AnimatePresence } from 'motion/react'
@@ -325,6 +327,10 @@ interface Props {
    *  status the chip is consuming. */
   gitPanelOpen?: boolean
   onCloseGitPanel?: () => void
+  /** Runtime-v2 plugin panel selected by ChatPanel (Phase-F dual-run). Null
+   *  when the core Git overlay (or no overlay) is active. */
+  pluginPanel?: { pluginId: string; panelId: string } | null
+  onClosePluginPanel?: () => void
   gitStatus?: GitStatusResponse | null
   gitLoading?: boolean
   gitError?: string | null
@@ -510,7 +516,7 @@ export const Chat = memo(function Chat({
   session,
   clearing: clearingProp,
   settingsOpen, onCloseSettings,
-  gitPanelOpen, onCloseGitPanel, gitStatus, gitLoading, gitError, onGitRefresh,
+  gitPanelOpen, onCloseGitPanel, pluginPanel, onClosePluginPanel, gitStatus, gitLoading, gitError, onGitRefresh,
   worktreeOpen, onCloseWorktree, worktreeView,
   tasksPanelOpen, onCloseTasksPanel, onOpenTasksPanel,
   recapOpen, onCloseRecap,
@@ -2909,6 +2915,28 @@ export const Chat = memo(function Chat({
           />
           </ErrorBoundary>
         </Suspense>
+      </Overlay>
+
+      <Overlay
+        variant="git"
+        ariaLabel="Plugin panel"
+        open={!!pluginPanel}
+        onClose={() => onClosePluginPanel?.()}
+        renderCard={false}
+        trapRefTarget="backdrop"
+        focusEscapeSelector=".chat-panel"
+      >
+        {pluginPanel && (
+          <PluginSurfaceBoundary pluginId={pluginPanel.pluginId}>
+            <PluginPanelHost
+              pluginId={pluginPanel.pluginId}
+              panelId={pluginPanel.panelId}
+              sessionId={session.id}
+              cwd={session.cwd}
+              onClose={() => onClosePluginPanel?.()}
+            />
+          </PluginSurfaceBoundary>
+        )}
       </Overlay>
 
       {/* Embedded terminal — keep-alive. Mounted once after first open and

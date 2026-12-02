@@ -9,6 +9,7 @@
 // crash only kills that plugin's surface.
 
 import { createPluginHostApi, type PluginClientHostApi } from '../plugin-api'
+import { pluginPanelRegistry } from '../panel-registry'
 
 export interface ClientBundleInfo {
   id: string
@@ -106,6 +107,7 @@ export class ClientPluginRuntimeLoader {
       await activating
     } catch (err) {
       this.entries.delete(info.id)
+      pluginPanelRegistry.unregisterPlugin(info.id)
       throw err
     } finally {
       entry.activating = null
@@ -115,8 +117,14 @@ export class ClientPluginRuntimeLoader {
   /** Idempotent; a throwing deactivate() is logged and swallowed. */
   async deactivate(id: string, reason = 'disable'): Promise<void> {
     const entry = this.entries.get(id)
-    if (!entry) return
+    if (!entry) {
+      // A failed or torn-down activation may still have registered a panel
+      // before throwing; never leave a dead surface in the registry.
+      pluginPanelRegistry.unregisterPlugin(id)
+      return
+    }
     this.entries.delete(id)
+    pluginPanelRegistry.unregisterPlugin(id)
     if (!entry.runtime?.deactivate) return
     try {
       await entry.runtime.deactivate()

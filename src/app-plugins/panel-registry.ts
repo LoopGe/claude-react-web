@@ -1,0 +1,98 @@
+// Client-panel registry — runtime-v2 client bundles render their own surface
+// inside a host-owned overlay. The host keeps the trust boundary and chrome
+// (mutual exclusion, focus, close); the plugin only mounts DOM into a
+// container it is given.
+//
+// Registration is scoped by plugin id and local panel id. A bundle can only
+// replace its OWN panel (never another plugin's), and every registration
+// returns an idempotent disposer so deactivation clears the surface even if
+// the plugin forgot to clean up.
+
+import { useSyncExternalStore } from 'react'
+
+/** Context handed to a plugin panel's mount function. */
+export interface PluginPanelContext {
+  pluginId: string
+  panelId: string
+  sessionId: string
+  cwd?: string
+  /** Close the host overlay that owns this panel. */
+  close: () => void
+}
+
+/** Mount a panel into `container`. Return a cleanup function (optionally
+ *  async) that the host calls when the overlay closes, the session changes,
+ *  or the plugin deactivates. */
+export type PluginPanelMount = (
+  container: HTMLElement,
+  context: PluginPanelContext,
+) => void | (() => void) | Promise<void | (() => void)>
+
+interface PanelEntry {
+  pluginId: string
+  panelId: string
+  mount: PluginPanelMount
+}
+
+class PluginPanelRegistry {
+  private readonly entries = new Map<string, PanelEntry>()
+  private readonly listeners = new Set<() => void>()
+
+  private key(pluginId: string, panelId: string): string {
+    return `${pluginId}\u0000${panelId}`
+  }
+
+  register(pluginId: string, panelId: string, mount: PluginPanelMount): () => void {
+    if (!pluginId || !panelId) throw new Error('pluginId and panelId are required')
+    if (typeof mount !== 'function') throw new Error('panel mount must be a function')
+    const key = this.key(pluginId, panelId)
+    const entry: PanelEntry = { pluginId, panelId, mount }
+    this.entries.set(key, entry)
+    this.emit()
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      if (this.entries.get(key) !== entry) return
+      this.entries.delete(key)
+      this.emit()
+    }
+  }
+
+  get(pluginId: string, panelId: string): PluginPanelMount | null {
+    return this.entries.get(this.key(pluginId, panelId))?.mount ?? null
+  }
+
+  /** Drop every panel owned by a plugin (disable / uninstall / failed activate). */
+  unregisterPlugin(pluginId: string): void {
+    let changed = false
+    for (const [key, entry] of this.entries) {
+      if (entry.pluginId !== pluginId) continue
+      this.entries.delete(key)
+      changed = true
+    }
+    if (changed) this.emit()
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private emit(): void {
+    for (const listener of this.listeners) listener()
+  }
+}
+
+export const pluginPanelRegistry = new PluginPanelRegistry()
+
+/** Reactive lookup for the host renderer. */
+export function usePluginPanelMount(pluginId: string, panelId: string): PluginPanelMount | null {
+  return useSyncExternalStore(
+    pluginPanelRegistry.subscribe,
+    () => pluginPanelRegistry.get(pluginId, panelId),
+    () => null,
+  )
+}
