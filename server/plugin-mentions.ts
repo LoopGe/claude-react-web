@@ -65,6 +65,7 @@ export function pluginMentionFamilies(
 ): PayloadFamily[] {
   return sources.map((source) => ({
     id: `plugin:${source.id}`,
+    weight: 2,
     mayMatch: (text) => text.includes(`@${source.prefix}`),
     collect: (text) =>
       collectPluginMentionRefs(text, source.prefix).map((ref) => ({ index: ref.index, ref })),

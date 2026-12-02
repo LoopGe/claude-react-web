@@ -69,6 +69,12 @@ export interface PayloadFamily {
   mayMatch(text: string): boolean
   collect(text: string, context: MentionPipelineContext): Array<{ index: number; ref: unknown }>
   build(refs: readonly unknown[], context: MentionPipelineContext, budgetBytes: number): Promise<FamilyBuild | null>
+  /** Relative entitlement when the envelope is tight (a derived, window-scaled
+   *  ceiling). Registry order alone would let the first family eat everything
+   *  and render later refs `unavailable`, so each surviving family is reserved
+   *  `ceiling × weight / Σweights`. Default 1. Ignored at the full ceiling,
+   *  where there is room for every ref. */
+  weight?: number
 }
 
 /** Session refs: structured tokens, resolved with the per-ref/总 budgets inside
@@ -76,6 +82,7 @@ export interface PayloadFamily {
 function sessionFamily(): PayloadFamily {
   return {
     id: 'session',
+    weight: 3,
     mayMatch: (text) => text.includes('@[') || text.includes(SESSION_MENTION_SCHEME),
     collect: (text, context) =>
       collectSessionReferences(text, { limit: MENTION_REF_LIMIT, excludeId: context.targetId })
@@ -98,6 +105,7 @@ function sessionFamily(): PayloadFamily {
 function urlFamily(): PayloadFamily {
   return {
     id: 'url',
+    weight: 1,
     mayMatch: (text) => text.includes(URL_MENTION_PREFIX),
     collect: (text) =>
       collectUrlReferences(text, { limit: MENTION_REF_LIMIT })
@@ -124,6 +132,7 @@ const DRIVE_LETTER_PREFIX = /^@[A-Za-z]:\//u
 function fileFamily(cwdOf: ((sessionId: string) => string | undefined) | undefined): PayloadFamily {
   return {
     id: 'file',
+    weight: 2,
     mayMatch: (text) => text.includes('#L'),
     collect: (text) => collectFileRanges(text),
     build: async (refs, context, budgetBytes) => {
@@ -185,6 +194,11 @@ export interface ComposeMentionOptions {
  * Fail-open: each family's build is isolated; a throwing family is dropped and
  * logged, the rest of the envelope still ships. A resolver bug never fails a
  * send.
+ *
+ * Tight ceilings reserve a share per surviving family (see `weight`): below the
+ * full ceiling, first-come alone would let a big session excerpt starve a file
+ * or plugin ref into `unavailable`. Each family still gets whatever earlier
+ * families left unused, so reservation never wastes room.
  */
 export async function composeMentionContext(options: ComposeMentionOptions): Promise<string | null> {
   const { families, text, context } = options
@@ -209,11 +223,32 @@ export async function composeMentionContext(options: ComposeMentionOptions): Pro
   let trimmed = false
   if (actionGroup !== null) groups.push(actionGroup)
 
+  const active = families.filter((family) => survivors.some((hit) => hit.family === family))
+  // Shares are computed once, off the room left after actions. At the full
+  // ceiling reservation is off: there is room for everything, and capping the
+  // first family would only change long-standing behaviour.
+  const shares = new Map<PayloadFamily, { own: number; later: number }>()
+  if (ceiling < MENTION_CONTEXT_MAX_BYTES && active.length > 1) {
+    const room = Math.max(0, ceiling - bytes)
+    const weights = active.map((family) => Math.max(1, family.weight ?? 1))
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
+    const own = weights.map((weight) => Math.floor((room * weight) / totalWeight))
+    for (let i = 0; i < active.length; i++) {
+      shares.set(active[i]!, { own: own[i]!, later: own.slice(i + 1).reduce((sum, n) => sum + n, 0) })
+    }
+  }
+
   for (const family of families) {
     const refs = survivors.filter((hit) => hit.family === family).map((hit) => hit.ref)
     if (refs.length === 0) continue
+    const remaining = Math.max(0, ceiling - bytes)
+    const share = shares.get(family)
+    const allowance = share === undefined
+      ? remaining
+      // Own share guaranteed; anything earlier families left behind is fair game.
+      : Math.min(remaining, Math.max(share.own, remaining - share.later))
     try {
-      const built = await family.build(refs, context, Math.max(0, ceiling - bytes))
+      const built = await family.build(refs, context, allowance)
       if (built === null) continue
       groups.push(built.group)
       refCount += built.refCount

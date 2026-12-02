@@ -92,6 +92,60 @@ describe('composeMentionContext — budget', () => {
     await composeMentionContext({ families: [a, b], text: 'x', context: baseContext, maxBytes: 1000 })
     expect(seen).toEqual([900])
   })
+
+  it('reserves a share for a later family when the ceiling is tight', async () => {
+    const seen: Record<string, number> = {}
+    const greedy: PayloadFamily = {
+      ...family('session', [{ index: 0, ref: 'a' }], async (_refs, _ctx, budget) => {
+        seen.a = budget
+        return { group: group('A', 'a').group, refCount: 1, bytes: budget, trimmed: false }
+      }),
+      weight: 3,
+    }
+    const later: PayloadFamily = {
+      ...family('file', [{ index: 1, ref: 'b' }], async (_refs, _ctx, budget) => {
+        seen.b = budget
+        return { group: group('B', 'b').group, refCount: 1, bytes: 1, trimmed: false }
+      }),
+      weight: 1,
+    }
+    await composeMentionContext({ families: [greedy, later], text: 'x', context: baseContext, maxBytes: 100 })
+    expect(seen).toEqual({ a: 75, b: 25 }) // 3:1 weights, so the file ref is never starved
+  })
+
+  it('lets a later family reuse what an earlier one did not spend', async () => {
+    const seen: Record<string, number> = {}
+    const frugal: PayloadFamily = {
+      ...family('session', [{ index: 0, ref: 'a' }], async (_refs, _ctx, budget) => {
+        seen.a = budget
+        return { group: group('A', 'a').group, refCount: 1, bytes: 10, trimmed: false }
+      }),
+      weight: 3,
+    }
+    const later: PayloadFamily = {
+      ...family('file', [{ index: 1, ref: 'b' }], async (_refs, _ctx, budget) => {
+        seen.b = budget
+        return { group: group('B', 'b').group, refCount: 1, bytes: 1, trimmed: false }
+      }),
+      weight: 1,
+    }
+    await composeMentionContext({ families: [frugal, later], text: 'x', context: baseContext, maxBytes: 100 })
+    expect(seen).toEqual({ a: 75, b: 90 })
+  })
+
+  it('keeps first-come at the full ceiling (reservation is for tight budgets only)', async () => {
+    const seen: number[] = []
+    const a = family('session', [{ index: 0, ref: 'a' }], async (_refs, _ctx, budget) => {
+      seen.push(budget)
+      return { group: group('A', 'a').group, refCount: 1, bytes: 1, trimmed: false }
+    })
+    const b = family('file', [{ index: 1, ref: 'b' }], async (_refs, _ctx, budget) => {
+      seen.push(budget)
+      return { group: group('B', 'b').group, refCount: 1, bytes: 1, trimmed: false }
+    })
+    await composeMentionContext({ families: [a, b], text: 'x', context: baseContext })
+    expect(seen).toEqual([192 * 1024, 192 * 1024 - 1])
+  })
 })
 
 describe('action rewrite helpers', () => {

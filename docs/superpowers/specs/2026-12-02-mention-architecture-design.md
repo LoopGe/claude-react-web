@@ -562,3 +562,14 @@ Where implementation disagrees with the text above, this section is authoritativ
   already attached to a prepared message. The first message right after a resume can race the
   spawn-time probe (~2 s) and get the conservative 40 KiB. The 4:1 byte/token bridge is not the
   CJK-aware `estimateText` the native provider uses, so Chinese payloads land above the nominal 5%.
+- **Per-family reservation (phase 6.2).** At a tight ceiling (`ceiling < 192 KiB`) registry order
+  alone could let the first family eat everything and render later refs `unavailable`. Each family
+  now carries a relative `weight` (session 3, file 2, plugin 2, url 1) and a surviving family is
+  guaranteed `ceiling × weight / Σweights` of the payload room (after action bytes): its allowance
+  is `max(ownShare, remaining − laterShares)`, so it can consume what earlier families left unused
+  while never starving a later one. At the full ceiling the reservation is off and the byte stream
+  is unchanged.
+- **Known gaps (phase 6.2).** A reservation guarantees a share, not enough share: on a 128k window
+  a message with session + file + plugin splits 32 KiB three ways and each ref may still trim.
+  Plugin families each carry weight 2, so two plugin sources plus a session split the room 3:2:2
+  rather than treating plugin output as one bucket.
