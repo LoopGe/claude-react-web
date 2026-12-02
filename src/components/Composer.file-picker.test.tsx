@@ -467,6 +467,44 @@ describe('Composer @ picker Enter fall-through (settled-empty sends)', () => {
   })
 })
 
+describe('Composer typed URL reference (@url:)', () => {
+  it('offers one synthetic Link row once the query narrows to it', async () => {
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+
+    setEditorText(editor, '@li')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('Link')
+    expect(picker()!.textContent).toContain('paste a URL after @url:')
+    // The bare-@ case stays the send path: no synthetic row is offered there.
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()!.textContent).not.toContain('paste a URL'))
+  })
+
+  it('Enter on the Link row inserts the @url: prefix and closes the picker', async () => {
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@li')
+    await waitFor(() => expect(picker()).not.toBeNull())
+
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(getEditorValue(editor)).toBe('@url:')
+    expect(picker()).toBeNull()
+  })
+
+  it('treats a typed @url: token as plain text and never reopens the picker', async () => {
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@url:')
+    await waitFor(() => expect(picker()).toBeNull())
+
+    setEditorText(editor, '@url:https://example.com/x')
+    await waitFor(() => expect(picker()).toBeNull())
+    expect(getEditorValue(editor)).toBe('@url:https://example.com/x')
+    expect(editor.querySelector('.file-mention-chip')).toBeNull()
+  })
+})
+
 describe('Composer mention chip click-to-preview', () => {
   it('forwards a settled chip click to onMentionClick with decoded facts', () => {
     const onMentionClick = vi.fn()

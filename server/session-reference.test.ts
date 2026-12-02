@@ -3,7 +3,7 @@ import {
   SESSION_REF_MAX_BYTES,
   SESSION_REF_TOTAL_MAX_BYTES,
   composeSessionContext,
-  withSessionContext,
+  withMentionContext,
   type SessionTranscriptSource,
 } from './session-reference.js'
 
@@ -147,18 +147,18 @@ describe('composeSessionContext', () => {
   })
 })
 
-describe('withSessionContext', () => {
+describe('withMentionContext', () => {
   it('separates the prefix from the body with exactly one blank line', () => {
-    expect(withSessionContext('ctx', 'ask')).toBe('ctx\n\nask')
+    expect(withMentionContext('ctx', 'ask')).toBe('ctx\n\nask')
   })
 
   it('is identity for null context', () => {
-    expect(withSessionContext(null, 'ask')).toBe('ask')
+    expect(withMentionContext(null, 'ask')).toBe('ask')
   })
 
   it('round-trips a composed context through the split rule', async () => {
     const source = fakeSource({ 's-1': [userRow('hi')] })
     const ctx = await composeSessionContext(source, 'target', [ref('s-1', 'One')])
-    expect(withSessionContext(ctx, 'ask')).toContain('[/mention-context]\n\nask')
+    expect(withMentionContext(ctx, 'ask')).toContain('[/mention-context]\n\nask')
   })
 })

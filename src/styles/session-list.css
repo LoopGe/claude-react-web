@@ -1008,6 +1008,14 @@
 .file-picker-item.is-quote .file-picker-subtitle {
   margin-left: auto;
 }
+/* Typed link row: a menu entry, not a path — prose font + muted hint. */
+.file-picker-item.is-url .file-picker-name {
+  font-family: inherit;
+  color: var(--fg);
+}
+.file-picker-item.is-url .file-picker-subtitle {
+  font-family: var(--mono);
+}
 .file-picker-item.is-dir .file-picker-name {
   color: var(--accent-text);
   font-weight: 600;

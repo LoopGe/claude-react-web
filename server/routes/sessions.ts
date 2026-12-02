@@ -28,26 +28,73 @@ import { imagePayloadOfMessage } from '../../shared/user-frames.js'
 import { metrics } from '../metrics.js'
 import { TASK_RESULT_PAGE_MAX_CHARS } from '../../shared/tasks.js'
 import { collectSessionReferences } from '../../shared/session-mention.js'
-import { composeSessionContext, withSessionContext } from '../session-reference.js'
+import { collectUrlReferences } from '../../shared/url-mention.js'
+import { buildSessionContextGroup, withMentionContext } from '../session-reference.js'
+import { buildUrlContextGroup } from '../url-reference.js'
+import { MENTION_CONTEXT_MAX_BYTES, renderMentionContext, type ContextGroup } from '../mention-context.js'
 import type { ScheduledSendContentBlock } from '../../shared/scheduled-send.js'
 
 const log = createLogger('http')
 
-/** Resolve the session references a message text cites. Returns null when there
- *  are none (the common case — no snapshot read, zero cost) or when resolution
- *  throws: a reference is additive, so a resolver bug must never fail a send. */
-async function sessionContextFor(
+/** ONE per-message reference cap across payload kinds (spec §6: maxRefs=3). */
+const MAX_MENTION_REFS = 3
+
+/** Resolve every payload reference a message cites into ONE context prefix.
+ *
+ *  Sessions and URLs are merged by mention order BEFORE the shared cap, so a
+ *  message that cites a link first keeps it and drops a later session — the cap
+ *  is on references, not per family. Returns null when there is nothing to
+ *  resolve (the common case: zero reads) or when composition throws: a
+ *  reference is additive, so a resolver bug must never fail a send. */
+async function mentionContextFor(
   source: SessionManager,
   text: string,
   targetId: string,
   signal: AbortSignal,
 ): Promise<string | null> {
-  const refs = collectSessionReferences(text, { limit: 3, excludeId: targetId })
-  if (refs.length === 0) return null
+  const sessions = collectSessionReferences(text, { limit: MAX_MENTION_REFS, excludeId: targetId })
+  const urls = collectUrlReferences(text, { limit: MAX_MENTION_REFS })
+  if (sessions.length === 0 && urls.length === 0) return null
+
+  const merged = [
+    ...sessions.map((ref) => ({ kind: 'session' as const, index: ref.index, ref })),
+    ...urls.map((ref) => ({ kind: 'url' as const, index: ref.index, ref })),
+  ].sort((a, b) => a.index - b.index).slice(0, MAX_MENTION_REFS)
+  const sessionRefs = merged.filter((r) => r.kind === 'session').map((r) => r.ref)
+  const urlRefs = merged.filter((r) => r.kind === 'url').map((r) => r.ref)
+
   try {
-    return await composeSessionContext(source, targetId, refs, { signal })
+    const groups: ContextGroup[] = []
+    let refCount = 0
+    let bytes = 0
+    let trimmed = false
+    const sessionGroup = await buildSessionContextGroup(
+      source,
+      targetId,
+      sessionRefs as Array<{ id: string; label: string }>,
+      { signal },
+    )
+    if (sessionGroup !== null) {
+      groups.push(sessionGroup.group)
+      refCount += sessionGroup.totals.refCount
+      bytes += sessionGroup.totals.bytes
+      trimmed ||= sessionGroup.totals.trimmed
+    }
+    const urlGroup = await buildUrlContextGroup(
+      urlRefs.map((ref) => ({ url: ref.url, label: ref.label })),
+      // The envelope has ONE ceiling: links get what sessions left behind.
+      { signal, totalBudgetBytes: MENTION_CONTEXT_MAX_BYTES - bytes },
+    )
+    if (urlGroup !== null) {
+      groups.push(urlGroup.group)
+      refCount += urlGroup.totals.refCount
+      bytes += urlGroup.totals.bytes
+      trimmed ||= urlGroup.totals.trimmed
+    }
+    if (groups.length === 0) return null
+    return renderMentionContext(groups, { refCount, bytes, trimmed })
   } catch (err) {
-    log.warn(`session-reference resolve failed, sending without context: ${String(err)}`)
+    log.warn(`mention-context resolve failed, sending without context: ${String(err)}`)
     return null
   }
 }
@@ -63,7 +110,7 @@ function withContextInContent(
   if (first < 0) return [{ type: 'text', text: context }, ...content]
   return content.map((b, i) =>
     i === first && b.type === 'text'
-      ? { type: 'text' as const, text: withSessionContext(context, b.text) }
+      ? { type: 'text' as const, text: withMentionContext(context, b.text) }
       : b,
   )
 }
@@ -613,14 +660,14 @@ export function buildSessionRouter(
         .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
         .map((b) => b.text)
         .join('\n')
-      const context = await sessionContextFor(sm, scanText, id, c.req.raw.signal)
+      const context = await mentionContextFor(sm, scanText, id, c.req.raw.signal)
       const composed = context === null ? content : withContextInContent(content, context)
       log.info(`POST /sessions/${id}/messages — content array with ${composed.length} blocks`)
       const accepted = await sm.sendContent(id, composed, v.clientOperationId)
       return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
     }
-    const context = await sessionContextFor(sm, v.body.text, id, c.req.raw.signal)
-    const sentText = withSessionContext(context, v.body.text)
+    const context = await mentionContextFor(sm, v.body.text, id, c.req.raw.signal)
+    const sentText = withMentionContext(context, v.body.text)
     log.info(`POST /sessions/${id}/messages — ${sentText.length} chars`)
     const accepted = await sm.send(id, sentText, v.clientOperationId)
     return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })

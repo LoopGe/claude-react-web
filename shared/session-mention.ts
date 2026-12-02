@@ -118,19 +118,21 @@ export function findSessionMentions(
 }
 
 /** Deduplicated references in first-mention order, capped at `limit`.
- *  `excludeId` drops a self-reference (a session citing itself is a no-op). */
+ *  `excludeId` drops a self-reference (a session citing itself is a no-op).
+ *  `index` lets the send route order sessions and URLs together when it
+ *  enforces ONE per-message reference cap (spec §6). */
 export function collectSessionReferences(
   text: string,
   options: { limit?: number; excludeId?: string } = {},
-): Array<{ id: string; label: string }> {
+): Array<{ id: string; label: string; index: number }> {
   const limit = options.limit ?? 3
   const seen = new Set<string>()
-  const out: Array<{ id: string; label: string }> = []
+  const out: Array<{ id: string; label: string; index: number }> = []
   for (const mention of findSessionMentions(text)) {
     if (mention.id === options.excludeId) continue
     if (seen.has(mention.id)) continue
     seen.add(mention.id)
-    out.push({ id: mention.id, label: mention.label })
+    out.push({ id: mention.id, label: mention.label, index: mention.index })
     if (out.length >= limit) break
   }
   return out

@@ -17,6 +17,7 @@
 
 import { MENTION_PATTERN_G, parseFileMention } from '../../shared/file-mention'
 import { findSessionMentions } from '../../shared/session-mention'
+import { isUrlMentionWord } from '../../shared/url-mention'
 
 /** The grammar's quoted alternative (`@"[^"\n]+"`): a COMPLETE quoted mention.
  *  Used to tell a settled `@"…"` span from an open-quote opener fragment that the
@@ -228,6 +229,10 @@ export function tokenize(text: string): PastedTextToken[] {
     // `@"my` the moment the caret moved past it into ` dir/`, breaking the
     // folder drill. A COMPLETE quoted span (`@"…"`) is kept: it is a real mention.
     if (m[0].startsWith('@"') && !CLOSED_QUOTED_MENTION.test(m[0])) continue
+    // A typed URL reference (`@url:https://…`) is deliberately NOT a chip: it
+    // has no pickable candidate and stays readable/editable as plain text, then
+    // the server resolves it at send time (spec §5 typed-only sources).
+    if (isUrlMentionWord(m[0])) continue
     // Every remaining hit is exactly one of parseFileMention's two accepted
     // forms (closed quoted span or `@` + non-space run), so this never nulls.
     const parsed = parseFileMention(m[0])!

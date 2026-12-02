@@ -358,3 +358,34 @@ above are already corrected.
 
 Unchanged conclusions: text stays canonical (no `references` array, no sidecar), families decide
 ownership, resolution happens outside the lock, failures are per-reference and fail-open.
+
+---
+
+## 15. As built (phases 1-3)
+
+Where implementation disagrees with the text above, this section is authoritative.
+
+- **No generic registry/orchestrator.** Phase 1 shipped a route-level composer (`mentionContextFor` in
+  `server/routes/sessions.ts`): it collects refs from every family, merges them **by mention index
+  before** the shared `maxRefs` cap, then asks each resolver for a GROUP. Phase 3's exit criterion
+  ("one resolver + one source, zero orchestrator edits") is therefore only partly met: adding a family
+  costs one resolver + one collector + one merge line, not an `if`-free registration. If a fourth
+  family lands, extract a small registry then — do not pre-build it.
+- **Typed-only URL source.** `@url:https://…` is plain text end to end (no chip, no side map): a chip
+  would need a base64/label codec for a string humans can already read, and "valid prefix becomes a
+  chip mid-typing" is a real UX hazard. The client only (a) keeps `@url:` words out of the
+  file-mention chip grammar (`pastedText`) and (b) offers one synthetic **Link** row (`@li` / `@url`;
+  hidden at a bare `@` so it can never steal the send path) that inserts the prefix.
+- **Budgets are per family, capped once more at the envelope.** Sessions 64 KiB/ref + 192 KiB total,
+  URLs 32 KiB/ref + 64 KiB total, and the composer hands the URL resolver whatever is left of the
+  **192 KiB** envelope ceiling after sessions spent theirs. Every trim is deterministic: first
+  mention wins.
+- **Envelope ownership.** `server/mention-context.ts` owns header/warning/escaping/`kept` tally;
+  resolvers return GROUPs only. `escapeUntrusted` applies to labels and details too — a session title
+  or URL path is user-controlled.
+- **Fail-open per ref.** A link that 404s, is blocked by SSRF policy, or times out becomes
+  `_unavailable: …_` for that ref; the send always proceeds. Resolution reuses `fetchWeb`, so every
+  hop is validated and redirects/size/deadline are already capped.
+- **Still open from §11:** the `mentions.payload.enabled` kill switch is not implemented (composition
+  is unconditional); §7.1 consumers that still read raw text are export-Markdown, whole-turn
+  quote/copy, and title generation.

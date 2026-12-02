@@ -1,9 +1,10 @@
-// Lazy candidate menu for the composer's @ trigger: quotes, sessions, folders
-// then files. Isomorphic to CommandPicker (portal to <body>, fixed positioning
-// above the editor, floating-surface Escape/outside-click ownership), but fed
-// by the transcript's quote candidates, the session list and the debounced
-// file-search hook, and owned by the Composer's keyboard routing — the editor
-// keeps focus, so navigation is aria-activedescendant, not roving tabindex.
+// Lazy candidate menu for the composer's @ trigger: quotes, sessions, folders,
+// files and finally the typed-link entry. Isomorphic to CommandPicker (portal
+// to <body>, fixed positioning above the editor, floating-surface
+// Escape/outside-click ownership), but fed by the transcript's quote
+// candidates, the session list, the debounced file-search hook and the typed-URL
+// affordance, and owned by the Composer's keyboard routing — the editor keeps
+// focus, so navigation is aria-activedescendant, not roving tabindex.
 //
 // Loaded through React.lazy so the startup bundle never carries the menu. The
 // rows arrive pre-grouped from the Composer, which resolves the
@@ -17,10 +18,11 @@ import { PANEL_SELECTOR, markPortaledSurface } from '../theme'
 import { clamp } from '../utils/clamp'
 import type { FileSearchResult } from '../hooks/useFileSearch'
 import type { AtPickerRow } from './at-picker-rows'
-import { IconFolder, IconFileText, IconChevronRight, IconMessageCircle, IconQuote } from './icons/ToolIcons'
+import { IconFolder, IconFileText, IconChevronRight, IconMessageCircle, IconQuote, IconExternalLink } from './icons/ToolIcons'
 
 interface Props {
-  /** Flat render order: quotes, sessions, folders, then files (Composer's nav order). */
+  /** Flat render order: quotes, sessions, folders, files, then the link entry
+   *  (Composer's nav order). */
   rows: AtPickerRow[]
   loading: boolean
   /** The raw search query (no `@`/quote). A trailing `/` is the drill state. */
@@ -91,6 +93,7 @@ export default function FilePicker({
   // one array) keeps the render order identical to the Composer's flat array
   // even when a group is empty.
   const quoteRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'quote' }> => r.kind === 'quote')
+  const urlRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'url' }> => r.kind === 'url')
   const sessionRows = rows.filter((r) => r.kind === 'session')
   const fileRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'file' }> => r.kind === 'file')
   const folderCount = fileRows.filter((r) => r.result.dir).length
@@ -99,9 +102,14 @@ export default function FilePicker({
   const drillDir = query.endsWith('/') ? query.slice(0, -1) : ''
   const segments = drillDir ? drillDir.split('/').filter(Boolean) : []
 
+  const rowKey = (r: AtPickerRow): string => {
+    if (r.kind === 'file') return r.result.path
+    return r.kind === 'url' ? 'url' : r.id
+  }
+
   const row = (r: AtPickerRow, i: number) => {
     const isDir = r.kind === 'file' && r.result.dir
-    const key = `file-picker:${r.kind}:${r.kind === 'file' ? r.result.path : r.id}`
+    const key = `file-picker:${r.kind}:${rowKey(r)}`
     return (
       <div
         key={key}
@@ -109,7 +117,7 @@ export default function FilePicker({
         ref={i === idx ? activeRef : undefined}
         role="option"
         aria-selected={i === idx}
-        className={`file-picker-item${i === idx ? ' active' : ''}${isDir ? ' is-dir' : ''}${r.kind === 'session' ? ' is-session' : ''}${r.kind === 'quote' ? ' is-quote' : ''}`}
+        className={`file-picker-item${i === idx ? ' active' : ''}${isDir ? ' is-dir' : ''}${r.kind === 'session' ? ' is-session' : ''}${r.kind === 'quote' ? ' is-quote' : ''}${r.kind === 'url' ? ' is-url' : ''}`}
         onMouseDown={(e) => {
           // Keep focus in the editor; the pick/drill splices via the handle.
           e.preventDefault()
@@ -117,7 +125,13 @@ export default function FilePicker({
           else onPick(r)
         }}
       >
-        {r.kind === 'quote' ? (
+        {r.kind === 'url' ? (
+          <>
+            <IconExternalLink size={14} aria-hidden />
+            <span className="file-picker-name">Link</span>
+            <span className="file-picker-subtitle">paste a URL after @url:</span>
+          </>
+        ) : r.kind === 'quote' ? (
           <>
             <IconQuote size={14} aria-hidden />
             <span className="file-picker-name">{r.label}</span>
@@ -147,7 +161,7 @@ export default function FilePicker({
           className="file-picker os-hidden"
           ref={rootRef}
           role="listbox"
-          aria-label="Quote, session, file and folder candidates"
+          aria-label="Quote, link, session, file and folder candidates"
           aria-activedescendant={rows.length > 0 ? `file-picker-opt-${idx}` : undefined}
         >
           {query.endsWith('/') && (
@@ -198,6 +212,8 @@ export default function FilePicker({
               {fileRows
                 .slice(folderCount)
                 .map((r, i) => row(r, quoteRows.length + sessionRows.length + folderCount + i))}
+              {urlRows.length > 0 && <div className="file-picker-group-header">Link</div>}
+              {urlRows.map((r, i) => row(r, rows.length - urlRows.length + i))}
             </>
           )}
         </div>,

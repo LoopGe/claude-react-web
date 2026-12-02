@@ -27,6 +27,7 @@ import { CommandPicker, pickerFlatCommands } from './CommandPicker'
 import { atWordBefore } from './richPromptCaret'
 import { formatFileMention } from '../../shared/file-mention'
 import { formatSessionMention } from '../../shared/session-mention'
+import { URL_MENTION_PREFIX, isUrlMentionWord } from '../../shared/url-mention'
 import { api } from '../hooks/useApi'
 import type { AtPickerRow } from './at-picker-rows'
 import type { QuoteCandidate } from './quote-candidates'
@@ -478,6 +479,20 @@ export const Composer = memo(function Composer({
       })
   }, [sessionRows, atQuery, atQuoted, sessionId])
 
+  /** The typed-URL affordance (spec §5: sources with no candidate list still
+   *  get one synthetic row). It only inserts the `@url:` prefix — pasting the
+   *  link is the user's step, and the token stays plain text until send.
+   *
+   *  Hidden for a bare `@`: that word is the send path (Phase 1 invariant), and
+   *  a synthetic row must never become its implicit Enter target. It appears
+   *  once the user narrows to it (`@li`, `@url`). */
+  const urlAtRows = useMemo<AtPickerRow[]>(() => {
+    if (atQuoted || atQuery.endsWith('/')) return []
+    const q = atQuery.trim().toLowerCase()
+    if (q === '' || q.startsWith('url:')) return []
+    return 'link'.startsWith(q) || 'url'.startsWith(q) ? [{ kind: 'url' }] : []
+  }, [atQuery, atQuoted])
+
   /** Quote candidates: this transcript's own messages. Same scope rules as
    *  sessions — a quoted span or a trailing-slash drill is a FILE scope. The
    *  row label is a one-line excerpt; `text` is the full passage the chip
@@ -496,10 +511,10 @@ export const Composer = memo(function Composer({
       }))
   }, [quoteCandidates, atQuery, atQuoted])
 
-  /** The picker's flat render/nav order: quotes, sessions, folders, then
-   *  files. An open quoted span that is not a trailing-slash drill restricts
-   *  to files. The keyboard-selected index resolves against THIS order
-   *  (CommandPicker parity). */
+  /** The picker's flat render/nav order: quotes, sessions, folders, files, then
+   *  the synthetic link row. An open quoted span that is not a trailing-slash
+   *  drill restricts to files. The keyboard-selected index resolves against
+   *  THIS order (CommandPicker parity). */
   const atRows = useMemo<AtPickerRow[]>(() => {
     const visible = atQuoted && !atQuery.endsWith('/')
       ? fileSearch.results.filter((r) => !r.dir)
@@ -508,8 +523,8 @@ export const Composer = memo(function Composer({
       ...visible.filter((r) => r.dir),
       ...visible.filter((r) => !r.dir),
     ].map((result) => ({ kind: 'file', result }))
-    return [...quoteAtRows, ...sessionAtRows, ...fileRows]
-  }, [fileSearch.results, atQuoted, atQuery, sessionAtRows, quoteAtRows])
+    return [...quoteAtRows, ...sessionAtRows, ...fileRows, ...urlAtRows]
+  }, [fileSearch.results, atQuoted, atQuery, sessionAtRows, quoteAtRows, urlAtRows])
 
   // Keep the highlight in range when rows shrink (a typed query narrows the
   // candidate list between keystrokes); Enter must settle what is highlighted.
@@ -526,7 +541,10 @@ export const Composer = memo(function Composer({
    *  passage goes into the host's quote side map, and the row's `@query` word
    *  is replaced by the `[Quote #N]` chip label in the SAME splice (the
    *  handle's two insert helpers each rewrite from the closure's stale `value`,
-   *  so they must not be chained). No resolver, no server round-trip. */
+   *  so they must not be chained). No resolver, no server round-trip.
+   *
+   *  The link row inserts only the `@url:` prefix — the token stays plain text
+   *  (no chip) and the server fetches it at send time. */
   const settleAt = useCallback((row: AtPickerRow) => {
     const h = editorRef.current as unknown as RichPromptHandle | null
     if (!h) return
@@ -534,11 +552,15 @@ export const Composer = memo(function Composer({
       if (!onAddQuote) return
       const id = onAddQuote(formatQuoteText(row.text))
       h.replaceAtWord(formatQuoteRef(id) + ' ')
+    } else if (row.kind === 'url') {
+      // No trailing space: the paste lands flush against the prefix, which is
+      // what the token grammar needs. The at-scan then closes the menu (see
+      // onChange's `isUrlMentionWord` guard).
+      h.replaceAtWord(URL_MENTION_PREFIX)
+    } else if (row.kind === 'session') {
+      h.replaceAtWord(formatSessionMention({ id: row.id, label: row.label }) + ' ')
     } else {
-      const token = row.kind === 'session'
-        ? formatSessionMention({ id: row.id, label: row.label })
-        : formatFileMention(row.result.path, row.result.dir)
-      h.replaceAtWord(token + ' ')
+      h.replaceAtWord(formatFileMention(row.result.path, row.result.dir) + ' ')
     }
     setAtPickerOpen(false)
     atDismissedQueryRef.current = null
@@ -1266,8 +1288,10 @@ export const Composer = memo(function Composer({
               }
               if (pickerOpen) setPickerOpen(false)
               // @ file/folder trigger (quote-aware; inert without a session).
+              // A typed URL reference (`@url:…`) is deliberately NOT a trigger:
+              // it has no candidates and stays plain text for the server.
               const at = !val.startsWith('!') && sessionId != null ? atWordBefore(val, caret) : null
-              if (at) {
+              if (at && !isUrlMentionWord(at.word)) {
                 const q = at.quoted ? at.word.slice(2) : at.word.slice(1)
                 // Dismissed stays dismissed until the query changes.
                 if (atDismissedQueryRef.current !== q) {

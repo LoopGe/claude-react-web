@@ -4,6 +4,33 @@ import type { SessionManager } from '../session-manager.js'
 import { createErrorHandler, HttpError } from '../errors.js'
 import { REBUILD_REQUIRED } from '../../shared/ws-protocol.js'
 import { formatSessionMention } from '../../shared/session-mention.js'
+import { URL_MENTION_PREFIX } from '../../shared/url-mention.js'
+
+// The URL resolver reaches the network by default; the route tests only care
+// about composition (one envelope, mention order), so swap the fetcher step for
+// a deterministic snapshot.
+vi.mock('../url-reference.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../url-reference.js')>()
+  return {
+    ...actual,
+    buildUrlContextGroup: vi.fn(async (refs: Array<{ url: string; label: string }>) => {
+      if (refs.length === 0) return null
+      return {
+        group: {
+          heading: 'Referenced links',
+          refs: refs.map((ref) => ({
+            label: ref.label,
+            detail: `url ${ref.url}`,
+            lines: [`fetched body of ${ref.url}`],
+            note: null,
+            unavailable: null,
+          })),
+        },
+        totals: { refCount: refs.length, bytes: refs.length * 10, trimmed: false },
+      }
+    }),
+  }
+})
 
 function makeApp() {
   const sm = {
@@ -165,8 +192,53 @@ describe('POST /sessions/:id/messages — cross-session references', () => {
     expect(sm.send).toHaveBeenCalledWith('s1', `see ${token('s1', 'Me')}`, undefined)
   })
 
-  it('content array with an image: one sendContent call, prefixed first text block', async () => {
-    const { app, sm } = makeRefApp({ 's-source': [userRow('fact')] })
+  it('folds a typed URL and a session into ONE envelope, grouped by family', async () => {
+    const { app, sm } = makeRefApp({ 's-source': [userRow('source fact')] })
+    const body = `read ${URL_MENTION_PREFIX}https://example.com/x then ${token('s-source', 'Source')}`
+    const res = await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: body }),
+    })
+    expect(res.status).toBe(200)
+    const sent = sm.send.mock.calls[0]![1] as string
+    expect(sent.match(/\[mention-context /gu)).toHaveLength(1)
+    expect(sent).toContain('refs=2 kept=2')
+    expect(sent).toContain('## Referenced links')
+    expect(sent).toContain('## Referenced sessions')
+    expect(sent).toContain('fetched body of https://example.com/x')
+    expect(sent).toContain('User: source fact')
+    expect(sent).toContain(`\n\n${body}`)
+  })
+
+  it('keeps the first three refs by mention order, whichever family they are', async () => {
+    const { app, sm } = makeRefApp({
+      's-a': [userRow('a fact')],
+      's-b': [userRow('b fact')],
+    })
+    const body = [
+      `${URL_MENTION_PREFIX}https://one.example/x`,
+      `${URL_MENTION_PREFIX}https://two.example/y`,
+      token('s-a', 'A'),
+      token('s-b', 'B'),
+    ].join(' ')
+    const res = await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: body }),
+    })
+    expect(res.status).toBe(200)
+    const sent = sm.send.mock.calls[0]![1] as string
+    expect(sent).toContain('refs=3')
+    expect(sent).toContain('two.example/y')
+    expect(sent).toContain('a fact')
+    // The fourth mention lost the cap; its transcript must not be read.
+    expect(sent).not.toContain('b fact')
+    expect(sm.getTranscriptWindow).toHaveBeenCalledTimes(1)
+    expect(sm.getTranscriptWindow).toHaveBeenCalledWith('s-a', undefined, 60)
+  })
+
+  it('content array with an image: one sendContent call, prefixed first text block', async () => {    const { app, sm } = makeRefApp({ 's-source': [userRow('fact')] })
     // Minimal valid 1x1 PNG.
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
     const content = [
