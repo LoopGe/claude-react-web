@@ -13,8 +13,10 @@ import { safeJson, safeJsonOptional } from '../routes/index.js'
 import { validateRelativePath, isPathInside } from '../../shared/app-plugins/path-security.js'
 import type { AppPluginManager } from './app-plugin-manager.js'
 import type { InstallSource } from './app-plugin-manager.js'
+import type { PermissionSpec } from '../../shared/app-plugins/permissions.js'
 
 const ASSET_MAX_BYTES = 1024 * 1024 // 1 MB
+const CLIENT_BUNDLE_MAX_BYTES = 4 * 1024 * 1024 // 4 MB
 const ASSET_MIMES: Record<string, string> = {
   '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
@@ -34,11 +36,37 @@ export function buildAppPluginRouter(manager: AppPluginManager): Hono {
     return c.json({ plugin: info })
   })
 
+  // Inspect-first install: read the source's manifest and permissions without
+  // landing anything. The UI shows this preview and only then asks for the
+  // explicit trust acknowledgement that /install requires.
+  app.post('/inspect', async (c) => {
+    const body = await safeJson<{ source?: InstallSource }>(c.req)
+    if (!body.source) throw new HttpError(400, 'source is required')
+    if (body.source.type !== 'local') throw new HttpError(400, 'only local-directory inspect is supported')
+    const inspection = await manager.inspect(body.source)
+    return c.json({ inspection })
+  })
+
   app.post('/install', async (c) => {
-    const body = await safeJson<{ source?: InstallSource; confirm?: boolean }>(c.req)
+    const body = await safeJson<{
+      source?: InstallSource
+      consent?: { acceptTrust?: boolean; granted?: PermissionSpec[] }
+    }>(c.req)
     if (!body.source) throw new HttpError(400, 'source is required')
     if (body.source.type !== 'local') throw new HttpError(400, 'only local-directory install is supported in v1')
+    // Trust is explicit: the client must echo the acknowledgement the UI
+    // showed. A missing/false flag is a programming error, not silently
+    // interpreted as consent.
+    if (body.consent?.acceptTrust !== true) {
+      throw new HttpError(400, 'install requires consent: { acceptTrust: true }')
+    }
     const result = await manager.install(body.source)
+    // An explicit grant is a subset chosen by the user; omitted means the
+    // install-wide consent covers every declared permission (existing
+    // semantics). The runtime checker enforces the stored subset.
+    if (Array.isArray(body.consent.granted)) {
+      await manager.setPermissions(result.id, body.consent.granted)
+    }
     return c.json({ result })
   })
 
@@ -100,6 +128,44 @@ export function buildAppPluginRouter(manager: AppPluginManager): Hono {
       context: body.context as never,
     })
     return c.json({ result })
+  })
+
+  // Client runtime bundle (runtime v2 `runtime.client`). This is full-trust
+  // code that executes in the app's own origin — the plugin has already been
+  // consented to, and this route is NOT a sandbox. It only shields the host
+  // from path escapes and oversized files.
+  app.get('/:id/client.js', async (c) => {
+    const id = c.req.param('id')
+    const record = manager.getRecord(id)
+    if (!record) throw new HttpError(404, 'app plugin not found')
+    const manifest = record.manifest as { runtime?: { client?: string } } | undefined
+    const entry = manifest?.runtime?.client
+    if (!entry) throw new HttpError(404, 'plugin declares no runtime.client')
+    const pErr = validateRelativePath(entry, { isWindows: process.platform === 'win32' })
+    if (pErr) throw new HttpError(400, `invalid client entry: ${pErr}`)
+    const target = resolvePath(record.source.path, entry)
+    const realTarget = await fs.realpath(target).catch(() => {
+      throw new HttpError(404, 'client bundle not found')
+    })
+    const realPluginDir = await fs.realpath(record.source.path).catch(() => record.source.path)
+    if (!isPathInside(realTarget, realPluginDir, { isWindows: process.platform === 'win32' })) {
+      throw new HttpError(400, 'client entry escapes the plugin directory')
+    }
+    const stat = await fs.stat(realTarget).catch(() => {
+      throw new HttpError(404, 'client bundle not found')
+    })
+    if (!stat.isFile()) throw new HttpError(400, 'client entry is not a file')
+    if (stat.size > CLIENT_BUNDLE_MAX_BYTES) {
+      throw new HttpError(413, `client bundle exceeds ${CLIENT_BUNDLE_MAX_BYTES} bytes`)
+    }
+    const body = await fs.readFile(realTarget)
+    return c.body(body, 200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      // A committed update flips the version/hash; never let a stale bundle
+      // survive a reload.
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    })
   })
 
   // Static asset serving for plugin-supplied images (status indicators, etc.).

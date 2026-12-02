@@ -15,7 +15,7 @@
 // subagent dispatch without a respawn.
 
 import type { StoredAgentDefinition } from '../../../shared/agent-definitions.js'
-import type { PluginContributions } from './ports.js'
+import type { ComposedAgent } from '../../../shared/session-contributions/types.js'
 
 /** An enabled definition in the SDK `Options.agents` payload shape: the stored
  *  definition minus app bookkeeping. Expressed neutrally (no SDK import) — the
@@ -46,15 +46,10 @@ export function enabledAgentDefinition(def: StoredAgentDefinition): EnabledAgent
  *  across plugins is first-wins, mirroring the command catalog's dedupe; rows
  *  sort by qualified name for a deterministic listing. Coercion against the
  *  closed field set is the loader's contract (already applied upstream). */
-export function pluginAgentDefs(contributions: readonly PluginContributions[]): StoredAgentDefinition[] {
-  const byName = new Map<string, StoredAgentDefinition>()
-  for (const contribution of contributions) {
-    for (const def of contribution.agents) {
-      const name = `${contribution.name}:${def.name}`
-      if (!byName.has(name)) byName.set(name, { ...def, name })
-    }
-  }
-  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))
+export function pluginAgentDefs(agents: readonly ComposedAgent[]): StoredAgentDefinition[] {
+  return agents
+    .map((agent) => ({ ...agent.definition, name: `${agent.namespace}:${agent.definition.name}` }))
+    .sort((a, b) => a.name.localeCompare(b.name))
 }
 
 /** The merged read-only resolution surface. `pluginDefs` is a LIVE getter over

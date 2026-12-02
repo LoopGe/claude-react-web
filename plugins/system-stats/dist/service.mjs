@@ -18310,7 +18310,6 @@ var require_lib = __commonJS({
 
 // src/service.ts
 var import_systeminformation = __toESM(require_lib());
-import readline from "node:readline";
 
 // src/collect.ts
 var THRESHOLDS = { warn: 75, danger: 90 };
@@ -18605,15 +18604,7 @@ function withSensorCache(probe, ttlMs) {
 }
 
 // src/service.ts
-var rl = readline.createInterface({ input: process.stdin });
-var pending = /* @__PURE__ */ new Map();
-function send(msg) {
-  process.stdout.write(JSON.stringify(msg) + "\n");
-}
 var WIDGET_ID = "system-stats.claude-react-web.overview";
-var config = {
-  "system-stats.claude-react-web.disks": []
-};
 var pdh = process.platform === "win32" ? createPdhGpuUtilProbe() : null;
 var cpuTempProbe = withSensorCache(
   () => import_systeminformation.default.cpuTemperature().then((t) => t && typeof t.main === "number" && Number.isFinite(t.main) ? t.main : void 0, () => void 0),
@@ -18623,58 +18614,41 @@ var cpuBrandProbe = withSensorCache(
   () => import_systeminformation.default.cpu().then((c) => c && typeof c.brand === "string" && c.brand.trim() ? c.brand.trim() : void 0, () => void 0),
   36e5
 );
-var sampler = createSampler({
-  collect: () => collectSnapshot({
-    si: import_systeminformation.default,
-    disks: config["system-stats.claude-react-web.disks"],
-    gpuUtil: pdh ? (signal) => pdh.probe(signal) : void 0,
-    cpuTempProbe,
-    cpuBrandProbe
-  }),
-  emitPayload: (payload) => send({ jsonrpc: "2.0", method: "app.event", params: { widgetId: WIDGET_ID, payload } })
-});
-var handlers = {
-  activate: async (params) => {
-    const c = params?.configuration;
-    if (c && typeof c === "object") {
+var ctx = null;
+var config = {
+  "system-stats.claude-react-web.disks": []
+};
+function createSystemStatsService(collectOverride) {
+  const sampler = createSampler({
+    collect: collectOverride ?? (() => collectSnapshot({
+      si: import_systeminformation.default,
+      disks: config["system-stats.claude-react-web.disks"],
+      gpuUtil: pdh ? (signal) => pdh.probe(signal) : void 0,
+      cpuTempProbe,
+      cpuBrandProbe
+    })),
+    emitPayload: (payload) => {
+      ctx?.widgets.update(WIDGET_ID, payload);
+    }
+  });
+  return {
+    async activate(next) {
+      ctx = next;
+      const c = await next.config.get();
       const disks = c["system-stats.claude-react-web.disks"];
       if (Array.isArray(disks)) {
         config["system-stats.claude-react-web.disks"] = disks.filter((d) => typeof d === "string");
       }
+      sampler.activate(c);
+    },
+    deactivate() {
+      sampler.deactivate();
+      ctx = null;
     }
-    sampler.activate(c);
-    return { ok: true };
-  },
-  deactivate: async () => {
-    sampler.deactivate();
-    return { ok: true };
-  },
-  executeCommand: async () => ({ type: "none" })
+  };
+}
+var service_default = createSystemStatsService();
+export {
+  createSystemStatsService,
+  service_default as default
 };
-rl.on("line", (line) => {
-  let msg;
-  try {
-    msg = JSON.parse(line);
-  } catch {
-    return;
-  }
-  if (!msg || msg.jsonrpc !== "2.0") return;
-  if (msg.id != null && msg.method == null) {
-    const p = pending.get(msg.id);
-    if (!p) return;
-    pending.delete(msg.id);
-    if (msg.error) p.reject(new Error(msg.error.message));
-    else p.resolve(msg.result);
-    return;
-  }
-  if (msg.method && handlers[msg.method]) {
-    Promise.resolve(handlers[msg.method](msg.params)).then(
-      (result) => {
-        if (msg.id != null) send({ jsonrpc: "2.0", id: msg.id, result: result ?? null });
-      },
-      (err) => {
-        if (msg.id != null) send({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: err.message } });
-      }
-    );
-  }
-});

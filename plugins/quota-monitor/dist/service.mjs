@@ -1,8 +1,5 @@
 import { createRequire } from 'node:module';const require=createRequire(import.meta.url);
 
-// src/service.ts
-import readline from "node:readline";
-
 // src/volcengine.ts
 import { createHmac, createHash } from "node:crypto";
 
@@ -878,22 +875,11 @@ function nextResetAt(tiers, now) {
 // src/service.ts
 var PLUGIN_ID = "quota-monitor.claude-react-web";
 var WIDGET_ID = `${PLUGIN_ID}.overview`;
-var rl = readline.createInterface({ input: process.stdin });
-var nextId = 1;
-var pending = /* @__PURE__ */ new Map();
-function send(msg) {
-  process.stdout.write(JSON.stringify(msg) + "\n");
-}
-function callHost(method, params) {
-  return new Promise((resolve, reject) => {
-    const id = nextId++;
-    pending.set(id, { resolve, reject });
-    send({ jsonrpc: "2.0", id, method, params });
-  });
-}
+var ctx = null;
 var brokerHttp = {
   request: async (opts) => {
-    const res = await callHost("network.fetch", {
+    if (!ctx) throw new Error("quota-monitor is not activated");
+    const res = await ctx.network.fetch({
       url: opts.url,
       method: opts.method ?? "GET",
       headers: opts.headers,
@@ -997,7 +983,7 @@ var ADAPTERS = [
 ];
 var latest = {};
 var lastGood = {};
-var polling = false;
+var inFlight = null;
 var timer = null;
 var disposed = false;
 var refreshMs = 0;
@@ -1077,11 +1063,8 @@ async function emitWidget() {
     const snap = latest[adapter.id];
     if (snap) snaps.push({ snap, tag: tag() });
   }
-  send({
-    jsonrpc: "2.0",
-    method: "app.event",
-    params: { widgetId: WIDGET_ID, payload: snapshotToWidget(snaps) }
-  });
+  if (!ctx) return;
+  ctx.widgets.update(WIDGET_ID, snapshotToWidget(snaps));
 }
 async function pollAdapter(entry) {
   const { adapter } = entry;
@@ -1145,15 +1128,18 @@ async function pollAdapter(entry) {
   else delete lastGood[adapter.id];
 }
 async function pollOnce() {
-  if (polling || disposed) return;
-  polling = true;
-  try {
-    await Promise.all(ADAPTERS.map((entry) => pollAdapter(entry)));
-    await emitWidget();
-  } catch {
-  } finally {
-    polling = false;
-  }
+  if (disposed) return;
+  if (inFlight) return inFlight;
+  inFlight = (async () => {
+    try {
+      await Promise.all(ADAPTERS.map((entry) => pollAdapter(entry)));
+      await emitWidget();
+    } catch {
+    } finally {
+      inFlight = null;
+    }
+  })();
+  return inFlight;
 }
 function startPoller() {
   if (timer) clearInterval(timer);
@@ -1217,55 +1203,39 @@ ${footer}` : "No quota data yet. Check again in a moment or verify your platform
     content: { kind: "markdown", markdown }
   };
 }
-var handlers = {
-  activate: async (params) => {
-    applyConfiguration(params?.configuration);
-    disposed = false;
-    latest = {};
-    lastGood = {};
-    startPoller();
-    void pollOnce();
-    return { ok: true };
-  },
-  deactivate: async () => {
-    disposed = true;
-    if (timer) {
-      clearInterval(timer);
-      timer = null;
-    }
-    return { ok: true };
-  },
-  executeCommand: async (params) => {
-    const p = params;
+async function activate(next) {
+  ctx = next;
+  applyConfiguration(await next.config.get());
+  disposed = false;
+  latest = {};
+  lastGood = {};
+  startPoller();
+  void pollOnce();
+}
+function deactivate() {
+  disposed = true;
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+  ctx = null;
+}
+function createCheckHandler(service) {
+  return async (context) => {
     const result = await runCheckCommand();
-    result.invocationId = p.invocationId ?? "";
+    result.invocationId = context?.invocationId ?? "";
     return result;
-  }
+  };
+}
+var service_default = {
+  activate(next) {
+    next.commands.register("check", createCheckHandler(next));
+    return activate(next);
+  },
+  deactivate
 };
-rl.on("line", (line) => {
-  let msg;
-  try {
-    msg = JSON.parse(line);
-  } catch {
-    return;
-  }
-  if (!msg || msg.jsonrpc !== "2.0") return;
-  if (msg.id != null && msg.method == null) {
-    const p = pending.get(msg.id);
-    if (!p) return;
-    pending.delete(msg.id);
-    if (msg.error) p.reject(new Error(msg.error.message));
-    else p.resolve(msg.result);
-    return;
-  }
-  if (msg.method && handlers[msg.method]) {
-    Promise.resolve(handlers[msg.method](msg.params)).then(
-      (result) => {
-        if (msg.id != null) send({ jsonrpc: "2.0", id: msg.id, result: result ?? null });
-      },
-      (err) => {
-        if (msg.id != null) send({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: err.message } });
-      }
-    );
-  }
-});
+export {
+  createCheckHandler,
+  deactivate,
+  service_default as default
+};

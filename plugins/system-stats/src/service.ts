@@ -1,34 +1,24 @@
-// JSON-RPC child loop for the system-stats plugin (mirrors
-// plugins/translator/dist/service.mjs). On activate it starts a
-// self-scheduling sampler that pushes an `app.event` notification per sample;
-// the host bridges it to the `app-plugin-event` WS frame.
+// Runtime-v2 service module for the system-stats plugin (was the JSON-RPC
+// child loop). On activate it starts a self-scheduling sampler that pushes a
+// stat-grid payload per sample through `ctx.widgets.update`; the host bridges
+// that to the `app-plugin-event` WS frame, same as v1's `app.event`.
 
-import readline from 'node:readline'
 import si from 'systeminformation'
 import { collectSnapshot } from './collect.js'
+import type { RawSnapshot } from './collect.js'
 import { createSampler } from './sampler.js'
 import { createPdhGpuUtilProbe } from './pdh.js'
 import { withSensorCache } from './sensor-cache.js'
 
-const rl = readline.createInterface({ input: process.stdin })
-let nextId = 1
-const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
-
-function send(msg: unknown): void {
-  process.stdout.write(JSON.stringify(msg) + '\n')
-}
-
-function callHost(method: string, params?: unknown): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const id = nextId++
-    pending.set(id, { resolve, reject })
-    send({ jsonrpc: '2.0', id, method, params })
-  })
-}
-
 const WIDGET_ID = 'system-stats.claude-react-web.overview'
-const config = {
-  'system-stats.claude-react-web.disks': [] as string[],
+
+/** The slice of runtime-v2 `ctx` this plugin uses. Declared locally so the
+ *  plugin stays a standalone program (no host imports). */
+interface ServiceCtx {
+  pluginId: string
+  config: { get(): Promise<Record<string, unknown>> }
+  widgets: { update(widgetId: string, payload: unknown): void }
+  log?: { info(message: string): void; warn(message: string): void }
 }
 
 // Sampling loop — interval clamp + lifecycle live in sampler.ts. The disks
@@ -63,65 +53,48 @@ const cpuBrandProbe = withSensorCache(
   3600_000,
 )
 
-const sampler = createSampler({
-  collect: () =>
-    collectSnapshot({
-      si,
-      disks: config['system-stats.claude-react-web.disks'],
-      gpuUtil: pdh ? (signal) => pdh.probe(signal) : undefined,
-      cpuTempProbe,
-      cpuBrandProbe,
-    }),
-  emitPayload: (payload) => send({ jsonrpc: '2.0', method: 'app.event', params: { widgetId: WIDGET_ID, payload } }),
-})
+let ctx: ServiceCtx | null = null
+const config = {
+  'system-stats.claude-react-web.disks': [] as string[],
+}
 
-const handlers: Record<string, (params: unknown) => Promise<unknown>> = {
-  activate: async (params) => {
-    const c = (params as { configuration?: Record<string, unknown> })?.configuration
-    if (c && typeof c === 'object') {
-      // Per-field validated merge — the subprocess is a trusted Node program,
-      // but a buggy/untrusted manifest must not inject arbitrary config.
+/** Build a service around an injectable collect function. Production uses the
+ *  real hardware snapshot; tests pass a fake so the wiring (config merge →
+ *  sampler → `ctx.widgets.update`) is testable without systeminformation. */
+export function createSystemStatsService(collectOverride?: () => Promise<RawSnapshot>) {
+  const sampler = createSampler({
+    collect:
+      collectOverride ??
+      (() =>
+        collectSnapshot({
+          si,
+          disks: config['system-stats.claude-react-web.disks'],
+          gpuUtil: pdh ? (signal) => pdh.probe(signal) : undefined,
+          cpuTempProbe,
+          cpuBrandProbe,
+        })),
+    emitPayload: (payload) => {
+      ctx?.widgets.update(WIDGET_ID, payload)
+    },
+  })
+
+  return {
+    async activate(next: ServiceCtx): Promise<void> {
+      ctx = next
+      const c = await next.config.get()
+      // Per-field validated merge — the plugin is trusted, but a buggy
+      // configuration value must not inject an arbitrary disks list.
       const disks = c['system-stats.claude-react-web.disks']
       if (Array.isArray(disks)) {
         config['system-stats.claude-react-web.disks'] = disks.filter((d): d is string => typeof d === 'string')
       }
-    }
-    sampler.activate(c)
-    return { ok: true }
-  },
-  deactivate: async () => {
-    sampler.deactivate()
-    return { ok: true }
-  },
-  executeCommand: async () => ({ type: 'none' }),
+      sampler.activate(c)
+    },
+    deactivate(): void {
+      sampler.deactivate()
+      ctx = null
+    },
+  }
 }
 
-rl.on('line', (line) => {
-  let msg: { jsonrpc?: string; id?: number; method?: string; params?: unknown; result?: unknown; error?: { message: string } }
-  try {
-    msg = JSON.parse(line) as typeof msg
-  } catch {
-    return
-  }
-  if (!msg || msg.jsonrpc !== '2.0') return
-  // Response to one of our host calls.
-  if (msg.id != null && msg.method == null) {
-    const p = pending.get(msg.id)
-    if (!p) return
-    pending.delete(msg.id)
-    if (msg.error) p.reject(new Error(msg.error.message))
-    else p.resolve(msg.result)
-    return
-  }
-  // Inbound request from the host.
-  if (msg.method && handlers[msg.method]) {
-    Promise.resolve(handlers[msg.method](msg.params)).then(
-      (result) => {
-        if (msg.id != null) send({ jsonrpc: '2.0', id: msg.id, result: result ?? null })
-      },
-      (err: Error) => {
-        if (msg.id != null) send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: err.message } })
-      },
-    )
-  }
-})
+export default createSystemStatsService()

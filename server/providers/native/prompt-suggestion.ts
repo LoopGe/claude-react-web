@@ -75,7 +75,7 @@ export interface SuggestionGateInput {
   enabled: boolean
   assistantCount: number
   turnIsError: boolean
-  permissionMode: string
+  planMode: boolean
   currentModel: string
   snapshot: SuggestionSnapshot | null
   lastRoundUsage: TokenUsage | null
@@ -91,7 +91,7 @@ export function suggestionSuppressionReason(input: SuggestionGateInput): string 
   if (input.enabled === false) return 'disabled'
   if (input.assistantCount < 2) return 'early_conversation'
   if (input.turnIsError) return 'last_response_error'
-  if (input.permissionMode === 'plan') return 'plan_mode'
+  if (input.planMode === true) return 'plan_mode'
   const snapshot = input.snapshot
   if (snapshot === null) return 'no_snapshot'
   if (input.currentModel !== snapshot.model) return 'model_switched'

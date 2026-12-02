@@ -5,10 +5,10 @@
 // as plugin logs. The host (parent) and plugin (child) are symmetric peers:
 // both send requests and notifications, both respond to requests.
 //
-// This module defines the wire shapes and the method catalog. The actual
-// framing/peer implementation lives in server/app-plugins/rpc-peer.ts
-// (parent side) and is re-implemented by the plugin SDK contract (child
-// side). Both must agree on these types.
+// DEPRECATED (Phase 1g): retained for one release so third-party v1 plugins
+// can be recognised and reported as `incompatible`. The host no longer ships
+// the stdio peer implementation — v2 plugins run in-process and use
+// `runtime-v2/types.ts` instead.
 
 // ── JSON-RPC 2.0 envelope ────────────────────────────────────────────
 

@@ -41,6 +41,80 @@
   padding: var(--space-2-5) var(--space-3);
   background: var(--bg-elev);
 }
+.app-plugins-row-error {
+  border-color: var(--danger-text);
+}
+.app-plugins-card {
+  display: flex;
+  gap: var(--space-2-5);
+  align-items: flex-start;
+}
+.app-plugins-card-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--fg-muted);
+}
+.app-plugins-card-main {
+  flex: 1;
+  min-width: 0;
+}
+.app-plugins-desc {
+  margin: var(--space-1-5) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.app-plugins-badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+.app-plugins-bundled-note {
+  margin: var(--space-1-5) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
+.app-plugins-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elev-2);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.app-plugins-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.app-plugins-switch-on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.app-plugins-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-circle);
+  background: var(--fg);
+  transition: left 120ms ease;
+}
+.app-plugins-switch-on .app-plugins-switch-knob {
+  left: 18px;
+}
 .app-plugins-row-head {
   display: flex;
   align-items: center;
@@ -329,11 +403,47 @@
   font-size: var(--fs-sm);
 }
 
-/* ── Header action slot ─────────────────────────────────────────── */
+/* ── Header / composer / footer action slots ─────────────────────── */
 
 .plugin-slot-action {
   font-size: var(--fs-xs);
   padding: var(--space-0-5) var(--space-2);
+}
+
+/* Composer actions sit inline with attach / tasks; the toolbar's own gap
+   spaces them, so this wrapper only groups the contributed buttons. */
+.composer-plugin-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* The sidebar footer is the system-widget corner. Plugin actions form the
+   first row, system `global.bottomLeft` widgets stack below it; both slots
+   sort by `order` then plugin id. Action row gets the top rule; widgets keep
+   their own top rule so stacked widgets stay visually separated. */
+.sidebar-footer {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.sidebar-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-2-5);
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+.sidebar-footer-actions .plugin-slot-action {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ── Status indicator override ───────────────────────────────────── */

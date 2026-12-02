@@ -1,14 +1,26 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AppPluginStore } from './app-plugin-store.js'
 import { AppPluginManager } from './app-plugin-manager.js'
+import type { AppPluginRecord } from '../../shared/app-plugins/runtime-state.js'
 import type { SessionManager } from '../session-manager.js'
 
 // Minimal SessionManager stub — the B1 static tests don't execute commands,
 // so the host adapters (which need a real sm) are never exercised.
 const smStub = {} as unknown as SessionManager
+
+// Read the record's source straight off disk (the in-memory store of a test
+// instance can be stale after another manager flushed the same file).
+function readRegistrySource(stateDir: string): { type: string; path: string; mode?: string } {
+  const file = join(stateDir, 'app-plugins', 'registry.json')
+  const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
+    plugins: Record<string, { source: { type: string; path: string; mode?: string } }>
+  }
+  const source = parsed.plugins['com.example.legacy']!.source
+  return source
+}
 
 // Build a minimal plugin directory with a valid manifest. `claudeReactWeb`
 // must satisfy the host version passed to the manager (0.6.0 here), so the
@@ -18,7 +30,7 @@ function buildPluginDir(root: string, id: string, overrides?: Record<string, unk
   mkdirSync(join(dir, 'dist'), { recursive: true })
   writeFileSync(join(dir, 'dist', 'service.mjs'), `export function activate(){}\n`)
   const manifest = {
-    manifestVersion: 1,
+    manifestVersion: 2,
     id,
     name: id,
     version: '1.0.0',
@@ -224,5 +236,42 @@ describe('AppPluginManager — static state machine (B1)', () => {
     expect(info.enabled).toBe(false)
     expect(info.runtimeState).toBe('disabled')
     expect(info.grantedPermissions.map((p) => p.permission)).toContain('ai.request')
+  })
+
+  it('a legacy record (source without mode) boots in place and repairs into the store', async () => {
+    const dir = buildPluginDir(stateDir, 'com.example.legacy')
+    await manager.install({ type: 'local', path: dir })
+    await manager.enable('com.example.legacy')
+    // Rewrite the record the way the pre-store registry looked: source points
+    // straight at the author's dir and carries no `mode` at all.
+    const legacy = store.get('com.example.legacy')!
+    const legacySource = { type: 'local' as const, path: dir, addedAt: legacy.source.addedAt }
+    // Cast: the on-disk shape predates `mode`; that is exactly what we test.
+    store.upsert({ ...legacy, source: legacySource as unknown as AppPluginRecord['source'] })
+    await store.flush()
+
+    const booted = new AppPluginManager({
+      store: new AppPluginStore({ stateDir }),
+      stateDir,
+      hostVersion: '0.6.0',
+      hostNodeMajor: 20,
+      sm: smStub,
+    })
+    await booted.initialize()
+    const before = booted.get('com.example.legacy')!
+    expect(before.enabled).toBe(true)
+    // The coercion lives in memory (coerceSource); boot does not rewrite an
+    // unchanged record, so assert the loaded source rather than the file.
+    expect(booted.getRecord('com.example.legacy')!.source.mode).toBe('legacy')
+
+    // Repair = re-install the same version, but ask for a copy this time.
+    const result = await booted.install({ type: 'local', path: dir }, { store: true })
+    expect(result.permissionRequired).toBe(false)
+    const repaired = booted.get('com.example.legacy')!
+    expect(repaired.enabled).toBe(true) // consent + enabled state survive
+    const stored = readRegistrySource(stateDir)
+    expect(stored.mode).toBe('store')
+    expect(stored.path).not.toBe(dir)
+    await booted.shutdown().catch(() => {})
   })
 })

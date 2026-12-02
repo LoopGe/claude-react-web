@@ -18,7 +18,7 @@ function gateInput(overrides: Partial<SuggestionGateInput> = {}): SuggestionGate
     enabled: true,
     assistantCount: 2,
     turnIsError: false,
-    permissionMode: 'default',
+    planMode: false,
     currentModel: 'claude-sonnet-4-5',
     snapshot: {
       at: 1_000_000,
@@ -84,8 +84,8 @@ describe('suggestionSuppressionReason', () => {
     expect(suggestionSuppressionReason(gateInput({ turnIsError: true }))).toBe('last_response_error')
   })
 
-  it('plan_mode: permissionMode is plan', () => {
-    expect(suggestionSuppressionReason(gateInput({ permissionMode: 'plan' }))).toBe('plan_mode')
+  it('plan_mode: planMode is on', () => {
+    expect(suggestionSuppressionReason(gateInput({ planMode: true }))).toBe('plan_mode')
   })
 
   it('no_snapshot: no main-request snapshot exists', () => {
@@ -145,7 +145,7 @@ describe('suggestionSuppressionReason', () => {
 
   it('first hit wins when several gates would fire', () => {
     expect(
-      suggestionSuppressionReason(gateInput({ enabled: false, permissionMode: 'plan', snapshot: null })),
+      suggestionSuppressionReason(gateInput({ enabled: false, planMode: true, snapshot: null })),
     ).toBe('disabled')
     expect(
       suggestionSuppressionReason(gateInput({ assistantCount: 1, turnIsError: true })),

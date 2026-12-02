@@ -1,105 +1,68 @@
-import { afterAll, describe, expect, it } from 'vitest'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
+// Runtime-v2 wiring for the system-stats service: config merge → sampler →
+// `ctx.widgets.update`. The hardware probes themselves are covered by
+// collect/pdh/sensor-cache tests with injected fakes, so this file injects a
+// fake collect too and never touches systeminformation.
+import { describe, expect, it, vi } from 'vitest'
+import { createSystemStatsService } from './service.js'
+import type { RawSnapshot } from './collect.js'
 
-const SERVICE = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'service.mjs')
+const WIDGET_ID = 'system-stats.claude-react-web.overview'
 
-function startService(onMessage?: (msg: { method?: string; params?: unknown }) => void) {
-  const child = spawn(process.execPath, [SERVICE], { stdio: ['pipe', 'pipe', 'pipe'] })
-  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>()
-  const rl = createInterface({ input: child.stdout! })
-  rl.on('line', (line) => {
-    let msg: { id?: number; method?: string; result?: unknown; error?: { message: string } }
-    try {
-      msg = JSON.parse(line) as typeof msg
-    } catch {
-      return
-    }
-    if (msg.id != null && pending.has(msg.id)) {
-      const p = pending.get(msg.id)!
-      pending.delete(msg.id)
-      clearTimeout(p.timer)
-      if (msg.error) p.reject(new Error(msg.error.message))
-      else p.resolve(msg.result)
-      return
-    }
-    if (msg.id == null) onMessage?.(msg)
-  })
-  let nextId = 1
-  const call = (method: string, params?: unknown) =>
-    new Promise((resolve, reject) => {
-      const id = nextId++
-      const timer = setTimeout(() => {
-        pending.delete(id)
-        reject(new Error(`timeout: ${method}`))
-      }, 5000)
-      pending.set(id, { resolve, reject, timer })
-      child.stdin!.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
-    })
-  return {
-    child,
-    call,
-    close: () => {
-      for (const [, p] of pending) {
-        clearTimeout(p.timer)
-        p.reject(new Error('closed'))
-      }
-      child.kill('SIGKILL')
-    },
-  }
+const snapshot: RawSnapshot = {
+  cpu: { currentLoad: 12.5, brand: 'Test CPU' },
+  mem: { total: 16 * 1024 ** 3, used: 4 * 1024 ** 3 },
+  disks: [],
+  gpus: [],
 }
 
-const procs: ChildProcess[] = []
-afterAll(() => {
-  for (const p of procs) p.kill('SIGKILL')
-})
+function makeCtx(config: Record<string, unknown> = {}) {
+  const updates: Array<{ widgetId: string; payload: unknown }> = []
+  const ctx = {
+    pluginId: 'system-stats.claude-react-web',
+    config: { get: async () => config },
+    widgets: { update: (widgetId: string, payload: unknown) => updates.push({ widgetId, payload }) },
+    log: { info: vi.fn(), warn: vi.fn() },
+  }
+  return { ctx, updates }
+}
 
-// Each test spawns a real Node child running the bundled service, which on
-// Windows additionally spawns PowerShell for the GPU-utilization probe. That is
-// far slower than vitest's 5s default timeout under suite contention, so both
-// tests set an explicit outer timeout. SERVICE_TEST_TIMEOUT is only a safety
-// net that keeps vitest from killing the test before the poll deadline below
-// fires; the binding flake budget is the 25s first-sample wait deadline. In
-// isolation the first sample lands in ~6s, but under a busy maxWorkers pool the
-// child's PowerShell probe can stall well past the old 12s.
-const SERVICE_TEST_TIMEOUT = 30_000
+describe('system-stats v2 — sampler wiring', () => {
+  it('pushes a stat-grid payload for the declared widget id after activate', async () => {
+    const { ctx, updates } = makeCtx({ 'system-stats.claude-react-web.intervalMs': 200 })
+    const service = createSystemStatsService(async () => snapshot)
+    await service.activate(ctx as never)
 
-// One test, not two. There used to be a separate 'answers activate +
-// deactivate' case, but the notification test below already drives the same
-// activate → deactivate round-trip; it just didn't assert the two `{ok:true}`
-// replies. Folding those assertions in here drops a whole extra service spawn
-// (a real Node child that, on Windows, spawns PowerShell for the GPU probe —
-// ~4s of the file's 8.3s) with no loss of coverage.
-describe('system-stats service child loop', () => {
-  it(
-    'answers activate/deactivate and pushes an app.event notification with stat values on each sample',
-    async () => {
-      const events: unknown[] = []
-      const svc = startService((msg) => {
-        if (msg.method === 'app.event') events.push(msg)
-      })
-      procs.push(svc.child)
-      const activated = await svc.call('activate', {
-        pluginId: 'system-stats.claude-react-web',
-        version: '0.1.0',
-        dataDir: process.cwd(),
-        permissions: [],
-        configuration: { 'system-stats.claude-react-web.intervalMs': 100 },
-      })
-      expect(activated).toEqual({ ok: true })
-      // On Windows the GPU-utilization probe adds up to PROBE_MAX_MS (5s) to the
-      // first sample, so allow a comfortable margin over the default interval.
-      const deadline = Date.now() + 25_000
-      while (events.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25))
-      expect(events.length).toBeGreaterThan(0)
-      const first = events[0] as { params: { widgetId: string; payload: { values: unknown[] } } }
-      expect(first.params.widgetId).toBe('system-stats.claude-react-web.overview')
-      expect(Array.isArray(first.params.payload.values)).toBe(true)
-      expect(await svc.call('deactivate', { reason: 'disable' })).toEqual({ ok: true })
-      svc.close()
-    },
-    SERVICE_TEST_TIMEOUT,
-  )
+    await vi.waitFor(() => expect(updates.length).toBeGreaterThan(0), { timeout: 2000 })
+    expect(updates[0].widgetId).toBe(WIDGET_ID)
+    const payload = updates[0].payload as { values: unknown[] }
+    expect(Array.isArray(payload.values)).toBe(true)
+    expect(payload.values.length).toBeGreaterThan(0)
+    service.deactivate()
+  })
+
+  it('deactivate stops the sampler (no push after teardown)', async () => {
+    const { ctx, updates } = makeCtx({ 'system-stats.claude-react-web.intervalMs': 200 })
+    const service = createSystemStatsService(async () => snapshot)
+    await service.activate(ctx as never)
+    await vi.waitFor(() => expect(updates.length).toBeGreaterThan(0), { timeout: 2000 })
+    service.deactivate()
+    const count = updates.length
+    await new Promise((r) => setTimeout(r, 350))
+    expect(updates.length).toBe(count)
+  })
+
+  it('clamps a hostile interval instead of tight-looping', async () => {
+    const { ctx, updates } = makeCtx({ 'system-stats.claude-react-web.intervalMs': 1 })
+    let calls = 0
+    const service = createSystemStatsService(async () => {
+      calls += 1
+      return snapshot
+    })
+    await service.activate(ctx as never)
+    // MIN_INTERVAL_MS is 200: in 450 ms at most ~3 samples, never dozens.
+    await new Promise((r) => setTimeout(r, 450))
+    service.deactivate()
+    expect(calls).toBeLessThanOrEqual(3)
+    expect(updates.length).toBe(calls)
+  })
 })

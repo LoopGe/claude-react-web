@@ -13,20 +13,23 @@
 // stable shape.
 
 import { promises as fs } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { resolve as resolvePath } from 'node:path'
 import { createLogger } from '../log.js'
 import { HttpError } from '../errors.js'
 import { AppPluginStore } from './app-plugin-store.js'
+import { PluginStore } from './plugin-store.js'
+import { BUNDLED_PLUGIN_IDS, BUILTIN_MARKETPLACE_ID } from './builtin-marketplace.js'
 import { ContributionRegistry } from './contribution-registry.js'
 import { AppPluginEventBus, type AppPluginBroadcaster } from './event-bus.js'
 import { loadManifest, resolvePluginDir } from './manifest-loader.js'
 import { AppPluginMarketplaceStore } from './marketplace-store.js'
 import { pluginDirInClone } from './marketplace-parser.js'
-import { PluginProcessManager } from './plugin-process-manager.js'
+import { InProcessRuntimePool } from './runtime-v2/pool.js'
+import { PluginRuntimeError } from './runtime-v2/types.js'
 import { ConfigurationStore } from './configuration-store.js'
-import { newInvocationId } from './rpc-peer.js'
-import { diffPermissions, normalisePermissions, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
-import { canTransition, EPHEMERAL_RUNTIME_STATES, type AppPluginClientInfo, type AppPluginRecord, type PluginRuntimeState, type PluginSourceBase } from '../../shared/app-plugins/runtime-state.js'
+import { diffPermissions, normalisePermissions, type NormalisedPermission, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
+import { canTransition, EPHEMERAL_RUNTIME_STATES, type AppPluginClientInfo, type AppPluginRecord, type PluginRuntimeState, type PluginSourceMode, type PluginSourceBase } from '../../shared/app-plugins/runtime-state.js'
 import { isPathInside } from '../../shared/app-plugins/path-security.js'
 import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
 import type { ResolvedPluginContributions } from '../../shared/app-plugins/contributions.js'
@@ -38,6 +41,14 @@ import type { PluginMentionHost } from '../plugin-mentions.js'
 import type { SessionManager } from '../session-manager.js'
 
 const log = createLogger('app-plugins')
+
+/** Bundled plugins installed on first plugin-subsystem boot. The marker file
+ *  makes uninstall a durable user decision: a missing plugin is NOT reinstalled
+ *  after the first pass. */
+const DEFAULT_INSTALLED_BUNDLED = [
+  { id: 'claude-adoption.claude-react-web', pluginName: 'claude-adoption' },
+] as const
+const DEFAULTS_MARKER = 'default-installed.json'
 
 export interface AppPluginManagerOptions {
   store: AppPluginStore
@@ -66,6 +77,31 @@ export type InstallSource =
   | { type: 'local'; path: string }
   | { type: 'marketplace'; marketplaceId: string; pluginName: string }
 
+export interface InstallOptions {
+  /** Copy the plugin into the store instead of linking the source directory.
+   *  Default: third-party marketplace installs copy (their source is a clone
+   *  that may be deleted at any time); local installs and the built-in
+   *  marketplace link, which is what a developer editing a plugin wants
+   *  (HMR). Pass `true` to force a copy, `false` to force a link. */
+  store?: boolean
+}
+
+/** Read-only result of inspecting an install source. `ok` gates install: a
+ *  source whose manifest fails validation must never be installed. */
+export interface PluginInspection {
+  ok: boolean
+  errors: string[]
+  warnings: string[]
+  /** Realpath of the plugin directory, when it resolved. */
+  dir?: string
+  manifest?: PluginManifest
+  /** Normalised permission list the user is being asked to trust. */
+  permissions: NormalisedPermission[]
+  /** Present when a plugin with the same id is already installed — the UI
+   *  warns that installing again updates/replaces it. */
+  existing?: { version: string; enabled: boolean; runtimeState: string }
+}
+
 export interface InstallResult {
   id: string
   version: string
@@ -85,9 +121,13 @@ export class AppPluginManager implements AppPluginBroadcaster {
   readonly disabled: boolean
   private readonly sm: SessionManager
   private readonly marketplaceStore?: AppPluginMarketplaceStore
+  private readonly pluginStore: PluginStore
   private readonly contributions = new ContributionRegistry()
   private readonly bus = new AppPluginEventBus()
-  private readonly pm: PluginProcessManager
+  /** The only runtime left after v1 retirement: in-process service modules
+   *  (manifest v2 with `runtime.service`). Client-only v2 manifests have no
+   *  server runtime. */
+  private readonly pmV2: InProcessRuntimePool
   /** In-flight commands keyed by invocationId, for cancel-on-session-cleared
    *  and cancel-on-disable. Carries pluginId so cancellation can be scoped
    *  to the plugin being torn down (not every plugin's commands). */
@@ -105,14 +145,65 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.disabled = !!opts.disabled
     this.sm = opts.sm
     this.marketplaceStore = opts.marketplaceStore
-    this.pm = new PluginProcessManager({
+    this.pluginStore = new PluginStore(this.stateDir)
+    this.pmV2 = new InProcessRuntimePool({
       stateDir: this.stateDir,
       sm: opts.sm,
-      isWindows: this.isWindows,
-      onCrash: (pluginId, crashes) => this.handleCrash(pluginId, crashes),
-      onActivated: (pluginId) => this.markActive(pluginId),
-      onEvent: (pluginId, widgetId, payload) => this.bus.emitPluginEvent(pluginId, widgetId, payload),
+      onActivated: (pluginId) => {
+        this.markActive(pluginId)
+        const refresh = (this.sm as { refreshToolServers?: (reason: string) => Promise<void> }).refreshToolServers
+        if (refresh) {
+          void refresh.call(this.sm, 'plugin-activate').catch((err) =>
+            log.warn(`tool server refresh failed: ${(err as Error).message}`),
+          )
+        }
+      },
+      onActivateError: (pluginId, err) => this.handleActivateError(pluginId, err),
+      onWidgetEvent: (pluginId, widgetId, payload) => this.bus.emitPluginEvent(pluginId, widgetId, payload),
     })
+  }
+
+  /** A record has a server runtime iff its manifest declares a service entry.
+   *  v1 manifests never load (validation rejects them), so no version check
+   *  is needed here. */
+  private isRuntimeV2(record: AppPluginRecord): boolean {
+    const manifest = record.manifest as PluginManifest | undefined
+    return !!manifest?.runtime?.service
+  }
+
+  /** Activation failure in the in-process runtime: record the error and
+   *  auto-disable. There is no crash loop to quarantine — the manager stops
+   *  retrying immediately, and the error stays on the record (`lastError`) so
+   *  the settings page can show it and offer a manual re-enable. */
+  private handleActivateError(pluginId: string, err: Error): void {
+    const record = this.store.get(pluginId)
+    if (!record || !record.enabled) return
+    if (!canTransition(record.runtimeState, 'disabled')) return
+    const next = this.transition({ ...record, enabled: false, lastError: err.message }, 'disabled', err.message)
+    this.store.upsert(next)
+    void this.store.flush().catch((e) => log.warn(`activate-error flush: ${(e as Error).message}`))
+    this.contributions.unregister(pluginId)
+    this.refreshSnapshot()
+    this.broadcastChanged(next)
+    log.warn(`[${pluginId}] activation failed, disabled: ${err.message}`)
+  }
+
+  /** Activate the in-process runtime for this record (no-op for client-only). */
+  private async activateRuntime(record: AppPluginRecord): Promise<void> {
+    if (this.isRuntimeV2(record)) await this.pmV2.ensureActive(record)
+  }
+
+  /** Tear the in-process runtime down for this id. */
+  private async deactivateRuntime(id: string, reason: 'disable' | 'uninstall' | 'shutdown' | 'reload'): Promise<void> {
+    await this.pmV2.deactivate(id, reason).catch((err) => log.warn(`[${id}] deactivate v2: ${(err as Error).message}`))
+    if (reason !== 'shutdown') {
+      const refresh = (this.sm as { refreshToolServers?: (reason: string) => Promise<void> }).refreshToolServers
+      if (refresh) {
+        void refresh.call(this.sm, `plugin-${reason}`).catch((err) =>
+          log.warn(`tool server refresh failed: ${(err as Error).message}`),
+        )
+      }
+    }
   }
 
   /** Transition a plugin inactive → active after its subprocess activated.
@@ -159,9 +250,53 @@ export class AppPluginManager implements AppPluginBroadcaster {
       this.maybeRegisterContributions(r)
     }
     if (dirty) await this.store.flush()
+    await this.installDefaultBundledPlugins()
     this.refreshSnapshot()
-    log.info(`initialized with ${records.length} app plugin(s)${this.safeMode ? ' (safe mode)' : ''}`)
+    log.info(`initialized with ${this.store.list().length} app plugin(s)${this.safeMode ? ' (safe mode)' : ''}`)
     await this.activateStartupPlugins()
+  }
+
+  /** First-run install of the official adoption plugin. The marker is written
+   *  even when the plugin was already present, so a later uninstall sticks. */
+  private async installDefaultBundledPlugins(): Promise<void> {
+    if (!this.marketplaceStore || this.safeMode) return
+    const marker = resolvePath(this.stateDir, 'app-plugins', DEFAULTS_MARKER)
+    let alreadySeen = false
+    try {
+      await fs.access(marker)
+      alreadySeen = true
+    } catch {
+      // First pass only.
+    }
+    if (alreadySeen) return
+    let unresolved = false
+    for (const entry of DEFAULT_INSTALLED_BUNDLED) {
+      if (this.store.get(entry.id)) continue
+      const marketplace = this.marketplaceStore.get(BUILTIN_MARKETPLACE_ID)
+      if (!marketplace?.manifest.plugins.some((p) => p.name === entry.pluginName)) {
+        unresolved = true
+        continue
+      }
+      try {
+        await this.install({
+          type: 'marketplace',
+          marketplaceId: BUILTIN_MARKETPLACE_ID,
+          pluginName: entry.pluginName,
+        })
+        await this.enable(entry.id)
+        log.info(`installed default bundled plugin ${entry.id}`)
+      } catch (err) {
+        unresolved = true
+        log.warn(`default bundled plugin ${entry.id} install failed: ${(err as Error).message}`)
+      }
+    }
+    if (unresolved) return
+    try {
+      await fs.mkdir(resolvePath(this.stateDir, 'app-plugins'), { recursive: true })
+      await fs.writeFile(marker, `${JSON.stringify({ at: Date.now() })}\n`, 'utf8')
+    } catch (err) {
+      log.warn(`could not write default-plugin marker: ${(err as Error).message}`)
+    }
   }
 
   /** Activate every enabled plugin that declares `onStartup` in its
@@ -181,7 +316,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       const manifest = record.manifest as PluginManifest | undefined
       if (!manifest?.activationEvents?.includes('onStartup')) continue
       try {
-        await this.pm.ensureActive(record)
+        await this.activateRuntime(record)
         log.info(`[${record.id}] activated onStartup`)
       } catch (err) {
         log.warn(`[${record.id}] onStartup activation failed: ${(err as Error).message}`)
@@ -282,7 +417,41 @@ export class AppPluginManager implements AppPluginBroadcaster {
     return this.store.get(id)
   }
 
-  async install(source: InstallSource): Promise<InstallResult> {
+  /** Inspect an install source without touching the store or the filesystem
+   *  (beyond reading the manifest). The Add-plugin dialog uses this so the
+   *  user sees what they are trusting before anything is installed. Errors are
+   *  returned, not thrown, so a bad source still renders a useful preview. */
+  async inspect(source: InstallSource): Promise<PluginInspection> {
+    this.guardEnabled()
+    let dir: string | undefined
+    try {
+      dir = (await this.resolveInstallSource(source)).dir
+      const { manifest, validation } = await loadManifest(dir, {
+        hostVersion: this.hostVersion,
+        hostNodeMajor: this.hostNodeMajor,
+      })
+      const existing = this.store.get(manifest.id)
+      return {
+        ok: validation.ok,
+        errors: validation.errors,
+        warnings: validation.warnings,
+        dir,
+        manifest,
+        permissions: validation.permissions,
+        existing: existing
+          ? {
+              version: existing.installedVersion,
+              enabled: existing.enabled,
+              runtimeState: existing.runtimeState,
+            }
+          : undefined,
+      }
+    } catch (err) {
+      return { ok: false, errors: [(err as Error).message], warnings: [], permissions: [], dir }
+    }
+  }
+
+  async install(source: InstallSource, opts: InstallOptions = {}): Promise<InstallResult> {
     this.guardEnabled()
     // Resolve the on-disk plugin dir + the source record (without addedAt;
     // addedAt is filled per-branch below). `local` realpath-resolves a path
@@ -296,6 +465,30 @@ export class AppPluginManager implements AppPluginBroadcaster {
     if (!validation.ok) {
       throw new HttpError(400, `manifest invalid: ${validation.errors.join('; ')}`)
     }
+    // Land the files. A marketplace install copies into the store so deleting
+    // the clone later cannot break the plugin; a local install links by
+    // default (a developer editing the folder wants HMR). The built-in
+    // marketplace is the exception: its "clone" is the app's own bundled
+    // plugins dir, which ships with each release — linking keeps an installed
+    // translator on the version that came with the binary instead of freezing
+    // an old store copy.
+    const wantStore =
+      opts.store ??
+      (sourceBase.type === 'marketplace' && sourceBase.marketplaceId !== BUILTIN_MARKETPLACE_ID)
+    const landed = await this.landFiles(manifest.id, manifest.version, dir, wantStore, hash)
+    const sourceAt = (addedAt: number): AppPluginRecord['source'] =>
+      sourceBase.type === 'local'
+        ? { type: 'local', path: landed.dir, mode: landed.mode, sourceDir: dir, addedAt }
+        : {
+            type: 'marketplace',
+            marketplaceId: sourceBase.marketplaceId,
+            pluginName: sourceBase.pluginName,
+            path: landed.dir,
+            mode: landed.mode,
+            sourceDir: dir,
+            addedAt,
+          }
+
     const existing = this.store.get(manifest.id)
     if (existing && existing.installedVersion === manifest.version) {
       // Same-version reinstall (e.g. the dir was edited without a version
@@ -305,12 +498,13 @@ export class AppPluginManager implements AppPluginBroadcaster {
       // consent decisions. Preserve the existing source's provenance/type.
       const refreshed = await this.revalidateRecord({
         ...existing,
-        source: { ...existing.source, path: dir },
+        source: sourceAt(existing.source.addedAt),
         manifest,
         manifestHash: hash,
       })
       this.store.upsert(refreshed)
       await this.store.flush()
+      await this.commitStorePointer(manifest.id, manifest.version, landed.mode)
       this.maybeRegisterContributions(refreshed)
       this.refreshSnapshot()
       this.broadcastChanged(refreshed)
@@ -320,12 +514,12 @@ export class AppPluginManager implements AppPluginBroadcaster {
       // Update path: diff permissions. Escalation → permission-required,
       // new version NOT enabled. Route through transition() so the state
       // machine (and B2's deactivate-before-permission-required) stays the
-      // single authority on runtimeState. Preserve source provenance.
+      // single authority on runtimeState. Preserve the source's addedAt.
       const diff = diffPermissions(existing.grantedPermissions, validation.permissions)
       const base: AppPluginRecord = {
         ...existing,
         installedVersion: manifest.version,
-        source: { ...sourceBase, addedAt: existing.source.addedAt },
+        source: sourceAt(existing.source.addedAt),
         manifest,
         manifestHash: hash,
       }
@@ -334,6 +528,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
         : base
       this.store.upsert(record)
       await this.store.flush()
+      await this.commitStorePointer(manifest.id, manifest.version, landed.mode)
       this.maybeRegisterContributions(record)
       this.refreshSnapshot()
       this.broadcastChanged(record)
@@ -342,12 +537,11 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
     // Fresh install: consent is captured by the install call (the UI shows
     // the declared permissions before POSTing). grantedPermissions = declared.
-    const now = Date.now()
     const record: AppPluginRecord = {
       id: manifest.id,
       installedVersion: manifest.version,
       enabled: false,
-      source: { ...sourceBase, addedAt: now },
+      source: sourceAt(Date.now()),
       manifestHash: hash,
       manifest,
       grantedPermissions: validation.permissions,
@@ -355,10 +549,45 @@ export class AppPluginManager implements AppPluginBroadcaster {
     }
     this.store.upsert(record)
     await this.store.flush()
+    await this.commitStorePointer(manifest.id, manifest.version, landed.mode)
     this.refreshSnapshot()
     this.broadcastChanged(record)
-    log.info(`installed ${manifest.id}@${manifest.version} from ${dir}`)
+    log.info(`installed ${manifest.id}@${manifest.version} from ${dir} (${landed.mode})`)
     return { id: manifest.id, version: manifest.version, permissionRequired: false }
+  }
+
+  /** Copy the plugin into the store, or leave it in place for a dev link. The
+   *  copy is verified against the manifest hash we just validated, so an
+   *  inspect→install window in which the source changes aborts BEFORE the
+   *  previous version dir is replaced. */
+  private async landFiles(
+    id: string,
+    version: string,
+    sourceDir: string,
+    wantStore: boolean,
+    manifestHash: string,
+  ): Promise<{ dir: string; mode: PluginSourceMode }> {
+    if (!wantStore) return { dir: sourceDir, mode: 'dev-linked' }
+    try {
+      const staged = await this.pluginStore.stage({ id, version, sourceDir, expectManifestHash: manifestHash })
+      return { dir: staged.dir, mode: 'store' }
+    } catch (err) {
+      const msg = (err as Error).message
+      const status = msg.includes('changed since') ? 409 : 400
+      throw new HttpError(status, `could not copy the plugin into the store: ${msg}`)
+    }
+  }
+
+  /** Flip the store's active pointer after the registry write succeeded. The
+   *  pointer is the store's own truth; the registry mirrors it, so a later
+   *  boot can detect a divergence instead of guessing. */
+  private async commitStorePointer(id: string, version: string, mode: PluginSourceMode): Promise<void> {
+    if (mode !== 'store') return
+    try {
+      await this.pluginStore.setActive(id, version)
+    } catch (err) {
+      log.warn(`[${id}] could not update the store pointer: ${(err as Error).message}`)
+    }
   }
 
   /** Resolve an InstallSource to the on-disk plugin dir + a source record
@@ -443,7 +672,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // landing while activation is in flight.
     const manifest = next.manifest as PluginManifest | undefined
     if (manifest?.activationEvents?.includes('onStartup')) {
-      void this.pm.ensureActive(next).catch((err) =>
+      void this.activateRuntime(next).catch((err) =>
         log.warn(`[${id}] onStartup activation after enable failed: ${(err as Error).message}`),
       )
     }
@@ -458,7 +687,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // (5s) then kill. In-flight command results are discarded as
     // CommandError('disabled').
     this.cancelPluginCommands(id, 'disabled')
-    await this.pm.deactivate(id, 'disable').catch((err) => log.warn(`[${id}] deactivate: ${(err as Error).message}`))
+    await this.deactivateRuntime(id, 'disable')
     const next = this.transition({ ...record, enabled: false }, 'disabled', undefined)
     this.store.upsert(next)
     await this.store.flush()
@@ -469,15 +698,23 @@ export class AppPluginManager implements AppPluginBroadcaster {
     log.info(`disabled ${id}`)
   }
 
-  async uninstall(id: string, opts: { deleteData?: boolean }): Promise<void> {
+  async uninstall(id: string, opts: { deleteData?: boolean } = {}): Promise<void> {
     this.guardEnabled()
-    this.requireRecord(id)
+    const record = this.requireRecord(id)
     this.cancelPluginCommands(id, 'disabled')
-    await this.pm.kill(id).catch((err) => log.warn(`[${id}] kill: ${(err as Error).message}`))
+    await this.pmV2.kill(id).catch((err) => log.warn(`[${id}] kill v2: ${(err as Error).message}`))
     this.contributions.unregister(id)
     this.bus.clearPluginEvents(id)
     this.store.remove(id)
     await this.store.flush()
+    // Drop the store copies too, or reconsidering the plugin later would find
+    // stale versions (and they would linger on disk forever). Only for a
+    // managed copy: a dev link / legacy record points at the author's own dir.
+    if (record.source.mode === 'store') {
+      await this.pluginStore.removePlugin(id).catch((err) =>
+        log.warn(`[${id}] could not delete stored files: ${(err as Error).message}`),
+      )
+    }
     if (opts.deleteData) {
       await this.deletePluginData(id).catch((err) => log.warn(`failed to delete data for ${id}: ${(err as Error).message}`))
     }
@@ -496,12 +733,12 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
     // invocationId is ALWAYS server-generated — a client-supplied id could
     // collide across tabs and orphan an in-flight command's controller.
-    const invocationId = newInvocationId()
+    const invocationId = randomUUID()
     const context = { ...req.context, invocationId } as PluginCommandContext
     const sessionId = 'sessionId' in context ? (context as { sessionId?: string }).sessionId : undefined
 
     const controller = new AbortController()
-    const entry: { pluginId: string; sessionId?: string; controller: AbortController; proc?: { cancelCommand: (invocationId: string) => void }; cancelCode?: PluginCommandErrorCode } = {
+    const entry: { pluginId: string; sessionId?: string; controller: AbortController; cancelCode?: PluginCommandErrorCode } = {
       pluginId: req.pluginId,
       sessionId,
       controller,
@@ -527,18 +764,17 @@ export class AppPluginManager implements AppPluginBroadcaster {
     }
 
     try {
-      const proc = await this.pm.ensureActive(record)
-      entry.proc = proc
-      // Wire the host-side abort to a best-effort cancel notification so the
-      // child stops working (and stops spending ai.request quota) instead of
-      // running to the 30s timeout.
-      controller.signal.addEventListener('abort', () => proc.cancelCommand(invocationId), { once: true })
-      const result = await proc.executeCommand(req.commandId, context, controller.signal)
-      return result
+      // In-process: the abort signal IS the cancel channel. v2 command ids are
+      // authored as local slugs (`run`); the HTTP route carries the qualified
+      // `<pluginId>.run` form — strip the prefix for the registration lookup.
+      const runtime = await this.pmV2.ensureActive(record)
+      const commandId = req.commandId.startsWith(`${record.id}.`)
+        ? req.commandId.slice(record.id.length + 1)
+        : req.commandId
+      return await runtime.executeCommand(commandId, context, controller.signal)
     } catch (err) {
-      // On any failure (timeout/crash/cancel) abort the controller so the
-      // child receives a `cancel` notification — otherwise a timed-out
-      // command keeps running and its late Host API side effects still land.
+      // On any failure (timeout/cancel) abort the controller so the in-process
+      // handler sees a cancelled signal and stops spending ai.request quota.
       controller.abort()
       throw this.mapCommandError(err, entry.cancelCode)
     } finally {
@@ -588,21 +824,6 @@ export class AppPluginManager implements AppPluginBroadcaster {
     }
   }
 
-  /** Called by the process manager when a subprocess exits unexpectedly. */
-  private handleCrash(pluginId: string, crashes: number): void {
-    const record = this.store.get(pluginId)
-    if (!record) return
-    // A disabled plugin shouldn't have a subprocess; if a crash callback
-    // arrives for one, leave it disabled rather than forcing it to crashed.
-    if (record.runtimeState === 'disabled') return
-    const to: PluginRuntimeState = crashes >= 3 ? 'quarantined' : 'crashed'
-    const next = this.transition({ ...record }, to, crashes >= 3 ? `quarantined after ${crashes} crashes` : `subprocess exited (${crashes} crashes)`)
-    this.store.upsert(next)
-    void this.store.flush().catch((err) => log.warn(`handleCrash flush: ${(err as Error).message}`))
-    this.refreshSnapshot()
-    this.broadcastChanged(next)
-  }
-
   private mapCommandError(err: unknown, overrideCode?: PluginCommandErrorCode): HttpError {
     const msg = err instanceof Error ? err.message : String(err)
     // A caller-supplied code (from cancelInvocation/cancelPluginCommands:
@@ -612,7 +833,11 @@ export class AppPluginManager implements AppPluginBroadcaster {
       // Anchor to host-generated message prefixes so a benign error containing
       // "exited" (e.g. a plugin returning "user exited the flow") isn't
       // misclassified as a crash.
-      if (/^rpc call .* timed out/.test(msg)) code = 'command-timeout'
+      if (err instanceof PluginRuntimeError) {
+        if (err.code === 'timeout') code = 'command-timeout'
+        else if (err.code === 'not-active' || err.code === 'no-activate') code = 'plugin-crashed'
+        else if (/cancelled/.test(msg)) code = 'command-cancelled'
+      } else if (/^rpc call .* timed out/.test(msg)) code = 'command-timeout'
       else if (/^rpc call .* cancelled/.test(msg)) code = 'command-cancelled'
       else if (/^plugin process exited/.test(msg) || /spawn|ENOENT/.test(msg)) code = 'plugin-crashed'
       else if (/^permission denied/.test(msg)) code = 'permission-denied'
@@ -657,26 +882,19 @@ export class AppPluginManager implements AppPluginBroadcaster {
     if (!changed) return
     // Apply the new config to a running service immediately: reload (deactivate
     // → fresh activate) so it sees the new values without a manual disable/
-    // enable. v1 has no live config-changed RPC, so a restart is the simple
-    // equivalent — `deactivate` accepts a `reload` reason. Only reload when the
-    // subprocess is live. `waitForActive` covers a save landing while `enable()`
-    // is still spawning (get() returns undefined mid-activation) so the new
-    // value isn't silently dropped. The record is re-read AFTER the deactivate
-    // and only re-activated if still enabled, so a concurrent disable that
-    // lands in the gap can't be resurrected by our reload (the ensureActive
-    // teardown-race check covers a disable landing during the re-spawn). Reload
-    // failures are logged, never surfaced: the value is persisted and will be
-    // picked up on the next enable/startup either way.
-    const running = this.pm.get(id) ?? (await this.pm.waitForActive(id))
+    // enable. `waitForActive` covers a save landing while `enable()` is still
+    // activating (get() returns undefined mid-activation). The record is
+    // re-read AFTER the deactivate and only re-activated if still enabled.
+    const running = this.pmV2.get(id) ?? (await this.pmV2.waitForActive(id))
     if (running) {
       // Cancel in-flight commands with a typed code so a reload that tears the
       // subprocess down doesn't surface as a misleading `plugin-crashed`.
       this.cancelPluginCommands(id, 'command-cancelled')
-      await this.pm.deactivate(id, 'reload')
+      await this.deactivateRuntime(id, 'reload')
       const live = this.store.get(id)
       if (live?.enabled) {
         try {
-          await this.pm.ensureActive(live)
+          await this.activateRuntime(live)
         } catch (err) {
           log.warn(`[${id}] reload after configuration change failed: ${(err as Error).message}`)
         }
@@ -709,29 +927,25 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.store.upsert(next)
     await this.store.flush()
     this.maybeRegisterContributions(next)
-    // Push the new grants to a live subprocess so Host API checks see them
-    // immediately (no re-activate needed). Fire-and-forget — refreshGrants
-    // awaits any in-flight activation, which we don't want to block setPermissions on.
-    void this.pm.refreshGrants(id, permissions).catch(() => {})
+    // Push the new grants to the live in-process runtime so Host API checks
+    // see them immediately (no re-activate needed).
+    this.pmV2.refreshGrants(id, permissions)
     this.refreshSnapshot()
     this.broadcastChanged(next)
   }
 
-  /** Mark host shutdown in progress so plugin child exits are classified as
-   *  expected teardown, not crashes. MUST be called synchronously before ANY
-   *  await of the shutdown signal handler — see
-   *  PluginProcessManager.shuttingDown for the Windows-signal rationale. */
-  prepareForShutdown(): void {
-    this.pm.markShuttingDown()
-  }
+  /** Retained for the CLI shutdown path. v1 subprocesses are gone, so there is
+   *  no "expected teardown" flag to set; kept as a no-op to avoid changing the
+   *  signal-handler ordering contract. */
+  prepareForShutdown(): void {}
 
   async shutdown(): Promise<void> {
-    // Tear down every subprocess (deactivate + kill), then flush + close
-    // the event bus. Runs before sessionManager.shutdown() in cli.ts.
+    // Tear down the in-process runtime, then flush + close the event bus.
+    // Runs before sessionManager.shutdown() in cli.ts.
     try {
-      await this.pm.shutdown()
+      await this.pmV2.shutdown()
     } catch (err) {
-      log.warn(`subprocess shutdown error: ${(err as Error).message}`)
+      log.warn(`in-process runtime shutdown error: ${(err as Error).message}`)
     }
     try {
       await this.store.flush()
@@ -769,20 +983,31 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
   /** Candidates for one declared mention source. Same runtime-state guards as
    *  a command invocation, but no invocation registry: a candidate list is a
-   *  read, it never mutates a session and never blocks a rebuild. */
-  async mentionCandidates(pluginId: string, params: MentionsCandidatesParams, signal?: AbortSignal): Promise<unknown> {
-    const record = this.usableRecord(pluginId)
-    const proc = await this.pm.ensureActive(record)
-    return proc.mentionCandidates(params, signal)
+   *  read, it never mutates a session and never blocks a rebuild.
+   *
+   *  KNOWN GAP (phase 5.3 vs runtime v2): the in-process runtime only carries
+   *  `executeCommand`; it has no `mentions.candidates` handler surface. Rather
+   *  than invent one here, the call fails closed — declarations, the source
+   *  list and the fail-open pipeline all still work, and a failed call leaves
+   *  the token literal (see plugin-mentions.ts). Restore this once the v2
+   *  surface gains the two mention methods. */
+  async mentionCandidates(pluginId: string, _params: MentionsCandidatesParams, _signal?: AbortSignal): Promise<unknown> {
+    this.usableRecord(pluginId)
+    throw new HttpError(
+      501,
+      'app plugin mention candidates are unavailable on the in-process runtime (no v2 handler surface yet)',
+    )
   }
 
   /** Resolved text for one mention token. Fail-open is the CALLER's job (a
    *  thrown error must leave the token literal), so this only translates the
-   *  runtime state into typed errors. */
-  async mentionResolve(pluginId: string, params: MentionsResolveParams, signal?: AbortSignal): Promise<unknown> {
-    const record = this.usableRecord(pluginId)
-    const proc = await this.pm.ensureActive(record)
-    return proc.mentionResolve(params, signal)
+   *  runtime state into typed errors. Same KNOWN GAP as `mentionCandidates`. */
+  async mentionResolve(pluginId: string, _params: MentionsResolveParams, _signal?: AbortSignal): Promise<unknown> {
+    this.usableRecord(pluginId)
+    throw new HttpError(
+      501,
+      'app plugin mention resolution is unavailable on the in-process runtime (no v2 handler surface yet)',
+    )
   }
 
   private guardEnabled(): void {
@@ -852,7 +1077,9 @@ export class AppPluginManager implements AppPluginBroadcaster {
       declaredPermissions: declared,
       grantedPermissions: record.grantedPermissions,
       permissionRequired: diff.isEscalation || record.runtimeState === 'permission-required',
+      bundled: BUNDLED_PLUGIN_IDS.has(record.id),
       compatible,
+      sourceMode: record.source.mode,
       secretsBackend: 'none', // B2: 'plaintext' | 'keychain'
       contributions: resolved,
     }
@@ -881,5 +1108,19 @@ function normaliseFromManifest(m: PluginManifest): AppPluginClientInfo['declared
 }
 
 function emptyContributions(): ResolvedPluginContributions {
-  return { commands: [], contextMenus: [], actions: [], configuration: { properties: [] }, statusIndicators: [], widgets: [], mentionSources: [], diagnostics: [] }
+  return {
+    commands: [],
+    contextMenus: [],
+    actions: [],
+    configuration: { properties: [] },
+    statusIndicators: [],
+    widgets: [],
+    mentionSources: [],
+    panels: [],
+    headerChips: [],
+    transcriptImporters: [],
+    settingsPages: [],
+    toolServers: [],
+    diagnostics: [],
+  }
 }

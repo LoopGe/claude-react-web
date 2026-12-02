@@ -1,0 +1,209 @@
+// Runtime v2 loader — one plugin service module, loaded in-process.
+//
+// Load lifecycle: dynamic `import()` of the manifest's `runtime.service`,
+// then `default.activate(ctx)`. Handlers registered through `ctx.commands`
+// are called directly on a command invocation; there is no child process and
+// no JSON-RPC.
+//
+// Isolation: an activation that throws never reaches the manager as an
+// unhandled rejection — the runner normalises it into `activate-failed` and
+// clears whatever half-registered handlers existed. A command that throws
+// becomes `command-failed` for THAT invocation only. (A plugin can still
+// block the event loop or crash the host; in-process is a trust boundary,
+// not a sandbox. The host-side mitigation is disable-on-activate-error.)
+
+import { pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
+import { createLogger } from '../../log.js'
+import { PluginRuntimeError } from './types.js'
+import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
+import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
+import type { PluginCommandHandler, PluginCtx, PluginServiceModule } from './types.js'
+
+const log = createLogger('app-plugins:v2')
+
+// A real dynamic import, not a bundler-transformed one. Vite/Vitest rewrite
+// bare `import()` into its own resolver, which refuses absolute paths outside
+// the project root (i.e. any installed plugin). `new Function` keeps the
+// native ESM loader in charge in production.
+const importModule = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<unknown>
+
+// Vitest executes modules inside a vm context that does not supply a dynamic
+// import callback, so the native import above throws there. Node 22's
+// `require()` can load ESM synchronously; the cache is keyed by resolved
+// path, so deleting that entry reproduces HMR semantics for a dev-linked
+// single-file module. Production never takes this branch.
+const requireHere = createRequire(import.meta.url)
+
+async function loadServiceModule(filePath: string, bustCache: boolean): Promise<unknown> {
+  const specifier = bustCache ? `${pathToFileURL(filePath).href}?v=${Date.now()}` : pathToFileURL(filePath).href
+  try {
+    return await importModule(specifier)
+  } catch (err) {
+    if (!/dynamic import callback/i.test((err as Error).message)) throw err
+    const resolved = requireHere.resolve(filePath)
+    delete requireHere.cache[resolved]
+    return requireHere(resolved)
+  }
+}
+
+const DEFAULT_TIMEOUT_MS = 30_000
+
+export interface RunnerOptions {
+  pluginId: string
+  /** Absolute path of the `runtime.service` module. */
+  servicePath: string
+  /** Build a ctx for one activation. `register` captures command handlers. */
+  createContext: (register: (commandId: string, handler: PluginCommandHandler) => void) => PluginCtx
+  /** Append a cache-busting query (dev-linked installs only — HMR). */
+  bustCache?: boolean
+  /** Dispose any tool-server leases this activation registered. Called after
+   *  activate failure and on deactivate; must be idempotent. */
+  disposeTools?: () => void
+  timeoutMs?: number
+  /** Test seam: override module loading. Production uses loadServiceModule. */
+  loadModule?: (filePath: string, bustCache: boolean) => Promise<unknown>
+}
+
+export class InProcessPluginRuntime {
+  private module: PluginServiceModule | null = null
+  private readonly handlers = new Map<string, PluginCommandHandler>()
+  private activated = false
+
+  constructor(private readonly opts: RunnerOptions) {}
+
+  get active(): boolean {
+    return this.activated
+  }
+
+  get commandIds(): string[] {
+    return [...this.handlers.keys()]
+  }
+
+  async activate(): Promise<void> {
+    if (this.activated) return
+    let mod: unknown
+    try {
+      mod = await (this.opts.loadModule ?? loadServiceModule)(this.opts.servicePath, !!this.opts.bustCache)
+    } catch (err) {
+      throw new PluginRuntimeError('activate-failed', `could not load ${this.opts.servicePath}: ${(err as Error).message}`)
+    }
+    const serviceModule = pickServiceModule(mod)
+    if (!serviceModule) {
+      throw new PluginRuntimeError('no-activate', `module ${this.opts.servicePath} has no activate() export`)
+    }
+    const ctx = this.opts.createContext((commandId, handler) => {
+      if (this.handlers.has(commandId)) {
+        throw new Error(`command '${commandId}' is already registered`)
+      }
+      this.handlers.set(commandId, handler)
+    })
+    try {
+      await withTimeout(
+        Promise.resolve(serviceModule.activate(ctx)),
+        this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        `activation of ${this.opts.pluginId}`,
+      )
+    } catch (err) {
+      this.handlers.clear()
+      this.module = null
+      this.opts.disposeTools?.()
+      throw new PluginRuntimeError(
+        'activate-failed',
+        `activate() failed: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+    this.module = serviceModule
+    this.activated = true
+  }
+
+  async executeCommand(
+    commandId: string,
+    context: PluginCommandContext,
+    signal?: AbortSignal,
+  ): Promise<PluginCommandResult> {
+    if (!this.activated) throw new PluginRuntimeError('not-active', `plugin ${this.opts.pluginId} is not active`)
+    const handler = this.handlers.get(commandId)
+    if (!handler) {
+      throw new PluginRuntimeError(
+        'command-not-found',
+        `plugin ${this.opts.pluginId} registered no handler for '${commandId}'`,
+      )
+    }
+    const controller = new AbortController()
+    const onAbort = (): void => controller.abort()
+    if (signal) {
+      if (signal.aborted) controller.abort()
+      else signal.addEventListener('abort', onAbort, { once: true })
+    }
+    try {
+      const work = Promise.resolve(handler(context, { signal: controller.signal }))
+      const result = await withTimeout(work, this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, `command '${commandId}'`)
+      return result
+    } catch (err) {
+      if (controller.signal.aborted) {
+        throw new PluginRuntimeError('command-failed', `command '${commandId}' was cancelled`)
+      }
+      if (err instanceof PluginRuntimeError) throw err
+      throw new PluginRuntimeError(
+        'command-failed',
+        `command '${commandId}' failed: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
+    }
+  }
+
+  /** Idempotent teardown. A throwing `deactivate()` is logged, never
+   *  propagated into the disable/uninstall path. */
+  async deactivate(reason: string): Promise<void> {
+    const mod = this.module
+    this.activated = false
+    this.handlers.clear()
+    this.module = null
+    this.opts.disposeTools?.()
+    if (!mod?.deactivate) return
+    try {
+      await withTimeout(
+        Promise.resolve(mod.deactivate()),
+        this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        `deactivate of ${this.opts.pluginId}`,
+      )
+    } catch (err) {
+      log.warn(`[${this.opts.pluginId}] deactivate (${reason}) failed: ${(err as Error).message}`)
+    }
+  }
+
+  /** HMR: drop the module instance and re-import with a fresh query. */
+  async reload(): Promise<void> {
+    await this.deactivate('reload')
+    await this.activate()
+  }
+}
+
+function pickServiceModule(mod: unknown): PluginServiceModule | null {
+  if (!mod || typeof mod !== 'object') return null
+  const ns = mod as { default?: unknown; activate?: unknown }
+  const candidate = (ns.default ?? ns) as { activate?: unknown } | undefined
+  if (candidate && typeof candidate.activate === 'function') return candidate as PluginServiceModule
+  return null
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new PluginRuntimeError('timeout', `${label} timed out after ${ms}ms`)), ms)
+    timer.unref?.()
+    work.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}

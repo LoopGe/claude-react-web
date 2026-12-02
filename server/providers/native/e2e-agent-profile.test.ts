@@ -286,7 +286,7 @@ describe('native agent profiles end to end through SessionManager', () => {
       disallowedTools: ['Bash'],
       mcpServers: ['a'],
       skills: ['demo'],
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       maxTurns: 2,
       effort: 'xhigh',
     }))
@@ -317,7 +317,7 @@ describe('native agent profiles end to end through SessionManager', () => {
     expect(fx.sm.get(id)).toMatchObject({
       agent: 'reviewer',
       model: 'reviewer-model',
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effortLevel: 'xhigh',
     })
     expect(seen.frames.some((frame) => frame.type === 'session/agent')).toBe(false)
@@ -334,7 +334,7 @@ describe('native agent profiles end to end through SessionManager', () => {
         disallowedTools: ['Bash'],
         mcpServers: ['a'],
         skills: ['demo'],
-        permissionMode: 'plan',
+        permissionMode: 'acceptEdits',
         maxTurns: 2,
         effort: 'xhigh',
       },
@@ -591,7 +591,7 @@ describe('native agent profiles end to end through SessionManager', () => {
       prompt: 'LOGGED-SNAPSHOT-PROMPT',
       model: 'logged-model',
       tools: ['Read'],
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effort: 'xhigh',
     }))
     const sourceId = await createSession(first, cwd, { agent: 'reviewer' })
@@ -615,7 +615,7 @@ describe('native agent profiles end to end through SessionManager', () => {
     await second.sm.resume(sourceId)
     remember(second.sm, sourceId)
     expect(second.sm.get(sourceId)).toMatchObject({
-      agent: 'reviewer', model: 'logged-model', permissionMode: 'plan', effortLevel: 'xhigh',
+      agent: 'reviewer', model: 'logged-model', permissionMode: 'acceptEdits', effortLevel: 'xhigh',
     })
     const resumedSeen = collect(second.sm, sourceId)
     second.scripts.push(textTurn('resumed snapshot'))

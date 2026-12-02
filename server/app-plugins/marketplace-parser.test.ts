@@ -14,7 +14,7 @@ const PLUGINS_DIR = resolvePath(__dirname, '..', '..', 'plugins')
 
 function writePlugin(dir: string, id: string) {
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'crw-plugin.json'), JSON.stringify({ manifestVersion: 1, id, name: id, version: '1.0.0', engines: { claudeReactWeb: '^0.6.0', node: '>=20' }, runtime: { service: 'dist/service.mjs' }, permissions: [], contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } } }))
+  writeFileSync(join(dir, 'crw-plugin.json'), JSON.stringify({ manifestVersion: 2, id, name: id, version: '1.0.0', engines: { claudeReactWeb: '^0.6.0', node: '>=20' }, runtime: { service: 'dist/service.mjs' }, permissions: [], contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } } }))
 }
 
 describe('parseAppPluginMarketplace', () => {

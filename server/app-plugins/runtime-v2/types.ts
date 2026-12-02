@@ -1,0 +1,137 @@
+// Runtime v2 — the contract a plugin's server entry sees.
+//
+// A v2 service module is a plain ESM file with a default export:
+//
+//   export default { activate(ctx) { ... }, deactivate() { ... } }
+//
+// Everything the plugin can reach is on `ctx`: no JSON-RPC, no child process.
+// The same PermissionChecker / adapters the v1 Host API uses sit behind these
+// methods, so permissions still gate each call — but note that in-process
+// isolation is NOT a security boundary (the plugin shares the host's memory;
+// see the design's trust model B).
+
+import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
+import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
+import type { StatGridPayload } from '../../../shared/app-plugins/widget.js'
+import type { SessionGitApi, GitCallOptions } from '../../../shared/git-api.js'
+import type { PluginTranscriptImporterHandler } from '../../../shared/transcript-importers.js'
+import type { z } from 'zod'
+import type {
+  PluginToolDefinition,
+  PluginToolServerLease,
+  PluginToolServerProvider,
+} from '../../tool-servers/types.js'
+
+export interface PluginLogger {
+  info(message: string): void
+  warn(message: string): void
+  error(message: string): void
+  debug(message: string): void
+}
+
+export interface PluginAiRequest {
+  purpose: string
+  system?: string
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+  model?: string
+  maxTokens?: number
+  sessionId?: string
+}
+
+export interface PluginNetworkRequest {
+  url: string
+  method?: 'GET' | 'POST'
+  headers?: Record<string, string>
+  body?: string
+  maxBytes?: number
+  timeoutMs?: number
+}
+
+export interface PluginSessionService {
+  read(sessionId: string): Promise<{ provider: string; cwd: string; model?: string } | null>
+  send(sessionId: string, text: string): Promise<void>
+  interrupt(sessionId: string): Promise<void>
+  list(): Promise<unknown[]>
+  contextUsage(sessionId: string): Promise<unknown>
+  compact(sessionId: string): Promise<{ ok: true; sessionId: string }>
+}
+
+export interface PluginCtx {
+  readonly pluginId: string
+  /** Per-plugin data directory (same location v1 used). */
+  readonly dataDir: string
+  log: PluginLogger
+  ai: { request(params: PluginAiRequest): Promise<unknown> }
+  storage: {
+    get(scope: 'global' | 'workspace' | 'cache', key: string): Promise<{ value: unknown } | { found: false }>
+    set(
+      scope: 'global' | 'workspace' | 'cache',
+      key: string,
+      value: unknown,
+    ): Promise<{ ok: true } | { ok: false; error: string; quota?: boolean }>
+    delete(scope: 'global' | 'workspace' | 'cache', key: string): Promise<{ ok: true } | { ok: false; error: string }>
+  }
+  secrets: {
+    get(key: string): Promise<{ value: string } | { found: false }>
+    set(key: string, value: string): Promise<void>
+  }
+  config: { get(): Promise<Record<string, unknown>> }
+  session: PluginSessionService
+  workspace: {
+    read(sessionId: string, path: string): Promise<string>
+    write(sessionId: string, path: string, content: string): Promise<void>
+  }
+  git: {
+    /** New full Git API, bound to one session. */
+    forSession(sessionId: string, opts?: GitCallOptions): SessionGitApi
+    /** @deprecated compatibility shim; use forSession(sessionId). */
+    read(sessionId: string, op: 'status' | 'diff' | 'log', opts?: { path?: string; limit?: number }): Promise<unknown>
+  }
+  tools: {
+    /** Host-provided zod so a bundled plugin does not need its own node_modules. */
+    z: typeof import('zod')
+    defineTool<Schema extends z.ZodRawShape>(def: PluginToolDefinition<Schema>): PluginToolDefinition<Schema>
+    /** Only ids declared in manifest.contributes.toolServers are accepted. */
+    register(serverId: string, provider: PluginToolServerProvider): PluginToolServerLease
+  }
+  network: { fetch(params: PluginNetworkRequest): Promise<unknown> }
+  /** Register the handler for a manifest-declared command
+   *  (`contributes.commands[].id`). A second registration of the same id is
+   *  rejected so a buggy double-activate cannot silently swap implementations. */
+  commands: { register(commandId: string, handler: PluginCommandHandler): void }
+  /** Register a transcript importer declared in
+   *  `contributes.transcriptImporters`. The returned lease is also released
+   *  automatically when the plugin deactivates. A second registration of the
+   *  same local id is rejected. */
+  transcripts: {
+    register(localId: string, handler: PluginTranscriptImporterHandler): { dispose(): void }
+  }
+  /** Push a `stat-grid` payload for a widget this manifest declares
+   *  (`contributes.widgets[]`). This replaces v1's `app.event` notification:
+   *  same payload shape, but scoped + rate-limited by the host instead of
+   *  validated on a JSON-RPC wire. Invalid id / payload / over-budget is
+   *  dropped with a warn (v1 dropped silently; a poller must not crash). */
+  widgets: { update(widgetId: string, payload: StatGridPayload): void }
+}
+
+/** A command handler runs inside the host process. `api.signal` aborts when
+ *  the invocation is cancelled (disable / session cleared / HTTP timeout). */
+export type PluginCommandHandler = (
+  context: PluginCommandContext,
+  api: { signal: AbortSignal },
+) => PluginCommandResult | Promise<PluginCommandResult>
+
+export interface PluginServiceModule {
+  activate(ctx: PluginCtx): void | Promise<void>
+  deactivate?(): void | Promise<void>
+}
+
+export class PluginRuntimeError extends Error {
+  constructor(
+    readonly code: 'activate-failed' | 'no-activate' | 'command-not-found' | 'command-failed' | 'timeout' | 'not-active',
+    message: string,
+  ) {
+    super(message)
+    this.name = 'PluginRuntimeError'
+  }
+}

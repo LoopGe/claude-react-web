@@ -5,11 +5,10 @@
 // wire, so the client renders a guaranteed-clean shape.
 import type { SdkAgentPermissionMode } from './permission-modes.js'
 
-/** Permission mode for a structured run: the shared user-selectable surface
- *  minus `'plan'` — plan mode terminates via ExitPlanMode, which the headless
- *  one-shot has no answerer for (it would block to the timeout, never
- *  producing a `result` frame). Derived (not hand-copied) so a new SDK mode
- *  landing in USER_SELECTABLE_PERMISSION_MODES propagates here automatically.
+/** Permission mode for a structured run: the shared user-selectable surface.
+ *  Plan is a soft session flag now, not a permission mode, so it cannot land
+ *  here at all. Derived (not hand-copied) so a new SDK mode landing in
+ *  USER_SELECTABLE_PERMISSION_MODES propagates here automatically.
  *  `'auto'` rides the CLI's own classifier under the provider's
  *  `permissionPrompts: 'none'` denial surface (rules / hooks / auto-mode
  *  still decide — anything that would otherwise prompt is denied, so the
@@ -18,9 +17,9 @@ import type { SdkAgentPermissionMode } from './permission-modes.js'
  *  `allowDangerouslySkipPermissions` guard, set by the provider.
  *
  *  Review checkpoint: the derivation auto-propagates future SDK modes. When a
- *  new mode needs an interactive answerer (as 'plan' does), exclude it
- *  explicitly here instead of trusting the derivation. */
-export type StructuredPermissionMode = Exclude<SdkAgentPermissionMode, 'plan'>
+ *  new mode needs an interactive answerer, exclude it explicitly here instead
+ *  of trusting the derivation. */
+export type StructuredPermissionMode = SdkAgentPermissionMode
 
 export interface StructuredRunRequest {
   /** The instruction to run (the agent executes tools to reach it). */

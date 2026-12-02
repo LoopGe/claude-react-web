@@ -3387,6 +3387,12 @@ details.decision-card[data-state="closed"] .decision-card-chevron {
 .plan-card-status.rejected {
   color: var(--danger-text);
 }
+.plan-card-status.revising {
+  color: var(--accent-text, var(--warn-text));
+}
+.plan-card-status.dismissed {
+  color: var(--text-tertiary);
+}
 .plan-card-body {
   padding: var(--space-1) var(--space-3-5);
   font-size: var(--fs-base);

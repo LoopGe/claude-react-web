@@ -1,0 +1,26 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "claude-adoption.claude-react-web",
+  "name": "Claude adoption",
+  "description": "Adopt existing Claude CLI transcripts into native sessions. The plugin scans the declared Claude projects root, converts JSONL to neutral v3 events, and lets the host validate and publish. The CLI files are never modified.",
+  "version": "1.0.0",
+  "publisher": "claude-react-web",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": ["sessions.transcript.read", "sessions.transcript.import"],
+  "contributes": {
+    "transcriptImporters": [
+      {
+        "id": "claude-cli",
+        "title": "Claude CLI",
+        "description": "Sessions from the local Claude CLI projects directory.",
+        "format": "claude-cli",
+        "roots": ["claude.projects"],
+        "adoptOnResume": true
+      }
+    ]
+  }
+}

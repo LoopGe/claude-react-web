@@ -6,7 +6,12 @@ import {
 } from './git-broadcast.js'
 import type { SessionBroadcaster } from './session-types.js'
 import { firstPartyRegistry } from './sdk-tools/registry.js'
+import { gitAppTools } from './sdk-tools/app-tools.js'
 import { GIT_BROADCAST_MAX_WAIT_MS } from './constants.js'
+
+// Fixture: git tools are a bundled Tool Provider plugin in production; these
+// FQN tests exercise the registry seam with the legacy definitions.
+firstPartyRegistry.register(gitAppTools)
 
 // ── Pure detection helper ────────────────────────────────────────────
 

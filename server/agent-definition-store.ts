@@ -2,10 +2,11 @@ import { promises as fs } from 'node:fs'
 import type { AgentDefinition } from '../shared/sdk-shapes/index.js'
 import {
   LEGACY_INVALID_PERMISSION_MODE,
+  LEGACY_PLAN_PERMISSION_MODE,
   isSdkAgentPermissionMode,
   AGENT_FIELDS,
 } from '../shared/agent-definitions.js'
-import type { StoredAgentDefinition } from '../shared/agent-definitions.js'
+import type { SdkAgentPermissionMode, StoredAgentDefinition } from '../shared/agent-definitions.js'
 import { validateSessionHooksConfig } from '../shared/hooks.js'
 import { JsonFileStore, DEFAULT_DIR_NAME } from './json-file-store.js'
 import type { JsonFileStoreOptions } from './json-file-store.js'
@@ -36,7 +37,14 @@ export type { StoredAgentDefinition } from '../shared/agent-definitions.js'
 type AgentBookkeeping = { name: string; enabled: boolean; createdAt: number; updatedAt: number }
 /** App-only fields that ride on a stored definition but have no SDK slot. */
 type AgentAppFields = { hooks?: StoredAgentDefinition['hooks'] }
-type SdkStoredShape = AgentDefinition & AgentBookkeeping & AgentAppFields
+type SdkStoredShape = Omit<AgentDefinition, 'permissionMode'> &
+  AgentBookkeeping &
+  AgentAppFields & {
+    /** The SDK's PermissionMode still includes `'plan'`; this host stores the
+     *  user-selectable subset only (planning is a session toggle now), so the
+     *  lockstep is pinned against the narrowed vocabulary. */
+    permissionMode?: SdkAgentPermissionMode
+  }
 type Assert<T extends true> = T
 export type StoredAgentDefinitionSdkLockstep = Assert<[
   StoredAgentDefinition extends SdkStoredShape ? true : false,
@@ -80,12 +88,12 @@ export class AgentDefinitionStore extends JsonFileStore<StoredAgentDefinition> {
     return this.list()
   }
   /** Enabled definitions in SDK `Options.agents` shape (bookkeeping stripped). */
-  getEnabledDefinitions(): Record<string, AgentDefinition> {
-    const out: Record<string, AgentDefinition> = {}
+  getEnabledDefinitions(): Record<string, Omit<StoredAgentDefinition, 'name' | 'enabled' | 'createdAt' | 'updatedAt'>> {
+    const out: Record<string, Omit<StoredAgentDefinition, 'name' | 'enabled' | 'createdAt' | 'updatedAt'>> = {}
     for (const def of this.list()) {
       if (!def.enabled) continue
-      const { name: _n, enabled: _e, createdAt: _c, updatedAt: _u, hooks: _h, ...rest } = def
-      out[def.name] = rest as AgentDefinition
+      const { name: _n, enabled: _e, createdAt: _c, updatedAt: _u, ...rest } = def
+      out[def.name] = rest
     }
     return out
   }
@@ -180,6 +188,14 @@ export function coerceStoredAgentDefinition(raw: unknown): StoredAgentDefinition
       )
       delete out.permissionMode
       out.enabled = false
+    } else if (pm === LEGACY_PLAN_PERMISSION_MODE) {
+      // Plan mode is a per-session soft toggle now, not an SDK PermissionMode.
+      // Keep the agent usable and let it inherit the session's mode.
+      log.warn(
+        `agent "${name}": permissionMode 'plan' is no longer a permission mode — ` +
+          `dropping it; use /plan in the session to enter plan mode`,
+      )
+      delete out.permissionMode
     } else {
       strip('permissionMode', 'must be an SDK PermissionMode')
     }

@@ -5,19 +5,31 @@
       "name": "translator",
       "dir": "translator",
       "description": "Select text in a message, right-click → Translate (LLM translation into a configurable target language).",
-      "version": "1.0.0"
+      "version": "2.0.0"
     },
     {
       "name": "system-stats",
       "dir": "system-stats",
       "description": "Live CPU/GPU/memory/disk usage in the bottom-left corner.",
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "name": "quota-monitor",
       "dir": "quota-monitor",
       "description": "Queries API subscription quota for Volcengine Ark, Zhipu, Kimi, MiniMax, ZenMux, OpenCode Go and generic relays, shown in the bottom-left widget.",
-      "version": "0.1.0"
+      "version": "0.2.0"
+    },
+    {
+      "name": "git-tools",
+      "dir": "git-tools",
+      "description": "Git operations bound to the session working directory, exposed to the agent as mcp__git-tools__* tools.",
+      "version": "1.0.0"
+    },
+    {
+      "name": "claude-adoption",
+      "dir": "claude-adoption",
+      "description": "List and import existing Claude CLI transcripts into native sessions. The CLI files are read-only.",
+      "version": "1.0.0"
     }
   ]
 }

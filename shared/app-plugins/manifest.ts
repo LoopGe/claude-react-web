@@ -9,32 +9,42 @@
 import type { PluginContributions } from './contributions.js'
 import type { PermissionSpec } from './permissions.js'
 
-export const MANIFEST_VERSION = 1
+export const MANIFEST_VERSION = 2
+/** Legacy v1 manifest discriminator — retained in the type only so old
+ *  records/fixtures can be read and reported as `incompatible`. No loader
+ *  accepts it any more (Phase 1g). */
+export const MANIFEST_VERSION_V1 = 1
+export const MANIFEST_VERSION_V2 = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
+export const SUPPORTED_MANIFEST_VERSIONS = [2] as const
 
 export interface PluginManifestEngines {
   /** SemVer range against the host's package version. Required. */
   claudeReactWeb: string
   /** SemVer range against the plugin API version. OPTIONAL in v1 — inferred
    *  from manifestVersion (1 ⟹ pluginApi 1.x) until @claude-react-web/plugin-api
-   *  is actually published. Making it required now would assert against a
-   *  package that doesn't exist. */
+   *  is actually published. v2 plugins should declare it (^2.0.0) so Phase 5
+   *  can make it required without breaking anyone. */
   pluginApi?: string
   /** SemVer range against the Node major the host runs. Required. */
   node: string
 }
 
 export interface PluginManifestRuntime {
-  /** Entry to the background service, relative to the plugin root. v1
-   *  requires an ESM `.mjs` pre-built artifact — the host never runs
-   *  install/build steps. */
-  service: string
+  /** Entry to the background service, relative to the plugin root. A pre-built
+   *  ESM `.mjs` artifact — the host never runs install/build steps. Required
+   *  for v1; in v2 an plugin may be client-only (then this is absent). */
+  service?: string
+  /** v2 only: prebuilt client ESM bundle entry (default export
+   *  `activate(hostApi)`). Served by the host and `import()`ed with a shared
+   *  React scope; the plugin never bundles React itself. */
+  client?: string
 }
 
 export interface PluginManifest {
   /** Schema URL (informational; not fetched). */
   $schema?: string
-  manifestVersion: 1
+  manifestVersion: 1 | 2
   /** Stable reverse-DNS id, lowercase, immutable after install. */
   id: string
   name: string
@@ -56,7 +66,8 @@ export function isManifestShape(v: unknown): v is PluginManifest {
   return (
     !!v &&
     typeof v === 'object' &&
-    (v as { manifestVersion?: unknown }).manifestVersion === 1 &&
+    ((v as { manifestVersion?: unknown }).manifestVersion === 1 ||
+      (v as { manifestVersion?: unknown }).manifestVersion === 2) &&
     typeof (v as { id?: unknown }).id === 'string'
   )
 }

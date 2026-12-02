@@ -39,3 +39,15 @@ export type PermissionRequestBase<S> =
       toolUseID: string
       createdAt: number
     }
+  /** A proposed plan awaiting review. Deliberately a THIRD kind, not a
+   *  permission: the three outcomes (approve / ask for changes / dismiss) are
+   *  plan-specific and must never inherit permission semantics such as
+   *  "always allow". `plan` carries the full markdown the model submitted. */
+  | {
+      kind: 'plan-review'
+      id: string
+      toolName: 'ExitPlanMode'
+      plan: string
+      toolUseID: string
+      createdAt: number
+    }

@@ -13,19 +13,7 @@ function makeApp() {
 }
 
 describe('permission routes', () => {
-  it('rejects unsupported planTargetMode instead of silently entering a fallback mode', async () => {
-    const { app, sm } = makeApp()
-    const res = await app.request('/sessions/s1/permissions/p1/decide', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ behavior: 'allow', persistForSession: false, planTargetMode: 'auto' }),
-    })
-    expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: 'planTargetMode must be one of default, acceptEdits, bypassPermissions' })
-    expect(sm.decide).not.toHaveBeenCalled()
-  })
-
-  it('forwards supported planTargetMode values', async () => {
+  it('decide ignores a retired planTargetMode field', async () => {
     const { app, sm } = makeApp()
     const res = await app.request('/sessions/s1/permissions/p1/decide', {
       method: 'POST',
@@ -36,8 +24,18 @@ describe('permission routes', () => {
     expect(sm.decide).toHaveBeenCalledWith('s1', 'p1', {
       behavior: 'allow',
       persistForSession: false,
-      planTargetMode: 'acceptEdits',
     })
+  })
+
+  it('rejects an unsupported behavior', async () => {
+    const { app, sm } = makeApp()
+    const res = await app.request('/sessions/s1/permissions/p1/decide', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ behavior: 'nope' }),
+    })
+    expect(res.status).toBe(400)
+    expect(sm.decide).not.toHaveBeenCalled()
   })
 
   it('forwards interrupt:true on deny', async () => {

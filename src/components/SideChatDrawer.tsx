@@ -26,6 +26,7 @@ import { SessionMessageList } from './SessionMessageList'
 import { SessionWorkingBubble } from './message-list/SessionWorkingBubble'
 import { OlderHistoryFloat } from './message-list/transcript-chrome'
 import { PermissionDialog } from './PermissionDialog'
+import { PlanReviewDialog } from './PlanReviewDialog'
 import { RichPromptInput } from './RichPromptInput'
 import { pasteAtCaret } from './richPromptApi'
 import { IconX, IconArrowLeft, IconArrowUp, IconSquare, IconLoader, IconPaperclip } from './icons/ToolIcons'
@@ -181,7 +182,6 @@ export const SideChatDrawer = memo(function SideChatDrawer({
 
   // Plan-content map for the PermissionDialog (plan-permission cards). Read
   // from the store so the drawer doesn't carry it off the aggregate stream.
-  const planContent = useSessionField(session.id, 'planContent')
   // Queued-not-published prompts dock above the editor here too — the side
   // chat is its own session/store and its sends queue the same way.
   const queuedItems = useSessionField(session.id, 'queuedItems')
@@ -357,6 +357,19 @@ export const SideChatDrawer = memo(function SideChatDrawer({
         </div>
       )}
 
+      {pendingHead?.kind === 'plan-review' && (
+        <div className="side-chat-drawer-permission">
+          <PlanReviewDialog
+            key={pendingHead.id}
+            open
+            request={pendingHead}
+            onDecide={(action, feedback) => {
+              void permissions.reviewPlan(pendingHead.id, { action, feedback })
+            }}
+          />
+        </div>
+      )}
+
       {pendingHead?.kind === 'permission' && (
         <div className="side-chat-drawer-permission">
           <PermissionDialog
@@ -364,8 +377,6 @@ export const SideChatDrawer = memo(function SideChatDrawer({
             open
             request={pendingHead}
             onDecide={(d) => void permissions.decide(pendingHead.id, d)}
-            planContentMap={planContent}
-            currentMode={session.permissionMode}
           />
         </div>
       )}

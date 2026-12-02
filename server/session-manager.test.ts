@@ -219,7 +219,6 @@ import { buildOrderedProjection, type PendingOperation, type ProjectionEntry } f
 import { occurrenceIdOf } from './transcript-projection.js'
 import { ScheduledSendManager } from './scheduled-send-manager.js'
 import { REBUILD_REQUIRED } from '../shared/ws-protocol.js'
-import { SessionSubscriptionRegistry } from './session-plugin-subscription.js'
 import { AppPluginStore } from './app-plugins/app-plugin-store.js'
 import { AppPluginManager } from './app-plugins/app-plugin-manager.js'
 import { ResetJournal } from './reset-journal.js'
@@ -418,7 +417,7 @@ function buildHangPlugin(root: string, id: string): string {
   const dir = join(root, id.replace(/\./g, '_'))
   mkdirSync(join(dir, 'dist'), { recursive: true })
   const manifest = {
-    manifestVersion: 1, id, name: id, version: '1.0.0',
+    manifestVersion: 2, id, name: id, version: '1.0.0',
     engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
     runtime: { service: 'dist/service.mjs' },
     permissions: ['storage'],
@@ -7548,28 +7547,13 @@ describe('SessionManager', () => {
     await tick()
   })
 
-  it('setPermissionMode() to a non-plan mode forwards "default" to the SDK (canUseTool owns it)', async () => {
+  it('setPermissionMode() to a non-auto mode forwards "default" to the SDK (canUseTool owns it)', async () => {
     const info = await sm.create({ permissionMode: 'default' })
     await sm.setPermissionMode(info.id, 'acceptEdits')
     expect(sm.get(info.id).permissionMode).toBe('acceptEdits')
-    // Only SDK-forwarded modes (plan/auto — see SDK_FORWARDED_PERMISSION_MODES)
+    // Only SDK-forwarded modes (auto — see SDK_FORWARDED_PERMISSION_MODES)
     // forward a real mode; every other mode forwards 'default' so the SDK has
     // no CLI-side mode and canUseTool stays authoritative.
-    expect(mockHandles[0].setPermissionMode).toHaveBeenCalledWith('default')
-  })
-
-  it('setPermissionMode() to plan forwards "plan" to the SDK (read-only steering)', async () => {
-    const info = await sm.create({ permissionMode: 'default' })
-    await sm.setPermissionMode(info.id, 'plan')
-    expect(sm.get(info.id).permissionMode).toBe('plan')
-    expect(mockHandles[0].setPermissionMode).toHaveBeenCalledWith('plan')
-  })
-
-  it('setPermissionMode() OUT of plan forwards "default" to release the SDK lock', async () => {
-    const info = await sm.create({ permissionMode: 'plan' })
-    await sm.setPermissionMode(info.id, 'acceptEdits')
-    // Switching away from plan must send 'default' to disengage the SDK's
-    // read-only lock, otherwise the model stays stuck unable to edit.
     expect(mockHandles[0].setPermissionMode).toHaveBeenCalledWith('default')
   })
 
@@ -7580,23 +7564,11 @@ describe('SessionManager', () => {
     expect(mockHandles[0].setPermissionMode).toHaveBeenCalledWith('auto')
   })
 
-  it('setPermissionMode() plan -> auto on a CLI that rejects auto falls back to a "default" release', async () => {
-    // Old --claude-binary binaries predating 'auto' reject the mode. Without
-    // the fallback the CLI would keep the plan lock engaged while the UI
-    // shows Autonomous (model stuck read-only).
-    const info = await sm.create({ permissionMode: 'plan' })
-    mockHandles[0].setPermissionMode.mockRejectedValueOnce(new Error('unknown mode auto'))
-    const updated = await sm.setPermissionMode(info.id, 'auto')
-    expect(updated.permissionMode).toBe('auto')
-    expect(mockHandles[0].setPermissionMode).toHaveBeenCalledTimes(2)
-    expect(mockHandles[0].setPermissionMode).toHaveBeenNthCalledWith(1, 'auto')
-    expect(mockHandles[0].setPermissionMode).toHaveBeenNthCalledWith(2, 'default')
-  })
-
   it('setPermissionMode() default -> auto on a CLI that rejects auto does NOT release (no CLI-side lock held)', async () => {
-    // Only a previously-held plan lock needs releasing; the broker enforces
-    // 'auto' locally when the CLI refuses it, and a release round-trip after
-    // an ambiguous failure (e.g. timeout) could strip a mode that engaged.
+    // The broker enforces 'auto' locally when the CLI refuses it; a release
+    // round-trip after an ambiguous failure (e.g. timeout) could strip a mode
+    // that engaged. No CLI-side plan lock exists any more, so there is nothing
+    // to release.
     const info = await sm.create({ permissionMode: 'default' })
     mockHandles[0].setPermissionMode.mockRejectedValueOnce(new Error('unknown mode auto'))
     const updated = await sm.setPermissionMode(info.id, 'auto')
@@ -7617,18 +7589,15 @@ describe('SessionManager', () => {
   // omission as "leave it to Claude Code" (see SDK_FORWARDED_PERMISSION_MODES
   // in server/permission-modes.ts); the broker's enforcement depends on the
   // CLI actually being in default mode.
-  it('spawn forwards only SDK-forwarded modes (plan/auto) to the SDK options; other modes pin default', async () => {
+  it('spawn forwards only SDK-forwarded modes (auto) to the SDK options; other modes pin default', async () => {
     await sm.create({ permissionMode: 'acceptEdits' })
     expect(mockHandles[0].options.permissionMode).toBe('default')
 
     await sm.create({})
     expect(mockHandles[1].options.permissionMode).toBe('default')
 
-    await sm.create({ permissionMode: 'plan' })
-    expect(mockHandles[2].options.permissionMode).toBe('plan')
-
     await sm.create({ permissionMode: 'auto' })
-    expect(mockHandles[3].options.permissionMode).toBe('auto')
+    expect(mockHandles[2].options.permissionMode).toBe('auto')
   })
 
   it('fork() spawns a new session with resume=sourceId + forkSession=true', async () => {
@@ -8484,8 +8453,8 @@ describe('SessionManager', () => {
     )
   })
 
-  it('approving an ExitPlanMode plan switches the session to the chosen execution mode', async () => {
-    const info = await sm.create({ permissionMode: 'plan' })
+  it('approving a plan review clears planMode without touching the permission mode', async () => {
+    const info = await sm.create({ permissionMode: 'acceptEdits', planMode: true })
     const canUseTool = mockHandles[0].options.canUseTool as (
       tool: string,
       input: unknown,
@@ -8494,32 +8463,34 @@ describe('SessionManager', () => {
     const ctrl = new AbortController()
     void canUseTool(
       'ExitPlanMode',
-      { plan: 'do the thing' },
+      { plan: '# Plan\n\n1. Do the thing' },
       { signal: ctrl.signal, toolUseID: 'tu-plan' },
     )
     await tick()
     const pid = sm.listPending(info.id)[0].id
-    await sm.decide(info.id, pid, { behavior: 'allow', planTargetMode: 'acceptEdits' })
-    // Session left plan mode and landed in the chosen execution mode.
+    expect(sm.listPending(info.id)[0].kind).toBe('plan-review')
+    await sm.resolvePlanReview(info.id, pid, { action: 'approve' })
+    // Planning ended; the session's permission mode is untouched.
+    expect(sm.get(info.id).planMode).toBe(false)
     expect(sm.get(info.id).permissionMode).toBe('acceptEdits')
-    // And the SDK was told to release the plan lock (forward 'default' for the
-    // non-plan target).
-    expect(mockHandles[0].setPermissionMode).toHaveBeenCalledWith('default')
+    expect(mockHandles[0].setPermissionMode).not.toHaveBeenCalled()
+    expect(mockHandles[0].setPlanMode).toHaveBeenCalledWith(false)
   })
 
-  it('approving an ExitPlanMode plan with no target defaults to "default" mode', async () => {
-    const info = await sm.create({ permissionMode: 'plan' })
+  it('dismissing a plan review keeps planMode on', async () => {
+    const info = await sm.create({ planMode: true })
     const canUseTool = mockHandles[0].options.canUseTool as (
       tool: string,
       input: unknown,
       ctx: { signal: AbortSignal; toolUseID: string },
     ) => Promise<unknown>
     const ctrl = new AbortController()
-    void canUseTool('ExitPlanMode', { plan: 'p' }, { signal: ctrl.signal, toolUseID: 'tu-plan2' })
+    void canUseTool('ExitPlanMode', { plan: '# Plan' }, { signal: ctrl.signal, toolUseID: 'tu-plan2' })
     await tick()
     const pid = sm.listPending(info.id)[0].id
-    await sm.decide(info.id, pid, { behavior: 'allow' })
-    expect(sm.get(info.id).permissionMode).toBe('default')
+    await sm.resolvePlanReview(info.id, pid, { action: 'dismiss' })
+    expect(sm.get(info.id).planMode).toBe(true)
+    expect(mockHandles[0].setPlanMode).not.toHaveBeenCalled()
   })
 
   it('AskUserQuestion is never auto-allowed under bypassPermissions (interactive is not bypassable)', async () => {
@@ -10558,23 +10529,6 @@ describe('SessionManager', () => {
       ].map((m) => JSON.stringify(m)).join('\n') + '\n')
       return { info, sub, frames }
     }
-
-    it('C1: the rebuild envelope is delivered to pluginSubscribers (capable typed, incapable reset-required)', async () => {
-      const { info } = await seedInvertedWithSubscriber()
-      const live = (sm as unknown as { sessions: Map<string, unknown> }).sessions.get(info.id)
-      const getSession = ((id: string) => (id === info.id ? live : undefined)) as never
-      const capNotify = vi.fn()
-      const incNotify = vi.fn()
-      const rCap = new SessionSubscriptionRegistry({ getSession })
-      const rInc = new SessionSubscriptionRegistry({ getSession })
-      rCap.subscribe(info.id, { notify: capNotify, closed: false } as never, { orderedRebase: true })
-      rInc.subscribe(info.id, { notify: incNotify, closed: false } as never)
-      // First in-place reconcile rebuilds (inversion) and fans the envelope out
-      // to BOTH browser subscribers and pluginSubscribers.
-      await sm.getTranscriptWindow(info.id)
-      expect(capNotify).toHaveBeenCalledWith('sessions.event', expect.objectContaining({ kind: 'transcript-rebased', reason: 'ordered-rebuild' }))
-      expect(incNotify).toHaveBeenCalledWith('sessions.event', expect.objectContaining({ kind: 'reset-required', sessionId: info.id }))
-    })
 
     it('publishes transcript-rebased on the primary queue, ordered before new-generation frames', async () => {
       const { info, sub, frames } = await seedInvertedWithSubscriber()

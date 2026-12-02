@@ -3,28 +3,12 @@ import { render, fireEvent, within, cleanup, screen } from '@testing-library/rea
 import { PermissionDialog } from './PermissionDialog'
 import type { PermissionRequest } from '../types'
 
-// Cleanup is registered globally in src/test-setup.ts. It matters here: before
-// any of this, each test's <PermissionDialog> — and its `useFocusTrap`
-// `document`-level `focusin` listener — stayed mounted and accumulated across
-// tests. By the second test the leaked DOM + listeners produce an error with a
-// deep stack that overflows vite-node's recursive `prepareStackTrace`
-// source-map rewrite (the `/file:\/\/\/(\w:)?/` regex blows the stack), which
-// cascades into unbounded unhandled rejections and an OOM that hangs the whole
-// `vitest run`. Tearing down between tests keeps the stack shallow.
+// Cleanup is registered globally in src/test-setup.ts. PermissionDialog keeps
+// a document-level focus trap, so leaking instances across tests would
+// accumulate listeners and destabilise later assertions.
 afterEach(() => {
   cleanup()
 })
-
-function planRequest(): Extract<PermissionRequest, { kind: 'permission' }> {
-  return {
-    kind: 'permission',
-    id: 'p1',
-    toolName: 'ExitPlanMode',
-    input: { plan: 'Build the thing' },
-    toolUseID: 'tu1',
-    createdAt: 0,
-  }
-}
 
 function toolRequest(): Extract<PermissionRequest, { kind: 'permission' }> {
   return {
@@ -37,290 +21,38 @@ function toolRequest(): Extract<PermissionRequest, { kind: 'permission' }> {
   }
 }
 
-describe('PermissionDialog plan approval', () => {
-  it.each([
-    ['default', 'default'],
-    ['acceptEdits', 'acceptEdits'],
-    ['bypassPermissions', 'bypassPermissions'],
-    ['plan', 'default'],
-    ['auto', 'default'],
-    ['dontAsk', 'default'],
-    [undefined, 'default'],
-  ] as const)('maps current mode %s to plan target %s', (currentMode, planTargetMode) => {
+describe('PermissionDialog', () => {
+  it('offers Allow once and Deny for an ordinary tool permission', () => {
     const onDecide = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={onDecide} currentMode={currentMode} />,
-    )
-    const approve = within(container).getByRole('button', { name: 'Approve plan' })
-    expect(approve.className).toContain('btn-primary')
-    fireEvent.click(approve)
-    expect(onDecide).toHaveBeenCalledWith({
-      behavior: 'allow',
-      persistForSession: false,
-      planTargetMode,
-    })
+    const { container, unmount } = render(<PermissionDialog request={toolRequest()} onDecide={onDecide} />)
+    fireEvent.click(within(container).getByRole('button', { name: 'Allow once' }))
+    expect(onDecide).toHaveBeenCalledWith({ behavior: 'allow', persistForSession: false })
+
+    // The dialog locks after one decision; a deny is a fresh mount, which
+    // is what actually happens when the next queued request re-renders.
+    unmount()
+    onDecide.mockClear()
+    const deny = render(<PermissionDialog request={toolRequest()} onDecide={onDecide} />)
+    fireEvent.click(within(deny.container).getByRole('button', { name: 'Deny' }))
+    expect(onDecide).toHaveBeenCalledWith({ behavior: 'deny' })
   })
 
-  it('describes the review-each fallback without claiming to preserve the current mode', () => {
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={vi.fn()} currentMode={'auto'} />,
-    )
-    expect(container.textContent).toContain('Approval exits plan mode and continues in review-each mode.')
-    expect(container.textContent).not.toContain('Approval continues in your current permission mode.')
+  it('no longer renders any plan approval affordance', () => {
+    const { container } = render(<PermissionDialog request={toolRequest()} onDecide={vi.fn()} />)
+    expect(within(container).queryByRole('button', { name: /Approve plan/ })).toBeNull()
+    expect(within(container).queryByRole('button', { name: /Request changes/ })).toBeNull()
+    expect(within(container).queryByRole('button', { name: /Stop & take over/ })).toBeNull()
+    expect(container.textContent).not.toContain('Plan mode')
   })
 
-  it('offers one approval action without execution-mode choices', () => {
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={vi.fn()} currentMode={'default'} />,
-    )
-    expect(within(container).getAllByRole('button', { name: 'Approve plan' })).toHaveLength(1)
-    expect(within(container).queryByRole('button', { name: /Approve & auto-accept edits/ })).toBeNull()
-    expect(within(container).queryByRole('button', { name: /Approve & review each/ })).toBeNull()
-    expect(within(container).queryByRole('button', { name: /Approve & bypass/ })).toBeNull()
-  })
-
-  it('non-plan requests are unaffected (Allow once / Deny)', () => {
-    const { container } = render(
-      <PermissionDialog request={toolRequest()} onDecide={vi.fn()} currentMode={'bypassPermissions'} />,
-    )
-    const labels = within(container)
-      .getAllByRole('button')
-      .map((b) => b.textContent?.trim() ?? '')
-    expect(labels).toContain('Allow once')
-    expect(labels).toContain('Deny')
-    expect(labels.some((l) => l.startsWith('Approve'))).toBe(false)
-  })
-
-  it('keeps feedback hidden until Request changes is selected', () => {
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={vi.fn()} currentMode={'default'} />,
-    )
-    expect(within(container).queryByRole('textbox', { name: 'Plan feedback' })).toBeNull()
-    fireEvent.click(within(container).getByRole('button', { name: 'Request changes' }))
-    const input = within(container).getByRole('textbox', { name: 'Plan feedback' })
-    expect(document.activeElement).toBe(input)
-  })
-
-  it('Back returns to review without deciding and preserves the feedback draft', () => {
+  it('Esc denies without interrupting the turn', () => {
     const onDecide = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={onDecide} currentMode={'default'} />,
-    )
-    fireEvent.click(within(container).getByRole('button', { name: 'Request changes' }))
-    const input = within(container).getByRole('textbox', { name: 'Plan feedback' })
-    fireEvent.change(input, { target: { value: 'add more tests' } })
-    fireEvent.click(within(container).getByRole('button', { name: 'Back' }))
-    expect(onDecide).not.toHaveBeenCalled()
-    expect(within(container).queryByRole('textbox', { name: 'Plan feedback' })).toBeNull()
-    const requestChanges = within(container).getByRole('button', { name: 'Request changes' })
-    expect(document.activeElement).toBe(requestChanges)
-    fireEvent.click(requestChanges)
-    expect((within(container).getByRole('textbox', { name: 'Plan feedback' }) as HTMLTextAreaElement).value).toBe('add more tests')
-  })
-
-  it('disables Send feedback for empty and whitespace-only input', () => {
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={vi.fn()} currentMode={'default'} />,
-    )
-    fireEvent.click(within(container).getByRole('button', { name: 'Request changes' }))
-    const btn = within(container).getByRole('button', { name: /Send feedback/i }) as HTMLButtonElement
-    expect(btn.disabled).toBe(true)
-    fireEvent.change(within(container).getByRole('textbox', { name: 'Plan feedback' }), { target: { value: '   ' } })
-    expect(btn.disabled).toBe(true)
-  })
-
-  it('Send feedback emits deny with message and no interrupt', () => {
-    const onDecide = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={onDecide} currentMode={'default'} />,
-    )
-    fireEvent.click(within(container).getByRole('button', { name: 'Request changes' }))
-    const input = within(container).getByRole('textbox', { name: 'Plan feedback' })
-    fireEvent.change(input, { target: { value: 'add more tests' } })
-    fireEvent.click(within(container).getByRole('button', { name: /Send feedback/i }))
-    expect(onDecide).toHaveBeenCalledWith({
-      behavior: 'deny',
-      message: 'Plan denied by user. Feedback: add more tests',
-    })
-  })
-
-  it('does not submit feedback through Ctrl+Enter or Meta+Enter', () => {
-    const onDecide = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={onDecide} currentMode={'default'} />,
-    )
-    fireEvent.click(within(container).getByRole('button', { name: 'Request changes' }))
-    const input = within(container).getByRole('textbox', { name: 'Plan feedback' })
-    fireEvent.change(input, { target: { value: 'add more tests' } })
-    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
-    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
-    expect(onDecide).not.toHaveBeenCalled()
-  })
-
-  it('moves plan raw input and Stop into More options', () => {
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={vi.fn()} currentMode={'default'} />,
-    )
-    expect(within(container).queryByRole('button', { name: 'Show raw input' })).toBeNull()
-    expect(within(container).queryByRole('button', { name: /Stop & take over/i })).toBeNull()
-    fireEvent.click(within(container).getByRole('button', { name: 'More options' }))
-    expect(screen.getByRole('menuitem', { name: 'Show raw input' })).toBeTruthy()
-    expect(screen.getByRole('menuitem', { name: /Stop & take over/i })).toBeTruthy()
-  })
-
-  it.each([
-    ['Approve & review each', 'default'],
-    ['Approve & auto-accept edits', 'acceptEdits'],
-    ['Approve & bypass', 'bypassPermissions'],
-  ] as const)('approves from More options with %s', (label, planTargetMode) => {
-    const onDecide = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={onDecide} currentMode={'default'} />,
-    )
-    fireEvent.click(within(container).getByRole('button', { name: 'More options' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: label }))
-    expect(onDecide).toHaveBeenCalledWith({
-      behavior: 'allow',
-      persistForSession: false,
-      planTargetMode,
-    })
-  })
-
-  it('toggles formatted raw input from the portaled More menu', () => {
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={vi.fn()} currentMode={'default'} />,
-    )
-    fireEvent.click(within(container).getByRole('button', { name: 'More options' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Show raw input' }))
-    expect(container.querySelector('.perm-raw')?.textContent).toContain('"plan": "Build the thing"')
-    expect(screen.queryByRole('menu')).toBeNull()
-    fireEvent.click(within(container).getByRole('button', { name: 'More options' }))
-    expect(screen.getByRole('menuitem', { name: 'Hide raw input' })).toBeTruthy()
-  })
-
-  it('closes More options on the first Esc and stops only on the second Esc', () => {
-    const onDecide = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={onDecide} currentMode={'default'} />,
-    )
-    const trigger = within(container).getByRole('button', { name: 'More options' })
-    fireEvent.click(trigger)
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
-    expect(screen.queryByRole('menu')).toBeNull()
-    expect(onDecide).not.toHaveBeenCalled()
-    expect(document.activeElement).toBe(trigger)
-    fireEvent.keyDown(trigger, { key: 'Escape' })
-    expect(onDecide).toHaveBeenCalledWith({
-      behavior: 'deny',
-      message: 'Plan denied by user — stopping the turn.',
-      interrupt: true,
-    })
-  })
-
-  it('keeps raw input inline for ordinary tool permissions', () => {
-    const { container } = render(
-      <PermissionDialog request={toolRequest()} onDecide={vi.fn()} currentMode={'default'} />,
-    )
-    expect(within(container).getByRole('button', { name: 'Show raw input' })).toBeTruthy()
-    expect(within(container).queryByRole('button', { name: 'More options' })).toBeNull()
-  })
-
-  it('Stop & take over emits deny with interrupt:true and a stop message', () => {
-    const onDecide = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={onDecide} currentMode={'default'} />,
-    )
-    fireEvent.click(within(container).getByRole('button', { name: 'More options' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /Stop & take over/i }))
-    expect(onDecide).toHaveBeenCalledWith({
-      behavior: 'deny',
-      message: 'Plan denied by user — stopping the turn.',
-      interrupt: true,
-    })
-  })
-
-  it('Esc on a plan dialog denies with interrupt:true', () => {
-    const onDecide = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={onDecide} currentMode={'default'} />,
-    )
-    const dialog = container.querySelector('.perm-card') as HTMLElement
-    fireEvent.keyDown(dialog, { key: 'Escape' })
-    expect(onDecide).toHaveBeenCalledWith({
-      behavior: 'deny',
-      message: 'Plan denied by user — stopping the turn.',
-      interrupt: true,
-    })
-  })
-})
-
-describe('PermissionDialog overlay scrollbar', () => {
-  it('attaches the project overlay scrollbar to the modal-section scroll region (hides the native one)', () => {
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={vi.fn()} currentMode={'default'} />,
-    )
-    const section = container.querySelector('.modal-section') as HTMLElement | null
-    expect(section).toBeTruthy()
-    // The overlay scrollbar hides the native scrollbar on the scroller it
-    // attaches to — this is the contract that replaces the native 10px bar
-    // with the project's self-built overlay thumb (same contract MessageList
-    // applies to the Virtuoso scroller).
-    expect(section!.hasAttribute('data-os-native-hidden')).toBe(true)
-    // And it appends an overlay track as a sibling of the scroller inside the
-    // .perm-card, floating the thumb over the plan card body.
-    const card = container.querySelector('.perm-card')
-    expect(card?.querySelector('.os-track')).toBeTruthy()
-  })
-})
-
-describe('PermissionDialog Esc', () => {
-  it('Esc on a plain tool dialog denies without interrupt (regression)', () => {
-    const onDecide = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={toolRequest()} onDecide={onDecide} currentMode={'default'} />,
-    )
+    const { container } = render(<PermissionDialog request={toolRequest()} onDecide={onDecide} />)
     const dialog = container.querySelector('.perm-card') as HTMLElement
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(onDecide).toHaveBeenCalledWith({ behavior: 'deny' })
   })
-})
 
-describe('PermissionDialog minimize button', () => {
-  it('renders a Minimize button for a non-plan request when onMinimize is provided', () => {
-    const onMinimize = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={toolRequest()} onDecide={vi.fn()} onMinimize={onMinimize} />,
-    )
-    const btn = within(container).getByRole('button', { name: 'Minimize' })
-    expect(btn).toBeTruthy()
-  })
-
-  it('does not render a Minimize button when onMinimize is not provided', () => {
-    const { container } = render(
-      <PermissionDialog request={toolRequest()} onDecide={vi.fn()} />,
-    )
-    expect(within(container).queryByRole('button', { name: 'Minimize' })).toBeNull()
-  })
-
-  it('clicking the Minimize button calls onMinimize', () => {
-    const onMinimize = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={toolRequest()} onDecide={vi.fn()} onMinimize={onMinimize} />,
-    )
-    fireEvent.click(within(container).getByRole('button', { name: 'Minimize' }))
-    expect(onMinimize).toHaveBeenCalledTimes(1)
-  })
-
-  it('still renders a Minimize button for a plan request when onMinimize is provided (regression)', () => {
-    const onMinimize = vi.fn()
-    const { container } = render(
-      <PermissionDialog request={planRequest()} onDecide={vi.fn()} onMinimize={onMinimize} />,
-    )
-    expect(within(container).getByRole('button', { name: 'Minimize' })).toBeTruthy()
-  })
-})
-
-describe('PermissionDialog security hints', () => {
   it('hides the session-wide allow when suppressAlwaysAllowRule is set', () => {
     const { container } = render(
       <PermissionDialog
@@ -339,6 +71,7 @@ describe('PermissionDialog security hints', () => {
         onDecide={vi.fn()}
       />,
     )
+    fireEvent.click(within(container).getByRole('button', { name: 'Allow for session' }))
     expect(within(container).getByRole('button', { name: 'Allow for session' })).toBeTruthy()
   })
 
@@ -359,5 +92,20 @@ describe('PermissionDialog security hints', () => {
     )
     expect(container.textContent).toContain('via linear')
     expect(container.textContent).toContain('(project)')
+  })
+
+  it('shows the raw tool input for inspection', () => {
+    const { container } = render(<PermissionDialog request={toolRequest()} onDecide={vi.fn()} />)
+    fireEvent.click(within(container).getByRole('button', { name: 'Show raw input' }))
+    expect(container.textContent).toContain('"command": "ls"')
+    expect(screen.getAllByText(/Bash/).length).toBeGreaterThan(0)
+  })
+
+  it('attaches the project overlay scrollbar to the modal-section scroll region', () => {
+    const { container } = render(<PermissionDialog request={toolRequest()} onDecide={vi.fn()} />)
+    const section = container.querySelector('.modal-section') as HTMLElement | null
+    expect(section).toBeTruthy()
+    expect(section!.hasAttribute('data-os-native-hidden')).toBe(true)
+    expect(container.querySelector('.perm-card .os-track')).toBeTruthy()
   })
 })

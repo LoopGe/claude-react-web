@@ -13,6 +13,9 @@
 // domain-scoped capabilities, and they emit audit lines), but they must not
 // be advertised as "preventing a malicious plugin from reading the disk".
 
+import { GIT_OPERATION_SPECS, type GitOperationId } from '../git-api.js'
+
+
 // ── Permission catalog (collapsed) ───────────────────────────────────
 //
 // Relative to the original v1 plan, redundant tiers were merged: storage is
@@ -28,9 +31,12 @@ export type AppPluginPermission =
   | 'sessions.send'
   | 'sessions.interrupt'
   | 'sessions.compact'
+  | 'sessions.transcript.read'
+  | 'sessions.transcript.import'
   | 'messages.selectedText'
   | 'git.read'
   | 'git.write'
+  | 'git.sync'
   | 'workspace.read'
   | 'workspace.write'
   | 'secrets.read'
@@ -50,9 +56,12 @@ export const ALL_PERMISSIONS: readonly AppPluginPermission[] = [
   'sessions.send',
   'sessions.interrupt',
   'sessions.compact',
+  'sessions.transcript.read',
+  'sessions.transcript.import',
   'messages.selectedText',
   'git.read',
   'git.write',
+  'git.sync',
   'workspace.read',
   'workspace.write',
   'secrets.read',
@@ -76,6 +85,10 @@ export interface PermissionParams {
    *  broker (HTTPS only, default ports). Wildcards allowed as a leading
    *  `*.` suffix segment (`*.example.com`). */
   hosts?: string[]
+  /** For `git.write` / `git.sync`: the exact operations the plugin may call.
+   *  Omitted = every operation under that permission (a broad grant shown as
+   *  such in consent UI). */
+  operations?: GitOperationId[]
   /** Free-text purpose, shown in the consent UI. Not enforced. */
   purpose?: string
 }
@@ -119,6 +132,18 @@ export function normalisePermissions(specs: PermissionSpec[]): {
 }
 
 function normaliseParams(perm: AppPluginPermission, params: PermissionParams): PermissionParams {
+  if (perm === 'git.write' || perm === 'git.sync') {
+    if (params.operations === undefined) {
+      // Omitted = broad grant. Never turn an explicitly-declared but empty /
+      // fully-invalid list into a broad grant: fail closed instead.
+      return { purpose: params.purpose?.trim() || undefined }
+    }
+    const operations = (Array.isArray(params.operations) ? params.operations : [])
+      .filter((op): op is GitOperationId => typeof op === 'string' && op in GIT_OPERATION_SPECS)
+      .filter((op) => GIT_OPERATION_SPECS[op].permission === perm)
+    const sorted = Array.from(new Set(operations)).sort() as GitOperationId[]
+    return { operations: sorted, purpose: params.purpose?.trim() || undefined }
+  }
   if (perm !== 'network.fetch') return {}
   const hosts = (params.hosts ?? [])
     .map((h) => h.trim().toLowerCase())
@@ -152,6 +177,9 @@ export function isValidHost(h: string): boolean {
 }
 
 function permissionKey(perm: AppPluginPermission, params: PermissionParams): string {
+  if (perm === 'git.write' || perm === 'git.sync') {
+    return `${perm}|${(params.operations ?? []).join(',')}`
+  }
   if (perm !== 'network.fetch') return perm
   return `${perm}|${(params.hosts ?? []).join(',')}`
 }
@@ -191,6 +219,13 @@ export function diffPermissions(
       const dHosts = d.params.hosts ?? []
       const grew = dHosts.some((h) => !gHosts.has(h))
       if (grew) broadened.push(d)
+    } else if (perm === 'git.write' || perm === 'git.sync') {
+      const gOps = g.params.operations
+      const dOps = d.params.operations
+      // undefined = every operation under the permission. A previously broad
+      // grant stays broad; a list that grew (or became broad) is an escalation.
+      if (!gOps) continue
+      if (!dOps || dOps.some((op) => !gOps.includes(op))) broadened.push(d)
     }
   }
   for (const [perm, g] of gMap) {
@@ -201,14 +236,21 @@ export function diffPermissions(
 
 /** Does `granted` authorise `need` for this call? For network.fetch, the
  *  call's target host must be covered by the granted host allowlist
- *  (exact or `*.suffix`). Other permissions are a simple set membership. */
+ *  (exact or `*.suffix`). For git.write / git.sync, the call's operation must
+ *  be in the granted operations list; an omitted list means every operation
+ *  under that permission. Other permissions are a simple set membership. */
 export function hasPermission(
   granted: NormalisedPermission[],
   need: AppPluginPermission,
-  callParams?: { host?: string },
+  callParams?: { host?: string; operation?: GitOperationId },
 ): boolean {
   const g = granted.find((p) => p.permission === need)
   if (!g) return false
+  if (need === 'git.write' || need === 'git.sync') {
+    const ops = g.params.operations
+    if (!ops) return true
+    return callParams?.operation !== undefined && ops.includes(callParams.operation)
+  }
   if (need !== 'network.fetch') return true
   const host = callParams?.host?.toLowerCase()
   if (!host) return false

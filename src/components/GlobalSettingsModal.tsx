@@ -54,11 +54,6 @@ const ResetConfigDialog = lazy(() =>
 const MarketplaceTab = lazy(() =>
   import('./MarketplaceTab').then((m) => ({ default: m.MarketplaceTab })),
 )
-// AppPluginsTab pulls in the plugin registry + management surface;
-// lazy-load so the weight only lands when the user opens the "App Plugins" tab.
-const AppPluginsTab = lazy(() =>
-  import('./AppPluginsTab').then((m) => ({ default: m.AppPluginsTab })),
-)
 const McpExportDialog = lazy(() =>
   import('./McpExportDialog').then((m) => ({ default: m.McpExportDialog })),
 )
@@ -109,6 +104,8 @@ interface Props {
    *  tab's "what did this version bring" entry. Owned by <App> (the dialog is
    *  app-level, one instance across all panels). */
   onOpenCurrentReleaseNotes?: () => void
+  /** Deep link to the Plugin Center — app plugins now live there, not here. */
+  onOpenPluginCenter?: () => void
 }
 
 export function GlobalSettingsModal({
@@ -126,6 +123,7 @@ export function GlobalSettingsModal({
   versionsError,
   onFetchVersions,
   onOpenCurrentReleaseNotes,
+  onOpenPluginCenter,
 }: Props) {
   const [tab, setTab] = useState<Tab>('profiles')
   const settingsBodyRef = useRef<HTMLDivElement | null>(null)
@@ -138,8 +136,6 @@ export function GlobalSettingsModal({
   // Set by ProfilesSettingsTab when it has dirty cards; called by handleSave
   // so the unified Save also flushes unsaved profile edits.
   const profilesSaveAllRef = useRef<(() => Promise<void>) | null>(null)
-  // Same pattern for AppPluginsTab's per-plugin config/permission editors.
-  const appPluginsSaveAllRef = useRef<(() => Promise<void>) | null>(null)
 
   // — Server tab state (Limits + Permissions) ?
   const [maxUploadBytes, setMaxUploadBytes] = useState(0)
@@ -268,10 +264,6 @@ export function GlobalSettingsModal({
       // Flush any dirty profile cards first so the unified Save covers them.
       if (profilesSaveAllRef.current) {
         await profilesSaveAllRef.current()
-      }
-      // Flush dirty app-plugin config/permission editors too.
-      if (appPluginsSaveAllRef.current) {
-        await appPluginsSaveAllRef.current()
       }
       const updates: Record<string, unknown> = {
         maxUploadBytes: maxUploadBytes > 0 ? maxUploadBytes : null,
@@ -487,9 +479,21 @@ export function GlobalSettingsModal({
                 </Suspense>
               )}
               {tab === 'app-plugins' && (
-                <Suspense fallback={<Skeleton className="lazy-tab-loading" />}>
-                  <AppPluginsTab saveAllRef={appPluginsSaveAllRef} />
-                </Suspense>
+                <div className="settings-stack">
+                  <section className="settings-group">
+                    <div className="settings-group-head">
+                      <h4>App Plugins</h4>
+                      <span className="settings-group-desc">
+                        Install, enable and configure app plugins in the Plugin Center.
+                      </span>
+                    </div>
+                    <div className="settings-group-body">
+                      <button className="btn" onClick={() => onOpenPluginCenter?.()}>
+                        Open Plugin Center
+                      </button>
+                    </div>
+                  </section>
+                </div>
               )}
               {tab === 'share' && (
                 <Suspense fallback={<Skeleton className="lazy-tab-loading" />}>

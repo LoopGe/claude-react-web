@@ -18,15 +18,17 @@ import { usePendingRequestChannel } from './usePendingRequestChannel'
 import type { PermissionRequest, PermissionResolved } from '../types'
 
 export type PermissionDecision =
-  // `planTargetMode` only applies when approving a plan proposal (ExitPlanMode):
-  // the execution mode the session switches to after the plan is approved.
-  | { behavior: 'allow'; persistForSession: boolean; planTargetMode?: PlanTargetMode }
+  | { behavior: 'allow'; persistForSession: boolean }
   // `interrupt` defaults to false (model re-plans). `interrupt: true` aborts
-  // the whole turn — used by the plan dialog's "Stop & take over" action.
+  // the whole turn — used by the plan review's dismiss action.
   | { behavior: 'deny'; message?: string; interrupt?: boolean }
 
-/** Execution modes a session can switch into when a plan is approved. */
-export type PlanTargetMode = 'default' | 'acceptEdits' | 'bypassPermissions'
+/** The three plan-review outcomes. Deliberately carries no permission mode:
+ *  approving a plan leaves the execution permissions untouched. */
+export interface PlanReviewDecision {
+  action: 'approve' | 'revise' | 'dismiss'
+  feedback?: string
+}
 
 export type QuestionAnswer = string | string[] | null
 
@@ -34,6 +36,8 @@ export interface UsePermissionChannel {
   pending: PermissionRequest[]
   error: string | null
   decide: (pid: string, decision: PermissionDecision) => Promise<void>
+  /** Settle a plan review (approve / revise with optional feedback / dismiss). */
+  reviewPlan: (pid: string, decision: PlanReviewDecision) => Promise<void>
   /** Submit answers for a pending AskUserQuestion. Answers align
    *  positionally with the pending request's `questions`. */
   answerQuestion: (pid: string, answers: QuestionAnswer[]) => Promise<void>
@@ -75,11 +79,18 @@ export function usePermissionChannel(sessionId: string): UsePermissionChannel {
     [submit],
   )
 
+  const reviewPlan = useCallback(
+    (pid: string, decision: PlanReviewDecision) =>
+      submit(pid, 'plan-review', decision, 'Plan review failed'),
+    [submit],
+  )
+
   return useMemo(
     () => ({
       pending: channel.pending,
       error: channel.error,
       decide,
+      reviewPlan,
       answerQuestion,
       clarifyQuestion,
       onRequest: channel.onRequest,
@@ -91,6 +102,7 @@ export function usePermissionChannel(sessionId: string): UsePermissionChannel {
       channel.pending,
       channel.error,
       decide,
+      reviewPlan,
       answerQuestion,
       clarifyQuestion,
       channel.onRequest,

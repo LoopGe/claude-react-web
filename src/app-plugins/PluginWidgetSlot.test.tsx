@@ -25,6 +25,11 @@ const contribution: ResolvedPluginContributions = {
   statusIndicators: [],
   widgets: [{ id: 'sys.stats', location: 'global.bottomLeft', kind: 'stat-grid', title: 'Stats' }],
   mentionSources: [],
+  panels: [],
+  headerChips: [],
+  transcriptImporters: [],
+  settingsPages: [],
+  toolServers: [],
   diagnostics: [],
 }
 

@@ -19,6 +19,7 @@ import { ElapsedTimer } from '../ElapsedTimer'
 import { useCountUp } from '../../hooks/useCountUp'
 import { usePhaseDwell } from '../../hooks/usePhaseDwell'
 import { SubagentSwarmPill } from './SubagentSwarm'
+import { PluginStatusIndicator } from '../../app-plugins/PluginStatusIndicator'
 
 /** Stable empty fallback so the `activeSubagents ?? …` default doesn't hand a
  *  fresh array identity to the memoized pill on every render. */
@@ -277,18 +278,25 @@ export const WorkingBubble = memo(function WorkingBubble({
       aria-live="polite"
       aria-label={waiting ? 'Waiting for background tasks' : idle ? 'Background tasks running' : retrying ? 'Assistant is working, retrying' : 'Assistant is working'}
     >
-      {!idle && (
-        <div className="working-dots" aria-hidden>
-          <span />
-          <span />
-          <span />
-        </div>
-      )}
-      {!idle && (
-        <span key={labelKey} className="working-bar-label">
-          {labelText}
-        </span>
-      )}
+      {/* A plugin statusIndicators override replaces the leading dot + label
+          (the corner), not the timer / rate / swarm chrome. Waiting and idle
+          states are host-owned, so they never accept an override. */}
+      <PluginStatusIndicator sessionWorking={!waiting && !idle}>
+        <>
+          {!idle && (
+            <div className="working-dots" aria-hidden>
+              <span />
+              <span />
+              <span />
+            </div>
+          )}
+          {!idle && (
+            <span key={labelKey} className="working-bar-label">
+              {labelText}
+            </span>
+          )}
+        </>
+      </PluginStatusIndicator>
       {/* The turn timer is only meaningful while the turn is active; hide it
           in the Waiting state (the parent turn has ended). The swarm pill's
           timer below still shows how long the background work has run. */}

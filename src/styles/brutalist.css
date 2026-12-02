@@ -110,10 +110,6 @@
 [data-skin="brutalist"] .chat-panel-mode-badge {
   background: var(--bg-elev-2);
 }
-[data-skin="brutalist"] .chat-panel-mode-badge.mode-plan {
-  background: var(--bt-orange);
-  color: var(--on-accent);
-}
 [data-skin="brutalist"] .chat-panel-model-badge {
   background: var(--bt-yellow);
   color: var(--bt-on-yellow);
@@ -138,9 +134,6 @@
   border: 1px solid var(--border);
   box-shadow: none;
   background-color: var(--bg-elev-2);
-}
-[data-skin="brutalist"] .composer-session-controls .chat-panel-mode-badge.mode-plan {
-  color: var(--warn-text);
 }
 [data-skin="brutalist"] .composer-session-controls .chat-panel-fast-badge.fast-on {
   color: var(--fast);

@@ -190,14 +190,6 @@ describe('PermissionRequest seam — main-path allow + personOnly floor (RS §13
     expect(await markerText(dir)).toContain('original')
   }, 20_000)
 
-  it('a personOnly (plan-mode) ask is NOT hook-allowed — the floor reaches the user prompt', async () => {
-    const hooks = prHook(prHsoJson({ behavior: 'allow' }))
-    const { dir, canUseToolCalls } = await runBashTurn(hooks, WRITE_ORIGINAL, { permissionMode: 'plan' })
-    // The allow hook is skipped for a personOnly ask: the user prompt is still consulted.
-    expect(canUseToolCalls.map((c) => c.toolName)).toEqual(['Bash'])
-    expect(await markerText(dir)).toContain('original')
-  }, 20_000)
-
   it('a deny hook denies with its message and short-circuits the user prompt', async () => {
     const hooks = prHook(prHsoJson({ behavior: 'deny', message: 'hook says no' }))
     const { dir, frames, canUseToolCalls } = await runBashTurn(hooks, WRITE_ORIGINAL)

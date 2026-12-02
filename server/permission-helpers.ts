@@ -21,6 +21,16 @@ export function toSnapshot(p: PendingPermission): PermissionRequestSnapshot {
       createdAt: p.createdAt,
     }
   }
+  if (p.kind === 'plan-review') {
+    return {
+      kind: 'plan-review',
+      id: p.id,
+      toolName: p.toolName,
+      plan: p.plan,
+      toolUseID: p.toolUseID,
+      createdAt: p.createdAt,
+    }
+  }
   return {
     kind: 'permission',
     id: p.id,

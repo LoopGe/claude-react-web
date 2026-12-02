@@ -197,6 +197,8 @@ export interface NativeSessionCore {
   subscribeTaskOutput?(taskId: string): { iterable: AsyncIterable<NativeTaskOutputDelta>; unsubscribe: () => void } | null
   setModel?(model?: string): Promise<void>
   setPermissionMode?(mode: string): Promise<void>
+  /** Soft planning switch (host → core). Never changes permissionMode. */
+  setPlanMode?(active: boolean): Promise<void>
   /** Plan-mode entry signal: routes the mode change through the host-bound
    *  callback (the EnterPlanMode tool deps bind to this). A bare core with no
    *  host callback is a no-op. */

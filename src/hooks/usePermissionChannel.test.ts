@@ -166,18 +166,18 @@ describe('usePermissionChannel', () => {
     )
   })
 
-  it('forwards planTargetMode in the decide body (plan approval)', async () => {
+  it('posts a plan review decision to the plan-review route', async () => {
     mockPost.mockResolvedValueOnce({ ok: true })
     const { result } = renderHook(() => usePermissionChannel('s1'))
     act(() => {
       result.current.onRequest(makePermissionRequest('p1'))
     })
     await act(async () => {
-      await result.current.decide('p1', { behavior: 'allow', persistForSession: false, planTargetMode: 'acceptEdits' })
+      await result.current.reviewPlan('p1', { action: 'revise', feedback: '' })
     })
     expect(mockPost).toHaveBeenCalledWith(
-      '/sessions/s1/permissions/p1/decide',
-      { behavior: 'allow', persistForSession: false, planTargetMode: 'acceptEdits' },
+      '/sessions/s1/plan-reviews/p1',
+      { action: 'revise', feedback: '' },
     )
   })
 

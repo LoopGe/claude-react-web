@@ -22,7 +22,7 @@
 
 import { promises as fs } from 'node:fs'
 import { join, sep } from 'node:path'
-import { listPluginSkills, type PluginSkillSource } from './plugin-skills.js'
+import { listClaudePluginSkills, type ClaudePluginSkillSource } from './session-contributions/claude/skills.js'
 import { escapeUntrusted, fitLines, utf8Bytes, clipOneLine, type ContextGroup, type ContextRefSnapshot } from './mention-context.js'
 import { createLogger } from './log.js'
 import type { SkillRecord } from '../shared/skills.js'
@@ -77,7 +77,7 @@ export interface PluginDescriptorIdentity {
 }
 
 /** What the builder reads. `MpStore` satisfies it as-is. */
-export interface PluginDescriptorSource extends PluginSkillSource {
+export interface PluginDescriptorSource extends ClaudePluginSkillSource {
   enabledPluginEntries(): PluginDescriptorIdentity[]
 }
 
@@ -207,7 +207,7 @@ export function resetPluginDescriptorCaches(): void {
 }
 
 async function pluginSkillsCached(
-  source: PluginSkillSource,
+  source: ClaudePluginSkillSource,
   subset: string[] | undefined,
   dirs: readonly string[],
 ): Promise<SkillRecord[]> {
@@ -215,7 +215,7 @@ async function pluginSkillsCached(
   const now = Date.now()
   const hit = skillCache.get(key)
   if (hit !== undefined && now - hit.at < SKILL_CACHE_TTL_MS) return hit.skills
-  const skills = await listPluginSkills(source, subset)
+  const skills = await listClaudePluginSkills(source, subset)
   skillCache.set(key, { at: now, skills })
   return skills
 }

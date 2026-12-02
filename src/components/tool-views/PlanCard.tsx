@@ -53,13 +53,21 @@ export const PlanCard = memo(function PlanCard({
   const { minimizedPlanToolUseIds, onReopenPlan } = useReopenQuestion()
   const isMinimized = status === 'pending' && !!toolUseId && minimizedPlanToolUseIds.has(toolUseId)
   const statusLabel =
-    status === 'approved' ? 'Approved' : status === 'rejected' ? 'Rejected' : 'Pending review'
+    status === 'approved'
+      ? 'Approved'
+      : status === 'revising'
+        ? 'Revision requested'
+        : status === 'dismissed'
+          ? 'Dismissed'
+          : 'Pending review'
   const statusTitle =
     status === 'approved'
-      ? 'You approved this plan — Claude exited plan mode and started executing.'
-      : status === 'rejected'
-        ? 'This plan was not approved.'
-        : 'Pending your decision.'
+      ? 'You approved this plan — plan mode exited; execution uses your current permissions.'
+      : status === 'revising'
+        ? 'You asked for changes — Claude is revising the plan in this turn.'
+        : status === 'dismissed'
+          ? 'You dismissed the review — plan mode stays on; reply when ready.'
+          : 'Pending your decision.'
   // Pending plans auto-expand (the user wants to read them right now);
   // resolved plans collapse to a one-line summary by default to keep
   // the transcript scannable. `key` forces a remount when status flips
@@ -103,8 +111,8 @@ export const PlanCard = memo(function PlanCard({
         {body ? <Markdown text={body} /> : (
           <div className="plan-card-empty">
             {status === 'pending'
-              ? 'Plan will appear after approval (CLI reads it from the plan file on disk).'
-              : 'Plan shown above — the CLI did not echo it back into this card.'}
+              ? 'Waiting for the plan text to arrive.'
+              : 'The plan was not echoed into this card.'}
           </div>
         )}
       </div>

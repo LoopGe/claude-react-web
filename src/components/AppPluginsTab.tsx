@@ -1,37 +1,39 @@
-// App Plugins management tab — mounted as a lazy tab in GlobalSettingsModal.
+// App Plugins management tab — rendered inside the Plugin Center's Installed
+// pane.
 //
-// Lists installed plugins with runtime state, lets the user install from a
-// local development directory, enable/disable/uninstall, and view/adjust
-// permissions + configuration. This is the "Mod" surface, deliberately
-// separate from the Claude Plugin Marketplace (which extends the agent, not
-// the app shell).
+// Lists installed plugins with runtime state, lets the user
+// enable/disable/uninstall, and view/adjust permissions + configuration.
+// Installing is the Plugin Center's own inspect-first dialog (Add plugin), so
+// this surface stays read/manage-only. This is the "Mod" surface,
+// deliberately separate from the Claude Plugin Marketplace (which extends the
+// agent, not the app shell).
 //
 // All mutations go through REST; the WS snapshot in PluginRegistryProvider
 // keeps the list in sync across tabs without a manual refetch.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
-import { createPortal } from 'react-dom'
 import { api, apiRequest } from '../hooks/useApi'
 import { usePluginRegistry } from '../app-plugins/usePluginRegistry'
 import { StatusBadge } from './StatusBadge'
 import { getAppPluginRowStatus } from '../utils/app-plugin-status'
 import { AppPluginMarketplaceSection } from './AppPluginMarketplaceSection'
-import { DirectoryPicker } from './DirectoryPicker'
-import { IconFolder } from './icons/ToolIcons'
 import { HoverHint } from './HoverHint'
+import { ConfirmDialog } from './ConfirmDialog'
+import { IconLayers } from './icons/ToolIcons'
 import type { AppPluginClientInfo } from '../../shared/app-plugins/runtime-state.js'
 import type { NormalisedPermission, AppPluginPermission, PermissionSpec } from '../../shared/app-plugins/permissions.js'
 import { ALL_PERMISSIONS } from '../../shared/app-plugins/permissions.js'
 import type { PluginConfigurationProperty } from '../../shared/app-plugins/contributions.js'
 
-export function AppPluginsTab({ saveAllRef }: { saveAllRef?: MutableRefObject<(() => Promise<void>) | null> } = {}) {
+/** `showMarketplace` stays true for the legacy settings tab; the Plugin
+ *  Center renders discovery as its own tab and turns it off here. */
+export function AppPluginsTab({ saveAllRef, showMarketplace = true }: { saveAllRef?: MutableRefObject<(() => Promise<void>) | null>; showMarketplace?: boolean } = {}) {
   const { plugins, refresh } = usePluginRegistry()
-  const [installPath, setInstallPath] = useState('')
-  const [showDirPicker, setShowDirPicker] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [modelList, setModelList] = useState<string[]>([])
+  const [pendingRemove, setPendingRemove] = useState<{ id: string; name: string } | null>(null)
 
   // Registry of dirty-editor save callbacks, keyed by `${pluginId}:${section}`.
   // The parent modal calls saveAllRef.current() on its unified Save to flush these.
@@ -61,25 +63,6 @@ export function AppPluginsTab({ saveAllRef }: { saveAllRef?: MutableRefObject<((
     return () => { alive = false }
   }, [])
 
-  const install = useCallback(async () => {
-    const path = installPath.trim()
-    if (!path) return
-    setBusy(true); setError(null)
-    try {
-      await api.post('/app-plugins/install', { source: { type: 'local', path } })
-      setInstallPath('')
-      await refresh()
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }, [installPath, refresh])
-
-  const installFromPath = useCallback(async (path: string) => {
-    setBusy(true); setError(null)
-    try {
-      await api.post('/app-plugins/install', { source: { type: 'local', path } })
-      await refresh()
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }, [refresh])
-
   const enable = useCallback(async (id: string) => {
     setBusy(true); setError(null)
     try { await api.post(`/app-plugins/${encodeURIComponent(id)}/enable`); await refresh() }
@@ -103,55 +86,60 @@ export function AppPluginsTab({ saveAllRef }: { saveAllRef?: MutableRefObject<((
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }, [refresh])
 
+  const bundled = plugins.filter((p) => p.bundled).sort((a, b) => a.name.localeCompare(b.name))
+  const thirdParty = plugins.filter((p) => !p.bundled).sort((a, b) => a.name.localeCompare(b.name))
+
   return (
     <div className="settings-stack">
-      <AppPluginMarketplaceSection />
+      {showMarketplace && <AppPluginMarketplaceSection />}
+
+      {error && <div className="modal-error">{error}</div>}
+
+      {bundled.length > 0 && (
+        <section className="settings-group">
+          <div className="settings-group-head">
+            <h4>Bundled</h4>
+            <span className="settings-group-desc">
+              Ships with the app and is on by default. Disable to turn it off; bundled files
+              are not removable and are replaced on app upgrade.
+            </span>
+          </div>
+          <div className="settings-group-body">
+            <ul className="app-plugins-list">
+              {bundled.map((p) => (
+                <PluginRow
+                  key={p.id}
+                  plugin={p}
+                  bundled
+                  expanded={expanded === p.id}
+                  modelList={modelList}
+                  onToggleExpand={() => setExpanded(expanded === p.id ? null : p.id)}
+                  onEnable={() => enable(p.id)}
+                  onDisable={() => disable(p.id)}
+                  onUninstall={() => {}}
+                  busy={busy}
+                  onRegisterDirtySave={registerDirtySave}
+                />
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Installed</h4>
-          <span className="settings-group-desc">File status reflects the last validation. Running means activation was confirmed by the host, not a live process heartbeat.</span>
+          <h4>Third-party</h4>
+          <span className="settings-group-desc">
+            Installed by you from a folder or marketplace. File status reflects the last
+            validation. Running means activation was confirmed by the host, not a live process heartbeat.
+          </span>
         </div>
         <div className="settings-group-body">
-          <div className="app-plugins-install">
-            <input
-              className="input"
-              type="text"
-              placeholder="Local plugin directory path…"
-              value={installPath}
-              onChange={(e) => setInstallPath(e.target.value)}
-              aria-label="Plugin directory path"
-            />
-            <HoverHint label="Browse" side="top">
-              <button className="btn" onClick={() => setShowDirPicker(true)} disabled={busy}>
-                <IconFolder size={14} /> Browse
-              </button>
-            </HoverHint>
-            <button className="btn btn-primary" disabled={busy || !installPath.trim()} onClick={install}>
-              {busy ? 'Installing…' : 'Install'}
-            </button>
-          </div>
-
-          {error && <div className="modal-error">{error}</div>}
-
-          {showDirPicker && createPortal(
-            <DirectoryPicker
-              title="Pick a plugin folder"
-              selectLabel="Install this folder"
-              footerHint="Select a folder that contains crw-plugin.json"
-              onPick={(path) => {
-                setInstallPath(path)
-                setShowDirPicker(false)
-                void installFromPath(path)
-              }}
-              onClose={() => setShowDirPicker(false)}
-            />,
-            document.body,
-          )}
-
           <ul className="app-plugins-list">
-            {plugins.length === 0 && <li className="app-plugins-empty">No app plugins installed.</li>}
-            {plugins.map((p) => (
+            {thirdParty.length === 0 && (
+              <li className="app-plugins-empty">No third-party app plugins installed.</li>
+            )}
+            {thirdParty.map((p) => (
               <PluginRow
                 key={p.id}
                 plugin={p}
@@ -160,7 +148,7 @@ export function AppPluginsTab({ saveAllRef }: { saveAllRef?: MutableRefObject<((
                 onToggleExpand={() => setExpanded(expanded === p.id ? null : p.id)}
                 onEnable={() => enable(p.id)}
                 onDisable={() => disable(p.id)}
-                onUninstall={(del) => uninstall(p.id, del)}
+                onUninstall={() => setPendingRemove({ id: p.id, name: p.name })}
                 busy={busy}
                 onRegisterDirtySave={registerDirtySave}
               />
@@ -168,26 +156,60 @@ export function AppPluginsTab({ saveAllRef }: { saveAllRef?: MutableRefObject<((
           </ul>
         </div>
       </section>
+
+      {pendingRemove && (
+        <ConfirmDialog
+          title="Remove plugin?"
+          message={(
+            <>
+              <p><strong>{pendingRemove.name}</strong> will be uninstalled and disabled. Plugin data is kept unless you check the box below.</p>
+            </>
+          )}
+          confirmLabel="Remove plugin"
+          destructive
+          busy={busy}
+          checkboxLabel="Also delete this plugin's stored data"
+          onConfirm={(deleteData) => {
+            const id = pendingRemove.id
+            setPendingRemove(null)
+            return uninstall(id, deleteData)
+          }}
+          onCancel={() => setPendingRemove(null)}
+        />
+      )}
     </div>
   )
 }
 
+function sourceLabel(mode: AppPluginClientInfo['sourceMode']): string {
+  switch (mode) {
+    case 'store': return 'Store copy'
+    case 'dev-linked': return 'Developer link'
+    case 'legacy': return 'Legacy location'
+    default: return mode
+  }
+}
+
 function PluginRow(props: {
   plugin: AppPluginClientInfo
+  bundled?: boolean
   expanded: boolean
   modelList: string[]
   onToggleExpand: () => void
   onEnable: () => void
   onDisable: () => void
-  onUninstall: (deleteData: boolean) => void
+  onUninstall: () => void
   busy: boolean
   onRegisterDirtySave: (key: string, save: (() => Promise<void>) | null) => void
 }) {
   const { plugin: p, expanded } = props
+  const bundled = props.bundled ?? p.bundled === true
   const status = getAppPluginRowStatus(p)
+  const toggleLabel = p.enabled ? `Disable ${p.name}` : `Enable ${p.name}`
   const toggle = (
     <button className="app-plugins-row-toggle" onClick={props.onToggleExpand} aria-expanded={expanded}>
       <span className="app-plugins-name">{p.name}</span>
+      {bundled && <span className="app-plugins-badge">Bundled</span>}
       <StatusBadge tone={status.intent.tone}>{status.intent.label}</StatusBadge>
       <span role="status" aria-live="polite">
         <StatusBadge tone={status.runtime.tone}>{status.runtime.label}</StatusBadge>
@@ -195,34 +217,64 @@ function PluginRow(props: {
     </button>
   )
   return (
-    <li className="app-plugins-row">
-      <div className="app-plugins-row-head">
-        {status.runtime.hint ? <HoverHint label={status.runtime.hint}>{toggle}</HoverHint> : toggle}
-        <div className="app-plugins-row-actions">
-          {p.enabled ? (
-            <button className="btn" disabled={props.busy} onClick={props.onDisable}>Disable</button>
-          ) : (
-            <button className="btn btn-primary" disabled={props.busy || !p.compatible} onClick={props.onEnable}>Enable</button>
+    <li className={`app-plugins-row${!p.compatible ? ' app-plugins-row-error' : ''}`}>
+      <div className="app-plugins-card">
+        <span className="app-plugins-card-icon" aria-hidden="true"><IconLayers size={18} /></span>
+        <div className="app-plugins-card-main">
+          <div className="app-plugins-row-head">
+            {status.runtime.hint ? <HoverHint label={status.runtime.hint}>{toggle}</HoverHint> : toggle}
+            <div className="app-plugins-row-actions">
+              <button
+                role="switch"
+                aria-checked={p.enabled}
+                aria-label={toggleLabel}
+                className={`app-plugins-switch${p.enabled ? ' app-plugins-switch-on' : ''}`}
+                disabled={props.busy || (!p.enabled && !p.compatible)}
+                onClick={p.enabled ? props.onDisable : props.onEnable}
+              >
+                <span className="app-plugins-switch-knob" />
+              </button>
+              <button className="btn" onClick={props.onToggleExpand} aria-expanded={expanded}>
+                {expanded ? 'Hide settings' : 'Configure'}
+              </button>
+              {!bundled && (
+                <button className="btn" disabled={props.busy} onClick={props.onUninstall}>Remove</button>
+              )}
+            </div>
+          </div>
+
+          {p.description && <p className="app-plugins-desc">{p.description}</p>}
+
+          <div className="app-plugins-meta">
+            <span><code>{p.id}</code></span>
+            <span>v{p.version}</span>
+            <span>{sourceLabel(p.sourceMode)}</span>
+            {p.publisher && <span>{p.publisher}</span>}
+            <HoverHint label={status.files.hint}>
+              <span tabIndex={0} className={status.files.tone === 'danger' ? 'app-plugins-err' : undefined}>
+                {status.files.label}
+              </span>
+            </HoverHint>
+          </div>
+
+          {status.reason && (
+            <div
+              role={status.reason.tone === 'danger' ? 'alert' : 'status'}
+              aria-live="polite"
+              className={`app-plugins-reason app-plugins-reason-${status.reason.tone}`}
+            >
+              <span>{status.reason.text}</span>
+              {status.reason.detail && <span className="app-plugins-reason-detail">{status.reason.detail}</span>}
+            </div>
           )}
-          <button className="btn" disabled={props.busy} onClick={() => props.onUninstall(false)}>Uninstall</button>
+
+          {bundled && (
+            <p className="app-plugins-bundled-note">Ships with the app — disable to turn it off.</p>
+          )}
+
+          {expanded && <PluginDetails plugin={p} modelList={props.modelList} onRegisterDirtySave={props.onRegisterDirtySave} />}
         </div>
       </div>
-      <div className="app-plugins-meta">
-        <span>{p.id}</span>
-        <span>v{p.version}</span>
-        <HoverHint label={status.files.hint}>
-          <span tabIndex={0} className={status.files.tone === 'danger' ? 'app-plugins-err' : undefined}>
-            {status.files.label}
-          </span>
-        </HoverHint>
-      </div>
-      {status.reason && (
-        <div role="status" aria-live="polite" className={`app-plugins-reason app-plugins-reason-${status.reason.tone}`}>
-          <span>{status.reason.text}</span>
-          {status.reason.detail && <span className="app-plugins-reason-detail">{status.reason.detail}</span>}
-        </div>
-      )}
-      {expanded && <PluginDetails plugin={p} modelList={props.modelList} onRegisterDirtySave={props.onRegisterDirtySave} />}
     </li>
   )
 }
@@ -447,16 +499,31 @@ function PermissionsSection({ plugin, onRegisterDirtySave }: { plugin: AppPlugin
 
 function ContributionsSection({ plugin }: { plugin: AppPluginClientInfo }) {
   const c = plugin.contributions
+  const empty = c.commands.length === 0 && c.contextMenus.length === 0 && c.actions.length === 0
+    && c.panels.length === 0 && c.headerChips.length === 0 && c.statusIndicators.length === 0
+    && c.widgets.length === 0 && c.settingsPages.length === 0 && c.toolServers.length === 0
   return (
     <div className="app-plugins-contribs">
       <h4>Contributions</h4>
-      {c.commands.length === 0 && c.contextMenus.length === 0 && c.actions.length === 0 ? (
+      {empty ? (
         <p>None.</p>
       ) : (
         <ul>
           {c.commands.map((cmd) => <li key={cmd.id}>command: <code>{cmd.id}</code> — {cmd.title}</li>)}
           {c.contextMenus.map((m) => <li key={m.id}>menu: <code>{m.id}</code> @ {m.location}</li>)}
           {c.actions.map((a) => <li key={a.id}>action: <code>{a.id}</code> @ {a.location}</li>)}
+          {c.panels.map((p) => <li key={p.id}>panel: <code>{p.id}</code> — {p.title}</li>)}
+          {c.headerChips.map((h) => <li key={h.id}>header chip: <code>{h.id}</code> — {h.title}</li>)}
+          {c.statusIndicators.map((s) => <li key={s.id}>status indicator: <code>{s.id}</code> — {s.asset}</li>)}
+          {c.widgets.map((w) => <li key={w.id}>widget: <code>{w.id}</code> @ {w.location}</li>)}
+          {c.settingsPages.map((s) => <li key={s.id}>settings page: <code>{s.id}</code> — {s.title}</li>)}
+          {c.toolServers.map((s) => (
+            <li key={s.id}>
+              tool server: <code>{s.id}</code> — {s.title}
+              {s.requiresCwd ? ' (requires cwd)' : ''}
+              {s.defaultEnabled ? ' (default on)' : ''}
+            </li>
+          ))}
         </ul>
       )}
       {c.diagnostics.length > 0 && (

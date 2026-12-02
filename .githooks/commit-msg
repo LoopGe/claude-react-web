@@ -2,7 +2,20 @@
 # Conventional Commits gate. Activated by `git config core.hooksPath .githooks`
 # (run from `npm install` via scripts/setup-hooks.mjs). CI enforces the same
 # rule on every PR, so a machine without the hook is still covered.
-if ! command -v npx >/dev/null 2>&1; then
+#
+# @commitlint/cli runs through its own entry point rather than the
+# `npx commitlint` shim. The shim is only there when npm managed to link
+# node_modules/.bin; where it is missing, `npx --no-install` falls back to
+# DOWNLOADING the package, so offline or pruned installs reject the commit with
+# an npx error that says nothing about the message. `node .../cli.js` needs
+# nothing but the dependency itself.
+if ! command -v node >/dev/null 2>&1; then
   exit 0
 fi
-npx --no-install commitlint --edit "$1"
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+entry="$root/node_modules/@commitlint/cli/cli.js"
+if [ ! -f "$entry" ]; then
+  echo "commit-msg: @commitlint/cli is not installed — skipping the conventional-commits gate (CI still enforces it)" >&2
+  exit 0
+fi
+exec node "$entry" --edit "$1"

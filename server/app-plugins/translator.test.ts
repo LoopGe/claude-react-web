@@ -63,4 +63,31 @@ describe('translator plugin — install + manifest against the framework', () =>
     expect(config['translator.claude-react-web.target']).toBe('zh-CN')
     expect(config['translator.claude-react-web.cache']).toBe(true)
   })
+
+  it('routes to the runtime-v2 in-process pool (never a child process)', async () => {
+    await manager.install({ type: 'local', path: TRANSLATOR_DIR })
+    const info = manager.get('translator.claude-react-web')!
+    // Migrated manifest: v2 + a service module, no client bundle.
+    const record = (manager as unknown as { store: { get(id: string): { manifest: { manifestVersion: number; runtime: unknown } } | undefined } })
+      .store.get('translator.claude-react-web')!
+    expect(record.manifest.manifestVersion).toBe(2)
+    expect(record.manifest.runtime).toEqual({ service: 'dist/service.mjs' })
+    expect(info.compatible).toBe(true)
+
+    await manager.enable('translator.claude-react-web')
+
+    // After v1 retirement the in-process pool is the ONLY runtime; there is
+    // no subprocess pool left to accidentally route to.
+    const pools = manager as unknown as {
+      pmV2: { get(id: string): unknown }
+      isRuntimeV2(record: unknown): boolean
+    }
+    expect(pools.isRuntimeV2(record)).toBe(true)
+    expect(pools.pmV2.get('translator.claude-react-web')).toBeFalsy()
+    // onCommand-only activation: enabling does not start the module eagerly.
+    expect(manager.get('translator.claude-react-web')!.runtimeState).toBe('inactive')
+
+    await manager.disable('translator.claude-react-web')
+    expect(pools.pmV2.get('translator.claude-react-web')).toBeFalsy()
+  })
 })

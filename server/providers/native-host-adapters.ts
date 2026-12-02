@@ -16,17 +16,18 @@ import { createMcpTransport, isMcpAuthError } from '../mcp-config.js'
 import { AttachmentObjectStore } from '../attachment-object-store.js'
 import { resolveAuthorizedAttachment } from '../attachment-access.js'
 import { listSkills } from '../skills.js'
-import { listPluginContributions } from '../plugin-contributions.js'
 import type { MpStore } from '../mp-store.js'
+import { ContributionRegistry } from '../session-contributions/registry.js'
+import { createClaudeMarketplaceSources } from '../session-contributions/claude/source.js'
 import { normalize, paginateRenderable } from '../history-reader.js'
 import { normalizeSubagentLine } from '../subagent-transcripts.js'
 import { projectNativeEventToSdkLine } from './native-host-frame-adapter.js'
-import { createMemoryReader } from './native-host-memory.js'
+import { createClaudeCompatMemoryReader } from '../compat/claude-compat.js'
 import { loadSettingsFileHooks } from './native-settings-hooks.js'
 import { createAutoMemoryPort, resolveMemoryRoots } from './native-host-auto-memory.js'
 import type { UploadStore } from '../upload-store.js'
 import { resolveNativeStateDir } from './native/session-log/paths.js'
-import type { NativeAutoMemoryPort, NativeConfigPort, NativeHostPorts, NativeMemoryPort, NativeWorktreePort } from './native/ports.js'
+import type { NativeAutoMemoryPort, NativeConfigPort, NativeContributionPort, NativeHostPorts, NativeMemoryPort, NativeWorktreePort } from './native/ports.js'
 import { digestOfImageRef } from '../../shared/image-attachment.js'
 import { AttachmentStoreError } from '../../shared/attachment-store-error.js'
 import { existsSync, promises as fs } from 'node:fs'
@@ -60,11 +61,28 @@ export interface NativeHostPortsDeps {
    *  sessions). */
   mpStore?: MpStore
   /** CLAUDE.md chain-reader override (tests inject fixture-backed readers);
-   *  absent = the real host reader, createMemoryReader(). */
+   *  absent = the real host reader via the Claude compat seam,
+   *  createClaudeCompatMemoryReader(). */
   memory?: NativeMemoryPort
   /** Auto-memory port override (tests inject fixture-backed ports); absent =
    *  the real host port over the resolved stateDir. */
   autoMemory?: NativeAutoMemoryPort
+}
+
+/** Build a contribution port over the marketplace store. Sources are re-derived
+ *  on EVERY call: the store's enabled set is live state (add / refresh / remove
+ *  / toggle), and a session's reload must observe it without a provider restart.
+ *  Composition still happens once per query. */
+function makeContributionPort(mpStore: MpStore): NativeContributionPort {
+  const derive = (): ContributionRegistry => {
+    const registry = new ContributionRegistry()
+    for (const source of createClaudeMarketplaceSources(mpStore)) registry.register(source)
+    return registry
+  }
+  return {
+    list: (query) => derive().snapshot(query),
+    listSelectionTokens: async () => derive().selectionTokens(),
+  }
 }
 
 /** Build the real host adapters for one NativeProvider. The ConfigPort is a
@@ -164,11 +182,11 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
       },
     },
     skill: {
-      listSkills: (cwd, enabledPlugins) => listSkills(cwd, mpStore ? { mpStore, enabledPlugins } : undefined),
+      listSkills: (cwd, contributed = []) => listSkills(cwd, contributed),
     },
-    // Present only with a marketplace store — the eight always-on ports keep
-    // their key set when plugin discovery is unavailable.
-    ...(mpStore ? { plugin: { listContributions: (enabledPlugins?: string[]) => listPluginContributions(mpStore, enabledPlugins) } } : {}),
+    // Present only with a marketplace store — the always-on ports keep their
+    // key set when no contribution source exists.
+    ...(mpStore ? { contribution: makeContributionPort(mpStore) } : {}),
     settingsHooks: { load: loadSettingsFileHooks },
     transcript: {
       normalize: (line, sessionId, trim) => normalize(line, sessionId, trim),
@@ -176,7 +194,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
       normalizeSubagentLine: (line, sessionId) => normalizeSubagentLine(line, sessionId),
       projectEventToSdkLine: (event, sessionId) => projectNativeEventToSdkLine(event, sessionId),
     },
-    memory: deps.memory ?? createMemoryReader(),
+    memory: deps.memory ?? createClaudeCompatMemoryReader(),
     autoMemory: deps.autoMemory ?? createAutoMemoryPort({ stateDir }),
     worktree: createWorktreePort(),
   }

@@ -561,8 +561,9 @@ describe('NativeSkillCatalog — plugin scope', () => {
   it('tags the command description with the owning plugin but keeps the model listing plain', async () => {
     const record = await pluginRecord()
     const catalog = new NativeSkillCatalog(project, {
-      listSkills: async () => ({ roots: [], skills: [record] }),
-    }, ['superpowers@mp'])
+      listSkills: async (_cwd, contributed = []) => ({ roots: [], skills: [...contributed] }),
+    })
+    catalog.setContributionSkills([record])
     catalog.configure('all')
     await catalog.reload()
 
@@ -581,17 +582,19 @@ describe('NativeSkillCatalog — plugin scope', () => {
     expect(expanded!.body.endsWith('\n\nARGUMENTS: a b')).toBe(true)
   })
 
-  it('forwards its enabledPlugins to the skill port on reload', async () => {
+  it('forwards its contributed skill set to the skill port on reload', async () => {
     const listSkills = vi.fn(async () => ({ roots: [], skills: [] }))
-    const catalog = new NativeSkillCatalog(project, { listSkills }, ['superpowers@mp', 'other@mp'])
+    const catalog = new NativeSkillCatalog(project, { listSkills })
+    const record = await pluginRecord()
+    catalog.setContributionSkills([record])
     await catalog.reload()
-    expect(listSkills).toHaveBeenCalledWith(project, ['superpowers@mp', 'other@mp'])
+    expect(listSkills).toHaveBeenCalledWith(project, [record])
   })
 
-  it('passes undefined enabledPlugins when none are configured', async () => {
+  it('passes an empty contributed set when none were supplied', async () => {
     const listSkills = vi.fn(async () => ({ roots: [], skills: [] }))
     const catalog = new NativeSkillCatalog(project, { listSkills })
     await catalog.reload()
-    expect(listSkills).toHaveBeenCalledWith(project, undefined)
+    expect(listSkills).toHaveBeenCalledWith(project, [])
   })
 })

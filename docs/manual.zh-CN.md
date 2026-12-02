@@ -41,16 +41,16 @@ npm i -g claude-react-web && claude-react-web
 
 服务默认监听 `http://127.0.0.1:3456` 并自动打开浏览器。
 
-**配好凭据**（第一次必须做）。凭据放在 `~/.claude-react-web/config.json` 的 `profiles` 里，也可以直接在浏览器里填：首次打开会出现 7 步向导 `SetupPage`：
+**配好凭据**（第一次必须做）。凭据放在 `~/.claude-react-web/config.json` 的 `profiles` 里，也可以直接在浏览器里填：首次打开会出现向导 `SetupPage`（Web 宿主 7 步，桌面版 6 步）：
 
 | 步骤 | 内容 |
 | --- | --- |
-| 1 Environment | 检测 `claude` CLI 是否就绪（`Claude CLI is ready — {版本}` / `Claude CLI was not detected on this server.`） |
-| 2 Auth Token | 填 `Auth Token *`（占位符 `sk-ant-...`）与可选的 `Base URL` |
-| 3 Models | 维护 `Available Models` 列表、`Recap Model`、`Commit Message Model` |
-| 4 MCP | 从 Claude CLI 的全局配置里挑选并导入 MCP 服务器（向导会显示它实际读取的文件路径） |
-| 5 Notifications | 开启/关闭桌面通知 |
-| 6 Updates | 设置更新检查源 |
+| 1 Auth Token | 填 `Auth Token *`（占位符 `sk-ant-...`）与可选的 `Base URL` |
+| 2 Models | 维护 `Available Models` 列表、`Recap Model`、`Commit Message Model` |
+| 3 MCP | 从 Claude CLI 的全局配置里挑选并导入 MCP 服务器（向导会显示它实际读取的文件路径） |
+| 4 Notifications | 开启/关闭桌面通知 |
+| 5 Updates | 设置更新检查源 |
+| 6 Autostart | 仅 Web 宿主：把服务注册成登录自启（桌面版没有这一步） |
 | 7 Finish | `Create New Session` 或 `Skip` |
 
 **然后**：点左上角 `+ New session`（或 `Alt+N`），选好工作目录，在底部输入框敲一句话回车 —— 就这么简单。
@@ -90,7 +90,7 @@ npm i -g claude-react-web && claude-react-web
 | --- | --- | --- |
 | 槽位号 `1/2/3` | 聚焦该面板 | 按住 `Ctrl` 会提示各面板编号，`Ctrl+1/2/3` 直接跳 |
 | 会话标题 | 重新生成标题 | 悬停提示 `Click title to regenerate · <工作目录>` |
-| 权限模式 | 打开模式菜单 | 显示原始模式名（`default`/`plan`/`acceptEdits`/`bypassPermissions`/`dontAsk`/`auto`） |
+| 权限模式 | 打开模式菜单 | 显示原始模式名（`default`/`acceptEdits`/`bypassPermissions`/`dontAsk`/`auto`） |
 | `fast` | 开关快速模式 | 提示 `Fast mode: on/off · Opus-only · faster output, premium pricing · click to toggle` |
 | Effort | 打开 `EffortSlider` | 推理深度与花费（`low`→`max`） |
 | Persona | 选择自定义 Agent | `Persona: <名称> · its prompt, model and tool limits drive the main thread · click to change` |
@@ -270,7 +270,6 @@ npm i -g claude-react-web && claude-react-web
 | 原始名 | 界面友好名 | 行为 |
 | --- | --- | --- |
 | `default` | Default (ask) | 每次用工具都问你 |
-| `plan` | Plan mode | 只出计划，批准后才动手 |
 | `acceptEdits` | Auto-accept edits | 文件编辑自动放行，其他工具仍问 |
 | `bypassPermissions` | Bypass permissions | 全部跳过（慎用） |
 | `dontAsk` | Don't ask | 未预授权的直接拒绝，不打扰你 |
@@ -292,19 +291,21 @@ npm i -g claude-react-web && claude-react-web
 
 `Show raw input` / `Hide raw input` 可以看模型传给工具的原始参数。提示写着：`Deny returns a message to the model — it keeps thinking, but won't execute this tool.` —— 拒绝**不会**中断整轮，模型会换个思路继续。按 `Esc` 等于软拒绝。
 
-### 5.3 计划模式审批
+### 5.3 计划评审（软 plan mode）
 
-![计划审批弹窗](screenshots/manual/ch5-plan-dialog.png)
+![计划评审弹窗](screenshots/manual/ch5-plan-dialog.png)
 
-在 `plan` 模式下，模型给出计划后会弹出审批框（`Claude has a plan ready`）：
+计划模式**不再是一个权限模式**，而是与权限模式正交的会话开关：`/plan`、`/plan off` 或模型调用 `EnterPlanMode` 切换。它只影响提示词与计划评审，**从不限制任何工具**——你在计划阶段仍可手动改文件、跑命令，权限完全按当前模式走。
+
+模型用 `ExitPlanMode` 提交计划（必须以 `# ` 标题开头）后弹出评审框：
 
 | 按钮 | 作用 |
 | --- | --- |
-| `Approve & auto-accept edits` | 批准，之后自动接受文件编辑 |
-| `Approve & review each` | 批准，但每个动作仍逐个确认 |
-| `Approve & bypass` | 批准并跳过所有权限提示 |
-| `Send feedback` | 把你在 `Tell Claude what to change` 里写的话退回给模型，**继续在本轮里**改计划 |
-| `Stop & take over` | 中止本轮，把输入框交还给你 |
+| `Approve plan` | 批准。计划以当前权限执行，`planMode` 关闭，权限模式不变 |
+| `Request changes` | 退回计划让模型改。反馈可留空；留在本轮继续，`planMode` 保持开启 |
+| `Dismiss` | 结束本轮计划评审，把输入框交还给你；`planMode` 保持开启，你下一条消息继续规划 |
+
+`Approve` 不会顺手改你的权限模式（旧版的 auto-accept / bypass 三个批准按钮已移除）。按 `Esc` 等于 `Dismiss`。
 
 ### 5.4 沙箱与允许规则
 
@@ -503,7 +504,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![关于](screenshots/manual/ch12-about.png)
 
-`About` 页显示 `Project`、`Source`、`Running version`、`Release notes`（`What's new in {版本}`）、`Claude Code CLI` 检测结果、`Agent SDK` 版本、`Update registry`、`Latest version`，以及 `Check now` / `Update now` / `Clear configuration & data`（后者打开一个可勾选的清理对话框；危险项需要输入 `reset` 才能确认）。
+`About` 页显示 `Project`、`Source`、`Running version`、`Release notes`（`What's new in {版本}`）、`Update registry`、`Latest version`，以及 `Check now` / `Update now` / `Clear configuration & data`（后者打开一个可勾选的清理对话框；危险项需要输入 `reset` 才能确认）。
 
 ### 9.6 只能在配置文件 / 命令行里改的项
 
@@ -590,9 +591,6 @@ claude-react-web --host 0.0.0.0
 
 **Q：发消息没反应 / 报认证错误？**
 `~/.claude-react-web/config.json` 里的 `authToken` 没填，或活动配置档（Profiles）里没填。走一遍首次向导，或全局设置 → `Profiles` → 填好 → `Test connection`。
-
-**Q：提示 `Claude CLI was not detected on this server.`**
-没找到 `claude` 命令。装它（`npm install -g @anthropic-ai/claude-code`），或用 `--claude-binary <路径>` / 环境变量 `CLAUDE_CODE_BINARY` 指定。
 
 **Q：端口被占用？**
 换一个：`claude-react-web -p 4000`。

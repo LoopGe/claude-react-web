@@ -20,6 +20,13 @@ vi.mock('./skills.js', async (importOriginal) => {
   }
 })
 
+// Spy, not stub: the plugin-skill scan keeps its real behaviour (7.7 builds a
+// real plugin dir), while the subset tests can read what the session asked for.
+vi.mock('./session-contributions/claude/skills.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./session-contributions/claude/skills.js')>()
+  return { ...actual, listClaudePluginSkills: vi.fn(actual.listClaudePluginSkills) }
+})
+
 import { __setConfigForTest } from './config.js'
 import { createOutgoingMentions, createScheduledSendPlan, resetOutgoingMentionCaches } from './outgoing-message.js'
 import type { PluginMentionHost, PluginMentionSourceRef } from './plugin-mentions.js'
@@ -27,6 +34,7 @@ import type { SessionManager } from './session-manager.js'
 import { formatSessionMention } from '../shared/session-mention.js'
 import type { ScheduledSendBody } from '../shared/scheduled-send.js'
 import { listSkills } from './skills.js'
+import { listClaudePluginSkills } from './session-contributions/claude/skills.js'
 
 function makeSm(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -61,6 +69,7 @@ beforeEach(() => {
   resetOutgoingMentionCaches()
   // Scan counts are per-test facts (the cache is reset above; the spy is not).
   vi.mocked(listSkills).mockClear()
+  vi.mocked(listClaudePluginSkills).mockClear()
 })
 
 afterEach(() => {
@@ -306,8 +315,8 @@ describe('catalogsFor — session-level capability filtering (6.4)', () => {
     const catalogs = await outgoing.catalogsFor('subset', true)
     expect(catalogs.plugins).toEqual(['demo'])
     expect(store.getEnabledPluginEntries).toHaveBeenCalledWith(['demo@mp'])
-    const [, pluginOpts] = vi.mocked(listSkills).mock.calls.at(-1) as unknown as [string, { enabledPlugins?: string[] }]
-    expect(pluginOpts.enabledPlugins).toEqual(['demo@mp'])
+    const pluginCall = vi.mocked(listClaudePluginSkills).mock.calls.at(-1)
+    expect(pluginCall?.[1]).toEqual(['demo@mp'])
   })
 
   it('keeps everything when the session pins no subset', async () => {
@@ -319,8 +328,8 @@ describe('catalogsFor — session-level capability filtering (6.4)', () => {
     })
     const catalogs = await outgoing.catalogsFor('plain', true)
     expect(catalogs.plugins).toEqual(['demo', 'other'])
-    const [, pluginOpts] = vi.mocked(listSkills).mock.calls.at(-1) as unknown as [string, { enabledPlugins?: string[] }]
-    expect(pluginOpts.enabledPlugins).toBeUndefined()
+    const pluginCall = vi.mocked(listClaudePluginSkills).mock.calls.at(-1)
+    expect(pluginCall?.[1]).toBeUndefined()
   })
 
   it('does not share the skill cache across subsets in one workspace', async () => {
@@ -336,9 +345,7 @@ describe('catalogsFor — session-level capability filtering (6.4)', () => {
     await outgoing.catalogsFor('a', true)
     await outgoing.catalogsFor('b', true)
     expect(vi.mocked(listSkills).mock.calls.length - base).toBe(2)
-    const subsets = vi.mocked(listSkills).mock.calls.slice(base).map(
-      (call) => (call[1] as { enabledPlugins?: string[] } | undefined)?.enabledPlugins,
-    )
+    const subsets = vi.mocked(listClaudePluginSkills).mock.calls.slice(-2).map((call) => call[1])
     expect(subsets).toEqual([['demo@mp'], ['other@mp']])
     // Same session again: served from its own cache slot.
     await outgoing.catalogsFor('a', true)
@@ -364,8 +371,9 @@ describe('catalogsFor — session-level capability filtering (6.4)', () => {
       mpStore: store as never,
     })
     await outgoing.catalogsFor('bare', true)
-    const [, pluginOpts] = vi.mocked(listSkills).mock.calls.at(-1) as unknown as [string, unknown]
-    expect(pluginOpts).toBeUndefined()
+    const [, contributed] = vi.mocked(listSkills).mock.calls.at(-1) as unknown as [string, unknown]
+    expect(contributed).toEqual([])
+    expect(vi.mocked(listClaudePluginSkills)).not.toHaveBeenCalled()
   })
 })
 

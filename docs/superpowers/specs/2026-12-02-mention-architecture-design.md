@@ -856,3 +856,28 @@ Where implementation disagrees with the text above, this section is authoritativ
     not cloned on this host keeps its description but shows no names. The description is the frontmatter
     one-liner, not the skill's full "when to use" text. A row ellipsizes rather than wraps, so a
     description plus names may be cut mid-word — the full token still inserts correctly.
+
+### As built — merge with origin/main (2026-12-03)
+
+The 7.x line landed on a main that had moved: plugin-center phases A–C, the app-plugins runtime v2
+migration, and the `session-contribution-sources` seam. Three points needed more than a textual
+union, and the rest of §11/§15 stands unchanged:
+
+- **Contribution points are a union.** `mentionSources` sits beside the v2 points (`panels`,
+  `headerChips`, `transcriptImporters`, `settingsPages`, `toolServers`) in `PluginContributions`,
+  `ResolvedPluginContributions` and `ContributionResolution`. Validation keeps its own loop for
+  mention sources (prefix reserve/pattern/title/de-dup) and hands the v2 loops their local-id
+  qualification, so the two families never fight over `<pluginId>.<local>`.
+- **The plugin skill scan moved.** `server/plugin-skills.ts` is now
+  `server/session-contributions/claude/skills.ts` (`listClaudePluginSkills`,
+  `ClaudePluginSkillSource`), and `listSkills(cwd, contributed)` takes skill RECORDS instead of an
+  `{ mpStore, enabledPlugins }` option. `skillCatalogFor` therefore scans inside its own try and
+  passes the records in; the per-session cache key still carries the subset.
+- **`@plugin:` RPC fails closed on runtime v2.** The in-process runtime exposes `executeCommand`
+  and no `mentions.candidates` / `mentions.resolve` handler surface, so `AppPluginManager`'s two
+  mention methods keep the enable-state guard and throw `HttpError(501)` with a KNOWN GAP comment
+  instead of inventing a v2 API. Declarations, the source list and the fail-open pipeline are
+  unaffected: a 501 leaves the token literal, exactly as any other failed resolution does (7.1).
+  The v1 subprocess runtime it used to call is retired, so `plugin-process.ts` and its fixture test
+  are deleted with the v2 side.
+

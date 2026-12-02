@@ -30,7 +30,7 @@ import {
   setMcpServerEnabled,
   updateMcpServer,
 } from './mcp-ops.js'
-import { claudeUserConfigPath } from './claude-config-dir.js'
+import { claudeCompatUserConfigPath } from './compat/claude-compat.js'
 import { safeJson } from './routes/index.js'
 import type { McpImportPreviewServer, McpImportResult } from '../shared/mcp-types'
 
@@ -51,14 +51,15 @@ const OAUTH_CALLBACK_PATH = '/api/mcp-config/oauth/callback'
 let claudeMcpCache: { path: string; mtimeMs: number; data: Record<string, unknown> } | null = null
 
 /** Read the top-level `mcpServers` object from the CLI's global config, whose
- *  path comes from `claudeUserConfigPath()` (see claude-config-dir.ts for the
- *  `.config.json` / `.claude.json` ordering and the layout asymmetry). Returns an
+ *  path comes through the Claude compat seam (`claudeCompatUserConfigPath()`,
+ *  see claude-config-dir.ts for the `.config.json` / `.claude.json` ordering and
+ *  the layout asymmetry). Returns an
  *  empty record when the file is missing, malformed, or lacks the key —
  *  never throws for those cases, so the setup wizard isn't blocked by a
  *  corrupt foreign file. A real I/O error (permissions, etc.) still throws
  *  HttpError(500) so it surfaces rather than silently looking empty. */
 async function readClaudeMcpServers(): Promise<{ data: Record<string, unknown>; path: string; existed: boolean }> {
-  const file = claudeUserConfigPath()
+  const file = claudeCompatUserConfigPath()
   let st
   try {
     st = await stat(file)

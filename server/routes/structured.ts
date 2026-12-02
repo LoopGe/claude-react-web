@@ -25,12 +25,10 @@ const MAX_CONCURRENT = 4
  *  expiry the subprocess is aborted and the client gets a 408. */
 const TIMEOUT_MS = 120_000
 
-// Derived from the shared vocabulary, not hand-copied — minus 'plan', which
-// a headless run cannot answer (see StructuredPermissionMode). A new SDK mode
-// landing in USER_SELECTABLE_PERMISSION_MODES propagates here automatically.
-const PERMISSION_MODES: ReadonlySet<StructuredPermissionMode> = new Set(
-  USER_SELECTABLE_PERMISSION_MODES.filter((m): m is StructuredPermissionMode => m !== 'plan'),
-)
+// Derived from the shared vocabulary, not hand-copied. Plan mode is a session
+// workflow toggle (`SessionInfo.planMode`), not a permission mode a headless
+// run can select, so it is already absent from this set.
+const PERMISSION_MODES: ReadonlySet<StructuredPermissionMode> = new Set(USER_SELECTABLE_PERMISSION_MODES)
 
 let active = 0
 

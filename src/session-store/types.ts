@@ -331,7 +331,7 @@ export interface SkillRecord {
   result?: ToolResultEntry
 }
 
-export type PlanStatus = 'pending' | 'approved' | 'rejected'
+export type PlanStatus = 'pending' | 'approved' | 'revising' | 'dismissed'
 
 /** Tool execution lifecycle.
  *

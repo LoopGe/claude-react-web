@@ -19,6 +19,7 @@
 import { config } from './config.js'
 import { createLogger } from './log.js'
 import { listSkills } from './skills.js'
+import { listClaudePluginSkills } from './session-contributions/claude/skills.js'
 import { mcpServerNames } from './plugin-descriptors.js'
 import { withMentionContext } from './session-reference.js'
 import { deriveMentionBudget, clipOneLine, type ContextGroup } from './mention-context.js'
@@ -251,15 +252,16 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
       return { names: hit.names, descriptions: hit.descriptions }
     }
     try {
-      // Plugin skills are included (their records are `plugin:skill`, so a
-      // name collision with a writable skill is impossible). The session's
-      // `enabledPlugins` subset narrows the plugin part of the catalog, so the
-      // picker cannot offer a skill this chat never loaded; a provider without
-      // plugin-skill discovery gets the bare four-root catalog instead.
-      const pluginOpts = mpStore === undefined || !pluginSkills
-        ? undefined
-        : { mpStore, enabledPlugins }
-      const listed = await listSkills(cwd, pluginOpts)
+      // Plugin skills are contributed as records (`plugin:skill`, so a name
+      // collision with a writable skill is impossible) and listSkills merges
+      // them into the native catalog. The session's `enabledPlugins` subset
+      // narrows the plugin part of the catalog, so the picker cannot offer a
+      // skill this chat never loaded; a provider without plugin-skill discovery
+      // gets the bare four-root catalog instead.
+      const contributed = mpStore === undefined || !pluginSkills
+        ? []
+        : await listClaudePluginSkills(mpStore, enabledPlugins)
+      const listed = await listSkills(cwd, contributed)
       const valid = listed.skills.filter((record) => record.valid)
       const names = valid.map((record) => record.name)
       const descriptions: Record<string, string> = {}

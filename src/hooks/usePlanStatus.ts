@@ -66,7 +66,7 @@ export function ToolResultProvider({
   return createElement(ToolResultCtx.Provider, { value }, children)
 }
 
-export function usePlanStatus(toolUseId: string | undefined): 'approved' | 'rejected' | 'pending' {
+export function usePlanStatus(toolUseId: string | undefined): 'approved' | 'revising' | 'dismissed' | 'pending' {
   const map = useContext(Ctx)
   if (!toolUseId) return 'pending'
   return map.get(toolUseId) ?? 'pending'

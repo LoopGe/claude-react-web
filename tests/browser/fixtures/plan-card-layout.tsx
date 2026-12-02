@@ -2,7 +2,7 @@
 /// <reference types="vite/client" />
 
 import { createRoot } from 'react-dom/client'
-import { PermissionDialog } from '../../../src/components/PermissionDialog'
+import { PlanReviewDialog } from '../../../src/components/PlanReviewDialog'
 import { PlanCard } from '../../../src/components/tool-views/PlanCard'
 import { PlanContentProvider, PlanStatusProvider } from '../../../src/hooks/usePlanStatus'
 import { ReopenQuestionProvider } from '../../../src/hooks/useReopenQuestion'
@@ -23,24 +23,24 @@ window.__planDecisions = []
 const longPlan = [
   '# Simplify plan approval',
   '',
-  'Use one approval action that inherits the current permission mode.',
+  'Use one review dialog that never changes the permission mode.',
   '',
   ...Array.from({ length: 16 }, (_, index) => [
-    `## ${index + 1}. Preserve the approval contract`,
+    `## ${index + 1}. Preserve the review contract`,
     '',
-    '- Keep the permission-resolved and tool_result channels aligned.',
+    '- Keep the plan-review and tool_result channels aligned.',
     '- Keep long Markdown readable without clipping the footer.',
-    '- Preserve rejected as an internal status and denied by user in denial messages.',
+    '- Preserve dismissed as a terminal state for the current turn.',
     '',
   ].join('\n')),
   'Final plan line is reachable.',
 ].join('\n')
 
-const request: Extract<PermissionRequest, { kind: 'permission' }> = {
-  kind: 'permission',
+const request: Extract<PermissionRequest, { kind: 'plan-review' }> = {
+  kind: 'plan-review',
   id: 'plan-layout-request',
   toolName: 'ExitPlanMode',
-  input: { plan: params.has('short') ? '# Short plan' : longPlan },
+  plan: params.has('short') ? '# Short plan' : longPlan,
   toolUseID: 'plan-layout-tool',
   createdAt: 0,
 }
@@ -57,7 +57,8 @@ const reopen: ReopenQuestionValue = {
 const statuses: Array<[string, PlanStatus]> = [
   ['plan-pending', 'pending'],
   ['plan-approved', 'approved'],
-  ['plan-rejected', 'rejected'],
+  ['plan-revising', 'revising'],
+  ['plan-dismissed', 'dismissed'],
 ]
 
 createRoot(document.getElementById('root')!).render(
@@ -68,7 +69,7 @@ createRoot(document.getElementById('root')!).render(
           <main style={{ maxWidth: 760, margin: '0 auto', padding: 16, background: 'var(--bg)' }}>
             {statuses.map(([id, status]) => (
               <div key={id} data-status-fixture={status}>
-                <PlanCard input={{ plan: '# Plan proposal\n- Preserve the current approval contract.' }} toolUseId={id} />
+                <PlanCard input={{ plan: '# Plan proposal\n- Preserve the current review contract.' }} toolUseId={id} />
               </div>
             ))}
           </main>
@@ -77,9 +78,8 @@ createRoot(document.getElementById('root')!).render(
     </PlanStatusProvider>
   ) : (
     <div className="chat-panel" style={{ position: 'relative', width: '100vw', height: '100vh', background: 'var(--bg)' }}>
-      <PermissionDialog
+      <PlanReviewDialog
         request={request}
-        currentMode="acceptEdits"
         onDecide={(decision) => {
           window.__planDecisions!.push(decision)
           document.body.dataset.lastDecision = JSON.stringify(decision)

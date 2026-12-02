@@ -17,17 +17,16 @@
 // Host-side: the neutral core never imports this module. The CLI JSONL is
 // only ever READ — the source stays byte-identical. A refusal writes nothing.
 
-import { readFile, rename, mkdir, open, unlink } from 'node:fs/promises'
-import type { NativeSessionEvent, NativeSessionHeader } from './native/vocabulary/session-event.js'
+import { readFile } from 'node:fs/promises'
+import type { NativeSessionEvent } from './native/vocabulary/session-event.js'
 import type { ContentBlock, TokenUsage } from './native/vocabulary/types.js'
 import type { UserMessage, AssistantMessage, ToolResultMessage } from './native/vocabulary/message.js'
 import { freezeMessage } from './native/vocabulary/message.js'
 import { brandString } from './native/vocabulary/brand.js'
 import { contextSnapshot } from './native/session-log/replay.js'
-import { hasNativeSessionLog, loadNativeSessionLog, deleteNativeSessionLog } from './native/session-log/log.js'
-import { serializeHeader, serializeEvent } from './native/session-log/format.js'
-import { nativeSessionLogPath, nativeSessionDir } from './native/session-log/paths.js'
+import { hasNativeSessionLog, loadNativeSessionLog } from './native/session-log/log.js'
 import { findTranscriptFile } from '../history-reader.js'
+import { publishTranscriptLog } from '../transcript-importers/publish.js'
 import { SUPPORTED_IMAGE_MEDIA_TYPES } from '../../shared/image-media.js'
 import { isImageRefBlock } from '../../shared/image-attachment.js'
 import { createLogger } from '../log.js'
@@ -120,6 +119,26 @@ function mapUsage(u: unknown): TokenUsage | undefined {
 }
 
 const yieldToLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+/** Read and convert one CLI JSONL file. The caller owns source selection and
+ *  byte caps; this function never writes. Exported so the host transcript
+ *  importer can reuse the exact converter used by adopt-on-resume. */
+export async function readClaudeTranscriptFile(filePath: string, facts: AdoptFacts): Promise<ConvertResult> {
+  let lines: unknown[]
+  try {
+    const raw = await readFile(filePath, 'utf8')
+    const rawLines = raw.split('\n').filter((l) => l.trim().length > 0)
+    lines = []
+    for (let i = 0; i < rawLines.length; i++) {
+      if (i > 0 && i % 500 === 0) await yieldToLoop()
+      lines.push(JSON.parse(rawLines[i]) as unknown)
+    }
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    return refuse(`cannot read CLI transcript${code ? ` (${code})` : ''}`, 0)
+  }
+  return convertCliTranscript(lines, facts)
+}
 
 /** Convert parsed CLI transcript lines to neutral v3 events. Pure (no fs);
  *  async only to yield the event loop on long transcripts (the resume hot
@@ -365,62 +384,21 @@ export async function adoptClaudeSessionToNative(opts: {
       const snapshot = await loadNativeSessionLog(stateDir, id)
       if (snapshot && snapshot.totalBytes === snapshot.completeBytes) return { adopted: true }
     } catch {
-      // fall through: corrupt header → re-convert
+      // Corrupt/torn: the publisher replaces it from the intact source below.
     }
-    log.warn(`[${id}] adopt-on-resume: existing successor is torn/corrupt — replacing from the intact CLI source`)
-    await deleteNativeSessionLog(stateDir, id)
   }
   const file = await findTranscriptFile(id)
   if (!file) return { adopted: false, noSource: true, reason: 'no CLI transcript found on disk' }
-  let lines: unknown[]
-  try {
-    const raw = await readFile(file.path, 'utf8')
-    const rawLines = raw.split('\n').filter((l) => l.trim().length > 0)
-    lines = []
-    for (let i = 0; i < rawLines.length; i++) {
-      if (i > 0 && i % 500 === 0) await yieldToLoop()
-      lines.push(JSON.parse(rawLines[i]) as unknown)
-    }
-  } catch (e) {
-    return { adopted: false, reason: `cannot read CLI transcript: ${e instanceof Error ? e.message : String(e)}` }
-  }
-  const converted = await convertCliTranscript(lines, { id, cwd: opts.cwd ?? '' })
+  const converted = await readClaudeTranscriptFile(file.path, { id, cwd: opts.cwd ?? '' })
   if (!converted.ok) return { adopted: false, reason: `line ${converted.index}: ${converted.reason}` }
-  // Atomic publication (the DSH write-open discipline): serialize with
-  // yielding, async write to a temp sibling, fsync, rename. A crash leaves
-  // the temp artifact (never the final path) — no header-only/partial final
-  // file can exist, so the completeness check above never mistakes a crash
-  // for a conversion. The manager's opLock serializes per-id adoption.
-  const finalPath = nativeSessionLogPath(stateDir, id)
-  const tempPath = `${finalPath}.adopting`
-  try {
-    const header: NativeSessionHeader = {
-      type: 'session/header', v: 3, id, cwd: opts.cwd ?? '',
-      createdAt: Date.now(), isSeeded: true, inheritedEventCount: 0,
-    }
-    let text = serializeHeader(header) + '\n'
-    for (let i = 0; i < converted.events.length; i++) {
-      if (i > 0 && i % 200 === 0) await yieldToLoop()
-      text += serializeEvent(converted.events[i]) + '\n'
-    }
-    await mkdir(nativeSessionDir(stateDir, id), { recursive: true })
-    // Sync on the WRITE handle (the attachment-store idiom) — Windows refuses
-    // fsync on a read-only handle.
-    const fh = await open(tempPath, 'w')
-    try { await fh.writeFile(text, 'utf8'); await fh.sync() } finally { await fh.close() }
-    if (await hasNativeSessionLog(stateDir, id)) {
-      // A racing adoption won (opLock makes this unreachable in the manager;
-      // the guard protects direct callers). Its successor stands.
-      await unlink(tempPath)
-      return { adopted: true }
-    }
-    await rename(tempPath, finalPath)
+  const published = await publishTranscriptLog({
+    stateDir, id, cwd: opts.cwd ?? '', events: converted.events, tempSuffix: '.adopting',
+  })
+  if (published.status === 'refused') return { adopted: false, reason: published.reason }
+  if (published.status === 'published') {
     log.info(`[${id}] adopt-on-resume: published native successor (${converted.events.length} events); CLI source untouched`)
-    return { adopted: true }
-  } catch (e) {
-    try { await unlink(tempPath) } catch { /* best-effort temp cleanup */ }
-    return { adopted: false, reason: `successor publication failed: ${e instanceof Error ? e.message : String(e)}` }
   }
+  return { adopted: true }
 }
 
 /** Mirror the native provider's credential resolution (native-provider.ts:
@@ -433,6 +411,12 @@ export async function adoptClaudeSessionToNative(opts: {
 function nativeHasCredential(profileId: string | undefined): boolean {
   if (defaultConfig.profiles.length === 0) return !!defaultConfig.authToken
   return !!effectiveProfileFor(profileId).authToken
+}
+
+/** Host policy probe: adopting a transcript is only useful when the native
+ *  provider has a credential for this session's profile. */
+export function canAdoptToNative(profileId: string | undefined): boolean {
+  return nativeHasCredential(profileId)
 }
 
 /** Lazy adopt-on-resume policy: a session whose log is still a CLI transcript

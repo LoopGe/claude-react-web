@@ -105,12 +105,14 @@ export function toPopover(invocationId, { translation, source }) {
  *  context's) scopes the host-side call to that session's profile.
  *  Returns a PluginCommandResult
  *  (popover on success / cache hit; notification on ai failure). */
-export async function translate({ invocationId, text, target, useCache, model, sessionId, callHost }) {
+export async function translate({ invocationId, text, target, useCache, skipCacheRead, model, sessionId, callHost }) {
   const tgt = target || 'zh-CN'
   const key = cacheKey(text, tgt)
 
-  // Cache hit → return immediately.
-  if (useCache && text) {
+  // Cache hit → return immediately. `skipCacheRead` is the Retry path: it
+  // must re-ask the model (the cached value is what the user rejected) while
+  // still refreshing the cache below.
+  if (useCache && !skipCacheRead && text) {
     try {
       const got = await callHost('storage.get', { scope: 'global', key })
       if (got && got.found !== false && got.value) {

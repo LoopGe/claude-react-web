@@ -76,7 +76,7 @@ describe('native agent profiles', () => {
       disallowedTools: ['Bash'],
       mcpServers: ['workspace'],
       skills: ['code-review', 'testing'],
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       maxTurns: 7,
       effort: 'xhigh',
     })
@@ -89,7 +89,7 @@ describe('native agent profiles', () => {
       disallowedTools: ['Bash'],
       mcpServers: ['workspace'],
       skills: ['code-review', 'testing'],
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       maxTurns: 7,
       effort: 'xhigh',
     })

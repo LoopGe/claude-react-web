@@ -26,6 +26,7 @@ import { HttpError, type ControlWrapOpts } from './errors.js'
 import { planAttachGlobalMcpServer, planDetachGlobalMcpServer, type AttachPlan, type AttachPlanInput } from './mcp-attach.js'
 import { APP_TOOLS_SERVER_NAME } from './sdk-tools/app-tools.js'
 import { LEGACY_GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from '../shared/first-party.js'
+import { toolServerRegistry } from './tool-servers/registry.js'
 import { firstPartyRegistry } from './sdk-tools/registry.js'
 import { config as defaultConfig } from './config.js'
 import type { McpConfigStore } from './mcp-config.js'
@@ -70,6 +71,9 @@ export interface McpManagerDeps {
   info(s: Session): SessionInfo
   /** Persist + broadcast (used by setFirstPartyTool's dormant-session path). */
   persist(s: Session): void
+  /** All sessions known to the manager (running + dormant), for tool-server
+   *  registry refresh. */
+  listSessions(): Session[]
   /** Global MCP config store (undefined when no persistence configured). */
   mcpStore?: McpConfigStore
   /** Time an SDK control round-trip, logging slow (>=1s) calls and
@@ -277,7 +281,7 @@ export class SessionMcpManager {
     const go = defaultConfig.firstPartyTools?.[name]?.enabled
     if (go !== undefined) return go
     if (name === APP_TOOLS_SERVER_NAME && defaultConfig.appToolsGit !== undefined) return defaultConfig.appToolsGit
-    return firstPartyRegistry.get(name)?.defaultEnabled ?? false
+    return (toolServerRegistry.get(name) ?? firstPartyRegistry.get(name))?.defaultEnabled ?? false
   }
 
   /** Build first-party servers and collect their errors without mutating the
@@ -288,7 +292,18 @@ export class SessionMcpManager {
     s: Session,
   ): { servers: Record<string, unknown> | undefined; errors: Record<string, string>; injectedNames: string[] } {
     const errors: Record<string, string> = {}
-    const injected = firstPartyRegistry.injectAll(
+    const injected = toolServerRegistry.injectAll(
+      s.cwd ?? null,
+      s.id,
+      (name) => this.firstPartyEnabled(s, name),
+      (name, message) => {
+        errors[name] = message
+        log.error(`[session ${s.id}] tool server ${name} build failed: ${message}`)
+      },
+    )
+    // Internal config tools still use the legacy per-session builder until
+    // their migration lands. They share the same collision rules.
+    const legacy = firstPartyRegistry.injectAll(
       s.cwd ?? null,
       (name) => this.firstPartyEnabled(s, name),
       (name, message) => {
@@ -297,10 +312,31 @@ export class SessionMcpManager {
       },
       { sessionId: s.id },
     )
+    const merged: Record<string, unknown> = {}
+    for (const [name, server] of Object.entries(legacy ?? {})) merged[name] = server
+    for (const [name, server] of Object.entries(injected ?? {})) {
+      if (Object.prototype.hasOwnProperty.call(merged, name)) {
+        const message = `tool server '${name}' is already provided by another internal source; not injected`
+        errors[name] = message
+        log.error(`[session ${s.id}] ${message}`)
+        continue
+      }
+      merged[name] = server
+    }
+    // A user-configured MCP server with the same id wins the namespace; never
+    // silently shadow it with an in-process provider.
+    for (const name of Object.keys(merged)) {
+      if (servers && Object.prototype.hasOwnProperty.call(servers, name)) {
+        delete merged[name]
+        const message = `tool server '${name}' conflicts with a configured MCP server; not injected`
+        errors[name] = message
+        log.error(`[session ${s.id}] ${message}`)
+      }
+    }
     return {
-      servers: injected ? { ...(servers ?? {}), ...injected } : servers,
+      servers: Object.keys(merged).length > 0 ? { ...(servers ?? {}), ...merged } : servers,
       errors,
-      injectedNames: Object.keys(injected ?? {}),
+      injectedNames: Object.keys(merged),
     }
   }
 
@@ -326,8 +362,31 @@ export class SessionMcpManager {
     const s = this.deps.require(id)
     const toolDefs = opts?.includeTools === false
       ? null
-      : new Map(firstPartyRegistry.listToolDefs().map((info) => [info.name, info]))
+      : new Map(toolServerRegistry.listToolDefs().map((info) => [info.id, info]))
     const out: FirstPartyToolServerStatus[] = []
+    for (const server of toolServerRegistry.list()) {
+      if (!server.active) continue
+      const enabled = this.firstPartyEnabled(s, server.serverId)
+      const hasCwd = !!s.cwd
+      const injected = enabled && (!server.requiresCwd || hasCwd)
+      out.push({
+        name: server.serverId,
+        description: server.description ?? server.title,
+        enabled,
+        injected,
+        requiresCwd: server.requiresCwd,
+        hasCwd,
+        tools: (toolDefs?.get(server.serverId)?.tools ?? []).map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          readOnly: tool.readOnly,
+        })),
+        error: s.firstPartyErrors?.[server.serverId],
+      })
+    }
+    const legacyDefs = opts?.includeTools === false
+      ? null
+      : new Map(firstPartyRegistry.listToolDefs().map((info) => [info.name, info]))
     for (const server of firstPartyRegistry.list()) {
       const enabled = this.firstPartyEnabled(s, server.name)
       const hasCwd = !!s.cwd
@@ -339,7 +398,7 @@ export class SessionMcpManager {
         injected,
         requiresCwd: server.requiresCwd,
         hasCwd,
-        tools: toolDefs?.get(server.name)?.tools ?? [],
+        tools: legacyDefs?.get(server.name)?.tools ?? [],
         error: s.firstPartyErrors?.[server.name],
       })
     }
@@ -392,6 +451,20 @@ export class SessionMcpManager {
       this.deps.persist(s)
     }
     return this.deps.info(s)
+  }
+
+  /** Re-inject tool servers into every live session after a provider plugin
+   *  registers or disposes. Failures are logged per session and never abort
+   *  the others. */
+  async refreshToolServers(reason: string): Promise<void> {
+    for (const s of this.deps.listSessions()) {
+      if (!s.running) continue
+      try {
+        await this.setMcpServers(s.id, s.dynamicMcpServers ?? {}, { stampNames: false })
+      } catch (err) {
+        log.warn(`[session ${s.id}] tool server refresh after ${reason} failed: ${(err as Error).message}`)
+      }
+    }
   }
 
   /** Merge global MCP configs with session-specific overrides.

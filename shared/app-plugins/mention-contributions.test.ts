@@ -3,7 +3,7 @@ import { validateManifest } from './manifest-validator.js'
 import type { PluginManifest } from './manifest.js'
 
 const base: PluginManifest = {
-  manifestVersion: 1,
+  manifestVersion: 2,
   id: 'com.example.plugin',
   name: 'Example',
   version: '1.0.0',

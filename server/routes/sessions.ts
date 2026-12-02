@@ -11,6 +11,7 @@ import { safeJson, safeJsonOptional } from './index.js'
 import type { MpStore } from '../mp-store.js'
 import { agentUnusableReason, normalizeAgentName, type AgentDefinitionStore } from '../agent-definition-store.js'
 import { isUserSelectablePermissionMode, permissionModeList } from '../permission-modes.js'
+import type { SdkAgentPermissionMode } from '../../shared/permission-modes.js'
 import { formatHooksValidationErrors, toSdkHooksSettings, validateSessionHooksConfig } from '../../shared/hooks.js'
 import { coerceThinkingSetting } from '../../shared/session-info.js'
 import { coerceTaskBudget } from '../persistence.js'
@@ -426,6 +427,24 @@ export function buildSessionRouter(
     return c.json({ sessions })
   })
 
+  // External transcripts the active importers can see (T0: Claude CLI
+  // directly on disk). Registered before /sessions/:id, like /resumable.
+  app.get('/sessions/importable', async (c) => {
+    const dir = c.req.query('dir') || undefined
+    return c.json(await sm.listImportableTranscripts({ dir }))
+  })
+
+  // Publish one scanned external transcript as a native session. The body
+  // carries only an importer id + opaque ref; no path crosses this boundary.
+  app.post('/sessions/import', async (c) => {
+    const body = await safeJson<{ importerId?: unknown; ref?: unknown }>(c.req)
+    if (typeof body.importerId !== 'string' || !body.importerId || typeof body.ref !== 'string' || !body.ref) {
+      return c.json({ error: 'importerId and ref are required' }, 400)
+    }
+    const result = await sm.importTranscript({ importerId: body.importerId, ref: body.ref })
+    return c.json(result, result.ok ? 200 : 409)
+  })
+
   // Get session info
   app.get('/sessions/:id', (c) => {
     const id = c.req.param('id')
@@ -598,7 +617,7 @@ export function buildSessionRouter(
     // picker's choices) may adopt a disk-only session. Client-initiated
     // background resumes (group activation, reconnects) send no flag, so a
     // just-deleted session 404s instead of being adopted back to life.
-    const info = await sm.resume(c.req.param('id'), { permissionMode: mode, allowAdopt: body.allowAdopt === true })
+    const info = await sm.resume(c.req.param('id'), { permissionMode: mode as SdkAgentPermissionMode, allowAdopt: body.allowAdopt === true })
     return c.json({ session: info })
   })
 
@@ -1064,6 +1083,18 @@ export function buildSessionRouter(
       return c.json({ error: `mode must be one of ${permissionModeList()}` }, 400)
     }
     const info = await sm.setPermissionMode(c.req.param('id'), body.mode)
+    return c.json({ session: info })
+  })
+
+  // Toggle the soft planning phase. Orthogonal to /permission-mode: this
+  // never changes the permission mode, it only appends planning guidance and
+  // opens the three-outcome plan review on ExitPlanMode.
+  app.post('/sessions/:id/plan-mode', async (c) => {
+    const body = await safeJson<{ active?: unknown }>(c.req)
+    if (typeof body.active !== 'boolean') {
+      return c.json({ error: 'active must be a boolean' }, 400)
+    }
+    const info = await sm.setPlanMode(c.req.param('id'), body.active)
     return c.json({ session: info })
   })
 

@@ -41,16 +41,16 @@ npm i -g claude-react-web && claude-react-web
 
 The server listens on `http://127.0.0.1:3456` and opens your browser.
 
-**Set up credentials** (required the first time). They live in `profiles` inside `~/.claude-react-web/config.json`, but you can also fill them in the browser — first launch shows a 7-step wizard (`SetupPage`):
+**Set up credentials** (required the first time). They live in `profiles` inside `~/.claude-react-web/config.json`, but you can also fill them in the browser — first launch shows a setup wizard (`SetupPage`) — 7 steps on the web host, 6 in the desktop app:
 
 | Step | What it does |
 | --- | --- |
-| 1 Environment | Checks the `claude` CLI (`Claude CLI is ready — {version}` / `Claude CLI was not detected on this server.`) |
-| 2 Auth Token | `Auth Token *` (placeholder `sk-ant-...`) and optional `Base URL` |
-| 3 Models | Maintains `Available Models`, `Recap Model`, `Commit Message Model` |
-| 4 MCP | Pick MCP servers to import from the Claude CLI's global config (the wizard names the exact file it read) |
-| 5 Notifications | Turn desktop notifications on/off |
-| 6 Updates | Set the update registry |
+| 1 Auth Token | `Auth Token *` (placeholder `sk-ant-...`) and optional `Base URL` |
+| 2 Models | Maintains `Available Models`, `Recap Model`, `Commit Message Model` |
+| 3 MCP | Pick MCP servers to import from the Claude CLI's global config (the wizard names the exact file it read) |
+| 4 Notifications | Turn desktop notifications on/off |
+| 5 Updates | Set the update registry |
+| 6 Autostart | Web host only: register the server to start at login (the desktop app has no such step) |
 | 7 Finish | `Create New Session` or `Skip` |
 
 **Then:** click `+ New session` (or `Alt+N`), pick a working directory, type a message in the box at the bottom and press Enter. That's it.
@@ -90,7 +90,7 @@ A row of chips sits in each panel header, left to right:
 | --- | --- | --- |
 | Slot number `1/2/3` | Focus that panel | Hold `Ctrl` to reveal the numbering; `Ctrl+1/2/3` jumps directly |
 | Session title | Regenerate the title | Tooltip `Click title to regenerate · <cwd>` |
-| Permission mode | Open the mode menu | Shows the raw mode name (`default`/`plan`/`acceptEdits`/`bypassPermissions`/`dontAsk`/`auto`) |
+| Permission mode | Open the mode menu | Shows the raw mode name (`default`/`acceptEdits`/`bypassPermissions`/`dontAsk`/`auto`) |
 | `fast` | Toggle fast mode | `Fast mode: on/off · Opus-only · faster output, premium pricing · click to toggle` |
 | Effort | Open `EffortSlider` | Reasoning depth vs. spend (`low`→`max`) |
 | Persona | Pick a custom agent | `Persona: <name> · its prompt, model and tool limits drive the main thread · click to change` |
@@ -270,7 +270,6 @@ Click the mode chip in the panel header, or cycle with `Shift+Tab`. The menu sho
 | Raw name | Friendly label | Behaviour |
 | --- | --- | --- |
 | `default` | Default (ask) | Asks before every tool use |
-| `plan` | Plan mode | Produces a plan first; acts only after you approve |
 | `acceptEdits` | Auto-accept edits | File edits are auto-approved; other tools still prompt |
 | `bypassPermissions` | Bypass permissions | Skips every prompt (use with care) |
 | `dontAsk` | Don't ask | Denies anything not pre-approved instead of asking |
@@ -292,19 +291,21 @@ Three buttons:
 
 `Show raw input` / `Hide raw input` reveals the exact arguments the model passed. As the hint says: `Deny returns a message to the model — it keeps thinking, but won't execute this tool.` A denial does **not** abort the turn; the model re-plans. `Esc` is a soft deny.
 
-### 5.3 Plan approval
+### 5.3 Plan review (soft plan mode)
 
-![Plan approval dialog](screenshots/manual/ch5-plan-dialog.png)
+![Plan review dialog](screenshots/manual/ch5-plan-dialog.png)
 
-In `plan` mode, once the model has a plan you get the approval dialog (`Claude has a plan ready`):
+Plan mode is **not a permission mode** any more; it is a session flag orthogonal to the permission mode, toggled by `/plan`, `/plan off`, or the model's `EnterPlanMode`. It only affects guidance and plan review and **never restricts a tool** — you can still edit files or run commands while planning, under your current permissions.
+
+When the model submits a plan via `ExitPlanMode` (it must start with a `# ` heading), the review dialog offers:
 
 | Button | Effect |
 | --- | --- |
-| `Approve & auto-accept edits` | Approve and auto-accept file edits from here on |
-| `Approve & review each` | Approve but keep reviewing each action |
-| `Approve & bypass` | Approve and skip all permission prompts |
-| `Send feedback` | Send what you wrote in `Tell Claude what to change` back to the model so it **revises within the same turn** |
-| `Stop & take over` | End the turn and hand the composer back to you |
+| `Approve plan` | Approve. The plan runs under the current permissions; `planMode` turns off and the permission mode is untouched |
+| `Request changes` | Send the plan back for revision. Feedback may be empty; the model revises in the same turn and `planMode` stays on |
+| `Dismiss` | End this review and hand the composer back; `planMode` stays on for your next message |
+
+`Approve` never changes your permission mode (the old auto-accept / bypass approval variants are gone). `Esc` acts as `Dismiss`.
 
 ### 5.4 Sandbox and allow rules
 
@@ -503,7 +504,7 @@ The same interface in dark mode (this manual is mostly light, matching the proje
 
 ![About](screenshots/manual/ch12-about.png)
 
-The `About` tab shows `Project`, `Source`, `Running version`, `Release notes` (`What's new in {version}`), the `Claude Code CLI` detection result, the `Agent SDK` version, `Update registry`, and `Latest version`, with `Check now` / `Update now` / `Clear configuration & data` (the last opens a checkbox-driven reset dialog — dangerous items require typing `reset` to confirm).
+The `About` tab shows `Project`, `Source`, `Running version`, `Release notes` (`What's new in {version}`), `Update registry`, and `Latest version`, with `Check now` / `Update now` / `Clear configuration & data` (the last opens a checkbox-driven reset dialog — dangerous items require typing `reset` to confirm).
 
 ### 9.6 Settings that only exist in the config file or CLI
 
@@ -590,9 +591,6 @@ On narrow screens the layout collapses to a single panel with a drawer sidebar (
 
 **Q: Messages do nothing, or I get an auth error.**
 `authToken` is empty in `~/.claude-react-web/config.json`, or in the active profile (Profiles). Run the first-run wizard, or fill it in under Global Settings → `Profiles` and hit `Test connection`.
-
-**Q: `Claude CLI was not detected on this server.`**
-The `claude` command isn't on `PATH`. Install it (`npm install -g @anthropic-ai/claude-code`), or point `--claude-binary <path>` / `CLAUDE_CODE_BINARY` at it.
 
 **Q: The port is taken.**
 Pick another: `claude-react-web -p 4000`.

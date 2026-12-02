@@ -1,18 +1,14 @@
-// server/providers/native/tools/plan-mode.ts
-//
-// The two plan-mode tools. EnterPlanMode is the ENTRY signal: its body drives
-// the session's mode setter through an injected callback (the host owns the
-// permission-mode field, so the tool stays neutral). ExitPlanMode presents the
-// finished plan for review; the broker's existing ExitPlanMode branch raises
-// the plan card before this body runs, and the heading check here rejects a
-// malformed plan so the model retries with a proper one.
+// The two plan-mode tools. Plan is a SOFT workflow phase: entering it does not
+// change the permission mode and nothing is hard-denied. EnterPlanMode announces
+// the phase through an injected callback; ExitPlanMode presents the plan for a
+// three-outcome review (the broker raises the card before this body runs).
 import type { ToolDef } from './types.js'
 
-/** The plan-mode policy prompt section, appended per API round while the live
- *  permission mode is `plan` (not a static tool section). Exported so the
- *  session's guidance append and this module cannot drift. */
+/** Per-round planning guidance. Append-only for the duration of a planning
+ *  phase; deliberately says the tools are NOT restricted, because enforcement
+ *  is the permission layer's job, not plan mode's. */
 export const PLAN_MODE_GUIDANCE =
-  'You are in plan mode. Explore and design read-only; present the complete plan by calling ExitPlanMode. Do not execute changes.'
+  'You are in plan mode. Explore the code and design before implementing. Plan mode does not restrict tools, but do not modify files or run mutating commands until the user approves the plan. Present the complete plan with ExitPlanMode; the user may approve, request changes, or dismiss the review.'
 
 export interface EnterPlanModeDeps {
   enterPlanMode(): Promise<void>
@@ -22,9 +18,9 @@ export function createEnterPlanModeTool(deps: EnterPlanModeDeps): ToolDef {
   return {
     name: 'EnterPlanMode',
     description:
-      'Enter plan mode to explore read-only and design a plan before making changes.',
+      'Enter a planning phase: explore and design before implementing. Plan mode does not change permissions.',
     guidance:
-      'Use EnterPlanMode to switch into plan mode when a task needs a reviewed plan before execution.',
+      'Use EnterPlanMode when a task benefits from a reviewed plan before execution. Tools stay available while planning.',
     promptOrder: 200,
     schema: {
       type: 'object',
@@ -37,13 +33,19 @@ export function createEnterPlanModeTool(deps: EnterPlanModeDeps): ToolDef {
   }
 }
 
-export function createExitPlanModeTool(): ToolDef {
+export interface ExitPlanModeDeps {
+  /** Live soft-plan flag. Optional so a bare neutral core/tests can run the
+   *  tool without a host; when present, calling outside planning is an error. */
+  isPlanActive?(): boolean
+}
+
+export function createExitPlanModeTool(deps: ExitPlanModeDeps = {}): ToolDef {
   return {
     name: 'ExitPlanMode',
     description:
-      'Present the completed plan for user review and exit plan mode.',
+      'Present the completed plan for review: the user can approve it, request changes, or dismiss the review.',
     guidance:
-      'Use ExitPlanMode to submit the finished plan for approval once planning is complete.',
+      'Use ExitPlanMode to submit the finished plan once planning is complete. Approval is the only path to execution.',
     promptOrder: 205,
     schema: {
       type: 'object',
@@ -56,14 +58,20 @@ export function createExitPlanModeTool(): ToolDef {
       required: ['plan'],
     },
     async run(input) {
+      if (deps.isPlanActive && !deps.isPlanActive()) {
+        return { text: 'ExitPlanMode is only available in plan mode.', isError: true }
+      }
       const plan = input.plan
-      if (typeof plan !== 'string' || !/^#/.test(plan.trim())) {
+      if (typeof plan !== 'string' || !/^#\s+\S/.test(plan.trim())) {
         return {
           text: 'ExitPlanMode requires a markdown plan that starts with a "#" heading.',
           isError: true,
         }
       }
-      return { text: plan }
+      // The broker has already collected the user's decision; reaching this
+      // body means APPROVE. The JSON marker is what the transcript/plan card
+      // reads, and it deliberately carries no permission information.
+      return { text: '{"approved":true}' }
     },
   }
 }

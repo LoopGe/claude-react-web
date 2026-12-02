@@ -3,7 +3,7 @@ import { validateManifest } from './manifest-validator.js'
 import type { PluginManifest } from './manifest.js'
 
 const base: PluginManifest = {
-  manifestVersion: 1,
+  manifestVersion: 2,
   id: 'com.example.plugin',
   name: 'Example',
   version: '1.0.0',
@@ -41,10 +41,42 @@ describe('validateManifest — happy path', () => {
 })
 
 describe('validateManifest — structural errors', () => {
-  it('rejects wrong manifestVersion', () => {
-    const r = validateManifest({ ...base, manifestVersion: 2 as 1 }, opts)
+  it('rejects an unknown manifestVersion', () => {
+    const r = validateManifest({ ...base, manifestVersion: 3 as unknown as 1 }, opts)
     expect(r.ok).toBe(false)
     expect(r.errors.join()).toMatch(/manifestVersion/)
+  })
+
+  it('rejects manifest v1 with a migration pointer', () => {
+    const r = validateManifest({ ...base, manifestVersion: 1 }, opts)
+    expect(r.ok).toBe(false)
+    expect(r.errors.join()).toMatch(/manifest v2/)
+    expect(r.errors.join()).toMatch(/migration-v2\.md/)
+  })
+
+  it('accepts manifestVersion 2', () => {
+    const v2: PluginManifest = {
+      ...base,
+      manifestVersion: 2,
+      runtime: { service: 'dist/service.mjs', client: 'dist/client.mjs' },
+    }
+    const r = validateManifest(v2, opts)
+    expect(r.errors).toEqual([])
+    expect(r.ok).toBe(true)
+  })
+
+  it('a v2 plugin may be client-only', () => {
+    const r = validateManifest(
+      { ...base, manifestVersion: 2, runtime: { client: 'dist/client.mjs' } },
+      opts,
+    )
+    expect(r.ok).toBe(true)
+  })
+
+  it('a v2 plugin needs at least one runtime entry', () => {
+    const r = validateManifest({ ...base, manifestVersion: 2, runtime: {} }, opts)
+    expect(r.ok).toBe(false)
+    expect(r.errors.join()).toMatch(/at least one of service \/ client/)
   })
 
   it('rejects bad id', () => {
@@ -196,12 +228,12 @@ describe('validateManifest — contribution diagnostics (warnings, not errors)',
 
 describe('validateManifest — widgets', () => {
   const base = {
-    manifestVersion: 1,
+    manifestVersion: 2,
     id: 'com.example.w',
     name: 'W',
     version: '1.0.0',
     engines: { claudeReactWeb: '^2.5.0', node: '>=20' },
-    runtime: { service: 'dist/service.mjs' },
+    runtime: { service: 'dist/service.mjs', client: 'dist/client.mjs' },
     permissions: [],
     contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } },
   }
@@ -257,5 +289,104 @@ describe('validateManifest — widgets', () => {
     expect(r.contributions?.widgets).toEqual([])
     expect(r.warnings.join()).toContain('unknown location')
     expect(r.warnings.join()).toContain('unknown kind')
+  })
+})
+
+describe('validateManifest — v2 contribution points', () => {
+  const v2 = {
+    manifestVersion: 2,
+    id: 'com.example.git',
+    name: 'Git panel',
+    version: '0.1.0',
+    engines: { claudeReactWeb: '^2.5.0', pluginApi: '^2.0.0', node: '>=20' },
+    runtime: { service: 'dist/service.mjs', client: 'dist/client.mjs' },
+    permissions: [],
+    contributes: {
+      headerChips: [{ id: 'git', title: 'Git', icon: 'git', panelId: 'git' }],
+      panels: [{ id: 'git', title: 'Git', location: 'chat.overlay' }],
+      transcriptImporters: [{ id: 'claude-cli', title: 'Claude CLI', format: 'claude-cli', roots: ['claude.projects'] }],
+      settingsPages: [{ id: 'settings', title: 'Git settings' }],
+    },
+  }
+  const opts = { hostVersion: '2.6.0', hostNodeMajor: 20 }
+
+  it('resolves panels and qualifies local ids', () => {
+    const r = validateManifest(v2, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.panels).toEqual([
+      expect.objectContaining({ id: 'com.example.git.git', title: 'Git', location: 'chat.overlay' }),
+    ])
+    expect(r.contributions?.headerChips).toEqual([
+      expect.objectContaining({ id: 'com.example.git.git', panelId: 'git', title: 'Git' }),
+    ])
+  })
+
+  it('resolves importers and settings pages', () => {
+    const r = validateManifest(v2, opts)
+    expect(r.contributions?.transcriptImporters.map((c) => c.id)).toEqual(['com.example.git.claude-cli'])
+    expect(r.contributions?.settingsPages.map((c) => c.id)).toEqual(['com.example.git.settings'])
+  })
+
+  it('accepts a server-only importer without a client module', () => {
+    const r = validateManifest({
+      ...v2,
+      runtime: { service: 'dist/service.mjs' },
+      contributes: { transcriptImporters: v2.contributes.transcriptImporters },
+    }, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.transcriptImporters).toHaveLength(1)
+  })
+
+  it('requires both transcript permissions when adoptOnResume is on', () => {
+    const importer = { ...v2.contributes.transcriptImporters[0], adoptOnResume: true }
+    const r = validateManifest({
+      ...v2,
+      permissions: [],
+      contributes: { transcriptImporters: [importer] },
+    }, opts)
+    expect(r.ok).toBe(false)
+    expect(r.errors.join()).toContain("requires permission 'sessions.transcript.read'")
+  })
+
+  it('rejects an unknown or duplicated root', () => {
+    const base = v2.contributes.transcriptImporters[0]
+    for (const roots of [['unknown.root'], ['claude.projects', 'claude.projects']]) {
+      const r = validateManifest({
+        ...v2,
+        contributes: { transcriptImporters: [{ ...base, roots }] },
+      }, opts)
+      expect(r.ok).toBe(false)
+    }
+  })
+
+  it('rejects a header chip pointing at an undeclared panel', () => {
+    const r = validateManifest(
+      { ...v2, contributes: { ...v2.contributes, headerChips: [{ id: 'git', title: 'Git', panelId: 'missing' }] } },
+      opts,
+    )
+    expect(r.ok).toBe(true) // drops the chip; diagnostics carry the reason
+    expect(r.warnings.join()).toContain('must reference a panel')
+    expect(r.contributions?.headerChips).toEqual([])
+  })
+
+  it('rejects v2 points on a v1 manifest', () => {
+    const r = validateManifest({ ...v2, manifestVersion: 1, runtime: { service: 'dist/service.mjs' } }, opts)
+    expect(r.ok).toBe(false)
+    expect(r.errors.join()).toContain('requires manifestVersion 2')
+  })
+
+  it('rejects v2 points without a client runtime', () => {
+    const r = validateManifest({ ...v2, runtime: { service: 'dist/service.mjs' } }, opts)
+    expect(r.ok).toBe(false)
+    expect(r.errors.join()).toContain('requires runtime.client')
+  })
+
+  it('rejects an unknown panel location', () => {
+    const r = validateManifest(
+      { ...v2, contributes: { ...v2.contributes, panels: [{ id: 'git', title: 'Git', location: 'chat.tab' }] } },
+      opts,
+    )
+    expect(r.warnings.join()).toContain('unknown location')
+    expect(r.contributions?.panels).toEqual([])
   })
 })

@@ -137,12 +137,19 @@ function coerceRecord(raw: unknown, fallbackId: string): AppPluginRecord | null 
 
 /** Coerce a raw `source` into a trusted record source. Accepts both `local`
  *  and `marketplace` provenance; requires a valid `path` for both. The
- *  registry file is hand-editable, so re-validate every field. */
+ *  registry file is hand-editable, so re-validate every field. A record
+ *  written before the plugin store existed has no `mode`: it points straight
+ *  at the source directory (legacy), which boot still honours. */
 function coerceSource(source: Record<string, unknown> | undefined): AppPluginRecord['source'] | null {
   if (!source || typeof source !== 'object') return null
   const addedAt = typeof source.addedAt === 'number' ? source.addedAt : 0
+  const sourceDir = typeof source.sourceDir === 'string' ? source.sourceDir : undefined
+  const mode =
+    source.mode === 'store' || source.mode === 'dev-linked' || source.mode === 'legacy'
+      ? source.mode
+      : 'legacy'
   if (source.type === 'local' && typeof source.path === 'string') {
-    return { type: 'local', path: source.path, addedAt }
+    return { type: 'local', path: source.path, mode, sourceDir, addedAt }
   }
   if (
     source.type === 'marketplace' &&
@@ -150,7 +157,15 @@ function coerceSource(source: Record<string, unknown> | undefined): AppPluginRec
     typeof source.marketplaceId === 'string' &&
     typeof source.pluginName === 'string'
   ) {
-    return { type: 'marketplace', marketplaceId: source.marketplaceId, pluginName: source.pluginName, path: source.path, addedAt }
+    return {
+      type: 'marketplace',
+      marketplaceId: source.marketplaceId,
+      pluginName: source.pluginName,
+      path: source.path,
+      mode,
+      sourceDir,
+      addedAt,
+    }
   }
   return null
 }

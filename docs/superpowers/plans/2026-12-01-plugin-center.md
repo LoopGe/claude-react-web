@@ -104,26 +104,36 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
 目标：把「Claude 兼容」从散落引用收成一个模块边界，为 Phase 4 的拔取准备好干净的切口。**不改变任何行为**。
 
 - 0a **清点与建模块**：新增 `server/compat/claude-compat.ts`（边界门面），把四簇引用收进来：
-  1. 配置目录：`server/claude-config-dir.ts`（`.claude/.config.json` 解析、override）
-  2. 命令/技能发现：`server/providers/native/commands.ts`（`.claude/commands/*.md`）；注意 `.claude/skills` 是**本应用自己的可写技能根**（Phase 4 的 CF-8d7e05 决定），不属于兼容面，别一起搬
-  3. 记忆兼容读：`server/providers/native-host-memory.ts`（CLAUDE.md / `.claude/mem`）
-  4. 会话格式：`history-reader.ts` CLI 分支、`native-adopt.ts`、`native-resumable-listing.ts`
-- 0b **门面只出接口不搬实现**：门面签名固定为 `readCompatConfig` / `listCompatCommands` / `readCompatMemory` / `convertCompatTranscript` / `listCompatResumable`，实现仍原地，由门面转发。目的：Phase 4 拔取时改动面=门面 + 一个实现文件。
-- 0c **冻结检查**：加一条守护测试 `server/compat/claude-compat.test.ts`，断言「这四个能力之外没有别处 import `native-adopt` / CLI 读取」——沿用 `server/sdk-tools/neutrality.test.ts` 的源码扫描式写法。
+  1. 配置目录：`server/claude-config-dir.ts`（`claudeConfigDir()` + `claudeUserConfigPath()` / `resolveClaudeUserConfigPath()` 的 `.config.json`→`.claude.json` 双序解析）；调用点 `providers/native/native-provider.ts:467`（命令用户根）、`mcp-routes.ts:61`（导入 CLI 的 `mcpServers`）
+  2. 命令发现：`server/providers/native/commands.ts` 的 `discoverCommands()`（`<cwd>/.claude/commands` + `<userRoot>/commands`，项目覆盖用户）；调用点 `native/native-session.ts:2552`。同文件的 `BUILTIN_COMMANDS` / `expandCommandBody` / `pluginCommandRows` 是中性目录，**不是**兼容面，留原地
+  3. 记忆兼容读：`server/providers/native-host-memory.ts` 的 `createMemoryReader()`（CLAUDE.md / `.claude/CLAUDE.md` / `CLAUDE.local.md` 链）；调用点 `native-host-adapters.ts:179`
+  4. 会话格式：`server/providers/native-adopt.ts`（`convertCliTranscript` / `adoptClaudeSessionToNative` / `adoptClaudeMetaToNativeIfPossible`；调用点 `session-manager.ts:2365`）+ `history-reader.ts` 的 **CLI 文件分支**（`findTranscriptFile` / `readLastUserPrompt` / `deleteTranscriptFile(s)` / `readTurnAnchorsFromDisk`）
+- **更正（对设计稿与本文初版）**：`server/providers/native-resumable-listing.ts` **不属于**兼容面——它头部注释写明枚举的是 `<stateDir>/native-sessions`（我们自己的 v3 日志），`native-provider.ts:540` 用它喂 picker 的 native 行，属核心。同理 `.claude` 是**双用途**目录（`.claude/skills` 是本应用的可写技能根、`.claude/worktrees` 是托管 worktree），所以边界只能按**能力**划，不能按目录划；门面也禁止 import `native-resumable-listing` / `session-log/*`。
+- 0b **门面只出接口不搬实现**：实现仍原地，门面只转发；命名以 `claudeCompat*` 收口（`claudeCompatConfigDir` / `claudeCompatUserConfigPath` / `resolveClaudeCompatUserConfigPath` / `discoverClaudeCompatCommands` / `createClaudeCompatMemoryReader` / `convertClaudeCompatTranscript` / `adoptClaudeCompatSession` / `adoptClaudeCompatMetaIfPossible` / `findClaudeCompatTranscript` / `readClaudeCompatLastPrompt` / `deleteClaudeCompatTranscript` / `deleteClaudeCompatTranscripts`）。初版列的 `listCompatResumable` **取消**（理由见上条更正）。目的：Phase 4 拔取时改动面=门面 + 一个实现文件。
+- 0c **冻结检查**：`server/compat/claude-compat.test.ts`，沿用 `server/providers/seam-neutrality.test.ts` 的源码扫描式写法（读源文本而非模块图，才抓得到 type-only import），钉四件事：① 门面的 import 集合精确等于导出的 `CLAUDE_COMPAT_MODULES`；② 全仓只有门面 import `native-adopt`；③ 读 CLI transcript 的五个符号，导入者精确等于白名单（这张表就是 Phase 4 的收窄清单，搬一个删一行）；④ 门面不 import `native-resumable-listing` / `session-log/*`。
 
-验收：`npm run test:server` 全绿；`git grep -l "native-adopt" server | grep -v compat` 只剩白名单；无任何用户可见变化。
+验收：`npm run typecheck` 五套 tsc 全绿；`server/compat` 与八个受影响测试文件全绿（1266 passed / 1 skipped）；`git grep -n "from .*native-adopt" server` 只剩 `compat/` 与其自身测试；零用户可见变化。
 
 风险：门面转发容易变成「多一层不动脑子的转调」。判定标准是 Phase 4 能用门面一句话切掉实现——过不了这条就不算做完。
 
 ### Phase 1 — manifest v2 + runtime v2 + store + consent（本期最大的一块）
 
-目标：一条 v2 插件能从「检查」走到「进程内激活」，translator 迁过来，v1 子进程运行时下线。
+目标：一条 v2 插件能从「检查」走到「进程内激活」，三个内置插件迁过来（1e/1f），再由 1g 让 v1 子进程运行时下线。
 
 - 1a **store 与安装语义**（D2）：`server/app-plugins/plugin-store.ts`（新，路径布局、复制、版本目录、回滚指针）；`app-plugin-manager.install` 改为 copy→校验→落记录；`source.path` 语义改为 `sourceDir`；`link` 模式标注 `dev-linked` 并只在开发者模式可见。记录形状变更要写迁移：老记录（指源目录）在启动时可原地继续用，但 UI 标「未落入 store，点修复」。
 - 1b **manifest v2**（`shared/app-plugins/manifest.ts`）：`manifestVersion: 2`，新增 `runtime.client`、`contributes.panels / headerChips / transcriptImporters / settingsPages`；v1 字段含义全部保留；`engines.pluginApi` 准备转必填。校验器（`shared/app-plugins/manifest-validator.ts`）与加载器（`server/app-plugins/manifest-loader.ts`）按新贡献点扩展（`when` 语法不变）。
 - 1c **服务端运行时 v2**（新 `server/app-plugins/runtime-v2/`）：进程内 ESM 加载器，`ctx` 由现有适配器拼装（`host/host-api.ts` 的 ai / storage / secrets / config / session / workspace / git / network 八个服务一一映射，v1 的 JSON-RPC 编解码消失，**参数校验与权限检查留在原处**）；`activate(ctx)` / `deactivate()`；激活抛错 → 错误边界 + 自动 `disabled` 并把错误上到列表（不拿 host 陪葬）；HMR 仅对 `dev-linked` 生效（watch → deactivate → activate）。
 - 1d **客户端运行时 v2**：`src/app-plugins/runtime/client-loader.ts`（新）：按 `runtime.client` 取 D3 路由的 bundle，`import()` 后调用默认导出的 `activate(hostApi)`；每个插件的界面节点包一层按 pluginId 的 error boundary（崩了只禁这一块的 surface 并提示）；host 侧提供 `plugin-api` 的 runtime 包（Phase 1 先用 `src/app-plugins/plugin-api.ts` 手写实现，Phase 5 抽成包）。
-- 1e **translator 迁移 + 子进程运行时退役**：`plugins/translator` 改 v2（服务端 `dist/service.mjs` 进程内；客户端把 `translate` 弹层搬进 `runtime.client`，不再由 host 渲染 plugin command result）；`plugin-process-manager` / `plugin-process` / `rpc-peer` 删除（保留 `shared/app-plugins/rpc-protocol.ts` 一版以防第三方 v1 插件，标注 deprecated）。停用 v1 之前必须先有「v1 插件在 v2 host 上的行为」：加载 v1 manifest → `incompatible` 且文案指向迁移文档。
+- 1e **translator 迁移**（已完成）：`plugins/translator` 改 v2（`manifestVersion: 2`，`version 2.0.0`，服务端 `dist/service.mjs` 进程内 `activate` + `commands.register('translate', …)`，`ctx.storage` / `ctx.ai` 经 `hostCaller` 适配回 `translate.mjs` 的 `callHost` 形状）。
+  - 偏差（有意，不是遗漏）：`translate` 弹层**仍由 host 的 `PluginCommandResultHost` 渲染**，没有搬进 `runtime.client`。原因：v2 客户端 bundle 是独立 ESM、由宿主 `fetch` 后 `import()`，拿不到 React，也拿不到 `invocationAnchors` / `useFloatingSurface` / `useOutsideMouseDown` 这套定位与焦点策略；1d 的 `PluginClientHostApi` 只有 `executeCommand` / `log`，没有 surface 挂载或结果渲染器注册。强行搬迁等于让插件自绘浮层，锚点跟随、降级居中、Esc/外部点击关闭全部要重做一遍。结论：把「客户端结果渲染器」留到 Phase 2 的 client surface（Panel/Chip 接线时一并设计），迁移阶段保持 host 渲染。
+  - 顺带修的真问题：Retry（`_skipCache`）在 v1 里把「跳过读缓存」和「不写缓存」绑成同一开关，导致重试拿到的新译文永远不落缓存。现拆成 `useCache`（写）与 `skipCacheRead`（跳过读），重试重新问模型并刷新缓存。
+- 1f **其余内置插件迁 v2**（已完成）：`system-stats` 与 `quota-monitor` 都改成 v2 服务模块。
+  - 新增 host 能力 `ctx.widgets.update(widgetId, payload)`（`runtime-v2/pool.ts` 的 `createWidgetSink`）：这是 v1 `app.event` 的 typed 替代，校验 widgetId 必须是本 manifest `contributes.widgets` 声明过的、payload 过 `parseStatGridPayload`、每插件 300 次/分钟；manager 把事件转发到同一条 `bus.emitPluginEvent`，所以 WS 帧、快照回放、客户端渲染全部不需要改。
+  - `quota-monitor`：`activate(ctx)` 从 `ctx.config.get()` 读配置，`brokerHttp` 改为走 `ctx.network.fetch`（manifest 的 hosts allowlist 仍由 `NetworkBroker` 执行）；`check` 命令注册在本地 slug；顺带修了并发竞态——手动 Check 撞上正在进行的首轮 poll 时会返回「No quota data yet」，现在 `pollOnce` 用 in-flight promise 合并，等待该轮结束。
+  - `system-stats`：同样接 `ctx.widgets.update`；抽出 `createSystemStatsService(collectOverride?)` 测试缝，硬件探针（`collect`/`pdh`/`sensor-cache`）仍由各自的注入式测试覆盖，service 测试只验「config 合并 → sampler → widgets」。
+  - 证据：`plugins/app-plugins-marketplace.json` 的三个内置插件现在全部 `manifestVersion: 2` 且 `pluginApi ^2.0.0`。
+
+- 1g **子进程运行时退役**（已完成）：`plugin-process-manager` / `plugin-process` / `rpc-peer` / `host/host-api.ts` / `host/session-adapter.ts` / `session-plugin-subscription` 及其测试已删除；`shared/app-plugins/rpc-protocol.ts` 保留一版并标 `DEPRECATED`，只用于识别第三方 v1 插件。manifest 校验器默认只接受 major 2，v1 直接产出 `incompatible` 并指向 `docs/app-plugins/migration-v2.md`；manager 只剩进程内池一条路径（`isRuntimeV2` 只看 `runtime.service`），`prepareForShutdown` 退化为 no-op。测试 fixture 的 `manifestVersion` 全部升到 2；v1 端到端用例随运行时一起删除。
 
 验收（逐条可测）：
 - 本地目录 `copy` 安装后删掉源目录，插件仍能启用并跑通一条命令；
@@ -131,18 +141,29 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
 - 同 id 装 v1.0 → v1.1 → 回滚到 v1.0，目录不重建、`installedVersion` 正确；
 - 无 `acceptTrust` 的 install 返回 400，且磁盘零变化；
 - inspect 与 install 之间改一个字节 → 409；
-- translator v2 在主流程/崩溃/禁用三种状态下都不影响聊天；
+- translator 以 v2 进程内激活跑通 `translate`（弹层仍由 host 渲染，见 1e 偏差），enable/disable 不进 v1 子进程池；
+- 三个内置插件（translator / system-stats / quota-monitor）都在 v2 池里激活过：有命令的跑通一条命令，有 widget 的推送过一次 payload，才允许删 v1 运行时；
+- v1 manifest 加载 → `incompatible`，错误文案指向迁移文档；
 - 旧记录（指源目录）能启动、能修复、不丢权限授予。
 
 风险：`host-api.ts` 的八个适配器是「过程序边界」设计的（例如 `network-broker` 的域名白名单），进程内化之后它们变成**建议性约定**。必须逐个写注记，并禁止任何文档把它们写成安全边界——这正是信任模型 B 的代价，写不清就会有人当它是沙箱。
 
 ### Phase 2 — Plugin Center 页面
 
-- 2a **统一入口**：侧栏头部新增 `Plugins` 按钮（`src/App.tsx:5531-5539` 那排同级），打开新的 overlay `plugin-center`（D5 第一步），页面 `src/components/PluginCenter/`（新）。GlobalSettingsModal / SettingsPanel 里的 `MarketplaceTab`、`AppPluginsTab` 移出去，两个宿主各留一行「Open Plugin Center」深链（否则老路径全断）。
-- 2b **Installed / Discover 两页**：Installed 分 bundled 组（开关=启用/禁用）与第三方组（卡片：图标、标题、描述、版本、来源、开关、更新徽标、配置、移除二次确认、错误卡）；Discover 走既有 marketplace 目录（`marketplace-routes.ts:169`、`:189`）；每插件一张设置页（`settingsPages`），声明式 `configuration` 仍在，两者并在同一卡片内分层。
-- 2c **Add plugin**：inspect-first 对话框（D7）：git URL / 本地路径 → 展示 manifest 要点 + 权限清单 + 长描述 → 信任告知（全信任语义的原话，不能写成「沙箱内运行」）→ 安装日志 → 失败回滚 → 「立即启用」。
+- 2a **统一入口**（已完成）：侧栏头部新增 `Plugins` 按钮（`IconLayers`），打开新的 `PluginCenterModal`（`src/components/PluginCenter/`，lazy + `useExitPresence`），两个 pane：Installed / Discover。`AppPluginsTab` 增加 `showMarketplace` 开关，Plugin Center 的 Installed 不再内嵌市场区；Discover 直接复用 `AppPluginMarketplaceSection`。Global Settings 的 `app-plugins` tab 降级为一行「Open Plugin Center」深链（点按先关 Settings 再开 Center）；`AppPluginsTab` 的 `saveAllRef` 从 GlobalSettingsModal 的合并保存里摘出，改由 Plugin Center 自己的 Save 按钮 flush。
+  - 偏差（有意）：overlay union（D5）没有扩一个 `plugin-center` kind——这个入口是全局模态，不锚定某个 panel；塞进 per-panel union 反而要伪造 sessionId。等 Phase 3 做插件 panel 时再按 D5 放宽 union。
+  - 偏差（有意）：Claude 插件市场 `MarketplaceTab` 仍留在 Global Settings，等 2d 与 MCP 区一起收进 Plugin Center；本期只搬 App Plugins。
+- 2b **Installed / Discover 两页**（已完成）：Installed 拆 Bundled / Third-party 两组（`AppPluginClientInfo.bundled`，由 launcher 的 `BUNDLED_PLUGIN_IDS` 判定，旧记录也能正确归类）。卡片：图标、标题、描述、id/版本、来源（Store copy / Developer link / Legacy location）、publisher、运行时状态与文件状态、启用开关（role=switch，兼容性阻止启用）、Configure 展开、第三方 Remove 二次确认（可选删除插件数据）、坏插件的 danger 边框 + `role=alert` 错误卡。Bundled 不提供 Remove（语义 = 只能禁用，文件随 app 升级替换）。
+  - 偏差（有意）：卡片不做 update badge —— app plugin 目前没有版本检查/更新源（marketplace 的 Update 只覆盖 Claude 插件），显示一个假徽标会误导。
+  - 偏差（有意）：`settingsPages` 目前只作为声明信息列在 Contributions；v2 client 运行时还没有页面渲染器，声明式 `configuration` 仍是唯一可编辑设置。等 client contribution 渲染落地后再接真正的 per-plugin settings page。
+- 2c **Add plugin**（已完成）：`PluginCenter` 头部的 Add plugin 打开 inspect-first 对话框（`src/components/PluginCenter/PluginInstallDialog.tsx`）：本地目录路径 / Browse → `POST /app-plugins/inspect` 只读预览（manifest 名称/id/版本/描述、权限清单含 scope、贡献点计数、warnings/errors、已安装同 id 提示）→ 全信任告知（「run inside the app process with full trust … without a sandbox」，不含「沙箱内运行」字样）→ `POST /app-plugins/install` 必须带 `consent:{acceptTrust:true}`（缺省 400）→ 安装日志 → 「Enable after install」立即启用 → registry refresh，不重启即出现在 Installed。
+  - 安装输入框从 `AppPluginsTab` 移除（避免两条安装路径），安装入口只在 Plugin Center。
+  - 偏差（有意）：本期只支持本地目录。git URL 需要 clone 流程与来源记录，服务端 `InstallSource` 目前没有 git 分支，硬加一个「git URL」输入框会假装支持；等 clone/来源能力落地再补。
+  - 偏差（有意）：granted 子集能力已在 REST 落地（`consent.granted`），但对话框只走全量声明授权，不做逐项勾选；逐项授权 UI 留到权限清单交互设计确定后。
 - 2d **Claude 市场与 MCP 区**：复用同一套行/卡片语言，操作仍走各自路由；`MarketplaceUpdateButton` 的「Update = sync upstream」语义保持。
-- 2e **接线 `PluginContributionSlot`**：`chat.header`、`chat.composer`、`sidebar.footer` 三处真正挂上（今天是死代码）。顺带把 `sidebar.footer` 的样式与 `statusIndicators` 的角落位置定死（系统插件与插件贡献在同一角落，谁在上谁在下要有确定规则）。
+- 2e **接线 `PluginContributionSlot`**（已完成）：三个 action 槽全部挂上——`chat.header` 在 `ChatPanel` 面板头（原有接线保留）、`chat.composer` 在 `Composer` 底部工具条（attach 之后、任务/终端之前，`session` 由 `Chat` 传入以支持 session `when` 与命令上下文）、`sidebar.footer` 在侧栏底部新的 `SidebarPluginFooter`。侧栏 footer 的角落规则定死：**`sidebar.footer` 动作在上，`global.bottomLeft` 系统 widget（system-stats / quota-monitor）在下**；动作行独占一条 padding + 顶部分隔线，widget 保留自身分隔线，按钮超长省略。所有贡献点统一按 `order` → `pluginId` → 贡献 id 排序（`filterContributions`），启用/禁用插件不会打乱已有行。`PluginStatusIndicator` 接到 `WorkingBubble`：插件图片替换 working-bar 最左侧的圆点 + 文案（“角落”），计时/速率/子 agent 区不动；等待与 idle 状态不接受覆盖。命令执行只保留一个槽位级 busy 态，且**只有带 anchor 的调用才弹 loading popover**——之前全局/侧栏命令会在视口左上角凭空出现“Translating…”卡片。
+  - 偏差（有意）：`statusIndicators` 是替换 working indicator，不是侧栏 footer 的一行状态；footer 的“系统插件”指 `global.bottomLeft` widget。两者不在同一个 DOM 容器里，但“谁上谁下”的规则已按上述固定并写进 `SidebarPluginFooter` 注释。
+  - 偏差（有意）：`chat.composer` 的 action 不拿到消息选区 anchor，因此弹窗类命令以页面为中心显示；需要锚点的 message-selection 命令继续走 `Chat` 自己的右键菜单链路。
 
 验收：Settings 里不再有插件管理入口（只有深链）；装一个第三方插件不重启 app 即出现在列表并可启用；坏插件显示错误卡且不影响其他插件；侧栏 footer 能显示第三方动作且点击执行命令；刷新页面后贡献点仍在。
 
@@ -162,7 +183,7 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
 
 - 4a `transcriptImporters` 贡献点：`list()`（label + 行数据）与 `convert(lines)` → v3 事件；核心校验每条事件并独占写入（插件永不直接写 session log，这条是正确性不变式，不是信任约束）；
 - 4b 拔取（依赖 Phase 0 门面）：Phase 0 门面实现换成插件委托，核心只保留校验与写入；
-- 4c picker 链完整性：`listResumable` → 选择 → adopt → 删除恢复（`native-resumable-listing` 的 `listResumable` / 删除恢复、`session-manager.listResumable` 的合并与去重）整链搬走；禁用插件后 picker 不再列 CLI 会话，**已转换的会话是标准 v3 日志，永久可用**（无孤儿）；
+- 4c picker 链完整性：**Claude CLI 行**（`session-manager.listResumable` 的 CLI 分支 + `readHistorySnapshot` 的 CLI 源）→ 选择 → adopt → 删除恢复整链搬走；`native-resumable-listing`（`<stateDir>/native-sessions` 的 native 行）**留在核心**——那是本应用自己的存储，不是兼容面。禁用插件后 picker 不再列 CLI 会话，**已转换的会话是标准 v3 日志，永久可用**（无孤儿）；
 - 4d 回滚开关：一个 config flag `compat.inProcess`（默认插件路径），出问题能切回核心路径一版，稳定后再删。
 
 验收：禁用插件 → CLI 会话从 picker 消失、已转换会话仍能打开与继续；启用 → 与现在的行为逐字节一致（用 `native-adopt.test.ts` 的既有断言跑插件路径）；转换失败仍是 lossless-by-refusal（不改写源文件）。

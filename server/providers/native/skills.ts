@@ -74,10 +74,11 @@ export type NativeSkillInvocationView = NativeSkillView & {
 export class NativeSkillCatalog {
   private readonly cwd: string | undefined
   private readonly skillPort: NativeSkillPort
-  /** Per-session plugin subset forwarded to the port's discovery; the catalog
-   *  itself never resolves plugins (that stays host-side behind the port).
-   *  Seeded at spawn; `setEnabledPlugins` replaces it on a live toggle. */
-  private enabledPlugins: string[] | undefined
+  /** The contributed skill records for this session (composed by the host's
+   *  contribution sources). The catalog never resolves third-party content
+   *  itself; the port applies the writable-root dedupe. Replaced by the
+   *  session before each reload. */
+  private contributedSkills: readonly SkillRecord[] = []
   /** Spawn `Options.skills`. `undefined` keeps the CLI default: every skill
    *  listed by name only. */
   private policy: string[] | 'all' | undefined
@@ -90,10 +91,9 @@ export class NativeSkillCatalog {
    *  its resolved context window. The default holds until the first resolve. */
   private listingBudget = DEFAULT_LISTING_BUDGET_TOKENS
 
-  constructor(cwd: string | undefined, skillPort: NativeSkillPort, enabledPlugins?: string[]) {
+  constructor(cwd: string | undefined, skillPort: NativeSkillPort) {
     this.cwd = cwd
     this.skillPort = skillPort
-    this.enabledPlugins = enabledPlugins
   }
 
   /** Store the spawn policy. Does not touch discovered skills — state is
@@ -102,11 +102,11 @@ export class NativeSkillCatalog {
     this.policy = Array.isArray(skills) ? [...skills] : skills
   }
 
-  /** Replace the per-session plugin subset (a live toggle). The next
-   *  `reload()` forwards it to the port; discovered entries are untouched
-   *  until then, same lazy contract as `configure`. */
-  setEnabledPlugins(enabledPlugins: string[] | undefined): void {
-    this.enabledPlugins = enabledPlugins
+  /** Replace the contributed skill set for the NEXT reload (the session feeds
+   *  it from the same contribution snapshot as its command pass). Discovered
+   *  entries are untouched until then, same lazy contract as `configure`. */
+  setContributionSkills(skills: readonly SkillRecord[]): void {
+    this.contributedSkills = skills
   }
 
   /** Replace the override layer (a `Settings.skillOverrides` snapshot).
@@ -125,7 +125,7 @@ export class NativeSkillCatalog {
   /** Re-read every skill root and cache each valid skill's body. */
   async reload(): Promise<void> {
     const generation = ++this.nextGeneration
-    const { skills } = await this.skillPort.listSkills(this.cwd, this.enabledPlugins)
+    const { skills } = await this.skillPort.listSkills(this.cwd, this.contributedSkills)
     // The skill port's listSkills returns the four writable roots in dedup
     // order — agents-user, user, agents-project, project — so a later record
     // wins: project .claude > project .agents > user .claude > user .agents
@@ -165,7 +165,8 @@ export class NativeSkillCatalog {
    *  takes this after its discovery await so a later reload cannot mix a new
    *  prompt section or Skill-tool body with the invocation it already stored. */
   snapshot(policy?: readonly string[] | 'all'): NativeSkillInvocationView {
-    const snapshot = new NativeSkillCatalog(this.cwd, this.skillPort, this.enabledPlugins)
+    const snapshot = new NativeSkillCatalog(this.cwd, this.skillPort)
+    snapshot.contributedSkills = this.contributedSkills
     snapshot.overrides = { ...this.overrides }
     snapshot.entries = [...this.entries]
     snapshot.byName = new Map(this.byName)
