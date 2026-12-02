@@ -1,9 +1,13 @@
 import { useState } from 'react'
 import {
-  SDK_AGENT_PERMISSION_MODES,
   isSdkAgentPermissionMode,
   permissionModeList,
 } from '../../../shared/agent-definitions'
+import {
+  PERMISSION_PRESETS,
+  canonicalModeForPreset,
+  presetForMode,
+} from '../../../shared/permission-modes'
 import { api } from '../../hooks/useApi'
 import type { StoredAgentDefinition } from '../../types'
 import { formatError } from '../../utils/format-error'
@@ -113,7 +117,9 @@ function fromDef(def: StoredAgentDefinition): FormState {
     skills: def.skills ?? [],
     model: def.model ?? '',
     effort: def.effort ?? '',
-    permissionMode: def.permissionMode ?? '',
+    permissionMode: def.permissionMode
+      ? canonicalModeForPreset(presetForMode(def.permissionMode))
+      : '',
     maxTurns: def.maxTurns === undefined ? '' : String(def.maxTurns),
     background: def.background ?? false,
     omitClaudeMd: def.omitClaudeMd ?? false,
@@ -350,9 +356,9 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
         <label className="settings-field">
           <span>Permission mode</span>
           <select value={form.permissionMode} onChange={(e) => set('permissionMode', e.target.value)}>
-            <option value="">Default</option>
-            {SDK_AGENT_PERMISSION_MODES.map((o) => (
-              <option key={o} value={o}>{o}</option>
+            <option value="">Default (inherit)</option>
+            {PERMISSION_PRESETS.map((preset) => (
+              <option key={preset.id} value={preset.mode}>{preset.label}</option>
             ))}
           </select>
         </label>

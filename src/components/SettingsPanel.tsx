@@ -16,7 +16,11 @@ import { useSessionUsage } from '../hooks/useSessionUsage'
 import { useSyncedCommitDraft } from '../hooks/useSyncedCommitDraft'
 import { useModelOptions } from '../hooks/useModelOptions'
 import type { AgentInfo, McpServerConfigMeta, McpServerStatus, PermissionMode, Plugin, SessionInfo, SessionSkillOverride, SkillFrontmatter, SlashCommand } from '../types'
-import { PERMISSION_MODES } from '../types'
+import {
+  PERMISSION_PRESETS,
+  canonicalModeForPreset,
+  presetForMode,
+} from '../../shared/permission-modes'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
 import { skillScopePrecedence, type SkillRecord } from '../../shared/skills'
@@ -52,7 +56,6 @@ import { useSkillPreview } from '../hooks/useSkillPreview'
 import { useSkillList } from '../hooks/useSkillList'
 import ToolsTab from './tools/ToolsTab'
 import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
-import { permissionModeShortLabel } from './permission-mode-display'
 import { providerDescription, providerLabel } from '../utils/provider-display'
 
 // MarketplaceTab and McpInstaller are heavy modal-within-modal
@@ -1173,13 +1176,13 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           <select
             id={panelUid + '-permission-mode'}
             className="select"
-            value={session.permissionMode ?? 'default'}
+            value={canonicalModeForPreset(presetForMode(session.permissionMode))}
             onChange={(e) => void changePermissionMode(e.target.value as PermissionMode)}
             disabled={busy || session.terminated}
           >
-            {PERMISSION_MODES.map((m) => (
-              <option key={m} value={m}>
-                {permissionModeShortLabel(m)}
+            {PERMISSION_PRESETS.map((preset) => (
+              <option key={preset.id} value={preset.mode}>
+                {preset.label}
               </option>
             ))}
           </select>

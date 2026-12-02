@@ -96,14 +96,13 @@ describe('AgentDefinitionForm', () => {
     expect(validateAgentDefinition({ ...base, permissionMode: 'auto' })).toBeNull()
   })
 
-  it('permission-mode select offers SDK modes only (no disabled)', () => {
+  it('permission-mode select offers the three presets (no legacy modes)', () => {
     render(<AgentDefinitionForm onSaved={() => {}} onCancel={() => {}} />)
     const select = screen.getByLabelText(/permission mode/i)
     const values = Array.from(select.querySelectorAll('option')).map((o) => o.value)
-    expect(values).toContain('dontAsk')
-    expect(values).toContain('auto')
+    expect(values).toEqual(['', 'default', 'auto', 'bypassPermissions'])
+    expect(values).not.toContain('dontAsk')
+    expect(values).not.toContain('acceptEdits')
     expect(values).not.toContain('disabled')
-    // Empty option is the "Default" sentinel the form omits from the payload.
-    expect(values).toContain('')
   })
 })

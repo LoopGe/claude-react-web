@@ -43,11 +43,17 @@ import { basenameOf, initialOf } from '../utils/paths'
 import { ProjectPopover } from './ProjectPopover'
 import { IconCheck, IconSparkles, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask } from './icons/ToolIcons'
 import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
-import { PermissionModeIcon, permissionModeLabel, permissionModeShortLabel } from './permission-mode-display'
+import { PermissionModeIcon, permissionModeLabel } from './permission-mode-display'
+import {
+  PERMISSION_PRESETS,
+  canonicalModeForPreset,
+  presetForMode,
+  type PermissionPresetId,
+} from '../../shared/permission-modes'
 import type { EffortLevel, PermissionMode, SessionInfo, SlashCommand, ThinkingDisplay, ThinkingSetting } from '../types'
 import type { Skin } from '../utils/theme'
 import type { ClearSessionOptions, SettingsTabName } from '../local-commands'
-import { PERMISSION_MODES, EFFORT_LEVELS, DEFAULT_EFFORT_LEVEL } from '../types'
+import { EFFORT_LEVELS, DEFAULT_EFFORT_LEVEL } from '../types'
 import type { GitStatus } from '../../shared/git-types'
 import type { MessageJumpTarget } from '../../shared/message-jump'
 import type { GlobalPrefs } from '../types/config'
@@ -613,8 +619,11 @@ export const ChatPanel = memo(function ChatPanel({
     ).finally(() => setModelSwitchLabel(null))
   }
 
-  const commitPermissionMode = (mode: PermissionMode) => {
-    if (mode === (session.permissionMode ?? 'default')) return
+  const commitPermissionMode = (preset: PermissionPresetId) => {
+    // Compare by projection: opening a legacy session on acceptEdits and
+    // picking Auto is a no-op, not a pointless write.
+    if (preset === presetForMode(session.permissionMode)) return
+    const mode = canonicalModeForPreset(preset)
     commitWithRollback(
       session,
       `/sessions/${session.id}/permission-mode`,
@@ -1142,10 +1151,12 @@ export const ChatPanel = memo(function ChatPanel({
               y={permMenu.y}
               placement="above"
               onClose={() => setPermMenu(null)}
-              items={PERMISSION_MODES.map((m) => ({
-                label: permissionModeShortLabel(m),
-                icon: (session.permissionMode ?? 'default') === m ? <IconCheck size={14} /> : ' ',
-                onClick: () => commitPermissionMode(m),
+              items={PERMISSION_PRESETS.map((preset) => ({
+                label: preset.label,
+                description: preset.description,
+                icon: <PermissionModeIcon mode={preset.mode} size={18} />,
+                checked: presetForMode(session.permissionMode) === preset.id,
+                onClick: () => commitPermissionMode(preset.id),
               }))}
             />
           )}

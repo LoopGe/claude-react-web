@@ -359,23 +359,26 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     expect(stored).not.toContain('recent-model-a')
   })
 
-  it('shows permission modes as human labels with icons, no search box', async () => {
+  it('offers exactly the three permission presets, defaulting to Auto', async () => {
     const onSubmit = vi.fn()
     render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    expect(permTrigger().textContent).toContain('Default (ask)')
+    expect(permTrigger().textContent).toContain('Ask when needed')
 
     fireEvent.click(permTrigger())
     expect(document.querySelector('.field-picker-search')).toBeNull()
     const texts = fieldItems().map((el) => el.textContent)
-    expect(texts.some((t) => t?.includes('Auto-accept edits'))).toBe(true)
-    expect(texts.some((t) => t?.includes('Plan mode'))).toBe(false)
-    // Raw enum values must not be the visible labels.
+    expect(texts.some((t) => t?.includes('Always ask'))).toBe(true)
+    expect(texts.some((t) => t?.includes('Ask when needed'))).toBe(true)
+    expect(texts.some((t) => t?.includes('Allow everything'))).toBe(true)
+    expect(texts.some((t) => t?.includes('Only risky actions ask for confirmation'))).toBe(true)
+    expect(texts.some((t) => t?.includes('Auto-accept edits'))).toBe(false)
+    expect(texts.some((t) => t?.includes('Lockdown'))).toBe(false)
     expect(texts.some((t) => t?.trim() === 'bypassPermissions')).toBe(false)
-    expect(texts.some((t) => t?.includes('Bypass (allow all)'))).toBe(true)
+    expect(fieldItems().length).toBe(3)
 
-    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('Auto-accept edits'))!)
+    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('Allow everything'))!)
     const form = await clickCreate(onSubmit)
-    expect(form.permissionMode).toBe('acceptEdits')
+    expect(form.permissionMode).toBe('bypassPermissions')
   })
 
   it('lists groups with capacity and submits the chosen group', async () => {
@@ -665,7 +668,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     expect(form.agent).toBeUndefined()
     // …and reverted, not leaked into the create payload.
     expect(form.model).toBe(baseProps.defaults.model)
-    expect(form.permissionMode).toBe('default')
+    expect(form.permissionMode).toBe('auto')
   })
 
   it('keeps a manual model pick when the agent is later deselected', async () => {

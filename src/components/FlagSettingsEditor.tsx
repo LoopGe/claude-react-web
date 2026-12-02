@@ -6,7 +6,7 @@
 // tab switch and serialises structured changes back on every edit.
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { PERMISSION_MODES } from '../types'
+import { SDK_PERMISSION_MODES } from '../../shared/permission-modes'
 import { IconX } from './icons/ToolIcons'
 
 interface Props {
@@ -233,7 +233,7 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
                 onChange={(e) => handleDefaultModeChange(e.target.value)}
                 disabled={disabled}
               >
-                {PERMISSION_MODES.map((m) => (
+                {SDK_PERMISSION_MODES.map((m) => (
                   <option key={m} value={m}>{m}</option>
                 ))}
               </select>

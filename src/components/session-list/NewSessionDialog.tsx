@@ -5,12 +5,18 @@ import { ProjectPicker } from './ProjectPicker'
 import { FieldPicker } from '../FieldPicker'
 import type { FieldPickerOption } from '../FieldPicker'
 import { IconX, IconPencil } from '../icons/ToolIcons'
-import { PermissionModeIcon, permissionModeLabel } from '../permission-mode-display'
+import { PermissionModeIcon, permissionModeLabel, permissionPresetDescription } from '../permission-mode-display'
+import {
+  DEFAULT_NEW_SESSION_PERMISSION_MODE,
+  PERMISSION_PRESETS,
+  canonicalModeForPreset,
+  presetForMode,
+} from '../../../shared/permission-modes'
 import { api } from '../../hooks/useApi'
 import { useRecentCwds, useRecentModels } from '../../hooks/useRecentItems'
 import type { McpServerConfigMeta, NewSessionForm, PermissionMode, SessionGroup } from '../../types'
 import { parseTaskBudgetInput } from '../../../shared/session-info'
-import { PERMISSION_MODES, EFFORT_LEVELS } from '../../types'
+import { EFFORT_LEVELS } from '../../types'
 import { useExitPresence } from '../../hooks/useExitPresence'
 import { useAgentDefinitions } from '../../hooks/useAgentDefinitions'
 import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
@@ -80,7 +86,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   // default-session path. Plugins (agent extensions) and plugin-skill
   // discovery are functional on native, so the plugin picker is never locked.
   const [model, setModel] = useState<string>(defaults.model ?? '')
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>('default')
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(DEFAULT_NEW_SESSION_PERMISSION_MODE)
   const [systemPrompt, setSystemPrompt] = useState('')
   const [title, setTitle] = useState('')
   // Seed the group picker with the pre-targeted group (if any) BUT only when
@@ -152,11 +158,12 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       setModel(def.model)
     }
     if (def.permissionMode) {
+      const presetMode = canonicalModeForPreset(presetForMode(def.permissionMode))
       agentPrefillsRef.current.set('permissionMode', {
         before: permissionMode,
-        after: def.permissionMode,
+        after: presetMode,
       })
-      setPermissionMode(def.permissionMode as PermissionMode)
+      setPermissionMode(presetMode)
     }
     if (def.effort != null && def.effort !== '') {
       const e = String(def.effort)
@@ -284,12 +291,13 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
 
   const permissionOptions: FieldPickerOption[] = useMemo(
     () =>
-      PERMISSION_MODES.map((m) => ({
-        key: m,
-        label: permissionModeLabel(m),
-        icon: <PermissionModeIcon mode={m} size={14} />,
-        selected: m === permissionMode,
-        onSelect: () => setPermissionMode(m),
+      PERMISSION_PRESETS.map((preset) => ({
+        key: preset.id,
+        label: preset.label,
+        sub: permissionPresetDescription(preset.mode),
+        icon: <PermissionModeIcon mode={preset.mode} size={18} />,
+        selected: preset.id === presetForMode(permissionMode),
+        onSelect: () => setPermissionMode(canonicalModeForPreset(preset.id)),
       })),
     [permissionMode],
   )

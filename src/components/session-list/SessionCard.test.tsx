@@ -126,7 +126,7 @@ describe('SessionCard single-line layout', () => {
       expect(hover?.textContent).toContain('Live')
       // The badge hints folded into the card (no nested Tooltip bubbles).
       expect(hover?.textContent).toContain('Provider: Native in-process')
-      expect(hover?.textContent).toContain('Permission mode: Default (ask)')
+      expect(hover?.textContent).toContain('Permission mode: Always ask')
       // The row itself no longer carries the native title.
       expect(container.querySelector('.session-item-title > span[title]')).toBeNull()
     } finally {
@@ -209,7 +209,7 @@ describe('SessionCard single-line layout', () => {
     const { container } = render(<SessionCard {...baseProps} />)
     const badge = container.querySelector('.session-item-mode-badge')
     expect(badge).not.toBeNull()
-    expect(badge?.getAttribute('aria-label')).toBe('Permission mode: Default (ask)')
+    expect(badge?.getAttribute('aria-label')).toBe('Permission mode: Always ask')
   })
 })
 
