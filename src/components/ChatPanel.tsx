@@ -24,6 +24,8 @@ import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { dndData, panelDropHint, pointerOnlyListeners } from '../dnd/payload'
 import { useActiveDrag } from '../dnd/active-drag'
 import { useGitStatus } from '../hooks/useGitStatus'
+import { PluginHeaderChipSlot } from '../app-plugins/PluginHeaderChipSlot'
+import { isPluginGitPanelEnabled } from '../app-plugins/gitPanelPluginFlag'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { usePermissionChannel } from '../hooks/usePermissionChannel'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -378,6 +380,25 @@ export const ChatPanel = memo(function ChatPanel({
   // (New Session, ChatPanel relocation, Skills tab) converges on one list.
   const { recents: recentCwds, remember: rememberCwd, forget: forgetCwd } = useRecentCwds()
   const [cwdPickerOpen, setCwdPickerOpen] = useState(false)
+  // Phase-F dual-run: plugin-contributed overlays live beside the core ones.
+  // ChatPanel owns the local selection because the panel is scoped to this
+  // chat; opening any core overlay closes it (and vice versa via App's union).
+  const [pluginPanel, setPluginPanel] = useState<{ pluginId: string; panelId: string } | null>(null)
+  const pluginGitSurface = useMemo(() => isPluginGitPanelEnabled(), [])
+  const openPluginPanel = (pluginId: string, panelId: string) => {
+    onCloseSettings()
+    onCloseGitPanel()
+    onCloseTasksPanel()
+    onCloseSearch()
+    onCloseTerminal()
+    onCloseWorktree()
+    setPluginPanel({ pluginId, panelId })
+  }
+  useEffect(() => {
+    if (settingsOpen || gitPanelOpen || tasksPanelOpen || searchOpen || terminalOpen || worktreeOpen) {
+      setPluginPanel(null)
+    }
+  }, [settingsOpen, gitPanelOpen, tasksPanelOpen, searchOpen, terminalOpen, worktreeOpen])
   const handleSelectCwd = (path: string) => {
     // Record only after the relocation lands — a failed PATCH must not
     // pollute the shared recents list with a dead path.
@@ -1307,11 +1328,16 @@ export const ChatPanel = memo(function ChatPanel({
                 no longer competes with the row-1 badges. Hidden when the
                 cwd isn't a git repo or while the status fetch is still
                 settling (no data yet). */}
-            {gitStatus.data && gitStatus.data.isRepo === true && (
-              <ChatPanelGitChip
-                status={gitStatus.data}
-                onOpen={() => onOpenGitPanel(session.id)}
-              />
+            {pluginGitSurface ? (
+              <PluginHeaderChipSlot session={session} panelId="git" onOpen={openPluginPanel} />
+            ) : (
+              gitStatus.data &&
+              gitStatus.data.isRepo === true && (
+                <ChatPanelGitChip
+                  status={gitStatus.data}
+                  onOpen={() => onOpenGitPanel(session.id)}
+                />
+              )
             )}
             {/* Worktree chip — the agent is isolating work in a worktree
                 opened by EnterWorktree (not yet exited). Distinguishes a
@@ -1386,6 +1412,8 @@ export const ChatPanel = memo(function ChatPanel({
             onCloseSettings={onCloseSettings}
             gitPanelOpen={gitPanelOpen}
             onCloseGitPanel={onCloseGitPanel}
+            pluginPanel={pluginPanel}
+            onClosePluginPanel={() => setPluginPanel(null)}
             tasksPanelOpen={tasksPanelOpen}
             onCloseTasksPanel={onCloseTasksPanel}
             onOpenTasksPanel={onOpenTasksPanel}

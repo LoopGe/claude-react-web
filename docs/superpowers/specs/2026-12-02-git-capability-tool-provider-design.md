@@ -1,6 +1,6 @@
 # Git 能力层与 Tool Provider 插件架构
 
-> 状态：Phase A–E 已实现；Phase F（GitPanel 抽取）与 Phase G（开发者 SDK）待做
+> 状态：Phase A–E 已实现；Phase F 客户端插件与通用面板 runtime 已落地（默认仍走核心面板，feature flag 双跑）；Phase G（开发者 SDK）待做
 > 日期：2026-12-02
 > 范围：Git 服务拆分、完整 Host API、通用 Tool Provider 插件、`git-tools` 插件化、GitPanel 独立化
 > 非目标：把 Git 执行本身搬进插件；给插件暴露 `runGit`；本期实现所有代码
@@ -1069,6 +1069,35 @@ POST /worktree-prune
 - 更新计划文档与架构文档。
 
 ---
+
+### Phase F 实现记录（F.1，2026-12-03）
+
+本阶段把“插件面板”做成通用 runtime 能力，而不是 Git 特例：
+
+- `src/app-plugins/panel-registry.ts`：按 `(pluginId, localPanelId)` 注册 DOM mount；注册返回幂等 disposer；同插件替换不会误删新注册；`unregisterPlugin()` 在禁用、卸载、激活失败时清空 surface。
+- `PluginClientHostApi.registerPanel()`：client bundle 的唯一面板入口；host 负责 overlay chrome、生命周期与错误边界，插件只拿 container + session context。
+- `PluginPanelHost`：effect 内 mount，支持同步/异步 cleanup；session/cwd/panel 变化会重挂；未注册时显示诊断而非空白。
+- `PluginHeaderChipSlot`：按 manifest 的 `headerChips[].panelId` 过滤并打开对应 panel；chip 的 local id 与 resolver 生成的 qualified panel id 不混用。
+- `PluginRegistryProvider`：仅在 `enabled && compatible && hasClientRuntime` 时激活 client bundle；禁用、卸载、不兼容时 deactivate 并注销 panel。
+- `ChatPanel` / `Chat`：新增插件面板 overlay；打开插件面板会关闭核心 overlays，任一核心 overlay 打开也会清空插件面板。
+
+`plugins/git-panel`：
+
+- `manifestVersion: 2`，`runtime.client: dist/client.mjs`，`permissions: []`；
+- 贡献 `panels: [{ id: "git", location: "chat.overlay" }]` 与 `headerChips: [{ id: "git", panelId: "git" }]`；
+- bundle 自包含原生 DOM，不 import React、不 import `server/git`、不 import `git-tools`；
+- 所有读写走 `/api/sessions/:id/git/*`，与核心面板、Agent 工具共用同一 `GitGateway` 的校验、权限、confirm、写队列与广播；
+- 已覆盖 status、文件分组、逐文件 stage/unstage/discard/删除 untracked、逐文件 full diff、commit/amend、AI commit message、recent commits（文件列表 + 逐文件 commit diff）、branch/checkout/create、stash、pull/push/force push、merge/rebase abort、worktree list/remove/prune。
+
+默认入口仍是核心 `GitPanel`；`localStorage['crw.gitPanelSurface'] === 'plugin'` 时隐藏核心 Git chip、显示插件 header chip。保留双跑是为了先验证插件 surface 的真实浏览器行为，再删除核心内嵌面板。
+
+尚未达到 F.2 parity：键盘行选择/快捷键、commit 展开缓存、session-anchored “This session” diff、宿主 toast 集成、`git-snapshot` 推送刷新、worktree create。Phase H 的旧任意 cwd `/api/git/*` 删除也必须等这些项完成并切换默认入口后再做。
+
+验证：
+
+- `panel-registry`、`plugin-api`、`client-loader`、`PluginHeaderChipSlot`、`PluginPanelHost`、`git-panel` manifest/bundle、端到端挂载共 21 tests；
+- `tsc -p tsconfig.json --noEmit`、`tsc -p tsconfig.node.json --noEmit` 通过；
+- 定向 eslint 无 error。
 
 ## 11. 验收清单
 

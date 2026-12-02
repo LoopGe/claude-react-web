@@ -44,6 +44,7 @@ const log = createLogger('app-plugins')
  *  after the first pass. */
 const DEFAULT_INSTALLED_BUNDLED = [
   { id: 'claude-adoption.claude-react-web', pluginName: 'claude-adoption' },
+  { id: 'git-panel.claude-react-web', pluginName: 'git-panel' },
 ] as const
 const DEFAULTS_MARKER = 'default-installed.json'
 
@@ -1029,6 +1030,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       permissionRequired: diff.isEscalation || record.runtimeState === 'permission-required',
       bundled: BUNDLED_PLUGIN_IDS.has(record.id),
       compatible,
+      hasClientRuntime: !!m?.runtime?.client,
       sourceMode: record.source.mode,
       secretsBackend: 'none', // B2: 'plaintext' | 'keychain'
       contributions,
