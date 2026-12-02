@@ -35,6 +35,7 @@ import { useMentionCatalog } from '../hooks/useMentionCatalog'
 import { useMentionSources } from '../hooks/useMentionSources'
 import { useMentionSourceCandidates } from '../hooks/useMentionSourceCandidates'
 import type { AtPickerRow } from './at-picker-rows'
+import { sessionAtRow } from './at-picker-session-row'
 import type { QuoteCandidate } from './quote-candidates'
 import { useFileSearch, type FileSearchResult } from '../hooks/useFileSearch'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
@@ -468,27 +469,21 @@ export const Composer = memo(function Composer({
     return () => { cancelled = true }
   }, [atPickerOpen])
 
-  /** Session candidates: excluding the current one (self-reference buys nothing),
-   *  filtered locally by title/cwd. A quoted span or a trailing-slash drill is a
-   *  FILE scope, so sessions stay out of both. */
+  /** Session candidates: excluding the current one (self-reference buys nothing)
+   *  and side chats (a fork of a listed parent), filtered locally by title/cwd.
+   *  A quoted span or a trailing-slash drill is a FILE scope, so sessions stay
+   *  out of both. The status dot/label comes from the sidebar's own fold (see
+   *  sessionAtRow), so it can never disagree with the card. */
   const sessionAtRows = useMemo<AtPickerRow[]>(() => {
     if ((atQuoted && !atQuery.endsWith('/')) || atQuery.endsWith('/')) return []
     const q = atQuery.toLowerCase()
-    return (sessionRows ?? [])
-      .filter((s) => s.id !== sessionId)
-      .filter((s) =>
-        q === '' ||
-        (s.title ?? '').toLowerCase().includes(q) ||
-        (s.cwd ?? '').toLowerCase().includes(q))
-      .map((s) => {
-        const title = (s.title ?? '').trim()
-        return {
-          kind: 'session' as const,
-          id: s.id,
-          label: title !== '' ? title : `Session ${s.id.slice(0, 8)}`,
-          subtitle: s.cwd,
-        }
-      })
+    const rows: AtPickerRow[] = []
+    for (const s of sessionRows ?? []) {
+      if (q !== '' && !(s.title ?? '').toLowerCase().includes(q) && !(s.cwd ?? '').toLowerCase().includes(q)) continue
+      const row = sessionAtRow(s, sessionId)
+      if (row !== null) rows.push(row)
+    }
+    return rows
   }, [sessionRows, atQuery, atQuoted, sessionId])
 
   /** The typed-URL affordance (spec §5: sources with no candidate list still

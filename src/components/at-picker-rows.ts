@@ -1,4 +1,5 @@
 import type { FileSearchResult } from '../hooks/useFileSearch'
+import type { TabDotStatus } from '../utils/session-status'
 
 /** One row in the composer's `@` menu. Quotes, sessions, files and the typed-URL
  *  entry share one flat render order so the keyboard index has exactly one
@@ -14,7 +15,12 @@ import type { FileSearchResult } from '../hooks/useFileSearch'
 export type AtPickerRow =
   | { kind: 'quote'; id: string; label: string; subtitle: string; text: string }
   | { kind: 'url' }
-  | { kind: 'session'; id: string; label: string; subtitle?: string }
+  /** A session whose transcript the send path snapshots. `status` is the SAME
+   *  dot vocabulary the sidebar/tabs use (`tabDotStatus`: working / waiting /
+   *  err / dormant / ended, null = live & unmarked) and `statusText` its
+   *  matching sentence; both are affordances, never gates — a terminated
+   *  session's transcript is still a valid reference. */
+  | { kind: 'session'; id: string; label: string; subtitle?: string; status?: TabDotStatus; statusText?: string }
   /** An action mention candidate (phase 5.2). Typed-only: the row inserts its
    *  token (`@agent:…` / `$skill` / `@plugin:…`), never a chip. */
   | { kind: 'action'; action: 'agent' | 'skill' | 'plugin'; name: string }

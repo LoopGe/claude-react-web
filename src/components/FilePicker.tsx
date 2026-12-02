@@ -132,6 +132,9 @@ export default function FilePicker({
 
   const row = (r: AtPickerRow, i: number) => {
     const isDir = r.kind === 'file' && r.result.dir
+    // Only an INFORMATIVE sentence reaches this point (sessionAtRow drops the
+    // bare "Dormant"/"Live" ones), so it is always worth the space.
+    const sessionStatusText = r.kind === 'session' ? r.statusText ?? null : null
     const key = `file-picker:${r.kind}:${rowKey(r)}`
     return (
       <div
@@ -162,9 +165,20 @@ export default function FilePicker({
           </>
         ) : r.kind === 'session' ? (
           <>
+            {r.status !== undefined && (
+              <span
+                className={`session-status-dot status-${r.status}`}
+                role="img"
+                aria-label={r.statusText ?? r.status}
+              />
+            )}
             <IconMessageCircle size={14} aria-hidden />
             <span className="file-picker-name">{r.label}</span>
-            {r.subtitle && <span className="file-picker-subtitle">{r.subtitle}</span>}
+            {(sessionStatusText !== null || r.subtitle !== undefined) && (
+              <span className="file-picker-subtitle">
+                {[sessionStatusText, r.subtitle].filter((part) => part !== undefined && part !== null).join(' · ')}
+              </span>
+            )}
           </>
         ) : r.kind === 'action' ? (
           <>

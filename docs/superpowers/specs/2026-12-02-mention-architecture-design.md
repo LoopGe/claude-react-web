@@ -303,6 +303,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 6.3 | Duplicate payload refs dedupe in the collector, before the 3-ref quota | a repeated `@a.ts#L1-L2` is one ref and cannot starve a third distinct ref; a repeated plugin id costs one RPC |
 | 6.4 | Action catalogs filter by the target session's capability | no `@plugin:` group for a provider without plugin extensions; a chat with a plugin subset is not offered another plugin's skills; the skill cache is per `(cwd, subset)` |
 | 7.1 | Ranged file refs resolve against the session's known roots (cwd + add-dirs + a worktree's main checkout) | `@../lib/x.ts#L1-20` and `@../../../pkg.ts#L1` inject the slice; a path inside no root still fails open |
+| 7.2 | `@`-menu session rows carry the sidebar's status dot/label and drop side chats | a working session is visibly working before you pick it; a side-chat fork never appears twice |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -622,3 +623,16 @@ Where implementation disagrees with the text above, this section is authoritativ
   worktree's; each ref pays one realpath per root (≤3, in parallel). Import/select
   (`additionalDirectories`, `worktree`) is a projection concern, not a policy one: an add-dir does
   not widen what the session may EDIT, only what a mention may READ.
+- **Session-row status (phase 7.2).** The `@` menu used to render a session candidate as title + cwd,
+  which made a working session, a slept one and a terminated one indistinguishable. Rows now carry
+  the SAME status vocabulary as the sidebar card and header tabs — `tabDotStatus` (working / waiting
+  / err / dormant / ended, null for live-and-idle) plus its matching `statusLabel` sentence — via the
+  pure `sessionAtRow` helper, so the dot cannot disagree across surfaces and no fifth state set was
+  invented. Side chats (`parentId` set) are dropped: they are an ephemeral fork of a parent that is
+  already listed, so their transcript is a strict subset of an existing candidate. The status is an
+  affordance, never a gate: a terminated session is still pickable because its transcript is a valid
+  snapshot, and only the dot/label explains what the user is referencing.
+- **Known gaps (phase 7.2).** The session list is fetched once per composer lifetime on the first
+  `@`, so a row's status can lag a session that ended since; the send path re-resolves and the
+  envelope note stays authoritative (degraded / read-only indexes are still reported at payload time,
+  not in the menu). Zero-message sessions are still offered and resolve to "no readable text".
