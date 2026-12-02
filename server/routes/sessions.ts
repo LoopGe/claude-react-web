@@ -29,37 +29,10 @@ import { imagePayloadOfMessage } from '../../shared/user-frames.js'
 import { metrics } from '../metrics.js'
 import { TASK_RESULT_PAGE_MAX_CHARS } from '../../shared/tasks.js'
 import { splitMentionContext } from '../../shared/session-mention.js'
-import { type ActionCatalogs, type ActionMention } from '../../shared/mention-actions.js'
-import { withMentionContext } from '../session-reference.js'
-import {
-  composeMentionContext,
-  mayContainActionMention,
-  payloadFamilies,
-  rewriteActionBlocks,
-  rewriteActionText,
-  type PayloadFamily,
-} from '../mention-pipeline.js'
-import { fetchMentionCandidates, pluginMentionFamilies, type PluginMentionHost } from '../plugin-mentions.js'
-import { listSkills } from '../skills.js'
-import type { ScheduledSendContentBlock } from '../../shared/scheduled-send.js'
+import { createOutgoingMentions } from '../outgoing-message.js'
+import { fetchMentionCandidates, type PluginMentionHost } from '../plugin-mentions.js'
 
 const log = createLogger('http')
-
-/** Prepend the composed context to the FIRST text block, leaving every other
- *  block (images, files) untouched and in order. A content array with no text
- *  block gets one, so the context is never silently dropped. */
-function withContextInContent(
-  content: ScheduledSendContentBlock[],
-  context: string,
-): ScheduledSendContentBlock[] {
-  const first = content.findIndex((b) => b.type === 'text')
-  if (first < 0) return [{ type: 'text', text: context }, ...content]
-  return content.map((b, i) =>
-    i === first && b.type === 'text'
-      ? { type: 'text' as const, text: withMentionContext(context, b.text) }
-      : b,
-  )
-}
 
 /** Cumulative base64 image payload of one history page. */
 function recordHistoryPageImages(messages: readonly unknown[]): void {
@@ -346,16 +319,11 @@ export function buildSessionRouter(
   mentionHost?: PluginMentionHost,
 ): Hono {
   const app = new Hono()
-  /** Built-in families plus one per plugin source that the text actually
-   *  mentions. Prefix pre-check first: a message without `@jira:` must not pay
-   *  for that family's scan, let alone a subprocess call. */
-  function familiesFor(text: string): PayloadFamily[] {
-    const base = payloadFamilies()
-    if (mentionHost === undefined) return base
-    const sources = mentionHost.sources().filter((source) => text.includes(`@${source.prefix}`))
-    if (sources.length === 0) return base
-    return [...base, ...pluginMentionFamilies(sources, mentionHost)]
-  }
+  /** Shared outgoing-message preparation (phase 5.4). The scheduled-send
+   *  delegate in routes/index.ts builds its own instance; both share the
+   *  module-level skill catalog cache, so a send and a fire never pay two
+   *  scans for the same workspace. */
+  const outgoing = createOutgoingMentions({ sm, agentDefinitionStore, mpStore, mentionHost })
 
   const sessionSearch = createSessionSearchIndex({
     getWindow: (id, before, limit) => sm.getTranscriptWindow(id, before, limit),
@@ -364,55 +332,6 @@ export function buildSessionRouter(
     getTombstoneEpoch: (id) => sm.transcriptTombstoneEpoch(id),
   })
 
-  /** Cached skill names for action mentions. `listSkills` walks four roots and
-   *  reads every SKILL.md, and a coding message can contain `$` for reasons
-   *  that have nothing to do with skills (`$PATH`, `$1`) — paying that scan on
-   *  every such send would be silly. A 15 s TTL is short enough that a
-   *  just-installed skill becomes mentionable almost immediately. */
-  let skillCatalogCache: { at: number; cwd: string | undefined; names: string[] } | null = null
-  const SKILL_CATALOG_TTL_MS = 15_000
-
-  async function skillNamesFor(targetId: string): Promise<string[]> {
-    let cwd: string | undefined
-    try {
-      cwd = sm.get(targetId).cwd
-    } catch {
-      cwd = undefined
-    }
-    const now = Date.now()
-    if (skillCatalogCache !== null && skillCatalogCache.cwd === cwd && now - skillCatalogCache.at < SKILL_CATALOG_TTL_MS) {
-      return skillCatalogCache.names
-    }
-    try {
-      // Plugin skills are included (their records are `plugin:skill`, so a
-      // name collision with a writable skill is impossible). A session's
-      // `enabledPlugins` subset is not consulted: the directive is a request,
-      // and the provider still decides what it may load.
-      const listed = await listSkills(cwd, mpStore === undefined ? undefined : { mpStore })
-      const names = listed.skills.filter((record) => record.valid).map((record) => record.name)
-      skillCatalogCache = { at: now, cwd, names }
-      return names
-    } catch (err) {
-      log.warn(`skill catalog unavailable for action mentions: ${String(err)}`)
-      return []
-    }
-  }
-
-  /** Live catalogs for action mentions (spec §2: an action is validated
-   *  against the real catalog, never against a generic word). Agents and
-   *  plugins are in-memory lookups; skills are the cached scan above, and that
-   *  leg runs only when the text carries a `$` token. A failing scan keeps the
-   *  send alive: unknown names simply stay literal prose. */
-  async function actionCatalogsFor(targetId: string, needsSkills: boolean): Promise<ActionCatalogs> {
-    const agents = agentDefinitionStore === undefined
-      ? []
-      : Object.keys(agentDefinitionStore.getEnabledDefinitions())
-    const plugins = mpStore === undefined
-      ? []
-      : [...new Set(mpStore.getEnabledPluginEntries().map((entry) => entry.name))]
-    const skills = needsSkills ? await skillNamesFor(targetId) : []
-    return { agents, plugins, skills }
-  }
 
   // List sessions (snapshot only — for push-based updates the frontend
   // subscribes to the WebSocket channel in ws.ts).
@@ -516,13 +435,13 @@ export function buildSessionRouter(
   // Candidate catalog for the composer's action mentions (`@agent:` / `$skill`
   // / `@plugin:`). The client filters and inserts the token; the server still
   // validates at send time, so this list is an affordance, not a contract.
-  // Shares `actionCatalogsFor`, so the skills FS scan and its 15 s cache are
+  // Shares `outgoing.catalogsFor`, so the skills FS scan and its 15 s cache are
   // the same ones the send path uses. Off under the mention kill switch: the
   // picker must not offer something the pipeline would leave literal.
   app.get('/sessions/:id/mention-catalog', async (c) => {
     const id = c.req.param('id')
     if (!config.mentionsPayloadEnabled) return c.json({ agents: [], skills: [], plugins: [] })
-    const catalogs = await actionCatalogsFor(id, true)
+    const catalogs = await outgoing.catalogsFor(id, true)
     // A name that starts with `"` collides with the quoted form (the scanner
     // would read the rest as the name), and CR/LF break any token; both are
     // omitted rather than offered as a mention the send path cannot resolve.
@@ -727,58 +646,17 @@ export function buildSessionRouter(
     const body = await safeJson<{ text?: unknown; content?: unknown; clientOperationId?: unknown }>(c.req)
     const v = validateSendBody(body)
     if (!v.ok) return c.json({ error: v.error }, v.status)
-    if ('content' in v.body) {
-      let content = v.body.content
-      let scanText = content
-        .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
-        .map((b) => b.text)
-        .join('\n')
-      // Action mentions rewrite the user's token into an instruction. Applied
-      // per text block, each (kind, name) at most once, and capped across the
-      // whole message (see mention-pipeline).
-      let applied: ActionMention[] = []
-      if (config.mentionsPayloadEnabled && mayContainActionMention(scanText)) {
-        const catalogs = await actionCatalogsFor(id, scanText.includes('$'))
-        const rewritten = rewriteActionBlocks(content, catalogs)
-        content = rewritten.blocks
-        applied = rewritten.applied
-        scanText = content
-          .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
-          .map((b) => b.text)
-          .join('\n')
-      }
-      const context = config.mentionsPayloadEnabled
-        ? await composeMentionContext({
-            families: familiesFor(scanText),
-            text: scanText,
-            context: { source: sm, targetId: id, signal: c.req.raw.signal },
-            actions: applied,
-          })
-        : null
-      const composed = context === null ? content : withContextInContent(content, context)
-      log.info(`POST /sessions/${id}/messages — content array with ${composed.length} blocks`)
-      const accepted = await sm.sendContent(id, composed, v.clientOperationId)
+    // The mention pipeline (action rewrite + envelope) lives in
+    // outgoing-message.ts, shared with the scheduled-send delegate. A no-op
+    // when the kill switch is off, byte-identical to the raw body.
+    const prepared = await outgoing.prepare(id, v.body, c.req.raw.signal)
+    if ('content' in prepared) {
+      log.info(`POST /sessions/${id}/messages — content array with ${prepared.content.length} blocks`)
+      const accepted = await sm.sendContent(id, prepared.content, v.clientOperationId)
       return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
     }
-    let text = v.body.text
-    let applied: ActionMention[] = []
-    if (config.mentionsPayloadEnabled && mayContainActionMention(text)) {
-      const catalogs = await actionCatalogsFor(id, text.includes('$'))
-      const rewritten = rewriteActionText(text, catalogs)
-      text = rewritten.text
-      applied = rewritten.applied
-    }
-    const context = config.mentionsPayloadEnabled
-      ? await composeMentionContext({
-          families: familiesFor(text),
-          text,
-          context: { source: sm, targetId: id, signal: c.req.raw.signal },
-          actions: applied,
-        })
-      : null
-    const sentText = withMentionContext(context, text)
-    log.info(`POST /sessions/${id}/messages — ${sentText.length} chars`)
-    const accepted = await sm.send(id, sentText, v.clientOperationId)
+    log.info(`POST /sessions/${id}/messages — ${prepared.text.length} chars`)
+    const accepted = await sm.send(id, prepared.text, v.clientOperationId)
     return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
   })
 

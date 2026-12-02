@@ -1,0 +1,235 @@
+// Outgoing-message preparation: the ONE chokepoint that turns a client draft
+// into what the provider receives.
+//
+// Why this module exists (phase 5.4): the HTTP send route and the scheduled-send
+// delegate are two entry points into `sm.send` / `sm.sendContent`, and only the
+// HTTP one ran the mention pipeline. A scheduled message therefore reached the
+// model with literal `@[Label](claude-session:…)` / `@url:…` / `@agent:…`
+// tokens and no `[mention-context]` envelope. Rather than duplicate the three
+// steps in the scheduler, both callers now share this module.
+//
+// Two phases, unchanged from the route (see mention-pipeline.ts):
+//   1. REWRITE — action tokens become an instruction preamble.
+//   2. RESOLVE — payload families build the shared envelope.
+//
+// The action catalogs are also shared here because they are the expensive part
+// (a skills filesystem scan): the send path, the `@` menu endpoint and the
+// scheduler must all see the same cached list.
+
+import { config } from './config.js'
+import { createLogger } from './log.js'
+import { listSkills } from './skills.js'
+import { withMentionContext } from './session-reference.js'
+import {
+  composeMentionContext,
+  mayContainActionMention,
+  payloadFamilies,
+  rewriteActionBlocks,
+  rewriteActionText,
+  type PayloadFamily,
+} from './mention-pipeline.js'
+import { pluginMentionFamilies, type PluginMentionHost } from './plugin-mentions.js'
+import type { ActionCatalogs, ActionMention } from '../shared/mention-actions.js'
+import type { ScheduledSendBody, ScheduledSendContentBlock } from '../shared/scheduled-send.js'
+import type { SessionTranscriptSource } from './session-reference.js'
+import type { AgentDefinitionStore } from './agent-definition-store.js'
+import type { MpStore } from './mp-store.js'
+import type { SessionManager } from './session-manager.js'
+
+const log = createLogger('mentions')
+
+/** Per-cwd cap for the action-catalog scan. A message can contain `$` for
+ *  reasons that have nothing to do with skills (`$PATH`, `$1`), so the scan is
+ *  cached instead of paid per send. Short enough that a just-installed skill
+ *  becomes mentionable almost immediately. */
+const SKILL_CATALOG_TTL_MS = 15_000
+/** Fire-time budget for scheduled sends: one slow URL or plugin must not stall
+ *  the scheduler's tick (it awaits sends sequentially). Aborting mid-flight
+ *  degrades to "fewer references", never to a lost message. */
+export const SCHEDULED_PREPARE_TIMEOUT_MS = 8_000
+
+interface SkillCacheEntry {
+  at: number
+  names: string[]
+}
+
+/** Module-level (not per-router) so the HTTP route, the catalog endpoint and
+ *  the scheduler share one scan per workspace. */
+const skillCatalogCache = new Map<string, SkillCacheEntry>()
+
+/** Test hook: the cache outlives a router, so suites must clear it. */
+export function resetOutgoingMentionCaches(): void {
+  skillCatalogCache.clear()
+}
+
+/** A session store that can both read transcripts (for session refs) and
+ *  report a workspace (for the skill scan). `SessionManager` satisfies it. */
+export type OutgoingSessionSource = SessionTranscriptSource & Pick<SessionManager, 'get'>
+
+export interface OutgoingMentionOptions {
+  sm: OutgoingSessionSource
+  agentDefinitionStore?: AgentDefinitionStore | undefined
+  mpStore?: MpStore | undefined
+  /** Plugin-contributed sources (phase 5.3); absent on hosts without plugins. */
+  mentionHost?: PluginMentionHost | undefined
+}
+
+/** Prepend the composed context to the FIRST text block, leaving every other
+ *  block (images, files) untouched and in order. A content array with no text
+ *  block gets one, so the context is never silently dropped. */
+export function withContextInContent(
+  content: ScheduledSendContentBlock[],
+  context: string,
+): ScheduledSendContentBlock[] {
+  const first = content.findIndex((b) => b.type === 'text')
+  if (first < 0) return [{ type: 'text', text: context }, ...content]
+  return content.map((b, i) =>
+    i === first && b.type === 'text'
+      ? { type: 'text' as const, text: withMentionContext(context, b.text) }
+      : b,
+  )
+}
+
+function scanTextOf(content: ScheduledSendContentBlock[]): string {
+  return content
+    .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
+    .map((b) => b.text)
+    .join('\n')
+}
+
+export interface OutgoingMentions {
+  /** Live action catalogs (agents/plugins in memory, skills cached per cwd).
+   *  Used by the send path and by the `@`-menu endpoint, so both answer with
+   *  the same names. */
+  catalogsFor(targetId: string, needsSkills: boolean): Promise<ActionCatalogs>
+  /** Built-in payload families plus one per plugin source the text mentions.
+   *  Prefix pre-check first: a message without `@jira:` must not pay for that
+   *  family's scan, let alone a subprocess call. */
+  familiesFor(text: string): PayloadFamily[]
+  /** Rewrite actions and compose the envelope. Returns the body unchanged when
+   *  the mention pipeline is disabled, so the kill switch stays byte-identical. */
+  prepare(sessionId: string, body: ScheduledSendBody, signal: AbortSignal): Promise<ScheduledSendBody>
+}
+
+export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMentions {
+  const { sm, agentDefinitionStore, mpStore, mentionHost } = opts
+
+  async function skillNamesFor(targetId: string): Promise<string[]> {
+    let cwd: string | undefined
+    try {
+      cwd = sm.get(targetId).cwd
+    } catch {
+      cwd = undefined
+    }
+    const key = cwd ?? '\u0000none'
+    const now = Date.now()
+    const hit = skillCatalogCache.get(key)
+    if (hit !== undefined && now - hit.at < SKILL_CATALOG_TTL_MS) return hit.names
+    try {
+      // Plugin skills are included (their records are `plugin:skill`, so a
+      // name collision with a writable skill is impossible). A session's
+      // `enabledPlugins` subset is not consulted: the directive is a request,
+      // and the provider still decides what it may load.
+      const listed = await listSkills(cwd, mpStore === undefined ? undefined : { mpStore })
+      const names = listed.skills.filter((record) => record.valid).map((record) => record.name)
+      skillCatalogCache.set(key, { at: now, names })
+      return names
+    } catch (err) {
+      log.warn(`skill catalog unavailable for action mentions: ${String(err)}`)
+      return []
+    }
+  }
+
+  async function catalogsFor(targetId: string, needsSkills: boolean): Promise<ActionCatalogs> {
+    const agents = agentDefinitionStore === undefined
+      ? []
+      : Object.keys(agentDefinitionStore.getEnabledDefinitions())
+    const plugins = mpStore === undefined
+      ? []
+      : [...new Set(mpStore.getEnabledPluginEntries().map((entry) => entry.name))]
+    const skills = needsSkills ? await skillNamesFor(targetId) : []
+    return { agents, plugins, skills }
+  }
+
+  function familiesFor(text: string): PayloadFamily[] {
+    const base = payloadFamilies()
+    if (mentionHost === undefined) return base
+    const sources = mentionHost.sources().filter((source) => text.includes(`@${source.prefix}`))
+    if (sources.length === 0) return base
+    return [...base, ...pluginMentionFamilies(sources, mentionHost)]
+  }
+
+  async function prepare(
+    sessionId: string,
+    body: ScheduledSendBody,
+    signal: AbortSignal,
+  ): Promise<ScheduledSendBody> {
+    if (!config.mentionsPayloadEnabled) return body
+
+    if ('content' in body) {
+      let content = body.content
+      let applied: ActionMention[] = []
+      let scanText = scanTextOf(content)
+      // Actions first: they change the text a payload scan sees.
+      if (mayContainActionMention(scanText)) {
+        const catalogs = await catalogsFor(sessionId, scanText.includes('$'))
+        const rewritten = rewriteActionBlocks(content, catalogs)
+        content = rewritten.blocks
+        applied = rewritten.applied
+        scanText = scanTextOf(content)
+      }
+      const context = await composeMentionContext({
+        families: familiesFor(scanText),
+        text: scanText,
+        context: { source: sm, targetId: sessionId, signal },
+        actions: applied,
+      })
+      if (context === null) return { content }
+      return { content: withContextInContent(content, context) }
+    }
+
+    let text = body.text
+    let applied: ActionMention[] = []
+    if (mayContainActionMention(text)) {
+      const catalogs = await catalogsFor(sessionId, text.includes('$'))
+      const rewritten = rewriteActionText(text, catalogs)
+      text = rewritten.text
+      applied = rewritten.applied
+    }
+    const context = await composeMentionContext({
+      families: familiesFor(text),
+      text,
+      context: { source: sm, targetId: sessionId, signal },
+      actions: applied,
+    })
+    return { text: withMentionContext(context, text) }
+  }
+
+  return { catalogsFor, familiesFor, prepare }
+}
+
+/** The transport half of a scheduled fire. Split out so the scheduler's
+ *  delegate is testable without an HTTP router. `prepare` failures must never
+ *  lose a message: the raw body is sent instead (a missing context block is
+ *  recoverable, a terminal `failed` schedule is not). */
+export function createScheduledSendPlan(opts: {
+  sm: Pick<SessionManager, 'send' | 'sendContent'>
+  prepare: OutgoingMentions['prepare']
+  timeoutMs?: number
+}): (sessionId: string, body: ScheduledSendBody) => Promise<{ uuid?: string }> {
+  const timeoutMs = opts.timeoutMs ?? SCHEDULED_PREPARE_TIMEOUT_MS
+  return async (sessionId, body) => {
+    let toSend = body
+    try {
+      toSend = await opts.prepare(sessionId, body, AbortSignal.timeout(timeoutMs))
+    } catch (err) {
+      // Logged, not surfaced: the schedule's terminal state is decided by the
+      // actual send, exactly as before this phase.
+      log.warn(`scheduled mention preparation failed for ${sessionId}, sending raw body: ${String(err)}`)
+    }
+    const sent = 'content' in toSend
+      ? await opts.sm.sendContent(sessionId, toSend.content)
+      : await opts.sm.send(sessionId, toSend.text)
+    return { uuid: sent.uuid }
+  }
+}

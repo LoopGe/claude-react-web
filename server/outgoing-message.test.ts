@@ -1,0 +1,181 @@
+// Phase 5.4: the shared outgoing-message preparation used by BOTH the POST /messages
+// route and the scheduled-send delegate. The interesting cases are the ones the
+// scheduler could not do before: an action token becomes an instruction, a payload
+// reference becomes an envelope, and every failure mode still sends something.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Deterministic skill catalog for the `$skill` leg; other exports stay real.
+vi.mock('./skills.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./skills.js')>()
+  return {
+    ...actual,
+    listSkills: vi.fn(async () => ({
+      roots: [],
+      skills: [{ scope: 'user', name: 'pdf', description: 'pdf extraction', valid: true }],
+    })),
+  }
+})
+
+import { __setConfigForTest } from './config.js'
+import { createOutgoingMentions, createScheduledSendPlan, resetOutgoingMentionCaches } from './outgoing-message.js'
+import type { PluginMentionHost, PluginMentionSourceRef } from './plugin-mentions.js'
+import type { SessionManager } from './session-manager.js'
+import { formatSessionMention } from '../shared/session-mention.js'
+import type { ScheduledSendBody } from '../shared/scheduled-send.js'
+import { listSkills } from './skills.js'
+
+function makeSm(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    get: vi.fn(() => ({ cwd: 'C:\\work' })),
+    getTranscriptWindow: vi.fn(async () => ({ messages: [], totalCount: 0, degraded: false })),
+    getTranscriptWindowAfter: vi.fn(async () => ({ messages: [], totalCount: 0, degraded: false })),
+    send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u-text', receivedAt: 1, text })),
+    sendContent: vi.fn(async (_id: string, content: unknown) => ({ uuid: 'u-content', receivedAt: 2, content })),
+    ...overrides,
+  } as unknown as SessionManager
+}
+
+const agentStore = {
+  getEnabledDefinitions: () => ({ reviewer: { name: 'reviewer' }, a1: { name: 'a1' } }),
+}
+
+const source: PluginMentionSourceRef = {
+  id: 'com.example.jira', pluginId: 'com.example.jira', prefix: 'jira:', title: 'Jira',
+}
+
+function makeHost(): PluginMentionHost {
+  return {
+    sources: () => [source],
+    candidates: vi.fn(async () => ({ items: [] })),
+    resolve: vi.fn(async () => ({ title: 'PROJ-1 · fix', text: 'The login test is flaky.' })),
+  }
+}
+
+beforeEach(() => {
+  __setConfigForTest({ mentionsPayloadEnabled: true })
+  resetOutgoingMentionCaches()
+})
+
+afterEach(() => {
+  __setConfigForTest({ mentionsPayloadEnabled: true })
+})
+
+describe('prepare — actions and envelope', () => {
+  it('rewrites an action token into an instruction and prepends the envelope', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    const prepared = await outgoing.prepare('s1', { text: '@agent:reviewer fix it' }, new AbortController().signal)
+    expect('text' in prepared).toBe(true)
+    const text = (prepared as { text: string }).text
+    expect(text.startsWith('[mention-context v1')).toBe(true)
+    expect(text).toContain('Use the Agent tool with name "reviewer"')
+    expect(text.endsWith('\n\nfix it')).toBe(true)
+  })
+
+  it('keeps an unknown action name literal (no instruction, no envelope)', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    const prepared = await outgoing.prepare('s1', { text: '@agent:nope hi' }, new AbortController().signal)
+    expect(prepared).toEqual({ text: '@agent:nope hi' })
+  })
+
+  it('resolves a plugin token through the mention host', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm(), mentionHost: makeHost() })
+    const prepared = await outgoing.prepare('s1', { text: '@jira:PROJ-1 ship it' }, new AbortController().signal)
+    const text = (prepared as { text: string }).text
+    expect(text).toContain('## Jira')
+    expect(text).toContain('The login test is flaky.')
+    expect(text.endsWith('\n\n@jira:PROJ-1 ship it')).toBe(true)
+  })
+
+  it('rewrites only the first text block of a content array, image untouched', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const prepared = await outgoing.prepare('s1', {
+      content: [
+        { type: 'text', text: '@agent:reviewer look' },
+        { type: 'image', source: { type: 'base64', data: png, media_type: 'image/png' } },
+      ],
+    } as ScheduledSendBody, new AbortController().signal)
+    const content = (prepared as { content: Array<{ type: string; text?: string }> }).content
+    expect(content).toHaveLength(2)
+    expect(content[1]!.type).toBe('image')
+    expect(content[0]!.text!.startsWith('[mention-context v1')).toBe(true)
+  })
+
+  it('is byte-identical and does no work when the kill switch is off', async () => {
+    __setConfigForTest({ mentionsPayloadEnabled: false })
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    const body: ScheduledSendBody = { text: '@agent:reviewer fix it' }
+    await expect(outgoing.prepare('s1', body, new AbortController().signal)).resolves.toBe(body)
+  })
+
+  it('leaves a mention-free body alone', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    await expect(outgoing.prepare('s1', { text: 'plain message' }, new AbortController().signal))
+      .resolves.toEqual({ text: 'plain message' })
+  })
+
+  it('resolves a session reference at call time (fire-time freshness)', async () => {
+    const sm = makeSm({
+      getTranscriptWindow: vi.fn(async () => ({
+        messages: [{ seq: 1, uuid: null, msg: { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'source fact' }] } } }],
+        totalCount: 1,
+        degraded: false,
+      })),
+    })
+    const outgoing = createOutgoingMentions({ sm })
+    const prepared = await outgoing.prepare('s1', {
+      text: `@[Source](claude-session:s-source) ${formatSessionMention({ id: 's-source', label: 'Source' })}`,
+    }, new AbortController().signal)
+    const text = (prepared as { text: string }).text
+    expect(text).toContain('refs=1')
+    expect(text).toContain('source fact')
+  })
+})
+
+describe('catalogsFor — shared skill scan cache', () => {
+  it('scans skills once per cwd across calls', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    await outgoing.catalogsFor('s1', true)
+    await outgoing.catalogsFor('s2', true)
+    expect(vi.mocked(listSkills)).toHaveBeenCalledTimes(1)
+    const catalogs = await outgoing.catalogsFor('s1', false)
+    expect(catalogs.agents).toEqual(['reviewer', 'a1'])
+    expect(catalogs.skills).toEqual([])
+  })
+})
+
+describe('createScheduledSendPlan — fire-time transport', () => {
+  it('sends the prepared body and passes a deadline signal', async () => {
+    const sm = makeSm()
+    const prepare = vi.fn(async () => ({ text: '[mention-context v1 …]\n\nhi' }))
+    const send = createScheduledSendPlan({ sm, prepare })
+    await expect(send('s1', { text: 'hi' })).resolves.toEqual({ uuid: 'u-text' })
+    expect(sm.send).toHaveBeenCalledWith('s1', '[mention-context v1 …]\n\nhi')
+    const [, , signal] = prepare.mock.calls[0] as unknown as [string, ScheduledSendBody, AbortSignal]
+    expect(signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('falls back to the raw body when preparation throws', async () => {
+    const sm = makeSm()
+    const prepare = vi.fn(async () => { throw new Error('boom') })
+    const send = createScheduledSendPlan({ sm, prepare })
+    await expect(send('s1', { text: 'hi' })).resolves.toEqual({ uuid: 'u-text' })
+    expect(sm.send).toHaveBeenCalledWith('s1', 'hi')
+  })
+
+  it('passes content arrays through sendContent', async () => {
+    const sm = makeSm()
+    const prepare = vi.fn(async (_id: string, body: ScheduledSendBody) => body)
+    const send = createScheduledSendPlan({ sm, prepare })
+    const content = [{ type: 'text' as const, text: 'hi' }]
+    await expect(send('s1', { content })).resolves.toEqual({ uuid: 'u-content' })
+    expect(sm.sendContent).toHaveBeenCalledWith('s1', content)
+  })
+
+  it('still surfaces a real send failure to the manager (terminal semantics unchanged)', async () => {
+    const sm = makeSm({ send: vi.fn(async () => { throw new Error('session-gone') }) })
+    const send = createScheduledSendPlan({ sm, prepare: async (_id, body) => body })
+    await expect(send('s1', { text: 'hi' })).rejects.toThrow('session-gone')
+  })
+})

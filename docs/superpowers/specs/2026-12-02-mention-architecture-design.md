@@ -296,6 +296,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 5.1 | Registry: payload families behind one `PayloadFamily` list | mention suite green; envelope byte-identical for payload-only messages; per-family fail-open |
 | 5.2 | Action candidate menu: Agents / Skills / Plugins groups in the `@` menu | picking inserts the typed token (no chip); file rows never shadow `@agent:`/`@plugin:` |
 | 5.3 | Plugin-contributed mention sources (`contributes.mentionSources`) | contract documented first; a failing plugin degrades to a literal token |
+| 5.4 | Scheduled sends run the same outgoing preparation at fire time | one shared chokepoint; failure falls back to the raw body, never a terminal `failed` |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -488,8 +489,20 @@ Where implementation disagrees with the text above, this section is authoritativ
   same source pay two RPCs (no shared cache). The candidates menu has no empty-state copy of its
   own beyond the generic "No matching mentions". Plugin tokens are not chips (typed-only), so a
   stale source list can only leave the token literal, never a broken chip.
-- **Known gaps (phase 4).** Scheduled sends bypass the route composer (`server/routes/index.ts`  calls `sm.send` directly in the scheduler's delegate), so neither payload refs nor actions apply
-  on scheduled delivery — a pre-existing phase 1 shape, not introduced here. Agent names whose text
+- **One outgoing chokepoint (phase 5.4).** `server/outgoing-message.ts` holds the action
+  rewrite + envelope composition and the action catalogs, so the POST route and the
+  scheduled-send delegate cannot drift apart again. The scheduler resolves at FIRE time
+  (`createScheduledSendPlan`), not at schedule time: a cross-session reference reflects the
+  transcript as it stands when the message is actually delivered (and a retry after a rebuild
+  deferral re-resolves, which is safe — the pipeline has no side effects). Preparation runs
+  under an 8 s deadline (`AbortSignal.timeout`) because the scheduler awaits sends sequentially
+  and one slow URL or plugin must not stall the tick; an abort degrades to fewer references.
+  A preparation failure falls back to the raw body and is logged: the schedule's terminal
+  state is still decided by the real send, so a broken mention can never turn a message into
+  a terminal `failed`. The skill catalog cache moved into this module, keyed by cwd, so a send,
+  a menu fetch and a fire share one scan. Kill switch off ⇒ `prepare` returns the same body
+  object (byte-identical, no scan, no subprocess).
+- **Known gaps (phase 4).** Agent names whose text
   contains a `"` need no quoting (the scanner matches by prefix); names with spaces work unquoted
   when typed exactly, and the quoted form `@agent:"code reviewer"` is available for the ambiguous
   case. The one shape with no spelling is a name STARTING with `"` (it collides with the quoted form),
@@ -500,3 +513,9 @@ Where implementation disagrees with the text above, this section is authoritativ
   still triggers one debounced file search whose results are discarded (harmless, one request), and
   the picker is `@`-triggered only — a skill token can be completed from the menu but `$` alone does
   not open it.
+- **Known gaps (phase 5.4).** The 8 s deadline bounds the pipeline, not the skills filesystem
+  scan inside it (that call takes no signal), so a pathological `listSkills` can still outlive
+  it. The scheduler still awaits each fire sequentially: a due batch of several mention-heavy
+  messages is serialised, and the deadline only caps each one. Action catalogs are read at fire
+  time, so a skill or agent removed between scheduling and delivery leaves its token as literal
+  prose (the same behaviour an immediate send would have had at that moment).
