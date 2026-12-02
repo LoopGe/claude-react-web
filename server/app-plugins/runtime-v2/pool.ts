@@ -183,7 +183,7 @@ export class InProcessRuntimePool {
       }
       const declaredImporters = manifest.contributes?.transcriptImporters ?? []
       const resolvedContributions = declaredImporters.length > 0
-        ? resolvePluginContributions(record.id, manifest.contributes ?? {})
+        ? resolvePluginContributions(record.id, manifest.contributes ?? {}, process.platform === 'win32')
         : null
       const qualifiedImporters = resolvedContributions?.transcriptImporters ?? []
       const transcripts: ReturnType<typeof createTranscriptsService> = qualifiedImporters.length > 0

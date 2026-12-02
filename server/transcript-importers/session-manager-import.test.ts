@@ -1,12 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { SessionManager } from '../session-manager.js'
 import { SessionStore } from '../persistence.js'
+import type { SessionMeta } from '../persistence.js'
 import { NativeSessionLog, loadNativeSessionLog } from '../providers/native/session-log/log.js'
 import service from '../../plugins/claude-adoption/dist/service.mjs'
 import { createPluginTranscriptAdapter } from './plugin-adapter.js'
+
+vi.mock('../providers/native-adopt.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../providers/native-adopt.js')>()
+  return { ...actual, canAdoptToNative: () => true }
+})
 
 function registerClaudePlugin(sm: SessionManager): void {
   let handler: any
@@ -112,6 +118,32 @@ describe('SessionManager transcript import', () => {
 
       const imported = await sm.importTranscript({ importerId: 'claude-cli', ref })
       expect(imported).toMatchObject({ ok: true, status: 'imported', sessionId: 'cli-session' })
+      const snapshot = await loadNativeSessionLog(stateDir, 'cli-session')
+      expect(snapshot?.totalBytes).toBe(snapshot?.completeBytes)
+      expect(snapshot?.neutralEvents?.map((e) => e.type)).toEqual(['user/message'])
+    } finally {
+      await sm.shutdown()
+    }
+  })
+
+  it('adopts an inactive CLI session through the plugin registry', async () => {
+    const stateDir = join(root, 'state')
+    const store = new SessionStore({ stateDir })
+    await store.load()
+    const sm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+    registerClaudePlugin(sm)
+    try {
+      store.upsert({
+        id: 'cli-session', provider: 'claude', createdAt: T0, lastActivityAt: T0,
+        cwd: root, messageCount: 0, terminated: false,
+      })
+      const meta = store.get('cli-session')
+      if (!meta) throw new Error('missing meta')
+      const adopted = await (sm as unknown as {
+        adoptToNativeIfPossible(m: SessionMeta): Promise<SessionMeta>
+      }).adoptToNativeIfPossible(meta)
+      expect(adopted.provider).toBe('native')
+      expect(store.get('cli-session')?.provider).toBe('native')
       const snapshot = await loadNativeSessionLog(stateDir, 'cli-session')
       expect(snapshot?.totalBytes).toBe(snapshot?.completeBytes)
       expect(snapshot?.neutralEvents?.map((e) => e.type)).toEqual(['user/message'])

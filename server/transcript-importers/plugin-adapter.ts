@@ -4,6 +4,7 @@
 // resolves those refs back to the path and keeps the host-only facts for the
 // registry's stat fence.
 
+import { randomUUID } from 'node:crypto'
 import { isAbsolute, normalize } from 'node:path'
 import type { AppPluginPermission } from '../../shared/app-plugins/permissions.js'
 import type { TranscriptRootId } from '../../shared/transcript-importers.js'
@@ -43,7 +44,14 @@ export function createPluginTranscriptAdapter(opts: {
 
   const ensureIo = (): HostTranscriptIO => {
     if (!io) {
-      io = createTranscriptIO({ roots: opts.rootPaths, assertPermission: opts.assertPermission })
+      // Only the roots this manifest declared are reachable through this
+      // plugin's IO; the host may know other roots for other importers.
+      const roots = Object.fromEntries(
+        opts.roots
+          .map((id) => [id, opts.rootPaths[id]] as const)
+          .filter((entry): entry is readonly [TranscriptRootId, string] => typeof entry[1] === 'string'),
+      )
+      io = createTranscriptIO({ roots, assertPermission: opts.assertPermission })
     }
     return io
   }
@@ -68,12 +76,16 @@ export function createPluginTranscriptAdapter(opts: {
       bytes: record.info.bytes,
       mtimeMs: record.info.mtimeMs,
       absolutePath: record.path,
-      sourceRef: candidate.ref,
     }
   }
 
   const remember = (host: TranscriptImporterCandidate, candidate: TranscriptCandidate, sourceIo: HostTranscriptIO): void => {
-    records.set(host.sourceRef as string, { candidate, io: sourceIo })
+    // Host-issued record id: the plugin's own file ref is only an IO handle
+    // and may be reused across candidates, so it must not become a conversion
+    // key. The registry uses this opaque id for the later convert call.
+    const sourceRef = randomUUID()
+    records.set(sourceRef, { candidate, io: sourceIo })
+    host.sourceRef = sourceRef
   }
 
   return {
