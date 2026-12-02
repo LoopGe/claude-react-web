@@ -233,8 +233,10 @@ interface ConfigFile {
    *  ingest per capture. Files exceeding this limit are skipped.
    *  Default: 2 MiB. */
   fileSnapshotsMaxUntrackedBytes?: number
-  /** Mention payload injection (`@[Label](claude-session:…)`, `@url:…`).
-   *  `enabled: false` is the kill switch: the route does not parse or resolve
+  /** The mention pipeline's kill switch (`@[Label](claude-session:…)`,
+   *  `@url:…`, `@agent:…`, `$skill`, `@plugin:…`). The on-disk key keeps its
+   *  original `mentions.payload` shape, but the switch covers action rewriting
+   *  too: `enabled: false` means the route does not parse, resolve or rewrite
    *  anything, no `[mention-context …]` frame is added, and a message with
    *  tokens is byte-identical to what the client sent (tokens stay literal
    *  text). Default: true. Written as `mentions.payload.enabled` via
@@ -360,9 +362,9 @@ export interface ServerConfig {
   readonly fileSnapshots: boolean
   /** Mid-run steering global switch (spec §9). Default: true. */
   readonly steering: boolean
-  /** Mention payload kill switch — see ConfigFile.mentions. When false the
-   *  send route parses nothing and injects nothing: tokens stay literal text,
-   *  byte-identical to legacy sends. Default: true. */
+  /** Mention pipeline kill switch — see ConfigFile.mentions. When false the
+   *  send route parses nothing, resolves nothing and rewrites nothing: tokens
+   *  stay literal text, byte-identical to legacy sends. Default: true. */
   readonly mentionsPayloadEnabled: boolean
   /** Desired state for OS-login auto-start — see ConfigFile.autoStart. */
   readonly autoStart: boolean

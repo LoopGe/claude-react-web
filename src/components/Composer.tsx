@@ -28,6 +28,7 @@ import { atWordBefore } from './richPromptCaret'
 import { formatFileMention } from '../../shared/file-mention'
 import { formatSessionMention } from '../../shared/session-mention'
 import { URL_MENTION_PREFIX, isUrlMentionWord } from '../../shared/url-mention'
+import { isActionMentionWord } from '../../shared/mention-actions'
 import { api } from '../hooks/useApi'
 import type { AtPickerRow } from './at-picker-rows'
 import type { QuoteCandidate } from './quote-candidates'
@@ -516,6 +517,11 @@ export const Composer = memo(function Composer({
    *  drill restricts to files. The keyboard-selected index resolves against
    *  THIS order (CommandPicker parity). */
   const atRows = useMemo<AtPickerRow[]>(() => {
+    // An action token is typed-only (spec §5): while the word is `@agent:…`
+    // or `@plugin:…` there is no candidate list, so the menu must not shadow
+    // the send path with file results matching the literal prefix.
+    const q = atQuery.trim().toLowerCase()
+    if (q.startsWith('agent:') || q.startsWith('plugin:')) return []
     const visible = atQuoted && !atQuery.endsWith('/')
       ? fileSearch.results.filter((r) => !r.dir)
       : fileSearch.results
@@ -1288,10 +1294,11 @@ export const Composer = memo(function Composer({
               }
               if (pickerOpen) setPickerOpen(false)
               // @ file/folder trigger (quote-aware; inert without a session).
-              // A typed URL reference (`@url:…`) is deliberately NOT a trigger:
-              // it has no candidates and stays plain text for the server.
+              // Typed-only tokens (`@url:…`, `@agent:…`, `@plugin:…`) are
+              // deliberately NOT triggers: they have no candidates and stay
+              // plain text for the server.
               const at = !val.startsWith('!') && sessionId != null ? atWordBefore(val, caret) : null
-              if (at && !isUrlMentionWord(at.word)) {
+              if (at && !isUrlMentionWord(at.word) && !isActionMentionWord(at.word)) {
                 const q = at.quoted ? at.word.slice(2) : at.word.slice(1)
                 // Dismissed stays dismissed until the query changes.
                 if (atDismissedQueryRef.current !== q) {

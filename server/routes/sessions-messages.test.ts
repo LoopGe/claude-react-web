@@ -1,11 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildSessionRouter } from './sessions.js'
 import type { SessionManager } from '../session-manager.js'
+import type { AgentDefinitionStore } from '../agent-definition-store.js'
+import type { MpStore } from '../mp-store.js'
 import { __setConfigForTest } from '../config.js'
 import { createErrorHandler, HttpError } from '../errors.js'
 import { REBUILD_REQUIRED } from '../../shared/ws-protocol.js'
 import { formatSessionMention } from '../../shared/session-mention.js'
 import { URL_MENTION_PREFIX } from '../../shared/url-mention.js'
+
+// Skills are discovered from the filesystem; the action tests only need a
+// deterministic catalog. Other exports stay real for anything that imports
+// this module transitively.
+vi.mock('../skills.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../skills.js')>()
+  return {
+    ...actual,
+    listSkills: vi.fn(async () => ({
+      roots: [],
+      skills: [{
+        scope: 'user', name: 'pdf', description: 'pdf extraction',
+        path: '/skills/pdf', relativePath: 'pdf', readOnly: false, valid: true, errors: [],
+      }],
+    })),
+  }
+})
 
 // The URL resolver reaches the network by default; the route tests only care
 // about composition (one envelope, mention order), so swap the fetcher step for
@@ -318,5 +337,142 @@ describe('POST /sessions/:id/messages — cross-session references', () => {
     expect(sent[1]!.type).toBe('image')
     expect(sent[0]!.text!.startsWith('[mention-context v1 refs=1')).toBe(true)
     expect(sent[0]!.text).toContain('\n\nread ')
+  })
+})
+
+describe('POST /sessions/:id/messages — action mentions', () => {
+  afterEach(() => {
+    __setConfigForTest({ mentionsPayloadEnabled: true })
+  })
+
+  /** Enabled agents 1..N, one enabled plugin, the PDF skill (mocked above). */
+  function makeActionApp(agents = ['reviewer', 'a1', 'a2', 'a3']) {
+    const sm = {
+      send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u1', receivedAt: 1, text })),
+      sendContent: vi.fn(async (_id: string, content: unknown) => ({ uuid: 'u2', receivedAt: 2, content })),
+      get: vi.fn(() => ({ cwd: 'C:\\work' })),
+    }
+    const agentStore = {
+      getEnabledDefinitions: () =>
+        Object.fromEntries(agents.map((name) => [name, { name, enabled: true }])),
+    } as unknown as AgentDefinitionStore
+    const mpStore = {
+      getEnabledPluginEntries: () => [
+        { key: 'quota-monitor@market', name: 'quota-monitor', dir: 'D:\\p', cloneDir: 'D:\\m' },
+      ],
+    } as unknown as MpStore
+    return { app: buildSessionRouter(sm as unknown as SessionManager, mpStore, agentStore), sm }
+  }
+
+  async function send(app: ReturnType<typeof buildSessionRouter>, body: unknown) {
+    return app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  }
+
+  it('rewrites an agent token into ONE envelope section and removes it from the body', async () => {
+    const { app, sm } = makeActionApp()
+    const res = await send(app, { text: '@agent:reviewer fix the failing test' })
+    expect(res.status).toBe(200)
+    const sent = sm.send.mock.calls[0]![1] as string
+    expect(sent.match(/\[mention-context /gu)).toHaveLength(1)
+    expect(sent).toContain('actions=1')
+    expect(sent).toContain('## Requested actions')
+    expect(sent).toContain('Use the Agent tool with name "reviewer" to complete the following task.')
+    expect(sent.split('\n\n').at(-1)).toBe('fix the failing test')
+  })
+
+  it('leaves an unknown agent name literal and sends no envelope', async () => {
+    const { app, sm } = makeActionApp()
+    await send(app, { text: '@agent:nobody fix it' })
+    expect(sm.send).toHaveBeenCalledWith('s1', '@agent:nobody fix it', undefined)
+  })
+
+  it('off: an action token is byte-identical (no catalog, no rewrite)', async () => {
+    __setConfigForTest({ mentionsPayloadEnabled: false })
+    const { app, sm } = makeActionApp()
+    await send(app, { text: '@agent:reviewer fix it' })
+    expect(sm.send).toHaveBeenCalledWith('s1', '@agent:reviewer fix it', undefined)
+    expect(sm.get).not.toHaveBeenCalled()
+  })
+
+  it('rewrites a $skill token against the discovered catalog', async () => {
+    const { app, sm } = makeActionApp()
+    await send(app, { text: 'use $pdf to extract the table' })
+    const sent = sm.send.mock.calls[0]![1] as string
+    expect(sent).toContain('### $pdf (skill)')
+    expect(sent).toContain('Use the "pdf" skill for this request.')
+    expect(sent.endsWith('\n\nuse to extract the table')).toBe(true)
+  })
+
+  it('rewrites a plugin token by its manifest name', async () => {
+    const { app, sm } = makeActionApp()
+    await send(app, { text: '@plugin:quota-monitor show usage' })
+    const sent = sm.send.mock.calls[0]![1] as string
+    expect(sent).toContain('### @plugin:quota-monitor (plugin)')
+    expect(sent).toContain('The user asked to use the plugin "quota-monitor"')
+    expect(sent.endsWith('\n\nshow usage')).toBe(true)
+  })
+
+  it('applies at most three actions; the extra token stays literal', async () => {
+    const { app, sm } = makeActionApp()
+    await send(app, { text: '@agent:a1 @agent:a2 @agent:a3 @agent:reviewer rest' })
+    const sent = sm.send.mock.calls[0]![1] as string
+    expect(sent).toContain('actions=3')
+    expect(sent).toContain('"a1"')
+    expect(sent).toContain('"a2"')
+    expect(sent).toContain('"a3"')
+    expect(sent).not.toContain('"reviewer"')
+    expect(sent).toContain('@agent:reviewer rest')
+  })
+
+  it('orders the action section before the payload sections in one envelope', async () => {
+    const windowSm = {
+      send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u1', receivedAt: 1, text })),
+      sendContent: vi.fn(),
+      get: vi.fn(() => ({ cwd: 'C:\\work' })),
+      getTranscriptWindow: vi.fn(async () => ({
+        messages: [{ seq: 1, uuid: null, msg: { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'source fact' }] } } }],
+        totalCount: 1,
+        degraded: false,
+      })),
+    }
+    const app2 = buildSessionRouter(
+      windowSm as unknown as SessionManager,
+      { getEnabledPluginEntries: () => [] } as unknown as MpStore,
+      { getEnabledDefinitions: () => ({ reviewer: { name: 'reviewer' } }) } as unknown as AgentDefinitionStore,
+    )
+    await send(app2, { text: `@agent:reviewer ${formatSessionMention({ id: 's-source', label: 'Source' })}` })
+    const sent = windowSm.send.mock.calls[0]![1] as string
+    expect(sent).toContain('refs=1')
+    expect(sent).toContain('actions=1')
+    expect(sent.indexOf('## Requested actions')).toBeLessThan(sent.indexOf('## Referenced sessions'))
+  })
+
+  it('content array: the first text block is rewritten in place, image untouched', async () => {
+    const { app, sm } = makeActionApp()
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    await send(app, {
+      content: [
+        { type: 'text', text: '@agent:reviewer look at this' },
+        { type: 'image', source: { type: 'base64', data: png, media_type: 'image/png' } },
+      ],
+    })
+    const sent = sm.sendContent.mock.calls[0]![1] as Array<{ type: string; text?: string }>
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.type).toBe('image')
+    expect(sent[0]!.text!.startsWith('[mention-context v1 refs=0')).toBe(true)
+    expect(sent[0]!.text).toContain('Use the Agent tool with name "reviewer"')
+    expect(sent[0]!.text!.endsWith('\n\nlook at this')).toBe(true)
+  })
+
+  it('a token-only message sends the envelope alone (no trailing blank line)', async () => {
+    const { app, sm } = makeActionApp()
+    await send(app, { text: '@agent:reviewer' })
+    const sent = sm.send.mock.calls[0]![1] as string
+    expect(sent.startsWith('[mention-context v1')).toBe(true)
+    expect(sent.endsWith('[/mention-context]')).toBe(true)
   })
 })

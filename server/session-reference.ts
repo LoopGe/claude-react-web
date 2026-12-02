@@ -232,8 +232,11 @@ export async function composeSessionContext(
 }
 
 /** Prefix a body with the composed context, separated by exactly one blank line
- *  (the same shape `splitMentionContext` strips). */
+ *  (the same shape `splitMentionContext` strips). An action-only message can
+ *  leave the body empty (the token WAS the message); send the block alone
+ *  rather than a trailing blank line. */
 export function withMentionContext(context: string | null, body: string): string {
   if (context === null || context === '') return body
+  if (body === '') return context
   return `${context}\n\n${body}`
 }

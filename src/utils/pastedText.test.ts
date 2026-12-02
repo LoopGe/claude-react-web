@@ -537,6 +537,13 @@ describe('tokenize mentions', () => {
     ])
   })
 
+  it('keeps action tokens out of the chip grammar (typed-only, server-rewritten)', () => {
+    // `@agent:` / `@plugin:` would otherwise chipify as paths that do not
+    // exist; they stay plain text for the send route (spec §5 typed-only).
+    expect(tokenize('@agent:reviewer hi')).toEqual([{ kind: 'text', text: '@agent:reviewer hi' }])
+    expect(tokenize('@plugin:quota-monitor hi')).toEqual([{ kind: 'text', text: '@plugin:quota-monitor hi' }])
+  })
+
   it('interleaves mentions and paste-refs in document order', () => {
     expect(tokenize('@bob [Pasted text #1] @src/a.ts')).toEqual([
       { kind: 'mention', text: '@bob', path: 'bob', dir: false },

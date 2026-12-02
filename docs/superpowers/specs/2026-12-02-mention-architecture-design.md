@@ -84,7 +84,7 @@ Keep it as a documented fallback if model-side token noise ever becomes a real p
 |---|---|---|---|---|
 | **Pointer** | `@src/a.ts`, `@src/components/` | chip + candidate menu (exists) | none (text already carries the path) | path |
 | **Payload** | `@[Title](claude-session:…)`, `@url:…`, `@terminal:last` | chip + candidate menu | validate → read → bound → inject one context frame | context frame + prompt |
-| **Action (soft)** | `@agent:reviewer`, `@skill:$name` | chip + candidate menu | validation + **rewrite the token into an instruction** (this family does change `promptText`; payload never does) | rewritten prompt (no routing) |
+| **Action (soft)** | `@agent:reviewer`, `$pdf`, `@plugin:quota-monitor` | typed token + candidate menu (phase 4 ships the token only; chip/menu deferred) | validation + **rewrite the token into an instruction** (this family does change `promptText`; payload never does) | rewritten prompt (no routing) |
 
 The action row is deliberately *soft*: this app has no hard routing — `RunAsAgentControl` already
 expresses "run as agent X" as a prompt preamble (`Use the Agent tool with name "…"`). A mention type
@@ -223,7 +223,7 @@ once `context-usage` is wired (see §13).
 |---|---|---|
 | Pointer | existing `MentionCardRow` (live disk state, click to open) | unchanged; branch by scheme when a second pointer type lands |
 | Payload | the context prefix is rendered as a collapsed card directly above the user's prose in the SAME bubble ("Referenced 3 sessions · kept 41/52 msgs · 64 KB"), per-source rows clickable to open the source | provenance is the prefix inside the message; no sidecar |
-| Action | chip only; optional "ran as agent X" badge derived from the resolver's rewrite marker | no context card |
+| Action | no chip (typed-only in phase 4); the `Requested actions` section of the context card is the provenance, and the token itself is rewritten away | no context card of its own |
 
 ### 7.1 Stripping the context prefix is a cross-cutting contract
 
@@ -292,7 +292,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 1 | Session payload end-to-end (menu → token → resolver → prefix → card) | cross-cwd reference works; fail-open proven |
 | 2 | `@quote` from the transcript (no resolver) | one new source file; orchestrator untouched |
 | 3 | A second payload (`@url` or `@terminal`) | **the proof**: adds one resolver + one source, zero edits to orchestrator/editor |
-| 4 | Action hints (`@agent`, `$skill`, `@plugin`) | resolver-level only |
+| 4 | Action hints (`@agent`, `$skill`, `@plugin`) | resolver-level only; typed-only tokens, no new picker group |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -361,7 +361,7 @@ ownership, resolution happens outside the lock, failures are per-reference and f
 
 ---
 
-## 15. As built (phases 1-3)
+## 15. As built (phases 1-4)
 
 Where implementation disagrees with the text above, this section is authoritative.
 
@@ -394,3 +394,37 @@ Where implementation disagrees with the text above, this section is authoritativ
 - **§7.1 consumers (phase 3.1).** Closed: user bubble (card), steering/`userTextOf`, search index,
   select-to-quote + quote candidates, auto-classifier, auto-title description, Markdown export.
   `exportConversationJson` stays raw on purpose: it is a debugging/replay dump, not user prose.
+- **Action mentions (phase 4) are typed-only, inside the same envelope.** Tokens are
+  `@agent:<name>`, `$<skill>`, `@plugin:<name>`; there is no chip and no picker group — the client
+  only keeps `@agent:` / `@plugin:` words out of the file-chip grammar (`pastedText`) and out of the
+  picker's candidate list (`Composer`), so typing one closes the menu instead of offering a file
+  named `agent:reviewer`. `$` keeps its spec §8 trigger without a picker: it is matched at send
+  time.
+  The server rewrites the token into a directive line (`server/mention-actions.ts`) and puts the
+  lines in a **leading `Requested actions` section of the SAME `[mention-context …]` envelope** —
+  not a prompt preamble, which would print in the user's bubble because only the envelope is
+  stripped (§7.1). `renderMentionContext` gained `marker` (`$` for skills), a
+  `countsTowardTotals: false` group flag (actions do not inflate `kept`), and `actions=N` in the
+  header when > 0 (payload-only messages keep the phase 1/3 header byte-for-byte). The warning
+  names the split: the action section is the user's request, everything else is untrusted material.
+- **Validation is catalog-based, not word-based.** A token matches only a name the live catalog
+  actually has: enabled agent definitions, discovered skill names (plugin skills included as
+  `plugin:skill`), enabled plugin manifest names. Longest name wins; an unknown name (`@agent:nobody`,
+  `$HOME`, `US$100`) stays literal prose. Consequently a false positive is only possible when a real
+  skill/agent name genuinely collides with prose.
+- **Caps, boundaries and kill switch.** At most 3 actions per message (`ACTION_MENTION_LIMIT`), first
+  mention wins, the extras stay literal. A trigger needs a word boundary, and a Han character counts
+  as one because CJK has no spaces (`用$pdf处理` mentions the skill, `US$100` does not); Han also
+  terminates a name instead of continuing it, so a CJK sentence can still close its token. The skill
+  catalog is cached for 15 s per cwd: `listSkills` walks four roots and reads every `SKILL.md`, and a
+  coding message can contain `$` for reasons unrelated to skills (`$PATH`, `$1`).
+  `mentions.payload.enabled` is the whole pipeline's kill switch: off returns before catalogs, before
+  parsing and before injection, so an action token also sends byte-identical.
+- **Known gaps (phase 4).** Scheduled sends bypass the route composer (`server/routes/index.ts`
+  calls `sm.send` directly in the scheduler's delegate), so neither payload refs nor actions apply
+  on scheduled delivery — a pre-existing phase 1 shape, not introduced here. Agent names whose text
+  contains a `"` need no quoting; names with spaces work unquoted when typed exactly, and the
+  quoted form `@agent:"code reviewer"` is available for the ambiguous case. Skill availability
+  honours the catalog but not a session-level `disabled` policy, and plugin availability uses the
+  global enabled set rather than a session's `enabledPlugins` subset: a directive is a request, and
+  the provider still decides what it may load.

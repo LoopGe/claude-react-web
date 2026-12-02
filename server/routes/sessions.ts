@@ -30,9 +30,12 @@ import { metrics } from '../metrics.js'
 import { TASK_RESULT_PAGE_MAX_CHARS } from '../../shared/tasks.js'
 import { collectSessionReferences, splitMentionContext } from '../../shared/session-mention.js'
 import { collectUrlReferences } from '../../shared/url-mention.js'
+import { ACTION_MENTION_LIMIT, rewriteActionMentions, type ActionCatalogs, type ActionMention } from '../../shared/mention-actions.js'
 import { buildSessionContextGroup, withMentionContext } from '../session-reference.js'
 import { buildUrlContextGroup } from '../url-reference.js'
 import { MENTION_CONTEXT_MAX_BYTES, renderMentionContext, type ContextGroup } from '../mention-context.js'
+import { actionGroupBytes, buildActionContextGroup } from '../mention-actions.js'
+import { listSkills } from '../skills.js'
 import type { ScheduledSendContentBlock } from '../../shared/scheduled-send.js'
 
 const log = createLogger('http')
@@ -40,18 +43,29 @@ const log = createLogger('http')
 /** ONE per-message reference cap across payload kinds (spec §6: maxRefs=3). */
 const MAX_MENTION_REFS = 3
 
-/** Resolve every payload reference a message cites into ONE context prefix.
+/** True when the text could carry an action token. A cheap pre-check so the
+ *  common send never builds catalogs (skills need an FS scan). */
+function mayContainActionMention(text: string): boolean {
+  return text.includes('@agent:') || text.includes('@plugin:') || text.includes('$')
+}
+
+/** Resolve every mention a message carries into ONE context prefix.
  *
- *  Sessions and URLs are merged by mention order BEFORE the shared cap, so a
- *  message that cites a link first keeps it and drops a later session — the cap
- *  is on references, not per family. Returns null when there is nothing to
- *  resolve (the common case: zero reads) or when composition throws: a
- *  reference is additive, so a resolver bug must never fail a send. */
+ *  Actions (spec §2, phase 4) join the same envelope: their directive lines
+ *  are host-authored from validated catalog entries, so they render in the
+ *  `Requested actions` section instead of leaking into the user's bubble as a
+ *  prompt preamble (spec §7.1). `actions` arrives already validated and capped
+ *  by the caller; payload refs are collected here.
+ *
+ *  Returns null when there is nothing to resolve (the common case: zero reads)
+ *  or when composition throws: a reference is additive, so a resolver bug must
+ *  never fail a send. */
 async function mentionContextFor(
   source: SessionManager,
   text: string,
   targetId: string,
   signal: AbortSignal,
+  actions: readonly ActionMention[] = [],
 ): Promise<string | null> {
   // Kill switch (config `mentions.payload.enabled`, default on). Off must be
   // byte-identical to a legacy send: no parse, no resolve, no extra text
@@ -59,7 +73,8 @@ async function mentionContextFor(
   if (!config.mentionsPayloadEnabled) return null
   const sessions = collectSessionReferences(text, { limit: MAX_MENTION_REFS, excludeId: targetId })
   const urls = collectUrlReferences(text, { limit: MAX_MENTION_REFS })
-  if (sessions.length === 0 && urls.length === 0) return null
+  const actionGroup = buildActionContextGroup(actions)
+  if (sessions.length === 0 && urls.length === 0 && actionGroup === null) return null
 
   const merged = [
     ...sessions.map((ref) => ({ kind: 'session' as const, index: ref.index, ref })),
@@ -68,11 +83,17 @@ async function mentionContextFor(
   const sessionRefs = merged.filter((r) => r.kind === 'session').map((r) => r.ref)
   const urlRefs = merged.filter((r) => r.kind === 'url').map((r) => r.ref)
 
+  // The action section never depends on a payload read: directives are built
+  // from validated catalog entries. Resolver work is therefore isolated — a
+  // throwing session/URL read drops those refs, not the user's own directives.
+  const groups: ContextGroup[] = []
+  let refCount = 0
+  let trimmed = false
+  // Actions render first: the directives are the request, the excerpts are
+  // material for it.
+  let bytes = actionGroup === null ? 0 : actionGroupBytes(actionGroup)
+  if (actionGroup !== null) groups.push(actionGroup)
   try {
-    const groups: ContextGroup[] = []
-    let refCount = 0
-    let bytes = 0
-    let trimmed = false
     const sessionGroup = await buildSessionContextGroup(
       source,
       targetId,
@@ -96,12 +117,14 @@ async function mentionContextFor(
       bytes += urlGroup.totals.bytes
       trimmed ||= urlGroup.totals.trimmed
     }
-    if (groups.length === 0) return null
-    return renderMentionContext(groups, { refCount, bytes, trimmed })
   } catch (err) {
-    log.warn(`mention-context resolve failed, sending without context: ${String(err)}`)
-    return null
+    // Fail open per family: a resolver bug must never fail a send, and any
+    // group already built (always including actions) still ships.
+    log.warn(`mention-context resolve failed, sending without that family: ${String(err)}`)
+    return groups.length === 0 ? null : renderMentionContext(groups, { refCount, bytes, trimmed, actions: actions.length })
   }
+  if (groups.length === 0) return null
+  return renderMentionContext(groups, { refCount, bytes, trimmed, actions: actions.length })
 }
 
 /** Prepend the composed context to the FIRST text block, leaving every other
@@ -409,6 +432,56 @@ export function buildSessionRouter(
     getTombstoneEpoch: (id) => sm.transcriptTombstoneEpoch(id),
   })
 
+  /** Cached skill names for action mentions. `listSkills` walks four roots and
+   *  reads every SKILL.md, and a coding message can contain `$` for reasons
+   *  that have nothing to do with skills (`$PATH`, `$1`) — paying that scan on
+   *  every such send would be silly. A 15 s TTL is short enough that a
+   *  just-installed skill becomes mentionable almost immediately. */
+  let skillCatalogCache: { at: number; cwd: string | undefined; names: string[] } | null = null
+  const SKILL_CATALOG_TTL_MS = 15_000
+
+  async function skillNamesFor(targetId: string): Promise<string[]> {
+    let cwd: string | undefined
+    try {
+      cwd = sm.get(targetId).cwd
+    } catch {
+      cwd = undefined
+    }
+    const now = Date.now()
+    if (skillCatalogCache !== null && skillCatalogCache.cwd === cwd && now - skillCatalogCache.at < SKILL_CATALOG_TTL_MS) {
+      return skillCatalogCache.names
+    }
+    try {
+      // Plugin skills are included (their records are `plugin:skill`, so a
+      // name collision with a writable skill is impossible). A session's
+      // `enabledPlugins` subset is not consulted: the directive is a request,
+      // and the provider still decides what it may load.
+      const listed = await listSkills(cwd, mpStore === undefined ? undefined : { mpStore })
+      const names = listed.skills.filter((record) => record.valid).map((record) => record.name)
+      skillCatalogCache = { at: now, cwd, names }
+      return names
+    } catch (err) {
+      log.warn(`skill catalog unavailable for action mentions: ${String(err)}`)
+      return []
+    }
+  }
+
+  /** Live catalogs for action mentions (spec §2: an action is validated
+   *  against the real catalog, never against a generic word). Agents and
+   *  plugins are in-memory lookups; skills are the cached scan above, and that
+   *  leg runs only when the text carries a `$` token. A failing scan keeps the
+   *  send alive: unknown names simply stay literal prose. */
+  async function actionCatalogsFor(targetId: string, needsSkills: boolean): Promise<ActionCatalogs> {
+    const agents = agentDefinitionStore === undefined
+      ? []
+      : Object.keys(agentDefinitionStore.getEnabledDefinitions())
+    const plugins = mpStore === undefined
+      ? []
+      : [...new Set(mpStore.getEnabledPluginEntries().map((entry) => entry.name))]
+    const skills = needsSkills ? await skillNamesFor(targetId) : []
+    return { agents, plugins, skills }
+  }
+
   // List sessions (snapshot only — for push-based updates the frontend
   // subscribes to the WebSocket channel in ws.ts).
   app.get('/sessions', (c) => c.json({ sessions: sm.list() }))
@@ -664,19 +737,51 @@ export function buildSessionRouter(
     const v = validateSendBody(body)
     if (!v.ok) return c.json({ error: v.error }, v.status)
     if ('content' in v.body) {
-      const content = v.body.content
-      const scanText = content
+      let content = v.body.content
+      let scanText = content
         .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
         .map((b) => b.text)
         .join('\n')
-      const context = await mentionContextFor(sm, scanText, id, c.req.raw.signal)
+      // Action mentions rewrite the user's token into an instruction. Applied
+      // per text block, each (kind, name) at most once, and capped across the
+      // whole message so a draft cannot compose an unbounded preamble.
+      const applied: ActionMention[] = []
+      if (config.mentionsPayloadEnabled && mayContainActionMention(scanText)) {
+        const catalogs = await actionCatalogsFor(id, scanText.includes('$'))
+        const seen = new Set<string>()
+        content = content.map((block) => {
+          if (block.type !== 'text' || applied.length >= ACTION_MENTION_LIMIT) return block
+          const rewritten = rewriteActionMentions(block.text, catalogs, {
+            limit: ACTION_MENTION_LIMIT - applied.length,
+            exclude: seen,
+          })
+          for (const action of rewritten.applied) {
+            seen.add(`${action.kind}:${action.name}`)
+            applied.push(action)
+          }
+          return { ...block, text: rewritten.text }
+        })
+        scanText = content
+          .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
+          .map((b) => b.text)
+          .join('\n')
+      }
+      const context = await mentionContextFor(sm, scanText, id, c.req.raw.signal, applied)
       const composed = context === null ? content : withContextInContent(content, context)
       log.info(`POST /sessions/${id}/messages — content array with ${composed.length} blocks`)
       const accepted = await sm.sendContent(id, composed, v.clientOperationId)
       return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
     }
-    const context = await mentionContextFor(sm, v.body.text, id, c.req.raw.signal)
-    const sentText = withMentionContext(context, v.body.text)
+    let text = v.body.text
+    const applied: ActionMention[] = []
+    if (config.mentionsPayloadEnabled && mayContainActionMention(text)) {
+      const catalogs = await actionCatalogsFor(id, text.includes('$'))
+      const rewritten = rewriteActionMentions(text, catalogs)
+      text = rewritten.text
+      applied.push(...rewritten.applied)
+    }
+    const context = await mentionContextFor(sm, text, id, c.req.raw.signal, applied)
+    const sentText = withMentionContext(context, text)
     log.info(`POST /sessions/${id}/messages — ${sentText.length} chars`)
     const accepted = await sm.send(id, sentText, v.clientOperationId)
     return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
