@@ -201,6 +201,113 @@ describe('catalogsFor — shared skill scan cache', () => {
   })
 })
 
+describe('catalogsFor — session-level capability filtering (6.4)', () => {
+  const entries = [
+    { key: 'demo@mp', name: 'demo', dir: 'C:\\p\\demo', cloneDir: 'C:\\p' },
+    { key: 'other@mp', name: 'other', dir: 'C:\\p\\other', cloneDir: 'C:\\p' },
+  ]
+  function makeStore() {
+    return {
+      getEnabledPluginEntries: vi.fn((keys?: string[]) =>
+        entries.filter((entry) => keys === undefined || keys.includes(entry.key))),
+    }
+  }
+  /** One sm whose `get` answers per id, so a test can flip capabilities. */
+  function smWith(map: Record<string, Record<string, unknown>>) {
+    return makeSm({
+      get: vi.fn((id: string) => {
+        const info = map[id]
+        if (info === undefined) throw new Error('unknown session')
+        return { cwd: 'C:\\work', ...info }
+      }),
+    })
+  }
+
+  it('drops the whole @plugin: catalog for a provider without plugin extensions', async () => {
+    const store = makeStore()
+    const outgoing = createOutgoingMentions({
+      sm: smWith({ native: { pluginsSupported: false } }),
+      agentDefinitionStore: agentStore as never,
+      mpStore: store as never,
+    })
+    const catalogs = await outgoing.catalogsFor('native', false)
+    expect(catalogs.plugins).toEqual([])
+    expect(store.getEnabledPluginEntries).not.toHaveBeenCalled()
+  })
+
+  it('narrows plugins and plugin-skills to the session subset', async () => {
+    const store = makeStore()
+    const outgoing = createOutgoingMentions({
+      sm: smWith({ subset: { enabledPlugins: ['demo@mp'] } }),
+      agentDefinitionStore: agentStore as never,
+      mpStore: store as never,
+    })
+    const catalogs = await outgoing.catalogsFor('subset', true)
+    expect(catalogs.plugins).toEqual(['demo'])
+    expect(store.getEnabledPluginEntries).toHaveBeenCalledWith(['demo@mp'])
+    const [, pluginOpts] = vi.mocked(listSkills).mock.calls.at(-1) as unknown as [string, { enabledPlugins?: string[] }]
+    expect(pluginOpts.enabledPlugins).toEqual(['demo@mp'])
+  })
+
+  it('keeps everything when the session pins no subset', async () => {
+    const store = makeStore()
+    const outgoing = createOutgoingMentions({
+      sm: smWith({ plain: {} }),
+      agentDefinitionStore: agentStore as never,
+      mpStore: store as never,
+    })
+    const catalogs = await outgoing.catalogsFor('plain', true)
+    expect(catalogs.plugins).toEqual(['demo', 'other'])
+    const [, pluginOpts] = vi.mocked(listSkills).mock.calls.at(-1) as unknown as [string, { enabledPlugins?: string[] }]
+    expect(pluginOpts.enabledPlugins).toBeUndefined()
+  })
+
+  it('does not share the skill cache across subsets in one workspace', async () => {
+    // Order matters: a cache keyed on cwd alone would answer the second call
+    // with the first session's list and never scan again.
+    const store = makeStore()
+    const outgoing = createOutgoingMentions({
+      sm: smWith({ a: { enabledPlugins: ['demo@mp'] }, b: { enabledPlugins: ['other@mp'] } }),
+      agentDefinitionStore: agentStore as never,
+      mpStore: store as never,
+    })
+    const base = vi.mocked(listSkills).mock.calls.length
+    await outgoing.catalogsFor('a', true)
+    await outgoing.catalogsFor('b', true)
+    expect(vi.mocked(listSkills).mock.calls.length - base).toBe(2)
+    const subsets = vi.mocked(listSkills).mock.calls.slice(base).map(
+      (call) => (call[1] as { enabledPlugins?: string[] } | undefined)?.enabledPlugins,
+    )
+    expect(subsets).toEqual([['demo@mp'], ['other@mp']])
+    // Same session again: served from its own cache slot.
+    await outgoing.catalogsFor('a', true)
+    expect(vi.mocked(listSkills).mock.calls.length - base).toBe(2)
+  })
+
+  it('filters nothing for an unknown session id', async () => {
+    const store = makeStore()
+    const outgoing = createOutgoingMentions({
+      sm: smWith({}),
+      agentDefinitionStore: agentStore as never,
+      mpStore: store as never,
+    })
+    const catalogs = await outgoing.catalogsFor('gone', true)
+    expect(catalogs.plugins).toEqual(['demo', 'other'])
+  })
+
+  it('skips plugin-skill discovery for a provider without it', async () => {
+    const store = makeStore()
+    const outgoing = createOutgoingMentions({
+      sm: smWith({ bare: { pluginSkillsSupported: false, enabledPlugins: ['demo@mp'] } }),
+      agentDefinitionStore: agentStore as never,
+      mpStore: store as never,
+    })
+    await outgoing.catalogsFor('bare', true)
+    const [, pluginOpts] = vi.mocked(listSkills).mock.calls.at(-1) as unknown as [string, unknown]
+    expect(pluginOpts).toBeUndefined()
+  })
+})
+
 describe('createScheduledSendPlan — fire-time transport', () => {
   it('sends the prepared body and passes a deadline signal', async () => {
     const sm = makeSm()

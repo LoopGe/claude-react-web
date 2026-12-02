@@ -301,6 +301,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 6.1 | Envelope ceiling derives from the model window (5% × 4 bytes/token, 32 KiB floor, 192 KiB cap) | 1M stays at 192 KiB byte-identical; 200k shrinks to 40 KiB; no snapshot falls back to 40 KiB |
 | 6.2 | A tight ceiling reserves a share per surviving payload family | a greedy session excerpt no longer starves a file/plugin ref into `unavailable`; unused share flows on |
 | 6.3 | Duplicate payload refs dedupe in the collector, before the 3-ref quota | a repeated `@a.ts#L1-L2` is one ref and cannot starve a third distinct ref; a repeated plugin id costs one RPC |
+| 6.4 | Action catalogs filter by the target session's capability | no `@plugin:` group for a provider without plugin extensions; a chat with a plugin subset is not offered another plugin's skills; the skill cache is per `(cwd, subset)` |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -388,7 +389,7 @@ ownership, resolution happens outside the lock, failures are per-reference and f
 
 ---
 
-## 15. As built (phases 1-4)
+## 15. As built (phases 1-6)
 
 Where implementation disagrees with the text above, this section is authoritative.
 
@@ -585,3 +586,21 @@ Where implementation disagrees with the text above, this section is authoritativ
 - **Known gaps (phase 6.3).** Identity is token-level: `../a.ts` vs `a.ts`, Windows case variants and
   symlink aliases are not folded (the collector must not touch the filesystem). Overlapping ranges
   (`#L1-20` + `#L10-30`) are not merged; they are two refs with different content.
+- **Session-level capability filtering (phase 6.4).** Action catalogs are filtered by what the TARGET
+  session can run, sourced from the runtime projection (`SessionInfo.pluginsSupported`,
+  `pluginSkillsSupported`, `enabledPlugins`) rather than from the provider name — both providers
+  report plugin support today, so the filtering is a capability contract, not a native special case.
+  Three rules: `pluginsSupported === false` drops the whole `@plugin:` group; an `enabledPlugins`
+  subset narrows both that group (`mpStore.getEnabledPluginEntries(subset)`) and the plugin part of
+  the skill catalog (`listSkills(cwd, { mpStore, enabledPlugins })`); `pluginSkillsSupported === false`
+  falls back to the bare four-root catalog. Because the catalog is now a function of the session,
+  the 15 s skill cache key became `cwd|subset` (sorted compound keys, `*` for "all", a sentinel for
+  "no plugin skills"), so two chats in one workspace cannot serve each other's list.
+  **Payload families stay unfiltered on purpose**: `@session` / `@url` / `@file#Lx-Ly` / declared
+  plugin sources are read by the HOST and injected into the envelope, so a chat with plugins off can
+  still reference a source's data. Fail-open everywhere else: an unknown session id filters nothing,
+  a failing scan yields `[]` skills (unchanged), and an action the session cannot run is still left
+  as a literal token by the send path rather than rejected.
+- **Known gaps (phase 6.4).** `@agent:` is not capability-gated (there is no provider bit for agents);
+  `enabledPlugins` is the Settings-level subset, so a per-chat override is invisible here; the
+  catalog is a 15 s snapshot, so a plugin toggled mid-session lags one TTL.

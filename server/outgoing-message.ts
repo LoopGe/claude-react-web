@@ -150,18 +150,50 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
     return deriveMentionBudget(windowOf(sessionId))
   }
 
-  async function skillNamesFor(targetId: string): Promise<string[]> {
+  /** What the TARGET session can actually run, for the action catalogs (phase
+   *  6.4). Payload families are deliberately NOT filtered: their content is
+   *  read by the host, not by the session. An unknown id filters nothing. */
+  type SessionCapability = {
+    plugins: boolean
+    pluginSkills: boolean
+    enabledPlugins?: string[]
+  }
+  function capabilityOf(sessionId: string): SessionCapability {
+    try {
+      const info = sm.get(sessionId)
+      return {
+        plugins: info.pluginsSupported !== false,
+        pluginSkills: info.pluginSkillsSupported !== false,
+        ...(info.enabledPlugins === undefined ? {} : { enabledPlugins: info.enabledPlugins }),
+      }
+    } catch {
+      return { plugins: true, pluginSkills: true }
+    }
+  }
+
+  async function skillNamesFor(targetId: string, capability: SessionCapability): Promise<string[]> {
     const cwd = cwdOf(targetId)
-    const key = cwd ?? '\u0000none'
+    const { pluginSkills, enabledPlugins } = capability
+    // The catalog is now per-session: two chats in one workspace with different
+    // plugin subsets must not share a cache entry.
+    let subset: string
+    if (!pluginSkills) subset = '\u0000noplugin'
+    else if (enabledPlugins === undefined) subset = '*'
+    else subset = enabledPlugins.slice().sort().join(',')
+    const key = `${cwd ?? '\u0000none'}|${subset}`
     const now = Date.now()
     const hit = skillCatalogCache.get(key)
     if (hit !== undefined && now - hit.at < SKILL_CATALOG_TTL_MS) return hit.names
     try {
       // Plugin skills are included (their records are `plugin:skill`, so a
-      // name collision with a writable skill is impossible). A session's
-      // `enabledPlugins` subset is not consulted: the directive is a request,
-      // and the provider still decides what it may load.
-      const listed = await listSkills(cwd, mpStore === undefined ? undefined : { mpStore })
+      // name collision with a writable skill is impossible). The session's
+      // `enabledPlugins` subset narrows the plugin part of the catalog, so the
+      // picker cannot offer a skill this chat never loaded; a provider without
+      // plugin-skill discovery gets the bare four-root catalog instead.
+      const pluginOpts = mpStore === undefined || !pluginSkills
+        ? undefined
+        : { mpStore, enabledPlugins }
+      const listed = await listSkills(cwd, pluginOpts)
       const names = listed.skills.filter((record) => record.valid).map((record) => record.name)
       skillCatalogCache.set(key, { at: now, names })
       return names
@@ -172,13 +204,17 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
   }
 
   async function catalogsFor(targetId: string, needsSkills: boolean): Promise<ActionCatalogs> {
+    const capability = capabilityOf(targetId)
     const agents = agentDefinitionStore === undefined
       ? []
       : Object.keys(agentDefinitionStore.getEnabledDefinitions())
-    const plugins = mpStore === undefined
+    // A provider that reports no plugin agent-extensions gets no `@plugin:`
+    // group at all (both providers report true today); a session with a subset
+    // only sees its own plugins.
+    const plugins = mpStore === undefined || !capability.plugins
       ? []
-      : [...new Set(mpStore.getEnabledPluginEntries().map((entry) => entry.name))]
-    const skills = needsSkills ? await skillNamesFor(targetId) : []
+      : [...new Set(mpStore.getEnabledPluginEntries(capability.enabledPlugins).map((entry) => entry.name))]
+    const skills = needsSkills ? await skillNamesFor(targetId, capability) : []
     return { agents, plugins, skills }
   }
 
