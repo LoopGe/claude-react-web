@@ -563,6 +563,31 @@ describe('Composer @ action candidates (phase 5.2)', () => {
     expect(picker()!.textContent).not.toContain('@agent:reviewer')
   })
 
+  it('tells you what the token will do — subagent, injected body, plugin description (7.8)', async () => {
+    catalogMock.mockReturnValue({
+      agents: ['reviewer'],
+      skills: ['pdf'],
+      plugins: ['quota-monitor'],
+      pluginDescriptions: { 'quota-monitor': 'Watches API quotas and warns before they run out' },
+    })
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    const rows = [...picker()!.querySelectorAll('.file-picker-item')]
+    const textOf = (token: string): string =>
+      rows.find((row) => row.textContent?.includes(token))?.textContent ?? ''
+    expect(textOf('@agent:reviewer')).toContain('starts a subagent')
+    expect(textOf('$pdf')).toContain('injects the skill body')
+    expect(textOf('@plugin:quota-monitor')).toContain('Watches API quotas')
+
+    // Without a server-side description the plugin row keeps its kind hint.
+    catalogMock.mockReturnValue({ agents: [], skills: [], plugins: ['quota-monitor'] })
+    setEditorText(editor, '@plugin:quo')
+    await waitFor(() => expect(picker()!.textContent).toContain('@plugin:quota-monitor'))
+    expect(picker()!.textContent).toContain('commands, agents and MCP tools')
+  })
+
 })
 
 describe('Composer @ plugin mention sources (phase 5.3)', () => {

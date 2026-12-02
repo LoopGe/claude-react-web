@@ -13,6 +13,10 @@ export interface MentionCatalog {
   agents: string[]
   skills: string[]
   plugins: string[]
+  /** One-line description per plugin name (phase 7.8). Optional: the server
+   *  omits entries it cannot describe, and a stale response simply means the
+   *  picker shows its kind label. */
+  pluginDescriptions?: Record<string, string>
 }
 
 const EMPTY: MentionCatalog = { agents: [], skills: [], plugins: [] }
@@ -30,7 +34,12 @@ export function useMentionCatalog(sessionId: string | null, enabled: boolean): M
       .get<MentionCatalog>(`/sessions/${encodeURIComponent(sessionId)}/mention-catalog`)
       .then((res) => {
         if (cancelled) return
-        setCatalog({ agents: res.agents ?? [], skills: res.skills ?? [], plugins: res.plugins ?? [] })
+        setCatalog({
+          agents: res.agents ?? [],
+          skills: res.skills ?? [],
+          plugins: res.plugins ?? [],
+          ...(res.pluginDescriptions === undefined ? {} : { pluginDescriptions: res.pluginDescriptions }),
+        })
       })
       .catch(() => {
         // Drop the marker so a later open retries instead of caching the failure.

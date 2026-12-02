@@ -309,6 +309,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 7.5 | Fenced code blocks join quotes as inert material, and `>` inside a fence stops reading as a quote | a `@a.ts#L1-2` / `$pdf` inside a fence injects and rewrites nothing; a shell snippet full of `>` lines is no longer parsed as a quote; the composer draws no chip there, and the bubble re-parses nothing there |
 | 7.6 | `$skill` injects every named body under a window-derived ceiling, spent by fair share, with compaction pairing a whole skill run | `$a $b` reaches the model as prompt + two bodies in one request, two `session/skill` events anchored to the same prompt; a body over its share is skipped (logged) and the turn still runs; a `/name` prompt still drops the mention batch |
 | 7.7 | `@plugin:` gains a host-built `Referenced plugins` capability block (identity, callable skill names, shipped layout) beside the directive | a `@plugin:demo` message carries the directive AND `skills (n): demo:…` in ONE envelope; the block never inflates `refs=`/`kept=`; an unknown or subset-filtered plugin renders `unavailable` while the directive still ships; a quoted token produces neither; a failing store drops only the block |
+| 7.8 | The `@` menu explains what each action will do (subagent / injected body / plugin one-liner) | an agent row reads "starts a subagent (another round)", a skill row "injects the skill body into this turn", a plugin row its manifest description when the server has one; no description → the kind hint; the send path's catalog call is unchanged (descriptions are menu-only) |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -813,3 +814,23 @@ Where implementation disagrees with the text above, this section is authoritativ
     action catalog today. App plugins declared by `crw-plugin.json` are out of scope: their commands are
     host-side RPC, so there is nothing the model could call. The block removes discovery cost only;
     acting on a plugin still takes the same tool round as before.
+- **The `@` menu explains each action (phase 7.8).** The picker rows used to end at the token plus a
+  bare kind word ("agent", "skill", "plugin"), so a user picking `@plugin:quota-monitor` learned
+  nothing about it until the next turn. Each row now carries what the token will DO:
+  - agent → "starts a subagent (another round)" — honest about the extra model round 7.4 could not
+    remove;
+  - skill → "injects the skill body into this turn" (the 7.4/7.6 pipeline, stated where it is picked);
+  - plugin → its manifest description when the server has one, otherwise "commands, agents and MCP
+    tools".
+  - **Menu-only by construction.** `catalogsFor(target, needsSkills, { descriptions: true })` is used
+    ONLY by the catalog endpoint; the send path calls it without the flag, so it pays no read and logs
+    no warning for something it never renders. The description map is keyed by the SAME capped names
+    the endpoint returns (a name filtered out of the menu does not keep a row's text), is clamped to
+    160 chars on one line, and is filtered by the session's `enabledPlugins` subset like every other
+    plugin catalog.
+  - **Still an affordance, not a contract.** A missing description, a stale catalog or a failed read
+    only changes the row's subtitle; the inserted token and the send path are untouched.
+  - **Known gaps (phase 7.8).** Descriptions share 7.7's manifest-snapshot staleness; agents and skills
+    get a fixed phrase rather than their own description (agent definitions are already in the model's
+    SDK options, so a menu-side copy would only drift); the row subtitle replaced the kind word, which
+    the token itself still spells out.

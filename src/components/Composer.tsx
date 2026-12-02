@@ -521,10 +521,19 @@ export const Composer = memo(function Composer({
   /** Action candidates, filtered by the same query the file list gets. A
    *  kind's own prefix (`agent:` / `plugin:`) is stripped before matching, so
    *  `@agent:rev` narrows agents; a skill query has no prefix to strip.
-   *  Capped per kind: the menu is a shortcut, not a catalog browser. */
+   *  Capped per kind: the menu is a shortcut, not a catalog browser.
+   *
+   *  Each row carries what the token will DO (phase 7.8): agents and skills are
+   *  static because the pipeline is fixed, a plugin prefers its own one-line
+   *  description when the server could read one. */
   const actionAtRows = useMemo<AtPickerRow[]>(() => {
     if (atQuoted && !atQuery.endsWith('/')) return []
     const q = atQuery.trim().toLowerCase()
+    const hint = (action: 'agent' | 'skill' | 'plugin', name: string): string => {
+      if (action === 'agent') return 'starts a subagent (another round)'
+      if (action === 'skill') return 'injects the skill body into this turn'
+      return mentionCatalog.pluginDescriptions?.[name] ?? 'commands, agents and MCP tools'
+    }
     const pick = (action: 'agent' | 'skill' | 'plugin', names: string[], prefix: string | null): AtPickerRow[] => {
       const otherPrefix =
         (action !== 'agent' && q.startsWith('agent:')) || (action !== 'plugin' && q.startsWith('plugin:'))
@@ -533,7 +542,7 @@ export const Composer = memo(function Composer({
       return names
         .filter((name) => needle === '' || name.toLowerCase().includes(needle))
         .slice(0, 12)
-        .map((name) => ({ kind: 'action' as const, action, name }))
+        .map((name) => ({ kind: 'action' as const, action, name, hint: hint(action, name) }))
     }
     return [
       ...pick('agent', mentionCatalog.agents, 'agent:'),

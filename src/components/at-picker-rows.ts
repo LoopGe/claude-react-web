@@ -22,8 +22,10 @@ export type AtPickerRow =
    *  session's transcript is still a valid reference. */
   | { kind: 'session'; id: string; label: string; subtitle?: string; status?: TabDotStatus; statusText?: string }
   /** An action mention candidate (phase 5.2). Typed-only: the row inserts its
-   *  token (`@agent:…` / `$skill` / `@plugin:…`), never a chip. */
-  | { kind: 'action'; action: 'agent' | 'skill' | 'plugin'; name: string }
+   *  token (`@agent:…` / `$skill` / `@plugin:…`), never a chip. `hint` is what
+   *  the token will DO (phase 7.8): a subagent starts, a body is injected, or —
+   *  for a plugin — its own one-line description when the server knows it. */
+  | { kind: 'action'; action: 'agent' | 'skill' | 'plugin'; name: string; hint: string }
   /** A plugin mention source's typed-prefix row (`@jira:`), shown on a bare
    *  `@` so the source is discoverable without calling it (phase 5.3). */
   | { kind: 'sourceHint'; sourceId: string; prefix: string; title: string }

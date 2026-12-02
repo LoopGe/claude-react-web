@@ -55,6 +55,10 @@ export interface ActionCatalogs {
   skills?: readonly string[]
   /** Enabled plugin names (manifest names, not `name@marketplace` keys). */
   plugins?: readonly string[]
+  /** One-line descriptions for those plugins, keyed by the same manifest name
+   *  (phase 7.8). Best-effort and menu-only: `rewriteActionMentions` never reads
+   *  it, and an absent map simply means the picker shows the kind label. */
+  pluginDescriptions?: Readonly<Record<string, string>>
 }
 
 /** True for a word that LOOKS like an action token (`@agent:…` / `@plugin:…`).

@@ -416,6 +416,29 @@ describe('POST /sessions/:id/messages — action mentions', () => {
     expect(body.agents).toEqual(['code reviewer', 'reviewer', 'say "hi"'])
   })
 
+  it('ships one-line plugin descriptions for the names it offers (7.8)', async () => {
+    const mpStore = {
+      getEnabledPluginEntries: () => [
+        { key: 'quota-monitor@market', name: 'quota-monitor', dir: 'D:\\p', cloneDir: 'D:\\m' },
+        { key: 'gone@market', name: 'gone', dir: 'D:\\g', cloneDir: 'D:\\m' },
+      ],
+      enabledPluginEntries: () => [
+        { key: 'quota-monitor@market', name: 'quota-monitor', marketplace: 'market', description: 'Watches API\nquotas' },
+        { key: 'gone@market', name: 'gone', marketplace: 'market', description: 'never offered' },
+      ],
+    } as unknown as MpStore
+    const agentStore = { getEnabledDefinitions: () => ({}) } as unknown as AgentDefinitionStore
+    const app = buildSessionRouter({ get: vi.fn(() => ({ cwd: 'C:\\work' })) } as unknown as SessionManager, mpStore, agentStore)
+    const body = (await (await app.request('/sessions/s1/mention-catalog')).json()) as {
+      plugins: string[]
+      pluginDescriptions?: Record<string, string>
+    }
+    // Both names are offered, so both get a one-line description; the
+    // drop-the-description-with-the-name case lives in outgoing-message.test.ts.
+    expect(body.plugins).toEqual(['gone', 'quota-monitor'])
+    expect(body.pluginDescriptions).toEqual({ gone: 'never offered', 'quota-monitor': 'Watches API quotas' })
+  })
+
   it('serves an empty catalog under the kill switch', async () => {
     __setConfigForTest({ mentionsPayloadEnabled: false })
     const { app, sm } = makeActionApp()

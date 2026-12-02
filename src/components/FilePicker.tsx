@@ -184,7 +184,7 @@ export default function FilePicker({
           <>
             {r.action === 'agent' ? <IconBot size={14} aria-hidden /> : r.action === 'skill' ? <IconZap size={14} aria-hidden /> : <IconLayers size={14} aria-hidden />}
             <span className="file-picker-name">{formatActionMention(r.action, r.name)}</span>
-            <span className="file-picker-subtitle">{r.action}</span>
+            <span className="file-picker-subtitle">{r.hint}</span>
           </>
         ) : r.kind === 'source' ? (
           <>

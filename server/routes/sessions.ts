@@ -441,7 +441,7 @@ export function buildSessionRouter(
   app.get('/sessions/:id/mention-catalog', async (c) => {
     const id = c.req.param('id')
     if (!config.mentionsPayloadEnabled) return c.json({ agents: [], skills: [], plugins: [] })
-    const catalogs = await outgoing.catalogsFor(id, true)
+    const catalogs = await outgoing.catalogsFor(id, true, { descriptions: true })
     // A name that starts with `"` collides with the quoted form (the scanner
     // would read the rest as the name), and CR/LF break any token; both are
     // omitted rather than offered as a mention the send path cannot resolve.
@@ -450,10 +450,22 @@ export function buildSessionRouter(
         .filter((name) => !name.startsWith('"') && !/[\r\n]/u.test(name))
         .sort()
         .slice(0, 200)
+    const plugins = capped(catalogs.plugins ?? [])
+    // Descriptions ride the SAME names the picker may insert (phase 7.8): a
+    // filtered-out name must not keep a row the menu never shows.
+    const descriptions = catalogs.pluginDescriptions ?? {}
+    const pluginDescriptions: Record<string, string> = {}
+    for (const name of plugins) {
+      const text = descriptions[name]
+      if (text !== undefined) pluginDescriptions[name] = text
+    }
     return c.json({
       agents: capped(catalogs.agents ?? []),
       skills: capped(catalogs.skills ?? []),
-      plugins: capped(catalogs.plugins ?? []),
+      plugins,
+      // Omitted when empty: an older client and every non-plugin session keep
+      // the exact response shape they had before 7.8.
+      ...(Object.keys(pluginDescriptions).length === 0 ? {} : { pluginDescriptions }),
     })
   })
 

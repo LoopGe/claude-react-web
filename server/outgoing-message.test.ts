@@ -369,6 +369,77 @@ describe('catalogsFor — session-level capability filtering (6.4)', () => {
   })
 })
 
+describe('catalogsFor — plugin descriptions for the @ menu (7.8)', () => {
+  const entries = [
+    { key: 'demo@mp', name: 'demo', dir: 'C:\\p\\demo', cloneDir: 'C:\\p' },
+    { key: 'other@mp', name: 'other', dir: 'C:\\p\\other', cloneDir: 'C:\\p' },
+  ]
+  function makeStore(descriptions: Record<string, string>) {
+    return {
+      getEnabledPluginEntries: vi.fn((keys?: string[]) =>
+        entries.filter((entry) => keys === undefined || keys.includes(entry.key))),
+      enabledPluginEntries: () =>
+        Object.entries(descriptions).map(([name, description]) => ({
+          key: `${name}@mp`, name, marketplace: 'mp', description,
+        })),
+    }
+  }
+
+  it('describes only the offered names, as one clamped line', async () => {
+    const store = makeStore({
+      demo: 'Demo\n  plugin   tooling',
+      other: 'x'.repeat(400),
+      // Enabled globally but not in the catalog this session sees: the menu
+      // never shows it, so it must not carry a description either.
+      gone: 'hidden',
+    })
+    const outgoing = createOutgoingMentions({
+      sm: makeSm({ get: vi.fn(() => ({ cwd: 'C:\\work' })) }),
+      mpStore: store as never,
+    })
+    const catalogs = await outgoing.catalogsFor('s1', false, { descriptions: true })
+    expect(catalogs.plugins).toEqual(['demo', 'other'])
+    expect(catalogs.pluginDescriptions?.demo).toBe('Demo plugin tooling')
+    expect(catalogs.pluginDescriptions?.other).toHaveLength(160)
+    expect(catalogs.pluginDescriptions?.other.endsWith('…')).toBe(true)
+    expect(catalogs.pluginDescriptions).not.toHaveProperty('gone')
+  })
+
+  it('narrows descriptions to the session subset and omits an empty map', async () => {
+    const store = makeStore({ demo: 'Demo tool', other: 'Other tool' })
+    const outgoing = createOutgoingMentions({
+      sm: makeSm({ get: vi.fn(() => ({ cwd: 'C:\\work', enabledPlugins: ['demo@mp'] })) }),
+      mpStore: store as never,
+    })
+    const catalogs = await outgoing.catalogsFor('s1', false, { descriptions: true })
+    expect(catalogs.plugins).toEqual(['demo'])
+    expect(catalogs.pluginDescriptions).toEqual({ demo: 'Demo tool' })
+
+    // No plugins at all -> no key, so the response shape stays as it was.
+    const bare = await createOutgoingMentions({
+      sm: makeSm({ get: vi.fn(() => ({ cwd: 'C:\\work', pluginsSupported: false })) }),
+      mpStore: store as never,
+    }).catalogsFor('s1', false, { descriptions: true })
+    expect(bare.pluginDescriptions).toBeUndefined()
+  })
+
+  it('survives a store that cannot answer', async () => {
+    const outgoing = createOutgoingMentions({
+      sm: makeSm({ get: vi.fn(() => ({ cwd: 'C:\\work' })) }),
+      // Catalog works, description read throws: the menu keeps its names.
+      mpStore: {
+        getEnabledPluginEntries: () => entries,
+        enabledPluginEntries: () => {
+          throw new Error('manifest cache offline')
+        },
+      } as never,
+    })
+    const catalogs = await outgoing.catalogsFor('s1', false, { descriptions: true })
+    expect(catalogs.plugins).toEqual(['demo', 'other'])
+    expect(catalogs.pluginDescriptions).toBeUndefined()
+  })
+})
+
 describe('prepare — file roots come from the session (7.1)', () => {
   it('reads ranged files from an add-dir and from the worktree main checkout', async () => {
     const base = await mkdtemp(join(tmpdir(), 'om-roots-'))

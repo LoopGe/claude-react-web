@@ -47,6 +47,9 @@ const log = createLogger('mentions')
  *  cached instead of paid per send. Short enough that a just-installed skill
  *  becomes mentionable almost immediately. */
 const SKILL_CATALOG_TTL_MS = 15_000
+/** One line of plugin description for the `@` menu. Long enough to say what the
+ *  plugin is, short enough that a picked row never wraps. */
+const PLUGIN_SUMMARY_MAX_CHARS = 160
 /** Fire-time budget for scheduled sends: one slow URL or plugin must not stall
  *  the scheduler's tick (it awaits sends sequentially). Aborting mid-flight
  *  degrades to "fewer references", never to a lost message. */
@@ -106,8 +109,13 @@ function scanTextOf(content: ScheduledSendContentBlock[]): string {
 export interface OutgoingMentions {
   /** Live action catalogs (agents/plugins in memory, skills cached per cwd).
    *  Used by the send path and by the `@`-menu endpoint, so both answer with
-   *  the same names. */
-  catalogsFor(targetId: string, needsSkills: boolean): Promise<ActionCatalogs>
+   *  the same names. `options.descriptions` is menu-only (phase 7.8): it adds
+   *  the per-plugin one-liners the picker shows, which a send never renders. */
+  catalogsFor(
+    targetId: string,
+    needsSkills: boolean,
+    options?: { descriptions?: boolean },
+  ): Promise<ActionCatalogs>
   /** Built-in payload families plus one per plugin source the text mentions.
    *  Prefix pre-check first: a message without `@jira:` must not pay for that
    *  family's scan, let alone a subprocess call. */
@@ -248,7 +256,42 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
     }
   }
 
-  async function catalogsFor(targetId: string, needsSkills: boolean): Promise<ActionCatalogs> {
+  /** One-line descriptions for the `@` menu, keyed by the same manifest names
+   *  the catalog offers (phase 7.8). Menu-only: the send path never reads it.
+   *  Best-effort — a stub store without `enabledPluginEntries`, a failing read or
+   *  an empty description all degrade to "no description", and the picker falls
+   *  back to its kind label. Clamped to one line so a manifest cannot break the
+   *  row layout. */
+  function pluginDescriptionsFor(
+    names: readonly string[],
+    subset: readonly string[] | undefined,
+  ): Record<string, string> {
+    if (mpStore === undefined || names.length === 0) return {}
+    // Stub stores in tests and older hosts expose only the dir-returning read.
+    if (typeof mpStore.enabledPluginEntries !== 'function') return {}
+    const wanted = new Set(names)
+    const out: Record<string, string> = {}
+    try {
+      for (const entry of mpStore.enabledPluginEntries()) {
+        if (!wanted.has(entry.name) || out[entry.name] !== undefined) continue
+        if (subset !== undefined && !subset.includes(entry.key)) continue
+        const text = (entry.description ?? '').replace(/\s+/gu, ' ').trim()
+        if (text === '') continue
+        out[entry.name] = text.length <= PLUGIN_SUMMARY_MAX_CHARS
+          ? text
+          : `${text.slice(0, PLUGIN_SUMMARY_MAX_CHARS - 1)}…`
+      }
+    } catch (err) {
+      log.warn(`plugin descriptions unavailable: ${String(err)}`)
+    }
+    return out
+  }
+
+  async function catalogsFor(
+    targetId: string,
+    needsSkills: boolean,
+    options: { descriptions?: boolean } = {},
+  ): Promise<ActionCatalogs> {
     const capability = capabilityOf(targetId)
     const agents = agentDefinitionStore === undefined
       ? []
@@ -259,8 +302,18 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
     const plugins = mpStore === undefined || !capability.plugins
       ? []
       : [...new Set(mpStore.getEnabledPluginEntries(capability.enabledPlugins).map((entry) => entry.name))]
+    // Menu-only (phase 7.8): the send path must not pay for — or log about — a
+    // read it never renders.
+    const pluginDescriptions = options.descriptions === true && plugins.length > 0
+      ? pluginDescriptionsFor(plugins, capability.enabledPlugins)
+      : {}
     const skills = needsSkills ? await skillNamesFor(targetId, capability) : []
-    return { agents, plugins, skills }
+    return {
+      agents,
+      plugins,
+      skills,
+      ...(Object.keys(pluginDescriptions).length === 0 ? {} : { pluginDescriptions }),
+    }
   }
 
   function familiesFor(text: string): PayloadFamily[] {
