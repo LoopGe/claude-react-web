@@ -413,6 +413,12 @@ function nativeHasCredential(profileId: string | undefined): boolean {
   return !!effectiveProfileFor(profileId).authToken
 }
 
+/** Host policy probe: adopting a transcript is only useful when the native
+ *  provider has a credential for this session's profile. */
+export function canAdoptToNative(profileId: string | undefined): boolean {
+  return nativeHasCredential(profileId)
+}
+
 /** Lazy adopt-on-resume policy: a session whose log is still a CLI transcript
  *  converts to native on its first dormant resume/fork when native is usable —
  *  the successor log is published non-overwriting and the meta flips; the CLI

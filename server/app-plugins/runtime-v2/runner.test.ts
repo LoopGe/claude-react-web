@@ -26,6 +26,7 @@ function baseCtx(pluginId: string, register: (id: string, h: unknown) => void): 
     git: { forSession: deny, read: deny },
     network: { fetch: deny },
     commands: { register: register as PluginCtx['commands']['register'] },
+    transcripts: { register: deny },
     widgets: { update: deny },
     tools: {
       z: zod as unknown as typeof import('zod'),

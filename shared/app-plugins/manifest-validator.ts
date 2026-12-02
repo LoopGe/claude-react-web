@@ -27,9 +27,10 @@ import type {
 } from './contributions.js'
 import { validatePluginId, satisfiesRange, utf8ByteLength, LIMITS } from './validation.js'
 import { validateRelativePath } from './path-security.js'
-import { normalisePermissions, type NormalisedPermission } from './permissions.js'
+import { normalisePermissions, hasPermission, type NormalisedPermission } from './permissions.js'
 import { compileWhen } from './when.js'
 import { validateConfigValue } from './configuration.js'
+import { TRANSCRIPT_ROOT_IDS } from '../transcript-importers.js'
 
 export interface ManifestDiagnostic {
   level: 'error' | 'warning'
@@ -71,6 +72,9 @@ const WIDGET_LOCATIONS = new Set(['global.bottomLeft'])
 const WIDGET_KINDS = new Set(['stat-grid'])
 const PANEL_LOCATIONS = new Set(['chat.overlay'])
 const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'transcriptImporters', 'settingsPages'] as const
+/** V2 points that run server-side only; they do not need a client module. */
+const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['transcriptImporters'])
+const TRANSCRIPT_ROOT_SET = new Set<string>(TRANSCRIPT_ROOT_IDS)
 
 /** Validate a parsed manifest object. Never throws — bad shapes produce
  *  diagnostics. `hostVersion` / `hostNodeMajor` are required because the
@@ -174,9 +178,47 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
   }
   if (contributes && typeof contributes === 'object' && isV2 && typeof client !== 'string') {
     for (const key of V2_CONTRIBUTION_KEYS) {
+      if (SERVER_ONLY_V2_CONTRIBUTION_KEYS.has(key)) continue
       const list = (contributes as PluginContributions)[key]
       if (Array.isArray(list) && list.length > 0) {
         errors.push(`contributes.${key} requires runtime.client`)
+      }
+    }
+  }
+
+  // transcript importers: format + root catalog + adoption permissions.
+  const declaredImporters = (contributes as PluginContributions | undefined)?.transcriptImporters
+  if (Array.isArray(declaredImporters)) {
+    for (const imp of declaredImporters) {
+      if (!imp || typeof imp !== 'object') continue
+      const id = typeof imp.id === 'string' ? imp.id : '(unknown)'
+      const format = typeof imp.format === 'string' ? imp.format : ''
+      if (!/^[a-z0-9][a-z0-9._-]*$/.test(format)) {
+        errors.push(`transcriptImporter '${id}' format must be a lowercase slug`)
+      }
+      if (!Array.isArray(imp.roots) || imp.roots.length === 0) {
+        errors.push(`transcriptImporter '${id}' roots must be a non-empty array`)
+      } else {
+        const roots = new Set<string>()
+        for (const root of imp.roots) {
+          if (typeof root !== 'string' || !TRANSCRIPT_ROOT_SET.has(root)) {
+            errors.push(`transcriptImporter '${id}' has unknown root ${JSON.stringify(root)}`)
+          } else if (roots.has(root)) {
+            errors.push(`transcriptImporter '${id}' root '${root}' is duplicated`)
+          } else {
+            roots.add(root)
+          }
+        }
+      }
+      if (imp.adoptOnResume !== undefined && typeof imp.adoptOnResume !== 'boolean') {
+        errors.push(`transcriptImporter '${id}' adoptOnResume must be a boolean`)
+      }
+      if (imp.adoptOnResume === true) {
+        for (const required of ['sessions.transcript.read', 'sessions.transcript.import'] as const) {
+          if (!hasPermission(permissions, required)) {
+            errors.push(`transcriptImporter '${id}' adoptOnResume requires permission '${required}'`)
+          }
+        }
       }
     }
   }
@@ -454,9 +496,28 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
       diagnostics.push(`transcriptImporter '${imp.id}' title is required`)
       continue
     }
+    const format = typeof imp.format === 'string' ? imp.format : ''
+    if (!/^[a-z0-9][a-z0-9._-]*$/.test(format)) {
+      diagnostics.push(`transcriptImporter '${imp.id}' format must be a lowercase slug`)
+      continue
+    }
+    const roots = Array.isArray(imp.roots)
+      ? imp.roots.filter((root): root is typeof TRANSCRIPT_ROOT_IDS[number] =>
+          typeof root === 'string' && TRANSCRIPT_ROOT_SET.has(root))
+      : []
+    if (roots.length === 0) {
+      diagnostics.push(`transcriptImporter '${imp.id}' needs at least one known root`)
+      continue
+    }
     if (!checkWhen(imp.when, `transcriptImporter '${imp.id}'`)) continue
     seenImporterIds.add(imp.id)
-    transcriptImporters.push({ ...imp, id: qualify(imp.id) })
+    transcriptImporters.push({
+      ...imp,
+      id: qualify(imp.id),
+      format,
+      roots: Array.from(new Set(roots)),
+      ...(imp.adoptOnResume === true ? { adoptOnResume: true } : {}),
+    })
   }
 
   for (const page of c.settingsPages ?? []) {

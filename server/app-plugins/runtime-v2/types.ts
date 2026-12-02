@@ -14,6 +14,7 @@ import type { PluginCommandContext } from '../../../shared/app-plugins/command-c
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
 import type { StatGridPayload } from '../../../shared/app-plugins/widget.js'
 import type { SessionGitApi, GitCallOptions } from '../../../shared/git-api.js'
+import type { PluginTranscriptImporterHandler } from '../../../shared/transcript-importers.js'
 import type { z } from 'zod'
 import type {
   PluginToolDefinition,
@@ -98,6 +99,13 @@ export interface PluginCtx {
    *  (`contributes.commands[].id`). A second registration of the same id is
    *  rejected so a buggy double-activate cannot silently swap implementations. */
   commands: { register(commandId: string, handler: PluginCommandHandler): void }
+  /** Register a transcript importer declared in
+   *  `contributes.transcriptImporters`. The returned lease is also released
+   *  automatically when the plugin deactivates. A second registration of the
+   *  same local id is rejected. */
+  transcripts: {
+    register(localId: string, handler: PluginTranscriptImporterHandler): { dispose(): void }
+  }
   /** Push a `stat-grid` payload for a widget this manifest declares
    *  (`contributes.widgets[]`). This replaces v1's `app.event` notification:
    *  same payload shape, but scoped + rate-limited by the host instead of

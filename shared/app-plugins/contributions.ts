@@ -8,6 +8,7 @@
 // contract (command-result.ts) which the host renders.
 
 import type { WhenLiteral } from './when.js'
+import type { TranscriptRootId } from '../transcript-importers.js'
 
 // ── Locations ────────────────────────────────────────────────────────
 
@@ -190,6 +191,12 @@ export interface PluginTranscriptImporterContribution {
   icon?: PluginHostIconId
   when?: string
   order?: number
+  /** Diagnostic format identity, e.g. `claude-cli`. */
+  format: string
+  /** Host catalog roots this importer may walk. Never filesystem paths. */
+  roots: TranscriptRootId[]
+  /** Register this importer as a resume-adoption candidate. */
+  adoptOnResume?: boolean
 }
 
 /** A per-plugin configuration page rendered by the host inside the Plugin

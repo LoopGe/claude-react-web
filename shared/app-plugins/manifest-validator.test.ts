@@ -304,7 +304,7 @@ describe('validateManifest — v2 contribution points', () => {
     contributes: {
       headerChips: [{ id: 'git', title: 'Git', icon: 'git', panelId: 'git' }],
       panels: [{ id: 'git', title: 'Git', location: 'chat.overlay' }],
-      transcriptImporters: [{ id: 'claude-cli', title: 'Claude CLI' }],
+      transcriptImporters: [{ id: 'claude-cli', title: 'Claude CLI', format: 'claude-cli', roots: ['claude.projects'] }],
       settingsPages: [{ id: 'settings', title: 'Git settings' }],
     },
   }
@@ -325,6 +325,38 @@ describe('validateManifest — v2 contribution points', () => {
     const r = validateManifest(v2, opts)
     expect(r.contributions?.transcriptImporters.map((c) => c.id)).toEqual(['com.example.git.claude-cli'])
     expect(r.contributions?.settingsPages.map((c) => c.id)).toEqual(['com.example.git.settings'])
+  })
+
+  it('accepts a server-only importer without a client module', () => {
+    const r = validateManifest({
+      ...v2,
+      runtime: { service: 'dist/service.mjs' },
+      contributes: { transcriptImporters: v2.contributes.transcriptImporters },
+    }, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.transcriptImporters).toHaveLength(1)
+  })
+
+  it('requires both transcript permissions when adoptOnResume is on', () => {
+    const importer = { ...v2.contributes.transcriptImporters[0], adoptOnResume: true }
+    const r = validateManifest({
+      ...v2,
+      permissions: [],
+      contributes: { transcriptImporters: [importer] },
+    }, opts)
+    expect(r.ok).toBe(false)
+    expect(r.errors.join()).toContain("requires permission 'sessions.transcript.read'")
+  })
+
+  it('rejects an unknown or duplicated root', () => {
+    const base = v2.contributes.transcriptImporters[0]
+    for (const roots of [['unknown.root'], ['claude.projects', 'claude.projects']]) {
+      const r = validateManifest({
+        ...v2,
+        contributes: { transcriptImporters: [{ ...base, roots }] },
+      }, opts)
+      expect(r.ok).toBe(false)
+    }
   })
 
   it('rejects a header chip pointing at an undeclared panel', () => {

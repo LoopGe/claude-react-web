@@ -12,6 +12,7 @@ import { mkdir } from 'node:fs/promises'
 import { resolve as resolvePath } from 'node:path'
 import { createLogger } from '../../log.js'
 import { createHostServices } from './host-services.js'
+import { createTranscriptsService } from './transcripts.js'
 import { InProcessPluginRuntime } from './runner.js'
 import { toolServerRegistry, defineTool } from '../../tool-servers/registry.js'
 import type { ToolServerRegistry } from '../../tool-servers/registry.js'
@@ -21,6 +22,7 @@ import * as zod from 'zod'
 import type { AppPluginRecord } from '../../../shared/app-plugins/runtime-state.js'
 import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
 import type { PluginManifest } from '../../../shared/app-plugins/manifest.js'
+import { resolvePluginContributions } from '../../../shared/app-plugins/manifest-validator.js'
 import { parseStatGridPayload, type StatGridPayload } from '../../../shared/app-plugins/widget.js'
 import type { SessionManager } from '../../session-manager.js'
 
@@ -179,6 +181,25 @@ export class InProcessRuntimePool {
           return lease
         },
       }
+      const declaredImporters = manifest.contributes?.transcriptImporters ?? []
+      const resolvedContributions = declaredImporters.length > 0
+        ? resolvePluginContributions(record.id, manifest.contributes ?? {})
+        : null
+      const qualifiedImporters = resolvedContributions?.transcriptImporters ?? []
+      const transcripts: ReturnType<typeof createTranscriptsService> = qualifiedImporters.length > 0
+        ? createTranscriptsService({
+            pluginId: record.id,
+            declared: qualifiedImporters,
+            registry: this.opts.sm.getTranscriptImporterRegistry(),
+            checker,
+            rootPaths: this.opts.sm.getTranscriptRootPaths(),
+          })
+        : {
+            register() {
+              throw new Error(`plugin '${record.id}' declares no transcript importers`)
+            },
+            dispose() {},
+          }
       const runtime = new InProcessPluginRuntime({
         pluginId: record.id,
         servicePath,
@@ -186,9 +207,10 @@ export class InProcessRuntimePool {
         // the source module takes effect on the next activate. Store snapshots
         // never bust: their bytes are immutable until an update.
         bustCache: (record.source as { mode?: string }).mode === 'dev-linked',
-        createContext: (register) => ({ ...services, commands: { register }, widgets, tools }),
+        createContext: (register) => ({ ...services, commands: { register }, widgets, tools, transcripts }),
         disposeTools: () => {
           for (const lease of leases.splice(0)) lease.dispose()
+          transcripts.dispose()
         },
       })
       await runtime.activate()

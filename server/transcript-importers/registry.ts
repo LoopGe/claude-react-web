@@ -77,6 +77,7 @@ export class TranscriptImporterRegistry {
   }
 
   unregister(id: string): void {
+    this.adapters.get(id)?.adapter.dispose?.()
     this.adapters.delete(id)
     this.inactive.delete(id)
   }
@@ -199,6 +200,58 @@ export class TranscriptImporterRegistry {
       events: validated.events,
       ...(proposal.warnings ? { warnings: proposal.warnings } : {}),
     }
+  }
+
+  /** Resume adoption: ask active `adoptOnResume` importers for the one source
+   *  matching a session id. The returned proposal still needs host
+   *  publication; this method never writes. No source is a quiet negative. */
+  async adopt(sourceId: string): Promise<RegistryImportResult> {
+    if (!isSafeSessionId(sourceId)) return { ok: false, reason: 'unsafe source id' }
+    for (const { adapter } of this.adapters.values()) {
+      if (this.inactive.has(adapter.id) || !adapter.adoptOnResume || !adapter.lookup) continue
+      let candidate: TranscriptImporterCandidate | undefined
+      try {
+        candidate = await withTimeout(adapter.lookup(sourceId), this.scanTimeoutMs)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        return { ok: false, reason: `adoption lookup failed${code ? ` (${code})` : ''}`, importerId: adapter.id }
+      }
+      if (!candidate) continue
+      if (candidate.sourceId !== sourceId || !isSafeSessionId(candidate.sourceId)) continue
+      if (typeof candidate.cwd !== 'string' || !candidate.cwd) continue
+      let actual: { size: number; mtimeMs: number }
+      try {
+        const s = await stat(candidate.absolutePath)
+        actual = { size: s.size, mtimeMs: s.mtimeMs }
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        return { ok: false, reason: `cannot stat transcript source${code ? ` (${code})` : ''}`, importerId: adapter.id }
+      }
+      if (!sameStat(candidate, actual)) {
+        return { ok: false, reason: 'transcript source changed since scan', importerId: adapter.id }
+      }
+      let proposal: TranscriptProposal
+      try {
+        proposal = await adapter.convert(candidate)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        return { ok: false, reason: `conversion failed${code ? ` (${code})` : ''}`, importerId: adapter.id }
+      }
+      if (!proposal.ok) return { ...proposal, importerId: adapter.id }
+      const validated = validateTranscriptEvents(proposal.events, candidate.sourceId)
+      if (!validated.ok) return { ...validated, importerId: adapter.id }
+      return {
+        ok: true,
+        targetId: candidate.sourceId,
+        cwd: candidate.cwd,
+        ...(candidate.title === undefined ? {} : { title: candidate.title }),
+        updatedAt: candidate.updatedAt,
+        events: validated.events,
+        ...(proposal.warnings ? { warnings: proposal.warnings } : {}),
+        importerId: adapter.id,
+      }
+    }
+    return { ok: false, reason: 'no active resume source found', noSource: true }
   }
 
   private trimRefs(): void {

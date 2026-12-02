@@ -36,9 +36,10 @@ export interface HostServiceInput {
 }
 
 export interface HostServiceBundle {
-  /** Services minus `commands` / `widgets` / `tools`, which the pool supplies
-   *  per activation (they need the plugin's declared contributions). */
-  services: Omit<PluginCtx, 'commands' | 'widgets' | 'tools'>
+  /** Services minus `commands` / `widgets` / `tools` / `transcripts`, which
+   *  the pool supplies per activation (they need the plugin's declared
+   *  contributions). */
+  services: Omit<PluginCtx, 'commands' | 'widgets' | 'tools' | 'transcripts'>
   checker: PermissionChecker
 }
 
@@ -71,7 +72,7 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
     else pluginLog[level](message)
   }
 
-  const services: Omit<PluginCtx, 'commands' | 'widgets' | 'tools'> = {
+  const services: Omit<PluginCtx, 'commands' | 'widgets' | 'tools' | 'transcripts'> = {
     pluginId: input.pluginId,
     dataDir: input.dataDir,
     log: {

@@ -183,16 +183,16 @@ import { createDefaultProviders } from './providers/default-providers.js'
 import type { AgentProvider, ProviderCapabilities, ProviderCompactSeed, ProviderInterruptReceipt, ProviderSessionHandle, SupplementOutcome } from './providers/types.js'
 import { resolveMemoryRoots } from './providers/native-host-auto-memory.js'
 import { TranscriptImporterRegistry } from './transcript-importers/registry.js'
-import { createClaudeCliImporter } from './transcript-importers/claude-cli.js'
 import { publishTranscriptLog } from './transcript-importers/publish.js'
-import type { ImportableTranscriptsResponse, TranscriptImportResponse } from '../shared/transcript-importers.js'
+import { claudeConfigDir } from './claude-config-dir.js'
+import type { ImportableTranscriptsResponse, TranscriptImportResponse, TranscriptRootId } from '../shared/transcript-importers.js'
 import { hasNativeSessionLog, loadNativeSessionLog } from './providers/native/session-log/log.js'
 import { findRanges } from '../shared/search/match.js'
 import { extractMessageSearchSegments } from '../shared/search/extract.js'
 import { countMessageSearchMatches, locateMessageSearchMatch } from '../shared/search/segments.js'
 import type { MessageSearchHit } from '../shared/search-results.js'
 import type { ProviderRegistry } from './providers/registry.js'
-import { adoptClaudeCompatMetaIfPossible } from './compat/claude-compat.js'
+import { canAdoptToNative } from './providers/native-adopt.js'
 import {
   emptyHooksConfig,
   formatHooksValidationErrors,
@@ -1133,8 +1133,19 @@ export class SessionManager {
     return this.defaultProviderOverride ?? effectiveDefaultProvider()
   }
   private globalSubscribers = new Map<string, GlobalSubscriber>()
-  /** Host-owned transcript importer registry (T0: Claude CLI only). */
+  /** Host-owned transcript importer registry. Plugins register through
+   *  `ctx.transcripts`; the host still owns refs, validation and publication. */
   private readonly transcriptImporters = new TranscriptImporterRegistry()
+
+  /** Runtime-v2 registration seam. Internal to the host — not a wire API. */
+  getTranscriptImporterRegistry(): TranscriptImporterRegistry {
+    return this.transcriptImporters
+  }
+
+  /** Manifest root ids resolve only here; plugins never receive paths. */
+  getTranscriptRootPaths(): Partial<Record<TranscriptRootId, string>> {
+    return { 'claude.projects': join(claudeConfigDir(), 'projects') }
+  }
   /** Replacement sessions whose provider seed is not durable yet. They stay
    * out of the store, visible lists and every global frame until published. */
   private readonly deferredPublications = new Map<string, {
@@ -1323,7 +1334,6 @@ export class SessionManager {
       taskOutputStore: this.taskOutputStore,
     })
     this.defaultProviderOverride = opts.defaultProvider
-    this.transcriptImporters.register(createClaudeCliImporter())
     // Stuck-session monitor — periodic GC tick with auto-interrupt.
     // `unload` is a class method so it's always available via `this`.
     // The deps arrow captures `this` so the callback stays bound.
@@ -2363,19 +2373,40 @@ export class SessionManager {
     return undefined
   }
 
-  /** Phase 3b lazy adopt-on-resume entry point. The policy (which provider
-   *  names convert, when the target is usable, the meta flip) lives behind the
-   *  Claude compat seam (compat/claude-compat.ts) — the manager hands over the
-   *  stored meta, its own effective default provider name as an opaque
-   *  string, and the store slice, and never compares provider names itself
-   *  (seam neutrality, pinned by providers/seam-neutrality.test.ts). */
+  /** Lazy adopt-on-resume entry point. The format work belongs to an active
+   *  `adoptOnResume` transcript-importer plugin; the host only applies the
+   *  native-credential gate, publishes through the atomic writer, and flips
+   *  the meta. With the plugin disabled/absent, no candidate is found and the
+   *  session stays on its CLI transcript (bytes untouched). */
   private async adoptToNativeIfPossible(meta: SessionMeta): Promise<SessionMeta> {
     if (!this.store) return meta
-    return adoptClaudeCompatMetaIfPossible({
-      meta,
-      defaultProvider: this.defaultProvider,
-      store: this.store,
+    if (this.defaultProvider !== 'native') return meta
+    if (!canAdoptToNative(meta.profileId)) return meta
+    const stateDir = this.store.getDir()
+    if (await hasNativeSessionLog(stateDir, meta.id)) {
+      const snapshot = await loadNativeSessionLog(stateDir, meta.id).catch(() => null)
+      if (snapshot && snapshot.totalBytes === snapshot.completeBytes) return meta
+    }
+    const adopted = await this.transcriptImporters.adopt(meta.id)
+    if (!adopted.ok) {
+      if (!adopted.noSource) log.warn(`[${meta.id}] adopt-on-resume refused: ${adopted.reason}`)
+      return meta
+    }
+    const published = await publishTranscriptLog({
+      stateDir,
+      id: adopted.targetId,
+      cwd: adopted.cwd,
+      events: adopted.events,
+      tempSuffix: '.adopting',
     })
+    if (published.status === 'refused') {
+      log.warn(`[${meta.id}] adopt-on-resume publication refused: ${published.reason}`)
+      return meta
+    }
+    const flipped: SessionMeta = { ...meta, provider: 'native' }
+    this.store.upsert(flipped)
+    log.info(`[${meta.id}] adopt-on-resume: session is now native`)
+    return flipped
   }
 
   /** Probe the SDK's on-disk transcript for a session.

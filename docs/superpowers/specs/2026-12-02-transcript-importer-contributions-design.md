@@ -1,7 +1,7 @@
 # Transcript importer contributions — design
 
 Date: 2026-12-02
-Status: T0 host pipeline implemented (registry, validator, publisher, Claude CLI adapter, API); picker UI and T1 plugin pending
+Status: T0 host pipeline implemented (registry, validator, publisher, API); T1 Claude adoption bundled plugin implemented (ctx.transcripts, default install, registry auto-adopt). Picker UI pending.
 Related:
 - `2026-12-01-plugin-center-design.md` Phase 4 (Claude adoption pilot)
 - `2026-12-02-session-contribution-sources-design.md` (session content sources)
@@ -284,6 +284,29 @@ conversion into the plugin package; the host keeps validation/publication.
 Delete the host-owned adapter registration and the direct
 `adoptClaudeCompatMetaIfPossible` call. Exit gate: same picker rows, same
 converted events, plugin disable stops rows/adoption, imported logs survive.
+
+Implemented in T1:
+
+- `plugins/claude-adoption` is a bundled, default-installed server-only v2
+  plugin. Its manifest declares `format: claude-cli`,
+  `roots: ['claude.projects']` and `adoptOnResume: true`; it requests only
+  `sessions.transcript.read` and `sessions.transcript.import`.
+- The plugin owns `scan` / `lookup` / `convert` and the Claude JSONL mapping.
+  The host `createTranscriptIO` exposes root-relative files and opaque refs
+  only; `createPluginTranscriptAdapter` resolves refs, filters by cwd, and
+  keeps host bytes/mtime for the registry stat fence.
+- `ctx.transcripts.register(localId, handler)` is manifest-gated and leased to
+  the plugin runtime; deactivate/uninstall disposes the registry adapter.
+- `SessionManager` no longer registers a host Claude adapter. Auto-adopt asks
+  `TranscriptImporterRegistry.adopt(sourceId)` for active `adoptOnResume`
+  importers, then publishes and flips meta as before.
+- `app-plugin-manager` installs the bundled plugin on first boot and writes
+  `<stateDir>/app-plugins/default-installed.json`; a later user uninstall is
+  durable and is not undone by restart. Missing marketplace data does not
+  tombstone the default.
+- The old `server/transcript-importers/claude-cli.ts` adapter and its test are
+  removed. The legacy `native-adopt` converter remains only until the Phase B
+  compatibility cleanup.
 
 **T2 — third-party importer consent.**
 

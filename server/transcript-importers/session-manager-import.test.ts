@@ -5,6 +5,31 @@ import { tmpdir } from 'node:os'
 import { SessionManager } from '../session-manager.js'
 import { SessionStore } from '../persistence.js'
 import { NativeSessionLog, loadNativeSessionLog } from '../providers/native/session-log/log.js'
+import service from '../../plugins/claude-adoption/dist/service.mjs'
+import { createPluginTranscriptAdapter } from './plugin-adapter.js'
+
+function registerClaudePlugin(sm: SessionManager): void {
+  let handler: any
+  service.activate({
+    transcripts: {
+      register(_id: string, value: unknown) {
+        handler = value
+        return { dispose() {} }
+      },
+    },
+  })
+  sm.getTranscriptImporterRegistry().register(createPluginTranscriptAdapter({
+    id: 'claude-cli',
+    title: 'Claude CLI',
+    format: 'claude-cli',
+    pluginId: 'claude-adoption.claude-react-web',
+    roots: ['claude.projects'],
+    adoptOnResume: true,
+    handler,
+    rootPaths: sm.getTranscriptRootPaths(),
+    isWindows: process.platform === 'win32',
+  }))
+}
 
 const T0 = 1_700_000_000_000
 let root: string
@@ -40,6 +65,7 @@ describe('SessionManager transcript import', () => {
     const store = new SessionStore({ stateDir: join(root, 'state') })
     await store.load()
     const sm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+    registerClaudePlugin(sm)
     try {
       const listed = await sm.listImportableTranscripts()
       expect(listed.sessions.map((s) => s.sourceId)).toEqual(['cli-session'])
@@ -65,6 +91,7 @@ describe('SessionManager transcript import', () => {
     const store = new SessionStore({ stateDir })
     await store.load()
     const sm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+    registerClaudePlugin(sm)
     try {
       const listed = await sm.listImportableTranscripts()
       const ref = listed.sessions[0].ref

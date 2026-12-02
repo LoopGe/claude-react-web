@@ -24,6 +24,12 @@
       "dir": "git-tools",
       "description": "Git operations bound to the session working directory, exposed to the agent as mcp__git-tools__* tools.",
       "version": "1.0.0"
+    },
+    {
+      "name": "claude-adoption",
+      "dir": "claude-adoption",
+      "description": "List and import existing Claude CLI transcripts into native sessions. The CLI files are read-only.",
+      "version": "1.0.0"
     }
   ]
 }

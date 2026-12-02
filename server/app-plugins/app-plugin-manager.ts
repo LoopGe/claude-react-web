@@ -39,6 +39,14 @@ import type { SessionManager } from '../session-manager.js'
 
 const log = createLogger('app-plugins')
 
+/** Bundled plugins installed on first plugin-subsystem boot. The marker file
+ *  makes uninstall a durable user decision: a missing plugin is NOT reinstalled
+ *  after the first pass. */
+const DEFAULT_INSTALLED_BUNDLED = [
+  { id: 'claude-adoption.claude-react-web', pluginName: 'claude-adoption' },
+] as const
+const DEFAULTS_MARKER = 'default-installed.json'
+
 export interface AppPluginManagerOptions {
   store: AppPluginStore
   stateDir: string
@@ -239,9 +247,53 @@ export class AppPluginManager implements AppPluginBroadcaster {
       this.maybeRegisterContributions(r)
     }
     if (dirty) await this.store.flush()
+    await this.installDefaultBundledPlugins()
     this.refreshSnapshot()
-    log.info(`initialized with ${records.length} app plugin(s)${this.safeMode ? ' (safe mode)' : ''}`)
+    log.info(`initialized with ${this.store.list().length} app plugin(s)${this.safeMode ? ' (safe mode)' : ''}`)
     await this.activateStartupPlugins()
+  }
+
+  /** First-run install of the official adoption plugin. The marker is written
+   *  even when the plugin was already present, so a later uninstall sticks. */
+  private async installDefaultBundledPlugins(): Promise<void> {
+    if (!this.marketplaceStore || this.safeMode) return
+    const marker = resolvePath(this.stateDir, 'app-plugins', DEFAULTS_MARKER)
+    let alreadySeen = false
+    try {
+      await fs.access(marker)
+      alreadySeen = true
+    } catch {
+      // First pass only.
+    }
+    if (alreadySeen) return
+    let unresolved = false
+    for (const entry of DEFAULT_INSTALLED_BUNDLED) {
+      if (this.store.get(entry.id)) continue
+      const marketplace = this.marketplaceStore.get(BUILTIN_MARKETPLACE_ID)
+      if (!marketplace?.manifest.plugins.some((p) => p.name === entry.pluginName)) {
+        unresolved = true
+        continue
+      }
+      try {
+        await this.install({
+          type: 'marketplace',
+          marketplaceId: BUILTIN_MARKETPLACE_ID,
+          pluginName: entry.pluginName,
+        })
+        await this.enable(entry.id)
+        log.info(`installed default bundled plugin ${entry.id}`)
+      } catch (err) {
+        unresolved = true
+        log.warn(`default bundled plugin ${entry.id} install failed: ${(err as Error).message}`)
+      }
+    }
+    if (unresolved) return
+    try {
+      await fs.mkdir(resolvePath(this.stateDir, 'app-plugins'), { recursive: true })
+      await fs.writeFile(marker, `${JSON.stringify({ at: Date.now() })}\n`, 'utf8')
+    } catch (err) {
+      log.warn(`could not write default-plugin marker: ${(err as Error).message}`)
+    }
   }
 
   /** Activate every enabled plugin that declares `onStartup` in its
@@ -643,7 +695,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     log.info(`disabled ${id}`)
   }
 
-  async uninstall(id: string, opts: { deleteData?: boolean }): Promise<void> {
+  async uninstall(id: string, opts: { deleteData?: boolean } = {}): Promise<void> {
     this.guardEnabled()
     const record = this.requireRecord(id)
     this.cancelPluginCommands(id, 'disabled')
