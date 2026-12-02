@@ -260,7 +260,9 @@ describe('AppPluginManager — static state machine (B1)', () => {
     await booted.initialize()
     const before = booted.get('com.example.legacy')!
     expect(before.enabled).toBe(true)
-    expect(readRegistrySource(stateDir).mode).toBe('legacy')
+    // The coercion lives in memory (coerceSource); boot does not rewrite an
+    // unchanged record, so assert the loaded source rather than the file.
+    expect(booted.getRecord('com.example.legacy')!.source.mode).toBe('legacy')
 
     // Repair = re-install the same version, but ask for a copy this time.
     const result = await booted.install({ type: 'local', path: dir }, { store: true })
