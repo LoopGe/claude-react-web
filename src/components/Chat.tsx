@@ -72,6 +72,7 @@ import { usePermissionChannel } from '../hooks/usePermissionChannel'
 import { useElicitationChannel } from '../hooks/useElicitationChannel'
 import { useUserDialogChannel } from '../hooks/useUserDialogChannel'
 import { Composer } from './Composer'
+import { buildQuoteCandidates } from './quote-candidates'
 import { ResetOverlay } from './ResetOverlay'
 import { ContextOrb } from './ContextOrb'
 import { type ScrollNavigator } from './MessageList'
@@ -791,6 +792,10 @@ export const Chat = memo(function Chat({
   // useSessionField with an Object.is guard, so a LIVE_TURN_FLUSH (which
   // mutates only liveTurn / draft) does NOT re-render Chat.
   const items = useSessionField(session.id, 'items')
+  // Quotable messages for the composer's `@` menu, newest first. Derived from
+  // the same `items` the transcript renders (plainText is the canonical text
+  // view), so a quote never disagrees with what the user selected.
+  const quoteCandidates = useMemo(() => buildQuoteCandidates(items), [items])
   const messages = useSessionField(session.id, 'messages')
   // The render pair above excludes queued-not-published placeholders (they
   // render as dock cards via queuedItems). fullMessages is the unfiltered
@@ -2700,6 +2705,7 @@ export const Chat = memo(function Chat({
               onAddPastedText={addPastedText}
               onAddQuote={addQuote}
               quoteContentOf={quoteContentOf}
+              quoteCandidates={quoteCandidates}
               onSend={handleSend}
               onInterrupt={handleInterrupt}
               canInterrupt={session.working}

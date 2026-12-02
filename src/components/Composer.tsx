@@ -14,7 +14,8 @@ import type { ComposerSnippet, ComposerSnippetsApi } from '../hooks/useComposerS
 import { useToast } from '../hooks/useToast'
 import { writeClipboard } from '../hooks/useCopy'
 import { usePastedTextEditing } from '../hooks/usePastedTextEditing'
-import { substituteQuoteRefs } from '../utils/pastedText'
+import { formatQuoteRef, substituteQuoteRefs } from '../utils/pastedText'
+import { formatQuoteText } from '../utils/quote-text'
 import { ComposerImagePreviews } from './ComposerImagePreviews'
 import { ComposerFilePreviews } from './ComposerFilePreviews'
 import type { DraftFile } from '../hooks/useFileDrafts'
@@ -28,6 +29,7 @@ import { formatFileMention } from '../../shared/file-mention'
 import { formatSessionMention } from '../../shared/session-mention'
 import { api } from '../hooks/useApi'
 import type { AtPickerRow } from './at-picker-rows'
+import type { QuoteCandidate } from './quote-candidates'
 import { useFileSearch, type FileSearchResult } from '../hooks/useFileSearch'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { Markdown } from './Markdown'
@@ -150,6 +152,11 @@ interface Props {
   onAddQuote?: (content: string) => number
   /** Resolve a quote id to its stored run, for the chip's excerpt display. */
   quoteContentOf?: (id: number) => string | undefined
+  /** Quotable passages from this session's transcript, newest first. The host
+   *  derives them from its own store; the picker only filters and splices the
+   *  chosen one through the same quote side map select-to-quote uses (no
+   *  resolver). Omitted or empty hides the Quotes group. */
+  quoteCandidates?: readonly QuoteCandidate[]
   onSend: () => void
   onInterrupt: () => void
   /** True only while there's an outstanding turn the server can interrupt.
@@ -273,6 +280,7 @@ export const Composer = memo(function Composer({
   onAddPastedText,
   onAddQuote,
   quoteContentOf,
+  quoteCandidates = [],
   onSend,
   onInterrupt,
   canInterrupt,
@@ -470,9 +478,28 @@ export const Composer = memo(function Composer({
       })
   }, [sessionRows, atQuery, atQuoted, sessionId])
 
-  /** The picker's flat render/nav order: sessions, folders, then files. An open
-   *  quoted span that is not a trailing-slash drill restricts to files. The
-   *  keyboard-selected index resolves against THIS order (CommandPicker parity). */
+  /** Quote candidates: this transcript's own messages. Same scope rules as
+   *  sessions — a quoted span or a trailing-slash drill is a FILE scope. The
+   *  row label is a one-line excerpt; `text` is the full passage the chip
+   *  will store. */
+  const quoteAtRows = useMemo<AtPickerRow[]>(() => {
+    if ((atQuoted && !atQuery.endsWith('/')) || atQuery.endsWith('/')) return []
+    const q = atQuery.trim().toLowerCase()
+    return quoteCandidates
+      .filter((c) => q === '' || c.text.toLowerCase().includes(q))
+      .map((c) => ({
+        kind: 'quote' as const,
+        id: c.id,
+        label: c.excerpt,
+        subtitle: c.role === 'user' ? 'You' : 'Assistant',
+        text: c.text,
+      }))
+  }, [quoteCandidates, atQuery, atQuoted])
+
+  /** The picker's flat render/nav order: quotes, sessions, folders, then
+   *  files. An open quoted span that is not a trailing-slash drill restricts
+   *  to files. The keyboard-selected index resolves against THIS order
+   *  (CommandPicker parity). */
   const atRows = useMemo<AtPickerRow[]>(() => {
     const visible = atQuoted && !atQuery.endsWith('/')
       ? fileSearch.results.filter((r) => !r.dir)
@@ -481,8 +508,8 @@ export const Composer = memo(function Composer({
       ...visible.filter((r) => r.dir),
       ...visible.filter((r) => !r.dir),
     ].map((result) => ({ kind: 'file', result }))
-    return [...sessionAtRows, ...fileRows]
-  }, [fileSearch.results, atQuoted, atQuery, sessionAtRows])
+    return [...quoteAtRows, ...sessionAtRows, ...fileRows]
+  }, [fileSearch.results, atQuoted, atQuery, sessionAtRows, quoteAtRows])
 
   // Keep the highlight in range when rows shrink (a typed query narrows the
   // candidate list between keystrokes); Enter must settle what is highlighted.
@@ -493,17 +520,29 @@ export const Composer = memo(function Composer({
   /** Settle a candidate: splice the canonical token + a trailing space so the
    *  caret lands past its end and the chip forms immediately (Task 2 gate).
    *  Session tokens are structured (`@[Label](claude-session:…)`) and go through
-   *  the same handle splice; the label is display-only. */
+   *  the same handle splice; the label is display-only.
+   *
+   *  Quotes take the select-to-quote path instead of a mention token: the
+   *  passage goes into the host's quote side map, and the row's `@query` word
+   *  is replaced by the `[Quote #N]` chip label in the SAME splice (the
+   *  handle's two insert helpers each rewrite from the closure's stale `value`,
+   *  so they must not be chained). No resolver, no server round-trip. */
   const settleAt = useCallback((row: AtPickerRow) => {
     const h = editorRef.current as unknown as RichPromptHandle | null
     if (!h) return
-    const token = row.kind === 'session'
-      ? formatSessionMention({ id: row.id, label: row.label })
-      : formatFileMention(row.result.path, row.result.dir)
-    h.replaceAtWord(token + ' ')
+    if (row.kind === 'quote') {
+      if (!onAddQuote) return
+      const id = onAddQuote(formatQuoteText(row.text))
+      h.replaceAtWord(formatQuoteRef(id) + ' ')
+    } else {
+      const token = row.kind === 'session'
+        ? formatSessionMention({ id: row.id, label: row.label })
+        : formatFileMention(row.result.path, row.result.dir)
+      h.replaceAtWord(token + ' ')
+    }
     setAtPickerOpen(false)
     atDismissedQueryRef.current = null
-  }, [])
+  }, [onAddQuote])
 
   const confirmAtPicker = useCallback(() => {
     const row = atRows[atIndex]

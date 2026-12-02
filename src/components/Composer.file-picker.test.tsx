@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ReactElement } from 'react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { render as rtlRender, fireEvent, waitFor } from '@testing-library/react'
 import { Composer } from './Composer'
 import { ToastProvider } from './ToastProvider'
 import type { SlashCommand } from '../types'
 import type { ComposerSnippetsApi } from '../hooks/useComposerSnippets'
+import type { QuoteCandidate } from './quote-candidates'
 
 // The search hook is mocked so the picker tests drive candidate lists directly;
 // the hook's own debounce/abort contract is pinned in useFileSearch.test.ts.
@@ -64,9 +65,33 @@ const defaultProps = {
   sessionId: 's1',
 }
 
-function Harness({ commands = [] as SlashCommand[] }: { commands?: SlashCommand[] }) {
+function Harness({
+  commands = [] as SlashCommand[],
+  quoteCandidates = [] as QuoteCandidate[],
+}: {
+  commands?: SlashCommand[]
+  quoteCandidates?: QuoteCandidate[]
+}) {
   const [input, setInput] = useState('')
-  return <Composer {...defaultProps} input={input} setInput={setInput} commands={commands} />
+  // Minimal stand-in for Chat's quote side map: the Composer stores the
+  // formatted run and splices `[Quote #N]`; the chip resolves its excerpt.
+  const quotes = useRef(new Map<number, string>())
+  const onAddQuote = (content: string) => {
+    const id = quotes.current.size + 1
+    quotes.current.set(id, content)
+    return id
+  }
+  return (
+    <Composer
+      {...defaultProps}
+      input={input}
+      setInput={setInput}
+      commands={commands}
+      quoteCandidates={quoteCandidates}
+      onAddQuote={onAddQuote}
+      quoteContentOf={(id) => quotes.current.get(id)}
+    />
+  )
 }
 
 function getEditor(container: HTMLElement): HTMLElement {
@@ -252,6 +277,83 @@ describe('Composer @ file picker', () => {
     setEditorText(editor, '@')
     await waitFor(() => expect(picker()).not.toBeNull())
     expect(document.querySelector('.cmd-picker')).toBeNull()
+  })
+})
+
+// `@quote` (spec §11 phase 2): the current transcript is the candidate source,
+// and picking one splices the SAME `[Quote #N]` chip select-to-quote uses —
+// no mention token, no server resolver.
+describe('Composer @ quote picker', () => {
+  const QUOTES: QuoteCandidate[] = [
+    { id: 'm3', role: 'user', excerpt: 'the latest question', text: 'the latest question' },
+    { id: 'm2', role: 'assistant', excerpt: 'an earlier answer', text: 'an earlier answer\nwith a second line' },
+  ]
+
+  it('groups transcript messages under Quotes above sessions and files', async () => {
+    settled([{ path: 'README.md', dir: false }])
+    const { container } = render(<Harness quoteCandidates={QUOTES} />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+
+    const text = picker()!.textContent ?? ''
+    expect(text).toContain('Quotes')
+    expect(text.indexOf('Quotes')).toBeLessThan(text.indexOf('the latest question'))
+    expect(text).toContain('an earlier answer')
+  })
+
+  it('picking a message stores its run and inserts a [Quote #N] chip, replacing the @query', async () => {
+    settled([])
+    const { container } = render(<Harness quoteCandidates={QUOTES} />)
+    const editor = getEditor(container)
+    // Filtering is case-insensitive substring on the full passage.
+    setEditorText(editor, '@EARLIER')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('an earlier answer')
+    expect(picker()!.textContent).not.toContain('the latest question')
+
+    fireEvent.mouseDown(document.querySelector('.file-picker-item')!)
+
+    const chip = editor.querySelector('.quote-chip')
+    expect(chip).not.toBeNull()
+    expect(chip!.getAttribute('contenteditable')).toBe('false')
+    // The chip DISPLAYS the quoted excerpt; the draft value carries the
+    // `[Quote #N]` label that expands at send time.
+    expect(chip!.textContent).toContain('an earlier answer')
+    // The forming `@EARLIER` word is gone; only the chip remains.
+    expect(getEditorValue(editor)).not.toContain('@EARLIER')
+    expect(picker()).toBeNull()
+  })
+
+  it('bare @ + Enter still sends even though quote rows are listed', async () => {
+    settled([])
+    const onSend = vi.fn()
+    function QuoteSendHarness() {
+      const [input, setInput] = useState('')
+      return (
+        <Composer {...defaultProps} input={input} setInput={setInput} quoteCandidates={QUOTES} onSend={onSend} />
+      )
+    }
+    const { container } = render(<QuoteSendHarness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('the latest question')
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledTimes(1)
+  })
+
+  it('a trailing-slash drill or open quoted span keeps quotes out of the menu', async () => {
+    settled([])
+    const { container } = render(<Harness quoteCandidates={QUOTES} />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@src/')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).not.toContain('the latest question')
+
+    setEditorText(editor, '@"latest')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).not.toContain('the latest question')
   })
 })
 

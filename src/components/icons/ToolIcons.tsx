@@ -93,6 +93,7 @@ import {
   Paperclip,
   Pencil,
   Plus,
+  Quote,
   RefreshCw,
   RotateCcw,
   Scissors,
@@ -222,6 +223,7 @@ export const IconInfo = L(Info)
 export const IconCheckSquare = L(SquareCheck)
 export const IconUser = L(User)
 export const IconSparkles = L(Sparkles)
+export const IconQuote = L(Quote)
 export const IconMessageCircle = L(MessageCircle)
 export const IconMessageQuestion = L(MessageCircleQuestion)
 export const IconBrain = L(Brain)

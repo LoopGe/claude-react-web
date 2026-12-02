@@ -1,13 +1,13 @@
-// Lazy candidate menu for the composer's @file/@folder/@session trigger.
-// Isomorphic to CommandPicker (portal to <body>, fixed positioning above the
-// editor, floating-surface Escape/outside-click ownership), but fed by the
-// debounced file-search hook (files) and the session list (sessions), and
-// owned by the Composer's keyboard routing — the editor keeps focus, so
-// navigation is aria-activedescendant, not roving tabindex.
+// Lazy candidate menu for the composer's @ trigger: quotes, sessions, folders
+// then files. Isomorphic to CommandPicker (portal to <body>, fixed positioning
+// above the editor, floating-surface Escape/outside-click ownership), but fed
+// by the transcript's quote candidates, the session list and the debounced
+// file-search hook, and owned by the Composer's keyboard routing — the editor
+// keeps focus, so navigation is aria-activedescendant, not roving tabindex.
 //
 // Loaded through React.lazy so the startup bundle never carries the menu. The
-// rows arrive pre-grouped (sessions, folders, then files) from the Composer,
-// which resolves the keyboard-selected index against that same flat order.
+// rows arrive pre-grouped from the Composer, which resolves the
+// keyboard-selected index against that same flat order.
 
 import { Fragment, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
@@ -17,10 +17,10 @@ import { PANEL_SELECTOR, markPortaledSurface } from '../theme'
 import { clamp } from '../utils/clamp'
 import type { FileSearchResult } from '../hooks/useFileSearch'
 import type { AtPickerRow } from './at-picker-rows'
-import { IconFolder, IconFileText, IconChevronRight, IconMessageCircle } from './icons/ToolIcons'
+import { IconFolder, IconFileText, IconChevronRight, IconMessageCircle, IconQuote } from './icons/ToolIcons'
 
 interface Props {
-  /** Flat render order: sessions, folders, then files (Composer's nav order). */
+  /** Flat render order: quotes, sessions, folders, then files (Composer's nav order). */
   rows: AtPickerRow[]
   loading: boolean
   /** The raw search query (no `@`/quote). A trailing `/` is the drill state. */
@@ -90,6 +90,7 @@ export default function FilePicker({
   // Groups are contiguous by construction; a filter (not slice arithmetic on
   // one array) keeps the render order identical to the Composer's flat array
   // even when a group is empty.
+  const quoteRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'quote' }> => r.kind === 'quote')
   const sessionRows = rows.filter((r) => r.kind === 'session')
   const fileRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'file' }> => r.kind === 'file')
   const folderCount = fileRows.filter((r) => r.result.dir).length
@@ -100,7 +101,7 @@ export default function FilePicker({
 
   const row = (r: AtPickerRow, i: number) => {
     const isDir = r.kind === 'file' && r.result.dir
-    const key = r.kind === 'session' ? `session:${r.id}` : `file:${r.result.path}`
+    const key = `file-picker:${r.kind}:${r.kind === 'file' ? r.result.path : r.id}`
     return (
       <div
         key={key}
@@ -108,7 +109,7 @@ export default function FilePicker({
         ref={i === idx ? activeRef : undefined}
         role="option"
         aria-selected={i === idx}
-        className={`file-picker-item${i === idx ? ' active' : ''}${isDir ? ' is-dir' : ''}${r.kind === 'session' ? ' is-session' : ''}`}
+        className={`file-picker-item${i === idx ? ' active' : ''}${isDir ? ' is-dir' : ''}${r.kind === 'session' ? ' is-session' : ''}${r.kind === 'quote' ? ' is-quote' : ''}`}
         onMouseDown={(e) => {
           // Keep focus in the editor; the pick/drill splices via the handle.
           e.preventDefault()
@@ -116,7 +117,13 @@ export default function FilePicker({
           else onPick(r)
         }}
       >
-        {r.kind === 'session' ? (
+        {r.kind === 'quote' ? (
+          <>
+            <IconQuote size={14} aria-hidden />
+            <span className="file-picker-name">{r.label}</span>
+            <span className="file-picker-subtitle">{r.subtitle}</span>
+          </>
+        ) : r.kind === 'session' ? (
           <>
             <IconMessageCircle size={14} aria-hidden />
             <span className="file-picker-name">{r.label}</span>
@@ -140,7 +147,7 @@ export default function FilePicker({
           className="file-picker os-hidden"
           ref={rootRef}
           role="listbox"
-          aria-label="Session, file and folder candidates"
+          aria-label="Quote, session, file and folder candidates"
           aria-activedescendant={rows.length > 0 ? `file-picker-opt-${idx}` : undefined}
         >
           {query.endsWith('/') && (
@@ -175,20 +182,22 @@ export default function FilePicker({
             ) : (
               <div className="file-picker-empty">{loading ? 'Searching…' : 'No matching files'}</div>
             )
-          ) : query === '' && sessionRows.length === 0 ? (
-            // Bare `@` with no sessions to offer: the hint, while the
-            // (invisible) file rows stay navigable for a Tab drill.
+          ) : query === '' && quoteRows.length === 0 && sessionRows.length === 0 ? (
+            // Bare `@` with nothing but (invisible) file rows to offer: the
+            // hint, while those rows stay navigable for a Tab drill.
             <div className="file-picker-empty">Type to search files and folders</div>
           ) : (
             <>
+              {quoteRows.length > 0 && <div className="file-picker-group-header">Quotes</div>}
+              {quoteRows.map((r, i) => row(r, i))}
               {sessionRows.length > 0 && <div className="file-picker-group-header">Sessions</div>}
-              {sessionRows.map((r, i) => row(r, i))}
+              {sessionRows.map((r, i) => row(r, quoteRows.length + i))}
               {folderCount > 0 && <div className="file-picker-group-header">Folders</div>}
-              {fileRows.slice(0, folderCount).map((r, i) => row(r, sessionRows.length + i))}
+              {fileRows.slice(0, folderCount).map((r, i) => row(r, quoteRows.length + sessionRows.length + i))}
               {folderCount < fileRows.length && <div className="file-picker-group-header">Files</div>}
               {fileRows
                 .slice(folderCount)
-                .map((r, i) => row(r, sessionRows.length + folderCount + i))}
+                .map((r, i) => row(r, quoteRows.length + sessionRows.length + folderCount + i))}
             </>
           )}
         </div>,

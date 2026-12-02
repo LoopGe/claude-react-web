@@ -998,6 +998,16 @@
   font-family: inherit;
   color: var(--fg);
 }
+/* Quote row: prose excerpt (menu font, not mono) with the role on the right.
+   The excerpt is already one line; ellipsis guards very long ones. */
+.file-picker-item.is-quote .file-picker-name {
+  font-family: inherit;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.file-picker-item.is-quote .file-picker-subtitle {
+  margin-left: auto;
+}
 .file-picker-item.is-dir .file-picker-name {
   color: var(--accent-text);
   font-weight: 600;
