@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildSessionRouter } from './sessions.js'
 import type { SessionManager } from '../session-manager.js'
+import { __setConfigForTest } from '../config.js'
 import { createErrorHandler, HttpError } from '../errors.js'
 import { REBUILD_REQUIRED } from '../../shared/ws-protocol.js'
 import { formatSessionMention } from '../../shared/session-mention.js'
@@ -127,6 +128,66 @@ describe('POST /sessions/:id/messages — rebuild admission refusal', () => {
     })
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({ error: REBUILD_REQUIRED })
+  })
+})
+
+describe('POST /sessions/:id/messages — mentions payload kill switch', () => {
+  afterEach(() => {
+    __setConfigForTest({ mentionsPayloadEnabled: true })
+  })
+
+  const token = (id: string, label: string) => formatSessionMention({ id, label })
+
+  function makeApp() {
+    const sm = {
+      send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u1', receivedAt: 1, text })),
+      sendContent: vi.fn(async (_id: string, content: unknown) => ({ uuid: 'u2', receivedAt: 2, content })),
+      getTranscriptWindow: vi.fn(),
+    }
+    return { app: buildSessionRouter(sm as unknown as SessionManager), sm }
+  }
+
+  it('off: a token sends byte-identical, with no parse, no read, no prefix', async () => {
+    __setConfigForTest({ mentionsPayloadEnabled: false })
+    const { app, sm } = makeApp()
+    const body = `see ${token('s-source', 'Source')}`
+    const res = await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: body }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.getTranscriptWindow).not.toHaveBeenCalled()
+    expect(sm.send).toHaveBeenCalledWith('s1', body, undefined)
+  })
+
+  it('off: a content array is forwarded untouched (no injected text block)', async () => {
+    __setConfigForTest({ mentionsPayloadEnabled: false })
+    const { app, sm } = makeApp()
+    const content = [{ type: 'text', text: `read ${token('s-source', 'Source')}` }]
+    const res = await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.getTranscriptWindow).not.toHaveBeenCalled()
+    expect(sm.sendContent).toHaveBeenCalledWith('s1', content, undefined)
+  })
+})
+
+describe('POST /sessions/:id/title — context prefix never becomes the subject', () => {
+  it('strips the injected snapshot before handing the description to the title call', async () => {
+    const autoGenerateTitle = vi.fn(async () => ({ id: 's1' }))
+    const app = buildSessionRouter({ autoGenerateTitle } as unknown as SessionManager)
+    const description = `[mention-context v1 refs=1 kept=1 bytes=9]\nwarning\n\n## Referenced sessions\n\n### @S (session s1)\nUser: leak\n[/mention-context]\n\nask about pricing`
+    const res = await app.request('/sessions/s1/title', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ description }),
+    })
+    expect(res.status).toBe(200)
+    expect(autoGenerateTitle).toHaveBeenCalledWith('s1', 'ask about pricing')
   })
 })
 

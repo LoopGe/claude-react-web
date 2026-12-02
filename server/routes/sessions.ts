@@ -17,6 +17,7 @@ import { coerceTaskBudget } from '../persistence.js'
 import { coerceToolProfile } from '../../shared/tool-profile.js'
 import { isBlockedEnvVar } from '../session-env.js'
 import { createLogger } from '../log.js'
+import { config } from '../config.js'
 import { validateSendBody } from '../send-body.js'
 import { HttpError } from '../errors.js'
 import type { TranscriptPageResponse } from '../../shared/transcript-page.js'
@@ -27,7 +28,7 @@ import { worktreePathOf } from '../session-worktree.js'
 import { imagePayloadOfMessage } from '../../shared/user-frames.js'
 import { metrics } from '../metrics.js'
 import { TASK_RESULT_PAGE_MAX_CHARS } from '../../shared/tasks.js'
-import { collectSessionReferences } from '../../shared/session-mention.js'
+import { collectSessionReferences, splitMentionContext } from '../../shared/session-mention.js'
 import { collectUrlReferences } from '../../shared/url-mention.js'
 import { buildSessionContextGroup, withMentionContext } from '../session-reference.js'
 import { buildUrlContextGroup } from '../url-reference.js'
@@ -52,6 +53,10 @@ async function mentionContextFor(
   targetId: string,
   signal: AbortSignal,
 ): Promise<string | null> {
+  // Kill switch (config `mentions.payload.enabled`, default on). Off must be
+  // byte-identical to a legacy send: no parse, no resolve, no extra text
+  // block, no 400 — callers fall back to the untouched body.
+  if (!config.mentionsPayloadEnabled) return null
   const sessions = collectSessionReferences(text, { limit: MAX_MENTION_REFS, excludeId: targetId })
   const urls = collectUrlReferences(text, { limit: MAX_MENTION_REFS })
   if (sessions.length === 0 && urls.length === 0) return null
@@ -562,7 +567,11 @@ export function buildSessionRouter(
   app.post('/sessions/:id/title', async (c) => {
     const id = c.req.param('id')
     const body = await safeJson<{ description?: string }>(c.req)
-    const description = typeof body?.description === 'string' ? body.description.slice(0, 600) : ''
+    // §7.1: the description is user text. If a caller ever forwards the
+    // raw sent body (which carries the `[mention-context …]` prefix), the
+    // snapshot must not become the title's subject.
+    const raw = typeof body?.description === 'string' ? body.description : ''
+    const description = splitMentionContext(raw).body.trim().slice(0, 600)
     const info = await sm.autoGenerateTitle(id, description)
     return c.json({ session: info })
   })

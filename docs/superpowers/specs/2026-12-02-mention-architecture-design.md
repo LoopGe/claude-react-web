@@ -386,6 +386,11 @@ Where implementation disagrees with the text above, this section is authoritativ
 - **Fail-open per ref.** A link that 404s, is blocked by SSRF policy, or times out becomes
   `_unavailable: …_` for that ref; the send always proceeds. Resolution reuses `fetchWeb`, so every
   hop is validated and redirects/size/deadline are already capped.
-- **Still open from §11:** the `mentions.payload.enabled` kill switch is not implemented (composition
-  is unconditional); §7.1 consumers that still read raw text are export-Markdown, whole-turn
-  quote/copy, and title generation.
+- **Kill switch (phase 3.1).** `mentions.payload.enabled` (config.json `mentions.payload.enabled`,
+  writable as that dotted key via PUT /config and `cli config set`) defaults to **on**. Off returns
+  null from the composer before any parse: no transcript read, no fetch, no injected text block,
+  no 400 — the send body is byte-identical to what the client sent, so tokens stay literal text.
+  A malformed value reads as on (a typo must not silently disable the feature).
+- **§7.1 consumers (phase 3.1).** Closed: user bubble (card), steering/`userTextOf`, search index,
+  select-to-quote + quote candidates, auto-classifier, auto-title description, Markdown export.
+  `exportConversationJson` stays raw on purpose: it is a debugging/replay dump, not user prose.

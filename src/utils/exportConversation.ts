@@ -2,7 +2,7 @@
 // download. Pure client-side — no server round-trip needed.
 
 import type { Block, SdkMessage } from '../types'
-import { splitUserContentSegments } from './file-blocks'
+import { extractMentionContext, splitUserContentSegments } from './file-blocks'
 import { formatBytes } from './format'
 
 /** The per-message Markdown body of a transcript export (no header). Pure —
@@ -28,7 +28,11 @@ export function conversationMarkdownLines(messages: SdkMessage[]): string[] {
       const blocks = typeof content === 'string'
         ? [{ type: 'text', text: content } as Block]
         : Array.isArray(content) ? content as Block[] : []
-      const blockSegments = blocks.map((block) => splitUserContentSegments([block]))
+      // §7.1: the export is user-facing prose. A sent message may carry the
+      // server's injected `[mention-context …]` prefix — drop it here so the
+      // file shows what the human typed, never another session's transcript.
+      const { blocks: ownBlocks } = extractMentionContext(blocks)
+      const blockSegments = ownBlocks.map((block) => splitUserContentSegments([block]))
       if (!blockSegments.some((segments) => segments.some((segment) => segment.type === 'file' || segment.type === 'mention' || segment.type === 'quote' || (segment.type === 'text' && segment.text !== '')))) continue
 
       lines.push('## You')

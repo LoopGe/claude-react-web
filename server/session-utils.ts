@@ -4,6 +4,7 @@
 
 import type { Session } from './session-types.js'
 import { stripHandles } from '../shared/attachment-handle.js'
+import { splitMentionContext } from '../shared/session-mention.js'
 
 /** Extract the last N user/assistant messages from the session history
  *  as lightweight role+text pairs for the auto-mode classifier.
@@ -28,7 +29,10 @@ export function getMessagesForClassifier(
 
     if (msg.type === 'user' && message.role === 'user') {
       if (msg.isCompactSummary === true) continue
-      const text = extractText(message.content)
+      // §7.1: a sent message's text may start with the server's injected
+      // `[mention-context …]` snapshot. The classifier judges the user's own
+      // intent, so it only ever sees the body.
+      const text = splitMentionContext(extractText(message.content)).body
       if (text) result.push({ role: 'user', content: text })
     } else if (msg.type === 'assistant' && message.role === 'assistant') {
       // For assistant messages, extract only text blocks (not tool_use).
