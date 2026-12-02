@@ -11,6 +11,7 @@ import type { TranscriptRootId } from '../../shared/transcript-importers.js'
 import type {
   PluginTranscriptImporterHandler,
   TranscriptCandidate,
+  TranscriptIO,
 } from '../../shared/transcript-importers.js'
 import { createTranscriptIO, type HostTranscriptIO } from './io.js'
 import type { NativeSessionEvent } from '../providers/native/vocabulary/session-event.js'
@@ -18,7 +19,17 @@ import type { TranscriptImporterAdapter, TranscriptImporterCandidate } from './t
 
 interface PluginRecord {
   candidate: TranscriptCandidate
-  io: HostTranscriptIO
+  io: TranscriptIO
+}
+
+/** The only surface a plugin is allowed to touch. `resolve` / `dispose` are
+ *  host-internal: exposing the HostTranscriptIO object would leak absolute
+ *  paths and let a plugin invalidate another scan. */
+function pluginFacingIo(host: HostTranscriptIO): TranscriptIO {
+  return {
+    walk: (root, opts) => host.walk(root, opts),
+    read: (file, opts) => host.read(file, opts),
+  }
 }
 
 function matchesCwd(candidateCwd: string, queryCwd: string | undefined, isWindows: boolean): boolean {
@@ -79,12 +90,12 @@ export function createPluginTranscriptAdapter(opts: {
     }
   }
 
-  const remember = (host: TranscriptImporterCandidate, candidate: TranscriptCandidate, sourceIo: HostTranscriptIO): void => {
+  const remember = (host: TranscriptImporterCandidate, candidate: TranscriptCandidate, pluginIo: TranscriptIO): void => {
     // Host-issued record id: the plugin's own file ref is only an IO handle
     // and may be reused across candidates, so it must not become a conversion
     // key. The registry uses this opaque id for the later convert call.
     const sourceRef = randomUUID()
-    records.set(sourceRef, { candidate, io: sourceIo })
+    records.set(sourceRef, { candidate, io: pluginIo })
     host.sourceRef = sourceRef
   }
 
@@ -101,7 +112,8 @@ export function createPluginTranscriptAdapter(opts: {
       io?.dispose()
       records = new Map()
       const sourceIo = ensureIo()
-      const scanned = await opts.handler.scan(sourceIo)
+      const scanIo = pluginFacingIo(sourceIo)
+      const scanned = await opts.handler.scan(scanIo)
       const best = new Map<string, { host: TranscriptImporterCandidate; candidate: TranscriptCandidate }>()
       for (const candidate of scanned) {
         const host = toHostCandidate(candidate, sourceIo)
@@ -112,7 +124,7 @@ export function createPluginTranscriptAdapter(opts: {
       }
       const result: TranscriptImporterCandidate[] = []
       for (const { host, candidate } of best.values()) {
-        remember(host, candidate, sourceIo)
+        remember(host, candidate, scanIo)
         result.push(host)
       }
       return result
@@ -143,11 +155,12 @@ export function createPluginTranscriptAdapter(opts: {
     async lookup(sourceId) {
       guard('sessions.transcript.read')
       const sourceIo = ensureIo()
-      const candidate = await opts.handler.lookup?.(sourceId, sourceIo)
+      const lookupIo = pluginFacingIo(sourceIo)
+      const candidate = await opts.handler.lookup?.(sourceId, lookupIo)
       if (!candidate) return undefined
       const host = toHostCandidate(candidate, sourceIo)
       if (!host) return undefined
-      remember(host, candidate, sourceIo)
+      remember(host, candidate, lookupIo)
       return host
     },
 

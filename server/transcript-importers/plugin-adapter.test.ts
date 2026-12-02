@@ -103,4 +103,27 @@ describe('plugin transcript adapter + registry', () => {
     const result = await registry.adopt('missing-session')
     expect(result).toMatchObject({ ok: false, noSource: true })
   })
+
+  it('does not expose host-only IO methods to the plugin', async () => {
+    const projects = join(root, 'projects')
+    await mkdir(projects, { recursive: true })
+    const a = createPluginTranscriptAdapter({
+      id: 'claude-cli', title: 'Claude CLI', format: 'claude-cli',
+      pluginId: 'claude-adoption.claude-react-web',
+      roots: ['claude.projects'], adoptOnResume: false,
+      rootPaths: { 'claude.projects': projects },
+      handler: {
+        async scan(io) {
+          expect(io).not.toHaveProperty('resolve')
+          expect(io).not.toHaveProperty('dispose')
+          expect(Object.keys(io).sort()).toEqual(['read', 'walk'])
+          return []
+        },
+        async convert() {
+          return { ok: true, events: [] }
+        },
+      },
+    })
+    await a.scan({})
+  })
 })

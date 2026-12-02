@@ -14,6 +14,7 @@ const pluginsDir = resolve(process.cwd(), 'plugins')
 
 let stateDir: string
 let registry: TranscriptImporterRegistry
+const managers: AppPluginManager[] = []
 
 function smStub(): SessionManager {
   return {
@@ -35,14 +36,17 @@ async function manager(): Promise<AppPluginManager> {
     marketplaceStore: mp,
   })
   await m.initialize()
+  managers.push(m)
   return m
 }
 
 beforeEach(async () => {
   stateDir = await mkdtemp(join(tmpdir(), 'default-install-'))
   registry = new TranscriptImporterRegistry()
+  managers.length = 0
 })
 afterEach(async () => {
+  for (const m of managers.reverse()) await m.shutdown().catch(() => {})
   await rm(stateDir, { recursive: true, force: true })
 })
 
