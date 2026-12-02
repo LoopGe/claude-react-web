@@ -330,6 +330,22 @@ disabled = tokens pass through as text (today's behavior).
 6. Chips inside a quote run: keep tokens literal there (today's behavior) or forbid inserting a chip
    into a quoted span? The round-trip invariant only holds outside quote runs.
 
+### Decisions (2026-12-02, phase 5 intake)
+
+1. **Action candidate menu: yes.** Phase 4 shipped the token only; phase 5 adds Agents / Skills /
+   Plugins groups to the existing `@` menu, inserting the typed token (no chip).
+2. **Chip scope: only tokens whose serialized form is unreadable or supplied by a button.** Session
+   and quote stay chipped (serialize ≠ display, already true today); `@url:` and action tokens stay
+   plain text — they are short, human-authored and must remain editable in place. Evidence: DSH's
+   only mention family is the session token `@[Label](dsh-session:<base64url>)`, which it chips
+   because the token arrives from a "Copy reference" button and is unreadable by hand; DSH has no
+   URL/agent/plugin mention and no `@` autocomplete, and its `dsh-session-link` pastes `@sessionId`
+   as plain text — i.e. even DSH keeps hand-editable mention forms as text.
+3. **Registry: extract now.** The three families (session, url, action) move behind one
+   `MentionSource` interface; the envelope renderer is unchanged. Pure refactor, no behaviour change.
+4. **Plugin-contributed mention sources: yes.** A new `contributes.mentionSources` point (candidate
+   list + resolution through a plugin command), fail-open to literal text on any plugin failure.
+
 ---
 
 ## 14. Review record (2026-12-02 code pass)
