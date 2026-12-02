@@ -28,8 +28,9 @@ import { atWordBefore } from './richPromptCaret'
 import { formatFileMention } from '../../shared/file-mention'
 import { formatSessionMention } from '../../shared/session-mention'
 import { URL_MENTION_PREFIX, isUrlMentionWord } from '../../shared/url-mention'
-import { isActionMentionWord } from '../../shared/mention-actions'
+import { formatActionMention } from '../../shared/mention-actions'
 import { api } from '../hooks/useApi'
+import { useMentionCatalog } from '../hooks/useMentionCatalog'
 import type { AtPickerRow } from './at-picker-rows'
 import type { QuoteCandidate } from './quote-candidates'
 import { useFileSearch, type FileSearchResult } from '../hooks/useFileSearch'
@@ -442,6 +443,10 @@ export const Composer = memo(function Composer({
 
   // ---- @ file/folder picker: search, flat order, settle/drill/dismiss ----
   const fileSearch = useFileSearch(sessionId ?? null, atQuery, atPickerOpen)
+  /** Action-mention candidates (`@agent:` / `$skill` / `@plugin:`). Loaded once
+   *  per session, up front: the menu would otherwise flash file results for a
+   *  bare `@` and then repaint when the catalog lands. */
+  const mentionCatalog = useMentionCatalog(sessionId ?? null, sessionId != null)
   /** Sessions are loaded once per composer lifetime, on the first `@`. A failed
    *  load resets the latch so a later `@` retries; the picker degrades to
    *  file-only rather than blocking on a broken /sessions. */
@@ -512,16 +517,39 @@ export const Composer = memo(function Composer({
       }))
   }, [quoteCandidates, atQuery, atQuoted])
 
-  /** The picker's flat render/nav order: quotes, sessions, folders, files, then
-   *  the synthetic link row. An open quoted span that is not a trailing-slash
-   *  drill restricts to files. The keyboard-selected index resolves against
-   *  THIS order (CommandPicker parity). */
-  const atRows = useMemo<AtPickerRow[]>(() => {
-    // An action token is typed-only (spec §5): while the word is `@agent:…`
-    // or `@plugin:…` there is no candidate list, so the menu must not shadow
-    // the send path with file results matching the literal prefix.
+  /** Action candidates, filtered by the same query the file list gets. A
+   *  kind's own prefix (`agent:` / `plugin:`) is stripped before matching, so
+   *  `@agent:rev` narrows agents; a skill query has no prefix to strip.
+   *  Capped per kind: the menu is a shortcut, not a catalog browser. */
+  const actionAtRows = useMemo<AtPickerRow[]>(() => {
+    if (atQuoted && !atQuery.endsWith('/')) return []
     const q = atQuery.trim().toLowerCase()
-    if (q.startsWith('agent:') || q.startsWith('plugin:')) return []
+    const pick = (action: 'agent' | 'skill' | 'plugin', names: string[], prefix: string | null): AtPickerRow[] => {
+      const otherPrefix =
+        (action !== 'agent' && q.startsWith('agent:')) || (action !== 'plugin' && q.startsWith('plugin:'))
+      if (otherPrefix) return []
+      const needle = prefix !== null && q.startsWith(prefix) ? q.slice(prefix.length) : q
+      return names
+        .filter((name) => needle === '' || name.toLowerCase().includes(needle))
+        .slice(0, 12)
+        .map((name) => ({ kind: 'action' as const, action, name }))
+    }
+    return [
+      ...pick('agent', mentionCatalog.agents, 'agent:'),
+      ...pick('skill', mentionCatalog.skills, null),
+      ...pick('plugin', mentionCatalog.plugins, 'plugin:'),
+    ]
+  }, [atQuery, atQuoted, mentionCatalog])
+
+  /** The picker's flat render/nav order: quotes, sessions, action candidates,
+   *  folders, files, then the synthetic link row. An open quoted span that is
+   *  not a trailing-slash drill restricts to files. The keyboard-selected index
+   *  resolves against THIS order (CommandPicker parity). */
+  const atRows = useMemo<AtPickerRow[]>(() => {
+    // A typed action prefix is an action-only menu: file results for the
+    // literal `agent:` prefix would shadow the candidates the user is after.
+    const q = atQuery.trim().toLowerCase()
+    if (q.startsWith('agent:') || q.startsWith('plugin:')) return actionAtRows
     const visible = atQuoted && !atQuery.endsWith('/')
       ? fileSearch.results.filter((r) => !r.dir)
       : fileSearch.results
@@ -529,8 +557,8 @@ export const Composer = memo(function Composer({
       ...visible.filter((r) => r.dir),
       ...visible.filter((r) => !r.dir),
     ].map((result) => ({ kind: 'file', result }))
-    return [...quoteAtRows, ...sessionAtRows, ...fileRows, ...urlAtRows]
-  }, [fileSearch.results, atQuoted, atQuery, sessionAtRows, quoteAtRows, urlAtRows])
+    return [...quoteAtRows, ...sessionAtRows, ...actionAtRows, ...fileRows, ...urlAtRows]
+  }, [fileSearch.results, atQuoted, atQuery, sessionAtRows, quoteAtRows, urlAtRows, actionAtRows])
 
   // Keep the highlight in range when rows shrink (a typed query narrows the
   // candidate list between keystrokes); Enter must settle what is highlighted.
@@ -565,6 +593,11 @@ export const Composer = memo(function Composer({
       h.replaceAtWord(URL_MENTION_PREFIX)
     } else if (row.kind === 'session') {
       h.replaceAtWord(formatSessionMention({ id: row.id, label: row.label }) + ' ')
+    } else if (row.kind === 'action') {
+      // Typed-only token, exactly what the server validates: no chip, and the
+      // trailing space lands the caret past the token so the next word types
+      // normally.
+      h.replaceAtWord(formatActionMention(row.action, row.name) + ' ')
     } else {
       h.replaceAtWord(formatFileMention(row.result.path, row.result.dir) + ' ')
     }
@@ -1293,12 +1326,11 @@ export const Composer = memo(function Composer({
                 return
               }
               if (pickerOpen) setPickerOpen(false)
-              // @ file/folder trigger (quote-aware; inert without a session).
-              // Typed-only tokens (`@url:…`, `@agent:…`, `@plugin:…`) are
-              // deliberately NOT triggers: they have no candidates and stay
-              // plain text for the server.
+              // @ trigger (quote-aware; inert without a session). `@url:` stays
+              // typed-only with no candidates; `@agent:` / `@plugin:` DO open
+              // the menu now (phase 5.2), filtered to their own kind.
               const at = !val.startsWith('!') && sessionId != null ? atWordBefore(val, caret) : null
-              if (at && !isUrlMentionWord(at.word) && !isActionMentionWord(at.word)) {
+              if (at && !isUrlMentionWord(at.word)) {
                 const q = at.quoted ? at.word.slice(2) : at.word.slice(1)
                 // Dismissed stays dismissed until the query changes.
                 if (atDismissedQueryRef.current !== q) {

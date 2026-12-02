@@ -1,10 +1,11 @@
-// Lazy candidate menu for the composer's @ trigger: quotes, sessions, folders,
-// files and finally the typed-link entry. Isomorphic to CommandPicker (portal
-// to <body>, fixed positioning above the editor, floating-surface
-// Escape/outside-click ownership), but fed by the transcript's quote
-// candidates, the session list, the debounced file-search hook and the typed-URL
-// affordance, and owned by the Composer's keyboard routing — the editor keeps
-// focus, so navigation is aria-activedescendant, not roving tabindex.
+// Lazy candidate menu for the composer's @ trigger: quotes, sessions, action
+// candidates (agents / skills / plugins), folders, files and finally the typed-
+// link entry. Isomorphic to CommandPicker (portal to <body>, fixed positioning
+// above the editor, floating-surface Escape/outside-click ownership), but fed by
+// the transcript's quote candidates, the session list, the action catalog, the
+// debounced file-search hook and the typed-URL affordance, and owned by the
+// Composer's keyboard routing — the editor keeps focus, so navigation is
+// aria-activedescendant, not roving tabindex.
 //
 // Loaded through React.lazy so the startup bundle never carries the menu. The
 // rows arrive pre-grouped from the Composer, which resolves the
@@ -18,11 +19,12 @@ import { PANEL_SELECTOR, markPortaledSurface } from '../theme'
 import { clamp } from '../utils/clamp'
 import type { FileSearchResult } from '../hooks/useFileSearch'
 import type { AtPickerRow } from './at-picker-rows'
-import { IconFolder, IconFileText, IconChevronRight, IconMessageCircle, IconQuote, IconExternalLink } from './icons/ToolIcons'
+import { formatActionMention } from '../../shared/mention-actions'
+import { IconFolder, IconFileText, IconChevronRight, IconMessageCircle, IconQuote, IconExternalLink, IconBot, IconZap, IconLayers } from './icons/ToolIcons'
 
 interface Props {
-  /** Flat render order: quotes, sessions, folders, files, then the link entry
-   *  (Composer's nav order). */
+  /** Flat render order: quotes, sessions, actions, folders, files, then the
+   *  link entry (Composer's nav order). */
   rows: AtPickerRow[]
   loading: boolean
   /** The raw search query (no `@`/quote). A trailing `/` is the drill state. */
@@ -91,19 +93,43 @@ export default function FilePicker({
 
   // Groups are contiguous by construction; a filter (not slice arithmetic on
   // one array) keeps the render order identical to the Composer's flat array
-  // even when a group is empty.
+  // even when a group is empty. `sections` + running offset replace the manual
+  // index math: every row's keyboard index is its position in that flat order.
   const quoteRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'quote' }> => r.kind === 'quote')
   const urlRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'url' }> => r.kind === 'url')
   const sessionRows = rows.filter((r) => r.kind === 'session')
+  const actionRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'action' }> => r.kind === 'action')
   const fileRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'file' }> => r.kind === 'file')
-  const folderCount = fileRows.filter((r) => r.result.dir).length
+  const folderRows = fileRows.filter((r) => r.result.dir)
+  const plainFileRows = fileRows.filter((r) => !r.result.dir)
+  const sections = [
+    { title: 'Quotes', rows: quoteRows as AtPickerRow[] },
+    { title: 'Sessions', rows: sessionRows as AtPickerRow[] },
+    { title: 'Agents', rows: actionRows.filter((r) => r.action === 'agent') as AtPickerRow[] },
+    { title: 'Skills', rows: actionRows.filter((r) => r.action === 'skill') as AtPickerRow[] },
+    { title: 'Plugins', rows: actionRows.filter((r) => r.action === 'plugin') as AtPickerRow[] },
+    { title: 'Folders', rows: folderRows as AtPickerRow[] },
+    { title: 'Files', rows: plainFileRows as AtPickerRow[] },
+    { title: 'Link', rows: urlRows as AtPickerRow[] },
+  ]
+  // Offset of each section's first row in the flat array.
+  const sectionBase: number[] = []
+  let offset = 0
+  for (const section of sections) {
+    sectionBase.push(offset)
+    offset += section.rows.length
+  }
   // Breadcrumbs only in the scoped drill state (query ends with `/`); they
   // navigate back up the drilled directory.
   const drillDir = query.endsWith('/') ? query.slice(0, -1) : ''
   const segments = drillDir ? drillDir.split('/').filter(Boolean) : []
+  /** `@agent:` / `@plugin:` narrow the menu to actions, so the file copy would
+   *  be wrong in the no-match state. */
+  const isActionQuery = /^(agent:|plugin:)/u.test(query)
 
   const rowKey = (r: AtPickerRow): string => {
     if (r.kind === 'file') return r.result.path
+    if (r.kind === 'action') return `${r.action}:${r.name}`
     return r.kind === 'url' ? 'url' : r.id
   }
 
@@ -143,6 +169,12 @@ export default function FilePicker({
             <span className="file-picker-name">{r.label}</span>
             {r.subtitle && <span className="file-picker-subtitle">{r.subtitle}</span>}
           </>
+        ) : r.kind === 'action' ? (
+          <>
+            {r.action === 'agent' ? <IconBot size={14} aria-hidden /> : r.action === 'skill' ? <IconZap size={14} aria-hidden /> : <IconLayers size={14} aria-hidden />}
+            <span className="file-picker-name">{formatActionMention(r.action, r.name)}</span>
+            <span className="file-picker-subtitle">{r.action}</span>
+          </>
         ) : (
           <>
             {r.result.dir ? <IconFolder size={14} aria-hidden /> : <IconFileText size={14} aria-hidden />}
@@ -161,7 +193,7 @@ export default function FilePicker({
           className="file-picker os-hidden"
           ref={rootRef}
           role="listbox"
-          aria-label="Quote, link, session, file and folder candidates"
+          aria-label="Quote, link, session, action, file and folder candidates"
           aria-activedescendant={rows.length > 0 ? `file-picker-opt-${idx}` : undefined}
         >
           {query.endsWith('/') && (
@@ -194,26 +226,24 @@ export default function FilePicker({
             query === '' ? (
               <div className="file-picker-empty">Type to search files and folders</div>
             ) : (
-              <div className="file-picker-empty">{loading ? 'Searching…' : 'No matching files'}</div>
+              <div className="file-picker-empty">
+                {loading ? 'Searching…' : isActionQuery ? 'No matching mentions' : 'No matching files'}
+              </div>
             )
-          ) : query === '' && quoteRows.length === 0 && sessionRows.length === 0 ? (
+          ) : query === '' && quoteRows.length === 0 && sessionRows.length === 0 && actionRows.length === 0 ? (
             // Bare `@` with nothing but (invisible) file rows to offer: the
             // hint, while those rows stay navigable for a Tab drill.
             <div className="file-picker-empty">Type to search files and folders</div>
           ) : (
             <>
-              {quoteRows.length > 0 && <div className="file-picker-group-header">Quotes</div>}
-              {quoteRows.map((r, i) => row(r, i))}
-              {sessionRows.length > 0 && <div className="file-picker-group-header">Sessions</div>}
-              {sessionRows.map((r, i) => row(r, quoteRows.length + i))}
-              {folderCount > 0 && <div className="file-picker-group-header">Folders</div>}
-              {fileRows.slice(0, folderCount).map((r, i) => row(r, quoteRows.length + sessionRows.length + i))}
-              {folderCount < fileRows.length && <div className="file-picker-group-header">Files</div>}
-              {fileRows
-                .slice(folderCount)
-                .map((r, i) => row(r, quoteRows.length + sessionRows.length + folderCount + i))}
-              {urlRows.length > 0 && <div className="file-picker-group-header">Link</div>}
-              {urlRows.map((r, i) => row(r, rows.length - urlRows.length + i))}
+              {sections.map((section, si) =>
+                section.rows.length === 0 ? null : (
+                  <Fragment key={section.title}>
+                    <div className="file-picker-group-header">{section.title}</div>
+                    {section.rows.map((r, i) => row(r, sectionBase[si]! + i))}
+                  </Fragment>
+                ),
+              )}
             </>
           )}
         </div>,

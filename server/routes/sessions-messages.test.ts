@@ -384,6 +384,34 @@ describe('POST /sessions/:id/messages — action mentions', () => {
     expect(sent.split('\n\n').at(-1)).toBe('fix the failing test')
   })
 
+  it('serves the catalog the rewriter validates against, sorted and capped', async () => {
+    const { app } = makeActionApp()
+    const res = await app.request('/sessions/s1/mention-catalog')
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { agents: string[]; skills: string[]; plugins: string[] }
+    expect(body.agents).toEqual(['a1', 'a2', 'a3', 'reviewer'])
+    expect(body.plugins).toEqual(['quota-monitor'])
+    expect(body.skills).toEqual(['pdf'])
+  })
+
+  it('omits catalog names that cannot be written as a token', async () => {
+    const { app } = makeActionApp(['reviewer', 'code reviewer', 'say "hi"', '"quoted', 'new\nline'])
+    const res = await app.request('/sessions/s1/mention-catalog')
+    const body = (await res.json()) as { agents: string[] }
+    // Spaces are fine (quoted form); an inner `"` is fine unquoted (the
+    // scanner matches by prefix). A name STARTING with `"` and a newline are
+    // not representable, so the menu must not offer them.
+    expect(body.agents).toEqual(['code reviewer', 'reviewer', 'say "hi"'])
+  })
+
+  it('serves an empty catalog under the kill switch', async () => {
+    __setConfigForTest({ mentionsPayloadEnabled: false })
+    const { app, sm } = makeActionApp()
+    const res = await app.request('/sessions/s1/mention-catalog')
+    expect(await res.json()).toEqual({ agents: [], skills: [], plugins: [] })
+    expect(sm.get).not.toHaveBeenCalled()
+  })
+
   it('leaves an unknown agent name literal and sends no envelope', async () => {
     const { app, sm } = makeActionApp()
     await send(app, { text: '@agent:nobody fix it' })

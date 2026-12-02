@@ -15,6 +15,13 @@ vi.mock('../hooks/useFileSearch', () => ({
   useFileSearch: (...args: unknown[]) => fileSearchMock(...args),
 }))
 
+// The catalog hook fetches on mount; tests pin the catalog directly. Default
+// is empty so the file-picker expectations below stay bit-identical.
+const catalogMock = vi.fn()
+vi.mock('../hooks/useMentionCatalog', () => ({
+  useMentionCatalog: (...args: unknown[]) => catalogMock(...args),
+}))
+
 // happy-dom lacks scrollIntoView; the picker scrolls its highlighted row.
 Element.prototype.scrollIntoView = vi.fn()
 
@@ -120,6 +127,7 @@ const activeRow = () => document.querySelector('.file-picker-item.active')
 beforeEach(() => {
   vi.clearAllMocks()
   fileSearchMock.mockReturnValue({ results: [], loading: false, settledQuery: null })
+  catalogMock.mockReturnValue({ agents: [], skills: [], plugins: [] })
 })
 
 /** A settled search for whatever query is typed: the state after the
@@ -503,6 +511,45 @@ describe('Composer typed URL reference (@url:)', () => {
     expect(getEditorValue(editor)).toBe('@url:https://example.com/x')
     expect(editor.querySelector('.file-mention-chip')).toBeNull()
   })
+})
+
+describe('Composer @ action candidates (phase 5.2)', () => {
+  it('lists agents/skills/plugins on a bare @ and settles a typed token, not a chip', async () => {
+    catalogMock.mockReturnValue({ agents: ['reviewer'], skills: ['pdf'], plugins: ['quota-monitor'] })
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('Agents')
+    expect(picker()!.textContent).toContain('@agent:reviewer')
+    expect(picker()!.textContent).toContain('$pdf')
+    expect(picker()!.textContent).toContain('@plugin:quota-monitor')
+
+    // Bare `@` Enter is the SEND path by contract (never splice an unchosen
+    // reference), so settling is exercised with the typed prefix.
+    setEditorText(editor, '@agent:review')
+    await waitFor(() => expect(picker()!.textContent).toContain('@agent:reviewer'))
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(getEditorValue(editor)).toBe('@agent:reviewer ')
+    expect(editor.querySelector('.file-mention-chip')).toBeNull()
+    expect(picker()).toBeNull()
+  })
+
+  it('narrows @agent: to agents only — no file rows shadow the prefix', async () => {
+    catalogMock.mockReturnValue({ agents: ['reviewer', 'a1'], skills: [], plugins: [] })
+    settled([{ path: 'agent:notes.md', dir: false }])
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@agent:')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('@agent:reviewer')
+    expect(picker()!.textContent).not.toContain('agent:notes.md')
+
+    setEditorText(editor, '@agent:a1')
+    await waitFor(() => expect(picker()!.textContent).toContain('@agent:a1'))
+    expect(picker()!.textContent).not.toContain('@agent:reviewer')
+  })
+
 })
 
 describe('Composer mention chip click-to-preview', () => {

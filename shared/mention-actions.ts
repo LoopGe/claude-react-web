@@ -64,6 +64,20 @@ export function isActionMentionWord(word: string): boolean {
   return word.startsWith(AGENT_MENTION_PREFIX) || word.startsWith(PLUGIN_MENTION_PREFIX)
 }
 
+/** Compose the draft token a picker inserts for a catalog entry. Skills use the
+ *  bare `$` trigger; agents/plugins use their `@` prefix. A name with whitespace
+ *  takes the quoted form, which is the shape the scanner reads back verbatim.
+ *  A name that itself contains `"` cannot be quoted (the scanner would stop at
+ *  that quote), so it stays unquoted — the scanner matches it by prefix, spaces
+ *  included. Only a name STARTING with `"` has no representable form; the
+ *  catalog endpoint omits those rather than offering a dead token. */
+export function formatActionMention(kind: ActionMentionKind, name: string): string {
+  if (kind === 'skill') return `${SKILL_MENTION_TRIGGER}${name}`
+  const prefix = kind === 'agent' ? AGENT_MENTION_PREFIX : PLUGIN_MENTION_PREFIX
+  if (!/\s/u.test(name) || name.includes('"')) return `${prefix}${name}`
+  return `${prefix}"${name}"`
+}
+
 const NAME_CONTINUATION = /[\p{L}\p{N}_-]/u
 const HAN = /\p{Script=Han}/u
 

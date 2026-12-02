@@ -497,6 +497,31 @@ export function buildSessionRouter(
     return c.json({ session: sm.get(id) })
   })
 
+  // Candidate catalog for the composer's action mentions (`@agent:` / `$skill`
+  // / `@plugin:`). The client filters and inserts the token; the server still
+  // validates at send time, so this list is an affordance, not a contract.
+  // Shares `actionCatalogsFor`, so the skills FS scan and its 15 s cache are
+  // the same ones the send path uses. Off under the mention kill switch: the
+  // picker must not offer something the pipeline would leave literal.
+  app.get('/sessions/:id/mention-catalog', async (c) => {
+    const id = c.req.param('id')
+    if (!config.mentionsPayloadEnabled) return c.json({ agents: [], skills: [], plugins: [] })
+    const catalogs = await actionCatalogsFor(id, true)
+    // A name that starts with `"` collides with the quoted form (the scanner
+    // would read the rest as the name), and CR/LF break any token; both are
+    // omitted rather than offered as a mention the send path cannot resolve.
+    const capped = (names: readonly string[]): string[] =>
+      names
+        .filter((name) => !name.startsWith('"') && !/[\r\n]/u.test(name))
+        .sort()
+        .slice(0, 200)
+    return c.json({
+      agents: capped(catalogs.agents ?? []),
+      skills: capped(catalogs.skills ?? []),
+      plugins: capped(catalogs.plugins ?? []),
+    })
+  })
+
   // Delete session. Opt-in transcript deletion keeps the ordinary route's
   // recoverable-CLI-log behavior for existing callers.
   app.delete('/sessions/:id', async (c) => {

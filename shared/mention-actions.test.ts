@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ACTION_MENTION_LIMIT,
   findActionMentions,
+  formatActionMention,
   isActionMentionWord,
   rewriteActionMentions,
   stripActionMentions,
@@ -13,6 +14,33 @@ const catalogs = {
   skills: ['pdf', 'frontend', 'frontend:component'],
   plugins: ['quota-monitor', 'system-stats'],
 }
+
+describe('formatActionMention', () => {
+  it('writes plain names unquoted and quotes names with spaces', () => {
+    expect(formatActionMention('agent', 'reviewer')).toBe('@agent:reviewer')
+    expect(formatActionMention('agent', 'code reviewer')).toBe('@agent:"code reviewer"')
+    expect(formatActionMention('plugin', 'quota-monitor')).toBe('@plugin:quota-monitor')
+    expect(formatActionMention('skill', 'frontend:component')).toBe('$frontend:component')
+  })
+
+  it('round-trips through the scanner', () => {
+    for (const [kind, name] of [
+      ['agent', 'reviewer'],
+      ['agent', 'code reviewer'],
+      ['agent', 'say "hi"'],
+      ['agent', 'say "hi" twice'],
+      ['skill', 'pdf'],
+      ['plugin', 'quota-monitor'],
+    ] as const) {
+      const token = formatActionMention(kind, name)
+      expect(findActionMentions(token, {
+        agents: ['reviewer', 'code reviewer', 'say "hi"', 'say "hi" twice'],
+        skills: ['pdf'],
+        plugins: ['quota-monitor'],
+      })[0]).toMatchObject({ kind, name })
+    }
+  })
+})
 
 describe('isActionMentionWord', () => {
   it('recognizes the two @ prefixes and nothing else', () => {

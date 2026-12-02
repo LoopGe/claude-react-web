@@ -294,6 +294,8 @@ on cards is kept so select-to-quote ignores chrome.
 | 3 | A second payload (`@url` or `@terminal`) | **the proof**: adds one resolver + one source, zero edits to orchestrator/editor |
 | 4 | Action hints (`@agent`, `$skill`, `@plugin`) | resolver-level only; typed-only tokens, no new picker group |
 | 5.1 | Registry: payload families behind one `PayloadFamily` list | mention suite green; envelope byte-identical for payload-only messages; per-family fail-open |
+| 5.2 | Action candidate menu: Agents / Skills / Plugins groups in the `@` menu | picking inserts the typed token (no chip); file rows never shadow `@agent:`/`@plugin:` |
+| 5.3 | Plugin-contributed mention sources (`contributes.mentionSources`) | contract documented first; a failing plugin degrades to a literal token |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -446,11 +448,30 @@ Where implementation disagrees with the text above, this section is authoritativ
   applied across families by document order, before each family builds. Each family's `build` runs in
   its own try: a throwing resolver drops that family only, and an action-only envelope still ships.
   Adding a source means adding one `PayloadFamily`, not editing the send route.
+- **Action candidate menu (phase 5.2).** Phase 4 left the tokens typed-only. The menu is now fed by
+  `GET /sessions/:id/mention-catalog`, which reuses `actionCatalogsFor(id, true)` — the same skills
+  scan and 15 s cache the send path validates against — and returns sorted, 200-capped name lists.
+  The endpoint returns three empty arrays under the kill switch, so the picker never offers a token
+  the pipeline would leave literal. Names that cannot be written as a token (`"`, CR/LF) are omitted:
+  the quoted form cannot carry a quote, so offering one would insert a mention that never resolves.
+  Client side, `useMentionCatalog` fetches once per session (on mount, not on the first `@`, so a bare
+  `@` does not flash file results and then repaint), holding the catalog in memory and retrying after
+  a failed fetch. `formatActionMention` composes the inserted token (`$name`, `@agent:name`,
+  `@agent:"name with spaces"`); settling inserts plain text, never a chip — the same shape the server
+  validates. `@agent:` / `@plugin:` now open the menu, filtered to their own kind with the prefix
+  stripped before matching, and those prefixes suppress file rows so a file named `agent:notes.md`
+  cannot shadow the candidates. Bare-`@` Enter still sends rather than splicing: listing candidates is
+  a mouse/Tab action, the send path is never intercepted.
 - **Known gaps (phase 4).** Scheduled sends bypass the route composer (`server/routes/index.ts`
   calls `sm.send` directly in the scheduler's delegate), so neither payload refs nor actions apply
   on scheduled delivery — a pre-existing phase 1 shape, not introduced here. Agent names whose text
-  contains a `"` need no quoting; names with spaces work unquoted when typed exactly, and the
-  quoted form `@agent:"code reviewer"` is available for the ambiguous case. Skill availability
+  contains a `"` need no quoting (the scanner matches by prefix); names with spaces work unquoted
+  when typed exactly, and the quoted form `@agent:"code reviewer"` is available for the ambiguous
+  case. The one shape with no spelling is a name STARTING with `"` (it collides with the quoted form),
+  so 5.2's catalog endpoint omits such names instead of offering a dead token. Skill availability
   honours the catalog but not a session-level `disabled` policy, and plugin availability uses the
   global enabled set rather than a session's `enabledPlugins` subset: a directive is a request, and
-  the provider still decides what it may load.
+  the provider still decides what it may load. Two smaller ones from 5.2: a typed `@agent:` prefix
+  still triggers one debounced file search whose results are discarded (harmless, one request), and
+  the picker is `@`-triggered only — a skill token can be completed from the menu but `$` alone does
+  not open it.

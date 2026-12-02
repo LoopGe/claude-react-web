@@ -15,4 +15,7 @@ export type AtPickerRow =
   | { kind: 'quote'; id: string; label: string; subtitle: string; text: string }
   | { kind: 'url' }
   | { kind: 'session'; id: string; label: string; subtitle?: string }
+  /** An action mention candidate (phase 5.2). Typed-only: the row inserts its
+   *  token (`@agent:…` / `$skill` / `@plugin:…`), never a chip. */
+  | { kind: 'action'; action: 'agent' | 'skill' | 'plugin'; name: string }
   | { kind: 'file'; result: FileSearchResult }
