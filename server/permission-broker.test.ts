@@ -206,26 +206,7 @@ describe('PermissionBroker', () => {
       expect(session.pending.size).toBe(0)
     })
 
-    it('still prompts for sensitive paths in bypassPermissions mode by default', () => {
-      const session = makeFakeSession({ permissionMode: 'bypassPermissions', cwd: '/work/app' })
-      const canUseTool = broker.buildCanUseTool(session, vi.fn())
-      canUseTool('Write', { file_path: '/work/app/.claude/settings.json', content: 'x' }, {
-        toolUseID: 'tu-1',
-        requestId: 'req-tu-1',
-        signal: new AbortController().signal,
-        title: 'Write file', displayName: 'Write', description: '', suggestions: [],
-      })
-      canUseTool('Bash', { command: 'cat /work/app/.git/config' }, {
-        toolUseID: 'tu-2',
-        requestId: 'req-tu-2',
-        signal: new AbortController().signal,
-        title: 'Run bash', displayName: 'Bash', description: '', suggestions: [],
-      })
-      expect(session.pending.size).toBe(2)
-    })
-
-    it('auto-allows sensitive paths in bypassPermissions mode when allowSensitivePathEdits is on', async () => {
-      __setConfigForTest({ allowSensitivePathEdits: true })
+    it('allows sensitive paths and destructive commands in bypassPermissions mode', async () => {
       const session = makeFakeSession({ permissionMode: 'bypassPermissions', cwd: '/work/app' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const editResult = await canUseTool('Write', { file_path: '/work/app/.claude/settings.json', content: 'x' }, {
@@ -234,14 +215,21 @@ describe('PermissionBroker', () => {
         signal: new AbortController().signal,
         title: 'Write file', displayName: 'Write', description: '', suggestions: [],
       })
-      const bashResult = await canUseTool('Bash', { command: 'cat /work/app/.git/config' }, {
+      const gitResult = await canUseTool('Bash', { command: 'cat /work/app/.git/config' }, {
         toolUseID: 'tu-2',
         requestId: 'req-tu-2',
         signal: new AbortController().signal,
         title: 'Run bash', displayName: 'Bash', description: '', suggestions: [],
       })
+      const rmResult = await canUseTool('Bash', { command: 'rm -rf /work/app/src' }, {
+        toolUseID: 'tu-3',
+        requestId: 'req-tu-3',
+        signal: new AbortController().signal,
+        title: 'Run bash', displayName: 'Bash', description: '', suggestions: [],
+      })
       expect(editResult.behavior).toBe('allow')
-      expect(bashResult.behavior).toBe('allow')
+      expect(gitResult.behavior).toBe('allow')
+      expect(rmResult.behavior).toBe('allow')
       expect(session.pending.size).toBe(0)
     })
 
