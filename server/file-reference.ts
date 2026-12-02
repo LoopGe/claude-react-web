@@ -12,10 +12,11 @@
 // the chip's target path.
 //
 // Safety is the whole cost of this family: the path comes from the user, so
-// every read is (a) resolved inside the session cwd, (b) checked against the
-// REAL path (a symlink must not walk out of the workspace), and (c) streamed
-// line-by-line, stopping at the last requested line — a 50 MB log must not be
-// read to answer `#L1-L5`.
+// every read is (a) resolved inside a KNOWN ROOT of the session (cwd plus its
+// `additionalDirectories`, plus the main checkout for a worktree session), (b)
+// checked against the REAL path (a symlink must not walk out of those roots),
+// and (c) streamed line-by-line, stopping at the last requested line — a 50 MB
+// log must not be read to answer `#L1-L5`.
 
 import { createReadStream } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
@@ -54,19 +55,27 @@ function escapes(root: string, path: string): boolean {
 
 type Resolved = { path: string } | { error: string }
 
-/** Resolve a user-written path against the session cwd and prove containment
- *  on the REAL path, so a symlink inside the workspace cannot reach outside it. */
-async function resolveInside(root: string, rawPath: string): Promise<Resolved> {
-  const abs = isAbsolute(rawPath) ? resolvePath(rawPath) : resolvePath(root, rawPath)
-  let realRoot: string
+/** Resolve a user-written path against the session's PRIMARY root (relative
+ *  paths only make sense there) and prove containment on the REAL path inside
+ *  ANY known root, so a symlink cannot reach outside the allowed set. Extra
+ *  roots are only reachable through their own absolute paths — `roots[0]` is
+ *  the cwd, and the rest are add-dirs / the worktree's main checkout. */
+async function resolveInside(roots: readonly string[], rawPath: string): Promise<Resolved> {
+  const abs = isAbsolute(rawPath) ? resolvePath(rawPath) : resolvePath(roots[0]!, rawPath)
   let realAbs: string
   try {
-    realRoot = await realpath(root)
     realAbs = await realpath(abs)
   } catch {
     return { error: 'file not found' }
   }
-  if (escapes(realRoot, realAbs)) return { error: 'path escapes the session workspace' }
+  // A root that cannot be realpath'd (deleted add-dir, offline mount) simply
+  // stops granting access; it must not fail the whole read.
+  const realRoots = await Promise.all(
+    roots.map((root) => realpath(root).then((real) => real, () => null)),
+  )
+  if (!realRoots.some((root) => root !== null && !escapes(root, realAbs))) {
+    return { error: 'path escapes the session workspace' }
+  }
   return { path: realAbs }
 }
 
@@ -126,7 +135,7 @@ function detailOf(ref: FileRangeRef): string {
  */
 export async function buildFileRangeContextGroup(
   refs: readonly FileRangeRef[],
-  cwd: string | undefined,
+  roots: readonly string[] | undefined,
   opts: { signal: AbortSignal; totalBudgetBytes: number },
 ): Promise<{ group: ContextGroup; totals: { refCount: number; bytes: number; trimmed: boolean } }> {
   const { signal } = opts
@@ -145,7 +154,7 @@ export async function buildFileRangeContextGroup(
       note: null as string | null,
       unavailable: null as string | null,
     }
-    if (cwd === undefined) {
+    if (roots === undefined || roots.length === 0) {
       snapshots.push({ ...base, unavailable: 'no workspace directory for this session' })
       continue
     }
@@ -157,7 +166,7 @@ export async function buildFileRangeContextGroup(
       snapshots.push({ ...base, unavailable: 'directory mention has no line range' })
       continue
     }
-    const target = await resolveInside(cwd, ref.path)
+    const target = await resolveInside(roots, ref.path)
     if ('error' in target) {
       snapshots.push({ ...base, unavailable: target.error })
       continue

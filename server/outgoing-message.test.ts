@@ -4,6 +4,9 @@
 // reference becomes an envelope, and every failure mode still sends something.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 // Deterministic skill catalog for the `$skill` leg; other exports stay real.
 vi.mock('./skills.js', async (importOriginal) => {
@@ -305,6 +308,40 @@ describe('catalogsFor — session-level capability filtering (6.4)', () => {
     await outgoing.catalogsFor('bare', true)
     const [, pluginOpts] = vi.mocked(listSkills).mock.calls.at(-1) as unknown as [string, unknown]
     expect(pluginOpts).toBeUndefined()
+  })
+})
+
+describe('prepare — file roots come from the session (7.1)', () => {
+  it('reads ranged files from an add-dir and from the worktree main checkout', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'om-roots-'))
+    try {
+      const wt = join(base, 'repo', '.claude', 'worktrees', 'x')
+      const extra = join(base, 'shared')
+      await mkdir(wt, { recursive: true })
+      await mkdir(extra, { recursive: true })
+      await writeFile(join(extra, 'lib.ts'), 'shared\nlib')
+      await writeFile(join(base, 'repo', 'main.ts'), 'main\ncheckout')
+      const sm = makeSm({
+        get: vi.fn(() => ({
+          cwd: wt,
+          additionalDirectories: [extra],
+          worktree: { mainRepoPath: join(base, 'repo') },
+        })),
+      })
+      const outgoing = createOutgoingMentions({ sm })
+      const body = await outgoing.prepare(
+        's1',
+        { text: '@../../../../shared/lib.ts#L2 @../../../main.ts#L2' },
+        new AbortController().signal,
+      )
+      const text = (body as { text: string }).text
+      expect(text).toContain('Referenced files')
+      expect(text).toContain('lib')
+      expect(text).toContain('checkout')
+      expect(text).not.toContain('unavailable')
+    } finally {
+      await rm(base, { recursive: true, force: true })
+    }
   })
 })
 

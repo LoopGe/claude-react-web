@@ -127,6 +127,26 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
     }
   }
 
+  /** Known roots a ranged file ref may read, primary first: the cwd (relative
+   *  paths resolve there), then the session's add-dirs (the permission broker
+   *  already treats them as in-scope, and the native file tools honour them),
+   *  then a worktree session's main checkout — the same repository, so an
+   *  unchanged file there is a real reference rather than a leak. Deduped; a
+   *  session that is gone has no roots. */
+  function rootsOf(sessionId: string): string[] | undefined {
+    try {
+      const info = sm.get(sessionId)
+      if (info.cwd === undefined) return undefined
+      const extras = [
+        ...(info.additionalDirectories ?? []),
+        ...(info.worktree === undefined ? [] : [info.worktree.mainRepoPath]),
+      ]
+      return [...new Set([info.cwd, ...extras])]
+    } catch {
+      return undefined
+    }
+  }
+
   /** Model window for the envelope budget, read from the cached context
    *  snapshot's `maxTokens` — the CLI's effective window for this session, which
    *  already reflects the chat's model and any spawn pin. Synchronous on
@@ -219,7 +239,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
   }
 
   function familiesFor(text: string): PayloadFamily[] {
-    const base = payloadFamilies({ cwdOf: cwdOf })
+    const base = payloadFamilies({ rootsOf: rootsOf })
     if (mentionHost === undefined) return base
     const sources = mentionHost.sources().filter((source) => text.includes(`@${source.prefix}`))
     if (sources.length === 0) return base

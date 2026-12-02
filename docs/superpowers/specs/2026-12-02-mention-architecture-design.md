@@ -302,6 +302,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 6.2 | A tight ceiling reserves a share per surviving payload family | a greedy session excerpt no longer starves a file/plugin ref into `unavailable`; unused share flows on |
 | 6.3 | Duplicate payload refs dedupe in the collector, before the 3-ref quota | a repeated `@a.ts#L1-L2` is one ref and cannot starve a third distinct ref; a repeated plugin id costs one RPC |
 | 6.4 | Action catalogs filter by the target session's capability | no `@plugin:` group for a provider without plugin extensions; a chat with a plugin subset is not offered another plugin's skills; the skill cache is per `(cwd, subset)` |
+| 7.1 | Ranged file refs resolve against the session's known roots (cwd + add-dirs + a worktree's main checkout) | `@../lib/x.ts#L1-20` and `@../../../pkg.ts#L1` inject the slice; a path inside no root still fails open |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -389,7 +390,7 @@ ownership, resolution happens outside the lock, failures are per-reference and f
 
 ---
 
-## 15. As built (phases 1-6)
+## 15. As built (phases 1-7)
 
 Where implementation disagrees with the text above, this section is authoritative.
 
@@ -604,3 +605,20 @@ Where implementation disagrees with the text above, this section is authoritativ
 - **Known gaps (phase 6.4).** `@agent:` is not capability-gated (there is no provider bit for agents);
   `enabledPlugins` is the Settings-level subset, so a per-chat override is invisible here; the
   catalog is a 15 s snapshot, so a plugin toggled mid-session lags one TTL.
+- **Multi-root file references (phase 7.1).** A ranged ref used to be pinned to the session cwd, which
+  contradicted surfaces that already acknowledged more roots: the permission broker treats edits in
+  `additionalDirectories` as in-scope, and the native file tools widen their containment to them. The
+  payload family now takes `roots[]`: relative paths resolve against `roots[0]` (the cwd — nothing
+  else gives them a meaning), containment is proven on the REAL path inside ANY root, and a root that
+  cannot be realpath'd (deleted add-dir, offline mount) simply stops granting access instead of
+  failing the read. `rootsOf(sessionId)` assembles `[cwd, ...additionalDirectories]` plus
+  `worktree.mainRepoPath` for a worktree session — the same repository, so an unchanged file there is
+  a real reference rather than a leak. `SessionInfo` gained the `additionalDirectories` projection
+  (it previously existed only on the live `Session` and persisted `SessionMeta`), so a dormant
+  session reports its roots too.
+- **Known gaps (phase 7.1).** Relative paths still resolve only against the cwd, so a file in an
+  add-dir needs its absolute path or a `../` walk; the `@` picker still lists only cwd files; the
+  worktree main checkout is another branch's working tree, so the sliced lines may differ from the
+  worktree's; each ref pays one realpath per root (≤3, in parallel). Import/select
+  (`additionalDirectories`, `worktree`) is a projection concern, not a policy one: an add-dir does
+  not widen what the session may EDIT, only what a mention may READ.

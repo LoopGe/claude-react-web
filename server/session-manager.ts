@@ -11843,6 +11843,7 @@ export class SessionManager {
     lastTurnAt?: number
     gitStartSha?: string
     worktree?: WorktreeInfo
+    additionalDirectories?: string[]
     parentId?: string
     mcpServerNames?: string[]
     enabledPlugins?: string[]
@@ -11904,6 +11905,9 @@ export class SessionManager {
       lastTurnAt: x.lastTurnAt,
       gitStartSha: x.gitStartSha,
       worktree: x.worktree,
+      // Known root for ranged file mentions (alongside cwd). Present on both
+      // Session and SessionMeta, so the dormant projection reports it too.
+      additionalDirectories: x.additionalDirectories,
       parentId: x.parentId,
       mcpServerNames: x.mcpServerNames,
       enabledPlugins: x.enabledPlugins,

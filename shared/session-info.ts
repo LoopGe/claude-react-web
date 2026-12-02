@@ -364,6 +364,12 @@ export interface SessionInfoBase<PM = string> {
   /** Worktree isolation metadata. Undefined = the session runs in the user's
    *  own checkout. Persisted; survives resume/restart. */
   worktree?: WorktreeInfo
+  /** Directories the session may access beyond its cwd (SDK
+   *  `Options.additionalDirectories` / CLI `--add-dir`), normalized to absolute
+   *  paths at spawn. Persisted. The permission broker treats edits there as
+   *  in-scope, and ranged file mentions resolve against them too (they are
+   *  known roots, alongside cwd and a worktree's main checkout). */
+  additionalDirectories?: string[]
   /** Number of tool-permission requests / AskUserQuestion prompts
    *  awaiting a user decision. Drives the sidebar badge on
    *  SessionCard so users can see at a glance which background

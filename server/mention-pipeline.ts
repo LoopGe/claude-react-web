@@ -128,15 +128,18 @@ const OTHER_CONSUMER_PREFIX = /^@[a-z][a-z0-9-]{0,15}:/u
 const DRIVE_LETTER_PREFIX = /^@[A-Za-z]:\//u
 
 /** Ranged file refs: `@src/a.ts#L10-L20`. Only the RANGED form produces
- *  payload; a plain `@file` stays a pointer the model opens itself. */
-function fileFamily(cwdOf: ((sessionId: string) => string | undefined) | undefined): PayloadFamily {
+ *  payload; a plain `@file` stays a pointer the model opens itself. `rootsOf`
+ *  answers the session's known roots — `[cwd, ...add-dirs]` — so a file in an
+ *  added directory or a worktree's main checkout is readable, while a path
+ *  outside all of them still fails open. */
+function fileFamily(rootsOf: ((sessionId: string) => readonly string[] | undefined) | undefined): PayloadFamily {
   return {
     id: 'file',
     weight: 2,
     mayMatch: (text) => text.includes('#L'),
     collect: (text) => collectFileRanges(text),
     build: async (refs, context, budgetBytes) => {
-      const built = await buildFileRangeContextGroup(refs as FileRangeRef[], cwdOf?.(context.targetId), {
+      const built = await buildFileRangeContextGroup(refs as FileRangeRef[], rootsOf?.(context.targetId), {
         signal: context.signal,
         totalBudgetBytes: budgetBytes,
       })
@@ -171,14 +174,16 @@ function collectFileRanges(text: string): Array<{ index: number; ref: unknown }>
 }
 
 /** The ordered registry. Adding a source means adding one entry here.
- *  `cwdOf` gives the file family the workspace a relative path resolves
- *  against; without it, ranged file refs degrade to `unavailable`. */
+ *  `rootsOf` gives the file family the session's known roots (`[cwd,
+ *  ...additionalDirectories]`, plus the worktree's main checkout); relative
+ *  paths resolve against its first entry. Without it, ranged file refs degrade
+ *  to `unavailable`. */
 export interface PayloadFamilyOptions {
-  cwdOf?: (sessionId: string) => string | undefined
+  rootsOf?: (sessionId: string) => readonly string[] | undefined
 }
 
 export function payloadFamilies(options: PayloadFamilyOptions = {}): PayloadFamily[] {
-  return [sessionFamily(), urlFamily(), fileFamily(options.cwdOf)]
+  return [sessionFamily(), urlFamily(), fileFamily(options.rootsOf)]
 }
 
 export interface ComposeMentionOptions {

@@ -26,8 +26,8 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-async function build(refs: FileRangeRef[], cwd: string | undefined = root, budget = 32 * 1024) {
-  return buildFileRangeContextGroup(refs, cwd, { signal: signal(), totalBudgetBytes: budget })
+async function build(refs: FileRangeRef[], roots: readonly string[] | undefined = [root], budget = 32 * 1024) {
+  return buildFileRangeContextGroup(refs, roots, { signal: signal(), totalBudgetBytes: budget })
 }
 
 describe('buildFileRangeContextGroup', () => {
@@ -99,6 +99,34 @@ describe('buildFileRangeContextGroup', () => {
     }
   })
 
+  it('reads an absolute path inside an added directory', async () => {
+    const extra = await mkdtemp(join(tmpdir(), 'file-ref-extra-'))
+    try {
+      const file = join(extra, 'lib.ts')
+      await writeFile(file, 'a\nb')
+      const built = await build([ref(file, 2)], [root, extra])
+      expect(built.group.refs[0]!.lines).toEqual(['b'])
+    } finally {
+      await rm(extra, { recursive: true, force: true })
+    }
+  })
+
+  it('ignores a known root that cannot be resolved', async () => {
+    // A deleted / offline add-dir stops granting access; it must not break a
+    // read that the cwd already allows.
+    await writeFile(join(root, 'a.ts'), 'kept')
+    const built = await build([ref('a.ts', 1)], [root, join(root, 'gone-dir')])
+    expect(built.group.refs[0]!.lines).toEqual(['kept'])
+  })
+
+  it('reaches the main checkout from a worktree cwd', async () => {
+    const wt = join(root, '.claude', 'worktrees', 'x')
+    await mkdir(wt, { recursive: true })
+    await writeFile(join(root, 'pkg.ts'), 'main\ncheckout')
+    const built = await build([ref('../../../pkg.ts', 2)], [wt, root])
+    expect(built.group.refs[0]!.lines).toEqual(['checkout'])
+  })
+
   it('reports a directory and an empty file', async () => {
     await mkdir(join(root, 'dir'))
     await writeFile(join(root, 'empty.ts'), '')
@@ -133,7 +161,7 @@ describe('buildFileRangeContextGroup', () => {
   it('marks later refs unavailable once the message budget is spent', async () => {
     await writeFile(join(root, 'a.ts'), 'aaa')
     await writeFile(join(root, 'b.ts'), 'bbb')
-    const built = await build([ref('a.ts', 1), ref('b.ts', 1, 1, 5)], root, 3)
+    const built = await build([ref('a.ts', 1), ref('b.ts', 1, 1, 5)], [root], 3)
     expect(built.group.refs[0]!.lines).toEqual(['aaa'])
     expect(built.group.refs[1]!.unavailable).toBe('message budget exhausted by earlier references')
     expect(built.totals.trimmed).toBe(true)
@@ -151,7 +179,7 @@ describe('buildFileRangeContextGroup', () => {
     await writeFile(join(root, 'a.ts'), 'x')
     const controller = new AbortController()
     controller.abort()
-    const built = await buildFileRangeContextGroup([ref('a.ts', 1)], root, {
+    const built = await buildFileRangeContextGroup([ref('a.ts', 1)], [root], {
       signal: controller.signal,
       totalBudgetBytes: 32 * 1024,
     })
@@ -164,7 +192,7 @@ describe('composeMentionContext with the file family', () => {
     await writeFile(join(root, 'src.ts'), 'alpha\nbeta\ngamma')
     const text = 'look at @src.ts#L2-L3 please'
     const context = await composeMentionContext({
-      families: payloadFamilies({ cwdOf: () => root }),
+      families: payloadFamilies({ rootsOf: () => [root] }),
       text,
       context: { source: { readTranscript: async () => [] } as never, targetId: 's1', signal: signal() },
     })
@@ -178,7 +206,7 @@ describe('composeMentionContext with the file family', () => {
     await writeFile(join(root, 'src.ts'), 'alpha')
     const text = '@agent:reviewer @src.ts'
     const context = await composeMentionContext({
-      families: payloadFamilies({ cwdOf: () => root }),
+      families: payloadFamilies({ rootsOf: () => [root] }),
       text,
       context: { source: { readTranscript: async () => [] } as never, targetId: 's1', signal: signal() },
     })
@@ -188,7 +216,7 @@ describe('composeMentionContext with the file family', () => {
   it('does not claim a @url: token that ends in a range suffix', async () => {
     // The URL family owns that token; a file-only registry must ignore it
     // rather than read `url:https…` as a path.
-    const fileOnly = payloadFamilies({ cwdOf: () => root }).filter((family) => family.id === 'file')
+    const fileOnly = payloadFamilies({ rootsOf: () => [root] }).filter((family) => family.id === 'file')
     const context = await composeMentionContext({
       families: fileOnly,
       text: '@url:https://example.com/a#L1-L2',
@@ -201,7 +229,7 @@ describe('composeMentionContext with the file family', () => {
     await writeFile(join(root, 'a.ts'), 'alpha\nbeta')
     await writeFile(join(root, 'b.ts'), 'gamma')
     const context = await composeMentionContext({
-      families: payloadFamilies({ cwdOf: () => root }),
+      families: payloadFamilies({ rootsOf: () => [root] }),
       text: '@a.ts#L1-L2 @a.ts#L1-L2 @b.ts#L1',
       context: { source: { readTranscript: async () => [] } as never, targetId: 's1', signal: signal() },
     })
@@ -214,7 +242,7 @@ describe('composeMentionContext with the file family', () => {
   it('keeps two different ranges of one file as two refs', async () => {
     await writeFile(join(root, 'a.ts'), 'l1\nl2\nl3')
     const context = await composeMentionContext({
-      families: payloadFamilies({ cwdOf: () => root }),
+      families: payloadFamilies({ rootsOf: () => [root] }),
       text: '@a.ts#L1-L2 @a.ts#L2-L3',
       context: { source: { readTranscript: async () => [] } as never, targetId: 's1', signal: signal() },
     })
@@ -226,7 +254,7 @@ describe('composeMentionContext with the file family', () => {
   it('treats a leading ./ as the same workspace file', async () => {
     await writeFile(join(root, 'a.ts'), 'alpha\nbeta')
     const context = await composeMentionContext({
-      families: payloadFamilies({ cwdOf: () => root }),
+      families: payloadFamilies({ rootsOf: () => [root] }),
       text: '@./a.ts#L1-L2 @a.ts#L1-L2',
       context: { source: { readTranscript: async () => [] } as never, targetId: 's1', signal: signal() },
     })
