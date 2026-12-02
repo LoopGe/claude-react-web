@@ -82,6 +82,16 @@ describe('prepare — actions and envelope', () => {
     expect(prepared).toEqual({ text: '@agent:nope hi' })
   })
 
+  it('leaves tokens inside a quoted passage literal (phase 7.3)', async () => {
+    // A quote is spliced back from the side map at send time, so this is the
+    // exact shape the pipeline sees when the user quoted an earlier answer.
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    const body: ScheduledSendBody = { text: '> earlier: run $pdf and @agent:reviewer\n\nok, keep going' }
+    await expect(outgoing.prepare('s1', body, new AbortController().signal)).resolves.toEqual(body)
+    // The quote-only body never paid for a skills scan.
+    expect(vi.mocked(listSkills)).not.toHaveBeenCalled()
+  })
+
   it('resolves a plugin token through the mention host', async () => {
     const outgoing = createOutgoingMentions({ sm: makeSm(), mentionHost: makeHost() })
     const prepared = await outgoing.prepare('s1', { text: '@jira:PROJ-1 ship it' }, new AbortController().signal)

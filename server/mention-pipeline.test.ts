@@ -148,6 +148,66 @@ describe('composeMentionContext — budget', () => {
   })
 })
 
+describe('composeMentionContext — quoted passages are inert', () => {
+  /** A family whose collect derives its hit index from the text, like the real
+   *  regex collectors do, so the quote-boundary filter is what decides. */
+  const at = (id: string, token: string): PayloadFamily => ({
+    id,
+    mayMatch: () => true,
+    collect: (text) => {
+      const index = text.indexOf(token)
+      return index < 0 ? [] : [{ index, ref: token }]
+    },
+    build: async () => group(id, token),
+  })
+
+  it('drops a payload token that sits inside a quote run', async () => {
+    const out = await composeMentionContext({
+      families: [at('file', '@a.ts#L1-2'), at('url', '@url:https://example.com')],
+      text: '> earlier answer: see @a.ts#L1-2 and @url:https://example.com',
+      context: baseContext,
+    })
+    expect(out).toBeNull()
+  })
+
+  it('keeps a token after the run and drops only the quoted one', async () => {
+    const built: unknown[] = []
+    const tokens = ['@a.ts#L1-2', '@c.ts#L5-5']
+    const fileFamily: PayloadFamily = {
+      id: 'file',
+      mayMatch: () => true,
+      collect: (text) =>
+        tokens.flatMap((token) => {
+          const index = text.indexOf(token)
+          return index < 0 ? [] : [{ index, ref: token }]
+        }),
+      build: async (refs) => {
+        built.push(...refs)
+        return group('file', 'a')
+      },
+    }
+    const out = await composeMentionContext({
+      families: [fileFamily],
+      // The blank line is the shape `expandPastedTextRefs` leaves after a
+      // spliced quote; prose after it is the user's own text again.
+      text: '> quoted @a.ts#L1-2\n\nnow @c.ts#L5-5',
+      context: baseContext,
+    })
+    // The quoted token never reaches the builder; the unquoted one does.
+    expect(built).toEqual(['@c.ts#L5-5'])
+    expect(out).toContain('refs=1')
+  })
+
+  it('does not treat a mid-line > as a quote', async () => {
+    const out = await composeMentionContext({
+      families: [at('file', '@a.ts#L1-2')],
+      text: 'see > @a.ts#L1-2 here',
+      context: baseContext,
+    })
+    expect(out).toContain('refs=1')
+  })
+})
+
 describe('action rewrite helpers', () => {
   const catalogs = { agents: ['reviewer'], skills: ['pdf'], plugins: ['quota-monitor'] }
 

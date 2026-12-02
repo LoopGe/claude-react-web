@@ -118,6 +118,18 @@ describe('findActionMentions — boundaries', () => {
     // A quoted file path may contain a $ too.
     expect(findActionMentions('look @"see $pdf/" now', catalogs)).toEqual([])
   })
+
+  it('leaves an action token inside a quote run literal', () => {
+    // The user QUOTED a passage that happens to mention a skill; the quote is
+    // inert material, so nothing is applied and the text is byte-identical.
+    expect(findActionMentions('> first run $pdf then ship', catalogs)).toEqual([])
+    const text = '> first run $pdf then ship\nfine, go on'
+    expect(rewriteActionMentions(text, catalogs)).toEqual({ text, applied: [] })
+    // A run stops at the first non-quoted line: the action after it applies.
+    const mixed = rewriteActionMentions('> note $pdf\n$pdf', catalogs)
+    expect(mixed.applied).toHaveLength(1)
+    expect(mixed.text).toBe('> note $pdf\n')
+  })
 })
 
 describe('findActionMentions — dedupe and cap', () => {

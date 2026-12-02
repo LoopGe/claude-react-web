@@ -304,6 +304,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 6.4 | Action catalogs filter by the target session's capability | no `@plugin:` group for a provider without plugin extensions; a chat with a plugin subset is not offered another plugin's skills; the skill cache is per `(cwd, subset)` |
 | 7.1 | Ranged file refs resolve against the session's known roots (cwd + add-dirs + a worktree's main checkout) | `@../lib/x.ts#L1-20` and `@../../../pkg.ts#L1` inject the slice; a path inside no root still fails open |
 | 7.2 | `@`-menu session rows carry the sidebar's status dot/label and drop side chats | a working session is visibly working before you pick it; a side-chat fork never appears twice |
+| 7.3 | Quoted passages are inert for actions AND payloads on the send path | quoting a message that contains `@a.ts#L1-2` / `@url:…` / `$pdf` injects nothing and rewrites nothing; an unquoted token in the same message still resolves |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -341,8 +342,13 @@ disabled = tokens pass through as text (today's behavior).
    precision claim and a suffix left in the text would be re-located by the model; a plain
    `@file` remains a pointer so nobody pays for a whole-file dump they did not ask for.
 5. Plugin-contributed sources: now (nice) or after phase 3 (cheaper once the registry is proven)?
-6. Chips inside a quote run: keep tokens literal there (today's behavior) or forbid inserting a chip
-   into a quoted span? The round-trip invariant only holds outside quote runs.
+6. ~~Chips inside a quote run: keep tokens literal there (today's behavior) or forbid inserting a chip
+   into a quoted span? The round-trip invariant only holds outside quote runs.~~ — **answered in 7.3
+   for the half that matters: the SEND path treats a quote run as inert.** A token quoted from an
+   earlier message is prose, so neither an action nor a payload family may consume it; the recognizer
+   moved to `shared/quote-run.ts` so the renderer and the server share one grammar. The composer's
+   chip behaviour inside a hand-typed `> …` line is unchanged (tokens there still chip): that is a
+   display-consistency question with no injection risk, deferred to 7.4.
 
 ### Decisions (2026-12-02, phase 5 intake)
 
@@ -636,3 +642,29 @@ Where implementation disagrees with the text above, this section is authoritativ
   `@`, so a row's status can lag a session that ended since; the send path re-resolves and the
   envelope note stays authoritative (degraded / read-only indexes are still reported at payload time,
   not in the menu). Zero-message sessions are still offered and resolve to "no readable text".
+- **Quoted passages are inert (phase 7.3).** A quote is inert material end to end, but only the
+  renderer knew it: `splitUserContentSegments` split line-leading blockquote runs FIRST, so a token
+  inside a quoted passage never became a chip, while `composeMentionContext` and the action
+  `protectedSpans` scanned the same text as if the user had typed it. Since a quote is spliced back
+  from the side map at send time (`expandPastedTextRefs` turns `[Quote #N]` into `> …` lines), quoting
+  an assistant answer that happened to contain `@a.ts#L1-2`, `@url:https://…` or `$pdf`
+  produced a reference the user never asked for — an injected file slice, a network fetch, or a
+  rewritten instruction. Both consumers now share ONE recognizer (`shared/quote-run.ts`,
+  `src/utils/quote-text.ts` re-exports it): `composeMentionContext` computes the runs once per
+  message and drops every family hit whose token START falls inside one, and
+  `shared/mention-actions.ts` adds the same runs to `protectedSpans` so an action inside a quote is
+  neither applied nor stripped. Filtering by start offset is exact, not approximate: a mention token
+  never contains a line break and a run covers the whole line it starts on, so a hit can never
+  straddle the boundary. The PRE-CHECKS use `maskQuoteRuns` (same length, quote bytes replaced by
+  spaces, newlines kept) so a message that only quotes `$pdf` or `@jira:…` never pays for a skills
+  filesystem scan or a plugin family. Quoted text itself is untouched — the token still reaches the
+  model as quoted prose, which is what the user selected.
+- **Known gaps (phase 7.3).** The composer still chips a token typed or settled inside a hand-typed
+  `> …` line and relies on the server to ignore it at send time (the round-trip caveat in §13.6
+  stands). The quote-run grammar is the renderer's: a quoted passage whose run is broken by a blank
+  line without a `>` marker is two runs, and `>` inside a fence is not distinguished from a quote —
+  a fenced code block quoted verbatim could therefore be treated as a quote run, which is the same
+  reading the renderer already applies. `PayloadFamily.mayMatch` still runs on the unmasked text
+  inside `composeMentionContext` (a regex, no IO), so the family list can contain a family whose only
+  prefix occurrence is quoted; it then collects nothing. Quoted `@file` POINTERS (no range) carry no
+  payload either way, so there is nothing to gate there.
