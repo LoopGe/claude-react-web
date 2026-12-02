@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, access } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -53,8 +53,10 @@ afterEach(async () => {
 describe('default bundled plugin install', () => {
   it('installs and activates the Claude adoption importer on first boot', async () => {
     const m = await manager()
-    expect(m.list().map((p) => p.id)).toContain(CLAUDE_ID)
-    expect(registry.list().map((i) => i.id)).toContain('claude-adoption.claude-react-web.claude-cli')
+    await vi.waitFor(() => {
+      expect(m.list().map((p) => p.id)).toContain(CLAUDE_ID)
+      expect(registry.list().map((i) => i.id)).toContain('claude-adoption.claude-react-web.claude-cli')
+    })
     await expect(access(join(stateDir, 'app-plugins', 'default-installed.json'))).resolves.toBeUndefined()
   })
 
