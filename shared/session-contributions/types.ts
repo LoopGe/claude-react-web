@@ -1,0 +1,104 @@
+// Neutral session-contribution contract: what an external producer may hand a
+// native session, with no knowledge of any particular bundle format.
+//
+// A source resolves a payload for one session; core (server/session-contributions)
+// owns ordering, namespacing, dedupe, conflict reporting and trust accounting
+// (enforcement happens at host-API registration, where the registrant is known).
+// Payload item shapes are the SAME host-side models the catalog already consumes
+// (SkillRecord, StoredAgentDefinition, SessionHooksConfig), so a source never
+// has to re-encode a skill or an agent into a second dialect.
+
+import type { SkillRecord } from '../skills.js'
+import type { StoredAgentDefinition } from '../agent-definitions.js'
+import type { SessionHooksConfig } from '../hooks.js'
+
+export type ContributionKind = 'skill' | 'command' | 'agent' | 'hook' | 'mcpServer'
+
+/** Every kind, for adapters that contribute the full set. */
+export const ALL_CONTRIBUTION_KINDS: readonly ContributionKind[] = [
+  'skill', 'command', 'agent', 'hook', 'mcpServer',
+]
+
+export type ContributionTrust = 'core' | 'first-party' | 'third-party'
+
+/** One slash command contributed by a source. `name` is BARE and may already
+ *  carry the source's own sub-directory namespace (`frontend:component`); the
+ *  source namespace is prefixed by composition, exactly like plugin skills. */
+export interface ContributionCommand {
+  name: string
+  description: string
+  argumentHint: string
+  body: string
+}
+
+/** A contained failure from one source. `kind` names what refused
+ *  ('manifest' | 'commands' | 'agents' | 'hooks' | 'mcp' | 'modules' |
+ *  'traversal' | 'scan' | 'source' | 'undeclared-kind'). */
+export interface ContributionError {
+  kind: string
+  detail: string
+}
+
+/** What one source resolves for one session. `namespace` is the prefix authority
+ *  for skills/commands/agents (read fresh by the source, not a catalog guess). */
+export interface SourcePayload {
+  namespace: string
+  skills?: SkillRecord[]
+  commands?: ContributionCommand[]
+  agents?: StoredAgentDefinition[]
+  hooks?: SessionHooksConfig
+  mcpServers?: Record<string, unknown>
+  errors?: ContributionError[]
+}
+
+/** The session view a source resolves against. Deliberately minimal: no handle,
+ *  no bus, no mutation surface. */
+export interface SourceQuery {
+  sessionId: string
+  cwd: string
+  providerId: string
+}
+
+/** One producer of session content. `id` is an opaque, namespaced string owned
+ *  by the registering host adapter; core only compares it for identity, it never
+ *  parses it. */
+export interface ContributionSource {
+  id: string
+  trust: ContributionTrust
+  /** Lower wins a cross-source name collision; equal priority keeps registration
+   *  order (the deterministic order enabled entries were discovered in). */
+  priority: number
+  /** Kinds this source may emit. Composition rejects anything undeclared. */
+  kinds: readonly ContributionKind[]
+  list(query: SourceQuery): Promise<SourcePayload>
+}
+
+/** One command after composition: bare name plus the namespace to qualify it
+ *  with at integration. `sourceId` is provenance only. */
+export interface ComposedCommand extends ContributionCommand {
+  sourceId: string
+  namespace: string
+}
+
+/** One agent after composition (same convention as ComposedCommand). */
+export interface ComposedAgent {
+  sourceId: string
+  namespace: string
+  definition: StoredAgentDefinition
+}
+
+export interface ComposedError extends ContributionError {
+  sourceId: string
+}
+
+/** The arbitrated session payload: one flat view per kind, already ordered,
+ *  deduped and conflict-checked. Native consumes this and performs only the
+ *  final user-config merge (settings hooks, user MCP map). */
+export interface SessionContributionSnapshot {
+  skills: SkillRecord[]
+  commands: ComposedCommand[]
+  agents: ComposedAgent[]
+  hooks: SessionHooksConfig
+  mcpServers: Record<string, unknown>
+  errors: ComposedError[]
+}
