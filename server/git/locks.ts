@@ -35,19 +35,18 @@ export class RepoWriteQueue {
 function waitFor(previous: Promise<void>, timeoutMs: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(new GitError('busy', 'git write queue aborted'))
   return new Promise<void>((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout> | undefined
     const onAbort = (): void => {
       cleanup()
       reject(new GitError('busy', 'git write queue aborted'))
     }
-    const cleanup = (): void => {
-      if (timer) clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-    }
-    timer = setTimeout(() => {
+    const timer = setTimeout(() => {
       cleanup()
       reject(new GitError('busy', `timed out waiting ${timeoutMs}ms for the git write queue`))
     }, timeoutMs)
+    const cleanup = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
     timer.unref?.()
     signal?.addEventListener('abort', onAbort, { once: true })
     previous.then(
