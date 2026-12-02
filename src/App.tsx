@@ -60,7 +60,7 @@ import { useResourcePaneStore } from './resources/context'
 import { ResourcePreviewButton } from './resources/ResourcePreviewButton'
 import { usePluginRegistry } from './app-plugins/usePluginRegistry'
 import { usePluginCommands } from './app-plugins/usePluginCommands'
-import { PluginWidgetSlot } from './app-plugins/PluginWidgetSlot'
+import { SidebarPluginFooter } from './app-plugins/SidebarPluginFooter'
 import { buildWhenContext, whenHolds } from './app-plugins/when'
 import type { PaletteItem } from './components/CommandPalette'
 import type { WsServerFrame } from './ws-types'
@@ -5295,7 +5295,7 @@ export function App() {
           askConfirm={stripDialogs.askConfirm}
           askPrompt={stripDialogs.askPrompt}
         />
-        <PluginWidgetSlot location="global.bottomLeft" />
+        <SidebarPluginFooter />
         <div
           className={`sidebar-resizer ${sidebarResize.dragging ? 'dragging' : ''}`}
           role="separator"

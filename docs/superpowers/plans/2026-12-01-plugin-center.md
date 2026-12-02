@@ -161,7 +161,9 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
   - 偏差（有意）：本期只支持本地目录。git URL 需要 clone 流程与来源记录，服务端 `InstallSource` 目前没有 git 分支，硬加一个「git URL」输入框会假装支持；等 clone/来源能力落地再补。
   - 偏差（有意）：granted 子集能力已在 REST 落地（`consent.granted`），但对话框只走全量声明授权，不做逐项勾选；逐项授权 UI 留到权限清单交互设计确定后。
 - 2d **Claude 市场与 MCP 区**：复用同一套行/卡片语言，操作仍走各自路由；`MarketplaceUpdateButton` 的「Update = sync upstream」语义保持。
-- 2e **接线 `PluginContributionSlot`**：`chat.header`、`chat.composer`、`sidebar.footer` 三处真正挂上（今天是死代码）。顺带把 `sidebar.footer` 的样式与 `statusIndicators` 的角落位置定死（系统插件与插件贡献在同一角落，谁在上谁在下要有确定规则）。
+- 2e **接线 `PluginContributionSlot`**（已完成）：三个 action 槽全部挂上——`chat.header` 在 `ChatPanel` 面板头（原有接线保留）、`chat.composer` 在 `Composer` 底部工具条（attach 之后、任务/终端之前，`session` 由 `Chat` 传入以支持 session `when` 与命令上下文）、`sidebar.footer` 在侧栏底部新的 `SidebarPluginFooter`。侧栏 footer 的角落规则定死：**`sidebar.footer` 动作在上，`global.bottomLeft` 系统 widget（system-stats / quota-monitor）在下**；动作行独占一条 padding + 顶部分隔线，widget 保留自身分隔线，按钮超长省略。所有贡献点统一按 `order` → `pluginId` → 贡献 id 排序（`filterContributions`），启用/禁用插件不会打乱已有行。`PluginStatusIndicator` 接到 `WorkingBubble`：插件图片替换 working-bar 最左侧的圆点 + 文案（“角落”），计时/速率/子 agent 区不动；等待与 idle 状态不接受覆盖。命令执行只保留一个槽位级 busy 态，且**只有带 anchor 的调用才弹 loading popover**——之前全局/侧栏命令会在视口左上角凭空出现“Translating…”卡片。
+  - 偏差（有意）：`statusIndicators` 是替换 working indicator，不是侧栏 footer 的一行状态；footer 的“系统插件”指 `global.bottomLeft` widget。两者不在同一个 DOM 容器里，但“谁上谁下”的规则已按上述固定并写进 `SidebarPluginFooter` 注释。
+  - 偏差（有意）：`chat.composer` 的 action 不拿到消息选区 anchor，因此弹窗类命令以页面为中心显示；需要锚点的 message-selection 命令继续走 `Chat` 自己的右键菜单链路。
 
 验收：Settings 里不再有插件管理入口（只有深链）；装一个第三方插件不重启 app 即出现在列表并可启用；坏插件显示错误卡且不影响其他插件；侧栏 footer 能显示第三方动作且点击执行命令；刷新页面后贡献点仍在。
 

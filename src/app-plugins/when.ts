@@ -52,14 +52,27 @@ export function whenHolds(when: string | undefined, ctx: WhenContext): boolean {
 
 /** Filter + sort a contribution list by `when` + `order`, tagging each with
  *  its owning plugin id. Shared by the palette, slots, and context menus. */
-export function filterContributions<T extends { when?: string; order?: number; pluginId: string }>(
+export function filterContributions<T extends { when?: string; order?: number; pluginId: string; id?: string }>(
   items: T[],
   ctx: WhenContext,
 ): T[] {
   return items
     .filter((item) => whenHolds(item.when, ctx))
     .map((item) => ({ item, order: item.order ?? Number.POSITIVE_INFINITY }))
-    .sort((a, b) => a.order - b.order)
+    // Equal `order` needs a stable tie-break: registry order can change when
+    // plugins are toggled during the session, and a footer/status corner must
+    // not reshuffle itself just because a plugin was re-enabled. Plugin id,
+    // then contribution id, gives every list a deterministic order.
+    .sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order
+      // Plain code-unit comparison (not localeCompare): the rule must be
+      // identical on every machine, independent of the user's locale.
+      const byPlugin = a.item.pluginId < b.item.pluginId ? -1 : a.item.pluginId > b.item.pluginId ? 1 : 0
+      if (byPlugin !== 0) return byPlugin
+      const aId = a.item.id ?? ''
+      const bId = b.item.id ?? ''
+      return aId < bId ? -1 : aId > bId ? 1 : 0
+    })
     .map((x) => x.item)
 }
 

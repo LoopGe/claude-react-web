@@ -2687,6 +2687,7 @@ export const Chat = memo(function Chat({
               onRecallImages={historyImageRecallApi}
               commands={mergedCommands}
               sessionId={session.id}
+              session={session}
               onMentionClick={handleMentionClick}
               registerQuoteInsert={registerQuoteInsert}
               pastedImages={pastedImages.images}

@@ -21,7 +21,7 @@ import type { DraftFile } from '../hooks/useFileDrafts'
 import { selectionOffsets, placeCaretIn, pasteAtCaret } from './richPromptApi'
 import { RichPromptInput, type RichPromptHandle } from './RichPromptInput'
 import { AnimatedCollapse } from './AnimatedCollapse'
-import type { PastedImage, SlashCommand } from '../types'
+import type { PastedImage, SlashCommand, SessionInfo } from '../types'
 import { CommandPicker, pickerFlatCommands } from './CommandPicker'
 import { atWordBefore } from './richPromptCaret'
 import { formatFileMention } from '../../shared/file-mention'
@@ -38,6 +38,7 @@ import { QueuedMessages } from './QueuedMessages'
 import { PANEL_SELECTOR } from '../theme'
 import { SchedulePicker } from './SchedulePicker'
 import { HoverHint } from './HoverHint'
+import { PluginContributionSlot } from '../app-plugins/PluginContributionSlot'
 
 // Mouse-wheel history navigation tuning. A single wheel notch fires several
 // wheel events totalling ~100px of deltaY; accumulate across events and gate
@@ -116,6 +117,10 @@ interface Props {
    *  inert without it (search is session-scoped); hosts that don't wire it keep
    *  the slash picker only. */
   sessionId?: string
+  /** The active session, for plugin commands contributed to `chat.composer`
+   *  (session-scoped `when` keys + session command context). Optional so the
+   *  standalone composer tests keep working without a registry. */
+  session?: SessionInfo
   /** Click on a settled @file/@folder mention chip in the editor. The host
    *  resolves the path against the session cwd and opens the resource
    *  preview; unwired hosts keep chips inert. */
@@ -257,6 +262,7 @@ export const Composer = memo(function Composer({
   onRecallImages,
   commands,
   sessionId,
+  session,
   onMentionClick,
   registerQuoteInsert,
   pastedImages,
@@ -1406,6 +1412,13 @@ export const Composer = memo(function Composer({
             <IconPaperclip size={18} />
           </button>
         </HoverHint>
+        {/* App Plugin `chat.composer` actions — inline with the attach
+            control, before the session-specific task/terminal controls. */}
+        <PluginContributionSlot
+          location="chat.composer"
+          session={session}
+          className="composer-plugin-actions"
+        />
         {onOpenTasks && (
           <HoverHint label={tasksTitle} side="top">
             <button

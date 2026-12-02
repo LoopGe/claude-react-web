@@ -403,11 +403,47 @@
   font-size: var(--fs-sm);
 }
 
-/* ── Header action slot ─────────────────────────────────────────── */
+/* ── Header / composer / footer action slots ─────────────────────── */
 
 .plugin-slot-action {
   font-size: var(--fs-xs);
   padding: var(--space-0-5) var(--space-2);
+}
+
+/* Composer actions sit inline with attach / tasks; the toolbar's own gap
+   spaces them, so this wrapper only groups the contributed buttons. */
+.composer-plugin-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* The sidebar footer is the system-widget corner. Plugin actions form the
+   first row, system `global.bottomLeft` widgets stack below it; both slots
+   sort by `order` then plugin id. Action row gets the top rule; widgets keep
+   their own top rule so stacked widgets stay visually separated. */
+.sidebar-footer {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.sidebar-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-2-5);
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+.sidebar-footer-actions .plugin-slot-action {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ── Status indicator override ───────────────────────────────────── */

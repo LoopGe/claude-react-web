@@ -56,22 +56,25 @@ export function usePluginCommands() {
   const execute = useCallback(
     async (opts: ExecuteOptions): Promise<PluginCommandResult | null> => {
       // Show a loading popover immediately at the anchor position so the
-      // user sees feedback (LLM calls take 1-10s). Replaced by the real
-      // result when it arrives.
-      const loadingId = `loading-${randomId()}`
-      if (opts.anchor) {
+      // user sees feedback (LLM calls take 1-10s). Only anchored invocations
+      // get one: a global command (palette / footer action) has no popover
+      // origin, and a stray "Translating…" card pinned to the viewport is
+      // worse than no feedback. Slot buttons carry their own busy state.
+      const showLoading = opts.anchor != null
+      const loadingId = showLoading ? `loading-${randomId()}` : null
+      if (loadingId && opts.anchor) {
         invocationAnchors.set(loadingId, {
           messageId: opts.anchor.messageId,
           element: opts.anchor.element,
           rect: opts.anchor.rect,
         })
+        commandResults.push({
+          id: loadingId,
+          result: { type: 'popover', invocationId: loadingId, content: { kind: 'text', text: 'Translating…' } },
+          pluginId: opts.pluginId,
+          commandId: opts.commandId,
+        })
       }
-      commandResults.push({
-        id: loadingId,
-        result: { type: 'popover', invocationId: loadingId, content: { kind: 'text', text: 'Translating…' } },
-        pluginId: opts.pluginId,
-        commandId: opts.commandId,
-      })
       try {
         const res = await api.post<{ result: PluginCommandResult }>(
           `/app-plugins/${encodeURIComponent(opts.pluginId)}/commands/${encodeURIComponent(opts.commandId)}`,
@@ -79,8 +82,10 @@ export function usePluginCommands() {
           { timeoutMs: 35_000 },
         )
         // Dismiss the loading popover.
-        commandResults.dismiss(loadingId)
-        invocationAnchors.clear(loadingId)
+        if (loadingId) {
+          commandResults.dismiss(loadingId)
+          invocationAnchors.clear(loadingId)
+        }
         const result = res.result
         if (!result) return null
         const invocationId = (result as { invocationId?: string }).invocationId
@@ -114,8 +119,10 @@ export function usePluginCommands() {
       } catch (err) {
         // The server returns a typed 422 with { error: { code, message } };
         // useApi.toApiError extracts both onto ApiError. Surface the message.
-        commandResults.dismiss(loadingId)
-        invocationAnchors.clear(loadingId)
+        if (loadingId) {
+          commandResults.dismiss(loadingId)
+          invocationAnchors.clear(loadingId)
+        }
         const e = err as { status?: number; message?: string; code?: string }
         toast?.('error', e.message ?? 'Command failed')
         return null
