@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createSkill, deleteSkill, getSkill, getSkillRoots, listSkills, parseSkillFrontmatter, updateSkill } from './skills.js'
-import { listPluginSkills } from './plugin-skills.js'
+import { listClaudePluginSkills } from './session-contributions/claude/skills.js'
 import type { EnabledPluginEntry, MpStore } from './mp-store.js'
 
 // The user-scope skills dir lives inside the CLI's config dir, so it has to
@@ -204,7 +204,7 @@ describe('listSkills — opt-in plugin merge', () => {
     try {
       // The scanner itself surfaces the junctioned skill — the merge is what
       // drops it on the user-skill realpath collision.
-      const contributed = await listPluginSkills(mpStore)
+      const contributed = await listClaudePluginSkills(mpStore)
       expect(contributed.map((s) => s.name).sort()).toEqual(['plug:linked', 'plug:unique'])
       const { roots, skills } = await listSkills(project, contributed)
       expect(skills.map((s) => s.name).sort()).toEqual(['plug:unique', 'proj', 'shared'])

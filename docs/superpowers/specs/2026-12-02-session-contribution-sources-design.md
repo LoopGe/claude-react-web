@@ -1,7 +1,7 @@
 # Session contribution sources — design
 
 Date: 2026-12-02
-Status: Phase A+B implemented, Phase C/D pending
+Status: Phase A+B+C implemented, Phase D pending
 Supersedes: the Claude-shaped seam described in
 `2026-11-25-native-plugin-skill-discovery-design.md` (G1/G3/G4 keep their
 behavior; this design replaces the seam they ride on).
@@ -28,7 +28,7 @@ Two facts make this cheap to fix now rather than later:
 1. No provider consumes Claude plugin **directories** any more: `server/providers`
    has no `claude` provider, `Options.plugins` survives only in comments and a
    fake test provider. The `.claude-plugin` format is parsed entirely host-side
-   (`server/plugin-contributions.ts`).
+   inside the Claude adapter directory.
 2. There is exactly **one** implementation of `NativePluginPort`
    (`server/providers/native-host-adapters.ts:172`) and its consumers are three
    call sites in `native-session.ts` (`:2553`, `:4801`, `:4973`). Replacing the
@@ -63,8 +63,8 @@ Two facts make this cheap to fix now rather than later:
   "trust boundary, not a sandbox"). Trust tiers gate *what* a source may
   contribute, not *whether* its code is isolated.
 - **Not a rewrite of the Claude parser.** `marketplace-parser.ts`,
-  `plugin-contributions.ts` internals, `mp-store.ts` persistence and the toggle
-  routes keep working; they are re-expressed behind the adapter.
+  `contributions.ts`/`skills.ts` internals, `mp-store.ts` persistence and the
+  toggle routes keep working; they are re-expressed behind the adapter.
 - **Not per-item enable/disable.** Selection stays per source. Per-command
   policy already exists elsewhere and is out of scope.
 - **Not a new client API.** The client keeps calling
@@ -204,15 +204,16 @@ export interface NativeContributionPort {
 
 ## Claude adapter
 
-`server/session-contributions/claude-marketplace.ts` wraps what exists today:
+`server/session-contributions/claude/source.ts` wraps the Claude loaders in the
+same directory (`contributions.ts`, `skills.ts`):
 
 - One source **per enabled plugin entry**, id `claude-marketplace:<marketplace>/<plugin>`,
   namespace = plugin name, trust `third-party`, kinds = all five.
-- `list()` delegates to the existing `listPluginContributions`-style loader for
-  that one entry, and to the plugin-skill scan for its skills. Parsing,
-  containment checks, module refusal, and error kinds are unchanged.
+- `list()` delegates to `listClaudePluginContributions` for that one entry, and
+  to `listClaudePluginSkills` for its skills. Parsing, containment checks, module
+  refusal, and error kinds are unchanged.
 - The marketplace store, clone layout and `enabledPlugins` persistence stay.
-  The adapter derives initial activation from `store.enabledPluginEntries()`;
+  The adapter derives initial activation from `store.getEnabledPluginEntries()`;
   the toggle route calls `registry.setActive` instead of pushing a raw dict to
   sessions.
 - Manager invalidation (`refresh`, `remove`, plugin version change) calls
@@ -258,8 +259,9 @@ established earlier: an uninstalled default plugin must not resurrect its source
 
 **Phase A — types, registry, adapter (no behavior change).**
 Implemented 2026-12-02: `shared/session-contributions/types.ts`,
-`server/session-contributions/{registry,compose,claude-marketplace}.ts`, plus 16
-unit tests covering ordering, qualification, collision, kind refusal, skill
+`server/session-contributions/registry.ts`, `compose.ts` and `claude/`
+(`source.ts` — originally `claude-marketplace.ts` — plus the moved loaders).
+Sixteen unit tests cover ordering, qualification, collision, kind refusal, skill
 realpath dedupe, hook/MCP merge, hostile MCP names, activation overrides and
 listener fan-out. Nothing calls the registry yet; `npm run typecheck` and the
 three new test files are green. Exit gate: typecheck + new tests green.
@@ -278,16 +280,24 @@ restart. Per-session pinning stays a client-compatible `{pluginKey: bool}` map
 translated to `SourceQuery.selection` (opaque tokens; `selectionKey` on the
 source). `pluginAgentDefs`/`pluginCommandRows` now project composed data and no
 longer arbitrate collisions — composition does. `PluginContributions` and
-friends moved out of `ports.ts` into `plugin-contributions.ts` (the adapter's
-loader) but are not deleted yet; that is Phase C. Exit gate: typecheck, ESLint,
-and `plugin-contributions`, `agent-lookup`, `native-session`,
-`session-manager`, `session-manager-skills`, `e2e-plugin-parity` tests green.
+friends left `ports.ts` with the port swap; Phase C moved the loader and deleted
+those shapes. Exit gate: typecheck, ESLint, and the Claude adapter tests,
+`agent-lookup`, `native-session`, `session-manager`,
+`session-manager-skills`, `e2e-plugin-parity` green.
 
-**Phase C — delete the dead shapes.**
-Remove `PluginContributions`/`PluginCommand`/`PluginContributionError` from
-`ports.ts` once the adapter owns them; move `.claude-plugin` parsing under
-`server/session-contributions/claude/`. Exit gate: no `@` splitting outside the
-adapter, no `enabledPlugins` outside the adapter and the compat translation.
+**Phase C — the Claude adapter owns its format (implemented).**
+`server/session-contributions/claude/` now holds `source.ts` (marketplace → source
+projection), `contributions.ts` (commands/agents/hooks/MCP scanner) and
+`skills.ts` (skill scanner), with tests beside them. `PluginContributions`,
+`PluginCommand` and `PluginContributionError` are deleted: the per-plugin record
+is the adapter-local `ClaudePluginContribution`, and its `commands`/`errors` use
+the shared `ContributionCommand`/`ContributionError`. `.claude-plugin` manifest
+constants and `plugin@marketplace` splitting exist only inside this directory.
+`server/session-manager-skills.ts` still calls `listClaudePluginSkills` for
+dynamic-disable overrides — that is compat translation (session state → contributed
+skill names), not core. Exit gate: no `@` splitting outside the Claude adapter
+(the marketplace store's own key parser excepted), no `enabledPlugins` outside
+the adapter and compat translation.
 
 **Phase D — app-plugin host API (only when a second producer exists).**
 `ctx.contributions.*`, the two permissions, default-install tombstone. Migrate

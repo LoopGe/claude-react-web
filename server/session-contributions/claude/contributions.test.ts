@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { listPluginContributions } from './plugin-contributions.js'
-import { MpStore, type EnabledPluginEntry } from './mp-store.js'
-import { makeNativePorts } from './providers/native-host-adapters.js'
-import { coerceStoredAgentDefinition } from './agent-definition-store.js'
+import { listClaudePluginContributions } from './contributions.js'
+import { MpStore, type EnabledPluginEntry } from '../../mp-store.js'
+import { makeNativePorts } from '../../providers/native-host-adapters.js'
+import { coerceStoredAgentDefinition } from '../../agent-definition-store.js'
 
 // CLI plugin-contribution conventions, verified against the SDK bundle's
 // manifest schemas (core-0bjz4v5z.mjs): `commands` is string | string[] |
@@ -85,7 +85,7 @@ async function tryFileLink(target: string, path: string): Promise<boolean> {
 
 const COMMAND_MATCHER = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo hi' }] }
 
-describe('listPluginContributions — convention discovery', () => {
+describe('listClaudePluginContributions — convention discovery', () => {
   it('auto-loads commands/, agents/, hooks/hooks.json and .mcp.json', async () => {
     const entry = await makePlugin('demo')
     await writeMd(join(entry.dir, 'commands', 'about.md'), { description: 'About this plugin', 'argument-hint': '[topic]' }, 'Tell me about $ARGUMENTS')
@@ -94,7 +94,7 @@ describe('listPluginContributions — convention discovery', () => {
     await writeJson(join(entry.dir, 'hooks', 'hooks.json'), { hooks: { PreToolUse: [COMMAND_MATCHER] } })
     await writeJson(join(entry.dir, '.mcp.json'), { mcpServers: { demo: { type: 'http', url: 'https://example.test/mcp' } } })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib).toMatchObject({ key: 'demo@mp', name: 'demo', dir: entry.dir, errors: [] })
     expect(contrib!.commands).toEqual([
@@ -115,7 +115,7 @@ describe('listPluginContributions — convention discovery', () => {
     await writeMd(file, { name: 'reviewer', description: 'Reviews code', color: 'blue' }, 'You are a reviewer.')
     const mtime = (await stat(file)).mtimeMs
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     const def = contrib!.agents[0]!
     expect(def.createdAt).toBe(mtime)
@@ -128,7 +128,7 @@ describe('listPluginContributions — convention discovery', () => {
     const entry = await makePlugin('demo')
     await writeMd(join(entry.dir, 'agents', 'fallback.md'), { name: 'ignored', description: 'No name field' }, 'Body text')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.agents.map((a) => a.name)).toEqual(['fallback'])
   })
@@ -138,7 +138,7 @@ describe('listPluginContributions — convention discovery', () => {
     await writeMd(join(entry.dir, 'agents', 'nodesc.md'), { name: 'nodesc' }, 'Body text')
     await writeMd(join(entry.dir, 'agents', 'ok.md'), { description: 'Has a description' }, 'Body text')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.agents.map((a) => a.name)).toEqual(['ok'])
     expect(contrib!.errors.some((e) => e.kind === 'agents' && e.detail.includes('nodesc.md'))).toBe(true)
@@ -148,7 +148,7 @@ describe('listPluginContributions — convention discovery', () => {
     const renamed = await makePlugin('catalog-name', { manifest: { name: 'manifest-name' } })
     const bare = await makePlugin('no-manifest')
 
-    const contribs = await listPluginContributions(stub([renamed, bare]))
+    const contribs = await listClaudePluginContributions(stub([renamed, bare]))
 
     expect(contribs.map((c) => [c.key, c.name])).toEqual([
       ['catalog-name@mp', 'manifest-name'],
@@ -159,20 +159,20 @@ describe('listPluginContributions — convention discovery', () => {
   it('returns empty contribution sets for a plugin with nothing to load', async () => {
     const entry = await makePlugin('empty')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib).toMatchObject({ commands: [], agents: [], hooks: {}, mcpServers: {}, errors: [] })
   })
 })
 
-describe('listPluginContributions — manifest shadowing', () => {
+describe('listClaudePluginContributions — manifest shadowing', () => {
   it('loads only the manifest-listed command files (string[] and string variants)', async () => {
     for (const declaration of [['./commands/listed.md'], 'commands/listed.md']) {
       const entry = await makePlugin('demo', { manifest: { commands: declaration } })
       await writeMd(join(entry.dir, 'commands', 'listed.md'), { description: 'Listed' }, 'listed body')
       await writeMd(join(entry.dir, 'commands', 'hidden.md'), { description: 'Hidden' }, 'hidden body')
 
-      const [contrib] = await listPluginContributions(stub([entry]))
+      const [contrib] = await listClaudePluginContributions(stub([entry]))
 
       expect(contrib!.commands.map((c) => c.name)).toEqual(['listed'])
       expect(contrib!.errors).toEqual([])
@@ -191,7 +191,7 @@ describe('listPluginContributions — manifest shadowing', () => {
     await writeMd(join(entry.dir, 'commands', 'file.md'), { description: 'File description', 'argument-hint': '[ignored]' }, 'file body')
     await writeMd(join(entry.dir, 'commands', 'hidden.md'), null, 'hidden body')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands).toEqual([
       { name: 'about', description: 'Override', argumentHint: '[file]', body: 'file body\n' },
@@ -204,7 +204,7 @@ describe('listPluginContributions — manifest shadowing', () => {
       manifest: { commands: { about: { content: '---\ndescription: Inline desc\nargument-hint: "[file]"\n---\n\nInline body' } } },
     })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands).toEqual([
       { name: 'about', description: 'Inline desc', argumentHint: '[file]', body: 'Inline body' },
@@ -216,7 +216,7 @@ describe('listPluginContributions — manifest shadowing', () => {
     await writeMd(join(entry.dir, 'agents', 'listed.md'), { description: 'Listed' }, 'listed prompt')
     await writeMd(join(entry.dir, 'agents', 'hidden.md'), { description: 'Hidden' }, 'hidden prompt')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.agents.map((a) => a.name)).toEqual(['listed'])
   })
@@ -226,14 +226,14 @@ describe('listPluginContributions — manifest shadowing', () => {
       const entry = await makePlugin('demo', { manifest: { commands: declaration } })
       await writeMd(join(entry.dir, 'commands', 'about.md'), { description: 'About' }, 'body')
 
-      const [contrib] = await listPluginContributions(stub([entry]))
+      const [contrib] = await listClaudePluginContributions(stub([entry]))
 
       expect(contrib!.commands).toEqual([])
     }
     const entry = await makePlugin('demo', { manifest: { commands: '' } })
     await writeMd(join(entry.dir, 'commands', 'about.md'), { description: 'About' }, 'body')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands.map((c) => c.name)).toEqual(['about'])
   })
@@ -244,7 +244,7 @@ describe('listPluginContributions — manifest shadowing', () => {
     })
     await writeMd(join(entry.dir, 'commands', 'file.md'), null, 'file body')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands).toEqual([])
     expect(contrib!.errors.map((e) => e.kind)).toEqual(['commands', 'commands'])
@@ -253,11 +253,11 @@ describe('listPluginContributions — manifest shadowing', () => {
   })
 })
 
-describe('listPluginContributions — broken documents', () => {
+describe('listClaudePluginContributions — broken documents', () => {
   it('reports a manifest-listed file that is missing, never silently skipping it', async () => {
     const entry = await makePlugin('demo', { manifest: { commands: ['commands/gone.md'], agents: ['agents/gone.md'], hooks: 'hooks/gone.json', mcpServers: 'mcp/gone.json' } })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.errors.map((e) => e.kind).sort()).toEqual(['agents', 'commands', 'hooks', 'mcp'])
   })
@@ -268,7 +268,7 @@ describe('listPluginContributions — broken documents', () => {
     await writeFile(join(entry.dir, 'commands', 'broken.md'), '---\ndescription: Broken\nno closing delimiter', 'utf8')
     await writeMd(join(entry.dir, 'commands', 'ok.md'), { description: 'Ok' }, 'body')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands.map((c) => c.name)).toEqual(['ok'])
     expect(contrib!.errors.some((e) => e.kind === 'commands' && e.detail.includes('broken.md'))).toBe(true)
@@ -281,7 +281,7 @@ describe('listPluginContributions — broken documents', () => {
     await writeFile(join(entry.dir, 'bundle.mcpb'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
     await writeFile(join(entry.dir, 'other.DXT'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.mcpServers).toEqual({})
     const bundleErrors = contrib!.errors.filter((e) => e.kind === 'mcpb')
@@ -296,21 +296,21 @@ describe('listPluginContributions — broken documents', () => {
     const entry = await makePlugin('demo', { manifest: { mcpServers: './bundle.mcpb ' } })
     await writeFile(join(entry.dir, 'bundle.mcpb'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.errors.some((e) => e.kind === 'mcpb')).toBe(true)
     expect(contrib!.errors.some((e) => e.kind === 'mcp')).toBe(false)
   })
 })
 
-describe('listPluginContributions — hooks', () => {
+describe('listClaudePluginContributions — hooks', () => {
   it('merges hooks.json matchers with manifest inline additions', async () => {
     const entry = await makePlugin('demo', {
       manifest: { hooks: { PostToolUse: [{ hooks: [{ type: 'command', command: 'echo post' }] }] } },
     })
     await writeJson(join(entry.dir, 'hooks', 'hooks.json'), { hooks: { PreToolUse: [COMMAND_MATCHER] } })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(Object.keys(contrib!.hooks).sort()).toEqual(['PostToolUse', 'PreToolUse'])
     expect(contrib!.errors).toEqual([])
@@ -323,7 +323,7 @@ describe('listPluginContributions — hooks', () => {
     await writeJson(join(entry.dir, 'hooks', 'hooks.json'), { hooks: { PreToolUse: [COMMAND_MATCHER] } })
     await writeJson(join(entry.dir, 'hooks', 'extra.json'), { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo start' }] }] } })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(Object.keys(contrib!.hooks).sort()).toEqual(['PreToolUse', 'SessionStart', 'Stop'])
     expect(contrib!.errors).toEqual([])
@@ -333,7 +333,7 @@ describe('listPluginContributions — hooks', () => {
     const entry = await makePlugin('demo', { manifest: { hooks: ['./hooks/hooks.json', './hooks/../hooks/hooks.json'] } })
     await writeJson(join(entry.dir, 'hooks', 'hooks.json'), { hooks: { PreToolUse: [COMMAND_MATCHER] } })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.hooks).toEqual({ PreToolUse: [COMMAND_MATCHER] })
     expect(contrib!.errors).toEqual([])
@@ -342,7 +342,7 @@ describe('listPluginContributions — hooks', () => {
   it('reports a manifest-declared hooks file that is missing, not swallowed by the absent convention file', async () => {
     const entry = await makePlugin('demo', { manifest: { hooks: './hooks/hooks.json' } })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.hooks).toEqual({})
     expect(contrib!.errors.some((e) => e.kind === 'hooks')).toBe(true)
@@ -355,7 +355,7 @@ describe('listPluginContributions — hooks', () => {
       modules: ['./hooks/module.mjs'],
     })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.hooks).toEqual({ PreToolUse: [COMMAND_MATCHER] })
     expect(contrib!.errors).toHaveLength(1)
@@ -368,7 +368,7 @@ describe('listPluginContributions — hooks', () => {
     await writeJson(join(entry.dir, 'hooks', 'hooks.json'), { hooks: { NotAnEvent: [] } })
     await writeMd(join(entry.dir, 'commands', 'about.md'), { description: 'About' }, 'body')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.hooks).toEqual({})
     expect(contrib!.commands.map((c) => c.name)).toEqual(['about'])
@@ -376,12 +376,12 @@ describe('listPluginContributions — hooks', () => {
   })
 })
 
-describe('listPluginContributions — MCP', () => {
+describe('listClaudePluginContributions — MCP', () => {
   it('merges .mcp.json with manifest inline server additions', async () => {
     const entry = await makePlugin('demo', { manifest: { mcpServers: { added: { type: 'http', url: 'https://added.test/mcp' } } } })
     await writeJson(join(entry.dir, '.mcp.json'), { mcpServers: { base: { type: 'http', url: 'https://base.test/mcp' } } })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(Object.keys(contrib!.mcpServers).sort()).toEqual(['added', 'base'])
     expect(contrib!.errors).toEqual([])
@@ -394,7 +394,7 @@ describe('listPluginContributions — MCP', () => {
     await writeJson(join(entry.dir, '.mcp.json'), { mcpServers: { base: { type: 'http', url: 'https://base.test/mcp' } } })
     await writeJson(join(entry.dir, 'mcp', 'extra.json'), { mcpServers: { second: { type: 'http', url: 'https://second.test/mcp' } } })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(Object.keys(contrib!.mcpServers).sort()).toEqual(['base', 'second', 'third'])
   })
@@ -404,7 +404,7 @@ describe('listPluginContributions — MCP', () => {
     await writeFile(join(entry.dir, '.mcp.json'), '{not json', 'utf8')
     await writeMd(join(entry.dir, 'commands', 'about.md'), { description: 'About' }, 'body')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.mcpServers).toEqual({})
     expect(contrib!.commands.map((c) => c.name)).toEqual(['about'])
@@ -423,7 +423,7 @@ describe('listPluginContributions — MCP', () => {
       },
     })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(Object.keys(contrib!.mcpServers).sort()).toEqual(['__proto__', 'constructor', 'ok'])
     expect(Object.hasOwn(contrib!.mcpServers, '__proto__')).toBe(true)
@@ -433,7 +433,7 @@ describe('listPluginContributions — MCP', () => {
   })
 })
 
-describe('listPluginContributions — traversal guards', () => {
+describe('listClaudePluginContributions — traversal guards', () => {
   it('skips and reports every manifest entry that escapes the plugin dir, never reading it', async () => {
     const entry = await makePlugin('demo', {
       relDir: 'mp/plugins/demo',
@@ -448,7 +448,7 @@ describe('listPluginContributions — traversal guards', () => {
     await writeMd(outside, { description: 'Escaped' }, 'ESCAPED BODY')
     await writeJson(resolve(root, 'mp', 'escaped.json'), { hooks: { PreToolUse: [COMMAND_MATCHER] }, mcpServers: { escaped: {} } })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands).toEqual([])
     expect(contrib!.agents).toEqual([])
@@ -466,21 +466,21 @@ describe('listPluginContributions — traversal guards', () => {
     })
     await writeMd(resolve(root, 'mp', 'escaped.md'), { description: 'Escaped' }, 'ESCAPED BODY')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands).toEqual([])
     expect(contrib!.errors.some((e) => e.kind === 'traversal')).toBe(true)
   })
 })
 
-describe('listPluginContributions — recursive discovery and namespacing', () => {
+describe('listClaudePluginContributions — recursive discovery and namespacing', () => {
   it('namespaces nested commands and agents by their subdirectories', async () => {
     const entry = await makePlugin('demo')
     await writeMd(join(entry.dir, 'commands', 'frontend', 'component.md'), { description: 'Component' }, 'command body')
     await writeMd(join(entry.dir, 'commands', 'about.md'), { description: 'About' }, 'about body')
     await writeMd(join(entry.dir, 'agents', 'sub', 'reviewer.md'), { description: 'Reviewer' }, 'agent prompt')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands.map((c) => c.name)).toEqual(['about', 'frontend:component'])
     // Integration adds the plugin prefix — the CLI's full composed name.
@@ -496,7 +496,7 @@ describe('listPluginContributions — recursive discovery and namespacing', () =
     await writeMd(join(entry.dir, 'agentroot', 'sub', 'reviewer.md'), { description: 'Reviewer' }, 'prompt')
     await writeMd(join(entry.dir, 'commands', 'hidden.md'), { description: 'Hidden' }, 'body')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands.map((c) => c.name)).toEqual(['about', 'deep:thing'])
     expect(contrib!.agents.map((a) => a.name)).toEqual(['sub:reviewer'])
@@ -509,7 +509,7 @@ describe('listPluginContributions — recursive discovery and namespacing', () =
     await writeMd(join(entry.dir, 'commands', 'skillish', 'nested.md'), { description: 'Nested' }, 'body')
     await writeMd(join(entry.dir, 'commands', 'ok.md'), { description: 'Ok' }, 'body')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands.map((c) => c.name)).toEqual(['ok'])
   })
@@ -519,7 +519,7 @@ describe('listPluginContributions — recursive discovery and namespacing', () =
     const deep = join(entry.dir, 'commands', ...Array.from({ length: 9 }, (_, i) => `d${i + 1}`))
     await writeMd(join(deep, 'deep.md'), { description: 'Deep' }, 'body')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands).toEqual([])
     expect(contrib!.errors.some((e) => e.kind === 'commands' && e.detail.includes('depth cap'))).toBe(true)
@@ -531,7 +531,7 @@ describe('listPluginContributions — recursive discovery and namespacing', () =
     await writeMd(join(entry.dir, 'commands', '前端', '组件.md'), { description: 'Nested CJK' }, 'body')
     await writeMd(join(entry.dir, 'agents', '审查员.md'), { description: 'Chinese agent' }, 'prompt')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands.map((c) => c.name).sort()).toEqual(['中文命令', '前端:组件'].sort())
     expect(contrib!.commands.find((c) => c.name === '中文命令')!.body).toBe('命令正文\n')
@@ -553,7 +553,7 @@ describe('listPluginContributions — recursive discovery and namespacing', () =
       },
     })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands.map((c) => c.name).sort()).toEqual(['组件', 'my-cmd', 'ok'].sort())
     expect(contrib!.commands.find((c) => c.name === 'my-cmd')!.body).toBe('SPACED KEY BODY')
@@ -562,7 +562,7 @@ describe('listPluginContributions — recursive discovery and namespacing', () =
   })
 })
 
-describe('listPluginContributions — name collisions (CJK safety net)', () => {
+describe('listClaudePluginContributions — name collisions (CJK safety net)', () => {
   it('two equal-length CJK basenames load as DISTINCT commands (no sanitizer collision)', async () => {
     // The merge gate: 中文命令 and 测试命令 both folded to '----' under the old
     // ASCII sanitizer and the catalog silently dropped the second. Raw Unicode
@@ -571,7 +571,7 @@ describe('listPluginContributions — name collisions (CJK safety net)', () => {
     await writeMd(join(entry.dir, 'commands', '中文命令.md'), { description: 'First' }, 'FIRST BODY')
     await writeMd(join(entry.dir, 'commands', '测试命令.md'), { description: 'Second' }, 'SECOND BODY')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands.map((c) => c.name).sort()).toEqual(['中文命令', '测试命令'].sort())
     expect(contrib!.commands.find((c) => c.name === '中文命令')!.body).toBe('FIRST BODY\n')
@@ -584,7 +584,7 @@ describe('listPluginContributions — name collisions (CJK safety net)', () => {
     await writeMd(join(entry.dir, 'commands', 'my cmd.md'), { description: 'Spaced' }, 'SPACED BODY')
     await writeMd(join(entry.dir, 'commands', 'my-cmd.md'), { description: 'Dashed' }, 'DASHED BODY')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     // Both fold to `my-cmd`: the first declaration wins, the later is refused
     // loudly — never a silent first-wins drop in the catalog.
@@ -597,7 +597,7 @@ describe('listPluginContributions — name collisions (CJK safety net)', () => {
     await writeMd(join(entry.dir, 'agents', 'my agent.md'), { description: 'Spaced' }, 'SPACED PROMPT')
     await writeMd(join(entry.dir, 'agents', 'my-agent.md'), { description: 'Dashed' }, 'DASHED PROMPT')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.agents.map((a) => a.name)).toEqual(['my-agent'])
     expect(contrib!.errors.some((e) => e.kind === 'agents' && e.detail.includes('already declared'))).toBe(true)
@@ -608,14 +608,14 @@ describe('listPluginContributions — name collisions (CJK safety net)', () => {
       manifest: { commands: { 'my cmd': { content: 'SPACED' }, 'my-cmd': { content: 'DASHED' } } },
     })
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands.map((c) => c.name)).toEqual(['my-cmd'])
     expect(contrib!.errors.some((e) => e.kind === 'commands' && e.detail.includes('already declared'))).toBe(true)
   })
 })
 
-describe('listPluginContributions — agent frontmatter fields', () => {
+describe('listClaudePluginContributions — agent frontmatter fields', () => {
   it('keeps the CLI-honored fields through the closed-field coerce', async () => {
     const entry = await makePlugin('demo')
     await writeMd(join(entry.dir, 'agents', 'reviewer.md'), {
@@ -630,7 +630,7 @@ describe('listPluginContributions — agent frontmatter fields', () => {
       effort: 'high',
     }, 'You are a reviewer.')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     const def = contrib!.agents[0]!
     expect(def).toMatchObject({
@@ -653,20 +653,20 @@ describe('listPluginContributions — agent frontmatter fields', () => {
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, ['---', 'description: Lists', 'tools: [Read, Grep]', 'skills:', '  - tdd', '  - review', '---', '', 'Body'].join('\n'), 'utf8')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.agents[0]).toMatchObject({ tools: ['Read', 'Grep'], skills: ['tdd', 'review'] })
   })
 })
 
-describe('listPluginContributions — realpath containment', () => {
+describe('listClaudePluginContributions — realpath containment', () => {
   it('refuses an in-dir link that resolves outside the plugin dir during the walk', async () => {
     const entry = await makePlugin('demo', { relDir: 'mp/plugins/demo' })
     const outside = resolve(root, 'mp', 'outside')
     await writeMd(join(outside, 'secret.md'), { description: 'Secret' }, 'SECRET BODY')
     await linkDir(outside, join(entry.dir, 'commands', 'linked'))
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands).toEqual([])
     expect(contrib!.errors.some((e) => e.kind === 'traversal')).toBe(true)
@@ -678,7 +678,7 @@ describe('listPluginContributions — realpath containment', () => {
     await writeMd(join(outside, 'secret.md'), { description: 'Secret' }, 'SECRET BODY')
     if (!await tryFileLink(join(outside, 'secret.md'), join(entry.dir, 'commands', 'link.md'))) ctx.skip()
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands).toEqual([])
     expect(contrib!.errors.some((e) => e.kind === 'traversal')).toBe(true)
@@ -690,7 +690,7 @@ describe('listPluginContributions — realpath containment', () => {
     await writeJson(join(outside, 'mcp.json'), { mcpServers: { escaped: {} } })
     if (!await tryFileLink(join(outside, 'mcp.json'), join(entry.dir, '.mcp.json'))) ctx.skip()
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.mcpServers).toEqual({})
     expect(contrib!.errors.some((e) => e.kind === 'traversal')).toBe(true)
@@ -707,7 +707,7 @@ describe('listPluginContributions — realpath containment', () => {
     await writeJson(join(outside, 'mcp.json'), { mcpServers: { escaped: {} } })
     await linkDir(outside, join(entry.dir, 'linked'))
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands).toEqual([])
     expect(contrib!.agents).toEqual([])
@@ -717,27 +717,27 @@ describe('listPluginContributions — realpath containment', () => {
   })
 })
 
-describe('listPluginContributions — malformed manifest declarations', () => {
+describe('listClaudePluginContributions — malformed manifest declarations', () => {
   it('reports wrong shapes and non-string members instead of only logging them', async () => {
     const entry = await makePlugin('demo', {
       manifest: { agents: { wrong: 'shape' }, commands: ['commands/ok.md', 42], hooks: 42, mcpServers: [7] },
     })
     await writeMd(join(entry.dir, 'commands', 'ok.md'), { description: 'Ok' }, 'body')
 
-    const [contrib] = await listPluginContributions(stub([entry]))
+    const [contrib] = await listClaudePluginContributions(stub([entry]))
 
     expect(contrib!.commands.map((c) => c.name)).toEqual(['ok'])
     expect(contrib!.errors.filter((e) => e.kind === 'manifest')).toHaveLength(4)
   })
 })
 
-describe('listPluginContributions — per-plugin isolation', () => {
+describe('listClaudePluginContributions — per-plugin isolation', () => {
   it('reports a corrupt manifest and still returns the other plugins', async () => {
     const bad = await makePlugin('bad', { rawManifest: '{not json' })
     const good = await makePlugin('good')
     await writeMd(join(good.dir, 'commands', 'about.md'), { description: 'About' }, 'body')
 
-    const contribs = await listPluginContributions(stub([bad, good]))
+    const contribs = await listClaudePluginContributions(stub([bad, good]))
 
     expect(contribs.map((c) => c.key)).toEqual(['bad@mp', 'good@mp'])
     expect(contribs[0]!.errors.some((e) => e.kind === 'manifest')).toBe(true)
@@ -753,7 +753,7 @@ describe('listPluginContributions — per-plugin isolation', () => {
     const good = await makePlugin('good')
     await writeJson(join(good.dir, 'hooks', 'hooks.json'), { hooks: { PreToolUse: [COMMAND_MATCHER] } })
 
-    const contribs = await listPluginContributions(stub([bad, good]))
+    const contribs = await listClaudePluginContributions(stub([bad, good]))
 
     expect(contribs[0]!.errors.some((e) => e.kind === 'hooks')).toBe(true)
     expect(contribs[0]!.commands.map((c) => c.name)).toEqual(['about'])
@@ -762,19 +762,19 @@ describe('listPluginContributions — per-plugin isolation', () => {
   })
 })
 
-describe('listPluginContributions — enabledPlugins subset', () => {
+describe('listClaudePluginContributions — enabledPlugins subset', () => {
   it('forwards the subset contract: undefined = all, [] = none, else key membership', async () => {
     const a = await makePlugin('a')
     const b = await makePlugin('b')
     const source = stub([a, b])
 
-    expect((await listPluginContributions(source)).map((c) => c.key)).toEqual(['a@mp', 'b@mp'])
-    expect(await listPluginContributions(source, [])).toEqual([])
-    expect((await listPluginContributions(source, ['b@mp'])).map((c) => c.key)).toEqual(['b@mp'])
+    expect((await listClaudePluginContributions(source)).map((c) => c.key)).toEqual(['a@mp', 'b@mp'])
+    expect(await listClaudePluginContributions(source, [])).toEqual([])
+    expect((await listClaudePluginContributions(source, ['b@mp'])).map((c) => c.key)).toEqual(['b@mp'])
   })
 })
 
-describe('NativePluginPort host adapter', () => {
+describe('NativeContributionPort host adapter', () => {
   it('is absent without a marketplace store and forwards the subset with one', async () => {
     const store = new MpStore({ stateDir: join(root, 'state') })
     await store.load()

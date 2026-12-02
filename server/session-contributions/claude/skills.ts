@@ -1,18 +1,18 @@
 import { promises as fs, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { createLogger } from './log.js'
-import type { EnabledPluginEntry, MpStore } from './mp-store.js'
-import type { SkillRecord } from '../shared/skills.js'
-import { MAX_SKILL_BYTES, parseSkillFrontmatter } from '../shared/skills.js'
+import { createLogger } from '../../log.js'
+import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
+import type { SkillRecord } from '../../../shared/skills.js'
+import { MAX_SKILL_BYTES, parseSkillFrontmatter } from '../../../shared/skills.js'
 
-const log = createLogger('plugin-skills')
+const log = createLogger('claude-plugin-skills')
 
 const SKILL_FILE = 'SKILL.md'
 const DEFAULT_SKILLS_DIR = 'skills'
 
 /** The structural minimum the scanner consumes from MpStore — a real MpStore
  *  satisfies it; tests stub just this method. */
-export type PluginSkillSource = Pick<MpStore, 'getEnabledPluginEntries'>
+export type ClaudePluginSkillSource = Pick<MpStore, 'getEnabledPluginEntries'>
 
 /** parseSkillFrontmatter's bare-grammar name error (shared/skills.ts). Plugin
  *  skill names are derived independently per scan branch (dir basename or
@@ -249,7 +249,7 @@ async function scanPlugin(entry: EnabledPluginEntry, seen: Set<string>): Promise
  *  skills, and dedups by SKILL.md realpath across plugins (first wins).
  *  Per-plugin/per-skill failures are contained: warn + omit, never throw the
  *  whole pass. */
-export async function listPluginSkills(mpStore: PluginSkillSource, enabledPlugins?: string[]): Promise<SkillRecord[]> {
+export async function listClaudePluginSkills(mpStore: ClaudePluginSkillSource, enabledPlugins?: string[]): Promise<SkillRecord[]> {
   const entries = mpStore.getEnabledPluginEntries(enabledPlugins)
   const out: SkillRecord[] = []
   const seen = new Set<string>()

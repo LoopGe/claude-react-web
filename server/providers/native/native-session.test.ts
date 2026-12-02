@@ -65,7 +65,7 @@ import { estimateText, estimateMessage, estimateToolSchema, ROLE_OVERHEAD } from
 import { BUILTIN_COMMANDS } from './commands.js'
 import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
 import { ContributionRegistry } from '../../session-contributions/registry.js'
-import { createClaudeMarketplaceSources } from '../../session-contributions/claude-marketplace.js'
+import { createClaudeMarketplaceSources } from '../../session-contributions/claude/source.js'
 import type { NativeContributionPort } from './ports.js'
 import { ALL_CONTRIBUTION_KINDS, type SourcePayload } from '../../../shared/session-contributions/types.js'
 import type { SkillRecord } from '../../../shared/skills.js'
@@ -9294,7 +9294,7 @@ describe('native system prompt: environment + agent roster', () => {
 
 // ── Plugin commands (plugin parity T2) ──────────────────────────────────────
 // The plugin port is exercised through the REAL host loader over a stub
-// marketplace source (the same shape plugin-contributions.test.ts uses), so
+// marketplace source (the same shape claude/contributions.test.ts uses), so
 // these tests cover path-derived nested names and manifest shadowing end to
 // end, not a hand-fed contribution list.
 describe('NativeSession plugin commands', () => {

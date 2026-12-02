@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { listPluginSkills } from './plugin-skills.js'
-import { MpStore, type EnabledPluginEntry } from './mp-store.js'
-import { MAX_SKILL_BYTES } from '../shared/skills.js'
+import { listClaudePluginSkills } from './skills.js'
+import { MpStore, type EnabledPluginEntry } from '../../mp-store.js'
+import { MAX_SKILL_BYTES } from '../../../shared/skills.js'
 
 // Scan oracle: CLI §5.8 (docs/research/2026-11-25-native-slash-skill-discovery.md).
 // The stub exposes only getEnabledPluginEntries(keys?) — the structural minimum
@@ -59,7 +59,7 @@ async function linkDir(target: string, path: string): Promise<void> {
   await symlink(resolve(target), path, 'junction')
 }
 
-describe('listPluginSkills — default skills/ root scan', () => {
+describe('listClaudePluginSkills — default skills/ root scan', () => {
   it('names skills from the sanitized dir basename, ignoring frontmatter.name', async () => {
     const entry = await makePlugin('superpowers')
     await makeSkill(join(entry.dir, 'skills', 'brainstorming'), {
@@ -70,7 +70,7 @@ describe('listPluginSkills — default skills/ root scan', () => {
       'argument-hint': '[topic]',
     })
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records).toHaveLength(1)
     expect(records[0]).toMatchObject({
@@ -92,7 +92,7 @@ describe('listPluginSkills — default skills/ root scan', () => {
     const entry = await makePlugin('superpowers')
     await makeSkill(join(entry.dir, 'skills', 'my skill.v2'))
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name)).toEqual(['superpowers:my-skill-v2'])
   })
@@ -102,18 +102,18 @@ describe('listPluginSkills — default skills/ root scan', () => {
     await mkdir(join(entry.dir, 'skills', 'empty'), { recursive: true })
     await makeSkill(join(entry.dir, 'skills', 'nested', 'deep'))
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records).toEqual([])
   })
 })
 
-describe('listPluginSkills — manifest skills entries', () => {
+describe('listClaudePluginSkills — manifest skills entries', () => {
   it('loads a manifest single-dir entry (brief case: ./skills/tdd)', async () => {
     const entry = await makePlugin('superpowers', { manifest: { name: 'superpowers', skills: ['./skills/tdd'] } })
     await makeSkill(join(entry.dir, 'skills', 'tdd'), { name: 'tdd', description: 'TDD skill' })
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name)).toEqual(['superpowers:tdd'])
   })
@@ -126,7 +126,7 @@ describe('listPluginSkills — manifest skills entries', () => {
     await makeSkill(join(entry.dir, 'extra', 'prefixed'), { name: 'superpowers:already-prefixed', description: 'd' })
     await makeSkill(join(entry.dir, 'extra', 'bare'), { description: 'd' })
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name).sort()).toEqual([
       'superpowers:already-prefixed',
@@ -140,7 +140,7 @@ describe('listPluginSkills — manifest skills entries', () => {
     await makeSkill(join(entry.dir, 'more', 'one'))
     await makeSkill(join(entry.dir, 'more', 'two'))
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name).sort()).toEqual(['superpowers:one', 'superpowers:two'])
   })
@@ -150,7 +150,7 @@ describe('listPluginSkills — manifest skills entries', () => {
     await makeSkill(join(entry.dir, 'skills', 'base'))
     await makeSkill(join(entry.dir, 'extra', 'solo'), { name: 'solo-skill', description: 'd' })
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name).sort()).toEqual(['superpowers:base', 'superpowers:solo-skill'])
   })
@@ -159,7 +159,7 @@ describe('listPluginSkills — manifest skills entries', () => {
     const entry = await makePlugin('superpowers', { manifest: { skills: ['./skills'] } })
     await makeSkill(join(entry.dir, 'skills', 'base'))
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name)).toEqual(['superpowers:base'])
   })
@@ -170,7 +170,7 @@ describe('listPluginSkills — manifest skills entries', () => {
     await makeSkill(join(root, 'escape'), { name: 'leaked', description: 'd' })
     await makeSkill(join(entry.dir, 'skills', 'ok'))
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name)).toEqual(['superpowers:ok'])
   })
@@ -179,13 +179,13 @@ describe('listPluginSkills — manifest skills entries', () => {
     const entry = await makePlugin('superpowers', { manifest: { skills: ['./..foo'] } })
     await makeSkill(join(entry.dir, '..foo'), { name: 'dotdot', description: 'd' })
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name)).toEqual(['superpowers:dotdot'])
   })
 })
 
-describe('listPluginSkills — marketplace-root exception', () => {
+describe('listClaudePluginSkills — marketplace-root exception', () => {
   it('dir === cloneDir: a manifest skills subdir REPLACES the default skills/ scan', async () => {
     const dir = resolve(root, 'single-repo')
     const entry = await makePlugin('superpowers', {
@@ -196,18 +196,18 @@ describe('listPluginSkills — marketplace-root exception', () => {
     await makeSkill(join(entry.dir, 'custom'), { name: 'custom-skill', description: 'd' })
     await makeSkill(join(entry.dir, 'skills', 'other'))
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name)).toEqual(['superpowers:custom-skill'])
   })
 })
 
-describe('listPluginSkills — fallback and prefix authority', () => {
+describe('listClaudePluginSkills — fallback and prefix authority', () => {
   it('fallback: no skills/, no manifest skills, P/SKILL.md → N:basename(P)', async () => {
     const entry = await makePlugin('solo', { relDir: 'solo-plugin' })
     await writeFile(join(entry.dir, 'SKILL.md'), skillMd({ description: 'Root skill' }), 'utf8')
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name)).toEqual(['solo:solo-plugin'])
     expect(records[0]!.plugin).toBe('solo')
@@ -224,7 +224,7 @@ describe('listPluginSkills — fallback and prefix authority', () => {
     const nonRoot = await makePlugin('subdir', { relDir: 'subdir-plugin' })
     await writeFile(join(nonRoot.dir, 'SKILL.md'), skillMd({ description: 'Root skill' }), 'utf8')
 
-    const records = await listPluginSkills(stub([atRoot, nonRoot]))
+    const records = await listClaudePluginSkills(stub([atRoot, nonRoot]))
 
     expect(records.map((r) => r.name)).toEqual(['subdir:subdir-plugin'])
   })
@@ -236,7 +236,7 @@ describe('listPluginSkills — fallback and prefix authority', () => {
     const withManifest = await makePlugin('with-manifest', { relDir: 'with-manifest', manifest: { skills: [] } })
     await writeFile(join(withManifest.dir, 'SKILL.md'), skillMd({ description: 'd' }), 'utf8')
 
-    const records = await listPluginSkills(stub([withRoot, withManifest]))
+    const records = await listClaudePluginSkills(stub([withRoot, withManifest]))
 
     expect(records).toEqual([])
   })
@@ -247,7 +247,7 @@ describe('listPluginSkills — fallback and prefix authority', () => {
     const withoutManifest = await makePlugin('catalog-name', { relDir: 'p2' })
     await makeSkill(join(withoutManifest.dir, 'skills', 'x'))
 
-    const records = await listPluginSkills(stub([withManifest, withoutManifest]))
+    const records = await listClaudePluginSkills(stub([withManifest, withoutManifest]))
 
     expect(records.map((r) => [r.name, r.plugin])).toEqual([
       ['real-name:x', 'real-name'],
@@ -256,12 +256,12 @@ describe('listPluginSkills — fallback and prefix authority', () => {
   })
 })
 
-describe('listPluginSkills — validity', () => {
+describe('listClaudePluginSkills — validity', () => {
   it('excludes the bare-grammar name error: weird frontmatter.name stays valid', async () => {
     const entry = await makePlugin('superpowers')
     await makeSkill(join(entry.dir, 'skills', 'weird'), { name: 'weird:name', description: 'Has a description' })
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records).toHaveLength(1)
     expect(records[0]).toMatchObject({ name: 'superpowers:weird', valid: true, errors: [] })
@@ -271,7 +271,7 @@ describe('listPluginSkills — validity', () => {
     const entry = await makePlugin('superpowers')
     await makeSkill(join(entry.dir, 'skills', 'nodesc'), { name: 'nodesc' })
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records).toHaveLength(1)
     expect(records[0]).toMatchObject({ valid: false, errors: ['frontmatter.description is required'] })
@@ -283,31 +283,31 @@ describe('listPluginSkills — validity', () => {
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, 'SKILL.md'), '---\nname: broken\ndescription: d\nno closing delimiter\n', 'utf8')
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records).toHaveLength(1)
     expect(records[0]!.valid).toBe(false)
   })
 })
 
-describe('listPluginSkills — realpath dedup', () => {
+describe('listClaudePluginSkills — realpath dedup', () => {
   it('two plugins linking the same SKILL.md realpath: first entry wins', async () => {
     const alpha = await makePlugin('alpha')
     await makeSkill(join(alpha.dir, 'skills', 'shared'))
     const beta = await makePlugin('beta')
     await linkDir(join(alpha.dir, 'skills', 'shared'), join(beta.dir, 'skills', 'shared'))
 
-    const records = await listPluginSkills(stub([alpha, beta]))
+    const records = await listClaudePluginSkills(stub([alpha, beta]))
 
     expect(records).toHaveLength(1)
     expect(records[0]).toMatchObject({ name: 'alpha:shared', plugin: 'alpha' })
     // The junction scans fine on its own — the drop above is realpath dedup,
     // not a silent scan skip.
-    expect((await listPluginSkills(stub([beta]))).map((r) => r.name)).toEqual(['beta:shared'])
+    expect((await listClaudePluginSkills(stub([beta]))).map((r) => r.name)).toEqual(['beta:shared'])
   })
 })
 
-describe('listPluginSkills — contained failures', () => {
+describe('listClaudePluginSkills — contained failures', () => {
   it('an unreadable plugin dir omits that plugin without throwing the pass', async () => {
     const bad: EnabledPluginEntry = {
       key: 'bad@mp',
@@ -318,7 +318,7 @@ describe('listPluginSkills — contained failures', () => {
     const good = await makePlugin('good')
     await makeSkill(join(good.dir, 'skills', 'fine'))
 
-    const records = await listPluginSkills(stub([bad, good]))
+    const records = await listClaudePluginSkills(stub([bad, good]))
 
     expect(records.map((r) => r.name)).toEqual(['good:fine'])
   })
@@ -331,7 +331,7 @@ describe('listPluginSkills — contained failures', () => {
     const good = await makePlugin('good')
     await makeSkill(join(good.dir, 'skills', 'fine'))
 
-    const records = await listPluginSkills(stub([bad, good]))
+    const records = await listClaudePluginSkills(stub([bad, good]))
 
     expect(records.map((r) => r.name)).toEqual(['good:fine'])
   })
@@ -342,7 +342,7 @@ describe('listPluginSkills — contained failures', () => {
     await mkdir(join(entry.dir, 'skills', 'broken', 'SKILL.md'), { recursive: true })
     await makeSkill(join(entry.dir, 'skills', 'fine'))
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name)).toEqual(['superpowers:fine'])
   })
@@ -354,13 +354,13 @@ describe('listPluginSkills — contained failures', () => {
     await writeFile(join(dir, 'SKILL.md'), 'x'.repeat(MAX_SKILL_BYTES + 1), 'utf8')
     await makeSkill(join(entry.dir, 'skills', 'fine'))
 
-    const records = await listPluginSkills(stub([entry]))
+    const records = await listClaudePluginSkills(stub([entry]))
 
     expect(records.map((r) => r.name)).toEqual(['superpowers:fine'])
   })
 })
 
-describe('listPluginSkills — enabledPlugins filter', () => {
+describe('listClaudePluginSkills — enabledPlugins filter', () => {
   it('undefined = all enabled, [] = none, keys = membership filter', async () => {
     const a = await makePlugin('alpha')
     await makeSkill(join(a.dir, 'skills', 'one'))
@@ -368,9 +368,9 @@ describe('listPluginSkills — enabledPlugins filter', () => {
     await makeSkill(join(b.dir, 'skills', 'two'))
     const store = stub([a, b])
 
-    expect((await listPluginSkills(store)).map((r) => r.name).sort()).toEqual(['alpha:one', 'beta:two'])
-    expect(await listPluginSkills(store, [])).toEqual([])
-    expect((await listPluginSkills(store, [a.key])).map((r) => r.name)).toEqual(['alpha:one'])
+    expect((await listClaudePluginSkills(store)).map((r) => r.name).sort()).toEqual(['alpha:one', 'beta:two'])
+    expect(await listClaudePluginSkills(store, [])).toEqual([])
+    expect((await listClaudePluginSkills(store, [a.key])).map((r) => r.name)).toEqual(['alpha:one'])
   })
 
   it('subset naming the SECOND of two plugins sharing one dir still surfaces its skills', async () => {
@@ -402,7 +402,7 @@ describe('listPluginSkills — enabledPlugins filter', () => {
     store.setEnabled('a', 'm', true)
     store.setEnabled('b', 'm', true)
 
-    const records = await listPluginSkills(store, ['b@m'])
+    const records = await listClaudePluginSkills(store, ['b@m'])
     expect(records.map((r) => r.name)).toEqual(['b:one'])
     expect(records[0]!.plugin).toBe('b')
   })

@@ -1,8 +1,8 @@
-// Host-side plugin-contribution loader: the commands / agents / hooks / MCP
-// half of the Claude Plugin Marketplace surface, generalizing plugin-skills.ts
-// (the skill half) into one per-plugin record. Lives OUTSIDE native/ on
-// purpose — it reads the marketplace store and the host's agent-definition
-// coerce; the neutral core reaches it through NativePluginPort only.
+// Claude plugin-contribution loader: the commands / agents / hooks / MCP half
+// of the Claude Plugin Marketplace surface, pairing with skills.ts (the skill
+// half) into one per-plugin record. It lives inside the Claude adapter
+// directory on purpose — it reads the marketplace store and the host's
+// agent-definition coerce, and source.ts is the only bridge into core.
 //
 // CLI conventions (verified against the SDK bundle's manifest schemas,
 // core-0bjz4v5z.mjs, and the CLI binary's loaders): `commands` is a path |
@@ -34,39 +34,33 @@
 
 import { promises as fs } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { createLogger } from './log.js'
-import type { EnabledPluginEntry, MpStore } from './mp-store.js'
-import { MAX_SKILL_BYTES, parseSkillFrontmatter } from '../shared/skills.js'
-import { validateSessionHooksConfig, type HookEvent, type HookMatcherConfig, type SessionHooksConfig } from '../shared/hooks.js'
-import { isPlainObject } from '../shared/type-guards.js'
-import { coerceStoredAgentDefinition, type StoredAgentDefinition } from './agent-definition-store.js'
-import type { ContributionCommand } from '../shared/session-contributions/types.js'
+import { createLogger } from '../../log.js'
+import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
+import { MAX_SKILL_BYTES, parseSkillFrontmatter } from '../../../shared/skills.js'
+import { validateSessionHooksConfig, type HookEvent, type HookMatcherConfig, type SessionHooksConfig } from '../../../shared/hooks.js'
+import { isPlainObject } from '../../../shared/type-guards.js'
+import { coerceStoredAgentDefinition, type StoredAgentDefinition } from '../../agent-definition-store.js'
+import type { ContributionCommand, ContributionError } from '../../../shared/session-contributions/types.js'
 
-const log = createLogger('plugin-contributions')
+const log = createLogger('claude-plugin-contributions')
 
-/** The loader's legacy record types. They stay here (not in native/ports.ts)
- *  until Phase C deletes them: the native provider now consumes the neutral
- *  `SessionContributionSnapshot`, and only this host-side loader still speaks
- *  this dialect. */
-export type PluginCommand = ContributionCommand
-export interface PluginContributionError {
-  kind: string
-  detail: string
-}
-export interface PluginContributions {
+/** What one enabled Claude plugin contributes, before the source adapter
+ *  projects it into the neutral SourcePayload. Local to the Claude adapter
+ *  directory: core never sees `key` or `dir` as an identity. */
+export interface ClaudePluginContribution {
   key: string
   name: string
   dir: string
-  commands: PluginCommand[]
+  commands: ContributionCommand[]
   agents: StoredAgentDefinition[]
   hooks: SessionHooksConfig
   mcpServers: Record<string, unknown>
-  errors: PluginContributionError[]
+  errors: ContributionError[]
 }
 
 /** The structural minimum the loader consumes from MpStore — a real MpStore
  *  satisfies it; tests stub just this method. */
-export type PluginContributionSource = Pick<MpStore, 'getEnabledPluginEntries'>
+export type ClaudePluginSource = Pick<MpStore, 'getEnabledPluginEntries'>
 
 const MANIFEST_FILE = join('.claude-plugin', 'plugin.json')
 const COMMANDS_DIR = 'commands'
@@ -84,7 +78,7 @@ function message(err: unknown): string {
   return (err as Error)?.message ?? String(err)
 }
 
-function report(errors: PluginContributionError[], kind: string, detail: string): void {
+function report(errors: ContributionError[], kind: string, detail: string): void {
   log.warn(`plugin contribution ${kind}: ${detail}`)
   errors.push({ kind, detail })
 }
@@ -97,7 +91,7 @@ function report(errors: PluginContributionError[], kind: string, detail: string)
  *  passes, not an ASCII allowlist), while spaces and other grammar-invalid
  *  characters still fold to '-' so the name stays inside the slash grammar (no
  *  listed-but-broken rows). Skills keep the stricter ASCII-only rule
- *  (plugin-skills.ts). The composed slash grammar
+ *  (skills.ts). The composed slash grammar
  *  (shared/skills.ts CANONICAL_SKILL_NAME_SOURCE) accepts the Unicode this
  *  preserves, so a raw CJK segment lists AND invocates. */
 function sanitizeName(name: string): string {
@@ -131,7 +125,7 @@ interface PluginManifest {
 
 /** string | string[] → its string members. Non-string members and wrong shapes
  *  are reported (the manifest is untrusted, and a silent drop hides a typo). */
-function pathEntries(raw: unknown, field: string, dir: string, errors: PluginContributionError[]): { declared: boolean; entries: string[] } {
+function pathEntries(raw: unknown, field: string, dir: string, errors: ContributionError[]): { declared: boolean; entries: string[] } {
   if (typeof raw === 'string') return { declared: raw !== '', entries: raw ? [raw] : [] }
   if (Array.isArray(raw)) {
     const entries = raw.filter((s): s is string => typeof s === 'string')
@@ -147,7 +141,7 @@ function pathEntries(raw: unknown, field: string, dir: string, errors: PluginCon
 }
 
 /** hooks/mcpServers additions: a path, an inline map, or an array mixing both. */
-function additions(raw: unknown, field: string, dir: string, errors: PluginContributionError[]): Addition[] {
+function additions(raw: unknown, field: string, dir: string, errors: ContributionError[]): Addition[] {
   if (raw === undefined) return []
   const one = (value: unknown): Addition[] => {
     if (typeof value === 'string') return value ? [{ path: value }] : []
@@ -173,7 +167,7 @@ function optionalString(value: unknown): string | undefined {
 /** Fresh per-scan read of the plugin's own manifest. Absent (ENOENT) →
  *  undefined (catalog-name fallback, no declarations). Any other read failure
  *  or corrupt JSON throws — the caller contains it per plugin. */
-async function readPluginManifest(dir: string, errors: PluginContributionError[]): Promise<PluginManifest | undefined> {
+async function readPluginManifest(dir: string, errors: ContributionError[]): Promise<PluginManifest | undefined> {
   let raw: string
   try {
     raw = await fs.readFile(join(dir, MANIFEST_FILE), 'utf8')
@@ -226,8 +220,8 @@ async function readPluginManifest(dir: string, errors: PluginContributionError[]
 }
 
 /** First containment gate for a manifest-declared path: the lexical escape
- *  check (plugin-skills.ts:208-220), refused before any filesystem access. */
-function lexicalTarget(dir: string, raw: string, kind: string, errors: PluginContributionError[]): string | null {
+ *  check (same rule as skills.ts), refused before any filesystem access. */
+function lexicalTarget(dir: string, raw: string, kind: string, errors: ContributionError[]): string | null {
   const target = resolve(dir, raw)
   const rel = relative(dir, target)
   if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
@@ -242,7 +236,7 @@ function lexicalTarget(dir: string, raw: string, kind: string, errors: PluginCon
  *  refused, not read. A missing path passes through unchanged — the caller's
  *  read reports it (ordinary for a convention file, a broken declaration for a
  *  manifest-listed one). */
-async function realInside(pluginReal: string, target: string, kind: string, errors: PluginContributionError[]): Promise<string | null> {
+async function realInside(pluginReal: string, target: string, kind: string, errors: ContributionError[]): Promise<string | null> {
   let real: string
   try {
     real = await fs.realpath(target)
@@ -266,7 +260,7 @@ async function readJsonDocument(
   file: string,
   kind: string,
   declared: boolean,
-  errors: PluginContributionError[],
+  errors: ContributionError[],
 ): Promise<Record<string, unknown> | null> {
   let raw: string
   try {
@@ -306,7 +300,7 @@ async function walkMarkdown(
   root: string,
   pluginReal: string,
   kind: string,
-  errors: PluginContributionError[],
+  errors: ContributionError[],
   stopAtSkillDir: boolean,
 ): Promise<DiscoveredFile[]> {
   const out: DiscoveredFile[] = []
@@ -366,7 +360,7 @@ async function manifestMarkdownFiles(
   dir: string,
   pluginReal: string,
   kind: string,
-  errors: PluginContributionError[],
+  errors: ContributionError[],
   stopAtSkillDir: boolean,
 ): Promise<DiscoveredFile[]> {
   const target = lexicalTarget(dir, raw, kind, errors)
@@ -409,8 +403,8 @@ async function readCommandFile(
   file: string,
   name: string,
   overrides: { description?: string; argumentHint?: string },
-  errors: PluginContributionError[],
-): Promise<PluginCommand | null> {
+  errors: ContributionError[],
+): Promise<ContributionCommand | null> {
   let content: string
   try {
     const stat = await fs.stat(file)
@@ -447,7 +441,7 @@ async function readCommandFile(
  *  this catches the residual folds (e.g. `my cmd.md` + `my-cmd.md` both fold to
  *  `my-cmd`). The claim is keyed on the bare name — within one plugin the
  *  qualified name is `plugin:bare`, so a bare collision IS a qualified one. */
-function nameClaimer(kind: string, errors: PluginContributionError[]): (name: string, source: string) => boolean {
+function nameClaimer(kind: string, errors: ContributionError[]): (name: string, source: string) => boolean {
   const seen = new Map<string, string>()
   return (name, source) => {
     const prior = seen.get(name)
@@ -464,9 +458,9 @@ async function scanCommands(
   dir: string,
   pluginReal: string,
   manifest: PluginManifest | undefined,
-  errors: PluginContributionError[],
-): Promise<PluginCommand[]> {
-  const out: PluginCommand[] = []
+  errors: ContributionError[],
+): Promise<ContributionCommand[]> {
+  const out: ContributionCommand[] = []
   const claim = nameClaimer('commands', errors)
   const files: DiscoveredFile[] = []
   if (manifest?.commandsDeclared) {
@@ -584,7 +578,7 @@ function agentFrontmatterFields(content: string): Record<string, unknown> {
  *  fields, and the closed-field coerce validates the result exactly as a user
  *  agent. The name is the path-derived namespaced name (CLI rule); plugin
  *  qualification happens at integration. */
-async function readAgentFile(file: string, name: string, errors: PluginContributionError[]): Promise<StoredAgentDefinition | null> {
+async function readAgentFile(file: string, name: string, errors: ContributionError[]): Promise<StoredAgentDefinition | null> {
   let content: string
   let mtimeMs: number
   try {
@@ -624,7 +618,7 @@ async function scanAgents(
   dir: string,
   pluginReal: string,
   manifest: PluginManifest | undefined,
-  errors: PluginContributionError[],
+  errors: ContributionError[],
 ): Promise<StoredAgentDefinition[]> {
   const files: DiscoveredFile[] = []
   if (manifest?.agentsDeclared) {
@@ -653,7 +647,7 @@ function mergeHooks(target: SessionHooksConfig, value: SessionHooksConfig): void
   }
 }
 
-function validateHooks(raw: unknown, source: string, errors: PluginContributionError[]): SessionHooksConfig | null {
+function validateHooks(raw: unknown, source: string, errors: ContributionError[]): SessionHooksConfig | null {
   const result = validateSessionHooksConfig(raw)
   if (!result.ok) {
     report(errors, 'hooks', `${source}: ${result.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`)
@@ -671,7 +665,7 @@ async function applyHooksDocument(
   file: string,
   declared: boolean,
   pluginReal: string,
-  errors: PluginContributionError[],
+  errors: ContributionError[],
   target: SessionHooksConfig,
   seen: Set<string>,
 ): Promise<void> {
@@ -698,7 +692,7 @@ async function scanHooks(
   dir: string,
   pluginReal: string,
   manifest: PluginManifest | undefined,
-  errors: PluginContributionError[],
+  errors: ContributionError[],
 ): Promise<SessionHooksConfig> {
   const hooks: SessionHooksConfig = {}
   const seen = new Set<string>()
@@ -716,7 +710,7 @@ async function scanHooks(
   return hooks
 }
 
-function mergeMcpServers(target: Record<string, unknown>, raw: unknown, source: string, dir: string, errors: PluginContributionError[]): void {
+function mergeMcpServers(target: Record<string, unknown>, raw: unknown, source: string, dir: string, errors: ContributionError[]): void {
   if (raw === undefined) return
   if (!isPlainObject(raw)) {
     report(errors, 'mcp', `${source}: mcpServers must be an object keyed by server name`)
@@ -736,7 +730,7 @@ async function scanMcpServers(
   dir: string,
   pluginReal: string,
   manifest: PluginManifest | undefined,
-  errors: PluginContributionError[],
+  errors: ContributionError[],
 ): Promise<Record<string, unknown>> {
   // Null-prototype so a hostile server name (`__proto__`, `constructor`) is an
   // own data property, never a prototype write (mergeMcpServers assigns by key).
@@ -765,7 +759,7 @@ async function scanMcpServers(
 
 /** One contribution type, contained: a failure reports under its own kind and
  *  leaves the other types intact. */
-async function collect<T>(kind: string, fallback: T, errors: PluginContributionError[], scan: () => Promise<T>): Promise<T> {
+async function collect<T>(kind: string, fallback: T, errors: ContributionError[], scan: () => Promise<T>): Promise<T> {
   try {
     return await scan()
   } catch (err) {
@@ -774,9 +768,9 @@ async function collect<T>(kind: string, fallback: T, errors: PluginContributionE
   }
 }
 
-async function scanPluginContributions(entry: EnabledPluginEntry): Promise<PluginContributions> {
+async function scanClaudePlugin(entry: EnabledPluginEntry): Promise<ClaudePluginContribution> {
   const dir = entry.dir
-  const errors: PluginContributionError[] = []
+  const errors: ContributionError[] = []
   // Containment is measured against the plugin's REAL root, so a junction or
   // symlink at the plugin dir itself is the boundary, not its lexical path.
   const pluginReal = await fs.realpath(dir)
@@ -787,7 +781,7 @@ async function scanPluginContributions(entry: EnabledPluginEntry): Promise<Plugi
     report(errors, 'manifest', `${join(dir, MANIFEST_FILE)}: ${message(err)}`)
   }
   // Prefix authority: the plugin's OWN manifest name read fresh, catalog name
-  // as fallback (same rule as plugin-skills.ts).
+  // as fallback (same rule as skills.ts).
   const name = manifest?.name ?? entry.name
   const commands = await collect('commands', [], errors, () => scanCommands(dir, pluginReal, manifest, errors))
   const agents = await collect('agents', [], errors, () => scanAgents(dir, pluginReal, manifest, errors))
@@ -802,12 +796,12 @@ async function scanPluginContributions(entry: EnabledPluginEntry): Promise<Plugi
  *  hooks and MCP servers, and returns one record per plugin — including a
  *  plugin whose scan failed, so its refusal is visible rather than vanishing.
  *  Never throws the pass. */
-export async function listPluginContributions(source: PluginContributionSource, enabledPlugins?: string[]): Promise<PluginContributions[]> {
+export async function listClaudePluginContributions(source: ClaudePluginSource, enabledPlugins?: string[]): Promise<ClaudePluginContribution[]> {
   const entries = source.getEnabledPluginEntries(enabledPlugins)
-  const out: PluginContributions[] = []
+  const out: ClaudePluginContribution[] = []
   for (const entry of entries) {
     try {
-      out.push(await scanPluginContributions(entry))
+      out.push(await scanClaudePlugin(entry))
     } catch (err) {
       const detail = message(err)
       log.warn(`plugin ${entry.name} (${entry.dir}): contribution scan failed: ${detail}`)

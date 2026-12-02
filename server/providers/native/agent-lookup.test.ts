@@ -12,10 +12,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentDefinitionStore } from '../../agent-definition-store.js'
 import { agentUnusableReason, type StoredAgentDefinition } from '../../../shared/agent-definitions.js'
-import { listPluginContributions } from '../../plugin-contributions.js'
+import { listClaudePluginContributions } from '../../session-contributions/claude/contributions.js'
 import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
 import { ContributionRegistry } from '../../session-contributions/registry.js'
-import { createClaudeMarketplaceSources } from '../../session-contributions/claude-marketplace.js'
+import { createClaudeMarketplaceSources } from '../../session-contributions/claude/source.js'
 import { makeNativePorts } from '../native-host-adapters.js'
 import { NativeProvider } from './native-provider.js'
 import type { NativeHostPorts } from './ports.js'
@@ -267,7 +267,7 @@ describe('plugin agent coerce pipeline (real loader)', () => {
       effort: 'ultra',
       bogusField: 'x',
     }, 'You are a reviewer.')
-    const contributions = await listPluginContributions({ getEnabledPluginEntries: () => [entry] })
+    const contributions = await listClaudePluginContributions({ getEnabledPluginEntries: () => [entry] })
     const composedAgents = contributions.flatMap((c) =>
       c.agents.map((definition) => ({ sourceId: c.key, namespace: c.name, definition })))
     const lookup = new PluginAgentLookup(undefined, () => pluginAgentDefs(composedAgents))

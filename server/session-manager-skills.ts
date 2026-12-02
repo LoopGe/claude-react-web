@@ -23,7 +23,7 @@
 import { policyToDynamicSkillOverrides, type SessionSkillOverride, type EffectiveSkillPolicy } from '../shared/skills.js'
 import type { SessionToolProfile } from '../shared/tool-profile.js'
 import { listSkills } from './skills.js'
-import { listPluginSkills } from './plugin-skills.js'
+import { listClaudePluginSkills } from './session-contributions/claude/skills.js'
 import type { MpStore } from './mp-store.js'
 import type { ControlWrapOpts } from './errors.js'
 import type { Session, SessionInfo } from './session-types.js'
@@ -171,7 +171,7 @@ export class SessionSkillManager {
     try {
       const list = await listSkills(s.cwd)
       const contributed = this.deps.mpStore
-        ? await listPluginSkills(this.deps.mpStore, s.enabledPlugins)
+        ? await listClaudePluginSkills(this.deps.mpStore, s.enabledPlugins)
         : []
       availableSkills = [...list.skills, ...contributed].map((skill) => skill.name)
     } catch (err) {

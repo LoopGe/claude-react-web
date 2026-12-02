@@ -60,7 +60,7 @@ export function loadSettingsFileHooks(path: string): SettingsFileHooksResult {
   try {
     let raw = readFileSync(path, 'utf8')
     // Windows editors write a UTF-8 BOM; JSON.parse throws on it (the
-    // mcp-routes / plugin-contributions sibling-reader idiom).
+    // mcp-routes / claude/contributions.ts sibling-reader idiom).
     if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1)
     doc = JSON.parse(raw)
   } catch (e) {

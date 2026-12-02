@@ -1,24 +1,24 @@
 // Claude marketplace → contribution sources adapter.
 //
-// This is the ONLY place that knows `.claude-plugin`, `plugin@marketplace`
-// compound keys, or the marketplace store. It registers ONE source per enabled
-// plugin entry: activation and toggling therefore operate on a plugin, which is
-// the unit the user selects, without core ever learning that shape.
+// This directory is the ONLY session-injection code that interprets
+// `.claude-plugin`, `plugin@marketplace` keys, or the marketplace store.
+// source.ts is the bridge: it registers ONE source per enabled plugin entry,
+// so activation and toggling operate on a plugin — the unit the user selects —
+// without core ever learning that shape.
 //
-// The heavy lifting stays in the existing loaders: plugin-contributions.ts
-// (commands/agents/hooks/MCP) and plugin-skills.ts (skills). Phase A wraps them
-// per entry so behavior is identical; Phase B can call their internal per-entry
-// scanners directly once the port swap lands.
+// The heavy lifting is local to this directory: contributions.ts
+// (commands/agents/hooks/MCP) and skills.ts (skills). Core only ever sees the
+// neutral SourcePayload this adapter produces.
 
-import type { MpStore } from '../mp-store.js'
-import { listPluginContributions } from '../plugin-contributions.js'
-import { listPluginSkills } from '../plugin-skills.js'
+import type { MpStore } from '../../mp-store.js'
+import { listClaudePluginContributions } from './contributions.js'
+import { listClaudePluginSkills } from './skills.js'
 import {
   ALL_CONTRIBUTION_KINDS,
   type ContributionSource,
   type SourcePayload,
   type SourceQuery,
-} from '../../shared/session-contributions/types.js'
+} from '../../../shared/session-contributions/types.js'
 
 /** Opaque, namespaced source id. `plugin@marketplace` is split HERE, never in
  *  core; a malformed key falls back to the raw key so the source still exists
@@ -50,8 +50,8 @@ export function createClaudeMarketplaceSources(store: MpStore): ContributionSour
         return { namespace: entry.name }
       }
       const [contributions, skills] = await Promise.all([
-        listPluginContributions(store, [entry.key]),
-        listPluginSkills(store, [entry.key]),
+        listClaudePluginContributions(store, [entry.key]),
+        listClaudePluginSkills(store, [entry.key]),
       ])
       const contribution = contributions[0]
       if (!contribution) {
