@@ -10,6 +10,7 @@ import type { ResolvedPluginContributions } from '../../shared/app-plugins/contr
 function withChip(panelId = 'git'): ResolvedPluginContributions {
   return {
     commands: [],
+    mentionSources: [],
     contextMenus: [],
     actions: [],
     configuration: { properties: [] },

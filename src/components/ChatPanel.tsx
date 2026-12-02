@@ -626,7 +626,7 @@ export const ChatPanel = memo(function ChatPanel({
     )
   }
 
-  const commitPlanMode = (active: boolean) => {
+  const commitPlanMode = useCallback((active: boolean) => {
     if ((session.planMode === true) === active) return
     commitWithRollback(
       session,
@@ -637,7 +637,7 @@ export const ChatPanel = memo(function ChatPanel({
       onSessionUpdate,
       toast.error,
     )
-  }
+  }, [session, onSessionUpdate, toast.error])
 
   const commitFastMode = useCallback(() => {
     const next = !(session.fastMode ?? false)
