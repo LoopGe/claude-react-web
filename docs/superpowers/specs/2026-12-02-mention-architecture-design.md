@@ -307,6 +307,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 7.3 | Quoted passages are inert for actions AND payloads on the send path | quoting a message that contains `@a.ts#L1-2` / `@url:…` / `$pdf` injects nothing and rewrites nothing; an unquoted token in the same message still resolves |
 | 7.4 | `$skill` injects the skill BODY into the turn that named it; `@plugin:` loses its "prefer" hedge | a `$demo` message reaches the model as prompt + body in ONE request, one `session/skill` event, no Skill-tool round; an over-cap/unknown/disabled body degrades to the directive line; a quoted `$demo` injects nothing |
 | 7.5 | Fenced code blocks join quotes as inert material, and `>` inside a fence stops reading as a quote | a `@a.ts#L1-2` / `$pdf` inside a fence injects and rewrites nothing; a shell snippet full of `>` lines is no longer parsed as a quote; the composer draws no chip there, and the bubble re-parses nothing there |
+| 7.6 | `$skill` injects every named body under a window-derived ceiling, spent by fair share, with compaction pairing a whole skill run | `$a $b` reaches the model as prompt + two bodies in one request, two `session/skill` events anchored to the same prompt; a body over its share is skipped (logged) and the turn still runs; a `/name` prompt still drops the mention batch |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -701,8 +702,9 @@ Where implementation disagrees with the text above, this section is authoritativ
   delete the user's request, so 7.4 only removed `prefer` ("use its commands, agents and MCP tools
   where they fit this request"), making the three directive kinds one shape. `@agent:` is unchanged
   (its phrasing is shared with `RunAsAgentControl`).
-- **Known gaps (phase 7.4).** The cap is a fixed constant, not window-derived: a 200k chat can afford
-  less than 32 KiB and a 1M one more. Multi-skill messages inject only the first body. Injection needs
+- **Known gaps (phase 7.4).** ~~The cap is a fixed constant, not window-derived: a 200k chat can afford
+  less than 32 KiB and a 1M one more. Multi-skill messages inject only the first body.~~ — both closed
+  in 7.6 (a window-derived ceiling spent across a skill batch, §15 row 7.6). Injection needs
   the catalog: a skill switched `off` between `prepare` and the turn, or a name that vanished on
   reload, degrades to the directive silently (warn log). `@agent:` and `@plugin:` still depend on a
   model tool call — they have no body to inject. The composer chip inside a hand-typed `> …` line
@@ -734,3 +736,33 @@ Where implementation disagrees with the text above, this section is authoritativ
   reading the model gets. `@`-menu picking inside an inert span still inserts the token — it just stays
   literal and unchipped, which is the send-path semantics. The composer's live caret/`@` drill is
   unaffected.
+- **`$skill` bodies are a batch with a window-derived ceiling (phase 7.6).** 7.4 injected one body under a
+  flat 32 KiB cap. Now one message injects EVERY skill it names (`$a $b` → two bodies, in document
+  order — the scanner already dedupes by kind+name and caps the list at three), and the cap is derived:
+  `deriveMentionBudget(windowOf(sessionId))` — `floor(window * 4 * 5%)`, clamped to `[32 KiB, 192 KiB]`,
+  fallback 200k when the window is unknown (200k→40 000 B, 128k→32 KiB, 1M→192 KiB).
+  - **Division of knowledge.** The host sees the model window, so it supplies only the TOTAL
+    `maxBytes` (`SkillMentionBatch` on the `AgentUserMessage` annotation, `PreparedSend.skillMentions`,
+    `queueSkillMentions(uuid, names, maxBytes)`). The provider sees `SKILL.md` sizes, so it decides which
+    bodies fit — the catalog (`expand`, policy `off`, `disable-model-invocation`) stays the only
+    resolver, and the host never reads skill files.
+  - **Fair share, not first-come.** The provider walks the batch with `share = floor(remaining /
+    bodies-left)`, so `[big, small]` and `[small, big]` both fit the small one and neither starves the
+    other. A body over its share is SKIPPED, never truncated (half a skill is worse than the
+    `[mention-context]` directive that still names it, and the model can load it with the Skill tool);
+    the skip is logged with the reason (unknown/disabled/over share) and its share rolls forward.
+  - **Compaction pairing widened.** `getSkillCompactionEntries` now anchors a CONTIGUOUS run of
+    `session/skill` events to the `user/message` that precedes it, so a two-body turn keeps both bodies.
+    The anchor dies at the first event that is neither a prompt nor a skill (e.g. `turn/end`), so a
+    stray skill event can never inherit an older turn's anchor. `mergedHistoryForCompaction` already
+    grouped by anchor (`bodiesByAnchor`), so the host projection needed no change.
+  - **The 5 % is spent twice.** Bodies and the envelope each get their own `deriveMentionBudget` ceiling
+    (worst case 2× the window share). A joint budget is not implementable at this seam: the host cannot
+    see body sizes without reading skill files, which is exactly what it must not do. Written down
+    rather than papered over.
+  - **Known gaps (phase 7.6).** The window the host reads is the cached usage of THIS session, so a new
+    session before its first turn falls back to 200k (40 000 B) even if the real window is larger; a
+    skill named twice in one message is one body (dedupe, correct) but `$a` + `$a` in TWO messages pays
+    twice (code comments had the same behavior in 7.4). Still no body for `@agent:` / `@plugin:`. The
+    `[mention-context]` envelope and the bodies are two artifacts the model sees as one turn, so a
+    message that both names a skill and references files pays both shares.

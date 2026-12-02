@@ -26,7 +26,7 @@ import { fileHandleText } from '../shared/upload-handle.js'
 import { imageHandleText } from '../shared/image-handle.js'
 import { isImageRefBlock, type ImageRefBlock } from '../shared/image-attachment.js'
 import { isResolvedImageBlock, publicAttachmentContent, resolveAttachmentContent, resolveImageBlocks, type ResolvedImageBlock } from './attachment-resolver.js'
-import type { AgentUserMessage, AnyAgentUserMessage, ProviderContentBlock, ProviderInputContentBlock, PublicAgentUserMessage } from './agent-message.js'
+import type { AgentUserMessage, AnyAgentUserMessage, ProviderContentBlock, ProviderInputContentBlock, PublicAgentUserMessage, SkillMentionBatch } from './agent-message.js'
 import { UploadStore } from './upload-store.js'
 import { FILE_REFERENCE_GUIDANCE, withFileReferenceGuidance } from './file-reference-guidance.js'
 import { randomUUID } from 'node:crypto'
@@ -3870,10 +3870,11 @@ export class SessionManager {
   /** Send a user turn into an existing session. `clientOperationId` (spec §8.3)
    *  makes the send idempotent: a retry carrying the same key returns the
    *  original dispatch's ack instead of minting a second prompt.
-   *  `skillMention` (phase 7.4) is the skill a `$skill` mention named: it rides
-   *  the message as a host annotation, so the provider that consumes this exact
-   *  prompt injects the body instead of spending a `Skill` tool round. */
-  async send(id: string, text: string, clientOperationId?: string, skillMention?: string): Promise<SentUserMessage> {
+   *  `skillMentions` (phase 7.6) is the batch of skills a `$skill` mention named:
+   *  it rides the message as a host annotation, so the provider that consumes
+   *  this exact prompt injects the bodies instead of spending `Skill` tool
+   *  rounds. */
+  async send(id: string, text: string, clientOperationId?: string, skillMentions?: SkillMentionBatch): Promise<SentUserMessage> {
     const s = this.requireSendable(id)
     this.assertTranscriptMutable(id)
     this.assertRebuildAdmission(id)
@@ -3901,7 +3902,7 @@ export class SessionManager {
           parent_tool_use_id: null,
           uuid: randomUUID(),
           session_id: s.id,
-          ...(skillMention === undefined || skillMention === '' ? {} : { skillMention }),
+          ...(skillMentions === undefined || skillMentions.names.length === 0 ? {} : { skillMentions }),
         }
         log.debug(
           `[session ${id}] send PRE-PUSH — ${text.length} chars, uuid=${userMsg.uuid}, ` +
@@ -3981,13 +3982,13 @@ export class SessionManager {
 
   /** Send a user turn with a content array (text + image + file blocks).
    *  `clientOperationId` makes the send idempotent (spec §8.3, see send());
-   *  `skillMention` (phase 7.4) mirrors send()'s annotation for a `$skill`
+   *  `skillMentions` (phase 7.6) mirrors send()'s annotation for a `$skill`
    *  mention that rode a content array. */
   async sendContent(
     id: string,
     content: (ProviderInputContentBlock | ImageRefBlock)[],
     clientOperationId?: string,
-    skillMention?: string,
+    skillMentions?: SkillMentionBatch,
   ): Promise<SentUserMessage> {
     const s = this.requireSendable(id)
     this.assertTranscriptMutable(id)
@@ -4039,7 +4040,7 @@ export class SessionManager {
           parent_tool_use_id: null,
           uuid: randomUUID(),
           session_id: s.id,
-          ...(skillMention === undefined || skillMention === '' ? {} : { skillMention }),
+          ...(skillMentions === undefined || skillMentions.names.length === 0 ? {} : { skillMentions }),
         }
         if (this.capsOf(s.provider).persistentAttachmentRefs) {
           userUuid = userMsg.uuid!

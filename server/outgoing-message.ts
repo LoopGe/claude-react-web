@@ -21,6 +21,7 @@ import { createLogger } from './log.js'
 import { listSkills } from './skills.js'
 import { withMentionContext } from './session-reference.js'
 import { deriveMentionBudget } from './mention-context.js'
+import type { SkillMentionBatch } from './agent-message.js'
 import {
   composeMentionContext,
   mayContainActionMention,
@@ -115,19 +116,26 @@ export interface OutgoingMentions {
   prepare(sessionId: string, body: ScheduledSendBody, signal: AbortSignal): Promise<PreparedSend>
 }
 
-/** A prepared body plus the ONE provider hint the envelope cannot express
- *  (phase 7.4). `$skill` stays a directive line in `Requested actions` — the
- *  bubble-safe record of what the user asked — while the provider, which owns
- *  the skill catalog and its policy, resolves and injects the body for the
- *  prompt that named it. Absent when the message names no skill, when the kill
- *  switch is off, or when the token was quoted. */
-export type PreparedSend = ScheduledSendBody & { readonly skillMention?: string }
+/** A prepared body plus the provider hint the envelope cannot express
+ *  (phase 7.4/7.6). `$skill` stays a directive line in `Requested actions` —
+ *  the bubble-safe record of what the user asked — while the provider, which
+ *  owns the skill catalog and its policy, resolves and injects the bodies for
+ *  the prompt that named them. Absent when the message names no skill, when the
+ *  kill switch is off, or when the tokens were quoted.
+ *
+ *  Why a batch with a byte ceiling rather than N names: the host is the layer
+ *  that can see the model window, so it prices the turn the same way it prices
+ *  the envelope; the provider is the layer that can see `SKILL.md` sizes, so it
+ *  decides which of the named bodies fit. Neither has to re-implement the
+ *  other's knowledge. */
+export type PreparedSend = ScheduledSendBody & { readonly skillMentions?: SkillMentionBatch }
 
-/** The first skill named in document order (`$a $b` injects `a`; `b` keeps its
- *  directive line). One body per message is the `/name` contract the provider
- *  replays, and it is what the injection cap is priced against. */
-function skillMentionOf(applied: readonly ActionMention[]): string | undefined {
-  return applied.find((action) => action.kind === 'skill')?.name
+/** Every skill the actions applied, in document order (`$a $b` injects both).
+ *  The scanner already dedupes by kind+name and caps the list, so this needs no
+ *  filtering of its own. */
+function skillMentionsOf(applied: readonly ActionMention[], maxBytes: number): SkillMentionBatch | undefined {
+  const names = applied.filter((action) => action.kind === 'skill').map((action) => action.name)
+  return names.length === 0 ? undefined : { names, maxBytes }
 }
 
 export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMentions {
@@ -286,16 +294,17 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
         scanText = scanTextOf(content)
         precheck = maskInertRegions(scanText)
       }
-      const skillMention = skillMentionOf(applied)
+      const maxBytes = budgetFor(sessionId)
+      const skillMentions = skillMentionsOf(applied, maxBytes)
       const context = await composeMentionContext({
         families: familiesFor(precheck),
         text: scanText,
         context: { source: sm, targetId: sessionId, signal },
         actions: applied,
-        maxBytes: budgetFor(sessionId),
+        maxBytes,
       })
-      if (context === null) return { content, ...(skillMention === undefined ? {} : { skillMention }) }
-      return { content: withContextInContent(content, context), ...(skillMention === undefined ? {} : { skillMention }) }
+      if (context === null) return { content, ...(skillMentions === undefined ? {} : { skillMentions }) }
+      return { content: withContextInContent(content, context), ...(skillMentions === undefined ? {} : { skillMentions }) }
     }
 
     let text = body.text
@@ -308,15 +317,16 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
       applied = rewritten.applied
       precheck = maskInertRegions(text)
     }
-    const skillMention = skillMentionOf(applied)
+    const maxBytes = budgetFor(sessionId)
+    const skillMentions = skillMentionsOf(applied, maxBytes)
     const context = await composeMentionContext({
       families: familiesFor(precheck),
       text,
       context: { source: sm, targetId: sessionId, signal },
       actions: applied,
-      maxBytes: budgetFor(sessionId),
+      maxBytes,
     })
-    return { text: withMentionContext(context, text), ...(skillMention === undefined ? {} : { skillMention }) }
+    return { text: withMentionContext(context, text), ...(skillMentions === undefined ? {} : { skillMentions }) }
   }
 
   return { catalogsFor, familiesFor, prepare }
@@ -343,7 +353,7 @@ export function createScheduledSendPlan(opts: {
     }
     // The provider hint rides only when there IS one, so an ordinary fire calls
     // the manager exactly as it did before this phase.
-    const hint = toSend.skillMention
+    const hint = toSend.skillMentions
     const sent = 'content' in toSend
       ? hint === undefined
         ? await opts.sm.sendContent(sessionId, toSend.content)

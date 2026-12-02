@@ -94,26 +94,40 @@ describe('prepare — actions and envelope', () => {
     expect(vi.mocked(listSkills)).not.toHaveBeenCalled()
   })
 
-  it('surfaces the named skill for provider injection (phase 7.4)', async () => {
+  it('surfaces the named skills for provider injection (phase 7.4 + 7.6)', async () => {
     const outgoing = createOutgoingMentions({ sm: makeSm() })
     const prepared = await outgoing.prepare('s1', { text: '$pdf summarize this' }, new AbortController().signal)
     // The directive line stays (it is what the transcript shows the user asked
-    // for); the annotation is what the provider turns into a body.
-    expect(prepared.skillMention).toBe('pdf')
+    // for); the annotation is what the provider turns into bodies. The ceiling
+    // is the window-derived envelope budget (unknown window → 200k → 5%).
+    expect(prepared.skillMentions).toEqual({ names: ['pdf'], maxBytes: 40_000 })
     expect((prepared as { text: string }).text).toContain('Use the "pdf" skill for this request.')
     expect((prepared as { text: string }).text.endsWith('\n\nsummarize this')).toBe(true)
+  })
+
+  it('carries every named skill in document order (phase 7.6)', async () => {
+    vi.mocked(listSkills).mockResolvedValueOnce({
+      roots: [],
+      skills: [
+        { scope: 'user', name: 'pdf', description: 'pdf extraction', valid: true },
+        { scope: 'user', name: 'demo', description: 'demo skill', valid: true },
+      ],
+    } as never)
+    const outgoing = createOutgoingMentions({ sm: makeSm() })
+    const prepared = await outgoing.prepare('s1', { text: '$pdf then $demo' }, new AbortController().signal)
+    expect(prepared.skillMentions?.names).toEqual(['pdf', 'demo'])
   })
 
   it('annotates the skill even when an agent directive comes first', async () => {
     const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
     const prepared = await outgoing.prepare('s1', { text: '@agent:reviewer then use $pdf' }, new AbortController().signal)
-    expect(prepared.skillMention).toBe('pdf')
+    expect(prepared.skillMentions?.names).toEqual(['pdf'])
   })
 
   it('leaves a quoted $skill without an injection hint (phase 7.3 + 7.4)', async () => {
     const outgoing = createOutgoingMentions({ sm: makeSm() })
     const prepared = await outgoing.prepare('s1', { text: '> quoted $pdf\n\nno injection please' }, new AbortController().signal)
-    expect(prepared.skillMention).toBeUndefined()
+    expect(prepared.skillMentions).toBeUndefined()
     expect(vi.mocked(listSkills)).not.toHaveBeenCalled()
   })
 
@@ -417,12 +431,12 @@ describe('createScheduledSendPlan — fire-time transport', () => {
     expect(sm.sendContent).toHaveBeenCalledWith('s1', content)
   })
 
-  it('forwards a $skill hint to the manager (phase 7.4)', async () => {
+  it('forwards a $skill hint to the manager (phase 7.4/7.6)', async () => {
     const sm = makeSm()
-    const prepare = vi.fn(async () => ({ text: '$pdf hi', skillMention: 'pdf' }))
+    const prepare = vi.fn(async () => ({ text: '$pdf hi', skillMentions: { names: ['pdf'], maxBytes: 40_000 } }))
     const send = createScheduledSendPlan({ sm, prepare })
     await send('s1', { text: '$pdf hi' })
-    expect(sm.send).toHaveBeenCalledWith('s1', '$pdf hi', undefined, 'pdf')
+    expect(sm.send).toHaveBeenCalledWith('s1', '$pdf hi', undefined, { names: ['pdf'], maxBytes: 40_000 })
   })
 
   it('still surfaces a real send failure to the manager (terminal semantics unchanged)', async () => {

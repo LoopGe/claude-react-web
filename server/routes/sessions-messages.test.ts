@@ -445,10 +445,10 @@ describe('POST /sessions/:id/messages — action mentions', () => {
     expect(sent).toContain('### $pdf (skill)')
     expect(sent).toContain('Use the "pdf" skill for this request.')
     expect(sent.endsWith('\n\nuse to extract the table')).toBe(true)
-    // §7.4: the route forwards the resolved skill name as the provider hint,
-    // after the (absent) idempotency key.
+    // §7.4/7.6: the route forwards the resolved skills as the provider hint,
+    // after the (absent) idempotency key, with the window-derived ceiling.
     expect(sm.send.mock.calls[0]![2]).toBeUndefined()
-    expect(sm.send.mock.calls[0]![3]).toBe('pdf')
+    expect(sm.send.mock.calls[0]![3]).toMatchObject({ names: ['pdf'], maxBytes: expect.any(Number) })
   })
 
   it('rewrites a plugin token by its manifest name', async () => {

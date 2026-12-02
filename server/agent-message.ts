@@ -23,6 +23,18 @@ export type ProviderContentBlock = SdkContentBlock | ResolvedFileBlock | {
 /** HTTP validation checks the broad string media_type before the SDK boundary. */
 export type ProviderInputContentBlock = ProviderContentBlock | FileBlock
 
+/** The skills one message named, plus the byte ceiling the turn may spend on
+ *  their bodies (phase 7.6). The host derives the ceiling from the model window
+ *  (the same `deriveMentionBudget` that prices the envelope) because it is the
+ *  layer that knows the window; the provider decides which bodies fit, because
+ *  it owns the catalog and their sizes. */
+export interface SkillMentionBatch {
+  /** Names in document order, deduped by the action scanner. */
+  readonly names: readonly string[]
+  /** TOTAL bytes of injected bodies — not per body. */
+  readonly maxBytes: number
+}
+
 /** Provider-neutral user input. SDK-specific content remains accepted, while
  *  resolved file blocks travel without pretending to be SDK MessageParams. */
 export type AgentUserMessage = Omit<SDKUserMessage, 'message'> & {
@@ -30,14 +42,14 @@ export type AgentUserMessage = Omit<SDKUserMessage, 'message'> & {
     content: string | ProviderContentBlock[]
   }
 } & {
-  /** Host-only annotation (phase 7.4): the skill a `$skill` mention named for
-   *  THIS prompt. The native adapter keys it to the prompt's durable id, so the
-   *  turn that consumes this exact prompt renders the body after it; the field
-   *  is never projected into the provider-neutral message and never becomes
-   *  model input on its own (the body lives in the `session/skill` event, and
-   *  the annotation itself is persisted only as transcript metadata, like
-   *  `receivedAt`). Absent for every other send. */
-  skillMention?: string
+  /** Host-only annotation (phase 7.4/7.6): the skills a `$skill` mention named
+   *  for THIS prompt. The native adapter keys it to the prompt's durable id, so
+   *  the turn that consumes this exact prompt renders the bodies after it; the
+   *  field is never projected into the provider-neutral message and never
+   *  becomes model input on its own (the bodies live in `session/skill`
+   *  events, and the annotation itself is persisted only as transcript
+   *  metadata, like `receivedAt`). Absent for every other send. */
+  skillMentions?: SkillMentionBatch
 }
 
 /** Public input/history form: a FileBlock has no registry path until the

@@ -284,23 +284,24 @@ export function packAssistantStream(
  *  validator never drift. */
 const SKILL_COMMAND_RE = new RegExp('^/(' + CANONICAL_SKILL_NAME_SOURCE + ')(?:\\s+([\\s\\S]*))?$', CANONICAL_SKILL_NAME_FLAGS)
 
-/** Ceiling for a body a `$skill` MENTION injects. The catalog accepts files up
- *  to `MAX_SKILL_BYTES` (1 MiB) because the Skill tool loads them on demand;
- *  a mention pushes the body into the turn unconditionally, so an unbounded one
- *  is a whole-context bill the user did not see. Over the cap the body is
- *  SKIPPED, never truncated: half a skill is worse than the `[mention-context]`
- *  directive that still names it, and the model can load it with the Skill tool. */
-const SKILL_MENTION_MAX_BYTES = 32 * 1024
+/** The skills one prompt named, with the byte ceiling that prompt may spend on
+ *  their bodies. The host derives the ceiling from the model window (it is the
+ *  layer that sees the window); the provider decides which bodies fit (it is the
+ *  layer that sees `SKILL.md` sizes). */
+interface PendingSkillMentionBatch {
+  readonly names: readonly string[]
+  readonly maxBytes: number
+}
 
 /** A mention's skill body, through the SAME user-invocation surface `/name`
  *  uses (policy `off` refuses, `disable-model-invocation` does not block a
- *  user's explicit request). Null means "no body to inject" — unknown name, a
- *  skill switched off since discovery, an unavailable catalog, or over the cap. */
+ *  user's explicit request). Null means "no body to resolve" — unknown name,
+ *  a skill switched off since discovery, or an unavailable catalog. Size is
+ *  checked by the caller against that body's share of the turn budget. */
 function skillMentionBodyOf(view: NativeSkillInvocationView | undefined, name: string): string | null {
   if (view === undefined) return null
   const expanded = view.expand(name)
-  if (expanded === null) return null
-  return Buffer.byteLength(expanded.body, 'utf8') > SKILL_MENTION_MAX_BYTES ? null : expanded.body
+  return expanded === null ? null : expanded.body
 }
 
 /** The first text block of a user turn — the only block that can carry a
@@ -924,7 +925,7 @@ export class NativeSession implements NativeSessionCore {
    *  record is the `session/skill` event, which is what resume/replay rebuilds
    *  from. Bounded because a prompt steered away mid-turn never starts a turn
    *  and would otherwise leave its entry behind for the session's lifetime. */
-  private readonly pendingSkillMentions = new Map<string, string>()
+  private readonly pendingSkillMentions = new Map<string, PendingSkillMentionBatch>()
   /** InstructionsLoaded bookkeeping: paths already reported to the hook.
    *  Native re-reads the CLAUDE.md chain every turn but the CLI fires the
    *  event when a file is LOADED — first sight (session_start) and the reload
@@ -3188,12 +3189,13 @@ export class NativeSession implements NativeSessionCore {
           // history, so clearing here is what prevents a double injection.
           this.pendingSessionStartSeed = null
           this.pendingSessionStartContext = []
-          // A mention's body rides the SAME seam as a `/name` invocation: one
-          // user-role instruction AFTER the prompt, one durable `session/skill`
-          // event (adjacent, so `getSkillCompactionEntries` pairs it), and the
-          // same replay treatment. A prompt that IS a slash invocation already
-          // injected a body, so the mention is dropped instead of stacking.
-          const mentionName = this.pendingSkillMentions.get(next.id!)
+          // Mention bodies ride the SAME seam as a `/name` invocation: one
+          // user-role instruction per skill AFTER the prompt, one durable
+          // `session/skill` event each (adjacent, so `getSkillCompactionEntries`
+          // pairs the whole run to this prompt), and the same replay treatment.
+          // A prompt that IS a slash invocation already injected a body, so the
+          // mentions are dropped instead of stacking.
+          const mentionBatch = this.pendingSkillMentions.get(next.id!)
           this.pendingSkillMentions.delete(next.id!)
           if (invocation && !suppressPrompt) {
             const instruction = createUserMessage({ content: [{ type: 'text', text: invocation.body }], source: { kind: 'user' } })
@@ -3204,25 +3206,8 @@ export class NativeSession implements NativeSessionCore {
               data: { name: invocation.name, body: invocation.body, timestamp },
             })
             appendedInitialMessages.push(instruction)
-          } else if (mentionName !== undefined && !suppressPrompt) {
-            const mentionBody = skillMentionBodyOf(turnSkillView, mentionName)
-            if (mentionBody === null) {
-              // Unknown/disabled/over-cap: the model still sees the directive
-              // line naming the skill, so the request degrades, never vanishes.
-              log.warn(
-                `[${this.opts.id}] $${mentionName} mention not injected ` +
-                `(unknown, disabled, or over ${SKILL_MENTION_MAX_BYTES} bytes)`,
-              )
-            } else {
-              const instruction = createUserMessage({ content: [{ type: 'text', text: mentionBody }], source: { kind: 'user' } })
-              initialMessages.push(instruction)
-              this.log.append({
-                type: 'session/skill',
-                time: Date.parse(timestamp),
-                data: { name: mentionName, body: mentionBody, timestamp },
-              })
-              appendedInitialMessages.push(instruction)
-            }
+          } else if (mentionBatch !== undefined && !suppressPrompt) {
+            this.injectMentionSkillBodies(mentionBatch, turnSkillView, timestamp, initialMessages, appendedInitialMessages)
           }
           this.pendingDurableInitial = null
           this.onUserMessageConsumed?.(next)
@@ -3578,19 +3563,56 @@ export class NativeSession implements NativeSessionCore {
     this.pendingSessionStartContext.push(text)
   }
 
-  /** Key a mention-injected skill body to the prompt that asked for it (the
+  /** Key mention-injected skill bodies to the prompt that asked for them (the
    *  host uuid, which is the neutral message id). The turn that consumes that
-   *  prompt renders the body after it — no extra model round, no `Skill` tool
-   *  hop — and records it exactly like `/name`, so replay and compaction see
+   *  prompt renders the bodies after it — no extra model round, no `Skill` tool
+   *  hop — and records them exactly like `/name`, so replay and compaction see
    *  one shape. Unread entries are dropped oldest-first (bounded). */
-  queueSkillMention(uuid: string, name: string): void {
+  queueSkillMentions(uuid: string, names: readonly string[], maxBytes: number): void {
     if (this._closed) return
-    if (name === '') return
+    if (names.length === 0) return
     if (this.pendingSkillMentions.size >= 16) {
       const oldest = this.pendingSkillMentions.keys().next().value
       if (oldest !== undefined) this.pendingSkillMentions.delete(oldest)
     }
-    this.pendingSkillMentions.set(uuid, name)
+    this.pendingSkillMentions.set(uuid, { names: [...names], maxBytes })
+  }
+
+  /** Inject one body per named skill, spending the turn's byte ceiling by fair
+   *  share rather than first-come-first-served: `share = floor(remaining /
+   *  bodies left)`, so `[big, small]` and `[small, big]` both fit the small one
+   *  and neither starves the other. A body over its share is SKIPPED, never
+   *  truncated — half a skill is worse than the `[mention-context]` directive
+   *  that still names it, and the model can load it with the Skill tool. A
+   *  skipped body leaves its share to the ones after it. */
+  private injectMentionSkillBodies(
+    batch: PendingSkillMentionBatch,
+    view: NativeSkillInvocationView | undefined,
+    timestamp: string,
+    initialMessages: RequestMessage[],
+    appendedInitialMessages: RequestMessage[],
+  ): void {
+    let remaining = batch.maxBytes
+    for (let index = 0; index < batch.names.length; index += 1) {
+      const name = batch.names[index]!
+      const share = Math.floor(remaining / (batch.names.length - index))
+      const body = skillMentionBodyOf(view, name)
+      if (body === null) {
+        // Unknown, disabled, or no catalog: skip rather than guess.
+        log.warn(`[${this.opts.id}] $${name} mention not injected (unknown, disabled, or unavailable)`)
+        continue
+      }
+      const bytes = Buffer.byteLength(body, 'utf8')
+      if (bytes > share) {
+        log.warn(`[${this.opts.id}] $${name} mention not injected (${bytes} bytes over its ${share}-byte share)`)
+        continue
+      }
+      const instruction = createUserMessage({ content: [{ type: 'text', text: body }], source: { kind: 'user' } })
+      initialMessages.push(instruction)
+      this.log.append({ type: 'session/skill', time: Date.parse(timestamp), data: { name, body, timestamp } })
+      appendedInitialMessages.push(instruction)
+      remaining -= bytes
+    }
   }
 
   /** T23 (RS §4.4): an asyncRewake exit-2 wake joins the idle-injection queue.
@@ -3735,12 +3757,23 @@ export class NativeSession implements NativeSessionCore {
   getSkillCompactionEntries(): readonly { afterUserUuid: string; body: string }[] {
     const events = neutralEventsOf(this.log)
     const entries: Array<{ afterUserUuid: string; body: string }> = []
-    for (let index = 0; index < events.length - 1; index++) {
-      const user = events[index]
-      const skill = events[index + 1]
-      if (user.type === 'user/message' && user.parentToolUseId === null && skill.type === 'session/skill') {
-        entries.push({ afterUserUuid: user.data.id, body: skill.data.body })
+    // A prompt followed by a CONTIGUOUS run of `session/skill` events is one
+    // turn: `/name` injects one body, a `$skill` mention batch injects up to
+    // N (phase 7.6), and all of them belong to that prompt. The anchor is set
+    // by the user message and dropped by the first event that is neither a
+    // prompt nor a skill, so a stray skill event can never inherit an older
+    // turn's anchor.
+    let anchor: string | null = null
+    for (const event of events) {
+      if (event.type === 'user/message' && event.parentToolUseId === null) {
+        anchor = event.data.id
+        continue
       }
+      if (event.type === 'session/skill' && anchor !== null) {
+        entries.push({ afterUserUuid: anchor, body: event.data.body })
+        continue
+      }
+      anchor = null
     }
     return entries
   }
