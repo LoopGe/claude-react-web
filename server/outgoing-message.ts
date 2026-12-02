@@ -114,13 +114,18 @@ export interface OutgoingMentions {
 export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMentions {
   const { sm, agentDefinitionStore, mpStore, mentionHost } = opts
 
-  async function skillNamesFor(targetId: string): Promise<string[]> {
-    let cwd: string | undefined
+  /** The workspace a mention resolves against: the session cwd, or undefined
+   *  for a session that is gone (file refs then degrade to `unavailable`). */
+  function cwdOf(sessionId: string): string | undefined {
     try {
-      cwd = sm.get(targetId).cwd
+      return sm.get(sessionId).cwd
     } catch {
-      cwd = undefined
+      return undefined
     }
+  }
+
+  async function skillNamesFor(targetId: string): Promise<string[]> {
+    const cwd = cwdOf(targetId)
     const key = cwd ?? '\u0000none'
     const now = Date.now()
     const hit = skillCatalogCache.get(key)
@@ -152,7 +157,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
   }
 
   function familiesFor(text: string): PayloadFamily[] {
-    const base = payloadFamilies()
+    const base = payloadFamilies({ cwdOf: cwdOf })
     if (mentionHost === undefined) return base
     const sources = mentionHost.sources().filter((source) => text.includes(`@${source.prefix}`))
     if (sources.length === 0) return base

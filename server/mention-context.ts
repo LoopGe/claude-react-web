@@ -34,6 +34,39 @@ export interface ContextRefSnapshot {
   unavailable: string | null
 }
 
+const encoder = new TextEncoder()
+
+/** UTF-8 byte count — the unit every mention budget is expressed in. */
+export function utf8Bytes(text: string): number {
+  return encoder.encode(text).length
+}
+
+/** Split at line boundaries and keep as many whole lines as fit `maxBytes`.
+ *  A single over-long line is cut by chars rather than dropped. Shared by the
+ *  payload families that truncate a host-read excerpt (plugin text, file
+ *  ranges) so one budget policy applies everywhere. */
+export function fitLines(text: string, maxBytes: number): { lines: string[]; truncated: boolean } {
+  const lines = text.split('\n')
+  const out: string[] = []
+  let used = 0
+  for (const line of lines) {
+    const lineBytes = utf8Bytes(line) + (out.length === 0 ? 0 : 1)
+    if (used + lineBytes <= maxBytes) {
+      out.push(line)
+      used += lineBytes
+      continue
+    }
+    if (out.length === 0) {
+      // The very first line is itself too long: cut it by chars.
+      let cut = line.length
+      while (cut > 0 && utf8Bytes(line.slice(0, cut)) > maxBytes) cut -= 1
+      if (cut > 0) out.push(line.slice(0, cut))
+    }
+    return { lines: out, truncated: true }
+  }
+  return { lines: out, truncated: false }
+}
+
 export interface ContextGroup {
   /** Section heading, e.g. `Referenced sessions`. */
   heading: string

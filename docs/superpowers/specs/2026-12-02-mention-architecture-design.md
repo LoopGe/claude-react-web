@@ -297,6 +297,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 5.2 | Action candidate menu: Agents / Skills / Plugins groups in the `@` menu | picking inserts the typed token (no chip); file rows never shadow `@agent:`/`@plugin:` |
 | 5.3 | Plugin-contributed mention sources (`contributes.mentionSources`) | contract documented first; a failing plugin degrades to a literal token |
 | 5.4 | Scheduled sends run the same outgoing preparation at fire time | one shared chokepoint; failure falls back to the raw body, never a terminal `failed` |
+| 5.5 | `@file#Lx-Ly` becomes a payload family (host-sliced lines); plain `@file` stays a pointer | ranged token injects exactly the requested lines; escapes/symlinks/oversize fail open |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -329,7 +330,10 @@ disabled = tokens pass through as text (today's behavior).
 2. Do we cap by bytes only, or also by an estimated token budget once `context-usage` is in hand?
 3. Session card state: exists / running / terminated / deleted — there is no "archived" concept in the
    codebase; confirm the state set before building the card.
-4. Should `@file#Lx-Ly` stay pointer (model slices) or become a host slice (payload)? Pointer first.
+4. ~~Should `@file#Lx-Ly` stay pointer (model slices) or become a host slice (payload)?~~ —
+   **answered in 5.5: host slice, but only for the RANGED form.** The range is the user's
+   precision claim and a suffix left in the text would be re-located by the model; a plain
+   `@file` remains a pointer so nobody pays for a whole-file dump they did not ask for.
 5. Plugin-contributed sources: now (nice) or after phase 3 (cheaper once the registry is proven)?
 6. Chips inside a quote run: keep tokens literal there (today's behavior) or forbid inserting a chip
    into a quoted span? The round-trip invariant only holds outside quote runs.
@@ -519,3 +523,24 @@ Where implementation disagrees with the text above, this section is authoritativ
   messages is serialised, and the deadline only caps each one. Action catalogs are read at fire
   time, so a skill or agent removed between scheduling and delivery leaves its token as literal
   prose (the same behaviour an immediate send would have had at that moment).
+- **Ranged file references (phase 5.5).** `parseFileMention` now accepts `#Lx` / `#Lx-Ly` on
+  both the bare and the quoted form and returns `{ path, range }`: the chip's `data-file-mention`
+  path is the FILE (`#L…` stripped), so clicking a ranged mention still opens the right file,
+  while the visible token keeps the range. `server/file-reference.ts` registers the `file`
+  family (after `session`, `url`): it streams the file line-by-line and stops at the last
+  requested line, so the cost is the span, not the file size; the resolved path is checked on
+  the REAL path (a symlink inside the workspace cannot read outside it); per-ref cap 8 KiB,
+  per-message cap 32 KiB, envelope section `Referenced files`. Plain `@file` produces no
+  payload — it stays a pointer the model opens with its own Read tool. The family is built
+  with `cwdOf` from `outgoing-message.ts`, so a POST, a menu fetch and a scheduled fire all
+  resolve against the session cwd; a missing cwd degrades each ref to `unavailable` rather
+  than throwing.
+- **Known gaps (phase 5.5).** A range wider than 200 lines (`#L1-L300`) is rejected by the
+  grammar and stays a literal path instead of being silently clamped — the model can still
+  read the file, but the user gets no excerpt. A real filename that ends in `#L<digits>` is
+  ambiguous: the ranged reading wins, and if the base path does not exist the ref is marked
+  `unavailable` rather than falling back to the literal name. Line numbers are not printed
+  beside the excerpt (the heading carries `#Lx-Ly`, so the model can offset), and a range on
+  a directory mention or on a token owned by another consumer (`@url:…#Lx-Ly`) is left to
+  that consumer / marked unavailable. Ranged tokens are typed, not pickable: the file picker
+  has no "insert range" affordance yet.

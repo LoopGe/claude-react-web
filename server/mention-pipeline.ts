@@ -14,21 +14,24 @@
 // Two phases, deliberately separate:
 // 1. REWRITE — action tokens (`@agent:`, `$skill`, `@plugin:`) are consumed
 //    before any scan, because they change the text a payload scan sees.
-// 2. RESOLVE — payload families (`session`, `url`) collect refs from the
-//    rewritten text; refs are capped across families by document order, then
+// 2. RESOLVE — payload families (`session`, `url`, `file`) collect refs from
+//    the rewritten text; refs are capped across families by document order, then
 //    each family builds one envelope group.
 //
 // Registry order = envelope section order = budget order. Sessions are
-// resolved before links, so links receive what sessions left of the ceiling;
-// reordering the registry changes both, on purpose.
+// resolved before links, links before file ranges, so each family receives
+// what the earlier ones left of the ceiling; reordering the registry changes
+// both, on purpose.
 
 import { ACTION_MENTION_LIMIT, rewriteActionMentions, type ActionCatalogs, type ActionMention } from '../shared/mention-actions.js'
 import { collectSessionReferences, SESSION_MENTION_SCHEME } from '../shared/session-mention.js'
 import { collectUrlReferences, URL_MENTION_PREFIX } from '../shared/url-mention.js'
+import { MENTION_PATTERN_G, parseFileMention } from '../shared/file-mention.js'
 import type { ScheduledSendContentBlock } from '../shared/scheduled-send.js'
 import { buildSessionContextGroup, type SessionTranscriptSource } from './session-reference.js'
 import { buildUrlContextGroup } from './url-reference.js'
 import { buildActionContextGroup, actionGroupBytes } from './mention-actions.js'
+import { buildFileRangeContextGroup, type FileRangeRef } from './file-reference.js'
 import { MENTION_CONTEXT_MAX_BYTES, renderMentionContext, type ContextGroup } from './mention-context.js'
 import { createLogger } from './log.js'
 
@@ -110,9 +113,54 @@ function urlFamily(): PayloadFamily {
   }
 }
 
-/** The ordered registry. Adding a source means adding one entry here. */
-export function payloadFamilies(): PayloadFamily[] {
-  return [sessionFamily(), urlFamily()]
+/** Typed tokens owned by other actors (`@url:`, `@agent:`, `@plugin:`,
+ *  `@jira:…`) share the `@prefix:` shape and must never be read as a path.
+ *  A Windows drive prefix (`@C:/…`) is the one `letter:` case that IS a path. */
+const OTHER_CONSUMER_PREFIX = /^@[a-z][a-z0-9-]{0,15}:/u
+const DRIVE_LETTER_PREFIX = /^@[A-Za-z]:\//u
+
+/** Ranged file refs: `@src/a.ts#L10-L20`. Only the RANGED form produces
+ *  payload; a plain `@file` stays a pointer the model opens itself. */
+function fileFamily(cwdOf: ((sessionId: string) => string | undefined) | undefined): PayloadFamily {
+  return {
+    id: 'file',
+    mayMatch: (text) => text.includes('#L'),
+    collect: (text) => collectFileRanges(text),
+    build: async (refs, context, budgetBytes) => {
+      const built = await buildFileRangeContextGroup(refs as FileRangeRef[], cwdOf?.(context.targetId), {
+        signal: context.signal,
+        totalBudgetBytes: budgetBytes,
+      })
+      return { group: built.group, refCount: built.totals.refCount, bytes: built.totals.bytes, trimmed: built.totals.trimmed }
+    },
+  }
+}
+
+function collectFileRanges(text: string): Array<{ index: number; ref: unknown }> {
+  const out: Array<{ index: number; ref: FileRangeRef }> = []
+  for (const match of text.matchAll(MENTION_PATTERN_G)) {
+    if (out.length >= MENTION_REF_LIMIT) break
+    const token = match[0]
+    if (OTHER_CONSUMER_PREFIX.test(token) && !DRIVE_LETTER_PREFIX.test(token)) continue
+    const parsed = parseFileMention(token)
+    if (parsed === null || parsed.range === undefined) continue
+    out.push({
+      index: match.index,
+      ref: { index: match.index, token, path: parsed.path, dir: parsed.dir, range: parsed.range },
+    })
+  }
+  return out
+}
+
+/** The ordered registry. Adding a source means adding one entry here.
+ *  `cwdOf` gives the file family the workspace a relative path resolves
+ *  against; without it, ranged file refs degrade to `unavailable`. */
+export interface PayloadFamilyOptions {
+  cwdOf?: (sessionId: string) => string | undefined
+}
+
+export function payloadFamilies(options: PayloadFamilyOptions = {}): PayloadFamily[] {
+  return [sessionFamily(), urlFamily(), fileFamily(options.cwdOf)]
 }
 
 export interface ComposeMentionOptions {

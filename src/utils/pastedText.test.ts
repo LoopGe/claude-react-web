@@ -522,6 +522,15 @@ describe('tokenize mentions', () => {
     ])
   })
 
+  it('chips a ranged mention against the base path, keeping the range readable', () => {
+    // The chip's `path` is what a click opens, so it must NOT include `#L…`;
+    // the visible token keeps the range, which is also what the server slices.
+    expect(tokenize('@src/a.ts#L10-L20 ok')).toEqual([
+      { kind: 'mention', text: '@src/a.ts#L10-L20', path: 'src/a.ts', dir: false },
+      { kind: 'text', text: ' ok' },
+    ])
+  })
+
   it('does not match an @ without a preceding whitespace boundary', () => {
     expect(tokenize('email@x')).toEqual([{ kind: 'text', text: 'email@x' }])
   })

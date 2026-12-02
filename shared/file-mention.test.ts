@@ -79,6 +79,50 @@ describe('parseFileMention', () => {
   it('normalizes backslashes in a hand-typed mention', () => {
     expect(parseFileMention('@src\\a.ts')).toEqual({ path: 'src/a.ts', dir: false })
   })
+
+  describe('line ranges', () => {
+    it('parses #Lx-Ly off the path so a chip still opens the file', () => {
+      expect(parseFileMention('@src/a.ts#L10-L20')).toEqual({
+        path: 'src/a.ts',
+        dir: false,
+        range: { start: 10, end: 20 },
+      })
+    })
+
+    it('parses a single #Lx line', () => {
+      expect(parseFileMention('@src/a.ts#L7')).toEqual({
+        path: 'src/a.ts',
+        dir: false,
+        range: { start: 7, end: 7 },
+      })
+    })
+
+    it('parses a range after a quoted path', () => {
+      expect(parseFileMention('@"my dir/a.ts"#L3-L4')).toEqual({
+        path: 'my dir/a.ts',
+        dir: false,
+        range: { start: 3, end: 4 },
+      })
+    })
+
+    it('keeps an inverted or out-of-bounds range as a literal path', () => {
+      expect(parseFileMention('@a.ts#L20-L10')).toEqual({ path: 'a.ts#L20-L10', dir: false })
+      expect(parseFileMention('@a.ts#L0')).toEqual({ path: 'a.ts#L0', dir: false })
+      expect(parseFileMention('@a.ts#L1-L201')).toEqual({ path: 'a.ts#L1-L201', dir: false })
+    })
+
+    it('returns null for a quoted token whose range is invalid', () => {
+      expect(parseFileMention('@"a b.ts"#L0')).toBeNull()
+    })
+
+    it('keeps a range on a directory marker (the host rejects it)', () => {
+      expect(parseFileMention('@src/#L2')).toEqual({
+        path: 'src',
+        dir: true,
+        range: { start: 2, end: 2 },
+      })
+    })
+  })
 })
 
 describe('format/parse round-trip', () => {

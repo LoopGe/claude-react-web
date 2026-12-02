@@ -17,7 +17,7 @@ import {
   type PluginMentionResolveResult,
 } from '../shared/app-plugins/mention-sources.js'
 import type { MentionsCandidatesParams, MentionsResolveParams } from '../shared/app-plugins/rpc-protocol.js'
-import { escapeUntrusted, type ContextGroup } from './mention-context.js'
+import { escapeUntrusted, fitLines, utf8Bytes, type ContextGroup } from './mention-context.js'
 import type { FamilyBuild, MentionPipelineContext, PayloadFamily } from './mention-pipeline.js'
 
 /** Per-ref and per-message excerpt caps for plugin text (contract §2). */
@@ -25,8 +25,6 @@ export const PLUGIN_MENTION_REF_MAX_BYTES = MENTION_SOURCE_LIMITS.textBytes
 export const PLUGIN_MENTION_TOTAL_MAX_BYTES = 32 * 1024
 /** Error notes are diagnostics, not content. */
 const ERROR_NOTE_MAX_CHARS = 160
-
-const encoder = new TextEncoder()
 
 export interface PluginMentionSourceRef extends PluginMentionSourceContribution {
   pluginId: string
@@ -37,10 +35,6 @@ export interface PluginMentionHost {
   sources(): PluginMentionSourceRef[]
   candidates(pluginId: string, params: MentionsCandidatesParams, signal?: AbortSignal): Promise<unknown>
   resolve(pluginId: string, params: MentionsResolveParams, signal?: AbortSignal): Promise<unknown>
-}
-
-function bytesOf(text: string): number {
-  return encoder.encode(text).length
 }
 
 function describeError(err: unknown): string {
@@ -135,7 +129,7 @@ async function buildPluginGroup(
       trimmed = true
       continue
     }
-    const bytes = bytesOf(kept.lines.join('\n'))
+    const bytes = utf8Bytes(kept.lines.join('\n'))
     total += bytes
     trimmed ||= kept.truncated
     snapshots.push({
@@ -152,30 +146,6 @@ async function buildPluginGroup(
     bytes: total,
     trimmed,
   }
-}
-
-/** Split at line boundaries and keep as many whole lines as fit `maxBytes`.
- *  A single over-long line is cut by chars rather than dropped. */
-function fitLines(text: string, maxBytes: number): { lines: string[]; truncated: boolean } {
-  const lines = text.split('\n')
-  const out: string[] = []
-  let used = 0
-  for (const line of lines) {
-    const lineBytes = bytesOf(line) + (out.length === 0 ? 0 : 1)
-    if (used + lineBytes <= maxBytes) {
-      out.push(line)
-      used += lineBytes
-      continue
-    }
-    if (out.length === 0) {
-      // The very first line is itself too long: cut it by chars.
-      let cut = line.length
-      while (cut > 0 && bytesOf(line.slice(0, cut)) > maxBytes) cut -= 1
-      if (cut > 0) out.push(line.slice(0, cut))
-    }
-    return { lines: out, truncated: true }
-  }
-  return { lines: out, truncated: false }
 }
 
 /** Candidate query for one source, validated and capped. Throws on a plugin

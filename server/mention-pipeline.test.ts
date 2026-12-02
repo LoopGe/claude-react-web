@@ -131,6 +131,6 @@ describe('action rewrite helpers', () => {
   })
 
   it('keeps payload families registry ordered', () => {
-    expect(payloadFamilies().map((f) => f.id)).toEqual(['session', 'url'])
+    expect(payloadFamilies().map((f) => f.id)).toEqual(['session', 'url', 'file'])
   })
 })

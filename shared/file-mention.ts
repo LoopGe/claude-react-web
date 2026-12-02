@@ -53,20 +53,87 @@ export function formatFileMention(path: string, isDir: boolean): string {
   return `@${/\s/.test(p) ? `"${p}"` : p}`
 }
 
+/** Inclusive 1-based line range on a file mention (`@src/a.ts#L10-L20`). */
+export interface FileMentionRange {
+  start: number
+  end: number
+}
+
+/** Ceiling on one ranged mention's span (`#L1-L200`). Bounded so a token
+ *  cannot ask the host to slice a whole file into the prompt; the server
+ *  budget trims further. */
+export const FILE_MENTION_RANGE_MAX_LINES = 200
+
+/** Parsed mention token. `range` is present only for the ranged form. */
+export interface ParsedFileMention {
+  path: string
+  dir: boolean
+  range?: FileMentionRange
+}
+
+/** `#Lx` / `#Lx-Ly` suffix, validated separately from the path grammar. */
+const RANGE_SUFFIX_SOURCE = '#L(\\d+)(?:-L(\\d+))?'
+
+function toRange(startRaw: string, endRaw: string | undefined): FileMentionRange | null {
+  const start = Number(startRaw)
+  const end = endRaw === undefined ? start : Number(endRaw)
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null
+  if (start < 1 || end < start) return null
+  if (end - start + 1 > FILE_MENTION_RANGE_MAX_LINES) return null
+  return { start, end }
+}
+
 /**
  * Inverse of {@link formatFileMention} for one matched token: accepts `@path`,
- * `@"quoted path"` and the trailing-`/` directory marker. Returns null for
- * anything that is not a mention. The path is normalized and the directory
- * marker stripped, so `parseFileMention(formatFileMention(p, d))` recovers the
- * canonical `p` and `d`.
+ * `@"quoted path"`, the trailing-`/` directory marker, and an optional
+ * `#Lx` / `#Lx-Ly` line range on either form. Returns null for anything that
+ * is not a mention. The path is normalized, the directory marker and the
+ * range suffix stripped, so `parseFileMention(formatFileMention(p, d))`
+ * recovers the canonical `p` and `d` — and a ranged token still names the file
+ * a click must open (`range` carries the slice).
+ *
+ * An INVALID range (`#L0`, `#L20-L10`, a span over the cap) is not a range:
+ * the unquoted form falls back to the literal path (it may name a real file
+ * containing `#L…`), the quoted form — whose grammar is closed by the closing
+ * quote — returns null so the text stays editable.
  */
-export function parseFileMention(token: string): { path: string; dir: boolean } | null {
-  const quoted = /^@"([^"\n]+)"$/.exec(token)
-  const inner = quoted !== null ? quoted[1] : /^@([^\s]+)$/.exec(token)?.[1]
+export function parseFileMention(token: string): ParsedFileMention | null {
+  const quoted = new RegExp(`^@"([^"\\n]+)"(?:${RANGE_SUFFIX_SOURCE})?$`).exec(token)
+  if (quoted !== null) {
+    let range: FileMentionRange | undefined
+    if (quoted[2] !== undefined) {
+      const candidate = toRange(quoted[2], quoted[3])
+      if (candidate === null) return null
+      range = candidate
+    }
+    const normalized = normalizeMentionPath(quoted[1]!)
+    const dir = normalized.endsWith('/')
+    return {
+      path: dir ? normalized.slice(0, -1) : normalized,
+      dir,
+      ...(range === undefined ? {} : { range }),
+    }
+  }
+
+  const inner = /^@([^\s]+)$/.exec(token)?.[1]
   if (inner === undefined) return null
-  const normalized = normalizeMentionPath(inner)
+  const suffix = new RegExp(`^(.+)${RANGE_SUFFIX_SOURCE}$`, 'u').exec(inner)
+  let range: FileMentionRange | undefined
+  let rawPath = inner
+  if (suffix !== null) {
+    const candidate = toRange(suffix[2]!, suffix[3])
+    if (candidate !== null) {
+      range = candidate
+      rawPath = suffix[1]!
+    }
+  }
+  const normalized = normalizeMentionPath(rawPath)
   const dir = normalized.endsWith('/')
-  return { path: dir ? normalized.slice(0, -1) : normalized, dir }
+  return {
+    path: dir ? normalized.slice(0, -1) : normalized,
+    dir,
+    ...(range === undefined ? {} : { range }),
+  }
 }
 
 // The DSH text matcher: a mention starts at a whitespace boundary (or string
