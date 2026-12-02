@@ -412,6 +412,24 @@ export function buildSessionRouter(
     return c.json({ sessions })
   })
 
+  // External transcripts the active importers can see (T0: Claude CLI
+  // directly on disk). Registered before /sessions/:id, like /resumable.
+  app.get('/sessions/importable', async (c) => {
+    const dir = c.req.query('dir') || undefined
+    return c.json(await sm.listImportableTranscripts({ dir }))
+  })
+
+  // Publish one scanned external transcript as a native session. The body
+  // carries only an importer id + opaque ref; no path crosses this boundary.
+  app.post('/sessions/import', async (c) => {
+    const body = await safeJson<{ importerId?: unknown; ref?: unknown }>(c.req)
+    if (typeof body.importerId !== 'string' || !body.importerId || typeof body.ref !== 'string' || !body.ref) {
+      return c.json({ error: 'importerId and ref are required' }, 400)
+    }
+    const result = await sm.importTranscript({ importerId: body.importerId, ref: body.ref })
+    return c.json(result, result.ok ? 200 : 409)
+  })
+
   // Get session info
   app.get('/sessions/:id', (c) => {
     const id = c.req.param('id')

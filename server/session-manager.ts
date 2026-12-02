@@ -182,6 +182,11 @@ import { readTurnAnchorsFromDisk } from './history-reader.js'
 import { createDefaultProviders } from './providers/default-providers.js'
 import type { AgentProvider, ProviderCapabilities, ProviderCompactSeed, ProviderInterruptReceipt, ProviderSessionHandle, SupplementOutcome } from './providers/types.js'
 import { resolveMemoryRoots } from './providers/native-host-auto-memory.js'
+import { TranscriptImporterRegistry } from './transcript-importers/registry.js'
+import { createClaudeCliImporter } from './transcript-importers/claude-cli.js'
+import { publishTranscriptLog } from './transcript-importers/publish.js'
+import type { ImportableTranscriptsResponse, TranscriptImportResponse } from '../shared/transcript-importers.js'
+import { hasNativeSessionLog, loadNativeSessionLog } from './providers/native/session-log/log.js'
 import { findRanges } from '../shared/search/match.js'
 import { extractMessageSearchSegments } from '../shared/search/extract.js'
 import { countMessageSearchMatches, locateMessageSearchMatch } from '../shared/search/segments.js'
@@ -1128,6 +1133,8 @@ export class SessionManager {
     return this.defaultProviderOverride ?? effectiveDefaultProvider()
   }
   private globalSubscribers = new Map<string, GlobalSubscriber>()
+  /** Host-owned transcript importer registry (T0: Claude CLI only). */
+  private readonly transcriptImporters = new TranscriptImporterRegistry()
   /** Replacement sessions whose provider seed is not durable yet. They stay
    * out of the store, visible lists and every global frame until published. */
   private readonly deferredPublications = new Map<string, {
@@ -1316,6 +1323,7 @@ export class SessionManager {
       taskOutputStore: this.taskOutputStore,
     })
     this.defaultProviderOverride = opts.defaultProvider
+    this.transcriptImporters.register(createClaudeCliImporter())
     // Stuck-session monitor — periodic GC tick with auto-interrupt.
     // `unload` is a class method so it's always available via `this`.
     // The deps arrow captures `this` so the callback stays bound.
@@ -11392,6 +11400,103 @@ export class SessionManager {
     }
     mapped.sort((a, b) => b.lastModified - a.lastModified)
     return mapped
+  }
+
+  /** List external transcripts the active host importers can see. T0 has one
+   *  first-party adapter (Claude CLI); rows carry an opaque ref and never a
+   *  filesystem path. Per-importer failures are returned as diagnostics. */
+  async listImportableTranscripts(opts?: { dir?: string }): Promise<ImportableTranscriptsResponse> {
+    const scanned = await this.transcriptImporters.scan({ cwd: opts?.dir })
+    if (!this.store) return scanned
+    // A row this app already knows is not importable (the native log is the
+    // successor). Dedupe by source id and let the native/sidebar row win.
+    return {
+      ...scanned,
+      sessions: scanned.sessions.filter((s) => !this.store?.get(s.sourceId) && !this.sessions.has(s.sourceId)),
+    }
+  }
+
+  /** Native-log presence/completeness for an import target. A torn log is
+   *  reportable as `hasLog` without a complete event count, which is exactly
+   *  the case the publisher may rebuild from an intact external source. */
+  private async nativeImportState(id: string): Promise<{ hasLog: boolean; completeEvents?: number }> {
+    const stateDir = this.store?.getDir() ?? ''
+    const hasLog = await hasNativeSessionLog(stateDir, id)
+    if (!hasLog) return { hasLog: false }
+    try {
+      const snapshot = await loadNativeSessionLog(stateDir, id)
+      if (snapshot && snapshot.totalBytes === snapshot.completeBytes) {
+        return { hasLog: true, completeEvents: snapshot.neutralEvents?.length ?? 0 }
+      }
+    } catch {
+      // corrupt/torn log: hasLog stays true, completeEvents stays undefined.
+    }
+    return { hasLog: true }
+  }
+
+  /** Import one scanned external transcript as a native v3 session.
+   *
+   *  The importer only proposes events; this method owns identity, collision
+   *  checks, validation/publication and meta commit. The per-id op lock keeps
+   *  two concurrent imports from racing the same target. A source changed
+   *  after scan is refused by the registry's fresh stat. */
+  async importTranscript(input: { importerId: string; ref: string }): Promise<TranscriptImportResponse> {
+    const proposal = await this.transcriptImporters.import(input)
+    if (!proposal.ok) return proposal
+    const { targetId, cwd, title, updatedAt, events } = proposal
+    if (!isSafeSessionId(targetId)) return { ok: false, reason: `unsafe session id: ${targetId}` }
+    if (this.store?.get(targetId)) {
+      const state = await this.nativeImportState(targetId)
+      if (state.completeEvents !== undefined) {
+        return { ok: true, status: 'alreadyImported', sessionId: targetId, events: state.completeEvents }
+      }
+      // A torn native log may be rebuilt; a meta with no log at all is an
+      // existing session, not an import target.
+      if (!state.hasLog) return { ok: false, reason: `a session with id '${targetId}' already exists` }
+    }
+    return this.opLock.run(targetId, async () => {
+      // Re-check inside the lock: a create/resume may have won since the
+      // optimistic check above.
+      if (this.store?.get(targetId)) {
+        const state = await this.nativeImportState(targetId)
+        if (state.completeEvents !== undefined) {
+          return { ok: true, status: 'alreadyImported', sessionId: targetId, events: state.completeEvents }
+        }
+        if (!state.hasLog) return { ok: false, reason: `a session with id '${targetId}' already exists` }
+      }
+      if (!this.store) return { ok: false, reason: 'session store unavailable' }
+      const published = await publishTranscriptLog({
+        stateDir: this.store.getDir(),
+        id: targetId, cwd, events, tempSuffix: '.importing',
+      })
+      if (published.status === 'refused') return { ok: false, reason: published.reason }
+      const now = Date.now()
+      const meta = {
+        id: targetId,
+        provider: 'native',
+        createdAt: updatedAt || now,
+        lastActivityAt: updatedAt || now,
+        cwd,
+        ...(title ? { title } : {}),
+        messageCount: 0,
+        terminated: false,
+        // The source file's existence proves at least one completed turn; the
+        // native reader's no_data guard requires a non-null value.
+        lastTurnAt: updatedAt || now,
+        // Own-list semantics, matching adoptDiskSession: record the current
+        // global MCP set so a re-spawn carries this selection, not a future set.
+        mcpServerNames: Object.keys(this.mcpStore?.toSdkConfig() ?? {}),
+      }
+      this.store.upsert(meta)
+      const info = this.infoFromMeta(meta)
+      for (const sub of this.globalSubscribers.values()) sub.push({ kind: 'update', session: info })
+      return {
+        ok: true as const,
+        status: published.status === 'already' ? 'alreadyImported' as const : 'imported' as const,
+        sessionId: targetId,
+        events: events.length,
+      }
+    })
   }
   /** Total tool-permission requests currently pending across ALL live
    *  sessions. Derived at read time (metrics snapshot) instead of a
