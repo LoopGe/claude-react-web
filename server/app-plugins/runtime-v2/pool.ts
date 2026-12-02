@@ -16,9 +16,13 @@ import { InProcessPluginRuntime } from './runner.js'
 import type { AppPluginRecord } from '../../../shared/app-plugins/runtime-state.js'
 import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
 import type { PluginManifest } from '../../../shared/app-plugins/manifest.js'
+import { parseStatGridPayload, type StatGridPayload } from '../../../shared/app-plugins/widget.js'
 import type { SessionManager } from '../../session-manager.js'
 
 const log = createLogger('app-plugins:v2-pool')
+
+/** Same budget v1's `app.event` pipe enforced (300 notifications/minute). */
+const WIDGET_EVENTS_PER_MIN = 300
 
 export interface RuntimePoolOptions {
   stateDir: string
@@ -27,6 +31,45 @@ export interface RuntimePoolOptions {
   /** Activation threw. The manager records the error and disables the plugin. */
   onActivateError: (pluginId: string, err: Error) => void
   onLog?: (pluginId: string, line: string) => void
+  /** A plugin pushed a widget payload. The manager forwards it to the event
+   *  bus exactly like the v1 `app.event` notification. */
+  onWidgetEvent?: (pluginId: string, widgetId: string, payload: StatGridPayload) => void
+}
+
+/** Build the `ctx.widgets.update` sink for one activation.
+ *
+ *  Ownership + shape are checked here rather than trusted: `widgetId` must be
+ *  a widget this manifest declares, and the payload goes through the same
+ *  parser the v1 wire used. A bad push is dropped with a warn — a quota
+ *  poller must not crash because a typos'd widget id escaped. */
+export function createWidgetSink(
+  pluginId: string,
+  declaredWidgetIds: readonly string[],
+  emit: (pluginId: string, widgetId: string, payload: StatGridPayload) => void,
+): { update(widgetId: string, payload: StatGridPayload): void } {
+  const declared = new Set(declaredWidgetIds)
+  let stamps: number[] = []
+  return {
+    update(widgetId, payload) {
+      if (typeof widgetId !== 'string' || !declared.has(widgetId)) {
+        log.warn(`[${pluginId}] dropped widget event for undeclared widget '${String(widgetId)}'`)
+        return
+      }
+      const parsed = parseStatGridPayload(payload)
+      if (!parsed) {
+        log.warn(`[${pluginId}] dropped malformed stat-grid payload for '${widgetId}'`)
+        return
+      }
+      const now = Date.now()
+      stamps = stamps.filter((t) => now - t < 60_000)
+      if (stamps.length >= WIDGET_EVENTS_PER_MIN) {
+        log.warn(`[${pluginId}] widget event budget exhausted; dropping '${widgetId}'`)
+        return
+      }
+      stamps.push(now)
+      emit(pluginId, widgetId, parsed)
+    },
+  }
 }
 
 interface PoolEntry {
@@ -65,6 +108,11 @@ export class InProcessRuntimePool {
         configurationProps: manifest.contributes?.configuration?.properties,
         onLog: this.opts.onLog ? (line) => this.opts.onLog?.(record.id, line) : undefined,
       })
+      const widgets = createWidgetSink(
+        record.id,
+        manifest.contributes?.widgets?.map((w) => w.id) ?? [],
+        this.opts.onWidgetEvent ?? (() => {}),
+      )
       const runtime = new InProcessPluginRuntime({
         pluginId: record.id,
         servicePath,
@@ -72,7 +120,7 @@ export class InProcessRuntimePool {
         // the source module takes effect on the next activate. Store snapshots
         // never bust: their bytes are immutable until an update.
         bustCache: (record.source as { mode?: string }).mode === 'dev-linked',
-        createContext: (register) => ({ ...services, commands: { register } }),
+        createContext: (register) => ({ ...services, commands: { register }, widgets }),
       })
       await runtime.activate()
       const current = this.pool.get(record.id)

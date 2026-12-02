@@ -1,11 +1,11 @@
 {
-  "manifestVersion": 1,
+  "manifestVersion": 2,
   "id": "quota-monitor.claude-react-web",
   "name": "Quota Monitor",
   "description": "Queries API subscription quota / balance for Volcengine Ark, Zhipu, Kimi, MiniMax, ZenMux, OpenCode Go and generic relays, shown in the bottom-left widget.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "claude-react-web",
-  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^1.0.0", "node": ">=20" },
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },
   "runtime": { "service": "dist/service.mjs" },
   "activationEvents": ["onStartup"],
   "permissions": [

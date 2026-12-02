@@ -134,6 +134,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       sm: opts.sm,
       onActivated: (pluginId) => this.markActive(pluginId),
       onActivateError: (pluginId, err) => this.handleActivateError(pluginId, err),
+      onWidgetEvent: (pluginId, widgetId, payload) => this.bus.emitPluginEvent(pluginId, widgetId, payload),
     })
   }
 

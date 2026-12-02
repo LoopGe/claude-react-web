@@ -1,22 +1,22 @@
-// Quota Monitor plugin — background service.
+// Quota Monitor plugin — runtime v2 service module.
 //
-// Speaks the App Plugin JSON-RPC child protocol over stdio (newline-delimited
-// JSON-RPC 2.0), same pattern as plugins/system-stats. On activate it reads
-// its configuration, starts a self-scheduling poller that queries every
-// configured platform adapter and pushes a `stat-grid` widget payload per
-// refresh. The `check` command refreshes immediately and returns a markdown
-// quota table in a dialog.
+// Same job as before, without the JSON-RPC child: `activate(ctx)` reads its
+// configuration through `ctx.config`, starts a self-scheduling poller that
+// queries every configured platform adapter, and pushes a `stat-grid` widget
+// payload per refresh via `ctx.widgets.update`. The `check` command refreshes
+// immediately and returns a markdown quota table in a dialog.
 //
 // Network paths:
 //   - Built-in platforms (Volcengine / Zhipu / Kimi) go through the host's
-//     `network.fetch` broker, whose host allowlist is declared in the manifest.
-//   - The generic adapter reaches arbitrary user-supplied hosts via a DIRECT
-//     node fetch (the plugin is a trusted local program — see generic.ts).
+//     `ctx.network.fetch` broker, whose allowlist is declared in the manifest.
+//   - The generic + ZenMux adapters reach arbitrary user-supplied hosts via a
+//     DIRECT node fetch (the plugin is a trusted local program — see
+//     generic.ts). In-process that is not a privilege escalation: the plugin
+//     already shares the host's memory (design's trust model B).
 //
 // No `@claude-react-web/plugin-api` dependency — the runtime is hand-rolled
 // here like the other in-tree plugins; the SDK is a later migration target.
 
-import readline from 'node:readline'
 import { volcengineAdapter } from './volcengine.js'
 import { zhipuAdapter } from './zhipu.js'
 import { kimiAdapter } from './kimi.js'
@@ -37,28 +37,41 @@ import {
 const PLUGIN_ID = 'quota-monitor.claude-react-web'
 const WIDGET_ID = `${PLUGIN_ID}.overview`
 
-const rl = readline.createInterface({ input: process.stdin })
-let nextId = 1
-const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
-
-function send(msg: unknown): void {
-  process.stdout.write(JSON.stringify(msg) + '\n')
+/** The slice of the runtime-v2 `ctx` this plugin uses. Declared locally (not
+ *  imported from the host) so the plugin stays a standalone program. */
+interface ServiceCtx {
+  pluginId: string
+  config: { get(): Promise<Record<string, unknown>> }
+  network: {
+    fetch(params: {
+      url: string
+      method?: 'GET' | 'POST'
+      headers?: Record<string, string>
+      body?: string
+      timeoutMs?: number
+    }): Promise<unknown>
+  }
+  widgets: { update(widgetId: string, payload: unknown): void }
+  commands: {
+    register(
+      commandId: string,
+      handler: (context: { invocationId?: string }) => Promise<unknown>,
+    ): void
+  }
+  log?: { info(message: string): void; warn(message: string): void }
 }
 
-function callHost(method: string, params?: unknown): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const id = nextId++
-    pending.set(id, { resolve, reject })
-    send({ jsonrpc: '2.0', id, method, params })
-  })
-}
+/** The ctx for the current activation. `brokerHttp` is module-level (it backs
+ *  the adapter table), so it reads the context through this holder. */
+let ctx: ServiceCtx | null = null
 
 /** HttpClient backed by the host's audited network.fetch broker. */
 const brokerHttp: HttpClient = {
   request: async (opts: HttpRequestOptions): Promise<HttpResult> => {
-    const res = (await callHost('network.fetch', {
+    if (!ctx) throw new Error('quota-monitor is not activated')
+    const res = (await ctx.network.fetch({
       url: opts.url,
-      method: opts.method ?? 'GET',
+      method: (opts.method ?? 'GET') as 'GET' | 'POST',
       headers: opts.headers,
       body: opts.body,
       timeoutMs: opts.timeoutMs,
@@ -175,7 +188,7 @@ const ADAPTERS: Array<{ adapter: PlatformAdapter; http: HttpClient; tag(): strin
 
 let latest: Record<string, QuotaSnapshot> = {}
 let lastGood: Record<string, LastGoodSnapshot> = {}
-let polling = false
+let inFlight: Promise<void> | null = null
 let timer: NodeJS.Timeout | null = null
 let disposed = false
 let refreshMs = 0
@@ -270,11 +283,8 @@ async function emitWidget(): Promise<void> {
     const snap = latest[adapter.id]
     if (snap) snaps.push({ snap, tag: tag() })
   }
-  send({
-    jsonrpc: '2.0',
-    method: 'app.event',
-    params: { widgetId: WIDGET_ID, payload: snapshotToWidget(snaps) },
-  })
+  if (!ctx) return
+  ctx.widgets.update(WIDGET_ID, snapshotToWidget(snaps))
 }
 
 async function pollAdapter(entry: { adapter: PlatformAdapter; http: HttpClient; tag: () => string }): Promise<void> {
@@ -348,16 +358,22 @@ async function pollAdapter(entry: { adapter: PlatformAdapter; http: HttpClient; 
 }
 
 async function pollOnce(): Promise<void> {
-  if (polling || disposed) return
-  polling = true
-  try {
-    await Promise.all(ADAPTERS.map((entry) => pollAdapter(entry)))
-    await emitWidget()
-  } catch {
-    // Last line of defence — never let the poller crash the loop.
-  } finally {
-    polling = false
-  }
+  if (disposed) return
+  // Coalesce: a manual Check arriving during a poll waits for that cycle
+  // instead of returning with no data ("No quota data yet" while the first
+  // refresh is still in flight was a real race).
+  if (inFlight) return inFlight
+  inFlight = (async () => {
+    try {
+      await Promise.all(ADAPTERS.map((entry) => pollAdapter(entry)))
+      await emitWidget()
+    } catch {
+      // Last line of defence — never let the poller crash the loop.
+    } finally {
+      inFlight = null
+    }
+  })()
+  return inFlight
 }
 
 function startPoller(): void {
@@ -447,65 +463,46 @@ async function runCheckCommand(): Promise<unknown> {
   }
 }
 
-// ── JSON-RPC loop ─────────────────────────────────────────────────────
+// ── runtime v2 entry ──────────────────────────────────────────────────
 
-const handlers: Record<string, (params: unknown) => Promise<unknown>> = {
-  activate: async (params) => {
-    applyConfiguration((params as { configuration?: unknown })?.configuration)
-    disposed = false
-    latest = {}
-    lastGood = {}
-    startPoller()
-    void pollOnce()
-    return { ok: true }
-  },
-  deactivate: async () => {
-    disposed = true
-    if (timer) {
-      clearInterval(timer)
-      timer = null
-    }
-    return { ok: true }
-  },
-  executeCommand: async (params) => {
-    const p = params as { invocationId?: string }
-    const result = await runCheckCommand()
-    ;(result as { invocationId: string }).invocationId = p.invocationId ?? ''
-    return result
-  },
+/** Apply the host's configuration snapshot (full-key record, defaults already
+ *  applied by ConfigurationStore) to this plugin's config object. */
+async function activate(next: ServiceCtx): Promise<void> {
+  ctx = next
+  applyConfiguration(await next.config.get())
+  disposed = false
+  latest = {}
+  lastGood = {}
+  startPoller()
+  // First refresh is fire-and-forget: the widget shows "no data" until it
+  // lands, and a slow platform must not delay activation.
+  void pollOnce()
 }
 
-rl.on('line', (line) => {
-  let msg: {
-    jsonrpc?: string
-    id?: number
-    method?: string
-    params?: unknown
-    result?: unknown
-    error?: { message: string }
+/** Stop the poller and drop the ctx reference. The runtime drops the command
+ *  handler table on teardown, so there is nothing else to release. */
+export function deactivate(): void {
+  disposed = true
+  if (timer) {
+    clearInterval(timer)
+    timer = null
   }
-  try {
-    msg = JSON.parse(line) as typeof msg
-  } catch {
-    return
+  ctx = null
+}
+
+export function createCheckHandler(service: ServiceCtx) {
+  return async (context: { invocationId?: string }): Promise<unknown> => {
+    const result = (await runCheckCommand()) as { invocationId?: string }
+    result.invocationId = context?.invocationId ?? ''
+    return result
   }
-  if (!msg || msg.jsonrpc !== '2.0') return
-  if (msg.id != null && msg.method == null) {
-    const p = pending.get(msg.id)
-    if (!p) return
-    pending.delete(msg.id)
-    if (msg.error) p.reject(new Error(msg.error.message))
-    else p.resolve(msg.result)
-    return
-  }
-  if (msg.method && handlers[msg.method]) {
-    Promise.resolve(handlers[msg.method](msg.params)).then(
-      (result) => {
-        if (msg.id != null) send({ jsonrpc: '2.0', id: msg.id, result: result ?? null })
-      },
-      (err: Error) => {
-        if (msg.id != null) send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: err.message } })
-      },
-    )
-  }
-})
+}
+
+export default {
+  activate(next: ServiceCtx): Promise<void> {
+    // Local slug: the manager strips `<pluginId>.` before dispatch.
+    next.commands.register('check', createCheckHandler(next))
+    return activate(next)
+  },
+  deactivate,
+}

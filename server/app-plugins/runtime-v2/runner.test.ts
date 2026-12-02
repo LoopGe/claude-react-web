@@ -25,6 +25,7 @@ function baseCtx(pluginId: string, register: (id: string, h: unknown) => void): 
     git: { read: deny },
     network: { fetch: deny },
     commands: { register: register as PluginCtx['commands']['register'] },
+    widgets: { update: deny },
   }
 }
 

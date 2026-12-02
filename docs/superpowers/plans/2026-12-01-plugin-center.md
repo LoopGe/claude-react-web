@@ -127,7 +127,12 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
 - 1e **translator 迁移**（已完成）：`plugins/translator` 改 v2（`manifestVersion: 2`，`version 2.0.0`，服务端 `dist/service.mjs` 进程内 `activate` + `commands.register('translate', …)`，`ctx.storage` / `ctx.ai` 经 `hostCaller` 适配回 `translate.mjs` 的 `callHost` 形状）。
   - 偏差（有意，不是遗漏）：`translate` 弹层**仍由 host 的 `PluginCommandResultHost` 渲染**，没有搬进 `runtime.client`。原因：v2 客户端 bundle 是独立 ESM、由宿主 `fetch` 后 `import()`，拿不到 React，也拿不到 `invocationAnchors` / `useFloatingSurface` / `useOutsideMouseDown` 这套定位与焦点策略；1d 的 `PluginClientHostApi` 只有 `executeCommand` / `log`，没有 surface 挂载或结果渲染器注册。强行搬迁等于让插件自绘浮层，锚点跟随、降级居中、Esc/外部点击关闭全部要重做一遍。结论：把「客户端结果渲染器」留到 Phase 2 的 client surface（Panel/Chip 接线时一并设计），迁移阶段保持 host 渲染。
   - 顺带修的真问题：Retry（`_skipCache`）在 v1 里把「跳过读缓存」和「不写缓存」绑成同一开关，导致重试拿到的新译文永远不落缓存。现拆成 `useCache`（写）与 `skipCacheRead`（跳过读），重试重新问模型并刷新缓存。
-- 1f **其余内置插件迁 v2**（新增，原 1e 退役步骤的前置）：`system-stats`（v1，`dist/service.mjs` 736 KB 打包件，Windows PDH）与 `quota-monitor`（v1，`src/service.ts` 18 KB / `dist` 42 KB，七个供应商适配器）也必须迁 v2。证据：`plugins/app-plugins-marketplace.json` 的内置目录就是这三个；若只迁 translator 就把 v1 判 `incompatible`，等于内置功能少两个——这是用户可见回归，不能算 Phase 1 完成。
+- 1f **其余内置插件迁 v2**（已完成）：`system-stats` 与 `quota-monitor` 都改成 v2 服务模块。
+  - 新增 host 能力 `ctx.widgets.update(widgetId, payload)`（`runtime-v2/pool.ts` 的 `createWidgetSink`）：这是 v1 `app.event` 的 typed 替代，校验 widgetId 必须是本 manifest `contributes.widgets` 声明过的、payload 过 `parseStatGridPayload`、每插件 300 次/分钟；manager 把事件转发到同一条 `bus.emitPluginEvent`，所以 WS 帧、快照回放、客户端渲染全部不需要改。
+  - `quota-monitor`：`activate(ctx)` 从 `ctx.config.get()` 读配置，`brokerHttp` 改为走 `ctx.network.fetch`（manifest 的 hosts allowlist 仍由 `NetworkBroker` 执行）；`check` 命令注册在本地 slug；顺带修了并发竞态——手动 Check 撞上正在进行的首轮 poll 时会返回「No quota data yet」，现在 `pollOnce` 用 in-flight promise 合并，等待该轮结束。
+  - `system-stats`：同样接 `ctx.widgets.update`；抽出 `createSystemStatsService(collectOverride?)` 测试缝，硬件探针（`collect`/`pdh`/`sensor-cache`）仍由各自的注入式测试覆盖，service 测试只验「config 合并 → sampler → widgets」。
+  - 证据：`plugins/app-plugins-marketplace.json` 的三个内置插件现在全部 `manifestVersion: 2` 且 `pluginApi ^2.0.0`。
+
 - 1g **子进程运行时退役**（原 1e 后半）：前置 = 1f 完成且三个内置插件都在 v2 上跑过。之后 `plugin-process-manager` / `plugin-process` / `rpc-peer` 删除（保留 `shared/app-plugins/rpc-protocol.ts` 一版以防第三方 v1 插件，标注 deprecated）；v1 manifest 在加载器处直接判 `incompatible`，文案指向迁移文档；`host/host-api.ts` 与 `session-plugin-subscription` 的 RPC 面随之下线（`runtime-v2/host-services.ts` 已复用同一批适配器，不重复实现）。
 
 验收（逐条可测）：
@@ -137,7 +142,7 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
 - 无 `acceptTrust` 的 install 返回 400，且磁盘零变化；
 - inspect 与 install 之间改一个字节 → 409；
 - translator 以 v2 进程内激活跑通 `translate`（弹层仍由 host 渲染，见 1e 偏差），enable/disable 不进 v1 子进程池；
-- 三个内置插件（translator / system-stats / quota-monitor）都在 v2 池里跑过一条命令，才允许删 v1 运行时；
+- 三个内置插件（translator / system-stats / quota-monitor）都在 v2 池里激活过：有命令的跑通一条命令，有 widget 的推送过一次 payload，才允许删 v1 运行时；
 - v1 manifest 加载 → `incompatible`，错误文案指向迁移文档；
 - 旧记录（指源目录）能启动、能修复、不丢权限授予。
 

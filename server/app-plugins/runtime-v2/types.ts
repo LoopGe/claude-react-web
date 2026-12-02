@@ -12,6 +12,7 @@
 
 import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
+import type { StatGridPayload } from '../../../shared/app-plugins/widget.js'
 
 export interface PluginLogger {
   info(message: string): void
@@ -78,6 +79,12 @@ export interface PluginCtx {
    *  (`contributes.commands[].id`). A second registration of the same id is
    *  rejected so a buggy double-activate cannot silently swap implementations. */
   commands: { register(commandId: string, handler: PluginCommandHandler): void }
+  /** Push a `stat-grid` payload for a widget this manifest declares
+   *  (`contributes.widgets[]`). This replaces v1's `app.event` notification:
+   *  same payload shape, but scoped + rate-limited by the host instead of
+   *  validated on a JSON-RPC wire. Invalid id / payload / over-budget is
+   *  dropped with a warn (v1 dropped silently; a poller must not crash). */
+  widgets: { update(widgetId: string, payload: StatGridPayload): void }
 }
 
 /** A command handler runs inside the host process. `api.signal` aborts when

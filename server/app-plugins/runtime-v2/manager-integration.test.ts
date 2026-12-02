@@ -8,7 +8,7 @@ import type { SessionManager } from '../../session-manager.js'
 
 const smStub = {} as unknown as SessionManager
 
-function buildV2PluginDir(root: string, id: string, serviceBody: string): string {
+function buildV2PluginDir(root: string, id: string, serviceBody: string, widgets: unknown[] = []): string {
   const dir = join(root, id.replace(/\./g, '_'))
   mkdirSync(join(dir, 'dist'), { recursive: true })
   writeFileSync(join(dir, 'dist', 'service.mjs'), serviceBody)
@@ -26,6 +26,7 @@ function buildV2PluginDir(root: string, id: string, serviceBody: string): string
         commands: [{ id: 'run', title: 'Run' }],
         contextMenus: [],
         actions: [],
+        widgets,
         configuration: { properties: [] },
       },
     }),
@@ -119,5 +120,56 @@ describe('AppPluginManager — runtime v2 routing', () => {
     })
     await manager.disable(id)
     expect(existsSync(join(stateDir, 'app-plugins', 'data', id, 'deactivated.txt'))).toBe(true)
+  })
+
+  it('keeps widget pushes scoped to declared widgets and forwards them to the bus', async () => {
+    const id = 'com.example.v2widget'
+    const dir = buildV2PluginDir(
+      stateDir,
+      id,
+      `export default {
+        activate(ctx) {
+          const values = [{ id: 'cpu', label: 'CPU', value: '12%' }]
+          ctx.widgets.update('${id}.overview', { values })
+          ctx.widgets.update('com.example.someone-else.overview', { values })
+          ctx.commands.register('run', (c) => ({ type: 'none', invocationId: c.invocationId }))
+        },
+      }`,
+      [{ id: `${id}.overview`, location: 'global.bottomLeft', kind: 'stat-grid' }],
+    )
+    // Subscribe BEFORE activating: the widget push happens during activate().
+    const sub = manager.subscribeAppPlugins()
+    const iter = sub.iterable[Symbol.asyncIterator]()
+    try {
+      // Snapshot event first (empty list at subscribe time).
+      await iter.next()
+
+      await manager.install({ type: 'local', path: dir })
+      await manager.enable(id)
+      await manager.executeCommand({
+        pluginId: id,
+        commandId: 'run',
+        context: { invocationId: 'x', commandId: 'run', invokedAt: 1, source: 'global' },
+      })
+
+      const events: Array<{ kind: string; pluginId?: string; widgetId?: string; payload?: unknown }> = []
+      while (events.length === 0) {
+        const next = await Promise.race([
+          iter.next(),
+          new Promise<{ done: true }>((r) => setTimeout(() => r({ done: true }), 3000)),
+        ])
+        if ('done' in next && next.done) break
+        const ev = (next as { value: unknown }).value as { kind: string; pluginId?: string; widgetId?: string; payload?: unknown }
+        if (ev.kind === 'plugin-event') events.push(ev)
+      }
+
+      // The undeclared widget id was dropped, so exactly one event survived.
+      expect(events).toHaveLength(1)
+      expect(events[0].pluginId).toBe(id)
+      expect(events[0].widgetId).toBe(`${id}.overview`)
+      expect(events[0].payload).toEqual({ values: [{ id: 'cpu', label: 'CPU', value: '12%' }] })
+    } finally {
+      sub.unsubscribe()
+    }
   })
 })
