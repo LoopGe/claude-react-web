@@ -25,6 +25,8 @@ import { loadManifest, resolvePluginDir } from './manifest-loader.js'
 import { AppPluginMarketplaceStore } from './marketplace-store.js'
 import { pluginDirInClone } from './marketplace-parser.js'
 import { PluginProcessManager } from './plugin-process-manager.js'
+import { InProcessRuntimePool } from './runtime-v2/pool.js'
+import { PluginRuntimeError } from './runtime-v2/types.js'
 import { ConfigurationStore } from './configuration-store.js'
 import { newInvocationId } from './rpc-peer.js'
 import { diffPermissions, normalisePermissions, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
@@ -97,6 +99,10 @@ export class AppPluginManager implements AppPluginBroadcaster {
   private readonly contributions = new ContributionRegistry()
   private readonly bus = new AppPluginEventBus()
   private readonly pm: PluginProcessManager
+  /** Runtime v2 pool — in-process service modules (manifestVersion 2 with
+   *  `runtime.service`). Coexists with `pm`: a record is routed to exactly one
+   *  of the two by `isRuntimeV2(record)`. */
+  private readonly pmV2: InProcessRuntimePool
   /** In-flight commands keyed by invocationId, for cancel-on-session-cleared
    *  and cancel-on-disable. Carries pluginId so cancellation can be scoped
    *  to the plugin being torn down (not every plugin's commands). */
@@ -123,6 +129,50 @@ export class AppPluginManager implements AppPluginBroadcaster {
       onActivated: (pluginId) => this.markActive(pluginId),
       onEvent: (pluginId, widgetId, payload) => this.bus.emitPluginEvent(pluginId, widgetId, payload),
     })
+    this.pmV2 = new InProcessRuntimePool({
+      stateDir: this.stateDir,
+      sm: opts.sm,
+      onActivated: (pluginId) => this.markActive(pluginId),
+      onActivateError: (pluginId, err) => this.handleActivateError(pluginId, err),
+    })
+  }
+
+  /** A record uses the in-process runtime iff its manifest is v2 AND declares
+   *  a service entry. A v2 client-only manifest has no server runtime. */
+  private isRuntimeV2(record: AppPluginRecord): boolean {
+    const manifest = record.manifest as PluginManifest | undefined
+    return manifest?.manifestVersion === 2 && !!manifest.runtime?.service
+  }
+
+  /** Activation failure in the in-process runtime: record the error and
+   *  auto-disable. There is no crash loop to quarantine — the manager stops
+   *  retrying immediately, and the error stays on the record (`lastError`) so
+   *  the settings page can show it and offer a manual re-enable. */
+  private handleActivateError(pluginId: string, err: Error): void {
+    const record = this.store.get(pluginId)
+    if (!record || !record.enabled) return
+    if (!canTransition(record.runtimeState, 'disabled')) return
+    const next = this.transition({ ...record, enabled: false, lastError: err.message }, 'disabled', err.message)
+    this.store.upsert(next)
+    void this.store.flush().catch((e) => log.warn(`activate-error flush: ${(e as Error).message}`))
+    this.contributions.unregister(pluginId)
+    this.refreshSnapshot()
+    this.broadcastChanged(next)
+    log.warn(`[${pluginId}] activation failed, disabled: ${err.message}`)
+  }
+
+  /** Activate whichever runtime this record uses. The v1 pool returns the
+   *  subprocess; callers that only need "is it up now" use this wrapper. */
+  private async activateRuntime(record: AppPluginRecord): Promise<void> {
+    if (this.isRuntimeV2(record)) await this.pmV2.ensureActive(record)
+    else await this.pm.ensureActive(record)
+  }
+
+  /** Deactivate whichever runtime is live. Both pools are addressed: an id
+   *  only ever has an entry in one of them, and the other is a no-op. */
+  private async deactivateRuntime(id: string, reason: 'disable' | 'uninstall' | 'shutdown' | 'reload'): Promise<void> {
+    await this.pm.deactivate(id, reason).catch((err) => log.warn(`[${id}] deactivate: ${(err as Error).message}`))
+    await this.pmV2.deactivate(id, reason).catch((err) => log.warn(`[${id}] deactivate v2: ${(err as Error).message}`))
   }
 
   /** Transition a plugin inactive → active after its subprocess activated.
@@ -191,7 +241,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       const manifest = record.manifest as PluginManifest | undefined
       if (!manifest?.activationEvents?.includes('onStartup')) continue
       try {
-        await this.pm.ensureActive(record)
+        await this.activateRuntime(record)
         log.info(`[${record.id}] activated onStartup`)
       } catch (err) {
         log.warn(`[${record.id}] onStartup activation failed: ${(err as Error).message}`)
@@ -513,7 +563,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // landing while activation is in flight.
     const manifest = next.manifest as PluginManifest | undefined
     if (manifest?.activationEvents?.includes('onStartup')) {
-      void this.pm.ensureActive(next).catch((err) =>
+      void this.activateRuntime(next).catch((err) =>
         log.warn(`[${id}] onStartup activation after enable failed: ${(err as Error).message}`),
       )
     }
@@ -528,7 +578,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // (5s) then kill. In-flight command results are discarded as
     // CommandError('disabled').
     this.cancelPluginCommands(id, 'disabled')
-    await this.pm.deactivate(id, 'disable').catch((err) => log.warn(`[${id}] deactivate: ${(err as Error).message}`))
+    await this.deactivateRuntime(id, 'disable')
     const next = this.transition({ ...record, enabled: false }, 'disabled', undefined)
     this.store.upsert(next)
     await this.store.flush()
@@ -544,6 +594,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     const record = this.requireRecord(id)
     this.cancelPluginCommands(id, 'disabled')
     await this.pm.kill(id).catch((err) => log.warn(`[${id}] kill: ${(err as Error).message}`))
+    await this.pmV2.kill(id).catch((err) => log.warn(`[${id}] kill v2: ${(err as Error).message}`))
     this.contributions.unregister(id)
     this.bus.clearPluginEvents(id)
     this.store.remove(id)
@@ -613,6 +664,17 @@ export class AppPluginManager implements AppPluginBroadcaster {
     }
 
     try {
+      if (this.isRuntimeV2(record)) {
+        // In-process: the abort signal IS the cancel channel; there is no
+        // subprocess to notify, so no `entry.proc` wiring. v2 command ids are
+        // authored as local slugs (`run`); the HTTP route carries the qualified
+        // `<pluginId>.run` form — strip the prefix for the registration lookup.
+        const runtime = await this.pmV2.ensureActive(record)
+        const commandId = req.commandId.startsWith(`${record.id}.`)
+          ? req.commandId.slice(record.id.length + 1)
+          : req.commandId
+        return await runtime.executeCommand(commandId, context, controller.signal)
+      }
       const proc = await this.pm.ensureActive(record)
       entry.proc = proc
       // Wire the host-side abort to a best-effort cancel notification so the
@@ -698,7 +760,11 @@ export class AppPluginManager implements AppPluginBroadcaster {
       // Anchor to host-generated message prefixes so a benign error containing
       // "exited" (e.g. a plugin returning "user exited the flow") isn't
       // misclassified as a crash.
-      if (/^rpc call .* timed out/.test(msg)) code = 'command-timeout'
+      if (err instanceof PluginRuntimeError) {
+        if (err.code === 'timeout') code = 'command-timeout'
+        else if (err.code === 'not-active' || err.code === 'no-activate') code = 'plugin-crashed'
+        else if (/cancelled/.test(msg)) code = 'command-cancelled'
+      } else if (/^rpc call .* timed out/.test(msg)) code = 'command-timeout'
       else if (/^rpc call .* cancelled/.test(msg)) code = 'command-cancelled'
       else if (/^plugin process exited/.test(msg) || /spawn|ENOENT/.test(msg)) code = 'plugin-crashed'
       else if (/^permission denied/.test(msg)) code = 'permission-denied'
@@ -753,16 +819,16 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // teardown-race check covers a disable landing during the re-spawn). Reload
     // failures are logged, never surfaced: the value is persisted and will be
     // picked up on the next enable/startup either way.
-    const running = this.pm.get(id) ?? (await this.pm.waitForActive(id))
+    const running = this.pm.get(id) ?? this.pmV2.get(id) ?? (await this.pmV2.waitForActive(id)) ?? (await this.pm.waitForActive(id))
     if (running) {
       // Cancel in-flight commands with a typed code so a reload that tears the
       // subprocess down doesn't surface as a misleading `plugin-crashed`.
       this.cancelPluginCommands(id, 'command-cancelled')
-      await this.pm.deactivate(id, 'reload')
+      await this.deactivateRuntime(id, 'reload')
       const live = this.store.get(id)
       if (live?.enabled) {
         try {
-          await this.pm.ensureActive(live)
+          await this.activateRuntime(live)
         } catch (err) {
           log.warn(`[${id}] reload after configuration change failed: ${(err as Error).message}`)
         }
@@ -799,6 +865,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // immediately (no re-activate needed). Fire-and-forget — refreshGrants
     // awaits any in-flight activation, which we don't want to block setPermissions on.
     void this.pm.refreshGrants(id, permissions).catch(() => {})
+    this.pmV2.refreshGrants(id, permissions)
     this.refreshSnapshot()
     this.broadcastChanged(next)
   }
@@ -818,6 +885,11 @@ export class AppPluginManager implements AppPluginBroadcaster {
       await this.pm.shutdown()
     } catch (err) {
       log.warn(`subprocess shutdown error: ${(err as Error).message}`)
+    }
+    try {
+      await this.pmV2.shutdown()
+    } catch (err) {
+      log.warn(`in-process runtime shutdown error: ${(err as Error).message}`)
     }
     try {
       await this.store.flush()

@@ -1,0 +1,156 @@
+// Runtime v2 host services — the eight adapters behind `ctx`.
+//
+// These are the SAME adapters the v1 JSON-RPC Host API uses (StorageService,
+// SecretsService, ConfigurationStore, NetworkBroker, AiBroker, GitAdapter,
+// WorkspaceAdapter, SessionManager reads). Runtime v2 removes the wire, not
+// the permission checks: every method that needs a grant asserts it first.
+//
+// IMPORTANT: in-process plugins share the host's memory and event loop. These
+// checks are consent UX and guard rails, NOT a sandbox. Do not describe them
+// as a security boundary anywhere.
+
+import { createLogger } from '../../log.js'
+import { PermissionChecker } from '../permission-manager.js'
+import { StorageService } from '../storage-service.js'
+import { SecretsService } from '../secrets-service.js'
+import { ConfigurationStore } from '../configuration-store.js'
+import { NetworkBroker } from '../host/network-broker.js'
+import { AiBroker } from '../host/ai-broker.js'
+import { GitAdapter } from '../host/git-adapter.js'
+import { WorkspaceAdapter } from '../host/workspace-adapter.js'
+import type { SessionManager } from '../../session-manager.js'
+import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
+import type { PluginConfigurationProperty } from '../../../shared/app-plugins/contributions.js'
+import type { PluginCtx } from './types.js'
+
+export interface HostServiceInput {
+  pluginId: string
+  dataDir: string
+  stateDir: string
+  grants: NormalisedPermission[]
+  sm: SessionManager
+  configurationProps?: PluginConfigurationProperty[]
+  /** Rate-limited sink for plugin log lines (same cap as v1 stderr). */
+  onLog?: (line: string) => void
+}
+
+export interface HostServiceBundle {
+  /** Services minus `commands`, which the runner supplies per activation. */
+  services: Omit<PluginCtx, 'commands'>
+  checker: PermissionChecker
+}
+
+export function createHostServices(input: HostServiceInput): HostServiceBundle {
+  const checker = new PermissionChecker(input.pluginId, input.grants)
+  const storage = new StorageService(input.pluginId, input.dataDir)
+  const secrets = new SecretsService(input.pluginId, input.stateDir)
+  const config = new ConfigurationStore(input.pluginId, input.dataDir)
+  const network = new NetworkBroker(checker)
+  const ai = new AiBroker(checker, (id) => input.sm.auxTargetFor(id, 'pluginAi'))
+  const git = new GitAdapter(checker)
+  const workspace = new WorkspaceAdapter(checker)
+  const pluginLog = createLogger(`plugin:${input.pluginId}`)
+
+  const cwdOf = (sessionId: string): string => {
+    const s = (input.sm as unknown as { get(id: string): { cwd?: string } | undefined }).get(sessionId)
+    if (!s || !s.cwd) throw new Error(`session not found or has no cwd: ${sessionId}`)
+    return s.cwd
+  }
+
+  const emitLog = (level: 'info' | 'warn' | 'error' | 'debug', message: string): void => {
+    const line = `[${level}] ${message}`
+    if (input.onLog) input.onLog(line)
+    else pluginLog[level](message)
+  }
+
+  const services: Omit<PluginCtx, 'commands'> = {
+    pluginId: input.pluginId,
+    dataDir: input.dataDir,
+    log: {
+      info: (m) => emitLog('info', m),
+      warn: (m) => emitLog('warn', m),
+      error: (m) => emitLog('error', m),
+      debug: (m) => emitLog('debug', m),
+    },
+    ai: {
+      request: async (params) => {
+        return ai.request(params as unknown as Parameters<typeof ai.request>[0])
+      },
+    },
+    storage: {
+      get: async (scope, key) => {
+        checker.assert('storage')
+        return storage.get(scope, key)
+      },
+      set: async (scope, key, value) => {
+        checker.assert('storage')
+        return storage.set(scope, key, value)
+      },
+      delete: async (scope, key) => {
+        checker.assert('storage')
+        return storage.delete(scope, key)
+      },
+    },
+    secrets: {
+      get: async (key) => {
+        checker.assert('secrets.read')
+        return secrets.get(key)
+      },
+      set: async (key, value) => {
+        checker.assert('secrets.write')
+        return secrets.set(key, value)
+      },
+    },
+    config: {
+      // No grant: a plugin may only read its OWN declared config.
+      get: async () => config.get(input.configurationProps ?? []),
+    },
+    session: {
+      read: async (sessionId) => {
+        checker.assert('sessions.read')
+        const s = (input.sm as unknown as {
+          get(id: string): { provider?: string; cwd?: string; model?: string } | undefined
+        }).get(sessionId)
+        if (!s) return null
+        return { provider: s.provider ?? 'claude', cwd: s.cwd ?? '', model: s.model }
+      },
+      send: async (sessionId, text) => {
+        checker.assert('sessions.send')
+        if (typeof text !== 'string' || text.length === 0) throw new Error('text is required')
+        if (text.length > 20_000) throw new Error('text too long (max 20000 chars)')
+        await input.sm.send(sessionId, text)
+      },
+      interrupt: async (sessionId) => {
+        checker.assert('sessions.interrupt')
+        await input.sm.interrupt(sessionId)
+      },
+      list: async () => {
+        checker.assert('sessions.read')
+        return input.sm.listActivity()
+      },
+      contextUsage: async (sessionId) => {
+        checker.assert('sessions.read')
+        return input.sm.getCachedContextUsage(sessionId)
+      },
+      compact: async (sessionId) => {
+        checker.assert('sessions.compact')
+        const fresh = await input.sm.compact(sessionId)
+        return { ok: true as const, sessionId: fresh.id }
+      },
+    },
+    workspace: {
+      read: async (sessionId, path) => workspace.read(cwdOf(sessionId), path),
+      write: async (sessionId, path, content) => workspace.write(cwdOf(sessionId), path, content),
+    },
+    git: {
+      read: async (sessionId, op, opts) => git.read(op, cwdOf(sessionId), opts),
+    },
+    network: {
+      fetch: async (params) => {
+        return network.fetch(params as unknown as Parameters<typeof network.fetch>[0])
+      },
+    },
+  }
+
+  return { services, checker }
+}
