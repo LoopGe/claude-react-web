@@ -226,14 +226,14 @@ describe('updateToolIndexMirror: plan approval/rejection/content', () => {
     expect(m.planStatus.get('tu_plan')).toBe('approved')
   })
 
-  it('flips planStatus to rejected when the tool_result denies', () => {
+  it('flips planStatus to dismissed when the tool_result denies', () => {
     let m = fresh()
     m = updateToolIndexMirror(m, planStart('tu_plan'))
     m = updateToolIndexMirror(
       m,
       user([toolResult('tu_plan', { content: 'User chose to keep planning.' })], 'u-1'),
     )
-    expect(m.planStatus.get('tu_plan')).toBe('rejected')
+    expect(m.planStatus.get('tu_plan')).toBe('dismissed')
   })
 
   it('captures plan content from the "## Approved Plan:" section of an approving result', () => {
@@ -462,11 +462,11 @@ describe('applyPermissionResolved: pid cleanup + plan/question side effects', ()
     expect(state.mirror.planStatus.get('plan-1')).toBe('approved')
   })
 
-  it('flips an existing plan to rejected on a deny decision', () => {
+  it('flips an existing plan to dismissed on a deny decision', () => {
     let state = seedPlan(freshState(), 'plan-1')
     state = seedPid(state, 'pid-1', 'plan-1')
     state = applyPermissionResolved(state, 'pid-1', { behavior: 'deny', persisted: false })
-    expect(state.mirror.planStatus.get('plan-1')).toBe('rejected')
+    expect(state.mirror.planStatus.get('plan-1')).toBe('dismissed')
   })
 
   it('parses the JSON answers payload from decision.message into questionAnswers', () => {

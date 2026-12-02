@@ -95,7 +95,7 @@ describe('AgentDefinitionStore', () => {
   })
 
   it('accepts every SDK permissionMode including dontAsk and auto', () => {
-    for (const pm of ['default', 'acceptEdits', 'bypassPermissions', 'plan', 'dontAsk', 'auto']) {
+    for (const pm of ['default', 'acceptEdits', 'bypassPermissions', 'dontAsk', 'auto']) {
       const def = coerceStoredAgentDefinition(baseDef({ permissionMode: pm }))
       expect(def, `permissionMode=${pm}`).not.toBeNull()
       expect(def?.permissionMode).toBe(pm)
@@ -103,7 +103,7 @@ describe('AgentDefinitionStore', () => {
   })
 
   it('strips an illegal permissionMode but keeps the agent (no silent drop)', () => {
-    for (const pm of ['disabled', 'everything', 'manual']) {
+    for (const pm of ['disabled', 'everything', 'manual', 'plan']) {
       const def = coerceStoredAgentDefinition(baseDef({ permissionMode: pm }))
       expect(def, `permissionMode=${pm}`).not.toBeNull()
       expect(def, `permissionMode=${pm}`).not.toHaveProperty('permissionMode')
