@@ -33,16 +33,7 @@ jobs:
         run: npm run verify:agent-notes
 
       - name: Test
-        run: |
-          set +e
-          NO_COLOR=1 npm test 2>&1 | tee /tmp/test.log
-          code=${PIPESTATUS[0]}
-          grep -E '^ (FAIL|❯)|Tests  |Test Files  ' /tmp/test.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done
-          exit $code
-
-      - name: Test failure summary
-        if: failure()
-        run: tail -400 /tmp/test.log >> "$GITHUB_STEP_SUMMARY"
+        run: npm test
 
       - name: Build
         run: npm run build

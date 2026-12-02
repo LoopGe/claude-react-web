@@ -89,7 +89,7 @@
   height: 20px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-pill);
   background: var(--bg-elev-2);
   cursor: pointer;
   transition: background 120ms ease;
@@ -108,7 +108,7 @@
   left: 2px;
   width: 14px;
   height: 14px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--fg);
   transition: left 120ms ease;
 }
