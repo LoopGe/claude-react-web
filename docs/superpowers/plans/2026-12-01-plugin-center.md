@@ -150,8 +150,10 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
 
 ### Phase 2 — Plugin Center 页面
 
-- 2a **统一入口**：侧栏头部新增 `Plugins` 按钮（`src/App.tsx:5531-5539` 那排同级），打开新的 overlay `plugin-center`（D5 第一步），页面 `src/components/PluginCenter/`（新）。GlobalSettingsModal / SettingsPanel 里的 `MarketplaceTab`、`AppPluginsTab` 移出去，两个宿主各留一行「Open Plugin Center」深链（否则老路径全断）。
-- 2b **Installed / Discover 两页**：Installed 分 bundled 组（开关=启用/禁用）与第三方组（卡片：图标、标题、描述、版本、来源、开关、更新徽标、配置、移除二次确认、错误卡）；Discover 走既有 marketplace 目录（`marketplace-routes.ts:169`、`:189`）；每插件一张设置页（`settingsPages`），声明式 `configuration` 仍在，两者并在同一卡片内分层。
+- 2a **统一入口**（已完成）：侧栏头部新增 `Plugins` 按钮（`IconLayers`），打开新的 `PluginCenterModal`（`src/components/PluginCenter/`，lazy + `useExitPresence`），两个 pane：Installed / Discover。`AppPluginsTab` 增加 `showMarketplace` 开关，Plugin Center 的 Installed 不再内嵌市场区；Discover 直接复用 `AppPluginMarketplaceSection`。Global Settings 的 `app-plugins` tab 降级为一行「Open Plugin Center」深链（点按先关 Settings 再开 Center）；`AppPluginsTab` 的 `saveAllRef` 从 GlobalSettingsModal 的合并保存里摘出，改由 Plugin Center 自己的 Save 按钮 flush。
+  - 偏差（有意）：overlay union（D5）没有扩一个 `plugin-center` kind——这个入口是全局模态，不锚定某个 panel；塞进 per-panel union 反而要伪造 sessionId。等 Phase 3 做插件 panel 时再按 D5 放宽 union。
+  - 偏差（有意）：Claude 插件市场 `MarketplaceTab` 仍留在 Global Settings，等 2d 与 MCP 区一起收进 Plugin Center；本期只搬 App Plugins。
+- 2b **Installed / Discover 两页**（部分完成）：两页分离已落地；bundled 分组 / 第三方分组的卡片语言、每插件设置页（`settingsPages`）分层仍待做。
 - 2c **Add plugin**：inspect-first 对话框（D7）：git URL / 本地路径 → 展示 manifest 要点 + 权限清单 + 长描述 → 信任告知（全信任语义的原话，不能写成「沙箱内运行」）→ 安装日志 → 失败回滚 → 「立即启用」。
 - 2d **Claude 市场与 MCP 区**：复用同一套行/卡片语言，操作仍走各自路由；`MarketplaceUpdateButton` 的「Update = sync upstream」语义保持。
 - 2e **接线 `PluginContributionSlot`**：`chat.header`、`chat.composer`、`sidebar.footer` 三处真正挂上（今天是死代码）。顺带把 `sidebar.footer` 的样式与 `statusIndicators` 的角落位置定死（系统插件与插件贡献在同一角落，谁在上谁在下要有确定规则）。

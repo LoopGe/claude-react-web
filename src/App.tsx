@@ -75,7 +75,7 @@ import { DevTraceButton } from './components/DevTraceButton'
 import { ProfileSwitcher } from './components/ProfileSwitcher'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { BackgroundVideo } from './components/BackgroundVideo'
-import { IconSettings, IconBell, IconBellOff, IconMenu, IconSidebar, IconFolderSearch, IconChevronDown, IconChevronRight } from './components/icons/ToolIcons'
+import { IconSettings, IconBell, IconBellOff, IconMenu, IconSidebar, IconFolderSearch, IconChevronDown, IconChevronRight, IconLayers } from './components/icons/ToolIcons'
 import { useUpdateInfo } from './hooks/useUpdateInfo'
 import { useUpdateNag, nagDismissValueFor, writeNagDismiss } from './hooks/useUpdateNag'
 import type { UpdateDialogMode } from './components/UpdateDialog'
@@ -116,6 +116,7 @@ const CommandPalette = lazy(() => import('./components/CommandPalette').then((m)
 const ResumeSessionDialog = lazy(() => import('./components/session-list/ResumeSessionDialog').then((m) => ({ default: m.ResumeSessionDialog })))
 const ShortcutHelp = lazy(() => import('./components/ShortcutHelp').then((m) => ({ default: m.ShortcutHelp })))
 const GlobalSettingsModal = lazy(() => import('./components/GlobalSettingsModal').then((m) => ({ default: m.GlobalSettingsModal })))
+const PluginCenterModal = lazy(() => import('./components/PluginCenter/PluginCenterModal').then((m) => ({ default: m.PluginCenterModal })))
 const UpdateDialog = lazy(() => import('./components/UpdateDialog').then((m) => ({ default: m.UpdateDialog })))
 const SetupPage = lazy(() => import('./components/SetupPage').then((m) => ({ default: m.SetupPage })))
 const SnippetsManagerDialog = lazy(() => import('./components/SnippetsManagerDialog').then((m) => ({ default: m.SnippetsManagerDialog })))
@@ -476,6 +477,7 @@ export function App() {
   const [historyPanelOpen, setHistoryPanelOpen] = useState(false)
   const [messageJumpTarget, setMessageJumpTarget] = useState<MessageJumpTarget | null>(null)
   const [globalSettingsOpen, setGlobalSettingsOpen] = useState(false)
+  const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
   const [uploadsDialogOpen, setUploadsDialogOpen] = useState(false)
   // Operational errors and one-shot notifications go through the global
   // toast hub (mounted in main.tsx). Connection state (Reconnecting /
@@ -536,6 +538,7 @@ export function App() {
   // so the global modal's presence is gated off here.
   const resumeDialogPresence = useExitPresence(resumeDialogOpen && resumeTargetPanelId === null)
   const globalSettingsPresence = useExitPresence(globalSettingsOpen)
+  const pluginCenterPresence = useExitPresence(pluginCenterOpen)
   const uploadsDialogPresence = useExitPresence(uploadsDialogOpen)
   const snippetsManagerPresence = useExitPresence(showSnippetsManager)
   const helpPresence = useExitPresence(helpOpen)
@@ -3204,6 +3207,7 @@ export function App() {
     || resumeDialogOpen
     || helpOpen
     || globalSettingsOpen
+    || pluginCenterOpen
     || uploadsDialogOpen
     || structuredOpen
     || showSnippetsManager
@@ -5528,6 +5532,15 @@ export function App() {
                 no-op. Falls back to the first open panel when focus was
                 dropped (e.g. the focused session was deleted). */}
             <ResourcePreviewButton sessionId={focusedId ?? openIds[0] ?? null} />
+            <HoverHint label="Plugin Center" side="bottom" align="end">
+              <button
+                className="btn btn-icon"
+                onClick={() => setPluginCenterOpen(true)}
+                aria-label="Plugin Center"
+              >
+                <IconLayers size={16} />
+              </button>
+            </HoverHint>
             <HoverHint label="Global Settings" side="bottom" align="end">
               <button
                 className="btn btn-icon"
@@ -5826,6 +5839,16 @@ export function App() {
             versionsError={updateInfo.versionsError}
             onFetchVersions={updateInfo.fetchVersions}
             onOpenCurrentReleaseNotes={openCurrentReleaseNotes}
+            onOpenPluginCenter={() => { setGlobalSettingsOpen(false); setPluginCenterOpen(true) }}
+          />
+        </Suspense>
+      )}
+
+      {pluginCenterPresence.shouldRender && (
+        <Suspense fallback={null}>
+          <PluginCenterModal
+            open={pluginCenterOpen}
+            onClose={() => setPluginCenterOpen(false)}
           />
         </Suspense>
       )}

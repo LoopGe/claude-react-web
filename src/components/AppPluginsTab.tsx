@@ -24,7 +24,9 @@ import type { NormalisedPermission, AppPluginPermission, PermissionSpec } from '
 import { ALL_PERMISSIONS } from '../../shared/app-plugins/permissions.js'
 import type { PluginConfigurationProperty } from '../../shared/app-plugins/contributions.js'
 
-export function AppPluginsTab({ saveAllRef }: { saveAllRef?: MutableRefObject<(() => Promise<void>) | null> } = {}) {
+/** `showMarketplace` stays true for the legacy settings tab; the Plugin
+ *  Center renders discovery as its own tab and turns it off here. */
+export function AppPluginsTab({ saveAllRef, showMarketplace = true }: { saveAllRef?: MutableRefObject<(() => Promise<void>) | null>; showMarketplace?: boolean } = {}) {
   const { plugins, refresh } = usePluginRegistry()
   const [installPath, setInstallPath] = useState('')
   const [showDirPicker, setShowDirPicker] = useState(false)
@@ -105,7 +107,7 @@ export function AppPluginsTab({ saveAllRef }: { saveAllRef?: MutableRefObject<((
 
   return (
     <div className="settings-stack">
-      <AppPluginMarketplaceSection />
+      {showMarketplace && <AppPluginMarketplaceSection />}
 
       <section className="settings-group">
         <div className="settings-group-head">
