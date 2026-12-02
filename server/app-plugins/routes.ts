@@ -15,6 +15,7 @@ import type { AppPluginManager } from './app-plugin-manager.js'
 import type { InstallSource } from './app-plugin-manager.js'
 
 const ASSET_MAX_BYTES = 1024 * 1024 // 1 MB
+const CLIENT_BUNDLE_MAX_BYTES = 4 * 1024 * 1024 // 4 MB
 const ASSET_MIMES: Record<string, string> = {
   '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
@@ -100,6 +101,44 @@ export function buildAppPluginRouter(manager: AppPluginManager): Hono {
       context: body.context as never,
     })
     return c.json({ result })
+  })
+
+  // Client runtime bundle (runtime v2 `runtime.client`). This is full-trust
+  // code that executes in the app's own origin — the plugin has already been
+  // consented to, and this route is NOT a sandbox. It only shields the host
+  // from path escapes and oversized files.
+  app.get('/:id/client.js', async (c) => {
+    const id = c.req.param('id')
+    const record = manager.getRecord(id)
+    if (!record) throw new HttpError(404, 'app plugin not found')
+    const manifest = record.manifest as { runtime?: { client?: string } } | undefined
+    const entry = manifest?.runtime?.client
+    if (!entry) throw new HttpError(404, 'plugin declares no runtime.client')
+    const pErr = validateRelativePath(entry, { isWindows: process.platform === 'win32' })
+    if (pErr) throw new HttpError(400, `invalid client entry: ${pErr}`)
+    const target = resolvePath(record.source.path, entry)
+    const realTarget = await fs.realpath(target).catch(() => {
+      throw new HttpError(404, 'client bundle not found')
+    })
+    const realPluginDir = await fs.realpath(record.source.path).catch(() => record.source.path)
+    if (!isPathInside(realTarget, realPluginDir, { isWindows: process.platform === 'win32' })) {
+      throw new HttpError(400, 'client entry escapes the plugin directory')
+    }
+    const stat = await fs.stat(realTarget).catch(() => {
+      throw new HttpError(404, 'client bundle not found')
+    })
+    if (!stat.isFile()) throw new HttpError(400, 'client entry is not a file')
+    if (stat.size > CLIENT_BUNDLE_MAX_BYTES) {
+      throw new HttpError(413, `client bundle exceeds ${CLIENT_BUNDLE_MAX_BYTES} bytes`)
+    }
+    const body = await fs.readFile(realTarget)
+    return c.body(body, 200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      // A committed update flips the version/hash; never let a stale bundle
+      // survive a reload.
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    })
   })
 
   // Static asset serving for plugin-supplied images (status indicators, etc.).

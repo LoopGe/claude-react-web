@@ -1,0 +1,95 @@
+import { describe, expect, it, vi } from 'vitest'
+import { ClientPluginRuntimeLoader } from './client-loader'
+
+function bundleFetch(code = 'export default { activate() {} }'): typeof fetch {
+  return (async () => new Response(code, { status: 200, headers: { 'Content-Type': 'text/javascript' } })) as typeof fetch
+}
+
+describe('ClientPluginRuntimeLoader', () => {
+  it('fetches the bundle, imports it and calls activate(hostApi)', async () => {
+    const activate = vi.fn()
+    const importBundle = vi.fn(async () => ({ default: { activate } }))
+    const hostApi = { pluginId: 'com.example.ui', version: '1.0.0', executeCommand: vi.fn(), log: vi.fn() }
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      importBundle,
+      hostApi: () => hostApi as never,
+    })
+    await loader.activate({ id: 'com.example.ui', version: '1.0.0' })
+    expect(importBundle).toHaveBeenCalledTimes(1)
+    expect(activate).toHaveBeenCalledWith(hostApi)
+    expect(loader.isActive('com.example.ui')).toBe(true)
+  })
+
+  it('dedupes concurrent activations of the same plugin', async () => {
+    const activate = vi.fn(async () => {})
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      importBundle: async () => ({ default: { activate } }),
+    })
+    await Promise.all([
+      loader.activate({ id: 'p', version: '1' }),
+      loader.activate({ id: 'p', version: '1' }),
+      loader.activate({ id: 'p', version: '1' }),
+    ])
+    expect(activate).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves no entry behind when the bundle 404s, and a later attempt works', async () => {
+    let calls = 0
+    const fetcher = (async () => {
+      calls += 1
+      return calls === 1 ? new Response('nope', { status: 404 }) : new Response('x', { status: 200 })
+    }) as typeof fetch
+    const loader = new ClientPluginRuntimeLoader({ fetcher, importBundle: async () => ({ default: { activate() {} } }) })
+    await expect(loader.activate({ id: 'p', version: '1' })).rejects.toThrow('HTTP 404')
+    expect(loader.isActive('p')).toBe(false)
+    await loader.activate({ id: 'p', version: '1' })
+    expect(loader.isActive('p')).toBe(true)
+  })
+
+  it('rejects a module without activate()', async () => {
+    const loader = new ClientPluginRuntimeLoader({ fetcher: bundleFetch(), importBundle: async () => ({ default: {} }) })
+    await expect(loader.activate({ id: 'p', version: '1' })).rejects.toThrow('no activate() export')
+    expect(loader.isActive('p')).toBe(false)
+  })
+
+  it('calls deactivate() once and forgets the runtime', async () => {
+    const deactivate = vi.fn()
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      importBundle: async () => ({ default: { activate() {}, deactivate } }),
+    })
+    await loader.activate({ id: 'p', version: '1' })
+    await loader.deactivate('p')
+    await loader.deactivate('p')
+    expect(deactivate).toHaveBeenCalledTimes(1)
+    expect(loader.isActive('p')).toBe(false)
+  })
+
+  it('tears down a runtime whose activate() finished after a deactivate landed', async () => {
+    let release: (() => void) | undefined
+    let markStarted: (() => void) | undefined
+    const started = new Promise<void>((resolve) => (markStarted = resolve))
+    const deactivate = vi.fn()
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      importBundle: async () => ({
+        default: {
+          activate: () => {
+            markStarted?.()
+            return new Promise<void>((resolve) => (release = resolve))
+          },
+          deactivate,
+        },
+      }),
+    })
+    const pending = loader.activate({ id: 'p', version: '1' })
+    await started
+    await loader.deactivate('p')
+    release?.()
+    await pending
+    expect(deactivate).toHaveBeenCalledTimes(1)
+    expect(loader.isActive('p')).toBe(false)
+  })
+})
