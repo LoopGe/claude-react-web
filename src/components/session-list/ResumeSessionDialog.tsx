@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconX } from '../icons/ToolIcons'
-import { api } from '../../hooks/useApi'
+import { api, type ApiError } from '../../hooks/useApi'
 import { useListSelection } from '../../hooks/useListSelection'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
@@ -18,9 +18,15 @@ import { useMergedRef } from '../../utils/mergedRef'
 import { measureCappedContentHeight } from '../../utils/capped-height-measure'
 import { shortenPath } from '../../utils/paths'
 import type { ResumableSession } from '../../types'
+import type {
+  ImportableTranscript,
+  ImportableTranscriptsResponse,
+  TranscriptImportResponse,
+  TranscriptImporterDiagnostic,
+} from '../../../shared/transcript-importers'
 import { PanelOverlay } from '../PanelOverlay'
 import { Overlay } from '../Overlay'
-import { formatRelativeFromMs } from '../../utils/format'
+import { formatBytes, formatRelativeFromMs } from '../../utils/format'
 
 /** Shared inline style for the first/last prompt preview lines: display:block
  *  (spans don't honor width otherwise) + maxWidth:100% overriding
@@ -31,6 +37,36 @@ const PROMPT_PREVIEW_STYLE: React.CSSProperties = {
   fontSize: 'var(--fs-xs)',
   width: '100%',
   maxWidth: '100%',
+}
+
+/** Rows are host-issued proposals; drop malformed wire entries instead of
+ *  letting one bad plugin response break the native resume list. */
+function isImportableTranscript(value: unknown): value is ImportableTranscript {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Partial<ImportableTranscript>
+  return (
+    typeof row.importerId === 'string' &&
+    row.importerId.length > 0 &&
+    typeof row.importerTitle === 'string' &&
+    typeof row.format === 'string' &&
+    typeof row.ref === 'string' &&
+    row.ref.length > 0 &&
+    typeof row.sourceId === 'string' &&
+    typeof row.cwd === 'string' &&
+    typeof row.updatedAt === 'number' &&
+    Number.isFinite(row.updatedAt) &&
+    typeof row.bytes === 'number' &&
+    Number.isFinite(row.bytes)
+  )
+}
+
+/** POST /sessions/import refuses with HTTP 409 and `{ ok:false, reason }`, so
+ *  the typed reason arrives on ApiError.body rather than as the message. */
+function importRefusalReason(error: unknown): string | null {
+  const body = (error as Partial<ApiError>).body
+  if (!body || typeof body !== 'object') return null
+  const refusal = body as { ok?: unknown; reason?: unknown }
+  return refusal.ok === false && typeof refusal.reason === 'string' ? refusal.reason : null
 }
 
 export interface ResumeSessionDialogProps {
@@ -59,6 +95,13 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
   const [sessions, setSessions] = useState<ResumableSession[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [importable, setImportable] = useState<ImportableTranscript[]>([])
+  const [importDiagnostics, setImportDiagnostics] = useState<TranscriptImporterDiagnostic[]>([])
+  const [importLoading, setImportLoading] = useState(true)
+  const [importLoadError, setImportLoadError] = useState<string | null>(null)
+  const [pendingImport, setPendingImport] = useState<ImportableTranscript | null>(null)
+  const [importing, setImporting] = useState(false)
+  const [importError, setImportError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const listContentRef = useRef<HTMLDivElement>(null)
@@ -78,6 +121,52 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
     )
   }, [sessions, query])
 
+  const filteredImports = useMemo(() => {
+    if (!query.trim()) return importable
+    const q = query.toLowerCase()
+    return importable.filter(
+      (s) =>
+        s.title?.toLowerCase().includes(q) ||
+        s.preview?.toLowerCase().includes(q) ||
+        s.cwd.toLowerCase().includes(q) ||
+        s.sourceId.toLowerCase().includes(q) ||
+        s.importerTitle.toLowerCase().includes(q),
+    )
+  }, [importable, query])
+
+  // Group rows by importer so a future second source doesn't read as one
+  // mixed list. Server order is already newest-first inside each group.
+  const importGroups = useMemo(() => {
+    const groups = new Map<string, { importerId: string; importerTitle: string; rows: ImportableTranscript[] }>()
+    for (const row of filteredImports) {
+      const group = groups.get(row.importerId)
+      if (group) group.rows.push(row)
+      else groups.set(row.importerId, { importerId: row.importerId, importerTitle: row.importerTitle, rows: [row] })
+    }
+    return [...groups.values()]
+  }, [filteredImports])
+
+  const importTranscript = async (row: ImportableTranscript) => {
+    setImporting(true)
+    setImportError(null)
+    try {
+      const result = await api.post<TranscriptImportResponse>('/sessions/import', {
+        importerId: row.importerId,
+        ref: row.ref,
+      })
+      if (!result.ok) {
+        setImportError(result.reason)
+        return
+      }
+      setPendingImport(null)
+      onResume(result.sessionId)
+    } catch (e) {
+      setImportError(importRefusalReason(e) ?? (e instanceof Error ? e.message : String(e)))
+    } finally {
+      setImporting(false)
+    }
+  }
+
   // The list's height changes — "Loading…" placeholder → N rows, query
   // filtering, scope-toggle refetch — tween instead of jumping. Like the other
   // panel overlays (GitPanel/TasksPanel), the list is a flex:1 scroller with no
@@ -95,7 +184,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
     if (!list || !content || !card) return null
     return measureCappedContentHeight(list, content, card)
   }, [])
-  const listAnimationKey = `${loading}|${error ?? ''}|${filtered.length}`
+  const listAnimationKey = `${loading}|${error ?? ''}|${filtered.length}|${importLoading}|${filteredImports.length}`
   useAutoHeightTransition(listRef, listAnimationKey, {
     measureTargetHeight: measureListHeight,
     observe: listContentRef,
@@ -117,6 +206,27 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
     getRow: (i) => listRef.current?.querySelector<HTMLElement>(`[data-session-index="${i}"]`),
     onActivate: (i) => choose(filtered[i]),
   })
+
+  // While a plugin-row confirmation is open, it owns Enter/arrows so they
+  // can't resume a native row underneath it. Escape is routed through the
+  // overlay's escapeBehavior below (the floating-surface registry owns it,
+  // not this card-level keydown handler). Tab still reaches the buttons.
+  const handleDialogKeyDown = (e: React.KeyboardEvent) => {
+    if (pendingImport && (e.key === 'Enter' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault()
+      return
+    }
+    handleKeyDown(e)
+  }
+
+  const handleEscape = () => {
+    if (pendingImport && !importing) {
+      setPendingImport(null)
+      setImportError(null)
+      return
+    }
+    onCancel()
+  }
 
   // Fetch the resumable list whenever the scope toggles. Aborts in-flight
   // requests so a fast toggle doesn't race a stale response onto the list.
@@ -147,6 +257,40 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
       })
     return () => ac.abort()
   }, [allProjects, defaultCwd, reset])
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  // Importable rows come from active host plugins (T1: bundled Claude
+  // adoption). A failure here must not hide the native resume list, so this
+  // request has its own loading/error state and the section simply stays
+  // absent on failure.
+  /* eslint-disable react-hooks/set-state-in-effect -- same synchronous
+     reset as the resumable fetch: scope changes must clear stale rows. */
+  useEffect(() => {
+    const ac = new AbortController()
+    setImportLoading(true)
+    setImportLoadError(null)
+    setPendingImport(null)
+    setImportError(null)
+    const path =
+      allProjects || !defaultCwd
+        ? '/sessions/importable'
+        : `/sessions/importable?dir=${encodeURIComponent(defaultCwd)}`
+    api
+      .get<ImportableTranscriptsResponse>(path, { signal: ac.signal })
+      .then((r) => {
+        const rows = Array.isArray(r?.sessions) ? r.sessions : []
+        setImportable(rows.filter(isImportableTranscript))
+        setImportDiagnostics(Array.isArray(r?.diagnostics) ? r.diagnostics : [])
+      })
+      .catch((e) => {
+        if (ac.signal.aborted) return
+        setImportLoadError((e as Error).message)
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setImportLoading(false)
+      })
+    return () => ac.abort()
+  }, [allProjects, defaultCwd])
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Refocus the search input whenever the dialog (re)opens. useExitPresence
@@ -181,6 +325,8 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
           value={query}
           onChange={(e) => {
             setQuery(e.target.value)
+            setPendingImport(null)
+            setImportError(null)
             reset()
           }}
           aria-label="Search resumable sessions"
@@ -207,6 +353,64 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
           </label>
         )}
 
+        {pendingImport && (
+          <div
+            role="alertdialog"
+            aria-label="Confirm transcript import"
+            style={{
+              marginTop: 10,
+              padding: 12,
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--bg-elev-2)',
+            }}
+          >
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>Import transcript?</div>
+            <div className="truncate" title={pendingImport.title || pendingImport.preview}>
+              {pendingImport.title || pendingImport.preview || pendingImport.sourceId}
+            </div>
+            <div className="palette-item-hint truncate" style={{ display: 'block', marginTop: 4 }}>
+              {pendingImport.importerTitle} · {pendingImport.format} · {pendingImport.sourceId}
+            </div>
+            <div className="palette-item-hint" style={{ display: 'block', marginTop: 2 }}>
+              {shortenPath(pendingImport.cwd)} · {formatRelativeFromMs(pendingImport.updatedAt)} ·{' '}
+              {formatBytes(pendingImport.bytes)}
+            </div>
+            {pendingImport.preview && (
+              <div className="palette-item-hint truncate" style={{ display: 'block', marginTop: 6 }} title={pendingImport.preview}>
+                {pendingImport.preview}
+              </div>
+            )}
+            {importError && (
+              <div className="palette-empty" style={{ padding: '6px 0 0', textAlign: 'left', color: 'var(--danger)' }}>
+                Import failed: {importError}
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setPendingImport(null)
+                  setImportError(null)
+                }}
+                disabled={importing}
+                autoFocus
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => { void importTranscript(pendingImport) }}
+                disabled={importing}
+              >
+                {importing ? 'Importing...' : 'Import & resume'}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div
           className="palette-list"
           ref={listRefMerged}
@@ -215,11 +419,73 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
           style={{ marginTop: 10, overflowY: 'auto' }}
         >
           <div className="resume-list-content" ref={listContentRef} role="presentation">
+          {(importLoading || importLoadError || importGroups.length > 0 || importDiagnostics.length > 0) && (
+            <div className="palette-section-label">Import from plugins</div>
+          )}
+          {importLoading && <div className="palette-empty">Loading plugin transcripts...</div>}
+          {!importLoading && importLoadError && (
+            <div className="palette-empty">Couldn't load plugin transcripts: {importLoadError}</div>
+          )}
+          {!importLoading &&
+            !importLoadError &&
+            importGroups.map((group) => (
+              <div key={group.importerId}>
+                {importGroups.length > 1 && (
+                  <div className="palette-section-label">{group.importerTitle}</div>
+                )}
+                {group.rows.map((s) => {
+                  const label = s.title || s.preview || s.sourceId.slice(0, 12)
+                  return (
+                    <button
+                      key={`${s.importerId}:${s.ref}`}
+                      className="palette-item"
+                      role="option"
+                      aria-selected={pendingImport?.importerId === s.importerId && pendingImport.ref === s.ref}
+                      onClick={() => {
+                        setPendingImport(s)
+                        setImportError(null)
+                      }}
+                      title={`Import from ${s.importerTitle}`}
+                      style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2, width: '100%' }}
+                    >
+                      <span
+                        className="palette-item-label truncate"
+                        style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                      >
+                        <span className="truncate" style={{ flex: 1, minWidth: 0 }}>
+                          {label}
+                        </span>
+                        <span className="resume-badge">{s.importerTitle}</span>
+                      </span>
+                      {s.preview && (
+                        <span className="palette-item-hint truncate" style={PROMPT_PREVIEW_STYLE} title={s.preview}>
+                          {s.preview}
+                        </span>
+                      )}
+                      <span
+                        className="palette-item-hint"
+                        style={{ display: 'flex', gap: 8, fontSize: 'var(--fs-xs)', maxWidth: '100%' }}
+                      >
+                        <span className="truncate" style={{ minWidth: 0 }} title={s.cwd}>
+                          {shortenPath(s.cwd)}
+                        </span>
+                        <span style={{ flexShrink: 0 }}>· {formatRelativeFromMs(s.updatedAt)}</span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
+          {importDiagnostics.map((d) => (
+            <div key={`${d.importerId}:${d.message}`} className="palette-item-hint" style={{ padding: '2px 12px' }}>
+              {d.importerId}: {d.message}
+            </div>
+          ))}
           {loading && <div className="palette-empty">Loading...</div>}
           {!loading && error && (
             <div className="palette-empty">Couldn't load sessions: {error}</div>
           )}
-          {!loading && !error && filtered.length === 0 && (
+          {!loading && !error && filtered.length === 0 && filteredImports.length === 0 && !importLoading && (
             <div className="palette-empty">No resumable sessions found</div>
           )}
           {!loading &&
@@ -329,7 +595,8 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
         onClose={onCancel}
         ariaLabel="Resume session"
         panelClassName="resume-overlay-panel"
-        onKeyDown={handleKeyDown}
+        onKeyDown={handleDialogKeyDown}
+        onEscape={handleEscape}
       >
         {content}
       </PanelOverlay>
@@ -343,7 +610,9 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
       ariaLabel="Resume session"
       open={open}
       onClose={onCancel}
-      onKeyDown={handleKeyDown}
+      onKeyDown={handleDialogKeyDown}
+      escapeBehavior="custom"
+      onEscape={handleEscape}
     >
       {content}
     </Overlay>

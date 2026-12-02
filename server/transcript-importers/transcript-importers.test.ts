@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { convertCliTranscript } from '../providers/native-adopt.js'
 import type { NativeSessionEvent } from '../providers/native/vocabulary/session-event.js'
+import { brandString } from '../providers/native/vocabulary/brand.js'
 import { validateTranscriptEvents } from './validate.js'
 import { TranscriptImporterRegistry } from './registry.js'
 import { publishTranscriptLog } from './publish.js'
@@ -19,10 +19,19 @@ function userLine(uuid: string, text: string) {
   }
 }
 
-async function eventsFor(id = 'import-test', text = 'hello'): Promise<NativeSessionEvent[]> {
-  const result = await convertCliTranscript([userLine('u1', text)], { id, cwd: '/repo' })
-  if (!result.ok) throw new Error(result.reason)
-  return result.events
+function eventsFor(_id = 'import-test', text = 'hello'): NativeSessionEvent[] {
+  return [{
+    type: 'user/message',
+    seq: 0,
+    time: T0,
+    parentToolUseId: null,
+    data: {
+      id: brandString<'MessageId'>('u1'),
+      role: 'user',
+      content: [{ type: 'text', text }],
+      source: { kind: 'user' },
+    },
+  }]
 }
 
 const cleanups: Array<() => Promise<void>> = []
@@ -38,6 +47,7 @@ async function tempDir(): Promise<string> {
 
 function fakeAdapter(opts: {
   id?: string
+  pluginId?: string
   scan?: TranscriptImporterAdapter['scan']
   convert?: TranscriptImporterAdapter['convert']
 } = {}): TranscriptImporterAdapter {
@@ -45,6 +55,7 @@ function fakeAdapter(opts: {
     id: opts.id ?? 'fake',
     title: 'Fake',
     format: 'fake-format',
+    ...(opts.pluginId ? { pluginId: opts.pluginId } : {}),
     scan: opts.scan ?? (async () => []),
     convert: opts.convert ?? (async () => ({ ok: true, events: [] })),
   }
@@ -172,6 +183,41 @@ describe('TranscriptImporterRegistry', () => {
     expect(result.sessions).toEqual([])
     expect(result.diagnostics).toHaveLength(1)
     expect(result.diagnostics[0].message).toMatch(/timed out/)
+  })
+
+  it('retains the latest scan diagnostics per owning plugin', async () => {
+    let failing = true
+    const registry = new TranscriptImporterRegistry()
+    registry.register(fakeAdapter({
+      id: 'plugin-importer',
+      pluginId: 'test.plugin',
+      scan: async () => {
+        if (failing) throw new Error("root 'claude.projects' is unavailable")
+        return []
+      },
+    }))
+
+    await registry.scan()
+    expect(registry.diagnosticsForPlugin('test.plugin')).toEqual(["root 'claude.projects' is unavailable"])
+    expect(registry.diagnosticsForPlugin('other.plugin')).toEqual([])
+
+    failing = false
+    await registry.scan()
+    expect(registry.diagnosticsForPlugin('test.plugin')).toEqual([])
+  })
+
+  it('drops plugin diagnostics when the importer is deactivated', async () => {
+    const registry = new TranscriptImporterRegistry()
+    registry.register(fakeAdapter({
+      id: 'plugin-importer',
+      pluginId: 'test.plugin',
+      scan: async () => { throw new Error('scan failed') },
+    }))
+    await registry.scan()
+    expect(registry.diagnosticsForPlugin('test.plugin')).toEqual(['scan failed'])
+
+    registry.setActive('plugin-importer', false)
+    expect(registry.diagnosticsForPlugin('test.plugin')).toEqual([])
   })
 
   it('rejects duplicate adapter ids', () => {

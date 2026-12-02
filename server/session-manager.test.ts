@@ -14,6 +14,8 @@ import { rmRf } from './__test-utils__/index.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
+import service from '../plugins/claude-adoption/dist/service.mjs'
+import { createPluginTranscriptAdapter } from './transcript-importers/plugin-adapter.js'
 import type { TaskOutputStore } from './task-output-store.js'
 import type { AgentProvider, ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
 import { ProviderRegistry } from './providers/registry.js'
@@ -671,9 +673,31 @@ describe('SessionManager', () => {
       writeFileSync(join(p, `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
     }
     const userLine = (uuid: string, text: string) => ({
-      type: 'user', uuid, timestamp: new Date().toISOString(),
+      type: 'user', uuid, timestamp: new Date().toISOString(), cwd: TEST_CWD,
       message: { role: 'user', content: text }, parent_tool_use_id: null,
     })
+    function registerClaudeAdoption(sm: SessionManager): void {
+      let handler: unknown
+      service.activate({
+        transcripts: {
+          register(_id: string, value: unknown) {
+            handler = value
+            return { dispose() {} }
+          },
+        },
+      })
+      sm.getTranscriptImporterRegistry().register(createPluginTranscriptAdapter({
+        id: 'claude-cli',
+        title: 'Claude CLI',
+        format: 'claude-cli',
+        pluginId: 'claude-adoption.claude-react-web',
+        roots: ['claude.projects'],
+        adoptOnResume: true,
+        handler: handler as never,
+        rootPaths: sm.getTranscriptRootPaths(),
+        isWindows: process.platform === 'win32',
+      }))
+    }
     function claudeMeta(id: string) {
       return {
         id, provider: 'test', cwd: TEST_CWD, createdAt: 1, lastActivityAt: 1,
@@ -685,6 +709,7 @@ describe('SessionManager', () => {
       // contract sm is pinned to the 'test' double, so probe with a
       // native-default manager over the same store.
       const nativeSm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+      registerClaudeAdoption(nativeSm)
       try {
         return await (nativeSm as unknown as { adoptToNativeIfPossible(m: unknown): Promise<{ provider?: string }> }).adoptToNativeIfPossible(m)
       } finally {

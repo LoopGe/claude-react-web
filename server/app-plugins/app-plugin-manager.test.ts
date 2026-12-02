@@ -119,6 +119,28 @@ describe('AppPluginManager — static state machine (B1)', () => {
     expect(manager.list()).toHaveLength(0)
   })
 
+  it('appends transcript importer runtime diagnostics to the plugin card', async () => {
+    const smWithDiagnostics = {
+      getTranscriptImporterRegistry: () => ({
+        diagnosticsForPlugin: (id: string) => id === 'com.example.diag'
+          ? ["root 'claude.projects' is unavailable"]
+          : [],
+      }),
+    } as unknown as SessionManager
+    const diagManager = new AppPluginManager({
+      store,
+      stateDir,
+      hostVersion: '0.6.0',
+      hostNodeMajor: 20,
+      sm: smWithDiagnostics,
+    })
+    const dir = buildPluginDir(stateDir, 'com.example.diag')
+    await diagManager.install({ type: 'local', path: dir })
+
+    expect(diagManager.get('com.example.diag')!.contributions.diagnostics)
+      .toContain("root 'claude.projects' is unavailable")
+  })
+
   it('install with an invalid manifest is rejected', async () => {
     const dir = buildPluginDir(stateDir, 'com.example.bad', { id: 'Not Reverse DNS' })
     await expect(manager.install({ type: 'local', path: dir })).rejects.toThrow(/manifest invalid/)

@@ -41,6 +41,10 @@ export interface PanelOverlayProps {
    *  containment for palettes). Attached to the card so it fires regardless of
    *  which child holds focus. */
   onKeyDown?: (e: React.KeyboardEvent) => void
+  /** Route Escape here instead of onClose (e.g. dismiss an inner confirmation
+   *  first). The caller remains responsible for closing when nothing inner is
+   *  open. */
+  onEscape?: () => void
 }
 
 export function PanelOverlay({
@@ -51,6 +55,7 @@ export function PanelOverlay({
   panelClassName,
   trapFocus = true,
   onKeyDown,
+  onEscape,
 }: PanelOverlayProps) {
   return (
     <Overlay
@@ -61,6 +66,8 @@ export function PanelOverlay({
       cardClassName={panelClassName}
       trapFocus={trapFocus}
       onKeyDown={onKeyDown}
+      escapeBehavior={onEscape ? 'custom' : 'close'}
+      onEscape={onEscape}
       trapRefTarget="card"
     >
       {children}

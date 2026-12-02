@@ -1,7 +1,7 @@
 # Transcript importer contributions — design
 
 Date: 2026-12-02
-Status: T0 host pipeline implemented (registry, validator, publisher, API); T1 Claude adoption bundled plugin implemented (ctx.transcripts, default install, registry auto-adopt). Picker UI pending.
+Status: T0 host pipeline implemented (registry, validator, publisher, API); T1 Claude adoption bundled plugin implemented (ctx.transcripts, default install, registry auto-adopt). Picker UI implemented (plugin rows/grouping, confirmation, typed refusal, diagnostics). Plugin Center importer diagnostics implemented (latest scan failure per importer surfaced through contributions.diagnostics). Phase B compatibility cleanup implemented (legacy converter, compat wrappers and their tests removed; host availability probe moved to native-availability).
 Related:
 - `2026-12-01-plugin-center-design.md` Phase 4 (Claude adoption pilot)
 - `2026-12-02-session-contribution-sources-design.md` (session content sources)
@@ -305,8 +305,9 @@ Implemented in T1:
   durable and is not undone by restart. Missing marketplace data does not
   tombstone the default.
 - The old `server/transcript-importers/claude-cli.ts` adapter and its test are
-  removed. The legacy `native-adopt` converter remains only until the Phase B
-  compatibility cleanup.
+  removed. Phase B removed the legacy `native-adopt` converter, the
+  `claude-compat` transcript-adoption wrappers and their old tests; the host
+  availability probe now lives in `server/providers/native-availability.ts`.
 
 **T2 — third-party importer consent.**
 

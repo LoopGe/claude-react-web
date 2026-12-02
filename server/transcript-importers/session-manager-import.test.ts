@@ -9,8 +9,8 @@ import { NativeSessionLog, loadNativeSessionLog } from '../providers/native/sess
 import service from '../../plugins/claude-adoption/dist/service.mjs'
 import { createPluginTranscriptAdapter } from './plugin-adapter.js'
 
-vi.mock('../providers/native-adopt.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../providers/native-adopt.js')>()
+vi.mock('../providers/native-availability.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../providers/native-availability.js')>()
   return { ...actual, canAdoptToNative: () => true }
 })
 

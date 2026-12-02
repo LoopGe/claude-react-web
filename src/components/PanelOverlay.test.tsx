@@ -65,4 +65,17 @@ describe('PanelOverlay', () => {
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'Test' }), { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('routes Escape to onEscape when supplied instead of closing', () => {
+    const onClose = vi.fn()
+    const onEscape = vi.fn()
+    render(
+      <PanelOverlay open onClose={onClose} ariaLabel="Test" onEscape={onEscape}>
+        <button>inside</button>
+      </PanelOverlay>,
+    )
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Test' }), { key: 'Escape' })
+    expect(onEscape).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+  })
 })

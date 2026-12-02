@@ -92,7 +92,7 @@ export class AgentDefinitionStore extends JsonFileStore<StoredAgentDefinition> {
     const out: Record<string, Omit<StoredAgentDefinition, 'name' | 'enabled' | 'createdAt' | 'updatedAt'>> = {}
     for (const def of this.list()) {
       if (!def.enabled) continue
-      const { name: _n, enabled: _e, createdAt: _c, updatedAt: _u, ...rest } = def
+      const { name: _n, enabled: _e, createdAt: _c, updatedAt: _u, hooks: _h, ...rest } = def
       out[def.name] = rest
     }
     return out
