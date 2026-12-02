@@ -66,6 +66,35 @@ describe('ContextMenu', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  it('renders rich rows with a description, trailing check and radio semantics', () => {
+    const items: ContextMenuItem[] = [
+      { label: 'Always ask', description: 'Confirm each tool call.', onClick: () => {} },
+      { label: 'Ask when needed', description: 'Only risky actions ask.', checked: true, onClick: () => {} },
+      { label: 'Allow everything', description: 'Unrestricted edits.', checked: false, onClick: () => {} },
+    ]
+    render(<ContextMenu x={0} y={0} items={items} onClose={() => {}} />)
+    const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('.ctx-menu-item'))
+    expect(rows.every((row) => row.classList.contains('ctx-menu-item-rich'))).toBe(true)
+    expect(document.querySelectorAll('.ctx-menu-description').length).toBe(3)
+    expect(rows[1].getAttribute('role')).toBe('menuitemradio')
+    expect(rows[1].getAttribute('aria-checked')).toBe('true')
+    expect(rows[2].getAttribute('aria-checked')).toBe('false')
+    expect(rows[1].querySelector('.ctx-menu-check')).not.toBeNull()
+    expect(rows[2].querySelector('.ctx-menu-check')).toBeNull()
+
+    const describedBy = rows[0].getAttribute('aria-describedby')!
+    expect(document.getElementById(describedBy)?.textContent).toBe('Confirm each tool call.')
+  })
+
+  it('keeps plain rows as menuitems without description wiring', () => {
+    const items: ContextMenuItem[] = [{ label: 'Run', onClick: () => {} }]
+    render(<ContextMenu x={0} y={0} items={items} onClose={() => {}} />)
+    const row = document.querySelector<HTMLButtonElement>('.ctx-menu-item')!
+    expect(row.getAttribute('role')).toBe('menuitem')
+    expect(row.querySelector('.ctx-menu-description')).toBeNull()
+    expect(document.querySelector('.ctx-menu-rich')).toBeNull()
+  })
+
   it('does not steal focus unless autoFocus is set (right-click menus keep the editor focused)', () => {
     const items: ContextMenuItem[] = [{ label: 'Run', onClick: () => {} }]
     const editor = document.createElement('textarea')

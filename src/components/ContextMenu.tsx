@@ -6,7 +6,7 @@
 // and a small nudge to stay within the viewport. One-open-at-a-time
 // enforcement lives in ../hooks/floating-surface-registry.
 
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, useIsPresent } from 'motion/react'
@@ -15,6 +15,7 @@ import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
 import type { FloatingDismissReason } from '../hooks/floating-surface-registry'
 import { markPortaledSurface } from '../theme'
+import { IconCheck } from './icons/ToolIcons'
 
 /** Trailing disclosure glyph for submenu parent rows. */
 function SubmenuArrow() {
@@ -29,6 +30,11 @@ export interface ContextMenuItem {
   icon?: React.ReactNode
   /** Inline style applied to the icon span (e.g. per-item colour). */
   iconStyle?: CSSProperties
+  /** Secondary line under the label. Makes the row a two-line rich row. */
+  description?: string
+  /** Selection state for radio-style rows. Presence switches the row to
+   *  `menuitemradio` + `aria-checked`; `true` draws the trailing check. */
+  checked?: boolean
   onClick?: () => void
   /** Render in a "danger" style (red) — e.g. Delete. */
   danger?: boolean
@@ -42,6 +48,56 @@ export interface ContextMenuItem {
    * one submenu is open at a time; Escape unwinds it before the menu.
    */
   children?: ContextMenuItem[]
+}
+
+/** One row shared by the top-level menu and flyouts so the rich-row markup
+ *  cannot drift between them. */
+function ContextMenuRow({
+  item,
+  descriptionId,
+  role,
+  trailing,
+  onClick,
+  onMouseEnter,
+  ariaHasPopup,
+  ariaExpanded,
+  submenuOpen,
+}: {
+  item: ContextMenuItem
+  descriptionId?: string
+  role: 'menuitem' | 'menuitemradio'
+  trailing?: React.ReactNode
+  onClick: () => void
+  onMouseEnter?: () => void
+  ariaHasPopup?: 'menu'
+  ariaExpanded?: boolean
+  submenuOpen?: boolean
+}): React.ReactElement {
+  const rich = Boolean(item.description)
+  return (
+    <button
+      className={`ctx-menu-item${rich ? ' ctx-menu-item-rich' : ''}${item.children?.length ? ' ctx-menu-parent' : ''}${item.danger ? ' danger' : ''}`}
+      role={role}
+      aria-checked={role === 'menuitemradio' ? Boolean(item.checked) : undefined}
+      aria-describedby={item.description ? descriptionId : undefined}
+      aria-haspopup={ariaHasPopup}
+      aria-expanded={ariaExpanded}
+      data-submenu-open={submenuOpen || undefined}
+      disabled={item.disabled}
+      onMouseEnter={onMouseEnter}
+      onClick={onClick}
+    >
+      {item.icon && <span className="ctx-menu-icon" style={item.iconStyle} aria-hidden>{item.icon}</span>}
+      <span className="ctx-menu-copy">
+        <span className="ctx-menu-label">{item.label}</span>
+        {item.description && (
+          <span className="ctx-menu-description" id={descriptionId}>{item.description}</span>
+        )}
+      </span>
+      {item.checked && <IconCheck className="ctx-menu-check" size={14} aria-hidden />}
+      {trailing}
+    </button>
+  )
 }
 
 interface Props {
@@ -79,6 +135,7 @@ export const ContextMenu = memo(function ContextMenu({
   nonPrimary = 'ignore',
 }: Props) {
   const isPresent = useIsPresent()
+  const menuId = useId()
   const ref = useRef<HTMLDivElement>(null)
   // Measured position after layout — nudged inward if the menu would
   // otherwise overflow the viewport.
@@ -102,7 +159,9 @@ export const ContextMenu = memo(function ContextMenu({
   // Labels and separator rows determine the measured menu dimensions. Track
   // their content rather than only items.length so above-placement stays
   // anchored when a same-length update adds/removes rows or changes wrapping.
-  const itemsLayoutKey = items.map((item) => item.label ?? '').join('\0')
+  const itemsLayoutKey = items
+    .map((item) => `${item.label ?? ''}\0${item.description ?? ''}\0${item.checked ?? ''}`)
+    .join('\0')
   const { surfaceId } = useFloatingSurface({
     kind: 'menu',
     active: true,
@@ -203,6 +262,7 @@ export const ContextMenu = memo(function ContextMenu({
     visible.push(item)
   }
   if (visible.length > 0 && !visible[visible.length - 1].label) visible.pop()
+  const richMenu = visible.some((item) => item.description || item.checked !== undefined)
 
   const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab'].includes(event.key)) return
@@ -230,7 +290,7 @@ export const ContextMenu = memo(function ContextMenu({
       {createPortal(
         <motion.div
       ref={ref}
-      className="ctx-menu ctx-menu-shell"
+      className={`ctx-menu ctx-menu-shell${richMenu ? ' ctx-menu-rich' : ''}`}
       style={{ left: pos.x, top: pos.y }}
       role="menu"
       aria-orientation="vertical"
@@ -253,42 +313,36 @@ export const ContextMenu = memo(function ContextMenu({
           if (!item.label) return <div key={`sep-${i}`} className="ctx-menu-sep" role="separator" />
           if (item.children && item.children.length > 0) {
             return (
-              <button
+              <ContextMenuRow
                 key={`${i}-${item.label}`}
-                className="ctx-menu-item ctx-menu-parent"
+                item={item}
+                descriptionId={`${menuId}-desc-${i}`}
                 role="menuitem"
-                aria-haspopup="menu"
-                aria-expanded={openSub === i}
-                data-submenu-open={openSub === i || undefined}
-                disabled={item.disabled}
+                ariaHasPopup="menu"
+                ariaExpanded={openSub === i}
+                submenuOpen={openSub === i}
                 onMouseEnter={() => setSubOpen(i)}
                 onClick={() => {
                   if (item.disabled) return
                   setSubOpen(openSub === i ? null : i)
                 }}
-              >
-                {item.icon && <span className="ctx-menu-icon" style={item.iconStyle} aria-hidden>{item.icon}</span>}
-                <span className="ctx-menu-label">{item.label}</span>
-                <SubmenuArrow />
-              </button>
+                trailing={<SubmenuArrow />}
+              />
             )
           }
           return (
-            <button
+            <ContextMenuRow
               key={`${i}-${item.label}`}
-              className={`ctx-menu-item ${item.danger ? 'danger' : ''}`}
-              role="menuitem"
-              disabled={item.disabled}
+              item={item}
+              descriptionId={`${menuId}-desc-${i}`}
+              role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
               onMouseEnter={() => setSubOpen(null)}
               onClick={() => {
                 if (item.disabled) return
                 item.onClick?.()
                 onClose()
               }}
-            >
-              {item.icon && <span className="ctx-menu-icon" style={item.iconStyle} aria-hidden>{item.icon}</span>}
-              <span className="ctx-menu-label">{item.label}</span>
-            </button>
+            />
           )
         })}
       </div>
@@ -305,20 +359,17 @@ export const ContextMenu = memo(function ContextMenu({
           >
             {parent.children.map((child, ci) =>
               child.label ? (
-                <button
+                <ContextMenuRow
                   key={`${ci}-${child.label}`}
-                  className={`ctx-menu-item ${child.danger ? 'danger' : ''}`}
-                  role="menuitem"
-                  disabled={child.disabled}
+                  item={child}
+                  descriptionId={`${menuId}-sub-${openSub}-desc-${ci}`}
+                  role={child.checked === undefined ? 'menuitem' : 'menuitemradio'}
                   onClick={() => {
                     if (child.disabled) return
                     child.onClick?.()
                     onClose()
                   }}
-                >
-                  {child.icon && <span className="ctx-menu-icon" style={child.iconStyle} aria-hidden>{child.icon}</span>}
-                  <span className="ctx-menu-label">{child.label}</span>
-                </button>
+                />
               ) : (
                 <div key={`sub-sep-${ci}`} className="ctx-menu-sep" role="separator" />
               ),

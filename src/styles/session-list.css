@@ -574,6 +574,38 @@
 .ctx-menu-item.danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 15%, transparent);
 }
+/* Rich rows: icon | title + description | trailing check / disclosure.
+   Used by the permission picker, which reads as three consequence-aware
+   choices rather than a bare list of enum names. */
+.ctx-menu-rich { width: 300px; max-width: calc(100vw - 8px); }
+.ctx-menu-item-rich {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 9px 10px;
+}
+.ctx-menu-item-rich .ctx-menu-icon { width: 22px; opacity: 1; }
+.ctx-menu-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ctx-menu-item-rich .ctx-menu-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.ctx-menu-description {
+  margin-top: 1px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.35;
+  white-space: normal;
+}
+.ctx-menu-check { flex: none; color: var(--fg); }
 .ctx-menu-icon {
   display: inline-flex;
   align-items: center;
