@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { convertCliTranscript } from '../providers/native-adopt.js'
 import type { NativeSessionEvent } from '../providers/native/vocabulary/session-event.js'
+import { brandString } from '../providers/native/vocabulary/brand.js'
 import { validateTranscriptEvents } from './validate.js'
 import { TranscriptImporterRegistry } from './registry.js'
 import { publishTranscriptLog } from './publish.js'
@@ -19,10 +19,19 @@ function userLine(uuid: string, text: string) {
   }
 }
 
-async function eventsFor(id = 'import-test', text = 'hello'): Promise<NativeSessionEvent[]> {
-  const result = await convertCliTranscript([userLine('u1', text)], { id, cwd: '/repo' })
-  if (!result.ok) throw new Error(result.reason)
-  return result.events
+function eventsFor(_id = 'import-test', text = 'hello'): NativeSessionEvent[] {
+  return [{
+    type: 'user/message',
+    seq: 0,
+    time: T0,
+    parentToolUseId: null,
+    data: {
+      id: brandString<'MessageId'>('u1'),
+      role: 'user',
+      content: [{ type: 'text', text }],
+      source: { kind: 'user' },
+    },
+  }]
 }
 
 const cleanups: Array<() => Promise<void>> = []

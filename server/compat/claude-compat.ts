@@ -8,8 +8,8 @@
 //   2. commands       — `<cwd>/.claude/commands/*.md` + `<userRoot>/commands`.
 //   3. memory         — the CLAUDE.md chain (`<configDir>/CLAUDE.md`,
 //                       `.claude/CLAUDE.md`, `CLAUDE.local.md`), read parity.
-//   4. transcripts    — CLI JSONL: locate, preview, delete, convert to v3,
-//                       plus the adopt-on-resume policy.
+//   4. transcripts    — CLI JSONL: locate, preview, delete. Parsing/adoption
+//                       moved to the bundled claude-adoption plugin (Phase B).
 //
 // Phase 0 keeps behaviour identical on purpose: every export below forwards
 // to the existing implementation, which stays where it is. Phase 4b moves
@@ -32,15 +32,6 @@ import { claudeConfigDir, claudeUserConfigPath, resolveClaudeUserConfigPath } fr
 import { discoverCommands, type NativeCommand } from '../providers/native/commands.js'
 import { createMemoryReader } from '../providers/native-host-memory.js'
 import type { NativeMemoryPort } from '../providers/native/ports.js'
-import type { SessionMeta } from '../persistence.js'
-import {
-  adoptClaudeMetaToNativeIfPossible,
-  adoptClaudeSessionToNative,
-  convertCliTranscript,
-  type AdoptFacts,
-  type AdoptResult,
-  type ConvertResult,
-} from '../providers/native-adopt.js'
 import {
   deleteTranscriptFile,
   deleteTranscriptFiles,
@@ -51,15 +42,12 @@ import {
 
 /** Module specifiers this seam is allowed to depend on. The guard test
  *  compares the file's real import list against this set, so growing the
- *  seam is a deliberate edit, never an accident. `persistence.js` is
- *  type-only (the adopt policy's SessionMeta). */
+ *  seam is a deliberate edit, never an accident. */
 export const CLAUDE_COMPAT_MODULES = [
   '../claude-config-dir.js',
   '../providers/native/commands.js',
   '../providers/native-host-memory.js',
   '../providers/native/ports.js',
-  '../persistence.js',
-  '../providers/native-adopt.js',
   '../history-reader.js',
 ] as const
 
@@ -103,42 +91,12 @@ export function createClaudeCompatMemoryReader(deps?: { configDir?: string; fsRo
   return createMemoryReader(deps)
 }
 
-// ── 4. CLI transcripts ─────────────────────────────────────────────
+// ── 4. CLI transcript files ───────────────────────────────────────
 //
-// The wrappers below have NO production caller yet: they are the entrance the
-// Phase 4b adoption pilot will use, landed now so the pilot only ever edits
-// this file's implementation, never its own import list. The guard test pins
-// the surface (names + module list) so nothing here rots silently.
+// Locate/preview/delete CLI JSONL files. Parsing and adoption are plugin-owned
+// now; the host keeps only validation/publication.
 
-export type {
-  AdoptFacts,
-  AdoptResult,
-  ConvertResult,
-  TranscriptFile,
-}
-
-/** Pure CLI-JSONL → v3 event conversion (no disk writes). */
-export async function convertClaudeCompatTranscript(lines: readonly unknown[], facts: AdoptFacts): Promise<ConvertResult> {
-  return convertCliTranscript(lines, facts)
-}
-
-/** Publish a native v3 successor for a CLI transcript. Non-overwriting; the
- *  CLI source is only ever read. */
-export async function adoptClaudeCompatSession(opts: { stateDir: string; id: string; cwd?: string }): Promise<AdoptResult> {
-  return adoptClaudeSessionToNative(opts)
-}
-
-/** Adopt-on-resume policy: decides whether a stored session's CLI transcript
- *  should be converted to a native successor and returns the (possibly
- *  rewritten) meta. The caller still owns the per-id serialization. */
-export async function adoptClaudeCompatMetaIfPossible(opts: {
-  meta: SessionMeta
-  /** The manager's effective default INCLUDING any explicit override. */
-  defaultProvider: string
-  store: { getDir(): string; upsert(meta: SessionMeta): void }
-}): Promise<SessionMeta> {
-  return adoptClaudeMetaToNativeIfPossible(opts)
-}
+export type { TranscriptFile }
 
 /** Locate a CLI transcript by session id (scans every `projects/` dir). */
 export async function findClaudeCompatTranscript(sessionId: string, opts?: { strict?: boolean }): Promise<TranscriptFile | null> {

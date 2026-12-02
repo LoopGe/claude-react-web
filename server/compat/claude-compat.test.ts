@@ -63,11 +63,8 @@ describe('claude compat seam', () => {
     const src = readFileSync(here('./claude-compat.ts'), 'utf8')
     const fns = [...src.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g)].map(m => m[1]).sort()
     expect(fns).toEqual([
-      'adoptClaudeCompatMetaIfPossible',
-      'adoptClaudeCompatSession',
       'claudeCompatConfigDir',
       'claudeCompatUserConfigPath',
-      'convertClaudeCompatTranscript',
       'createClaudeCompatMemoryReader',
       'deleteClaudeCompatTranscript',
       'deleteClaudeCompatTranscripts',
@@ -78,11 +75,10 @@ describe('claude compat seam', () => {
     ])
   })
 
-  it('is the only production importer of the CLI session adopter', () => {
+  it('does not import the removed CLI session adopter', () => {
     const offenders = productionSources()
       .filter(p => importSpecifiers(p).some(s => s.endsWith('/native-adopt.js') || s === './native-adopt.js'))
       .map(repoPath)
-      .filter(p => p !== 'server/compat/claude-compat.ts')
     expect(offenders).toEqual([])
   })
 
@@ -104,7 +100,6 @@ describe('claude compat seam', () => {
     expect(callers).toEqual([
       'server/compat/claude-compat.ts',
       'server/jsonl-cache.ts',
-      'server/providers/native-adopt.ts',
       'server/session-manager.ts',
       'server/subagent-transcripts.ts',
       'server/tasklist-state.ts',

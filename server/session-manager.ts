@@ -193,7 +193,7 @@ import { extractMessageSearchSegments } from '../shared/search/extract.js'
 import { countMessageSearchMatches, locateMessageSearchMatch } from '../shared/search/segments.js'
 import type { MessageSearchHit } from '../shared/search-results.js'
 import type { ProviderRegistry } from './providers/registry.js'
-import { canAdoptToNative } from './providers/native-adopt.js'
+import { canAdoptToNative } from './providers/native-availability.js'
 import {
   emptyHooksConfig,
   formatHooksValidationErrors,

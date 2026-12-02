@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import service from './dist/service.mjs'
-import { convertCliTranscript } from '../../server/providers/native-adopt.js'
 
 function sourceIo(opts: { head: string; tail: string; full?: string; files?: Array<{ ref: string; relPath: string; bytes: number; mtimeMs: number }> }) {
   const files = opts.files ?? [{ ref: 'f1', relPath: 'project-alpha/session-a.jsonl', bytes: 64, mtimeMs: 1000 }]
@@ -45,7 +44,7 @@ describe('Claude adoption plugin', () => {
     })
   })
 
-  it('converts through the same neutral event shape as the legacy converter', async () => {
+  it('converts a multi-line transcript to the neutral event shape', async () => {
     const handler = activate()
     const head = `${JSON.stringify({
       type: 'user', uuid: 'u1', timestamp: '2026-01-01T00:00:00.000Z',
@@ -67,13 +66,25 @@ describe('Claude adoption plugin', () => {
     const [row] = await handler.scan(io)
     const converted = await handler.convert(row, io)
     expect(converted.ok).toBe(true)
-    const expected = await convertCliTranscript(
-      head.trim().split('\n').map((line) => JSON.parse(line)),
-      { id: 'session-a', cwd: '/repo' },
-    )
-    expect(expected.ok).toBe(true)
-    if (!expected.ok) throw new Error('fixture refused')
-    expect(converted.events).toEqual(expected.events)
+    if (!converted.ok) throw new Error('fixture refused')
+
+    expect(converted.events.map((e: { type: string }) => e.type)).toEqual([
+      'user/message',
+      'assistant/message',
+      'tool/result',
+      'assistant/message',
+    ])
+    const assistant = converted.events[1]
+    expect(assistant.data.message).toMatchObject({
+      id: 'a2',
+      role: 'assistant',
+      content: [
+        { type: 'text', text: 'hi' },
+        { type: 'tool-call', id: 't1', name: 'Read', arguments: '{"path":"x"}' },
+      ],
+    })
+    expect(converted.events[2].data.message).toMatchObject({ toolCallId: 't1' })
+    expect(converted.events[3].data.rawStopReason).toBe('end_turn')
   })
 
   it('looks up one session id without a full scan', async () => {
