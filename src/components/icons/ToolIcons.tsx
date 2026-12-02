@@ -76,6 +76,7 @@ import {
   GitBranch,
   GitFork,
   Globe,
+  Hand,
   Image,
   Info,
   Layers,
@@ -89,6 +90,7 @@ import {
   Monitor,
   Moon,
   Notebook,
+  OctagonAlert,
   PanelLeft,
   Paperclip,
   Pencil,
@@ -183,6 +185,8 @@ export const IconClipboardList = L(ClipboardList)
 export const IconNotebook = L(Notebook)
 export const IconExternalLink = L(ExternalLink)
 export const IconShield = L(ShieldAlert)
+export const IconHand = L(Hand)
+export const IconOctagonAlert = L(OctagonAlert)
 export const IconX = L(X)
 export const IconPaperclip = L(Paperclip)
 export const IconImage = L(Image)

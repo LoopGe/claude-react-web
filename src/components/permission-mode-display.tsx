@@ -1,43 +1,51 @@
 // Shared presentation for permission modes — icon + human-readable label.
 //
-// Used by ChatPanel's header badge and SessionCard's mode badge so the
-// icon set and the accessible labels stay in sync across the app. The
-// icons are SVG (not emoji) so they theme via currentColor and render
-// identically across platforms.
+// The user-facing surface is three presets (Ask / Auto / Bypass), but the
+// wire still accepts the full SDK vocabulary for persisted sessions, old
+// clients and agent definitions. Every legacy value is projected onto its
+// nearest preset here, so labels, icons and descriptions have exactly one
+// source: PERMISSION_PRESETS in shared/permission-modes.ts.
 
 import type { ReactElement } from 'react'
 import type { PermissionMode } from '../types'
-import { IconZap, IconPencil, IconBot, IconShield, IconLock } from './icons/ToolIcons'
+import {
+  PERMISSION_PRESETS,
+  SDK_PERMISSION_MODES,
+  isAcceptedPermissionMode,
+  presetForMode,
+  type PermissionPreset,
+  type PermissionPresetId,
+} from '../../shared/permission-modes'
+import {
+  IconCheckCircle,
+  IconHand,
+  IconOctagonAlert,
+  IconShield,
+} from './icons/ToolIcons'
 
-/** Human-readable label for a permission mode — used for aria-label and
- *  tooltips so screen readers don't announce raw enum values like
- *  "bypassPermissions". The bypass / dontAsk pair is worded as opposites on
- *  purpose: they used to share an icon and "Don't ask" read like "don't
- *  bother me" (which is bypass, not lockdown). */
-// eslint-disable-next-line react-refresh/only-export-components -- shared constants tightly coupled with this file's components
-export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
-  default: 'Default (ask)',
-  acceptEdits: 'Auto-accept edits',
-  bypassPermissions: 'Bypass (allow all)',
-  dontAsk: 'Lockdown (deny unless pre-approved)',
-  auto: 'Autonomous',
+function presetById(id: PermissionPresetId): PermissionPreset {
+  return PERMISSION_PRESETS.find((preset) => preset.id === id)!
 }
 
-/** Compact label for chip bodies, context menus and selects — places where
- *  the full label would overflow but the raw camelCase enum (`dontAsk`)
- *  would misread as a developer string. */
-// eslint-disable-next-line react-refresh/only-export-components -- shared constants tightly coupled with this file's components
-export const PERMISSION_MODE_SHORT_LABELS: Record<PermissionMode, string> = {
-  default: 'ask',
-  acceptEdits: 'accept edits',
-  bypassPermissions: 'bypass',
-  dontAsk: 'lockdown',
-  auto: 'auto',
+function labelsByMode(pick: (preset: PermissionPreset) => string): Record<PermissionMode, string> {
+  return Object.fromEntries(
+    SDK_PERMISSION_MODES.map((mode) => [mode, pick(presetById(presetForMode(mode)))]),
+  ) as Record<PermissionMode, string>
 }
+
+/** Long label for aria-label / tooltips. Legacy modes render the preset they
+ *  project onto, never the old SDK wording. */
+// eslint-disable-next-line react-refresh/only-export-components -- shared constants tightly coupled with this file's components
+export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = labelsByMode((preset) => preset.label)
+
+/** Compact label for chip bodies, context menus and selects. */
+// eslint-disable-next-line react-refresh/only-export-components -- shared constants tightly coupled with this file's components
+export const PERMISSION_MODE_SHORT_LABELS: Record<PermissionMode, string> = labelsByMode((preset) => preset.id)
 
 // eslint-disable-next-line react-refresh/only-export-components -- shared helper tightly coupled with this file's components
 export function permissionModeLabel(mode: PermissionMode | undefined): string {
-  return mode ? (PERMISSION_MODE_LABELS[mode] ?? mode) : 'Default (ask)'
+  if (!mode) return presetById('ask').label
+  return PERMISSION_MODE_LABELS[mode] ?? mode
 }
 
 /** Short label with a raw-enum fallback, mirroring `permissionModeLabel` so
@@ -47,8 +55,14 @@ export function permissionModeShortLabel(mode: PermissionMode): string {
   return PERMISSION_MODE_SHORT_LABELS[mode] ?? mode
 }
 
-/** Small SVG glyph for a permission mode. Default and unrecognized runtime
- *  modes render a neutral shield so icon-only chips never become blank. */
+/** One-line consequence summary for the preset a mode projects onto. */
+// eslint-disable-next-line react-refresh/only-export-components -- shared helper tightly coupled with this file's components
+export function permissionPresetDescription(mode: PermissionMode | undefined): string {
+  return presetById(presetForMode(mode)).description
+}
+
+/** Small SVG glyph for a permission mode. Unknown runtime values render a
+ *  neutral shield so icon-only chips never become blank. */
 export function PermissionModeIcon({
   mode,
   size = 13,
@@ -56,19 +70,15 @@ export function PermissionModeIcon({
   mode: PermissionMode
   size?: number
 }): ReactElement {
-  switch (mode) {
-    case 'bypassPermissions':
-      return <IconZap size={size} aria-hidden />
-    case 'dontAsk':
-      // Lockdown: deny unless pre-approved. Deliberately NOT IconZap — that
-      // glyph is bypass's "skip every prompt, allow all", the opposite policy.
-      return <IconLock size={size} aria-hidden />
-    case 'acceptEdits':
-      return <IconPencil size={size} aria-hidden />
+  if (!isAcceptedPermissionMode(mode)) return <IconShield size={size} aria-hidden />
+
+  switch (presetForMode(mode)) {
+    case 'ask':
+      return <IconHand size={size} aria-hidden />
     case 'auto':
-      return <IconBot size={size} aria-hidden />
-    case 'default':
-      return <IconShield size={size} aria-hidden />
+      return <IconCheckCircle size={size} aria-hidden />
+    case 'bypass':
+      return <IconOctagonAlert size={size} aria-hidden />
     default:
       return <IconShield size={size} aria-hidden />
   }
