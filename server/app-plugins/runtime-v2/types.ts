@@ -12,6 +12,11 @@
 
 import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
+import type {
+  PluginMentionCandidatesResult,
+  PluginMentionResolveResult,
+} from '../../../shared/app-plugins/mention-sources.js'
+import type { MentionsCandidatesParams, MentionsResolveParams } from '../../../shared/app-plugins/rpc-protocol.js'
 import type { StatGridPayload } from '../../../shared/app-plugins/widget.js'
 import type { SessionGitApi, GitCallOptions } from '../../../shared/git-api.js'
 import type { PluginTranscriptImporterHandler } from '../../../shared/transcript-importers.js'
@@ -99,6 +104,16 @@ export interface PluginCtx {
    *  (`contributes.commands[].id`). A second registration of the same id is
    *  rejected so a buggy double-activate cannot silently swap implementations. */
   commands: { register(commandId: string, handler: PluginCommandHandler): void }
+  /** Register the handlers for one manifest-declared mention source
+   *  (`contributes.mentionSources[]`), phase 5.3's v1 contract carried over to
+   *  the in-process runtime. The id is the DECLARED qualified form
+   *  (`<pluginId>.<local>`) or the bare local form; the host normalises both.
+   *  Both handlers are optional — a source that only resolves (no candidate
+   *  list) is legal, exactly as in v1. A second registration of the same id is
+   *  rejected so a buggy double-activate cannot silently swap implementations. */
+  mentions: {
+    register(sourceId: string, handlers: PluginMentionSourceHandlers): void
+  }
   /** Register a transcript importer declared in
    *  `contributes.transcriptImporters`. The returned lease is also released
    *  automatically when the plugin deactivates. A second registration of the
@@ -126,9 +141,39 @@ export interface PluginServiceModule {
   deactivate?(): void | Promise<void>
 }
 
+/** What a mention handler gets besides its params. `signal` aborts when the
+ *  composer's request is dropped or the host-side timeout fires. */
+export interface PluginMentionCallApi {
+  signal: AbortSignal
+}
+
+export type PluginMentionCandidatesHandler = (
+  params: MentionsCandidatesParams,
+  api: PluginMentionCallApi,
+) => PluginMentionCandidatesResult | Promise<PluginMentionCandidatesResult>
+
+/** `null` means "nothing usable for this token": the draft keeps it literal. */
+export type PluginMentionResolveHandler = (
+  params: MentionsResolveParams,
+  api: PluginMentionCallApi,
+) => PluginMentionResolveResult | null | Promise<PluginMentionResolveResult | null>
+
+export interface PluginMentionSourceHandlers {
+  candidates?: PluginMentionCandidatesHandler
+  resolve?: PluginMentionResolveHandler
+}
+
 export class PluginRuntimeError extends Error {
   constructor(
-    readonly code: 'activate-failed' | 'no-activate' | 'command-not-found' | 'command-failed' | 'timeout' | 'not-active',
+    readonly code:
+      | 'activate-failed'
+      | 'no-activate'
+      | 'command-not-found'
+      | 'command-failed'
+      | 'timeout'
+      | 'not-active'
+      | 'mention-not-found'
+      | 'mention-failed',
     message: string,
   ) {
     super(message)

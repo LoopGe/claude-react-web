@@ -985,29 +985,30 @@ export class AppPluginManager implements AppPluginBroadcaster {
    *  a command invocation, but no invocation registry: a candidate list is a
    *  read, it never mutates a session and never blocks a rebuild.
    *
-   *  KNOWN GAP (phase 5.3 vs runtime v2): the in-process runtime only carries
-   *  `executeCommand`; it has no `mentions.candidates` handler surface. Rather
-   *  than invent one here, the call fails closed — declarations, the source
-   *  list and the fail-open pipeline all still work, and a failed call leaves
-   *  the token literal (see plugin-mentions.ts). Restore this once the v2
-   *  surface gains the two mention methods. */
-  async mentionCandidates(pluginId: string, _params: MentionsCandidatesParams, _signal?: AbortSignal): Promise<unknown> {
-    this.usableRecord(pluginId)
-    throw new HttpError(
-      501,
-      'app plugin mention candidates are unavailable on the in-process runtime (no v2 handler surface yet)',
-    )
+   *  Errors are normalised to this module's typed `HttpError`, but fail-open
+   *  stays the CALLER's job: both the route (empty menu) and the send pipeline
+   *  (token stays literal) already swallow them. */
+  async mentionCandidates(pluginId: string, params: MentionsCandidatesParams, signal?: AbortSignal): Promise<unknown> {
+    const record = this.usableRecord(pluginId)
+    try {
+      const runtime = await this.pmV2.ensureActive(record)
+      return await runtime.mentionCandidates(params.sourceId, params, signal)
+    } catch (err) {
+      throw mapMentionError(err)
+    }
   }
 
   /** Resolved text for one mention token. Fail-open is the CALLER's job (a
    *  thrown error must leave the token literal), so this only translates the
-   *  runtime state into typed errors. Same KNOWN GAP as `mentionCandidates`. */
-  async mentionResolve(pluginId: string, _params: MentionsResolveParams, _signal?: AbortSignal): Promise<unknown> {
-    this.usableRecord(pluginId)
-    throw new HttpError(
-      501,
-      'app plugin mention resolution is unavailable on the in-process runtime (no v2 handler surface yet)',
-    )
+   *  runtime state into typed errors. */
+  async mentionResolve(pluginId: string, params: MentionsResolveParams, signal?: AbortSignal): Promise<unknown> {
+    const record = this.usableRecord(pluginId)
+    try {
+      const runtime = await this.pmV2.ensureActive(record)
+      return await runtime.mentionResolve(params.sourceId, params, signal)
+    } catch (err) {
+      throw mapMentionError(err)
+    }
   }
 
   private guardEnabled(): void {
@@ -1123,4 +1124,17 @@ function emptyContributions(): ResolvedPluginContributions {
     toolServers: [],
     diagnostics: [],
   }
+}
+
+/** Translate a runtime-v2 mention failure into the HTTP shape the route and the
+ *  send pipeline expect. Both swallow it (empty menu / literal token), so the
+ *  status only has to be diagnosable, not actionable. */
+function mapMentionError(err: unknown): HttpError {
+  const msg = err instanceof Error ? err.message : String(err)
+  if (err instanceof PluginRuntimeError) {
+    if (err.code === 'timeout') return new HttpError(504, msg)
+    if (err.code === 'not-active' || err.code === 'no-activate') return new HttpError(503, msg)
+  }
+  if (/permission denied/i.test(msg)) return new HttpError(403, msg)
+  return new HttpError(502, msg)
 }

@@ -8,7 +8,13 @@ import type { SessionManager } from '../../session-manager.js'
 
 const smStub = {} as unknown as SessionManager
 
-function buildV2PluginDir(root: string, id: string, serviceBody: string, widgets: unknown[] = []): string {
+function buildV2PluginDir(
+  root: string,
+  id: string,
+  serviceBody: string,
+  widgets: unknown[] = [],
+  extraContributes: Record<string, unknown> = {},
+): string {
   const dir = join(root, id.replace(/\./g, '_'))
   mkdirSync(join(dir, 'dist'), { recursive: true })
   writeFileSync(join(dir, 'dist', 'service.mjs'), serviceBody)
@@ -28,6 +34,7 @@ function buildV2PluginDir(root: string, id: string, serviceBody: string, widgets
         actions: [],
         widgets,
         configuration: { properties: [] },
+        ...extraContributes,
       },
     }),
   )
@@ -76,6 +83,50 @@ describe('AppPluginManager — runtime v2 routing', () => {
     expect(result).toMatchObject({ type: 'notification', level: 'success', title: `v2:${id}` })
     // Server-generated invocationId wins over the client-supplied one.
     expect((result as { invocationId: string }).invocationId).not.toBe('ignored')
+  })
+
+  it('routes mention candidates and resolve to a declared source', async () => {
+    const id = 'com.example.v2mention'
+    const sourceId = `${id}.issues`
+    const dir = buildV2PluginDir(
+      stateDir,
+      id,
+      `export default {
+        activate(ctx) {
+          // Local id: the pool qualifies it against the declaration.
+          ctx.mentions.register('issues', {
+            candidates: (p) => ({ items: [{ id: 'i-1', label: p.query.toUpperCase(), kind: 'mention' }] }),
+            resolve: (p) => ({ text: 'issue ' + p.id }),
+          })
+        },
+      }`,
+      [],
+      { mentionSources: [{ id: sourceId, prefix: 'issues:', title: 'Issues' }] },
+    )
+    await manager.install({ type: 'local', path: dir })
+    await manager.enable(id)
+
+    const candidates = await manager.mentionCandidates(id, { sourceId, query: 'bug', limit: 20 })
+    expect(candidates).toMatchObject({ items: [{ id: 'i-1', label: 'BUG' }] })
+    const resolved = await manager.mentionResolve(id, { sourceId, id: 'i-1', token: '@plugin:issues:i-1' })
+    expect(resolved).toMatchObject({ text: 'issue i-1' })
+  })
+
+  it('rejects a mention source the plugin never declared', async () => {
+    const id = 'com.example.v2mentionbad'
+    const dir = buildV2PluginDir(
+      stateDir,
+      id,
+      `export default { activate(ctx) { ctx.mentions.register('rogue', { candidates: () => ({ items: [] }) }) } }`,
+    )
+    await manager.install({ type: 'local', path: dir })
+    // Activation is lazy: enable() only registers the plugin, the undeclared
+    // registration throws on the first call that force-loads the service.
+    await manager.enable(id)
+    await expect(manager.mentionCandidates(id, { sourceId: `${id}.rogue`, query: 'q', limit: 20 })).rejects.toMatchObject({
+      status: 502,
+      message: expect.stringContaining('undeclared mention source'),
+    })
   })
 
   it('disables the plugin and records lastError when activate() throws', async () => {

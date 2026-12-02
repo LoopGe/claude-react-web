@@ -119,19 +119,46 @@ function skillsLine(records: readonly SkillRecord[]): string | null {
   return `${head}${parts.join('; ')}${omitted > 0 ? ` (+${omitted} more)` : ''}`
 }
 
-/** `ships: agents/, hooks/, mcp` — only the markers that exist on disk. A
- *  failed stat is simply absent: this is a preview, never a promise. */
+/** `ships: agents/, hooks/, mcp (quotas, alerts)` — only the markers that exist
+ *  on disk. A failed stat is simply absent: this is a preview, never a promise.
+ *  The MCP marker carries its server NAMES (7.9 did this for the menu row; the
+ *  capability block names the same thing so the two never disagree), still
+ *  names only — never the command or its args. */
 async function shippedLine(dir: string): Promise<string | null> {
   const found: string[] = []
   for (const marker of SHIPPED_LAYOUT) {
     try {
       await fs.stat(join(dir, marker.path))
-      found.push(marker.label)
     } catch {
       // absent (or unreadable): not a claim worth failing the send over
+      continue
     }
+    if (marker.path === '.mcp.json') {
+      const names = await mcpServerNames(dir)
+      found.push(names.length === 0 ? marker.label : `${marker.label} (${inlineServerNames(names)})`)
+      continue
+    }
+    found.push(marker.label)
   }
   return found.length === 0 ? null : `ships: ${found.join(', ')}`
+}
+
+/** Names listed inline on the `ships:` line. Tighter than the menu's 8/48 caps
+ *  because this line shares a 512-byte ref with the skills preview: four names
+ *  is enough to tell "this plugin brings tools" from "here is its catalog". */
+const PLUGIN_DESCRIPTOR_MCP_INLINE_LIMIT = 4
+const PLUGIN_DESCRIPTOR_MCP_INLINE_MAX_BYTES = 160
+
+function inlineServerNames(names: readonly string[]): string {
+  const shown: string[] = []
+  for (const name of names) {
+    if (shown.length >= PLUGIN_DESCRIPTOR_MCP_INLINE_LIMIT) break
+    const next = shown.length === 0 ? name : `${shown.join(', ')}, ${name}`
+    if (shown.length > 0 && utf8Bytes(next) > PLUGIN_DESCRIPTOR_MCP_INLINE_MAX_BYTES) break
+    shown.push(name)
+  }
+  const omitted = names.length - shown.length
+  return `${shown.join(', ')}${omitted > 0 ? `, +${omitted} more` : ''}`
 }
 
 /** MCP server names a plugin declares in `.mcp.json`, for the `@` menu (phase

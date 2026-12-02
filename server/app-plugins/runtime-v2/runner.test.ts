@@ -9,7 +9,11 @@ import * as zod from 'zod'
 
 const noopLog = { info() {}, warn() {}, error() {}, debug() {} }
 
-function baseCtx(pluginId: string, register: (id: string, h: unknown) => void): PluginCtx {
+function baseCtx(
+  pluginId: string,
+  register: (id: string, h: unknown) => void,
+  registerMention: (id: string, h: unknown) => void = () => {},
+): PluginCtx {
   const deny = (): never => {
     throw new Error('not implemented in runner test')
   }
@@ -26,6 +30,7 @@ function baseCtx(pluginId: string, register: (id: string, h: unknown) => void): 
     git: { forSession: deny, read: deny },
     network: { fetch: deny },
     commands: { register: register as PluginCtx['commands']['register'] },
+    mentions: { register: registerMention as PluginCtx['mentions']['register'] },
     transcripts: { register: deny },
     widgets: { update: deny },
     tools: {
@@ -50,7 +55,12 @@ describe('InProcessPluginRuntime', () => {
       pluginId: 'com.example.v2',
       servicePath,
       bustCache,
-      createContext: (register) => baseCtx('com.example.v2', register as (id: string, h: unknown) => void),
+      createContext: (register, registerMention) =>
+        baseCtx(
+          'com.example.v2',
+          register as (id: string, h: unknown) => void,
+          registerMention as (id: string, h: unknown) => void,
+        ),
     })
 
   beforeEach(() => {
@@ -127,8 +137,92 @@ describe('InProcessPluginRuntime', () => {
     expect(runtime.active).toBe(true)
   })
 
-  it('turns an aborted invocation into a cancelled command-failed', async () => {
+  it('dispatches candidates and resolve to the registered mention source', async () => {
     const file = write(
+      'dist/service.mjs',
+      `export default {
+        activate(ctx) {
+          ctx.mentions.register('com.example.v2.issues', {
+            candidates: (params) => ({ items: [{ id: 'i-' + params.query, label: params.query, kind: 'mention' }] }),
+            resolve: (params) => ({ text: 'issue ' + params.id }),
+          })
+        },
+      }
+      `,
+    )
+    const runtime = runtimeFor(file)
+    await runtime.activate()
+    const candidates = await runtime.mentionCandidates('com.example.v2.issues', {
+      sourceId: 'com.example.v2.issues',
+      query: '42', limit: 20,
+    })
+    expect(candidates).toMatchObject({ items: [{ id: 'i-42', label: '42' }] })
+    const resolved = await runtime.mentionResolve('com.example.v2.issues', {
+      sourceId: 'com.example.v2.issues',
+      id: 'i-42',
+      token: '@plugin:issues:i-42',
+    })
+    expect(resolved).toMatchObject({ text: 'issue i-42' })
+  })
+
+  it('fails an undeclared or unregistered mention source as mention-not-found', async () => {
+    const file = write(
+      'dist/service.mjs',
+      `export default { activate(ctx) { ctx.mentions.register('com.example.v2.issues', { candidates: () => ({ items: [] }) }) } }`,
+    )
+    const runtime = runtimeFor(file)
+    await runtime.activate()
+    // Registered with candidates only: resolve has no handler.
+    await expect(
+      runtime.mentionResolve('com.example.v2.issues', { sourceId: 'com.example.v2.issues', id: 'x', token: 't' }),
+    ).rejects.toMatchObject({ code: 'mention-not-found' })
+    await expect(
+      runtime.mentionCandidates('com.example.v2.other', { sourceId: 'com.example.v2.other', query: 'q', limit: 20 }),
+    ).rejects.toMatchObject({ code: 'mention-not-found' })
+    expect(runtime.active).toBe(true)
+  })
+
+  it('wraps a throwing mention handler as mention-failed and keeps the runtime active', async () => {
+    const file = write(
+      'dist/service.mjs',
+      `export default { activate(ctx) { ctx.mentions.register('com.example.v2.src', { candidates: () => { throw new Error('nope') } }) } }`,
+    )
+    const runtime = runtimeFor(file)
+    await runtime.activate()
+    await expect(
+      runtime.mentionCandidates('com.example.v2.src', { sourceId: 'com.example.v2.src', query: 'q', limit: 20 }),
+    ).rejects.toMatchObject({ code: 'mention-failed' })
+    expect(runtime.active).toBe(true)
+  })
+
+  it('turns an aborted mention call into a cancelled mention-failed', async () => {
+    const file = write(
+      'dist/service.mjs',
+      `export default {
+        activate(ctx) {
+          ctx.mentions.register('com.example.v2.src', {
+            resolve: (_p, api) => new Promise((_resolve, reject) => {
+              api.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+            }),
+          })
+        },
+      }
+      `,
+    )
+    const runtime = runtimeFor(file)
+    await runtime.activate()
+    const controller = new AbortController()
+    const call = runtime.mentionResolve(
+      'com.example.v2.src',
+      { sourceId: 'com.example.v2.src', id: 'x', token: 't' },
+      controller.signal,
+    )
+    setTimeout(() => controller.abort(), 10)
+    await expect(call).rejects.toMatchObject({ code: 'mention-failed' })
+    expect(runtime.active).toBe(true)
+  })
+
+  it('turns an aborted invocation into a cancelled command-failed', async () => {    const file = write(
       'dist/service.mjs',
       `export default {
         activate(ctx) {

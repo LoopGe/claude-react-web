@@ -42,7 +42,7 @@ async function makePluginDir(
   root: string,
   name: string,
   skills: Array<{ name: string; description?: string }>,
-  extras: { agents?: boolean; commands?: boolean; mcp?: boolean } = {},
+  extras: { agents?: boolean; commands?: boolean; mcp?: boolean; mcpServers?: string[] } = {},
 ): Promise<string> {
   const dir = join(root, name)
   await fs.mkdir(join(dir, 'skills'), { recursive: true })
@@ -56,7 +56,12 @@ async function makePluginDir(
   }
   if (extras.agents) await fs.mkdir(join(dir, 'agents'), { recursive: true })
   if (extras.commands) await fs.mkdir(join(dir, 'commands'), { recursive: true })
-  if (extras.mcp) await fs.writeFile(join(dir, '.mcp.json'), '{}')
+  if (extras.mcp || extras.mcpServers) {
+    const servers = Object.fromEntries(
+      (extras.mcpServers ?? []).map((serverName) => [serverName, { command: 'node', args: ['server.js'] }]),
+    )
+    await fs.writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: servers }))
+  }
   return dir
 }
 
@@ -111,6 +116,25 @@ describe('buildPluginDescriptorGroup — what the plugin ships', () => {
     expect(linesOf(ref)).toContain('skills (2): demo:alpha — Drafts a spec; demo:beta — Reviews a plan')
     expect(linesOf(ref)).toContain('ships: agents/, mcp')
     expect(linesOf(ref).endsWith(PLUGIN_DESCRIPTOR_CAUTION)).toBe(true)
+    expect(refBytes(ref)).toBeLessThanOrEqual(PLUGIN_DESCRIPTOR_REF_MAX_BYTES)
+  })
+
+  it('names the MCP servers on the ships line, capped and still byte-bounded', async () => {
+    const root = await tempRoot()
+    const dir = await makePluginDir(root, 'demomcp', [{ name: 'alpha' }], {
+      agents: true,
+      mcpServers: ['quotas', 'alerts', 'crm', 'warehouse', 'billing'],
+    })
+    const group = await buildPluginDescriptorGroup(['demomcp'], {
+      source: stubStore(
+        [{ key: 'demomcp@mp', name: 'demomcp', marketplace: 'mp', version: '1.0.0', description: 'Demo' }],
+        [{ key: 'demomcp@mp', name: 'demomcp', dir, cloneDir: root }],
+      ),
+    })
+    const ref = group!.refs[0]!
+    // Four names inline, one left over — names only, never command/args.
+    expect(linesOf(ref)).toContain('ships: agents/, mcp (alerts, billing, crm, quotas, +1 more)')
+    expect(linesOf(ref)).not.toContain('server.js')
     expect(refBytes(ref)).toBeLessThanOrEqual(PLUGIN_DESCRIPTOR_REF_MAX_BYTES)
   })
 

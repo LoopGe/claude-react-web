@@ -182,10 +182,15 @@ export class InProcessRuntimePool {
         },
       }
       const declaredImporters = manifest.contributes?.transcriptImporters ?? []
-      const resolvedContributions = declaredImporters.length > 0
+      const declaredMentions = manifest.contributes?.mentionSources ?? []
+      const resolvedContributions = declaredImporters.length > 0 || declaredMentions.length > 0
         ? resolvePluginContributions(record.id, manifest.contributes ?? {}, process.platform === 'win32')
         : null
       const qualifiedImporters = resolvedContributions?.transcriptImporters ?? []
+      // Declared mention sources keep their qualified `<pluginId>.<local>` id:
+      // that is what the catalog hands the composer and what the send pipeline
+      // passes back, so the handler map is keyed by it rather than re-derived.
+      const mentionIds = new Set((resolvedContributions?.mentionSources ?? []).map((source) => source.id))
       const transcripts: ReturnType<typeof createTranscriptsService> = qualifiedImporters.length > 0
         ? createTranscriptsService({
             pluginId: record.id,
@@ -207,7 +212,31 @@ export class InProcessRuntimePool {
         // the source module takes effect on the next activate. Store snapshots
         // never bust: their bytes are immutable until an update.
         bustCache: (record.source as { mode?: string }).mode === 'dev-linked',
-        createContext: (register) => ({ ...services, commands: { register }, widgets, tools, transcripts }),
+        createContext: (register, registerMention) => ({
+          ...services,
+          commands: { register },
+          widgets,
+          tools,
+          transcripts,
+          mentions: {
+            register(sourceId, handlers) {
+              const fullId = sourceId.startsWith(`${record.id}.`) ? sourceId : `${record.id}.${sourceId}`
+              if (!mentionIds.has(fullId)) {
+                throw new Error(
+                  `plugin '${record.id}' cannot register undeclared mention source '${sourceId}'; ` +
+                    'declare it in manifest.contributes.mentionSources',
+                )
+              }
+              if (handlers === null || typeof handlers !== 'object') {
+                throw new Error(`mention source '${sourceId}' needs a handlers object`)
+              }
+              if (typeof handlers.candidates !== 'function' && typeof handlers.resolve !== 'function') {
+                throw new Error(`mention source '${sourceId}' registers neither candidates nor resolve`)
+              }
+              registerMention(fullId, handlers)
+            },
+          },
+        }),
         disposeTools: () => {
           for (const lease of leases.splice(0)) lease.dispose()
           transcripts.dispose()

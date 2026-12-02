@@ -18,7 +18,13 @@ import { createLogger } from '../../log.js'
 import { PluginRuntimeError } from './types.js'
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
 import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
-import type { PluginCommandHandler, PluginCtx, PluginServiceModule } from './types.js'
+import type { MentionsCandidatesParams, MentionsResolveParams } from '../../../shared/app-plugins/rpc-protocol.js'
+import type {
+  PluginCommandHandler,
+  PluginCtx,
+  PluginMentionSourceHandlers,
+  PluginServiceModule,
+} from './types.js'
 
 const log = createLogger('app-plugins:v2')
 
@@ -55,8 +61,12 @@ export interface RunnerOptions {
   pluginId: string
   /** Absolute path of the `runtime.service` module. */
   servicePath: string
-  /** Build a ctx for one activation. `register` captures command handlers. */
-  createContext: (register: (commandId: string, handler: PluginCommandHandler) => void) => PluginCtx
+  /** Build a ctx for one activation. `register` captures command handlers,
+   *  `registerMention` the handlers of a declared mention source. */
+  createContext: (
+    register: (commandId: string, handler: PluginCommandHandler) => void,
+    registerMention: (sourceId: string, handlers: PluginMentionSourceHandlers) => void,
+  ) => PluginCtx
   /** Append a cache-busting query (dev-linked installs only — HMR). */
   bustCache?: boolean
   /** Dispose any tool-server leases this activation registered. Called after
@@ -70,6 +80,7 @@ export interface RunnerOptions {
 export class InProcessPluginRuntime {
   private module: PluginServiceModule | null = null
   private readonly handlers = new Map<string, PluginCommandHandler>()
+  private readonly mentionHandlers = new Map<string, PluginMentionSourceHandlers>()
   private activated = false
 
   constructor(private readonly opts: RunnerOptions) {}
@@ -94,12 +105,20 @@ export class InProcessPluginRuntime {
     if (!serviceModule) {
       throw new PluginRuntimeError('no-activate', `module ${this.opts.servicePath} has no activate() export`)
     }
-    const ctx = this.opts.createContext((commandId, handler) => {
-      if (this.handlers.has(commandId)) {
-        throw new Error(`command '${commandId}' is already registered`)
-      }
-      this.handlers.set(commandId, handler)
-    })
+    const ctx = this.opts.createContext(
+      (commandId, handler) => {
+        if (this.handlers.has(commandId)) {
+          throw new Error(`command '${commandId}' is already registered`)
+        }
+        this.handlers.set(commandId, handler)
+      },
+      (sourceId, handlers) => {
+        if (this.mentionHandlers.has(sourceId)) {
+          throw new Error(`mention source '${sourceId}' is already registered`)
+        }
+        this.mentionHandlers.set(sourceId, handlers)
+      },
+    )
     try {
       await withTimeout(
         Promise.resolve(serviceModule.activate(ctx)),
@@ -108,6 +127,7 @@ export class InProcessPluginRuntime {
       )
     } catch (err) {
       this.handlers.clear()
+      this.mentionHandlers.clear()
       this.module = null
       this.opts.disposeTools?.()
       throw new PluginRuntimeError(
@@ -132,6 +152,66 @@ export class InProcessPluginRuntime {
         `plugin ${this.opts.pluginId} registered no handler for '${commandId}'`,
       )
     }
+    return this.run(
+      `command '${commandId}'`,
+      (callSignal) => handler(context, { signal: callSignal }),
+      signal,
+      'command-failed',
+    )
+  }
+
+  /** Candidates for one declared mention source. Same timeout/cancel envelope as
+   *  a command: the composer's abort drops the work, and a slow plugin cannot
+   *  hold the menu open past the invocation budget. */
+  async mentionCandidates(
+    sourceId: string,
+    params: MentionsCandidatesParams,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    if (!this.activated) throw new PluginRuntimeError('not-active', `plugin ${this.opts.pluginId} is not active`)
+    const handler = this.mentionHandlers.get(sourceId)?.candidates
+    if (!handler) {
+      throw new PluginRuntimeError(
+        'mention-not-found',
+        `plugin ${this.opts.pluginId} registered no candidates handler for '${sourceId}'`,
+      )
+    }
+    return this.run(
+      `mention candidates '${sourceId}'`,
+      (callSignal) => handler(params, { signal: callSignal }),
+      signal,
+      'mention-failed',
+    )
+  }
+
+  /** Resolved text for one mention token. A `null` handler result is a valid
+   *  answer ("nothing usable"), not an error. */
+  async mentionResolve(sourceId: string, params: MentionsResolveParams, signal?: AbortSignal): Promise<unknown> {
+    if (!this.activated) throw new PluginRuntimeError('not-active', `plugin ${this.opts.pluginId} is not active`)
+    const handler = this.mentionHandlers.get(sourceId)?.resolve
+    if (!handler) {
+      throw new PluginRuntimeError(
+        'mention-not-found',
+        `plugin ${this.opts.pluginId} registered no resolve handler for '${sourceId}'`,
+      )
+    }
+    return this.run(
+      `mention resolve '${sourceId}'`,
+      (callSignal) => handler(params, { signal: callSignal }),
+      signal,
+      'mention-failed',
+    )
+  }
+
+  /** Shared invocation envelope: bridge the caller's abort into a per-call
+   *  controller, enforce the timeout, and normalise failures into a typed
+   *  `PluginRuntimeError` under `failureCode`. */
+  private async run<T>(
+    label: string,
+    invoke: (signal: AbortSignal) => T | Promise<T>,
+    signal: AbortSignal | undefined,
+    failureCode: 'command-failed' | 'mention-failed',
+  ): Promise<T> {
     const controller = new AbortController()
     const onAbort = (): void => controller.abort()
     if (signal) {
@@ -139,18 +219,14 @@ export class InProcessPluginRuntime {
       else signal.addEventListener('abort', onAbort, { once: true })
     }
     try {
-      const work = Promise.resolve(handler(context, { signal: controller.signal }))
-      const result = await withTimeout(work, this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, `command '${commandId}'`)
-      return result
+      const work = Promise.resolve(invoke(controller.signal))
+      return await withTimeout(work, this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, label)
     } catch (err) {
       if (controller.signal.aborted) {
-        throw new PluginRuntimeError('command-failed', `command '${commandId}' was cancelled`)
+        throw new PluginRuntimeError(failureCode, `${label} was cancelled`)
       }
       if (err instanceof PluginRuntimeError) throw err
-      throw new PluginRuntimeError(
-        'command-failed',
-        `command '${commandId}' failed: ${err instanceof Error ? err.message : String(err)}`,
-      )
+      throw new PluginRuntimeError(failureCode, `${label} failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       signal?.removeEventListener('abort', onAbort)
     }
@@ -162,6 +238,7 @@ export class InProcessPluginRuntime {
     const mod = this.module
     this.activated = false
     this.handlers.clear()
+    this.mentionHandlers.clear()
     this.module = null
     this.opts.disposeTools?.()
     if (!mod?.deactivate) return

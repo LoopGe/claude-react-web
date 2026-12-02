@@ -52,6 +52,13 @@ Both are ordinary JSON-RPC requests on the existing stdio peer, sent only to the
 owning plugin. They carry no transcript, no other session's state, and no other
 plugin's source.
 
+> **As built after the runtime v2 migration.** The stdio peer no longer exists:
+> plugins run in-process, so the two requests became `ctx.mentions.register`
+> handlers in `activate()` (`{ candidates?, resolve }`) and the manager forwards
+> to `runtime.mentionCandidates` / `mentionResolve`. The request/response fields
+> below are unchanged; only the transport and registration mechanism moved. See
+> `docs/app-plugins/migration-v2.md` for the registration form.
+
 ### `mentions.candidates`
 
 ```ts
@@ -137,8 +144,9 @@ then plugin sources in `order`), with the source title as the heading and one
 - `GET /sessions/:id/mention-sources/:sourceId?q=<text>&limit=<n>` → `{ items }`
   (validated + capped; 404 for an unknown/disabled source; empty under the kill
   switch).
-- `AppPluginManager.mentionSources()` / `callMentionMethod(...)` — the only
-  server-side entry points; they reuse the same runtime-state guards as
+- `AppPluginManager.mentionCandidates(...)` / `mentionResolve(...)` — the only
+  server-side entry points (the phase 5.3 `callMentionMethod` wrapper is gone
+  with the subprocess runtime); they reuse the same runtime-state guards as
   `executeCommand` (disabled, quarantined, re-consent, incompatible, safe mode).
 
 ## 6. Non-goals

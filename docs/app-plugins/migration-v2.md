@@ -47,10 +47,20 @@ export default {
 | `app.event` (widgets) | `ctx.widgets.update(widgetId, payload)` |
 | `app.sessions.subscribe` | removed — no v1 session RPC surface |
 | command dispatch | `ctx.commands.register('run', handler)` |
+| mention source | `ctx.mentions.register('issues', { candidates, resolve })` |
 
 Command ids registered with `ctx.commands.register` use the **local slug**
 (`run`). The manifest still declares fully qualified ids
 (`<pluginId>.run`), and the host strips the prefix before lookup.
+
+Mention sources follow the same convention: register the **local slug** (`issues`)
+from a source declared in `contributes.mentionSources` (whose `id` stays fully
+qualified, `<pluginId>.issues`, and whose `prefix` ends in `:`, e.g. `issues:`).
+Registering an undeclared source throws inside `activate()`, which fails the
+activation — the host will not serve a menu the manifest never declared. Either
+handler may be omitted; a call to the missing one is `mention-not-found`. Both
+inherit the command envelope (timeout, abort, typed `PluginRuntimeError`), and a
+failure only leaves the typed token literal in the outgoing message.
 
 Widget pushes are validated against `contributes.widgets` and rate-limited
 (300/min per plugin); undeclared ids and malformed `stat-grid` payloads are
