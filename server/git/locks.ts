@@ -35,20 +35,18 @@ export class RepoWriteQueue {
 function waitFor(previous: Promise<void>, timeoutMs: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(new GitError('busy', 'git write queue aborted'))
   return new Promise<void>((resolve, reject) => {
-    const cleanup = (): void => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-    }
     const onAbort = (): void => {
       cleanup()
       reject(new GitError('busy', 'git write queue aborted'))
     }
-    // The closures above only run after this line, so the TDZ is unreachable
-    // and the timer can stay `const` (prefer-const).
     const timer = setTimeout(() => {
       cleanup()
       reject(new GitError('busy', `timed out waiting ${timeoutMs}ms for the git write queue`))
     }, timeoutMs)
+    const cleanup = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
     timer.unref?.()
     signal?.addEventListener('abort', onAbort, { once: true })
     previous.then(
