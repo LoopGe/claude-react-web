@@ -56,6 +56,8 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
 export class TranscriptImporterRegistry {
   private readonly adapters = new Map<string, RegisteredAdapter>()
   private readonly inactive = new Set<string>()
+  /** Latest scan failure per importer, surfaced on the owning plugin card. */
+  private readonly lastScanDiagnostics = new Map<string, string[]>()
   private readonly scanTimeoutMs: number
   private readonly maxRows: number
   private readonly maxRefs: number
@@ -73,6 +75,7 @@ export class TranscriptImporterRegistry {
     const entry: RegisteredAdapter = { adapter, refs: new Map() }
     this.adapters.set(adapter.id, entry)
     this.inactive.delete(adapter.id)
+    this.lastScanDiagnostics.delete(adapter.id)
     return () => this.unregister(adapter.id)
   }
 
@@ -80,6 +83,7 @@ export class TranscriptImporterRegistry {
     this.adapters.get(id)?.adapter.dispose?.()
     this.adapters.delete(id)
     this.inactive.delete(id)
+    this.lastScanDiagnostics.delete(id)
   }
 
   setActive(id: string, active: boolean): void {
@@ -88,6 +92,7 @@ export class TranscriptImporterRegistry {
     else {
       this.inactive.add(id)
       this.adapters.get(id)?.refs.clear()
+      this.lastScanDiagnostics.delete(id)
     }
   }
 
@@ -100,6 +105,21 @@ export class TranscriptImporterRegistry {
     }))
   }
 
+  /** Runtime diagnostics for a plugin's registered importers, from the most
+   *  recent scan. Static manifest diagnostics live on the plugin's contribution
+   *  resolution; this is the host-side half (root unavailable, handler failure,
+   *  timeout, unsafe candidate, …). */
+  diagnosticsForPlugin(pluginId: string): string[] {
+    if (!pluginId) return []
+    const messages: string[] = []
+    for (const { adapter } of this.adapters.values()) {
+      if (adapter.pluginId !== pluginId) continue
+      const scanned = this.lastScanDiagnostics.get(adapter.id)
+      if (scanned) messages.push(...scanned)
+    }
+    return messages
+  }
+
   /** Scan active importers. Per-importer failures are diagnostics, never a
    *  silently empty success. Refs from the previous scan of that importer are
    *  invalidated even when the new scan fails. */
@@ -110,26 +130,30 @@ export class TranscriptImporterRegistry {
 
     for (const { adapter, refs } of this.adapters.values()) {
       refs.clear()
+      this.lastScanDiagnostics.delete(adapter.id)
       if (this.inactive.has(adapter.id)) continue
+      const adapterDiagnostics: string[] = []
+      const warn = (message: string): void => {
+        adapterDiagnostics.push(message)
+        diagnostics.push({ importerId: adapter.id, message })
+      }
       try {
         const scanned = await withTimeout(adapter.scan(query), this.scanTimeoutMs)
         for (const candidate of scanned) {
           if (!isSafeSessionId(candidate.sourceId)) {
-            diagnostics.push({ importerId: adapter.id, message: `unsafe source id skipped: ${candidate.sourceId}` })
+            warn(`unsafe source id skipped: ${candidate.sourceId}`)
             continue
           }
           if (typeof candidate.cwd !== 'string' || !candidate.cwd) {
-            diagnostics.push({ importerId: adapter.id, message: `candidate ${candidate.sourceId} has no cwd; skipped` })
+            warn(`candidate ${candidate.sourceId} has no cwd; skipped`)
             continue
           }
           pending.push({ importerId: adapter.id, adapter, candidate })
         }
       } catch (err) {
-        diagnostics.push({
-          importerId: adapter.id,
-          message: err instanceof Error ? err.message : String(err),
-        })
+        warn(err instanceof Error ? err.message : String(err))
       }
+      if (adapterDiagnostics.length > 0) this.lastScanDiagnostics.set(adapter.id, adapterDiagnostics)
     }
 
     pending.sort((a, b) => b.candidate.updatedAt - a.candidate.updatedAt)

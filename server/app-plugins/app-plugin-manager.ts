@@ -1006,6 +1006,14 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // disabled/incompatible plugins too (so the UI can preview what enabling
     // would add).
     const resolved = this.resolveContributions(record) ?? emptyContributions()
+    // Add the host-side runtime diagnostics collected by the transcript
+    // importer registry. Static manifest diagnostics are already attached by
+    // resolvePluginContributions; this is the "root unavailable / scan failed"
+    // half shown on the same plugin card.
+    const runtimeDiagnostics = this.transcriptDiagnostics(record.id)
+    const contributions = runtimeDiagnostics.length > 0
+      ? { ...resolved, diagnostics: [...resolved.diagnostics, ...runtimeDiagnostics] }
+      : resolved
     return {
       id: record.id,
       name: m?.name ?? record.id,
@@ -1023,8 +1031,14 @@ export class AppPluginManager implements AppPluginBroadcaster {
       compatible,
       sourceMode: record.source.mode,
       secretsBackend: 'none', // B2: 'plaintext' | 'keychain'
-      contributions: resolved,
+      contributions,
     }
+  }
+
+  private transcriptDiagnostics(pluginId: string): string[] {
+    // Test stubs may omit the SessionManager seam; production always has it.
+    const registry = this.sm.getTranscriptImporterRegistry?.()
+    return registry?.diagnosticsForPlugin?.(pluginId) ?? []
   }
 
   private refreshSnapshot(): void {

@@ -38,6 +38,7 @@ async function tempDir(): Promise<string> {
 
 function fakeAdapter(opts: {
   id?: string
+  pluginId?: string
   scan?: TranscriptImporterAdapter['scan']
   convert?: TranscriptImporterAdapter['convert']
 } = {}): TranscriptImporterAdapter {
@@ -45,6 +46,7 @@ function fakeAdapter(opts: {
     id: opts.id ?? 'fake',
     title: 'Fake',
     format: 'fake-format',
+    ...(opts.pluginId ? { pluginId: opts.pluginId } : {}),
     scan: opts.scan ?? (async () => []),
     convert: opts.convert ?? (async () => ({ ok: true, events: [] })),
   }
@@ -172,6 +174,41 @@ describe('TranscriptImporterRegistry', () => {
     expect(result.sessions).toEqual([])
     expect(result.diagnostics).toHaveLength(1)
     expect(result.diagnostics[0].message).toMatch(/timed out/)
+  })
+
+  it('retains the latest scan diagnostics per owning plugin', async () => {
+    let failing = true
+    const registry = new TranscriptImporterRegistry()
+    registry.register(fakeAdapter({
+      id: 'plugin-importer',
+      pluginId: 'test.plugin',
+      scan: async () => {
+        if (failing) throw new Error("root 'claude.projects' is unavailable")
+        return []
+      },
+    }))
+
+    await registry.scan()
+    expect(registry.diagnosticsForPlugin('test.plugin')).toEqual(["root 'claude.projects' is unavailable"])
+    expect(registry.diagnosticsForPlugin('other.plugin')).toEqual([])
+
+    failing = false
+    await registry.scan()
+    expect(registry.diagnosticsForPlugin('test.plugin')).toEqual([])
+  })
+
+  it('drops plugin diagnostics when the importer is deactivated', async () => {
+    const registry = new TranscriptImporterRegistry()
+    registry.register(fakeAdapter({
+      id: 'plugin-importer',
+      pluginId: 'test.plugin',
+      scan: async () => { throw new Error('scan failed') },
+    }))
+    await registry.scan()
+    expect(registry.diagnosticsForPlugin('test.plugin')).toEqual(['scan failed'])
+
+    registry.setActive('plugin-importer', false)
+    expect(registry.diagnosticsForPlugin('test.plugin')).toEqual([])
   })
 
   it('rejects duplicate adapter ids', () => {
