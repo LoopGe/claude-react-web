@@ -20,7 +20,7 @@ describe('PluginCenterModal', () => {
 
     expect(screen.getByRole('heading', { name: 'Plugin Center' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Installed' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByText('Installed', { selector: 'h4' })).toBeTruthy()
+    expect(screen.getByText('Third-party', { selector: 'h4' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Discover' }))
     expect(screen.getByRole('tab', { name: 'Discover' }).getAttribute('aria-selected')).toBe('true')

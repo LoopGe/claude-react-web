@@ -12,7 +12,7 @@ vi.mock('../hooks/useApi', () => ({
   apiRequest: vi.fn(),
 }))
 
-import { api } from '../hooks/useApi'
+import { api, apiRequest } from '../hooks/useApi'
 
 function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClientInfo {
   return {
@@ -62,7 +62,7 @@ describe('AppPluginsTab status projection', () => {
     expect(screen.getByText('Enabled')).toBeTruthy()
     expect(screen.getByText('Not running')).toBeTruthy()
     expect(screen.getByText('No recorded file error')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Disable' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Disable Example Plugin' })).toBeTruthy()
     expect(screen.queryByText('inactive')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Revalidate' })).toBeNull()
   })
@@ -85,7 +85,7 @@ describe('AppPluginsTab status projection', () => {
     renderPlugin({ enabled: false, runtimeState: 'disabled' })
     expect(screen.getByText('Disabled')).toBeTruthy()
     expect(screen.getByText('Not running')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Enable' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Enable Example Plugin' })).toBeTruthy()
   })
 
   it('distinguishes an incompatible manifest from unavailable files', async () => {
@@ -112,7 +112,7 @@ describe('AppPluginsTab status projection', () => {
     expect(reason.parentElement?.getAttribute('role')).toBe('status')
     expect(screen.getByText('engines.claudeReactWeb ^0.7.0 not satisfied by host 0.8.0')).toBeTruthy()
     expect(screen.queryByText('File check failed')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Disable' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Disable Example Plugin' })).toBeTruthy()
   })
 
   it('reports file failures without calling them host incompatibility', () => {
@@ -152,5 +152,33 @@ describe('AppPluginsTab status projection', () => {
   it('does not surface stale errors in healthy states', () => {
     renderPlugin({ runtimeState: 'active', lastError: 'stale failure' })
     expect(screen.queryByText('stale failure')).toBeNull()
+  })
+
+  it('splits bundled from third-party plugins and hides removal for bundled', () => {
+    mockRegistry.plugins = [
+      makePlugin({ id: 'app.bundled', name: 'Bundled One', bundled: true }),
+      makePlugin({ id: 'user.third', name: 'Third Party' }),
+    ]
+    render(<AppPluginsTab />)
+    expect(screen.getAllByText('Bundled').length).toBeGreaterThan(0)
+    expect(screen.getByText('Third-party')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1)
+    expect(screen.getByText('Ships with the app — disable to turn it off.')).toBeTruthy()
+  })
+
+  it('confirms removal and passes the delete-data choice', async () => {
+    mockRegistry.plugins = [makePlugin({ id: 'user.third', name: 'Third Party' })]
+    render(<AppPluginsTab />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(screen.getByText(/will be uninstalled and disabled/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove plugin' }))
+    await waitFor(() => expect(apiRequest).toHaveBeenCalled())
+    expect(apiRequest).toHaveBeenCalledWith('/app-plugins/user.third', {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm: true, deleteData: true }),
+    })
   })
 })

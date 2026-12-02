@@ -41,6 +41,80 @@
   padding: var(--space-2-5) var(--space-3);
   background: var(--bg-elev);
 }
+.app-plugins-row-error {
+  border-color: var(--danger-text);
+}
+.app-plugins-card {
+  display: flex;
+  gap: var(--space-2-5);
+  align-items: flex-start;
+}
+.app-plugins-card-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--fg-muted);
+}
+.app-plugins-card-main {
+  flex: 1;
+  min-width: 0;
+}
+.app-plugins-desc {
+  margin: var(--space-1-5) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.app-plugins-badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+.app-plugins-bundled-note {
+  margin: var(--space-1-5) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
+.app-plugins-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev-2);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.app-plugins-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.app-plugins-switch-on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.app-plugins-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--fg);
+  transition: left 120ms ease;
+}
+.app-plugins-switch-on .app-plugins-switch-knob {
+  left: 18px;
+}
 .app-plugins-row-head {
   display: flex;
   align-items: center;

@@ -131,6 +131,7 @@ describe('AppPluginManager — marketplace install', () => {
     const rec = store.get('translator.claude-react-web')!
     expect(rec.source.mode).toBe('dev-linked')
     expect(rec.source.path).toMatch(/translator$/)
+    expect(manager.get('translator.claude-react-web')?.bundled).toBe(true)
   })
 
   it('rejects install when the marketplace is unknown', async () => {

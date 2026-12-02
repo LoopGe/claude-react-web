@@ -95,6 +95,7 @@ describe('app-plugins inspect + install consent routes', () => {
     })
     expect(res.status).toBe(200)
     expect(manager.list()).toHaveLength(1)
+    expect(manager.list()[0].bundled).toBe(false)
     const perms = manager.getPermissions('test.consent')
     expect(perms.granted.map((p) => p.permission)).toEqual(['storage'])
   })

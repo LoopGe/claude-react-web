@@ -146,6 +146,10 @@ export interface AppPluginClientInfo {
   grantedPermissions: NormalisedPermission[]
   /** Whether the current installed version requires re-consent. */
   permissionRequired: boolean
+  /** True for plugins shipped with the app (installed from the built-in
+   *  marketplace). Bundled plugins cannot be removed — only disabled; the
+   *  files stay and are replaced on app upgrade. */
+  bundled?: boolean
   /** Whether the host considers this version compatible. */
   compatible: boolean
   /** Where the installed FILES live. `legacy` / `dev-linked` mean the runtime

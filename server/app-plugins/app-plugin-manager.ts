@@ -19,7 +19,7 @@ import { createLogger } from '../log.js'
 import { HttpError } from '../errors.js'
 import { AppPluginStore } from './app-plugin-store.js'
 import { PluginStore } from './plugin-store.js'
-import { BUILTIN_MARKETPLACE_ID } from './builtin-marketplace.js'
+import { BUNDLED_PLUGIN_IDS, BUILTIN_MARKETPLACE_ID } from './builtin-marketplace.js'
 import { ContributionRegistry } from './contribution-registry.js'
 import { AppPluginEventBus, type AppPluginBroadcaster } from './event-bus.js'
 import { loadManifest, resolvePluginDir } from './manifest-loader.js'
@@ -951,6 +951,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       declaredPermissions: declared,
       grantedPermissions: record.grantedPermissions,
       permissionRequired: diff.isEscalation || record.runtimeState === 'permission-required',
+      bundled: BUNDLED_PLUGIN_IDS.has(record.id),
       compatible,
       sourceMode: record.source.mode,
       secretsBackend: 'none', // B2: 'plaintext' | 'keychain'

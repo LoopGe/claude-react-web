@@ -20,6 +20,15 @@ const log = createLogger('app-plugins:builtin')
 export const BUILTIN_MARKETPLACE_ID = 'claude-react-web-plugins'
 export const BUILTIN_MARKETPLACE_DISPLAY_NAME = 'Claude React Web Plugins'
 
+/** The launcher owns the bundled list (a published manifest must never be able
+ *  to claim a place in the installation). Used to mark bundled plugins in the
+ *  UI even when their record predates the built-in-marketplace source tag. */
+export const BUNDLED_PLUGIN_IDS = new Set([
+  'translator.claude-react-web',
+  'system-stats.claude-react-web',
+  'quota-monitor.claude-react-web',
+])
+
 /** Marker file that identifies a directory as an App Plugin marketplace. */
 const MARKETPLACE_FILE = 'app-plugins-marketplace.json'
 
