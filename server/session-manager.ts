@@ -18,6 +18,7 @@ import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd, canonicalCwd } from './cwd-equality.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { isEmptyResultFrame } from '../shared/results.js'
+import { splitMentionContext } from '../shared/session-mention.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
 import { COMPACT_SUMMARY_TIMEOUT_MS } from '../shared/compact-deadline.js'
 import type { FileAttachmentRef } from '../shared/attachments.js'
@@ -25,7 +26,7 @@ import { fileHandleText } from '../shared/upload-handle.js'
 import { imageHandleText } from '../shared/image-handle.js'
 import { isImageRefBlock, type ImageRefBlock } from '../shared/image-attachment.js'
 import { isResolvedImageBlock, publicAttachmentContent, resolveAttachmentContent, resolveImageBlocks, type ResolvedImageBlock } from './attachment-resolver.js'
-import type { AgentUserMessage, AnyAgentUserMessage, ProviderContentBlock, ProviderInputContentBlock, PublicAgentUserMessage } from './agent-message.js'
+import type { AgentUserMessage, AnyAgentUserMessage, ProviderContentBlock, ProviderInputContentBlock, PublicAgentUserMessage, SkillMentionBatch } from './agent-message.js'
 import { UploadStore } from './upload-store.js'
 import { FILE_REFERENCE_GUIDANCE, withFileReferenceGuidance } from './file-reference-guidance.js'
 import { randomUUID } from 'node:crypto'
@@ -961,14 +962,18 @@ export function isSteerableUserText(msg: AnyAgentUserMessage): boolean {
 
 /** Extract the plain text of a steerable user message (string content, or
  *  text blocks joined with newlines). Callers gate on isSteerableUserText
- *  first; a non-steerable message yields the empty string. */
+ *  first; a non-steerable message yields the empty string.
+ *
+ *  The injected `[mention-context …]` prefix is stripped: a mid-turn steer must
+ *  carry the human's words, not a referenced session's snapshot (spec §7.1). */
 export function userTextOf(msg: AnyAgentUserMessage): string {
   const content = (msg as { message?: { content?: unknown } }).message?.content
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map((b) => (b as { text?: string }).text ?? '')
-    .join('\n')
+  const text = typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? content.map((b) => (b as { text?: string }).text ?? '').join('\n')
+      : ''
+  return splitMentionContext(text).body
 }
 
 interface AutoCompactPressure {
@@ -3903,8 +3908,12 @@ export class SessionManager {
 
   /** Send a user turn into an existing session. `clientOperationId` (spec §8.3)
    *  makes the send idempotent: a retry carrying the same key returns the
-   *  original dispatch's ack instead of minting a second prompt. */
-  async send(id: string, text: string, clientOperationId?: string): Promise<SentUserMessage> {
+   *  original dispatch's ack instead of minting a second prompt.
+   *  `skillMentions` (phase 7.6) is the batch of skills a `$skill` mention named:
+   *  it rides the message as a host annotation, so the provider that consumes
+   *  this exact prompt injects the bodies instead of spending `Skill` tool
+   *  rounds. */
+  async send(id: string, text: string, clientOperationId?: string, skillMentions?: SkillMentionBatch): Promise<SentUserMessage> {
     const s = this.requireSendable(id)
     this.assertTranscriptMutable(id)
     this.assertRebuildAdmission(id)
@@ -3932,6 +3941,7 @@ export class SessionManager {
           parent_tool_use_id: null,
           uuid: randomUUID(),
           session_id: s.id,
+          ...(skillMentions === undefined || skillMentions.names.length === 0 ? {} : { skillMentions }),
         }
         log.debug(
           `[session ${id}] send PRE-PUSH — ${text.length} chars, uuid=${userMsg.uuid}, ` +
@@ -4010,11 +4020,14 @@ export class SessionManager {
   }
 
   /** Send a user turn with a content array (text + image + file blocks).
-   *  `clientOperationId` makes the send idempotent (spec §8.3, see send()). */
+   *  `clientOperationId` makes the send idempotent (spec §8.3, see send());
+   *  `skillMentions` (phase 7.6) mirrors send()'s annotation for a `$skill`
+   *  mention that rode a content array. */
   async sendContent(
     id: string,
     content: (ProviderInputContentBlock | ImageRefBlock)[],
     clientOperationId?: string,
+    skillMentions?: SkillMentionBatch,
   ): Promise<SentUserMessage> {
     const s = this.requireSendable(id)
     this.assertTranscriptMutable(id)
@@ -4066,6 +4079,7 @@ export class SessionManager {
           parent_tool_use_id: null,
           uuid: randomUUID(),
           session_id: s.id,
+          ...(skillMentions === undefined || skillMentions.names.length === 0 ? {} : { skillMentions }),
         }
         if (this.capsOf(s.provider).persistentAttachmentRefs) {
           userUuid = userMsg.uuid!
@@ -11989,6 +12003,7 @@ export class SessionManager {
     lastTurnAt?: number
     gitStartSha?: string
     worktree?: WorktreeInfo
+    additionalDirectories?: string[]
     parentId?: string
     mcpServerNames?: string[]
     enabledPlugins?: string[]
@@ -12051,6 +12066,9 @@ export class SessionManager {
       lastTurnAt: x.lastTurnAt,
       gitStartSha: x.gitStartSha,
       worktree: x.worktree,
+      // Known root for ranged file mentions (alongside cwd). Present on both
+      // Session and SessionMeta, so the dormant projection reports it too.
+      additionalDirectories: x.additionalDirectories,
       parentId: x.parentId,
       mcpServerNames: x.mcpServerNames,
       enabledPlugins: x.enabledPlugins,

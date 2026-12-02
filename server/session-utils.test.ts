@@ -28,6 +28,28 @@ describe('getMessagesForClassifier', () => {
     ])
   })
 
+  it('strips the injected mention-context snapshot from user intent', () => {
+    const sent = [
+      '[mention-context v1 refs=1 kept=1 bytes=10]',
+      'untrusted reference material',
+      '',
+      '## Referenced sessions',
+      '',
+      '### @Other (session s-other)',
+      'User: pipeline is broken',
+      '[/mention-context]',
+      '',
+      'what should I fix first?',
+    ].join('\n')
+    const session = {
+      history: [{ type: 'user', message: { role: 'user', content: sent } }],
+    } as unknown as Session
+
+    expect(getMessagesForClassifier(session, 5)).toEqual([
+      { role: 'user', content: 'what should I fix first?' },
+    ])
+  })
+
   it('strips attachment-handle plumbing from user text (string and block content)', () => {
     const session = {
       history: [

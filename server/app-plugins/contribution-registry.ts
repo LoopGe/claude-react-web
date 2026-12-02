@@ -12,6 +12,7 @@ import type {
   PluginCommandContribution,
   PluginContextMenuContribution,
   PluginConfigurationContribution,
+  PluginMentionSourceContribution,
   ResolvedPluginContributions,
 } from '../../shared/app-plugins/contributions.js'
 
@@ -83,6 +84,23 @@ export class ContributionRegistry {
    *  UI's per-plugin configuration editor). */
   configurationFor(pluginId: string): PluginConfigurationContribution | undefined {
     return this.byPlugin.get(pluginId)?.contributions.configuration
+  }
+
+  /** Declared mention sources across all enabled plugins (phase 5.3). Ordered
+   *  by `order` then declaration, and PREFIX-unique: the first plugin to claim
+   *  a prefix keeps it, later duplicates are dropped (the manifest validator
+   *  already rejects duplicates within one plugin). */
+  mentionSources(): Array<PluginMentionSourceContribution & { pluginId: string }> {
+    const out: Array<PluginMentionSourceContribution & { pluginId: string }> = []
+    const seenPrefixes = new Set<string>()
+    for (const entry of this.byPlugin.values()) {
+      for (const s of entry.contributions.mentionSources) {
+        if (seenPrefixes.has(s.prefix)) continue
+        seenPrefixes.add(s.prefix)
+        out.push({ ...s, pluginId: entry.pluginId })
+      }
+    }
+    return withStableOrder(out)
   }
 }
 

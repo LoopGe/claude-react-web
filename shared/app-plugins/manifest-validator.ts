@@ -17,6 +17,7 @@ import type {
   PluginContextMenuContribution,
   PluginContributions,
   PluginHeaderChipContribution,
+  PluginMentionSourceContribution,
   PluginPanelContribution,
   PluginSettingsPageContribution,
   PluginStatusIndicatorContribution,
@@ -31,6 +32,12 @@ import { normalisePermissions, hasPermission, type NormalisedPermission } from '
 import { compileWhen } from './when.js'
 import { validateConfigValue } from './configuration.js'
 import { TRANSCRIPT_ROOT_IDS } from '../transcript-importers.js'
+import {
+  isValidMentionPrefix,
+  MENTION_PREFIX_PATTERN,
+  MENTION_SOURCE_LIMITS,
+  RESERVED_MENTION_PREFIXES,
+} from './mention-sources.js'
 
 export interface ManifestDiagnostic {
   level: 'error' | 'warning'
@@ -267,6 +274,7 @@ function packageContributions(c: ContributionResolution): ResolvedPluginContribu
     configuration: c.configuration,
     statusIndicators: c.statusIndicators,
     widgets: c.widgets,
+    mentionSources: c.mentionSources,
     panels: c.panels,
     headerChips: c.headerChips,
     transcriptImporters: c.transcriptImporters,
@@ -285,6 +293,7 @@ interface ContributionResolution {
   configuration: { properties: PluginConfigurationProperty[] }
   statusIndicators: PluginStatusIndicatorContribution[]
   widgets: PluginWidgetContribution[]
+  mentionSources: PluginMentionSourceContribution[]
   panels: PluginPanelContribution[]
   headerChips: PluginHeaderChipContribution[]
   transcriptImporters: PluginTranscriptImporterContribution[]
@@ -305,6 +314,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   const actions: PluginActionContribution[] = []
   const statusIndicators: PluginStatusIndicatorContribution[] = []
   const widgets: PluginWidgetContribution[] = []
+  const mentionSources: PluginMentionSourceContribution[] = []
   const panels: PluginPanelContribution[] = []
   const headerChips: PluginHeaderChipContribution[] = []
   const transcriptImporters: PluginTranscriptImporterContribution[] = []
@@ -427,6 +437,32 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     }
     if (!checkWhen(w.when, `widget '${w.id}'`)) continue
     widgets.push(w)
+  }
+
+  // Mention sources (phase 5.3): a prefix the plugin claims plus the title it
+  // shows. Command ids are NOT referenced — the host calls the two fixed RPC
+  // methods (mentions.candidates / mentions.resolve) and passes the source id.
+  const seenPrefixes = new Set<string>()
+  for (const src of c.mentionSources ?? []) {
+    if (!requirePrefix(src.id, 'mentionSource')) continue
+    if (!isValidMentionPrefix(src.prefix)) {
+      diagnostics.push(
+        `mentionSource '${src.id}' has an invalid prefix '${String(src.prefix)}' ` +
+          `(expected ${MENTION_PREFIX_PATTERN.source}, reserved: ${RESERVED_MENTION_PREFIXES.join(', ')})`,
+      )
+      continue
+    }
+    if (seenPrefixes.has(src.prefix)) {
+      diagnostics.push(`mentionSource prefix '${src.prefix}' is declared twice`)
+      continue
+    }
+    if (typeof src.title !== 'string' || src.title.trim() === '') {
+      diagnostics.push(`mentionSource '${src.id}' title is required`)
+      continue
+    }
+    if (!checkWhen(src.when, `mentionSource '${src.id}'`)) continue
+    seenPrefixes.add(src.prefix)
+    mentionSources.push({ ...src, title: src.title.slice(0, MENTION_SOURCE_LIMITS.sourceTitleMax) })
   }
 
   // v2 points. Ids are local (`git`) and qualified here so the host registry
@@ -571,6 +607,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     configuration: { properties: configurationProps },
     statusIndicators,
     widgets,
+    mentionSources,
     panels,
     headerChips,
     transcriptImporters,

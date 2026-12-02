@@ -959,4 +959,36 @@ describe('--config path override', () => {
     setConfigPath(undefined)
     expect(getConfigPath('/state')).toBe(join('/state', 'config.json'))
   })
+
+  it('mentions.payload.enabled: nested on-disk shape, default on, only false disables', async () => {
+    setConfigPath(undefined)
+    expect(config.mentionsPayloadEnabled).toBe(true)
+    writeFileSync(join(stateDir, 'config.json'), JSON.stringify({ mentions: { payload: { enabled: false } } }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(stateDir)
+    expect(config.mentionsPayloadEnabled).toBe(false)
+
+    // A malformed value falls back to ON: a typo must not silently disable
+    // the feature.
+    writeFileSync(join(stateDir, 'config.json'), JSON.stringify({ mentions: { payload: { enabled: 'nope' } } }))
+    await loadConfig(stateDir)
+    expect(config.mentionsPayloadEnabled).toBe(true)
+  })
+
+  it('mentions.payload.enabled: the dotted writable key writes and clears the nested object', async () => {
+    setConfigPath(undefined)
+    expect(WRITABLE_CONFIG_KEYS).toContain('mentions.payload.enabled')
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await updateConfigFile(stateDir, { 'mentions.payload.enabled': false })
+    expect(config.mentionsPayloadEnabled).toBe(false)
+    let raw = JSON.parse(readFileSync(join(stateDir, 'config.json'), 'utf8')) as Record<string, unknown>
+    expect(raw).toMatchObject({ mentions: { payload: { enabled: false } } })
+    expect('mentions.payload.enabled' in raw).toBe(false)
+
+    // Clearing prunes the empty parents instead of leaving `{ mentions: { payload: {} } }`.
+    await updateConfigFile(stateDir, { 'mentions.payload.enabled': null })
+    expect(config.mentionsPayloadEnabled).toBe(true)
+    raw = JSON.parse(readFileSync(join(stateDir, 'config.json'), 'utf8')) as Record<string, unknown>
+    expect('mentions' in raw).toBe(false)
+  })
 })

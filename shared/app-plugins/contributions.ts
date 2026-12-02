@@ -9,6 +9,11 @@
 
 import type { WhenLiteral } from './when.js'
 import type { TranscriptRootId } from '../transcript-importers.js'
+import type { PluginMentionSourceContribution } from './mention-sources.js'
+
+/** Re-exported so manifest/UI code imports the contribution shape from the
+ *  same module as every other contribution point. */
+export type { PluginMentionSourceContribution }
 
 // ── Locations ────────────────────────────────────────────────────────
 
@@ -231,6 +236,10 @@ export interface PluginContributions {
   configuration?: PluginConfigurationContribution
   statusIndicators?: PluginStatusIndicatorContribution[]
   widgets?: PluginWidgetContribution[]
+  /** Extra `@<prefix><id>` mention families the plugin resolves itself
+   *  (phase 5.3). Declarative only: the prefix and title live here, the
+   *  candidates/resolution cross the RPC boundary. */
+  mentionSources?: PluginMentionSourceContribution[]
   panels?: PluginPanelContribution[]
   headerChips?: PluginHeaderChipContribution[]
   transcriptImporters?: PluginTranscriptImporterContribution[]
@@ -248,6 +257,7 @@ export interface ResolvedPluginContributions {
   configuration: PluginConfigurationContribution
   statusIndicators: PluginStatusIndicatorContribution[]
   widgets: PluginWidgetContribution[]
+  mentionSources: PluginMentionSourceContribution[]
   /** v2 points, ids qualified to `<pluginId>.<local>`. */
   panels: PluginPanelContribution[]
   headerChips: PluginHeaderChipContribution[]

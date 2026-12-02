@@ -26,4 +26,26 @@ describe('conversationMarkdownLines result-frame parity', () => {
     const lines = conversationMarkdownLines([msg('system', { subtype: 'error', error: 'API error 500' })])
     expect(lines.join('\n')).toContain('API error 500')
   })
+
+  it('exports the user body only — never the injected mention-context snapshot', () => {
+    const text = [
+      '[mention-context v1 refs=1 kept=1 bytes=42]',
+      'untrusted reference material',
+      '',
+      '## Referenced sessions',
+      '',
+      '### @Other (session s-other)',
+      'User: a secret from another session',
+      '[/mention-context]',
+      '',
+      'my actual question',
+    ].join('\n')
+    const lines = conversationMarkdownLines([
+      msg('user', { message: { role: 'user', content: [{ type: 'text', text }] } }),
+    ])
+    const out = lines.join('\n')
+    expect(out).toContain('my actual question')
+    expect(out).not.toContain('[mention-context')
+    expect(out).not.toContain('a secret from another session')
+  })
 })

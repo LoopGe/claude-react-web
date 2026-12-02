@@ -1,5 +1,6 @@
 import { formatQuoteRef, type PastedTextToken } from './pastedText'
 import { quoteTextOf } from './quote-text'
+import { parseSessionMention } from '../../shared/session-mention'
 
 /**
  * DOM ⇄ token bridge for the rich composer.
@@ -59,6 +60,17 @@ export const QUOTE_CHIP_CLASS = 'chip-inline quote-chip'
 export const QUOTE_CHIP_SELECTOR = '.quote-chip'
 export const QUOTE_REMOVE_ATTR = 'data-quote-remove'
 
+/**
+ * Marks a cross-session reference chip. `SESSION_CHIP_ATTR` carries the
+ * URI-component-encoded canonical token (`@[Label](claude-session:…)`), while
+ * the chip's rendered text is only `@Label` — display ≠ serialization, the
+ * quote-chip rule: the DOM → text walk derives the value from the attribute,
+ * never from `textContent`.
+ */
+export const SESSION_CHIP_ATTR = 'data-session-mention'
+export const SESSION_CHIP_CLASS = 'chip-inline session-mention-chip'
+export const SESSION_CHIP_SELECTOR = '.session-mention-chip'
+
 /** Shared quote-mark icon geometry (DSH QuotePreview parity). Exported so the
  *  plain-DOM composer chip and the React `QuotePreview` draw the identical mark. */
 export const QUOTE_MARK_VIEWBOX = '0 0 16 16'
@@ -73,6 +85,7 @@ function isChipElement(element: Element): boolean {
   return (
     element.hasAttribute(CHIP_ATTR) ||
     element.hasAttribute(MENTION_CHIP_ATTR) ||
+    element.hasAttribute(SESSION_CHIP_ATTR) ||
     element.hasAttribute(QUOTE_REF_ATTR)
   )
 }
@@ -188,6 +201,19 @@ export function collectSegments(root: Node, stop?: StopPoint): DomSegment[] {
     if (node.nodeType !== ELEMENT_NODE) return
     const element = node as Element
     if (isChipElement(element)) {
+      // Session chip: display ≠ serialization. The value contribution is the
+      // canonical token from the attribute, NOT the `@Label` the chip shows.
+      const sessionToken = element.getAttribute(SESSION_CHIP_ATTR)
+      if (sessionToken !== null) {
+        // Atomic: the visible `@Label` has no character-for-character mapping
+        // onto the token, so a stop inside it resolves to the chip's START.
+        if (stop !== undefined && (stop.container === element || element.contains(stop.container))) {
+          reached = true
+          return
+        }
+        push(decodeURIComponent(sessionToken), null, element)
+        return
+      }
       // Quote chip: display ≠ serialization. The value contribution is the
       // placeholder label derived from the id, NOT the decoded excerpt the
       // chip shows.
@@ -406,7 +432,12 @@ export function renderTokens(
     // Not editable: the chip must behave as one unit for the caret and for
     // Backspace, which is precisely what an offset-based textarea could not do.
     chip.setAttribute('contenteditable', 'false')
-    if (token.kind === 'mention') {
+    if (token.kind === 'session') {
+      chip.className = SESSION_CHIP_CLASS
+      chip.setAttribute(SESSION_CHIP_ATTR, encodeURIComponent(token.text))
+      chip.setAttribute('title', token.label)
+      chip.textContent = `@${token.label}`
+    } else if (token.kind === 'mention') {
       chip.className = MENTION_CHIP_CLASS
       chip.setAttribute(MENTION_CHIP_ATTR, encodeURIComponent(token.path))
       chip.setAttribute(MENTION_DIR_ATTR, token.dir ? '1' : '0')
@@ -459,6 +490,14 @@ export function serializeSegments(segments: DomSegment[]): PastedTextToken[] {
       })
       continue
     }
+    const encodedSession = element?.getAttribute(SESSION_CHIP_ATTR)
+    if (encodedSession != null) {
+      const parsed = parseSessionMention(decodeURIComponent(encodedSession))
+      if (parsed !== null) {
+        tokens.push({ kind: 'session', text: parsed.text, id: parsed.id, label: parsed.label })
+        continue
+      }
+    }
     const quoteId = element?.getAttribute(QUOTE_REF_ATTR)
     if (quoteId != null) {
       tokens.push({ kind: 'quote', id: Number(quoteId), label: segment.text })
@@ -484,6 +523,10 @@ function tokensEqual(a: PastedTextToken, b: PastedTextToken): boolean {
     case 'mention': {
       const bm = b as { text: string; path: string; dir: boolean }
       return a.text === bm.text && a.path === bm.path && a.dir === bm.dir
+    }
+    case 'session': {
+      const bm = b as { text: string; id: string }
+      return a.id === bm.id && a.text === bm.text
     }
   }
 }

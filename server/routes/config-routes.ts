@@ -287,6 +287,7 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       firstPartyTools: serverConfig.firstPartyTools,
       allowSensitivePathEdits: serverConfig.allowSensitivePathEdits,
       steering: serverConfig.steering,
+      mentionsPayloadEnabled: serverConfig.mentionsPayloadEnabled,
       defaults: {
         // Same one authority as GET /api/config — this surface used to
         // hardcode its own process.cwd() and disagree with it.

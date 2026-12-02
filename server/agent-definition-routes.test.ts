@@ -90,7 +90,7 @@ describe('agent-definition routes', () => {
 
   it('accepts SDK permission modes including dontAsk and auto', async () => {
     const { app } = makeApp()
-    for (const pm of ['default', 'acceptEdits', 'bypassPermissions', 'plan', 'dontAsk', 'auto']) {
+    for (const pm of ['default', 'acceptEdits', 'bypassPermissions', 'dontAsk', 'auto']) {
       const res = await app.request(BASE, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

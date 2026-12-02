@@ -231,6 +231,10 @@ describe('isSteerableUserText', () => {
       userTextOf({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] } } as never),
     ).toBe('a\nb')
   })
+  it('userTextOf strips an injected mention-context prefix (steer carries prose only)', () => {
+    const content = '[mention-context v1 refs=1]\nUser: other session\n[/mention-context]\n\nmy steer'
+    expect(userTextOf({ type: 'user', message: { role: 'user', content } } as never)).toBe('my steer')
+  })
 })
 
 // ── 路由矩阵 ─────────────────────────────────────────────────────────────

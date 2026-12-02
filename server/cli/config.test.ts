@@ -45,4 +45,12 @@ describe('config group', () => {
     await loadConfig(dir)
     await expect(sub('set').run(ctx, parseArgs(['accessToken', 'x'], { minPositional: 2, maxPositional: 2 }))).rejects.toThrow(/non-writable/)
   })
+
+  it('round-trips the dotted mentions.payload.enabled key', async () => {
+    seed(dir)
+    await loadConfig(dir)
+    await sub('set').run(ctx, parseArgs(['mentions.payload.enabled', 'false'], { minPositional: 2, maxPositional: 2 }))
+    const out = await sub('get').run(ctx, parseArgs(['mentions.payload.enabled']))
+    expect(out).toEqual({ key: 'mentions.payload.enabled', value: false })
+  })
 })

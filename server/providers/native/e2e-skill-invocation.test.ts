@@ -730,3 +730,133 @@ describe('native skill invocation recovery end to end', () => {
     autoSeen.unsubscribe()
   })
 }, { timeout: 20000 })
+
+// Phase 7.4/7.6: a `$skill` mention is a HOST annotation on the prompt, not
+// more prompt text. These prove the whole chain (manager → adapter → native
+// core) lands the bodies in the turn that named them, through the `/name` seam.
+describe('native mention skill injection (phase 7.4)', () => {
+  it('injects the body after the prompt that named the skill, as a /name-shaped instruction', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    await writeSkill(cwd, 'demo', 'MENTION BODY\n')
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, cwd)
+    const seen = collect(fx.sm, id)
+    const body = canonicalBody(cwd, 'demo', 'MENTION BODY\n')
+
+    fx.scripts.push(textTurn('MENTION REPLY'))
+    await fx.sm.send(id, '$demo run this', undefined, { names: ['demo'], maxBytes: 40_000 })
+    await vi.waitFor(() => {
+      expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+
+    expect(fx.requests[0].messages.slice(-2)).toEqual([
+      userMessage('$demo run this'),
+      userMessage(body),
+    ])
+    const events = legacyEventsOf(loadNativeSessionLogSync(stateDir, id))
+    const raw = events.findIndex((event) =>
+      event.type === 'user' && JSON.stringify(event.message.content).includes('$demo run this'))
+    expect(events[raw + 1]).toMatchObject({ type: 'session/skill', name: 'demo', body })
+    // Model-only, exactly like /name: the bubble and the search index keep the
+    // prompt the user typed.
+    expect(framesText(fx.sm.getHistory(id))).not.toContain(body)
+    expect(await fx.sm.searchMessages(body, { sessionId: id })).toHaveLength(0)
+    seen.unsubscribe()
+  })
+
+  it('injects one body per named skill, in document order (phase 7.6)', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    await writeSkill(cwd, 'alpha', 'ALPHA BODY\n')
+    await writeSkill(cwd, 'beta', 'BETA BODY\n')
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, cwd)
+    const seen = collect(fx.sm, id)
+    const alpha = canonicalBody(cwd, 'alpha', 'ALPHA BODY\n')
+    const beta = canonicalBody(cwd, 'beta', 'BETA BODY\n')
+
+    fx.scripts.push(textTurn('TWO BODY REPLY'))
+    await fx.sm.send(id, '$alpha then $beta', undefined, { names: ['alpha', 'beta'], maxBytes: 40_000 })
+    await vi.waitFor(() => {
+      expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+
+    expect(fx.requests[0].messages.slice(-3)).toEqual([
+      userMessage('$alpha then $beta'),
+      userMessage(alpha),
+      userMessage(beta),
+    ])
+    // Both bodies anchor to the SAME prompt, so compaction keeps them together.
+    const handle = (fx.sm as unknown as {
+      sessions: Map<string, { handle: { getSkillCompactionEntries?: () => readonly { afterUserUuid: string; body: string }[] } }>
+    }).sessions.get(id)!.handle
+    const entries = handle.getSkillCompactionEntries?.()
+    expect(entries).toHaveLength(2)
+    expect(entries![0]).toEqual({ afterUserUuid: expect.any(String), body: alpha })
+    expect(entries![1]).toEqual({ afterUserUuid: entries![0]!.afterUserUuid, body: beta })
+    seen.unsubscribe()
+  })
+
+  it('spends the turn budget by fair share, skipping the body that does not fit its share', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    await writeSkill(cwd, 'huge', `${'X'.repeat(6_000)}\n`)
+    await writeSkill(cwd, 'tiny', 'TINY BODY\n')
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, cwd)
+    const seen = collect(fx.sm, id)
+    const tiny = canonicalBody(cwd, 'tiny', 'TINY BODY\n')
+
+    fx.scripts.push(textTurn('SHARE REPLY'))
+    // 8 KiB for two bodies: the first share (4 KiB) cannot hold `huge`, so it is
+    // skipped without truncation and its share rolls to `tiny`.
+    await fx.sm.send(id, '$huge $tiny', undefined, { names: ['huge', 'tiny'], maxBytes: 8 * 1024 })
+    await vi.waitFor(() => {
+      expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+
+    expect(fx.requests[0].messages.slice(-2)).toEqual([
+      userMessage('$huge $tiny'),
+      userMessage(tiny),
+    ])
+    expect(skillEvents(legacyEventsOf(loadNativeSessionLogSync(stateDir, id)))).toHaveLength(1)
+    seen.unsubscribe()
+  })
+
+  it('skips a body over its share but still runs the turn', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    await writeSkill(cwd, 'big', `${'X'.repeat(40 * 1024)}\n`)
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, cwd)
+    const seen = collect(fx.sm, id)
+
+    fx.scripts.push(textTurn('BIG REPLY'))
+    await fx.sm.send(id, '$big go', undefined, { names: ['big'], maxBytes: 32 * 1024 })
+    await vi.waitFor(() => {
+      expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+
+    expect(fx.requests[0].messages.at(-1)).toEqual(userMessage('$big go'))
+    expect(skillEvents(legacyEventsOf(loadNativeSessionLogSync(stateDir, id)))).toEqual([])
+    seen.unsubscribe()
+  })
+
+  it('does not stack a mention body onto a prompt that already IS a /name invocation', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    await writeSkill(cwd, 'demo', 'DEDUPE BODY\n')
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, cwd)
+    const seen = collect(fx.sm, id)
+
+    fx.scripts.push(textTurn('DEDUPE REPLY'))
+    await fx.sm.send(id, '/demo do X', undefined, { names: ['demo'], maxBytes: 40_000 })
+    await vi.waitFor(() => {
+      expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+
+    expect(skillEvents(legacyEventsOf(loadNativeSessionLogSync(stateDir, id)))).toHaveLength(1)
+    expect(fx.requests[0].messages.slice(-2)).toEqual([
+      userMessage('/demo do X'),
+      userMessage(canonicalBody(cwd, 'demo', 'DEDUPE BODY\n') + '\n\nARGUMENTS: do X'),
+    ])
+    seen.unsubscribe()
+  })
+}, { timeout: 20000 })

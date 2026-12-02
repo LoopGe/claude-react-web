@@ -15,6 +15,7 @@ function withIndicator(order?: number, asset = 'working.gif'): ResolvedPluginCon
     configuration: { properties: [] },
     statusIndicators: [{ id: 'demo.working', asset, when: 'session.working == true', order }],
     widgets: [],
+    mentionSources: [],
     panels: [],
     headerChips: [],
     transcriptImporters: [],

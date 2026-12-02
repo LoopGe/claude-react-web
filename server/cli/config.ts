@@ -35,6 +35,7 @@ function curated(): Record<string, unknown> {
     firstPartyTools: config.firstPartyTools,
     allowSensitivePathEdits: config.allowSensitivePathEdits,
     maxOutputTokens: config.maxOutputTokens,
+    'mentions.payload.enabled': config.mentionsPayloadEnabled,
     defaults: { model: config.defaultModel },
   }
 }

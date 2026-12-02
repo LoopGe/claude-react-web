@@ -17,6 +17,7 @@ import {
   tokenize,
   type PastedTextMap,
 } from './pastedText'
+import { formatSessionMention } from '../../shared/session-mention'
 
 /** Build the side map the composer holds while placeholders are in the text.
  *  Omitting the kind leaves the entry untagged — the legacy persisted shape,
@@ -521,6 +522,15 @@ describe('tokenize mentions', () => {
     ])
   })
 
+  it('chips a ranged mention against the base path, keeping the range readable', () => {
+    // The chip's `path` is what a click opens, so it must NOT include `#L…`;
+    // the visible token keeps the range, which is also what the server slices.
+    expect(tokenize('@src/a.ts#L10-L20 ok')).toEqual([
+      { kind: 'mention', text: '@src/a.ts#L10-L20', path: 'src/a.ts', dir: false },
+      { kind: 'text', text: ' ok' },
+    ])
+  })
+
   it('does not match an @ without a preceding whitespace boundary', () => {
     expect(tokenize('email@x')).toEqual([{ kind: 'text', text: 'email@x' }])
   })
@@ -534,6 +544,13 @@ describe('tokenize mentions', () => {
     expect(tokenize('@bob')).toEqual([
       { kind: 'mention', text: '@bob', path: 'bob', dir: false },
     ])
+  })
+
+  it('keeps action tokens out of the chip grammar (typed-only, server-rewritten)', () => {
+    // `@agent:` / `@plugin:` would otherwise chipify as paths that do not
+    // exist; they stay plain text for the send route (spec §5 typed-only).
+    expect(tokenize('@agent:reviewer hi')).toEqual([{ kind: 'text', text: '@agent:reviewer hi' }])
+    expect(tokenize('@plugin:quota-monitor hi')).toEqual([{ kind: 'text', text: '@plugin:quota-monitor hi' }])
   })
 
   it('interleaves mentions and paste-refs in document order', () => {
@@ -713,5 +730,71 @@ describe('shouldCollapsePaste', () => {
 
   it('leaves a long-but-ordinary single line inline', () => {
     expect(shouldCollapsePaste('x'.repeat(1_000))).toBe(false)
+  })
+})
+
+describe('tokenize session references', () => {
+  const token = (id: string, label: string) => formatSessionMention({ id, label })
+
+  it('splits a structured token into its own kind, not a file mention', () => {
+    expect(tokenize(`see ${token('s1', 'Auth refactor')} now`)).toEqual([
+      { kind: 'text', text: 'see ' },
+      { kind: 'session', text: token('s1', 'Auth refactor'), id: 's1', label: 'Auth refactor' },
+      { kind: 'text', text: ' now' },
+    ])
+  })
+
+  it('is lossless through joinTokens', () => {
+    const text = `a ${token('s1', 'One')} b @src/x.ts ${token('s2', '[two] 100%')}`
+    expect(joinTokens(tokenize(text))).toBe(text)
+  })
+
+  it('keeps a following file mention as a file mention', () => {
+    const text = `${token('s1', 'One')} @src/a.ts`
+    expect(tokenize(text).map((t) => t.kind)).toEqual(['session', 'text', 'mention'])
+  })
+
+  it('leaves an undecodable structured token as literal text', () => {
+    expect(tokenize('x @[Bad](claude-session:%%%) y')).toEqual([
+      { kind: 'text', text: 'x @[Bad](claude-session:%%%) y' },
+    ])
+  })
+})
+
+describe('tokenize inert material (phase 7.5)', () => {
+  const sessionToken = (id: string, label: string) => formatSessionMention({ id, label })
+
+  it('keeps a mention on a hand-typed quote line as literal text', () => {
+    // The send path masks this line (spec §13.6), so the composer must not chip
+    // a reference the model will never receive.
+    expect(tokenize('> compare @src/a.ts to the old one')).toEqual([
+      { kind: 'text', text: '> compare @src/a.ts to the old one' },
+    ])
+  })
+
+  it('keeps a mention inside a fenced code block literal, and one after it a chip', () => {
+    expect(tokenize('```\n> see @src/a.ts\n```\n@src/b.ts')).toEqual([
+      { kind: 'text', text: '```\n> see @src/a.ts\n```\n' },
+      { kind: 'mention', text: '@src/b.ts', path: 'src/b.ts', dir: false },
+    ])
+  })
+
+  it('keeps a structured session reference inside a quote literal', () => {
+    const token = sessionToken('s1', 'Auth refactor')
+    expect(tokenize(`> see ${token}`)).toEqual([{ kind: 'text', text: `> see ${token}` }])
+  })
+
+  it('still chips host placeholders inside a fence (they are not references)', () => {
+    expect(tokenize('```\n[Quote #1][Pasted text #2]\n```')).toEqual([
+      { kind: 'text', text: '```\n' },
+      { kind: 'quote', id: 1, label: '[Quote #1]' },
+      { kind: 'ref', id: 2, label: '[Pasted text #2]' },
+      { kind: 'text', text: '\n```' },
+    ])
+  })
+
+  it('stays lossless through joinTokens', () => {
+    const text = '> @src/a.ts\n\n```\n$pdf\n```\n'
+    expect(joinTokens(tokenize(text))).toBe(text)
   })
 })

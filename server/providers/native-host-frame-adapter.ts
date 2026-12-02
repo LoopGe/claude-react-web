@@ -905,6 +905,14 @@ export function wrapNativeCore(
     enqueueUserMessage(host: AgentUserMessage): void {
       const neutral = projectSdkInputToNative(projectInput(host))
       rememberHost(neutral, host)
+      // A `$skill` mention travels as a host annotation on THIS message
+      // (7.4/7.6). Key it by the durable id the neutral projection preserves,
+      // so the turn that consumes this exact prompt injects its bodies — never
+      // a later prompt. The ceiling rides along; the core picks the bodies that
+      // fit.
+      if (host.skillMentions !== undefined && host.skillMentions.names.length > 0) {
+        core.queueSkillMentions?.(neutralIdOf(neutral), host.skillMentions.names, host.skillMentions.maxBytes)
+      }
       core.enqueue(neutral)
     },
     sendControlMessage(host: AgentUserMessage): void {

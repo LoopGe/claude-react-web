@@ -12,6 +12,8 @@ import type { McpConfigStore } from '../mcp-config.js'
 import type { UploadStore } from '../upload-store.js'
 import type { AgentDefinitionStore } from '../agent-definition-store.js'
 import { buildSessionRouter } from './sessions.js'
+import { createOutgoingMentions, createScheduledSendPlan } from '../outgoing-message.js'
+import type { PluginMentionHost } from '../plugin-mentions.js'
 import { buildPermissionRouter } from './permissions.js'
 import { buildPlanReviewRouter } from './plan-reviews.js'
 import { buildElicitationRouter } from './elicitation.js'
@@ -109,6 +111,9 @@ export function buildApiRouter(
   agentDefinitionStore?: AgentDefinitionStore,
   host: 'web' | 'desktop' = 'web',
   mcpConfigStore?: McpConfigStore,
+  /** Plugin-contributed mention sources (phase 5.3). Absent on hosts that
+   *  never built an AppPluginManager (tests, standalone tooling). */
+  mentionHost?: PluginMentionHost,
 ): Hono {
   const app = new Hono()
 
@@ -117,14 +122,15 @@ export function buildApiRouter(
   // Scheduled sends: in-memory manager whose `send` delegate routes through
   // the same sm.send/sendContent as POST /messages. Session deletion is
   // observed via the global removed feed and drops that session's schedules.
+  //
+  // Phase 5.4: the delegate runs the SAME outgoing preparation as the POST
+  // route before it hands the body to sm — at fire time, not at create time, so
+  // a cross-session reference reflects the state at delivery. A preparation
+  // failure falls back to the raw body (see createScheduledSendPlan): a missing
+  // context block must never turn a message into a terminal `failed` schedule.
+  const outgoing = createOutgoingMentions({ sm, agentDefinitionStore, mpStore, mentionHost })
   const scheduledSends = new ScheduledSendManager({
-    send: async (sessionId, body) => {
-      const sent =
-        'content' in body
-          ? await sm.sendContent(sessionId, body.content)
-          : await sm.send(sessionId, body.text)
-      return { uuid: sent.uuid }
-    },
+    send: createScheduledSendPlan({ sm, prepare: outgoing.prepare }),
     subscribeGlobal: () => sm.subscribeGlobal(),
     isRebuildPending: (sessionId) => sm.isRebuildPending(sessionId),
   })
@@ -148,7 +154,7 @@ export function buildApiRouter(
     app.route('/', buildDaemonRouter(configDir))
   }
   app.route('/', buildProfilesRouter(configDir, sm))
-  app.route('/', buildSessionRouter(sm, mpStore, agentDefinitionStore, configDir))
+  app.route('/', buildSessionRouter(sm, mpStore, agentDefinitionStore, configDir, mentionHost))
   app.route('/', buildHooksRouter(sm))
   app.route('/', buildSkillsRouter(sm))
   app.route('/', buildDiagnosticsRouter(sm))

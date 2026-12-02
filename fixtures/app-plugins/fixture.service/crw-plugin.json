@@ -17,6 +17,9 @@
     ],
     "contextMenus": [],
     "actions": [],
+    "mentionSources": [
+      { "id": "fixture.service.tickets", "prefix": "ticket:", "title": "Fixture tickets", "order": 5 }
+    ],
     "configuration": { "properties": [] }
   }
 }

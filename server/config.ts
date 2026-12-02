@@ -233,6 +233,19 @@ interface ConfigFile {
    *  ingest per capture. Files exceeding this limit are skipped.
    *  Default: 2 MiB. */
   fileSnapshotsMaxUntrackedBytes?: number
+  /** The mention pipeline's kill switch (`@[Label](claude-session:…)`,
+   *  `@url:…`, `@agent:…`, `$skill`, `@plugin:…`). The on-disk key keeps its
+   *  original `mentions.payload` shape, but the switch covers action rewriting
+   *  too: `enabled: false` means the route does not parse, resolve or rewrite
+   *  anything, no `[mention-context …]` frame is added, and a message with
+   *  tokens is byte-identical to what the client sent (tokens stay literal
+   *  text). Default: true. Written as `mentions.payload.enabled` via
+   *  PUT /config (the dotted writable key). */
+  mentions?: {
+    payload?: {
+      enabled?: boolean
+    }
+  }
 }
 
 export interface ServerConfig {
@@ -349,6 +362,10 @@ export interface ServerConfig {
   readonly fileSnapshots: boolean
   /** Mid-run steering global switch (spec §9). Default: true. */
   readonly steering: boolean
+  /** Mention pipeline kill switch — see ConfigFile.mentions. When false the
+   *  send route parses nothing, resolves nothing and rewrites nothing: tokens
+   *  stay literal text, byte-identical to legacy sends. Default: true. */
+  readonly mentionsPayloadEnabled: boolean
   /** Desired state for OS-login auto-start — see ConfigFile.autoStart. */
   readonly autoStart: boolean
   /** Maximum bytes per untracked file the sidecar ingests per capture.
@@ -416,6 +433,7 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   maxOutputTokens: 128000,
   fileSnapshots: true,
   steering: true,
+  mentionsPayloadEnabled: true,
   autoStart: false,
   fileSnapshotsMaxUntrackedBytes: DEFAULT_MAX_UNTRACKED_BYTES,
   profiles: Object.freeze([]),
@@ -916,6 +934,15 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     ;(merged as { autoStart: boolean }).autoStart = file_.autoStart
   }
 
+  // Mention payload kill switch. Absent / malformed = ON (the safe read: a
+  // typo must not silently disable a shipped feature). `false` is the only
+  // value that turns resolution off.
+  const mentionsPayload = file_.mentions?.payload?.enabled
+  if (typeof mentionsPayload === 'boolean') {
+    ;(merged as { mentionsPayloadEnabled: boolean }).mentionsPayloadEnabled = mentionsPayload
+    log.info(`mentions.payload.enabled: ${mentionsPayload}`)
+  }
+
   if (typeof file_.fileSnapshotsMaxUntrackedBytes === 'number' && file_.fileSnapshotsMaxUntrackedBytes > 0) {
     ;(merged as { fileSnapshotsMaxUntrackedBytes: number }).fileSnapshotsMaxUntrackedBytes = Math.round(file_.fileSnapshotsMaxUntrackedBytes)
     log.info(`fileSnapshotsMaxUntrackedBytes: ${merged.fileSnapshotsMaxUntrackedBytes}`)
@@ -987,9 +1014,59 @@ export const WRITABLE_CONFIG_KEYS = [
   'maxOutputTokens',
   'fileSnapshots',
   'steering',
+  // Nested kill switch, written as config.json's `mentions.payload.enabled`.
+  // A dotted key keeps PUT /config and `cli config set` flat while the file
+  // keeps the spec's shape; see NESTED_WRITABLE_PATHS.
+  'mentions.payload.enabled',
   'autoStart',
   'fileSnapshotsMaxUntrackedBytes',
 ] as const
+
+/** Dotted writable keys that live in a nested config.json object. */
+const NESTED_WRITABLE_PATHS: Readonly<Record<string, readonly string[]>> = {
+  'mentions.payload.enabled': ['mentions', 'payload', 'enabled'],
+}
+
+/** Set a nested value, creating only the objects on the path. */
+function setNestedConfigValue(
+  target: Record<string, unknown>,
+  path: readonly string[],
+  value: unknown,
+): void {
+  let node = target
+  for (const segment of path.slice(0, -1)) {
+    const next = node[segment]
+    if (next === null || typeof next !== 'object' || Array.isArray(next)) {
+      const fresh: Record<string, unknown> = {}
+      node[segment] = fresh
+      node = fresh
+    } else {
+      node = next as Record<string, unknown>
+    }
+  }
+  node[path[path.length - 1]!] = value
+}
+
+/** Remove a nested value, pruning the now-empty parent objects so a reverted
+ *  override does not leave `{ "mentions": { "payload": {} } }` behind. */
+function deleteNestedConfigValue(
+  target: Record<string, unknown>,
+  path: readonly string[],
+): void {
+  const parents: Record<string, unknown>[] = [target]
+  let node = target
+  for (const segment of path.slice(0, -1)) {
+    const next = node[segment]
+    if (next === null || typeof next !== 'object' || Array.isArray(next)) return
+    node = next as Record<string, unknown>
+    parents.push(node)
+  }
+  delete node[path[path.length - 1]!]
+  for (let i = parents.length - 1; i > 0; i--) {
+    if (Object.keys(parents[i]!).length > 0) break
+    delete parents[i - 1]![path[i - 1]!]
+  }
+}
 
 /** Parse raw config.json text. Shared by BOTH readers so they cannot disagree
  *  about what a valid config is — one shape rule, defined once. */
@@ -1110,11 +1187,15 @@ async function doUpdateConfigFile(
   for (const key of WRITABLE_CONFIG_KEYS) {
     if (key in updates) {
       const val = updates[key]
+      const nestedPath = NESTED_WRITABLE_PATHS[key]
       // Treat null / empty-string as "remove the override" (revert to default).
       // For a model field whose default is itself '' (unset = "use the
       // session's model"), deleting the key and storing '' are equivalent —
       // both reload as ''. See DEFAULTS.
-      if (val === null || val === '') {
+      if (nestedPath) {
+        if (val === null || val === '') deleteNestedConfigValue(existing, nestedPath)
+        else setNestedConfigValue(existing, nestedPath, val)
+      } else if (val === null || val === '') {
         delete existing[key]
       } else {
         existing[key] = val

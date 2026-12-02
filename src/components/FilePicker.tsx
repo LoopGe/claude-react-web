@@ -1,12 +1,15 @@
-// Lazy candidate menu for the composer's @file/@folder trigger. Isomorphic to
-// CommandPicker (portal to <body>, fixed positioning above the editor, floating
-// -surface Escape/outside-click ownership), but fed by the debounced file-search
-// hook and owned by the Composer's keyboard routing — the editor keeps focus, so
-// navigation is aria-activedescendant, not roving tabindex.
+// Lazy candidate menu for the composer's @ trigger: quotes, sessions, action
+// candidates (agents / skills / plugins), folders, files and finally the typed-
+// link entry. Isomorphic to CommandPicker (portal to <body>, fixed positioning
+// above the editor, floating-surface Escape/outside-click ownership), but fed by
+// the transcript's quote candidates, the session list, the action catalog, the
+// debounced file-search hook and the typed-URL affordance, and owned by the
+// Composer's keyboard routing — the editor keeps focus, so navigation is
+// aria-activedescendant, not roving tabindex.
 //
 // Loaded through React.lazy so the startup bundle never carries the menu. The
-// rows arrive pre-grouped (folders first, then files) from the Composer, which
-// resolves the keyboard-selected index against that same flat order.
+// rows arrive pre-grouped from the Composer, which resolves the
+// keyboard-selected index against that same flat order.
 
 import { Fragment, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
@@ -15,25 +18,29 @@ import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import { PANEL_SELECTOR, markPortaledSurface } from '../theme'
 import { clamp } from '../utils/clamp'
 import type { FileSearchResult } from '../hooks/useFileSearch'
-import { IconFolder, IconFileText, IconChevronRight } from './icons/ToolIcons'
+import type { AtPickerRow } from './at-picker-rows'
+import { formatActionMention } from '../../shared/mention-actions'
+import { formatPluginMention } from '../../shared/app-plugins/mention-sources'
+import { IconFolder, IconFileText, IconChevronRight, IconMessageCircle, IconQuote, IconExternalLink, IconBot, IconZap, IconLayers } from './icons/ToolIcons'
 
 interface Props {
-  /** Flat render order: folders first, then files (the Composer's nav order). */
-  results: FileSearchResult[]
+  /** Flat render order: quotes, sessions, actions, folders, files, then the
+   *  link entry (Composer's nav order). */
+  rows: AtPickerRow[]
   loading: boolean
   /** The raw search query (no `@`/quote). A trailing `/` is the drill state. */
   query: string
   selectedIndex: number
   anchorRef: React.RefObject<HTMLElement | null>
-  /** Settle a candidate (Enter on any row, Tab/mousedown on a file). */
-  onPick: (result: FileSearchResult) => void
+  /** Settle a candidate (Enter on any row, Tab/mousedown on a session/file). */
+  onPick: (row: AtPickerRow) => void
   /** Descend into a folder (Tab/chevron/mousedown on a folder, breadcrumb). */
   onDrill: (result: FileSearchResult) => void
   onClose: () => void
 }
 
 export default function FilePicker({
-  results,
+  rows,
   loading,
   query,
   selectedIndex,
@@ -67,7 +74,7 @@ export default function FilePicker({
     if (top + pickerH > vh - 8) el.style.maxHeight = `${vh - top - 8}px`
     el.style.left = `${left}px`
     el.style.top = `${top}px`
-  }, [anchorRef, results.length, query])
+  }, [anchorRef, rows.length, query])
 
   const { surfaceId } = useFloatingSurface({
     kind: 'popover',
@@ -80,37 +87,129 @@ export default function FilePicker({
   })
   useOutsideMouseDown({ ref: rootRef, onClose, surfaceId, capture: true })
 
-  const idx = clamp(selectedIndex, 0, Math.max(0, results.length - 1))
+  const idx = clamp(selectedIndex, 0, Math.max(0, rows.length - 1))
   useLayoutEffect(() => {
     activeRef.current?.scrollIntoView({ block: 'nearest' })
   }, [idx])
 
-  const folderCount = results.filter((r) => r.dir).length
+  // Sections are derived from the rows themselves: a new section starts when
+  // the label of a row differs from the previous one. That keeps the render
+  // order EXACTLY the Composer's flat order (keyboard index = row index) for
+  // any row mix, including a plugin source whose title is only known at runtime.
+  const sectionTitle = (r: AtPickerRow): string => {
+    switch (r.kind) {
+      case 'quote': return 'Quotes'
+      case 'session': return 'Sessions'
+      case 'action': return r.action === 'agent' ? 'Agents' : r.action === 'skill' ? 'Skills' : 'Plugins'
+      case 'source': return r.title
+      case 'sourceHint': return 'Mentions'
+      case 'file': return r.result.dir ? 'Folders' : 'Files'
+      case 'url': return 'Link'
+    }
+  }
+  const sections: Array<{ title: string; rows: AtPickerRow[]; base: number }> = []
+  rows.forEach((r, i) => {
+    const title = sectionTitle(r)
+    const last = sections.at(-1)
+    if (last !== undefined && last.title === title) last.rows.push(r)
+    else sections.push({ title, rows: [r], base: i })
+  })
   // Breadcrumbs only in the scoped drill state (query ends with `/`); they
   // navigate back up the drilled directory.
   const drillDir = query.endsWith('/') ? query.slice(0, -1) : ''
   const segments = drillDir ? drillDir.split('/').filter(Boolean) : []
+  /** `@agent:` / `@plugin:` narrow the menu to actions, so the file copy would
+   *  be wrong in the no-match state. */
+  const isActionQuery = /^(agent:|plugin:)/u.test(query)
 
-  const row = (r: FileSearchResult, i: number) => (
-    <div
-      key={r.path}
-      id={`file-picker-opt-${i}`}
-      ref={i === idx ? activeRef : undefined}
-      role="option"
-      aria-selected={i === idx}
-      className={`file-picker-item${i === idx ? ' active' : ''}${r.dir ? ' is-dir' : ''}`}
-      onMouseDown={(e) => {
-        // Keep focus in the editor; the pick/drill splices via the handle.
-        e.preventDefault()
-        if (r.dir) onDrill(r)
-        else onPick(r)
-      }}
-    >
-      {r.dir ? <IconFolder size={14} aria-hidden /> : <IconFileText size={14} aria-hidden />}
-      <span className="file-picker-name">{r.path}{r.dir ? '/' : ''}</span>
-      {r.dir && <IconChevronRight size={14} className="file-picker-chevron" aria-hidden />}
-    </div>
-  )
+  const rowKey = (r: AtPickerRow): string => {
+    if (r.kind === 'file') return r.result.path
+    if (r.kind === 'action') return `${r.action}:${r.name}`
+    if (r.kind === 'source') return `${r.sourceId}:${r.id}`
+    if (r.kind === 'sourceHint') return `hint:${r.sourceId}`
+    return r.kind === 'url' ? 'url' : r.id
+  }
+
+  const row = (r: AtPickerRow, i: number) => {
+    const isDir = r.kind === 'file' && r.result.dir
+    // Only an INFORMATIVE sentence reaches this point (sessionAtRow drops the
+    // bare "Dormant"/"Live" ones), so it is always worth the space.
+    const sessionStatusText = r.kind === 'session' ? r.statusText ?? null : null
+    const key = `file-picker:${r.kind}:${rowKey(r)}`
+    return (
+      <div
+        key={key}
+        id={`file-picker-opt-${i}`}
+        ref={i === idx ? activeRef : undefined}
+        role="option"
+        aria-selected={i === idx}
+        className={`file-picker-item${i === idx ? ' active' : ''}${isDir ? ' is-dir' : ''}${r.kind === 'session' ? ' is-session' : ''}${r.kind === 'quote' ? ' is-quote' : ''}${r.kind === 'url' ? ' is-url' : ''}`}
+        onMouseDown={(e) => {
+          // Keep focus in the editor; the pick/drill splices via the handle.
+          e.preventDefault()
+          if (isDir) onDrill((r as Extract<AtPickerRow, { kind: 'file' }>).result)
+          else onPick(r)
+        }}
+      >
+        {r.kind === 'url' ? (
+          <>
+            <IconExternalLink size={14} aria-hidden />
+            <span className="file-picker-name">Link</span>
+            <span className="file-picker-subtitle">paste a URL after @url:</span>
+          </>
+        ) : r.kind === 'quote' ? (
+          <>
+            <IconQuote size={14} aria-hidden />
+            <span className="file-picker-name">{r.label}</span>
+            <span className="file-picker-subtitle">{r.subtitle}</span>
+          </>
+        ) : r.kind === 'session' ? (
+          <>
+            {r.status !== undefined && (
+              <span
+                className={`session-status-dot status-${r.status}`}
+                role="img"
+                aria-label={r.statusText ?? r.status}
+              />
+            )}
+            <IconMessageCircle size={14} aria-hidden />
+            <span className="file-picker-name">{r.label}</span>
+            {(sessionStatusText !== null || r.subtitle !== undefined) && (
+              <span className="file-picker-subtitle">
+                {[sessionStatusText, r.subtitle].filter((part) => part !== undefined && part !== null).join(' · ')}
+              </span>
+            )}
+          </>
+        ) : r.kind === 'action' ? (
+          <>
+            {r.action === 'agent' ? <IconBot size={14} aria-hidden /> : r.action === 'skill' ? <IconZap size={14} aria-hidden /> : <IconLayers size={14} aria-hidden />}
+            <span className="file-picker-name">{formatActionMention(r.action, r.name)}</span>
+            <span className="file-picker-subtitle">{r.hint}</span>
+          </>
+        ) : r.kind === 'source' ? (
+          <>
+            <IconExternalLink size={14} aria-hidden />
+            <span className="file-picker-name">{r.label}</span>
+            <span className="file-picker-subtitle">
+              {r.description ?? formatPluginMention(r.prefix, r.id)}
+            </span>
+          </>
+        ) : r.kind === 'sourceHint' ? (
+          <>
+            <IconLayers size={14} aria-hidden />
+            <span className="file-picker-name">@{r.prefix}</span>
+            <span className="file-picker-subtitle">{r.title}</span>
+          </>
+        ) : (
+          <>
+            {r.result.dir ? <IconFolder size={14} aria-hidden /> : <IconFileText size={14} aria-hidden />}
+            <span className="file-picker-name">{r.result.path}{r.result.dir ? '/' : ''}</span>
+            {r.result.dir && <IconChevronRight size={14} className="file-picker-chevron" aria-hidden />}
+          </>
+        )}
+      </div>
+    )
+  }
 
   return (
     <FloatingSurfaceProvider surfaceId={surfaceId}>
@@ -119,8 +218,8 @@ export default function FilePicker({
           className="file-picker os-hidden"
           ref={rootRef}
           role="listbox"
-          aria-label="File and folder candidates"
-          aria-activedescendant={results.length > 0 ? `file-picker-opt-${idx}` : undefined}
+          aria-label="Quote, link, session, action, file and folder candidates"
+          aria-activedescendant={rows.length > 0 ? `file-picker-opt-${idx}` : undefined}
         >
           {query.endsWith('/') && (
             <div className="file-picker-crumbs">
@@ -148,16 +247,26 @@ export default function FilePicker({
               ))}
             </div>
           )}
-          {query === '' ? (
+          {rows.length === 0 ? (
+            query === '' ? (
+              <div className="file-picker-empty">Type to search files and folders</div>
+            ) : (
+              <div className="file-picker-empty">
+                {loading ? 'Searching…' : isActionQuery ? 'No matching mentions' : 'No matching files'}
+              </div>
+            )
+          ) : query === '' && !rows.some((r) => r.kind !== 'file') ? (
+            // Bare `@` with nothing but (invisible) file rows to offer: the
+            // hint, while those rows stay navigable for a Tab drill.
             <div className="file-picker-empty">Type to search files and folders</div>
-          ) : results.length === 0 ? (
-            <div className="file-picker-empty">{loading ? 'Searching…' : 'No matching files'}</div>
           ) : (
             <>
-              {folderCount > 0 && <div className="file-picker-group-header">Folders</div>}
-              {results.slice(0, folderCount).map((r, i) => row(r, i))}
-              {folderCount < results.length && <div className="file-picker-group-header">Files</div>}
-              {results.slice(folderCount).map((r, i) => row(r, folderCount + i))}
+              {sections.map((section) => (
+                <Fragment key={section.title}>
+                  <div className="file-picker-group-header">{section.title}</div>
+                  {section.rows.map((r, i) => row(r, section.base + i))}
+                </Fragment>
+              ))}
             </>
           )}
         </div>,

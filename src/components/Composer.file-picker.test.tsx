@@ -1,17 +1,36 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ReactElement } from 'react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { render as rtlRender, fireEvent, waitFor } from '@testing-library/react'
 import { Composer } from './Composer'
 import { ToastProvider } from './ToastProvider'
 import type { SlashCommand } from '../types'
 import type { ComposerSnippetsApi } from '../hooks/useComposerSnippets'
+import type { QuoteCandidate } from './quote-candidates'
 
 // The search hook is mocked so the picker tests drive candidate lists directly;
 // the hook's own debounce/abort contract is pinned in useFileSearch.test.ts.
 const fileSearchMock = vi.fn()
 vi.mock('../hooks/useFileSearch', () => ({
   useFileSearch: (...args: unknown[]) => fileSearchMock(...args),
+}))
+
+// The catalog hook fetches on mount; tests pin the catalog directly. Default
+// is empty so the file-picker expectations below stay bit-identical.
+const catalogMock = vi.fn()
+vi.mock('../hooks/useMentionCatalog', () => ({
+  useMentionCatalog: (...args: unknown[]) => catalogMock(...args),
+}))
+
+// Plugin mention sources: the list and the candidate fetch are pinned here;
+// the hooks' own debounce/abort contract lives with them.
+const sourcesMock = vi.fn()
+vi.mock('../hooks/useMentionSources', () => ({
+  useMentionSources: (...args: unknown[]) => sourcesMock(...args),
+}))
+const candidatesMock = vi.fn()
+vi.mock('../hooks/useMentionSourceCandidates', () => ({
+  useMentionSourceCandidates: (...args: unknown[]) => candidatesMock(...args),
 }))
 
 // happy-dom lacks scrollIntoView; the picker scrolls its highlighted row.
@@ -64,9 +83,33 @@ const defaultProps = {
   sessionId: 's1',
 }
 
-function Harness({ commands = [] as SlashCommand[] }: { commands?: SlashCommand[] }) {
+function Harness({
+  commands = [] as SlashCommand[],
+  quoteCandidates = [] as QuoteCandidate[],
+}: {
+  commands?: SlashCommand[]
+  quoteCandidates?: QuoteCandidate[]
+}) {
   const [input, setInput] = useState('')
-  return <Composer {...defaultProps} input={input} setInput={setInput} commands={commands} />
+  // Minimal stand-in for Chat's quote side map: the Composer stores the
+  // formatted run and splices `[Quote #N]`; the chip resolves its excerpt.
+  const quotes = useRef(new Map<number, string>())
+  const onAddQuote = (content: string) => {
+    const id = quotes.current.size + 1
+    quotes.current.set(id, content)
+    return id
+  }
+  return (
+    <Composer
+      {...defaultProps}
+      input={input}
+      setInput={setInput}
+      commands={commands}
+      quoteCandidates={quoteCandidates}
+      onAddQuote={onAddQuote}
+      quoteContentOf={(id) => quotes.current.get(id)}
+    />
+  )
 }
 
 function getEditor(container: HTMLElement): HTMLElement {
@@ -95,6 +138,9 @@ const activeRow = () => document.querySelector('.file-picker-item.active')
 beforeEach(() => {
   vi.clearAllMocks()
   fileSearchMock.mockReturnValue({ results: [], loading: false, settledQuery: null })
+  catalogMock.mockReturnValue({ agents: [], skills: [], plugins: [] })
+  sourcesMock.mockReturnValue([])
+  candidatesMock.mockReturnValue({ items: [], loading: false })
 })
 
 /** A settled search for whatever query is typed: the state after the
@@ -255,6 +301,83 @@ describe('Composer @ file picker', () => {
   })
 })
 
+// `@quote` (spec §11 phase 2): the current transcript is the candidate source,
+// and picking one splices the SAME `[Quote #N]` chip select-to-quote uses —
+// no mention token, no server resolver.
+describe('Composer @ quote picker', () => {
+  const QUOTES: QuoteCandidate[] = [
+    { id: 'm3', role: 'user', excerpt: 'the latest question', text: 'the latest question' },
+    { id: 'm2', role: 'assistant', excerpt: 'an earlier answer', text: 'an earlier answer\nwith a second line' },
+  ]
+
+  it('groups transcript messages under Quotes above sessions and files', async () => {
+    settled([{ path: 'README.md', dir: false }])
+    const { container } = render(<Harness quoteCandidates={QUOTES} />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+
+    const text = picker()!.textContent ?? ''
+    expect(text).toContain('Quotes')
+    expect(text.indexOf('Quotes')).toBeLessThan(text.indexOf('the latest question'))
+    expect(text).toContain('an earlier answer')
+  })
+
+  it('picking a message stores its run and inserts a [Quote #N] chip, replacing the @query', async () => {
+    settled([])
+    const { container } = render(<Harness quoteCandidates={QUOTES} />)
+    const editor = getEditor(container)
+    // Filtering is case-insensitive substring on the full passage.
+    setEditorText(editor, '@EARLIER')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('an earlier answer')
+    expect(picker()!.textContent).not.toContain('the latest question')
+
+    fireEvent.mouseDown(document.querySelector('.file-picker-item')!)
+
+    const chip = editor.querySelector('.quote-chip')
+    expect(chip).not.toBeNull()
+    expect(chip!.getAttribute('contenteditable')).toBe('false')
+    // The chip DISPLAYS the quoted excerpt; the draft value carries the
+    // `[Quote #N]` label that expands at send time.
+    expect(chip!.textContent).toContain('an earlier answer')
+    // The forming `@EARLIER` word is gone; only the chip remains.
+    expect(getEditorValue(editor)).not.toContain('@EARLIER')
+    expect(picker()).toBeNull()
+  })
+
+  it('bare @ + Enter still sends even though quote rows are listed', async () => {
+    settled([])
+    const onSend = vi.fn()
+    function QuoteSendHarness() {
+      const [input, setInput] = useState('')
+      return (
+        <Composer {...defaultProps} input={input} setInput={setInput} quoteCandidates={QUOTES} onSend={onSend} />
+      )
+    }
+    const { container } = render(<QuoteSendHarness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('the latest question')
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledTimes(1)
+  })
+
+  it('a trailing-slash drill or open quoted span keeps quotes out of the menu', async () => {
+    settled([])
+    const { container } = render(<Harness quoteCandidates={QUOTES} />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@src/')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).not.toContain('the latest question')
+
+    setEditorText(editor, '@"latest')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).not.toContain('the latest question')
+  })
+})
+
 // The grammar chipifies ANY @non-space word (prose "thanks @bob" included),
 // so a no-match picker is a common state, not an edge: once the search has
 // SETTLED empty for the typed query, Enter must send — not swallow. While the
@@ -362,6 +485,180 @@ describe('Composer @ picker Enter fall-through (settled-empty sends)', () => {
 
     fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true })
     expect(onSend).not.toHaveBeenCalled()
+  })
+})
+
+describe('Composer typed URL reference (@url:)', () => {
+  it('offers one synthetic Link row once the query narrows to it', async () => {
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+
+    setEditorText(editor, '@li')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('Link')
+    expect(picker()!.textContent).toContain('paste a URL after @url:')
+    // The bare-@ case stays the send path: no synthetic row is offered there.
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()!.textContent).not.toContain('paste a URL'))
+  })
+
+  it('Enter on the Link row inserts the @url: prefix and closes the picker', async () => {
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@li')
+    await waitFor(() => expect(picker()).not.toBeNull())
+
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(getEditorValue(editor)).toBe('@url:')
+    expect(picker()).toBeNull()
+  })
+
+  it('treats a typed @url: token as plain text and never reopens the picker', async () => {
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@url:')
+    await waitFor(() => expect(picker()).toBeNull())
+
+    setEditorText(editor, '@url:https://example.com/x')
+    await waitFor(() => expect(picker()).toBeNull())
+    expect(getEditorValue(editor)).toBe('@url:https://example.com/x')
+    expect(editor.querySelector('.file-mention-chip')).toBeNull()
+  })
+})
+
+describe('Composer @ action candidates (phase 5.2)', () => {
+  it('lists agents/skills/plugins on a bare @ and settles a typed token, not a chip', async () => {
+    catalogMock.mockReturnValue({ agents: ['reviewer'], skills: ['pdf'], plugins: ['quota-monitor'] })
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('Agents')
+    expect(picker()!.textContent).toContain('@agent:reviewer')
+    expect(picker()!.textContent).toContain('$pdf')
+    expect(picker()!.textContent).toContain('@plugin:quota-monitor')
+
+    // Bare `@` Enter is the SEND path by contract (never splice an unchosen
+    // reference), so settling is exercised with the typed prefix.
+    setEditorText(editor, '@agent:review')
+    await waitFor(() => expect(picker()!.textContent).toContain('@agent:reviewer'))
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(getEditorValue(editor)).toBe('@agent:reviewer ')
+    expect(editor.querySelector('.file-mention-chip')).toBeNull()
+    expect(picker()).toBeNull()
+  })
+
+  it('narrows @agent: to agents only — no file rows shadow the prefix', async () => {
+    catalogMock.mockReturnValue({ agents: ['reviewer', 'a1'], skills: [], plugins: [] })
+    settled([{ path: 'agent:notes.md', dir: false }])
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@agent:')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('@agent:reviewer')
+    expect(picker()!.textContent).not.toContain('agent:notes.md')
+
+    setEditorText(editor, '@agent:a1')
+    await waitFor(() => expect(picker()!.textContent).toContain('@agent:a1'))
+    expect(picker()!.textContent).not.toContain('@agent:reviewer')
+  })
+
+  it('tells you what the token will do — subagent, injected body, plugin description (7.8)', async () => {
+    catalogMock.mockReturnValue({
+      agents: ['reviewer'],
+      skills: ['pdf'],
+      plugins: ['quota-monitor'],
+      pluginDescriptions: { 'quota-monitor': 'Watches API quotas and warns before they run out' },
+    })
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    const rows = [...picker()!.querySelectorAll('.file-picker-item')]
+    const textOf = (token: string): string =>
+      rows.find((row) => row.textContent?.includes(token))?.textContent ?? ''
+    expect(textOf('@agent:reviewer')).toContain('starts a subagent')
+    expect(textOf('$pdf')).toContain('injects the skill body')
+    expect(textOf('@plugin:quota-monitor')).toContain('Watches API quotas')
+
+    // Without a server-side description the plugin row keeps its kind hint.
+    catalogMock.mockReturnValue({ agents: [], skills: [], plugins: ['quota-monitor'] })
+    setEditorText(editor, '@plugin:quo')
+    await waitFor(() => expect(picker()!.textContent).toContain('@plugin:quota-monitor'))
+    expect(picker()!.textContent).toContain('commands, agents and MCP tools')
+  })
+
+  it('adds the skill description and the plugin MCP names (7.9)', async () => {
+    catalogMock.mockReturnValue({
+      agents: [],
+      skills: ['pdf'],
+      plugins: ['quota-monitor', 'lonely'],
+      pluginDescriptions: { 'quota-monitor': 'Watches API quotas' },
+      pluginMcpServers: { 'quota-monitor': ['quotas', 'alerts'], lonely: ['solo'] },
+      skillDescriptions: { pdf: 'Extract text and tables from PDFs' },
+    })
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    const rows = [...picker()!.querySelectorAll('.file-picker-item')]
+    const textOf = (token: string): string =>
+      rows.find((row) => row.textContent?.includes(token))?.textContent ?? ''
+    expect(textOf('$pdf')).toContain('Extract text and tables from PDFs')
+    expect(textOf('@plugin:quota-monitor')).toContain('Watches API quotas · mcp: quotas, alerts')
+    // MCP names without a description still say something useful, and never
+    // fall back to the generic kind hint.
+    expect(textOf('@plugin:lonely')).toContain('mcp: solo')
+    expect(textOf('@plugin:lonely')).not.toContain('commands, agents and MCP tools')
+  })
+
+})
+
+describe('Composer @ plugin mention sources (phase 5.3)', () => {
+  const source = { id: 'com.example.jira', prefix: 'jira:', title: 'Jira' }
+
+  it('shows one prefix hint per source on a bare @ and Tab inserts the prefix', async () => {
+    sourcesMock.mockReturnValue([source])
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('Mentions')
+    expect(picker()!.textContent).toContain('@jira:')
+
+    // Bare @ Enter is the SEND path by contract; Tab settles the hinted row.
+    fireEvent.keyDown(editor, { key: 'Tab' })
+    expect(getEditorValue(editor)).toBe('@jira:')
+  })
+
+  it('fetches candidates for the typed prefix and settles `@prefix:id`', async () => {
+    sourcesMock.mockReturnValue([source])
+    candidatesMock.mockReturnValue({
+      items: [{ id: 'PROJ-1', label: 'Fix login' }],
+      loading: false,
+    })
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@jira:PR')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('Jira')
+    expect(picker()!.textContent).toContain('Fix login')
+
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(getEditorValue(editor)).toBe('@jira:PROJ-1 ')
+    expect(editor.querySelector('.file-mention-chip')).toBeNull()
+    expect(picker()).toBeNull()
+  })
+
+  it('leaves an unknown prefix to the file menu instead of a source', async () => {
+    sourcesMock.mockReturnValue([source])
+    settled([{ path: 'jira:notes.md', dir: false }])
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@linear:PR')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('jira:notes.md')
+    expect(candidatesMock.mock.calls.every(([, sid]) => sid === null)).toBe(true)
   })
 })
 

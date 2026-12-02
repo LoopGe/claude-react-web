@@ -18,6 +18,7 @@ import { coerceTaskBudget } from '../persistence.js'
 import { coerceToolProfile } from '../../shared/tool-profile.js'
 import { isBlockedEnvVar } from '../session-env.js'
 import { createLogger } from '../log.js'
+import { config } from '../config.js'
 import { validateSendBody } from '../send-body.js'
 import { HttpError } from '../errors.js'
 import type { TranscriptPageResponse } from '../../shared/transcript-page.js'
@@ -28,6 +29,9 @@ import { worktreePathOf } from '../session-worktree.js'
 import { imagePayloadOfMessage } from '../../shared/user-frames.js'
 import { metrics } from '../metrics.js'
 import { TASK_RESULT_PAGE_MAX_CHARS } from '../../shared/tasks.js'
+import { splitMentionContext } from '../../shared/session-mention.js'
+import { createOutgoingMentions } from '../outgoing-message.js'
+import { fetchMentionCandidates, type PluginMentionHost } from '../plugin-mentions.js'
 
 const log = createLogger('http')
 
@@ -311,14 +315,24 @@ export function buildSessionRouter(
   // Isolated worktrees live under <stateDir>/worktrees/<sessionId>, the same
   // layout session-worktree.ts provisions against the manager's store dir.
   stateDir?: string,
+  // Plugin-contributed mention sources (phase 5.3). Absent means no plugin
+  // family: the built-in session/url families are unaffected.
+  mentionHost?: PluginMentionHost,
 ): Hono {
   const app = new Hono()
+  /** Shared outgoing-message preparation (phase 5.4). The scheduled-send
+   *  delegate in routes/index.ts builds its own instance; both share the
+   *  module-level skill catalog cache, so a send and a fire never pay two
+   *  scans for the same workspace. */
+  const outgoing = createOutgoingMentions({ sm, agentDefinitionStore, mpStore, mentionHost })
+
   const sessionSearch = createSessionSearchIndex({
     getWindow: (id, before, limit) => sm.getTranscriptWindow(id, before, limit),
     getAfter: (id, afterSeq, limit) => sm.getTranscriptWindowAfter(id, afterSeq, limit),
     isDegraded: (id) => sm.isTranscriptDegraded(id),
     getTombstoneEpoch: (id) => sm.transcriptTombstoneEpoch(id),
   })
+
 
   // List sessions (snapshot only — for push-based updates the frontend
   // subscribes to the WebSocket channel in ws.ts).
@@ -437,6 +451,91 @@ export function buildSessionRouter(
     return c.json({ session: sm.get(id) })
   })
 
+  // Candidate catalog for the composer's action mentions (`@agent:` / `$skill`
+  // / `@plugin:`). The client filters and inserts the token; the server still
+  // validates at send time, so this list is an affordance, not a contract.
+  // Shares `outgoing.catalogsFor`, so the skills FS scan and its 15 s cache are
+  // the same ones the send path uses. Off under the mention kill switch: the
+  // picker must not offer something the pipeline would leave literal.
+  app.get('/sessions/:id/mention-catalog', async (c) => {
+    const id = c.req.param('id')
+    if (!config.mentionsPayloadEnabled) return c.json({ agents: [], skills: [], plugins: [] })
+    const catalogs = await outgoing.catalogsFor(id, true, { descriptions: true })
+    // A name that starts with `"` collides with the quoted form (the scanner
+    // would read the rest as the name), and CR/LF break any token; both are
+    // omitted rather than offered as a mention the send path cannot resolve.
+    const capped = (names: readonly string[]): string[] =>
+      names
+        .filter((name) => !name.startsWith('"') && !/[\r\n]/u.test(name))
+        .sort()
+        .slice(0, 200)
+    const plugins = capped(catalogs.plugins ?? [])
+    const skills = capped(catalogs.skills ?? [])
+    // Descriptions and MCP names ride the SAME lists the picker may insert from
+    // (phase 7.8/7.9): a filtered-out name must not keep a row the menu never
+    // shows, and a filtered-out skill must not keep its description.
+    const descriptions = catalogs.pluginDescriptions ?? {}
+    const pluginDescriptions: Record<string, string> = {}
+    const mcpServers = catalogs.pluginMcpServers ?? {}
+    const pluginMcpServers: Record<string, readonly string[]> = {}
+    for (const name of plugins) {
+      const text = descriptions[name]
+      if (text !== undefined) pluginDescriptions[name] = text
+      const servers = mcpServers[name]
+      if (servers !== undefined && servers.length > 0) pluginMcpServers[name] = servers
+    }
+    const allSkillDescriptions = catalogs.skillDescriptions ?? {}
+    const skillDescriptions: Record<string, string> = {}
+    for (const name of skills) {
+      const text = allSkillDescriptions[name]
+      if (text !== undefined) skillDescriptions[name] = text
+    }
+    return c.json({
+      agents: capped(catalogs.agents ?? []),
+      skills,
+      plugins,
+      // Omitted when empty: an older client and every session without plugins
+      // or descriptions keep the exact response shape they had before 7.8.
+      ...(Object.keys(pluginDescriptions).length === 0 ? {} : { pluginDescriptions }),
+      ...(Object.keys(pluginMcpServers).length === 0 ? {} : { pluginMcpServers }),
+      ...(Object.keys(skillDescriptions).length === 0 ? {} : { skillDescriptions }),
+    })
+  })
+
+  // Declared plugin mention sources and their candidate lists (phase 5.3).
+  // Both are affordances, not contracts: the send path re-resolves from the
+  // text, so a stale or missing candidate can only leave a token literal.
+  app.get('/sessions/:id/mention-sources', (c) => {
+    if (!config.mentionsPayloadEnabled || mentionHost === undefined) return c.json({ sources: [] })
+    const sources = mentionHost.sources().map((s) => ({
+      id: s.id,
+      prefix: s.prefix,
+      title: s.title,
+      ...(s.icon === undefined ? {} : { icon: s.icon }),
+    }))
+    return c.json({ sources })
+  })
+
+  app.get('/sessions/:id/mention-sources/:sourceId', async (c) => {
+    if (!config.mentionsPayloadEnabled || mentionHost === undefined) return c.json({ items: [] })
+    const source = mentionHost.sources().find((s) => s.id === c.req.param('sourceId'))
+    if (source === undefined) return c.json({ error: 'unknown mention source' }, 404)
+    const q = c.req.query('q') ?? ''
+    const limitRaw = Number(c.req.query('limit') ?? '')
+    try {
+      const items = await fetchMentionCandidates(mentionHost, source, q, {
+        signal: c.req.raw.signal,
+        sessionId: c.req.param('id'),
+        ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {}),
+      })
+      return c.json({ items })
+    } catch (err) {
+      // A broken source is an empty menu, not an error the composer must show.
+      log.warn(`mention source "${source.id}" candidates failed: ${String(err)}`)
+      return c.json({ items: [] })
+    }
+  })
+
   // Delete session. Opt-in transcript deletion keeps the ordinary route's
   // recoverable-CLI-log behavior for existing callers.
   app.delete('/sessions/:id', async (c) => {
@@ -496,7 +595,11 @@ export function buildSessionRouter(
   app.post('/sessions/:id/title', async (c) => {
     const id = c.req.param('id')
     const body = await safeJson<{ description?: string }>(c.req)
-    const description = typeof body?.description === 'string' ? body.description.slice(0, 600) : ''
+    // §7.1: the description is user text. If a caller ever forwards the
+    // raw sent body (which carries the `[mention-context …]` prefix), the
+    // snapshot must not become the title's subject.
+    const raw = typeof body?.description === 'string' ? body.description : ''
+    const description = splitMentionContext(raw).body.trim().slice(0, 600)
     const info = await sm.autoGenerateTitle(id, description)
     return c.json({ session: info })
   })
@@ -577,18 +680,35 @@ export function buildSessionRouter(
   })
 
   // Send user message — text or content array (multimodal).
+  //
+  // Cross-session references (`@[Label](claude-session:…)`) are resolved HERE,
+  // outside the session's opLock: the snapshot read must not hold the target's
+  // lock while it pages another session's transcript. The composed context is
+  // prepended to the FIRST text block and sent as one message — two user messages
+  // would be two SDK turns (spec §1.1).
   app.post('/sessions/:id/messages', async (c) => {
     const id = c.req.param('id')
     const body = await safeJson<{ text?: unknown; content?: unknown; clientOperationId?: unknown }>(c.req)
     const v = validateSendBody(body)
     if (!v.ok) return c.json({ error: v.error }, v.status)
-    if ('content' in v.body) {
-      log.info(`POST /sessions/${id}/messages — content array with ${v.body.content.length} blocks`)
-      const accepted = await sm.sendContent(id, v.body.content, v.clientOperationId)
+    // The mention pipeline (action rewrite + envelope) lives in
+    // outgoing-message.ts, shared with the scheduled-send delegate. A no-op
+    // when the kill switch is off, byte-identical to the raw body.
+    const prepared = await outgoing.prepare(id, v.body, c.req.raw.signal)
+    // The provider hint rides only when there IS one (§7.4/7.6), so an ordinary
+    // send reaches the manager exactly as it always has.
+    const skills = prepared.skillMentions
+    if ('content' in prepared) {
+      log.info(`POST /sessions/${id}/messages — content array with ${prepared.content.length} blocks`)
+      const accepted = skills === undefined
+        ? await sm.sendContent(id, prepared.content, v.clientOperationId)
+        : await sm.sendContent(id, prepared.content, v.clientOperationId, skills)
       return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
     }
-    log.info(`POST /sessions/${id}/messages — ${v.body.text.length} chars`)
-    const accepted = await sm.send(id, v.body.text, v.clientOperationId)
+    log.info(`POST /sessions/${id}/messages — ${prepared.text.length} chars`)
+    const accepted = skills === undefined
+      ? await sm.send(id, prepared.text, v.clientOperationId)
+      : await sm.send(id, prepared.text, v.clientOperationId, skills)
     return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
   })
 

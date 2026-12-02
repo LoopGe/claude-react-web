@@ -24,11 +24,13 @@ import { ThinkingBody } from './thinking-body'
 import { TurnChangesCard } from './TurnChangesCard'
 import { useResultConsumed } from './result-consumed-context'
 import { blockRendersContent, willRenderEmpty } from './rendering'
-import { splitUserContentSegments } from '../../utils/file-blocks'
+import { extractMentionContext, splitUserContentSegments } from '../../utils/file-blocks'
 import { quoteTextOf } from '../../utils/quote-text'
 import { QuotePreview } from '../QuotePreview'
 import { UserFileAttachments } from './UserFileAttachments'
 import { UserMentionChip } from './UserMentionChip'
+import { UserSessionChip } from './UserSessionChip'
+import { MentionContextCard } from './MentionContextCard'
 import { MentionCardRow, type MentionRef } from './MentionCardRow'
 import { UserProseRun, type ProseRunItem } from './UserProseRun'
 import { HoverHint } from '../HoverHint'
@@ -248,13 +250,21 @@ export const MessageView = memo(function MessageView({
   const isResultConsumed = useResultConsumed()
 
   if (type === 'user') {
-    const userSegments = splitUserContentSegments(blocks)
+    // The server prepends a `[mention-context …]` snapshot for session
+    // references. Strip it from the prose and surface it as a collapsed card:
+    // the bubble must show what the human typed, not another session's log.
+    const mentionCtx = extractMentionContext(blocks)
+    const userSegments = splitUserContentSegments(mentionCtx.blocks)
     // Mention and quote text stay part of the flat text view: the compact-summary,
     // bash-detection and synthetic-frame branches below render plain text, and
     // a mention is plain `@path` text / a quote plain `> …` markdown to the
     // model. Only the real-user segment renderer chipifies them.
     const userContent = userSegments
-      .filter((segment) => segment.type === 'text' || segment.type === 'mention' || segment.type === 'quote')
+      .filter((segment) =>
+        segment.type === 'text' ||
+        segment.type === 'mention' ||
+        segment.type === 'session' ||
+        segment.type === 'quote')
       .map((segment) => segment.text)
       .join('') || null
     const userTextActive = new Map<number, number>()
@@ -276,7 +286,13 @@ export const MessageView = memo(function MessageView({
             ? countMatches(segment.file.name, userQuery)
             : segment.type === 'mention'
               ? countMatches(segment.text, userQuery)
-              : segment.type === 'quote'
+              : segment.type === 'session'
+                // Count the serialized token, not the `@label` the chip shows:
+                // the server index holds the token inside the prose segment, so
+                // ordinals agree; the chip draws no mark (same accepted
+                // exception class as a quote chip).
+                ? countMatches(segment.text, userQuery)
+                : segment.type === 'quote'
                 // Count the decoded excerpt — the visible chip text, and what
                 // the server's markdown index extracts from a blockquote. The
                 // inert chip draws no search mark (an accepted exception class
@@ -316,6 +332,15 @@ export const MessageView = memo(function MessageView({
             path={segment.path}
             searchQuery={searchQuery}
             active={userMentionActive.has(index)}
+          />
+        )
+      }
+      if (segment.type === 'session') {
+        return (
+          <UserSessionChip
+            key={`session-${index}`}
+            text={segment.text}
+            label={segment.label}
           />
         )
       }
@@ -363,7 +388,8 @@ export const MessageView = memo(function MessageView({
       let run: ProseRunItem[] = []
       const flushRun = () => {
         if (run.length === 0) return
-        if (run.some(({ segment }) => segment.type === 'mention' || segment.type === 'quote')) {
+        if (run.some(({ segment }) =>
+          segment.type === 'mention' || segment.type === 'session' || segment.type === 'quote')) {
           out.push(
             <UserProseRun
               key={`prose-${run[0]!.index}`}
@@ -540,6 +566,7 @@ export const MessageView = memo(function MessageView({
               forceOpen={foldSearchHit}
               onToggle={() => onToggleFold(userBodyFoldKey(msg))}
             >
+              {mentionCtx.context !== null && <MentionContextCard context={mentionCtx.context} />}
               {renderUserBody(userSegments)}
             </FoldableBody>
             {mentionRefs.length > 0 && <MentionCardRow mentions={mentionRefs} />}

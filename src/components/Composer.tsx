@@ -14,7 +14,8 @@ import type { ComposerSnippet, ComposerSnippetsApi } from '../hooks/useComposerS
 import { useToast } from '../hooks/useToast'
 import { writeClipboard } from '../hooks/useCopy'
 import { usePastedTextEditing } from '../hooks/usePastedTextEditing'
-import { substituteQuoteRefs } from '../utils/pastedText'
+import { formatQuoteRef, substituteQuoteRefs } from '../utils/pastedText'
+import { formatQuoteText } from '../utils/quote-text'
 import { ComposerImagePreviews } from './ComposerImagePreviews'
 import { ComposerFilePreviews } from './ComposerFilePreviews'
 import type { DraftFile } from '../hooks/useFileDrafts'
@@ -25,6 +26,17 @@ import type { PastedImage, SlashCommand, SessionInfo } from '../types'
 import { CommandPicker, pickerFlatCommands } from './CommandPicker'
 import { atWordBefore } from './richPromptCaret'
 import { formatFileMention } from '../../shared/file-mention'
+import { formatSessionMention } from '../../shared/session-mention'
+import { URL_MENTION_PREFIX, isUrlMentionWord } from '../../shared/url-mention'
+import { formatActionMention } from '../../shared/mention-actions'
+import { formatPluginMention } from '../../shared/app-plugins/mention-sources'
+import { api } from '../hooks/useApi'
+import { useMentionCatalog } from '../hooks/useMentionCatalog'
+import { useMentionSources } from '../hooks/useMentionSources'
+import { useMentionSourceCandidates } from '../hooks/useMentionSourceCandidates'
+import type { AtPickerRow } from './at-picker-rows'
+import { sessionAtRow } from './at-picker-session-row'
+import type { QuoteCandidate } from './quote-candidates'
 import { useFileSearch, type FileSearchResult } from '../hooks/useFileSearch'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { Markdown } from './Markdown'
@@ -152,6 +164,11 @@ interface Props {
   onAddQuote?: (content: string) => number
   /** Resolve a quote id to its stored run, for the chip's excerpt display. */
   quoteContentOf?: (id: number) => string | undefined
+  /** Quotable passages from this session's transcript, newest first. The host
+   *  derives them from its own store; the picker only filters and splices the
+   *  chosen one through the same quote side map select-to-quote uses (no
+   *  resolver). Omitted or empty hides the Quotes group. */
+  quoteCandidates?: readonly QuoteCandidate[]
   onSend: () => void
   onInterrupt: () => void
   /** True only while there's an outstanding turn the server can interrupt.
@@ -276,6 +293,7 @@ export const Composer = memo(function Composer({
   onAddPastedText,
   onAddQuote,
   quoteContentOf,
+  quoteCandidates = [],
   onSend,
   onInterrupt,
   canInterrupt,
@@ -435,30 +453,241 @@ export const Composer = memo(function Composer({
 
   // ---- @ file/folder picker: search, flat order, settle/drill/dismiss ----
   const fileSearch = useFileSearch(sessionId ?? null, atQuery, atPickerOpen)
-  /** The picker's flat render/nav order: folders first, then files. An open
-   *  quoted span that is not a trailing-slash drill restricts to files. The
-   *  keyboard-selected index resolves against THIS order (CommandPicker parity). */
-  const atFlat = useMemo(() => {
+  /** Action-mention candidates (`@agent:` / `$skill` / `@plugin:`). Loaded once
+   *  per session, up front: the menu would otherwise flash file results for a
+   *  bare `@` and then repaint when the catalog lands. */
+  const mentionCatalog = useMentionCatalog(sessionId ?? null, sessionId != null)
+  /** Plugin mention sources (`@<prefix><id>`, phase 5.3). Same up-front load:
+   *  a source's hint row appears on the first `@`, not after a round trip. */
+  const mentionSources = useMentionSources(sessionId ?? null, sessionId != null)
+  /** Sessions are loaded once per composer lifetime, on the first `@`. A failed
+   *  load resets the latch so a later `@` retries; the picker degrades to
+   *  file-only rather than blocking on a broken /sessions. */
+  const [sessionRows, setSessionRows] = useState<SessionInfo[] | null>(null)
+  const sessionsLatchRef = useRef(false)
+  useEffect(() => {
+    if (!atPickerOpen || sessionsLatchRef.current) return
+    sessionsLatchRef.current = true
+    let cancelled = false
+    void api.get<{ sessions: SessionInfo[] }>('/sessions')
+      .then((res) => { if (!cancelled) setSessionRows(res.sessions ?? []) })
+      .catch(() => { sessionsLatchRef.current = false; if (!cancelled) setSessionRows(null) })
+    return () => { cancelled = true }
+  }, [atPickerOpen])
+
+  /** Session candidates: excluding the current one (self-reference buys nothing)
+   *  and side chats (a fork of a listed parent), filtered locally by title/cwd.
+   *  A quoted span or a trailing-slash drill is a FILE scope, so sessions stay
+   *  out of both. The status dot/label comes from the sidebar's own fold (see
+   *  sessionAtRow), so it can never disagree with the card. */
+  const sessionAtRows = useMemo<AtPickerRow[]>(() => {
+    if ((atQuoted && !atQuery.endsWith('/')) || atQuery.endsWith('/')) return []
+    const q = atQuery.toLowerCase()
+    const rows: AtPickerRow[] = []
+    for (const s of sessionRows ?? []) {
+      if (q !== '' && !(s.title ?? '').toLowerCase().includes(q) && !(s.cwd ?? '').toLowerCase().includes(q)) continue
+      const row = sessionAtRow(s, sessionId)
+      if (row !== null) rows.push(row)
+    }
+    return rows
+  }, [sessionRows, atQuery, atQuoted, sessionId])
+
+  /** The typed-URL affordance (spec §5: sources with no candidate list still
+   *  get one synthetic row). It only inserts the `@url:` prefix — pasting the
+   *  link is the user's step, and the token stays plain text until send.
+   *
+   *  Hidden for a bare `@`: that word is the send path (Phase 1 invariant), and
+   *  a synthetic row must never become its implicit Enter target. It appears
+   *  once the user narrows to it (`@li`, `@url`). */
+  const urlAtRows = useMemo<AtPickerRow[]>(() => {
+    if (atQuoted || atQuery.endsWith('/')) return []
+    const q = atQuery.trim().toLowerCase()
+    if (q === '' || q.startsWith('url:')) return []
+    return 'link'.startsWith(q) || 'url'.startsWith(q) ? [{ kind: 'url' }] : []
+  }, [atQuery, atQuoted])
+
+  /** Quote candidates: this transcript's own messages. Same scope rules as
+   *  sessions — a quoted span or a trailing-slash drill is a FILE scope. The
+   *  row label is a one-line excerpt; `text` is the full passage the chip
+   *  will store. */
+  const quoteAtRows = useMemo<AtPickerRow[]>(() => {
+    if ((atQuoted && !atQuery.endsWith('/')) || atQuery.endsWith('/')) return []
+    const q = atQuery.trim().toLowerCase()
+    return quoteCandidates
+      .filter((c) => q === '' || c.text.toLowerCase().includes(q))
+      .map((c) => ({
+        kind: 'quote' as const,
+        id: c.id,
+        label: c.excerpt,
+        subtitle: c.role === 'user' ? 'You' : 'Assistant',
+        text: c.text,
+      }))
+  }, [quoteCandidates, atQuery, atQuoted])
+
+  /** Action candidates, filtered by the same query the file list gets. A
+   *  kind's own prefix (`agent:` / `plugin:`) is stripped before matching, so
+   *  `@agent:rev` narrows agents; a skill query has no prefix to strip.
+   *  Capped per kind: the menu is a shortcut, not a catalog browser.
+   *
+   *  Each row carries what the token will DO (phase 7.8): agents are static
+   *  because the subagent round is fixed, a skill prefers its own one-line
+   *  description, and a plugin prefers its description plus the MCP server names
+   *  it ships (7.9) when the server could read them. */
+  const actionAtRows = useMemo<AtPickerRow[]>(() => {
+    if (atQuoted && !atQuery.endsWith('/')) return []
+    const q = atQuery.trim().toLowerCase()
+    const hint = (action: 'agent' | 'skill' | 'plugin', name: string): string => {
+      if (action === 'agent') return 'starts a subagent (another round)'
+      if (action === 'skill') {
+        return mentionCatalog.skillDescriptions?.[name] ?? 'injects the skill body into this turn'
+      }
+      const parts: string[] = []
+      const description = mentionCatalog.pluginDescriptions?.[name]
+      if (description !== undefined) parts.push(description)
+      // Names only: what the plugin's tools are, never how the host launches
+      // them (that stays server-side).
+      const servers = mentionCatalog.pluginMcpServers?.[name]
+      if (servers !== undefined && servers.length > 0) parts.push(`mcp: ${servers.join(', ')}`)
+      return parts.length === 0 ? 'commands, agents and MCP tools' : parts.join(' · ')
+    }
+    const pick = (action: 'agent' | 'skill' | 'plugin', names: string[], prefix: string | null): AtPickerRow[] => {
+      const otherPrefix =
+        (action !== 'agent' && q.startsWith('agent:')) || (action !== 'plugin' && q.startsWith('plugin:'))
+      if (otherPrefix) return []
+      const needle = prefix !== null && q.startsWith(prefix) ? q.slice(prefix.length) : q
+      return names
+        .filter((name) => needle === '' || name.toLowerCase().includes(needle))
+        .slice(0, 12)
+        .map((name) => ({ kind: 'action' as const, action, name, hint: hint(action, name) }))
+    }
+    return [
+      ...pick('agent', mentionCatalog.agents, 'agent:'),
+      ...pick('skill', mentionCatalog.skills, null),
+      ...pick('plugin', mentionCatalog.plugins, 'plugin:'),
+    ]
+  }, [atQuery, atQuoted, mentionCatalog])
+
+  /** Which plugin source (if any) the query addresses: `@jira:PRO` is the
+   *  `jira:` source with the query `PRO`. A quoted span stays file-only, same
+   *  as every other non-file family. */
+  const activeSource = useMemo(() => {
+    if (atQuoted && !atQuery.endsWith('/')) return null
+    const q = atQuery.trim().toLowerCase()
+    return mentionSources.find((source) => q.startsWith(source.prefix)) ?? null
+  }, [atQuery, atQuoted, mentionSources])
+  const sourceQuery = activeSource === null ? '' : atQuery.trim().slice(activeSource.prefix.length)
+  const sourceCandidates = useMentionSourceCandidates(
+    sessionId ?? null,
+    activeSource?.id ?? null,
+    sourceQuery,
+  )
+
+  /** Candidates for the active plugin source, in the plugin's own order. */
+  const sourceAtRows = useMemo<AtPickerRow[]>(() => {
+    if (activeSource === null) return []
+    return sourceCandidates.items.map((item) => ({
+      kind: 'source' as const,
+      sourceId: activeSource.id,
+      prefix: activeSource.prefix,
+      title: activeSource.title,
+      id: item.id,
+      label: item.label,
+      ...(item.description === undefined ? {} : { description: item.description }),
+    }))
+  }, [activeSource, sourceCandidates.items])
+
+  /** One `@<prefix>` hint per source, ONLY on a bare `@`: the hint is how a
+   *  source becomes discoverable without calling it on every keystroke. */
+  const sourceHintRows = useMemo<AtPickerRow[]>(() => {
+    if (atQuery.trim() !== '') return []
+    return mentionSources.map((source) => ({
+      kind: 'sourceHint' as const,
+      sourceId: source.id,
+      prefix: source.prefix,
+      title: source.title,
+    }))
+  }, [atQuery, mentionSources])
+
+  /** The picker's flat render/nav order: quotes, sessions, action candidates,
+   *  plugin-source hints, folders, files, then the synthetic link row. A typed
+   *  action or source prefix owns the menu. An open quoted span that is not a
+   *  trailing-slash drill restricts to files. The keyboard-selected index
+   *  resolves against THIS order (CommandPicker parity). */
+  const atRows = useMemo<AtPickerRow[]>(() => {
+    // A typed action prefix is an action-only menu: file results for the
+    // literal `agent:` prefix would shadow the candidates the user is after.
+    const q = atQuery.trim().toLowerCase()
+    if (q.startsWith('agent:') || q.startsWith('plugin:')) return actionAtRows
+    // A typed source prefix likewise owns the menu: `@jira:PRO` must not list
+    // files whose names happen to contain it.
+    if (activeSource !== null) return sourceAtRows
     const visible = atQuoted && !atQuery.endsWith('/')
       ? fileSearch.results.filter((r) => !r.dir)
       : fileSearch.results
-    return [...visible.filter((r) => r.dir), ...visible.filter((r) => !r.dir)]
-  }, [fileSearch.results, atQuoted, atQuery])
+    const fileRows: AtPickerRow[] = [
+      ...visible.filter((r) => r.dir),
+      ...visible.filter((r) => !r.dir),
+    ].map((result) => ({ kind: 'file', result }))
+    return [...quoteAtRows, ...sessionAtRows, ...actionAtRows, ...sourceHintRows, ...fileRows, ...urlAtRows]
+  }, [fileSearch.results, atQuoted, atQuery, sessionAtRows, quoteAtRows, urlAtRows, actionAtRows, activeSource, sourceAtRows, sourceHintRows])
 
-  /** Settle a candidate: splice the canonical mention + a trailing space so the
-   *  caret lands past its end and the chip forms immediately (Task 2 gate). */
-  const settleAtResult = useCallback((r: FileSearchResult) => {
+  // Keep the highlight in range when rows shrink (a typed query narrows the
+  // candidate list between keystrokes); Enter must settle what is highlighted.
+  useEffect(() => {
+    if (atIndex >= atRows.length) setAtIndex(0)
+  }, [atRows.length, atIndex])
+
+  /** Settle a candidate: splice the canonical token + a trailing space so the
+   *  caret lands past its end and the chip forms immediately (Task 2 gate).
+   *  Session tokens are structured (`@[Label](claude-session:…)`) and go through
+   *  the same handle splice; the label is display-only.
+   *
+   *  Quotes take the select-to-quote path instead of a mention token: the
+   *  passage goes into the host's quote side map, and the row's `@query` word
+   *  is replaced by the `[Quote #N]` chip label in the SAME splice (the
+   *  handle's two insert helpers each rewrite from the closure's stale `value`,
+   *  so they must not be chained). No resolver, no server round-trip.
+   *
+   *  The link row inserts only the `@url:` prefix — the token stays plain text
+   *  (no chip) and the server fetches it at send time. */
+  const settleAt = useCallback((row: AtPickerRow) => {
     const h = editorRef.current as unknown as RichPromptHandle | null
     if (!h) return
-    h.replaceAtWord(formatFileMention(r.path, r.dir) + ' ')
+    if (row.kind === 'quote') {
+      if (!onAddQuote) return
+      const id = onAddQuote(formatQuoteText(row.text))
+      h.replaceAtWord(formatQuoteRef(id) + ' ')
+    } else if (row.kind === 'url') {
+      // No trailing space: the paste lands flush against the prefix, which is
+      // what the token grammar needs. The at-scan then closes the menu (see
+      // onChange's `isUrlMentionWord` guard).
+      h.replaceAtWord(URL_MENTION_PREFIX)
+    } else if (row.kind === 'session') {
+      h.replaceAtWord(formatSessionMention({ id: row.id, label: row.label }) + ' ')
+    } else if (row.kind === 'action') {
+      // Typed-only token, exactly what the server validates: no chip, and the
+      // trailing space lands the caret past the token so the next word types
+      // normally.
+      h.replaceAtWord(formatActionMention(row.action, row.name) + ' ')
+    } else if (row.kind === 'source') {
+      // `@<prefix><id>` — the plugin's own token, typed-only (the server
+      // resolves it at send time, fail-open to literal).
+      h.replaceAtWord(formatPluginMention(row.prefix, row.id) + ' ')
+    } else if (row.kind === 'sourceHint') {
+      // Prefix only, no trailing space: the user types the id next, and the
+      // at-scan keeps the menu open on the now-active source.
+      h.replaceAtWord(`@${row.prefix}`)
+    } else {
+      h.replaceAtWord(formatFileMention(row.result.path, row.result.dir) + ' ')
+    }
     setAtPickerOpen(false)
     atDismissedQueryRef.current = null
-  }, [])
+  }, [onAddQuote])
 
   const confirmAtPicker = useCallback(() => {
-    const r = atFlat[atIndex]
-    if (r) settleAtResult(r)
-  }, [atFlat, atIndex, settleAtResult])
+    const row = atRows[atIndex]
+    if (row) settleAt(row)
+  }, [atRows, atIndex, settleAt])
 
   /** Drill into a folder: splice the editable open `@dir/` form. replaceAtWord
    *  restores the caret and its onChange re-scans it, so the picker stays open
@@ -1176,9 +1405,11 @@ export const Composer = memo(function Composer({
                 return
               }
               if (pickerOpen) setPickerOpen(false)
-              // @ file/folder trigger (quote-aware; inert without a session).
+              // @ trigger (quote-aware; inert without a session). `@url:` stays
+              // typed-only with no candidates; `@agent:` / `@plugin:` DO open
+              // the menu now (phase 5.2), filtered to their own kind.
               const at = !val.startsWith('!') && sessionId != null ? atWordBefore(val, caret) : null
-              if (at) {
+              if (at && !isUrlMentionWord(at.word)) {
                 const q = at.quoted ? at.word.slice(2) : at.word.slice(1)
                 // Dismissed stays dismissed until the query changes.
                 if (atDismissedQueryRef.current !== q) {
@@ -1265,15 +1496,15 @@ export const Composer = memo(function Composer({
                   return
                 }
               }
-              // @ file/folder picker routing (mirrors the slash block). The
-              // editor keeps focus; arrows wrap, Enter settles (or sends when
-              // the search settled empty), Tab drills a folder / settles a
-              // file, Shift+Tab and Escape dismiss.
+              // @ session/file/folder picker routing (mirrors the slash block).
+              // The editor keeps focus; arrows wrap, Enter settles (or sends when
+              // the candidate list settled empty), Tab drills a folder / settles a
+              // file or session, Shift+Tab and Escape dismiss.
               if (atPickerOpen) {
                 if (e.key === 'ArrowUp' && !e.ctrlKey && !e.metaKey) {
                   e.preventDefault()
                   setAtIndex((i) => {
-                    const n = atFlat.length
+                    const n = atRows.length
                     if (n <= 1) return 0
                     return i > 0 ? i - 1 : n - 1
                   })
@@ -1282,24 +1513,28 @@ export const Composer = memo(function Composer({
                 if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey) {
                   e.preventDefault()
                   setAtIndex((i) => {
-                    const n = atFlat.length
+                    const n = atRows.length
                     if (n <= 1) return 0
                     return i < n - 1 ? i + 1 : 0
                   })
                   return
                 }
                 if (e.key === 'Enter') {
-                  // Settled-empty for the CURRENT query (or bare `@`, which
-                  // never searches): nothing to pick, so Enter falls through
-                  // to send. The grammar chipifies ANY @non-space word (prose
-                  // "thanks @bob" included), so no-match Enter is a common
-                  // case, not an edge. While the search is debounce-pending or
-                  // in flight the swallow stays — a fast typist must not send
-                  // a half-formed query, and stale-visible rows still settle.
+                  // Settled-empty for the CURRENT query (or a bare `@`, which
+                  // never searches): Enter falls through to send. Bare `@` may
+                  // still LIST sessions — picking one is a mouse/Tab action, not
+                  // a default: finishing a sentence with "@" must send, never
+                  // silently splice a reference the user did not choose. The
+                  // grammar chipifies ANY @non-space word (prose "thanks @bob"
+                  // included), so no-match Enter is a common case, not an edge.
+                  // While the search is debounce-pending or in flight the
+                  // swallow stays — a fast typist must not send a half-formed
+                  // query, and stale-visible rows still settle.
                   if (
                     !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing &&
-                    atFlat[atIndex] == null && !fileSearch.loading &&
-                    (atQuery === '' || fileSearch.settledQuery === atQuery)
+                    (atQuery === '' ||
+                      (atRows[atIndex] == null && !fileSearch.loading &&
+                        fileSearch.settledQuery === atQuery))
                   ) {
                     // Own the close here: the editor's Enter handler sends
                     // next, and the value-driven clear on send never runs
@@ -1318,9 +1553,9 @@ export const Composer = memo(function Composer({
                     dismissAtPicker()
                     return
                   }
-                  const r = atFlat[atIndex]
-                  if (r?.dir) drillAtResult(r)
-                  else if (r) settleAtResult(r)
+                  const row = atRows[atIndex]
+                  if (row?.kind === 'file' && row.result.dir) drillAtResult(row.result)
+                  else if (row) settleAt(row)
                   return
                 }
                 if (e.key === 'Escape') {
@@ -1384,12 +1619,12 @@ export const Composer = memo(function Composer({
         {atPickerOpen && (
           <Suspense fallback={null}>
             <FilePicker
-              results={atFlat}
+              rows={atRows}
               loading={fileSearch.loading}
               query={atQuery}
               selectedIndex={atIndex}
               anchorRef={editorRef}
-              onPick={settleAtResult}
+              onPick={settleAt}
               onDrill={drillAtResult}
               onClose={dismissAtPicker}
             />

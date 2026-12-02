@@ -4262,6 +4262,32 @@ describe('NativeSession', () => {
     await resumed.destroy()
   })
 
+  it('anchors a CONTIGUOUS run of skill events to the one prompt that named them (phase 7.6)', async () => {
+    const dir = await tempDir('native-skill-batch-pin-')
+    const timestamp = '2026-01-01T00:00:00.000Z'
+    const seed = NativeSessionLog.open({ stateDir: dir, id: 'skill-batch', cwd: dir, resume: false })
+    seed.append({ type: 'session/context', text: 'ctx' })
+    seed.append({ type: 'user', uuid: 'batch-1', session_id: 'skill-batch', parent_tool_use_id: null, timestamp, message: { role: 'user', content: [{ type: 'text', text: '$alpha $beta' }] } })
+    seed.append({ type: 'session/skill', name: 'alpha', body: 'BODY-A', timestamp })
+    seed.append({ type: 'session/skill', name: 'beta', body: 'BODY-B', timestamp })
+    // A later, unrelated skill event must not inherit the anchor.
+    seed.append({ type: 'turn/end', reason: 'completed' })
+    seed.append({ type: 'session/skill', name: 'alpha', body: 'STRAY', timestamp })
+    await seed.flush(); await seed.close()
+
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    const resumed = provider.createSession({ id: 'skill-batch', cwd: dir, resume: 'skill-batch' })
+    const entries = (coreOf(resumed) as unknown as {
+      getSkillCompactionEntries(): readonly { afterUserUuid: string; body: string }[]
+    }).getSkillCompactionEntries()
+
+    expect(entries).toEqual([
+      { afterUserUuid: 'batch-1', body: 'BODY-A' },
+      { afterUserUuid: 'batch-1', body: 'BODY-B' },
+    ])
+    await resumed.destroy()
+  })
+
   it('persists the consumed prompt when skill discovery fails, then replays it exactly once', async () => {
     const dir = await tempDir('native-skill-expand-fail-')
     // Fail the constructor's discovery pass; the session is otherwise healthy.

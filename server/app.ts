@@ -243,7 +243,19 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     }
   })
 
-  const apiRouter = buildApiRouter(sessionManager, opts.configDir, opts.mpStore, opts.uploadStore, opts.agentDefinitionStore, opts.host, opts.mcpConfigStore)
+  const apiRouter = buildApiRouter(
+    sessionManager,
+    opts.configDir,
+    opts.mpStore,
+    opts.uploadStore,
+    opts.agentDefinitionStore,
+    opts.host,
+    opts.mcpConfigStore,
+    // App plugins own additional mention families (phase 5.3). The adapter is
+    // narrowed to the three calls the mention pipeline needs, so the router
+    // never reaches into the plugin manager directly.
+    opts.appPluginManager?.mentionHost(),
+  )
   // Expose server defaults to the UI (used to prefill the "new session" form).
   // The fallback model string is sent through to the SDK unchanged when the
   // user doesn't override it; CLI `--model` and UI field both win over this.

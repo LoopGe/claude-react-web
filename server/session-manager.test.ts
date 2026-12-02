@@ -870,6 +870,16 @@ describe('SessionManager', () => {
     expect(dormantClaude?.hooksSupported).toBe(true)
   })
 
+  it('projects additionalDirectories for live and dormant sessions', async () => {
+    // Ranged file mentions read these roots, so they must survive the dormant
+    // projection (a resumable session still knows which add-dirs it may read).
+    const extra = join(TEST_CWD, 'extra-dir')
+    const s = await sm.create({ cwd: TEST_CWD, model: 'test-model', additionalDirectories: [extra] })
+    expect(s.additionalDirectories).toEqual([extra])
+    await sm.unload(s.id)
+    expect(sm.list().find((session) => session.id === s.id)?.additionalDirectories).toEqual([extra])
+  })
+
   it('projects pluginSkillsSupported true for both providers (live and dormant)', async () => {
     const claude = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
     const native = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })

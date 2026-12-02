@@ -16,6 +16,11 @@
  */
 
 import { MENTION_PATTERN_G, parseFileMention } from '../../shared/file-mention'
+import { findSessionMentions } from '../../shared/session-mention'
+import { isUrlMentionWord } from '../../shared/url-mention'
+import { isActionMentionWord } from '../../shared/mention-actions'
+import { isPluginMentionWord } from '../../shared/app-plugins/mention-sources'
+import { insideInertRegion, messageInertRegions } from '../../shared/quote-run'
 
 /** The grammar's quoted alternative (`@"[^"\n]+"`): a COMPLETE quoted mention.
  *  Used to tell a settled `@"…"` span from an open-quote opener fragment that the
@@ -168,6 +173,10 @@ export type PastedTextToken =
   | { kind: 'text'; text: string }
   | { kind: 'ref'; id: number; label: string }
   | { kind: 'mention'; text: string; path: string; dir: boolean }
+  /** A cross-session reference (`@[Label](claude-session:…)`). Structured and
+   *  atomic: never demoted by the caret gate, never a file path. `text` is the
+   *  exact serialization; `id` is the identity the server resolves. */
+  | { kind: 'session'; text: string; id: string; label: string }
   | { kind: 'quote'; id: number; label: string }
 
 /**
@@ -181,6 +190,12 @@ export type PastedTextToken =
  * and a hit that starts inside an earlier token is dropped (first start wins),
  * so the kinds never overlap or double-count. Every token carries its exact
  * UTF-16 span, so `joinTokens(tokenize(s)) === s` holds for any ordering.
+ *
+ * A mention or session reference that starts inside INERT material — a quoted
+ * passage the user typed, or a fenced code block they pasted — is NOT a chip:
+ * the send path treats it as prose (spec §13.6), and the editor must not promise
+ * a reference the model will never receive. Paste/quote placeholders are left
+ * alone: they are the host's own bookkeeping, always resolved at send time.
  */
 export function tokenize(text: string): PastedTextToken[] {
   const hits: Array<{ index: number; length: number; token: PastedTextToken }> = []
@@ -198,8 +213,28 @@ export function tokenize(text: string): PastedTextToken[] {
       token: { kind: 'quote', id: ref.id, label: ref.match },
     })
   }
+  const inert = messageInertRegions(text)
+  // Structured session references scan FIRST: the file grammar deliberately
+  // rejects `@[` now, but keeping this first also makes the precedence explicit
+  // instead of relying on "stable sort happened to keep my push order".
+  for (const mention of findSessionMentions(text)) {
+    if (insideInertRegion(inert, mention.index)) continue
+    hits.push({
+      index: mention.index,
+      length: mention.length,
+      token: {
+        kind: 'session',
+        text: mention.text,
+        id: mention.id,
+        label: mention.label,
+      },
+    })
+  }
   // matchAll, not .exec/.test on the shared global regex (it carries lastIndex).
   for (const m of text.matchAll(MENTION_PATTERN_G)) {
+    // Inert material first: `>` lines the user typed as a quote, and snippets
+    // they fenced, are prose the send path keeps literal.
+    if (insideInertRegion(inert, m.index!)) continue
     // An open-quote opener (`@"my` in the forming drill `@"my dir/`) is matched
     // by the grammar's UNQUOTED alternative because the quoted alternative needs
     // a closing quote. That fragment is not a mention — it is the head of an
@@ -208,6 +243,18 @@ export function tokenize(text: string): PastedTextToken[] {
     // `@"my` the moment the caret moved past it into ` dir/`, breaking the
     // folder drill. A COMPLETE quoted span (`@"…"`) is kept: it is a real mention.
     if (m[0].startsWith('@"') && !CLOSED_QUOTED_MENTION.test(m[0])) continue
+    // A typed URL reference (`@url:https://…`) is deliberately NOT a chip: it
+    // has no pickable candidate and stays readable/editable as plain text, then
+    // the server resolves it at send time (spec §5 typed-only sources).
+    if (isUrlMentionWord(m[0])) continue
+    // Action mentions (`@agent:…`, `@plugin:…`) are the same case with a
+    // different consumer: the server rewrites them into an instruction, so they
+    // must never become file chips pointing at a nonexistent path.
+    if (isActionMentionWord(m[0])) continue
+    // Plugin-source tokens (`@jira:PROJ-1`) are the same shape again: the
+    // server resolves them through the plugin, so they stay plain text instead
+    // of becoming a chip for a path that does not exist.
+    if (isPluginMentionWord(m[0])) continue
     // Every remaining hit is exactly one of parseFileMention's two accepted
     // forms (closed quoted span or `@` + non-space run), so this never nulls.
     const parsed = parseFileMention(m[0])!

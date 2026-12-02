@@ -92,6 +92,37 @@ export interface CancelParams {
   invocationId: string
 }
 
+// ── Plugin-contributed mention sources (phase 5.3) ───────────────────
+//
+// Two fixed host→plugin methods, called only for plugins that declare
+// `contributes.mentionSources`. Not palette commands: the plugin id is implied
+// by the peer, `sourceId` picks which of its sources is asking. Contract:
+// docs/superpowers/specs/2026-12-02-plugin-mention-sources-contract.md.
+
+export interface MentionsCandidatesParams {
+  sourceId: string
+  /** What the user typed after `@<prefix>`, already capped by the host. */
+  query: string
+  limit: number
+  /** Session whose composer opened the menu. */
+  sessionId?: string
+  /** Reserved: the host has no workspace at this layer and does not populate
+   *  it today; a plugin must not depend on it. */
+  cwd?: string
+}
+
+export interface MentionsResolveParams {
+  sourceId: string
+  /** Candidate id (the token payload). */
+  id: string
+  /** The exact draft span, so the plugin can echo it. */
+  token: string
+  /** Target session, passed by the send pipeline. */
+  sessionId?: string
+  /** Reserved and unpopulated, same as the candidates side. */
+  cwd?: string
+}
+
 // Plugin → host (the Host API). Each maps to a host adapter that checks
 // permissions + schema before fulfilling.
 

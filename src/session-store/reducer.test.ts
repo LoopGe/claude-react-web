@@ -2794,7 +2794,7 @@ describe('reducer: permission state (write-only maps removed, behavior preserved
     expect(state.mirror.planStatus.get('plan-1')).toBe('approved')
   })
 
-  it('deny flips an existing plan to rejected via planStatus', () => {
+  it('deny flips an existing plan to dismissed via planStatus', () => {
     let state = createInitialSessionState('s1')
     state = seedExitPlanMode(state, 'plan-1')
     state = seedPermission(state, 'pid-1', 'plan-1')
@@ -2803,7 +2803,7 @@ describe('reducer: permission state (write-only maps removed, behavior preserved
       id: 'pid-1',
       decision: { behavior: 'deny', persisted: false },
     })
-    expect(state.mirror.planStatus.get('plan-1')).toBe('rejected')
+    expect(state.mirror.planStatus.get('plan-1')).toBe('dismissed')
   })
 
   it('PERMISSION_RESOLVED removes the matching pidToToolUseId entry', () => {

@@ -28,6 +28,7 @@ function contributions(actionLocation: 'chat.header' | 'chat.composer' | 'sideba
     configuration: { properties: [] },
     statusIndicators: [],
     widgets: [],
+    mentionSources: [],
     panels: [],
     headerChips: [],
     transcriptImporters: [],

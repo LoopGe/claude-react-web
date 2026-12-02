@@ -93,6 +93,17 @@ export interface NativeSessionCore {
   /** Queue host-supplied startup context for the NEXT turn (the task restart
    *  reminder). Never starts a turn. */
   queueStartupContext?(text: string): void
+  /** Key injected skill bodies to ONE queued prompt (keyed by its durable
+   *  id). The turn that consumes that prompt renders the bodies after the
+   *  prompt and records each as `session/skill`, the `/name` seam. Unlike
+   *  `queueStartupContext` a mention never drifts to a different turn: it is
+   *  read only by the prompt it names. A prompt that never turns (steered away,
+   *  withdrawn) leaves its entry unread; the core bounds the map.
+   *
+   *  `maxBytes` is the turn's TOTAL ceiling for those bodies, derived by the
+   *  host from the model window. The core spends it by fair share and decides
+   *  which bodies fit, because only the core can see `SKILL.md` sizes. */
+  queueSkillMentions?(uuid: string, names: readonly string[], maxBytes: number): void
   /** Remove and return queued neutral user turns not yet consumed. The drain
    *  MODE decides the terminal outcome (T10 fix Q1):
    *  - `'withdrawal'` (default): the prompts are ABANDONED (interrupt cancelQueued

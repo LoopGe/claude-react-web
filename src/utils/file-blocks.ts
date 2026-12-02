@@ -8,7 +8,8 @@ import { parseFileHandle } from '../../shared/upload-handle'
 import { stripHandles } from '../../shared/attachment-handle'
 import { splitFileHandleText } from '../../shared/search/segments'
 import { MENTION_PATTERN_G, parseFileMention } from '../../shared/file-mention'
-import { messageQuoteRanges } from './quote-text'
+import { findSessionMentions, splitMentionContext } from '../../shared/session-mention'
+import { messageInertRegions } from './quote-text'
 import type { Block } from '../types'
 
 export type UserContentSegment =
@@ -16,29 +17,76 @@ export type UserContentSegment =
   | { readonly type: 'image'; readonly block: Block }
   | { readonly type: 'file'; readonly file: FileAttachmentRef }
   | { readonly type: 'mention'; readonly text: string; readonly path: string; readonly dir: boolean }
+  /** A cross-session reference. `text` is the canonical token (for search
+   *  counting), `label` is what the chip shows (`@label`). */
+  | { readonly type: 'session'; readonly text: string; readonly id: string; readonly label: string }
   /** A line-leading blockquote run. `text` is the EXACT run (`> …` verbatim);
    *  the render layer decodes the displayed excerpt (`quoteTextOf` via
    *  QuotePreview). The run is opaque: a file-handle or mention string inside
    *  it stays literal text, never re-parsed into a file/mention segment. */
   | { readonly type: 'quote'; readonly text: string }
 
-/** Split one text run on @file/@folder mentions (the DSH grammar: any
- * `@non-space` token at a whitespace boundary). `text` keeps the serialized
- * mention verbatim (quotes / trailing slash included); `path`/`dir` are the
- * parsed facts the click-to-preview path resolves. */
+/** Strip a server-injected `[mention-context …]` prefix from the message's FIRST
+ *  text block. Returns the reply's own blocks plus the raw prefix (null when the
+ *  message carries none), so the bubble can render a provenance card instead of
+ *  dumping another session's transcript into the user's prose. Every consumer of
+ *  user text must do the same (spec §7.1). */
+export function extractMentionContext(
+  blocks: readonly Block[],
+): { blocks: Block[]; context: string | null } {
+  const firstText = blocks.findIndex((b) => b.type === 'text')
+  if (firstText < 0) return { blocks: blocks as Block[], context: null }
+  const text = (blocks[firstText] as { text?: string }).text ?? ''
+  const split = splitMentionContext(text)
+  if (split.context === null) return { blocks: blocks as Block[], context: null }
+  const next = blocks.slice()
+  next[firstText] = { ...(blocks[firstText] as object), text: split.body } as Block
+  return { blocks: next, context: split.context }
+}
+
+/** Split one text run on @file/@folder mentions and cross-session references.
+ *  `text` keeps the serialized span verbatim (quotes / trailing slash included);
+ *  `path`/`dir` are the parsed facts the click-to-preview path resolves. The
+ *  two grammars are disjoint (`@[` is a structured token, not a path), so hits
+ *  merge into one document-order walk without nesting. */
 function splitMentionText(text: string): UserContentSegment[] {
-  const out: UserContentSegment[] = []
-  let consumed = 0
+  type Hit = { index: number; length: number; segment: UserContentSegment }
+  const hits: Hit[] = []
+  for (const mention of findSessionMentions(text)) {
+    hits.push({
+      index: mention.index,
+      length: mention.length,
+      segment: {
+        type: 'session',
+        text: mention.text,
+        id: mention.id,
+        label: mention.label,
+      },
+    })
+  }
   for (const match of text.matchAll(MENTION_PATTERN_G)) {
     const token = match[0]
     const parsed = parseFileMention(token)
     // Every MENTION_PATTERN_G match is parseable by construction (the two
     // share one grammar source); a null here means the grammar drifted.
     if (parsed === null) throw new Error(`unparseable mention token: ${JSON.stringify(token)}`)
-    const start = match.index
-    if (start > consumed) out.push({ type: 'text', text: text.slice(consumed, start) })
-    out.push({ type: 'mention', text: token, path: parsed.path, dir: parsed.dir })
-    consumed = start + token.length
+    hits.push({
+      index: match.index,
+      length: token.length,
+      segment: { type: 'mention', text: token, path: parsed.path, dir: parsed.dir },
+    })
+  }
+  if (hits.length === 0) return [{ type: 'text', text }]
+  hits.sort((a, b) => a.index - b.index)
+  const out: UserContentSegment[] = []
+  let consumed = 0
+  for (const hit of hits) {
+    // First start wins, exactly like `tokenize`: a hit swallowed by an earlier
+    // token can never double-render.
+    if (hit.index < consumed) continue
+    if (hit.index > consumed) out.push({ type: 'text', text: text.slice(consumed, hit.index) })
+    out.push(hit.segment)
+    consumed = hit.index + hit.length
   }
   if (consumed < text.length) out.push({ type: 'text', text: text.slice(consumed) })
   return out
@@ -65,25 +113,31 @@ function splitHandlesAndMentions(text: string): UserContentSegment[] {
   return out
 }
 
-/** Split one text block, recognizing line-leading blockquote runs FIRST so they
- * are opaque to the file-handle and mention parsers: a quoted file-handle or
- * `@path` string stays literal text inside the quote, never resurrected into a
- * file/mention segment. Non-quote pieces between runs go through the ordinary
- * handle/mention split.
+/** Split one text block, recognizing inert material FIRST — a line-leading
+ * blockquote run, or a fenced code block — so both are opaque to the file-handle
+ * and mention parsers: a quoted file-handle or `@path` string, and one pasted
+ * inside a snippet, stay literal text, never resurrected into a file/mention
+ * segment. This is the same span list the send path masks, so the bubble never
+ * chips a token the model was told to ignore.
+ *
+ * Non-inert pieces between spans go through the ordinary handle/mention split.
+ * A quote becomes its own segment (the render layer decodes the excerpt); a
+ * fence stays an opaque TEXT segment — there is no code-block renderer here, so
+ * the only thing to get right is that nothing inside it is re-parsed.
  *
  * Bash-mode frames are exempt: a line-leading `>` inside a command or stdout is
  * shell syntax/output, not a user quote, and fragmenting it would break
  * BashMessage's tag slicing (the same rationale as the mention guard). */
 function splitTextBlock(text: string): UserContentSegment[] {
   if (text.includes('<bash-input>')) return splitHandlesAndMentions(text)
-  const ranges = messageQuoteRanges(text)
-  if (ranges.length === 0) return splitHandlesAndMentions(text)
+  const regions = messageInertRegions(text)
+  if (regions.length === 0) return splitHandlesAndMentions(text)
   const out: UserContentSegment[] = []
   let cursor = 0
-  for (const range of ranges) {
-    if (range.start > cursor) out.push(...splitHandlesAndMentions(text.slice(cursor, range.start)))
-    out.push({ type: 'quote', text: text.slice(range.start, range.end) })
-    cursor = range.end
+  for (const region of regions) {
+    if (region.start > cursor) out.push(...splitHandlesAndMentions(text.slice(cursor, region.start)))
+    out.push({ type: region.kind === 'quote' ? 'quote' : 'text', text: text.slice(region.start, region.end) })
+    cursor = region.end
   }
   if (cursor < text.length) out.push(...splitHandlesAndMentions(text.slice(cursor)))
   return out
