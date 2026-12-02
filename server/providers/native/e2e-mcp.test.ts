@@ -661,6 +661,7 @@ describe('native per-server MCP permission-mode override', () => {
     fx.scripts.push(toolUseTurn('e1', ECHO_FQN, ECHO_INPUT), textTurn('done'))
     const seen: SeenPermission[] = []
     const id = await createSession(fx, cwd, {
+      permissionMode: 'default',
       mcpServers: echoSession(),
       canUseTool: allowingCanUseTool(seen),
     })
