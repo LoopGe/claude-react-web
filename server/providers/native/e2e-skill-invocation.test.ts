@@ -730,3 +730,76 @@ describe('native skill invocation recovery end to end', () => {
     autoSeen.unsubscribe()
   })
 }, { timeout: 20000 })
+
+// Phase 7.4: a `$skill` mention is a HOST annotation on the prompt, not more
+// prompt text. These prove the whole chain (manager → adapter → native core)
+// lands the body in the turn that named it, through the `/name` seam.
+describe('native mention skill injection (phase 7.4)', () => {
+  it('injects the body after the prompt that named the skill, as a /name-shaped instruction', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    await writeSkill(cwd, 'demo', 'MENTION BODY\n')
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, cwd)
+    const seen = collect(fx.sm, id)
+    const body = canonicalBody(cwd, 'demo', 'MENTION BODY\n')
+
+    fx.scripts.push(textTurn('MENTION REPLY'))
+    await fx.sm.send(id, '$demo run this', undefined, 'demo')
+    await vi.waitFor(() => {
+      expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+
+    expect(fx.requests[0].messages.slice(-2)).toEqual([
+      userMessage('$demo run this'),
+      userMessage(body),
+    ])
+    const events = legacyEventsOf(loadNativeSessionLogSync(stateDir, id))
+    const raw = events.findIndex((event) =>
+      event.type === 'user' && JSON.stringify(event.message.content).includes('$demo run this'))
+    expect(events[raw + 1]).toMatchObject({ type: 'session/skill', name: 'demo', body })
+    // Model-only, exactly like /name: the bubble and the search index keep the
+    // prompt the user typed.
+    expect(framesText(fx.sm.getHistory(id))).not.toContain(body)
+    expect(await fx.sm.searchMessages(body, { sessionId: id })).toHaveLength(0)
+    seen.unsubscribe()
+  })
+
+  it('skips a body over the mention cap but still runs the turn', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    await writeSkill(cwd, 'big', `${'X'.repeat(40 * 1024)}\n`)
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, cwd)
+    const seen = collect(fx.sm, id)
+
+    fx.scripts.push(textTurn('BIG REPLY'))
+    await fx.sm.send(id, '$big go', undefined, 'big')
+    await vi.waitFor(() => {
+      expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+
+    expect(fx.requests[0].messages.at(-1)).toEqual(userMessage('$big go'))
+    expect(skillEvents(legacyEventsOf(loadNativeSessionLogSync(stateDir, id)))).toEqual([])
+    seen.unsubscribe()
+  })
+
+  it('does not stack a mention body onto a prompt that already IS a /name invocation', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    await writeSkill(cwd, 'demo', 'DEDUPE BODY\n')
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, cwd)
+    const seen = collect(fx.sm, id)
+
+    fx.scripts.push(textTurn('DEDUPE REPLY'))
+    await fx.sm.send(id, '/demo do X', undefined, 'demo')
+    await vi.waitFor(() => {
+      expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+    }, { timeout: 5000 })
+
+    expect(skillEvents(legacyEventsOf(loadNativeSessionLogSync(stateDir, id)))).toHaveLength(1)
+    expect(fx.requests[0].messages.slice(-2)).toEqual([
+      userMessage('/demo do X'),
+      userMessage(canonicalBody(cwd, 'demo', 'DEDUPE BODY\n') + '\n\nARGUMENTS: do X'),
+    ])
+    seen.unsubscribe()
+  })
+}, { timeout: 20000 })

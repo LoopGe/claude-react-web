@@ -59,6 +59,8 @@ function makeHost(): PluginMentionHost {
 beforeEach(() => {
   __setConfigForTest({ mentionsPayloadEnabled: true })
   resetOutgoingMentionCaches()
+  // Scan counts are per-test facts (the cache is reset above; the spy is not).
+  vi.mocked(listSkills).mockClear()
 })
 
 afterEach(() => {
@@ -89,6 +91,29 @@ describe('prepare — actions and envelope', () => {
     const body: ScheduledSendBody = { text: '> earlier: run $pdf and @agent:reviewer\n\nok, keep going' }
     await expect(outgoing.prepare('s1', body, new AbortController().signal)).resolves.toEqual(body)
     // The quote-only body never paid for a skills scan.
+    expect(vi.mocked(listSkills)).not.toHaveBeenCalled()
+  })
+
+  it('surfaces the named skill for provider injection (phase 7.4)', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm() })
+    const prepared = await outgoing.prepare('s1', { text: '$pdf summarize this' }, new AbortController().signal)
+    // The directive line stays (it is what the transcript shows the user asked
+    // for); the annotation is what the provider turns into a body.
+    expect(prepared.skillMention).toBe('pdf')
+    expect((prepared as { text: string }).text).toContain('Use the "pdf" skill for this request.')
+    expect((prepared as { text: string }).text.endsWith('\n\nsummarize this')).toBe(true)
+  })
+
+  it('annotates the skill even when an agent directive comes first', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    const prepared = await outgoing.prepare('s1', { text: '@agent:reviewer then use $pdf' }, new AbortController().signal)
+    expect(prepared.skillMention).toBe('pdf')
+  })
+
+  it('leaves a quoted $skill without an injection hint (phase 7.3 + 7.4)', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm() })
+    const prepared = await outgoing.prepare('s1', { text: '> quoted $pdf\n\nno injection please' }, new AbortController().signal)
+    expect(prepared.skillMention).toBeUndefined()
     expect(vi.mocked(listSkills)).not.toHaveBeenCalled()
   })
 
@@ -381,6 +406,14 @@ describe('createScheduledSendPlan — fire-time transport', () => {
     const content = [{ type: 'text' as const, text: 'hi' }]
     await expect(send('s1', { content })).resolves.toEqual({ uuid: 'u-content' })
     expect(sm.sendContent).toHaveBeenCalledWith('s1', content)
+  })
+
+  it('forwards a $skill hint to the manager (phase 7.4)', async () => {
+    const sm = makeSm()
+    const prepare = vi.fn(async () => ({ text: '$pdf hi', skillMention: 'pdf' }))
+    const send = createScheduledSendPlan({ sm, prepare })
+    await send('s1', { text: '$pdf hi' })
+    expect(sm.send).toHaveBeenCalledWith('s1', '$pdf hi', undefined, 'pdf')
   })
 
   it('still surfaces a real send failure to the manager (terminal semantics unchanged)', async () => {

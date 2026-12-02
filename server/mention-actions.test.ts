@@ -20,7 +20,7 @@ describe('actionDirectiveFor', () => {
 
   it('asks for the plugin without claiming a routing plane', () => {
     expect(actionDirectiveFor(plugin)).toBe(
-      'The user asked to use the plugin "quota-monitor"; prefer its commands, agents and MCP tools where they fit this request.',
+      'The user asked to use the plugin "quota-monitor"; use its commands, agents and MCP tools where they fit this request.',
     )
   })
 

@@ -160,7 +160,9 @@ describe('POST /sessions/:id/messages — mentions payload kill switch', () => {
 
   function makeApp() {
     const sm = {
-      send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u1', receivedAt: 1, text })),
+      // The optional trailing params mirror the real signatures (idempotency key,
+    // then the phase 7.4 skill hint) so assertions can read call slots 2 and 3.
+    send: vi.fn(async (_id: string, text: string, _opId?: string, _hint?: string) => ({ uuid: 'u1', receivedAt: 1, text })),
       sendContent: vi.fn(async (_id: string, content: unknown) => ({ uuid: 'u2', receivedAt: 2, content })),
       getTranscriptWindow: vi.fn(),
     }
@@ -216,7 +218,9 @@ describe('POST /sessions/:id/messages — cross-session references', () => {
 
   function makeRefApp(byId: Record<string, unknown[]>, opts: { failWith?: string } = {}) {
     const sm = {
-      send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u1', receivedAt: 1, text })),
+      // The optional trailing params mirror the real signatures (idempotency key,
+    // then the phase 7.4 skill hint) so assertions can read call slots 2 and 3.
+    send: vi.fn(async (_id: string, text: string, _opId?: string, _hint?: string) => ({ uuid: 'u1', receivedAt: 1, text })),
       sendContent: vi.fn(async (_id: string, content: unknown) => ({ uuid: 'u2', receivedAt: 2, content })),
       getTranscriptWindow: vi.fn(async (id: string) => {
         if (opts.failWith) throw Object.assign(new Error('nope'), { code: opts.failWith })
@@ -345,7 +349,9 @@ describe('POST /sessions/:id/messages — cross-session references', () => {
  *  `mentionHost` is the optional phase 5.3 plugin mention surface. */
 function makeActionApp(agents = ['reviewer', 'a1', 'a2', 'a3'], mentionHost?: PluginMentionHost) {
   const sm = {
-    send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u1', receivedAt: 1, text })),
+    // The optional trailing params mirror the real signatures (idempotency key,
+    // then the phase 7.4 skill hint) so assertions can read call slots 2 and 3.
+    send: vi.fn(async (_id: string, text: string, _opId?: string, _hint?: string) => ({ uuid: 'u1', receivedAt: 1, text })),
     sendContent: vi.fn(async (_id: string, content: unknown) => ({ uuid: 'u2', receivedAt: 2, content })),
     get: vi.fn(() => ({ cwd: 'C:\\work' })),
   }
@@ -439,6 +445,10 @@ describe('POST /sessions/:id/messages — action mentions', () => {
     expect(sent).toContain('### $pdf (skill)')
     expect(sent).toContain('Use the "pdf" skill for this request.')
     expect(sent.endsWith('\n\nuse to extract the table')).toBe(true)
+    // §7.4: the route forwards the resolved skill name as the provider hint,
+    // after the (absent) idempotency key.
+    expect(sm.send.mock.calls[0]![2]).toBeUndefined()
+    expect(sm.send.mock.calls[0]![3]).toBe('pdf')
   })
 
   it('rewrites a plugin token by its manifest name', async () => {
@@ -464,7 +474,9 @@ describe('POST /sessions/:id/messages — action mentions', () => {
 
   it('orders the action section before the payload sections in one envelope', async () => {
     const windowSm = {
-      send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u1', receivedAt: 1, text })),
+      // The optional trailing params mirror the real signatures (idempotency key,
+    // then the phase 7.4 skill hint) so assertions can read call slots 2 and 3.
+    send: vi.fn(async (_id: string, text: string, _opId?: string, _hint?: string) => ({ uuid: 'u1', receivedAt: 1, text })),
       sendContent: vi.fn(),
       get: vi.fn(() => ({ cwd: 'C:\\work' })),
       getTranscriptWindow: vi.fn(async () => ({

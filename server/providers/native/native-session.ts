@@ -284,6 +284,25 @@ export function packAssistantStream(
  *  validator never drift. */
 const SKILL_COMMAND_RE = new RegExp('^/(' + CANONICAL_SKILL_NAME_SOURCE + ')(?:\\s+([\\s\\S]*))?$', CANONICAL_SKILL_NAME_FLAGS)
 
+/** Ceiling for a body a `$skill` MENTION injects. The catalog accepts files up
+ *  to `MAX_SKILL_BYTES` (1 MiB) because the Skill tool loads them on demand;
+ *  a mention pushes the body into the turn unconditionally, so an unbounded one
+ *  is a whole-context bill the user did not see. Over the cap the body is
+ *  SKIPPED, never truncated: half a skill is worse than the `[mention-context]`
+ *  directive that still names it, and the model can load it with the Skill tool. */
+const SKILL_MENTION_MAX_BYTES = 32 * 1024
+
+/** A mention's skill body, through the SAME user-invocation surface `/name`
+ *  uses (policy `off` refuses, `disable-model-invocation` does not block a
+ *  user's explicit request). Null means "no body to inject" — unknown name, a
+ *  skill switched off since discovery, an unavailable catalog, or over the cap. */
+function skillMentionBodyOf(view: NativeSkillInvocationView | undefined, name: string): string | null {
+  if (view === undefined) return null
+  const expanded = view.expand(name)
+  if (expanded === null) return null
+  return Buffer.byteLength(expanded.body, 'utf8') > SKILL_MENTION_MAX_BYTES ? null : expanded.body
+}
+
 /** The first text block of a user turn — the only block that can carry a
  *  leading slash invocation. Every non-text block (image / file) remains
  *  untouched in the original user message. */
@@ -899,6 +918,13 @@ export class NativeSession implements NativeSessionCore {
    *  turn. Read together with the context per attempt and cleared at the
    *  turn's no-return point, so a durable retry re-reads the same facts. */
   private pendingSessionStartSeed: string | null = null
+  /** Skill bodies a `$skill` MENTION put on a SPECIFIC prompt, keyed by that
+   *  prompt's durable id (host uuid). Read once at the turn that prompt starts,
+   *  then dropped — live-only, like the SessionStart context above; the durable
+   *  record is the `session/skill` event, which is what resume/replay rebuilds
+   *  from. Bounded because a prompt steered away mid-turn never starts a turn
+   *  and would otherwise leave its entry behind for the session's lifetime. */
+  private readonly pendingSkillMentions = new Map<string, string>()
   /** InstructionsLoaded bookkeeping: paths already reported to the hook.
    *  Native re-reads the CLAUDE.md chain every turn but the CLI fires the
    *  event when a file is LOADED — first sight (session_start) and the reload
@@ -3162,6 +3188,13 @@ export class NativeSession implements NativeSessionCore {
           // history, so clearing here is what prevents a double injection.
           this.pendingSessionStartSeed = null
           this.pendingSessionStartContext = []
+          // A mention's body rides the SAME seam as a `/name` invocation: one
+          // user-role instruction AFTER the prompt, one durable `session/skill`
+          // event (adjacent, so `getSkillCompactionEntries` pairs it), and the
+          // same replay treatment. A prompt that IS a slash invocation already
+          // injected a body, so the mention is dropped instead of stacking.
+          const mentionName = this.pendingSkillMentions.get(next.id!)
+          this.pendingSkillMentions.delete(next.id!)
           if (invocation && !suppressPrompt) {
             const instruction = createUserMessage({ content: [{ type: 'text', text: invocation.body }], source: { kind: 'user' } })
             initialMessages.push(instruction)
@@ -3171,6 +3204,25 @@ export class NativeSession implements NativeSessionCore {
               data: { name: invocation.name, body: invocation.body, timestamp },
             })
             appendedInitialMessages.push(instruction)
+          } else if (mentionName !== undefined && !suppressPrompt) {
+            const mentionBody = skillMentionBodyOf(turnSkillView, mentionName)
+            if (mentionBody === null) {
+              // Unknown/disabled/over-cap: the model still sees the directive
+              // line naming the skill, so the request degrades, never vanishes.
+              log.warn(
+                `[${this.opts.id}] $${mentionName} mention not injected ` +
+                `(unknown, disabled, or over ${SKILL_MENTION_MAX_BYTES} bytes)`,
+              )
+            } else {
+              const instruction = createUserMessage({ content: [{ type: 'text', text: mentionBody }], source: { kind: 'user' } })
+              initialMessages.push(instruction)
+              this.log.append({
+                type: 'session/skill',
+                time: Date.parse(timestamp),
+                data: { name: mentionName, body: mentionBody, timestamp },
+              })
+              appendedInitialMessages.push(instruction)
+            }
           }
           this.pendingDurableInitial = null
           this.onUserMessageConsumed?.(next)
@@ -3524,6 +3576,21 @@ export class NativeSession implements NativeSessionCore {
     if (this._closed) return
     if (text.trim() === '') return
     this.pendingSessionStartContext.push(text)
+  }
+
+  /** Key a mention-injected skill body to the prompt that asked for it (the
+   *  host uuid, which is the neutral message id). The turn that consumes that
+   *  prompt renders the body after it — no extra model round, no `Skill` tool
+   *  hop — and records it exactly like `/name`, so replay and compaction see
+   *  one shape. Unread entries are dropped oldest-first (bounded). */
+  queueSkillMention(uuid: string, name: string): void {
+    if (this._closed) return
+    if (name === '') return
+    if (this.pendingSkillMentions.size >= 16) {
+      const oldest = this.pendingSkillMentions.keys().next().value
+      if (oldest !== undefined) this.pendingSkillMentions.delete(oldest)
+    }
+    this.pendingSkillMentions.set(uuid, name)
   }
 
   /** T23 (RS §4.4): an asyncRewake exit-2 wake joins the idle-injection queue.

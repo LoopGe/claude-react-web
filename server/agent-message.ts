@@ -29,6 +29,15 @@ export type AgentUserMessage = Omit<SDKUserMessage, 'message'> & {
   message: Omit<SDKUserMessage['message'], 'content'> & {
     content: string | ProviderContentBlock[]
   }
+} & {
+  /** Host-only annotation (phase 7.4): the skill a `$skill` mention named for
+   *  THIS prompt. The native adapter keys it to the prompt's durable id, so the
+   *  turn that consumes this exact prompt renders the body after it; the field
+   *  is never projected into the provider-neutral message and never becomes
+   *  model input on its own (the body lives in the `session/skill` event, and
+   *  the annotation itself is persisted only as transcript metadata, like
+   *  `receivedAt`). Absent for every other send. */
+  skillMention?: string
 }
 
 /** Public input/history form: a FileBlock has no registry path until the

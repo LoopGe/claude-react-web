@@ -112,7 +112,22 @@ export interface OutgoingMentions {
   familiesFor(text: string): PayloadFamily[]
   /** Rewrite actions and compose the envelope. Returns the body unchanged when
    *  the mention pipeline is disabled, so the kill switch stays byte-identical. */
-  prepare(sessionId: string, body: ScheduledSendBody, signal: AbortSignal): Promise<ScheduledSendBody>
+  prepare(sessionId: string, body: ScheduledSendBody, signal: AbortSignal): Promise<PreparedSend>
+}
+
+/** A prepared body plus the ONE provider hint the envelope cannot express
+ *  (phase 7.4). `$skill` stays a directive line in `Requested actions` — the
+ *  bubble-safe record of what the user asked — while the provider, which owns
+ *  the skill catalog and its policy, resolves and injects the body for the
+ *  prompt that named it. Absent when the message names no skill, when the kill
+ *  switch is off, or when the token was quoted. */
+export type PreparedSend = ScheduledSendBody & { readonly skillMention?: string }
+
+/** The first skill named in document order (`$a $b` injects `a`; `b` keeps its
+ *  directive line). One body per message is the `/name` contract the provider
+ *  replays, and it is what the injection cap is priced against. */
+function skillMentionOf(applied: readonly ActionMention[]): string | undefined {
+  return applied.find((action) => action.kind === 'skill')?.name
 }
 
 export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMentions {
@@ -251,7 +266,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
     sessionId: string,
     body: ScheduledSendBody,
     signal: AbortSignal,
-  ): Promise<ScheduledSendBody> {
+  ): Promise<PreparedSend> {
     if (!config.mentionsPayloadEnabled) return body
 
     if ('content' in body) {
@@ -270,6 +285,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
         scanText = scanTextOf(content)
         precheck = maskQuoteRuns(scanText)
       }
+      const skillMention = skillMentionOf(applied)
       const context = await composeMentionContext({
         families: familiesFor(precheck),
         text: scanText,
@@ -277,8 +293,8 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
         actions: applied,
         maxBytes: budgetFor(sessionId),
       })
-      if (context === null) return { content }
-      return { content: withContextInContent(content, context) }
+      if (context === null) return { content, ...(skillMention === undefined ? {} : { skillMention }) }
+      return { content: withContextInContent(content, context), ...(skillMention === undefined ? {} : { skillMention }) }
     }
 
     let text = body.text
@@ -291,6 +307,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
       applied = rewritten.applied
       precheck = maskQuoteRuns(text)
     }
+    const skillMention = skillMentionOf(applied)
     const context = await composeMentionContext({
       families: familiesFor(precheck),
       text,
@@ -298,7 +315,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
       actions: applied,
       maxBytes: budgetFor(sessionId),
     })
-    return { text: withMentionContext(context, text) }
+    return { text: withMentionContext(context, text), ...(skillMention === undefined ? {} : { skillMention }) }
   }
 
   return { catalogsFor, familiesFor, prepare }
@@ -315,7 +332,7 @@ export function createScheduledSendPlan(opts: {
 }): (sessionId: string, body: ScheduledSendBody) => Promise<{ uuid?: string }> {
   const timeoutMs = opts.timeoutMs ?? SCHEDULED_PREPARE_TIMEOUT_MS
   return async (sessionId, body) => {
-    let toSend = body
+    let toSend: PreparedSend = body
     try {
       toSend = await opts.prepare(sessionId, body, AbortSignal.timeout(timeoutMs))
     } catch (err) {
@@ -323,9 +340,16 @@ export function createScheduledSendPlan(opts: {
       // actual send, exactly as before this phase.
       log.warn(`scheduled mention preparation failed for ${sessionId}, sending raw body: ${String(err)}`)
     }
+    // The provider hint rides only when there IS one, so an ordinary fire calls
+    // the manager exactly as it did before this phase.
+    const hint = toSend.skillMention
     const sent = 'content' in toSend
-      ? await opts.sm.sendContent(sessionId, toSend.content)
-      : await opts.sm.send(sessionId, toSend.text)
+      ? hint === undefined
+        ? await opts.sm.sendContent(sessionId, toSend.content)
+        : await opts.sm.sendContent(sessionId, toSend.content, undefined, hint)
+      : hint === undefined
+        ? await opts.sm.send(sessionId, toSend.text)
+        : await opts.sm.send(sessionId, toSend.text, undefined, hint)
     return { uuid: sent.uuid }
   }
 }

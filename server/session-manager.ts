@@ -3869,8 +3869,11 @@ export class SessionManager {
 
   /** Send a user turn into an existing session. `clientOperationId` (spec §8.3)
    *  makes the send idempotent: a retry carrying the same key returns the
-   *  original dispatch's ack instead of minting a second prompt. */
-  async send(id: string, text: string, clientOperationId?: string): Promise<SentUserMessage> {
+   *  original dispatch's ack instead of minting a second prompt.
+   *  `skillMention` (phase 7.4) is the skill a `$skill` mention named: it rides
+   *  the message as a host annotation, so the provider that consumes this exact
+   *  prompt injects the body instead of spending a `Skill` tool round. */
+  async send(id: string, text: string, clientOperationId?: string, skillMention?: string): Promise<SentUserMessage> {
     const s = this.requireSendable(id)
     this.assertTranscriptMutable(id)
     this.assertRebuildAdmission(id)
@@ -3898,6 +3901,7 @@ export class SessionManager {
           parent_tool_use_id: null,
           uuid: randomUUID(),
           session_id: s.id,
+          ...(skillMention === undefined || skillMention === '' ? {} : { skillMention }),
         }
         log.debug(
           `[session ${id}] send PRE-PUSH — ${text.length} chars, uuid=${userMsg.uuid}, ` +
@@ -3976,11 +3980,14 @@ export class SessionManager {
   }
 
   /** Send a user turn with a content array (text + image + file blocks).
-   *  `clientOperationId` makes the send idempotent (spec §8.3, see send()). */
+   *  `clientOperationId` makes the send idempotent (spec §8.3, see send());
+   *  `skillMention` (phase 7.4) mirrors send()'s annotation for a `$skill`
+   *  mention that rode a content array. */
   async sendContent(
     id: string,
     content: (ProviderInputContentBlock | ImageRefBlock)[],
     clientOperationId?: string,
+    skillMention?: string,
   ): Promise<SentUserMessage> {
     const s = this.requireSendable(id)
     this.assertTranscriptMutable(id)
@@ -4032,6 +4039,7 @@ export class SessionManager {
           parent_tool_use_id: null,
           uuid: randomUUID(),
           session_id: s.id,
+          ...(skillMention === undefined || skillMention === '' ? {} : { skillMention }),
         }
         if (this.capsOf(s.provider).persistentAttachmentRefs) {
           userUuid = userMsg.uuid!

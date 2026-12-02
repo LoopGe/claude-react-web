@@ -650,13 +650,20 @@ export function buildSessionRouter(
     // outgoing-message.ts, shared with the scheduled-send delegate. A no-op
     // when the kill switch is off, byte-identical to the raw body.
     const prepared = await outgoing.prepare(id, v.body, c.req.raw.signal)
+    // The provider hint rides only when there IS one (§7.4), so an ordinary
+    // send reaches the manager exactly as it always has.
+    const hint = prepared.skillMention
     if ('content' in prepared) {
       log.info(`POST /sessions/${id}/messages — content array with ${prepared.content.length} blocks`)
-      const accepted = await sm.sendContent(id, prepared.content, v.clientOperationId)
+      const accepted = hint === undefined
+        ? await sm.sendContent(id, prepared.content, v.clientOperationId)
+        : await sm.sendContent(id, prepared.content, v.clientOperationId, hint)
       return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
     }
     log.info(`POST /sessions/${id}/messages — ${prepared.text.length} chars`)
-    const accepted = await sm.send(id, prepared.text, v.clientOperationId)
+    const accepted = hint === undefined
+      ? await sm.send(id, prepared.text, v.clientOperationId)
+      : await sm.send(id, prepared.text, v.clientOperationId, hint)
     return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
   })
 
