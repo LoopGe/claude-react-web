@@ -24,7 +24,7 @@
 // shared, both pure): the client uses `isActionMentionWord` to keep these words
 // out of the file-chip grammar, the server rewrites them.
 
-import { messageQuoteRanges } from './quote-run'
+import { messageInertRegions } from './quote-run'
 import { findSessionMentions } from './session-mention'
 
 export const AGENT_MENTION_PREFIX = '@agent:'
@@ -155,9 +155,10 @@ function collectKind(
 /** Exact draft spans that are already a complete mention: a structured session
  *  token's label may legitimately contain `$pdf` or `@agent:x`, and a quoted
  *  file path may contain `$`. Rewriting there would corrupt the payload token,
- *  so those ranges are never scanned for actions. Quoted passages are added for
- *  the same reason plus one more: the user did not type them, so an action
- *  inside a quote must stay quoted prose (spec §13.6). */
+ *  so those ranges are never scanned for actions. Inert material is added for
+ *  the same reason plus one more: the user did not type it as a request — a
+ *  passage they quoted, or a fenced code block they pasted, must survive verbatim
+ *  (spec §13.6). */
 function protectedSpans(text: string): Array<{ start: number; end: number }> {
   const spans: Array<{ start: number; end: number }> = findSessionMentions(text).map((mention) => ({
     start: mention.index,
@@ -166,7 +167,7 @@ function protectedSpans(text: string): Array<{ start: number; end: number }> {
   for (const match of text.matchAll(/@"[^"\n]+"/g)) {
     spans.push({ start: match.index!, end: match.index! + match[0].length })
   }
-  return [...spans, ...messageQuoteRanges(text)]
+  return [...spans, ...messageInertRegions(text)]
 }
 
 function insideSpan(spans: ReadonlyArray<{ start: number; end: number }>, pos: number): boolean {

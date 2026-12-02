@@ -212,6 +212,22 @@ describe('splitUserContentSegments quote opacity', () => {
     )
     expect(selection).toBe('> a\n> b')
   })
+
+  it('keeps a fenced block opaque, so a > line and a mention inside stay literal (phase 7.5)', () => {
+    // The send path masks this span, so the bubble must not resurrect a chip the
+    // model never received. The fence itself is an opaque TEXT segment: there is
+    // no code-block renderer here, only "do not re-parse".
+    expect(splitUserContentSegments([{ type: 'text', text: '```\n> diff @a.ts\n```' }])).toEqual([
+      { type: 'text', text: '```\n> diff @a.ts\n```' },
+    ])
+    // A mention AFTER the fence still chips (its own line break stays outside
+    // the span, matching the quote-range convention).
+    expect(splitUserContentSegments([{ type: 'text', text: '```\nx\n```\n@a.ts' }])).toEqual([
+      { type: 'text', text: '```\nx\n```' },
+      { type: 'text', text: '\n' },
+      { type: 'mention', text: '@a.ts', path: 'a.ts', dir: false },
+    ])
+  })
 })
 
 describe('splitUserBlocks', () => {

@@ -167,4 +167,21 @@ describe('RichPromptInput mention chipification', () => {
     fireEvent.input(el)
     expect(onChange).toHaveBeenCalledWith('a  b')
   })
+
+  it('never chipifies a mention on a quoted line or inside a fence (phase 7.5)', () => {
+    const quoted = '> compare @src/a.ts now'
+    const { container } = render(<RichPromptInput value={quoted} onChange={vi.fn()} ariaLabel="M" />)
+    const el = editor(container)
+    // No chip is drawn: the send path treats the line as prose.
+    expect(el.querySelector(MENTION_CHIP_SELECTOR)).toBeNull()
+    expect(el.textContent).toBe(quoted)
+
+    const fenced = '```\n@src/a.ts --why\n```'
+    const { container: fencedContainer } = render(
+      <RichPromptInput value={fenced} onChange={vi.fn()} ariaLabel="M" />,
+    )
+    const fencedEl = editor(fencedContainer)
+    expect(fencedEl.querySelector(MENTION_CHIP_SELECTOR)).toBeNull()
+    expect(fencedEl.textContent).toBe(fenced)
+  })
 })

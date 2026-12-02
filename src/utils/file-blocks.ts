@@ -9,7 +9,7 @@ import { stripHandles } from '../../shared/attachment-handle'
 import { splitFileHandleText } from '../../shared/search/segments'
 import { MENTION_PATTERN_G, parseFileMention } from '../../shared/file-mention'
 import { findSessionMentions, splitMentionContext } from '../../shared/session-mention'
-import { messageQuoteRanges } from './quote-text'
+import { messageInertRegions } from './quote-text'
 import type { Block } from '../types'
 
 export type UserContentSegment =
@@ -113,25 +113,31 @@ function splitHandlesAndMentions(text: string): UserContentSegment[] {
   return out
 }
 
-/** Split one text block, recognizing line-leading blockquote runs FIRST so they
- * are opaque to the file-handle and mention parsers: a quoted file-handle or
- * `@path` string stays literal text inside the quote, never resurrected into a
- * file/mention segment. Non-quote pieces between runs go through the ordinary
- * handle/mention split.
+/** Split one text block, recognizing inert material FIRST — a line-leading
+ * blockquote run, or a fenced code block — so both are opaque to the file-handle
+ * and mention parsers: a quoted file-handle or `@path` string, and one pasted
+ * inside a snippet, stay literal text, never resurrected into a file/mention
+ * segment. This is the same span list the send path masks, so the bubble never
+ * chips a token the model was told to ignore.
+ *
+ * Non-inert pieces between spans go through the ordinary handle/mention split.
+ * A quote becomes its own segment (the render layer decodes the excerpt); a
+ * fence stays an opaque TEXT segment — there is no code-block renderer here, so
+ * the only thing to get right is that nothing inside it is re-parsed.
  *
  * Bash-mode frames are exempt: a line-leading `>` inside a command or stdout is
  * shell syntax/output, not a user quote, and fragmenting it would break
  * BashMessage's tag slicing (the same rationale as the mention guard). */
 function splitTextBlock(text: string): UserContentSegment[] {
   if (text.includes('<bash-input>')) return splitHandlesAndMentions(text)
-  const ranges = messageQuoteRanges(text)
-  if (ranges.length === 0) return splitHandlesAndMentions(text)
+  const regions = messageInertRegions(text)
+  if (regions.length === 0) return splitHandlesAndMentions(text)
   const out: UserContentSegment[] = []
   let cursor = 0
-  for (const range of ranges) {
-    if (range.start > cursor) out.push(...splitHandlesAndMentions(text.slice(cursor, range.start)))
-    out.push({ type: 'quote', text: text.slice(range.start, range.end) })
-    cursor = range.end
+  for (const region of regions) {
+    if (region.start > cursor) out.push(...splitHandlesAndMentions(text.slice(cursor, region.start)))
+    out.push({ type: region.kind === 'quote' ? 'quote' : 'text', text: text.slice(region.start, region.end) })
+    cursor = region.end
   }
   if (cursor < text.length) out.push(...splitHandlesAndMentions(text.slice(cursor)))
   return out

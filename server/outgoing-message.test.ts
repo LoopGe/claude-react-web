@@ -117,6 +117,15 @@ describe('prepare — actions and envelope', () => {
     expect(vi.mocked(listSkills)).not.toHaveBeenCalled()
   })
 
+  it('leaves tokens inside a fenced code block literal (phase 7.5)', async () => {
+    // A pasted snippet is material to talk about: no skill scan, no hint, and a
+    // byte-identical body (the fence is not rewritten either).
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    const body: ScheduledSendBody = { text: 'this fails:\n```\nclaude $pdf && @agent:reviewer\n> out\n```\nwhy?' }
+    await expect(outgoing.prepare('s1', body, new AbortController().signal)).resolves.toEqual(body)
+    expect(vi.mocked(listSkills)).not.toHaveBeenCalled()
+  })
+
   it('resolves a plugin token through the mention host', async () => {
     const outgoing = createOutgoingMentions({ sm: makeSm(), mentionHost: makeHost() })
     const prepared = await outgoing.prepare('s1', { text: '@jira:PROJ-1 ship it' }, new AbortController().signal)

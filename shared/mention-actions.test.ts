@@ -130,6 +130,16 @@ describe('findActionMentions — boundaries', () => {
     expect(mixed.applied).toHaveLength(1)
     expect(mixed.text).toBe('> note $pdf\n')
   })
+
+  it('leaves an action token inside a fenced code block literal (phase 7.5)', () => {
+    // A pasted snippet is material to talk about: rewriting it would corrupt the
+    // user's code, so the fence protects its tokens the same way a quote does.
+    const text = 'run this:\n```\nclaude $pdf --now\n> @agent:reviewer\n```\nthen ship'
+    expect(findActionMentions(text, catalogs)).toEqual([])
+    expect(rewriteActionMentions(text, catalogs)).toEqual({ text, applied: [] })
+    // The line after the closing fence is ordinary text again.
+    expect(rewriteActionMentions('```\n$pdf\n```\n$pdf', catalogs).applied).toHaveLength(1)
+  })
 })
 
 describe('findActionMentions — dedupe and cap', () => {

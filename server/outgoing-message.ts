@@ -31,7 +31,7 @@ import {
 } from './mention-pipeline.js'
 import { pluginMentionFamilies, type PluginMentionHost } from './plugin-mentions.js'
 import type { ActionCatalogs, ActionMention } from '../shared/mention-actions.js'
-import { maskQuoteRuns } from '../shared/quote-run.js'
+import { maskInertRegions } from '../shared/quote-run.js'
 import type { ScheduledSendBody, ScheduledSendContentBlock } from '../shared/scheduled-send.js'
 import type { SessionTranscriptSource } from './session-reference.js'
 import type { AgentDefinitionStore } from './agent-definition-store.js'
@@ -273,9 +273,10 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
       let content = body.content
       let applied: ActionMention[] = []
       let scanText = scanTextOf(content)
-      // Pre-checks run on a quote-masked copy: a passage the user quoted cannot
-      // become a token, so it must not trigger a skills scan or a plugin family.
-      let precheck = maskQuoteRuns(scanText)
+      // Pre-checks run on an inert-masked copy: a passage the user quoted, or a
+      // fenced code block they pasted, cannot become a token, so neither may
+      // trigger a skills scan or a plugin family.
+      let precheck = maskInertRegions(scanText)
       // Actions first: they change the text a payload scan sees.
       if (mayContainActionMention(precheck)) {
         const catalogs = await catalogsFor(sessionId, precheck.includes('$'))
@@ -283,7 +284,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
         content = rewritten.blocks
         applied = rewritten.applied
         scanText = scanTextOf(content)
-        precheck = maskQuoteRuns(scanText)
+        precheck = maskInertRegions(scanText)
       }
       const skillMention = skillMentionOf(applied)
       const context = await composeMentionContext({
@@ -299,13 +300,13 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
 
     let text = body.text
     let applied: ActionMention[] = []
-    let precheck = maskQuoteRuns(text)
+    let precheck = maskInertRegions(text)
     if (mayContainActionMention(precheck)) {
       const catalogs = await catalogsFor(sessionId, precheck.includes('$'))
       const rewritten = rewriteActionText(text, catalogs)
       text = rewritten.text
       applied = rewritten.applied
-      precheck = maskQuoteRuns(text)
+      precheck = maskInertRegions(text)
     }
     const skillMention = skillMentionOf(applied)
     const context = await composeMentionContext({

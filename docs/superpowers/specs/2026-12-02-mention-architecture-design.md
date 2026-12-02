@@ -306,6 +306,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 7.2 | `@`-menu session rows carry the sidebar's status dot/label and drop side chats | a working session is visibly working before you pick it; a side-chat fork never appears twice |
 | 7.3 | Quoted passages are inert for actions AND payloads on the send path | quoting a message that contains `@a.ts#L1-2` / `@url:…` / `$pdf` injects nothing and rewrites nothing; an unquoted token in the same message still resolves |
 | 7.4 | `$skill` injects the skill BODY into the turn that named it; `@plugin:` loses its "prefer" hedge | a `$demo` message reaches the model as prompt + body in ONE request, one `session/skill` event, no Skill-tool round; an over-cap/unknown/disabled body degrades to the directive line; a quoted `$demo` injects nothing |
+| 7.5 | Fenced code blocks join quotes as inert material, and `>` inside a fence stops reading as a quote | a `@a.ts#L1-2` / `$pdf` inside a fence injects and rewrites nothing; a shell snippet full of `>` lines is no longer parsed as a quote; the composer draws no chip there, and the bubble re-parses nothing there |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -350,6 +351,9 @@ disabled = tokens pass through as text (today's behavior).
    moved to `shared/quote-run.ts` so the renderer and the server share one grammar. The composer's
    chip behaviour inside a hand-typed `> …` line is unchanged (tokens there still chip): that is a
    display-consistency question with no injection risk, deferred to 7.4.
+   — **answered in 7.5: the composer stops chipping any mention inside inert material**, so the
+   editor and the send path can no longer disagree; fenced code blocks are inert on both sides
+   (§11 row 7.5, §15).
 
 ### Decisions (2026-12-02, phase 5 intake)
 
@@ -656,16 +660,15 @@ Where implementation disagrees with the text above, this section is authoritativ
   `shared/mention-actions.ts` adds the same runs to `protectedSpans` so an action inside a quote is
   neither applied nor stripped. Filtering by start offset is exact, not approximate: a mention token
   never contains a line break and a run covers the whole line it starts on, so a hit can never
-  straddle the boundary. The PRE-CHECKS use `maskQuoteRuns` (same length, quote bytes replaced by
+  straddle the boundary. The PRE-CHECKS use the mask (`maskInertRegions` since 7.5; it was
+  `maskQuoteRuns` here: same length, inert bytes replaced by
   spaces, newlines kept) so a message that only quotes `$pdf` or `@jira:…` never pays for a skills
   filesystem scan or a plugin family. Quoted text itself is untouched — the token still reaches the
   model as quoted prose, which is what the user selected.
-- **Known gaps (phase 7.3).** The composer still chips a token typed or settled inside a hand-typed
-  `> …` line and relies on the server to ignore it at send time (the round-trip caveat in §13.6
-  stands). The quote-run grammar is the renderer's: a quoted passage whose run is broken by a blank
-  line without a `>` marker is two runs, and `>` inside a fence is not distinguished from a quote —
-  a fenced code block quoted verbatim could therefore be treated as a quote run, which is the same
-  reading the renderer already applies. `PayloadFamily.mayMatch` still runs on the unmasked text
+- **Known gaps (phase 7.3).** ~~The composer still chips a token typed or settled inside a hand-typed
+  `> …` line~~ — closed in 7.5, which also makes fenced code blocks inert (§15, row 7.5). The
+  quote-run grammar is the renderer's: a quoted passage whose run is broken by a blank
+  line without a `>` marker is two runs. `PayloadFamily.mayMatch` still runs on the unmasked text
   inside `composeMentionContext` (a regex, no IO), so the family list can contain a family whose only
   prefix occurrence is quoted; it then collects nothing. Quoted `@file` POINTERS (no range) carry no
   payload either way, so there is nothing to gate there.
@@ -702,5 +705,32 @@ Where implementation disagrees with the text above, this section is authoritativ
   less than 32 KiB and a 1M one more. Multi-skill messages inject only the first body. Injection needs
   the catalog: a skill switched `off` between `prepare` and the turn, or a name that vanished on
   reload, degrades to the directive silently (warn log). `@agent:` and `@plugin:` still depend on a
-  model tool call — they have no body to inject. The composer chip inside a hand-typed `> …` line is
-  still open (§13.6).
+  model tool call — they have no body to inject. The composer chip inside a hand-typed `> …` line
+  (still open here) is closed by 7.5.
+- **Fenced code blocks are inert, and a fence stops reading as a quote (phase 7.5).** 7.3 left two
+  asymmetries: the composer chipped a token inside a hand-typed `> …` line that the server then ignored,
+  and the grammar could not tell a quote from a `>` line inside pasted code. Both are now one
+  recognition layer: `shared/quote-run.ts` learned `messageFenceRanges` (CommonMark-lite: ≤3 spaces,
+  ≥3 backticks or tildes, closed by the same char at ≥ the opener's length, unclosed → EOF, and a
+  backtick fence with a backtick in its info string rejected so inline code cannot open a block),
+  `messageQuoteRanges` skips runs that start inside a fence, and `messageInertRegions` returns both
+  kinds.
+  - **Why fences are inert, not merely skipped.** Excluding fence lines from quote detection alone
+  would FLIP tokens there from inert to live — a pasted snippet would start injecting files because it
+  stopped being "quoted". Fences therefore join quotes as inert material: a snippet is something to
+  talk ABOUT. Consumers name the same list (`maskInertRegions`, `insideInertRegion`,
+  `messageInertRegions`), so actions (`protectedSpans`), payloads (`composeMentionContext`),
+  pre-checks and the composer's chip gate cannot disagree.
+  - **Composer.** `tokenize` skips `mention` / `session` hits whose start falls inside an inert span,
+  so the editor never promises a reference the model will not receive. Paste/quote placeholders stay
+  chips: they are the host's own bookkeeping, always spliced at send time.
+  - **Bubble.** `splitUserContentSegments` splits on the same list; a fence becomes an opaque TEXT
+  segment (there is no code-block renderer there, and the point is only that nothing inside is
+  re-parsed), a quote keeps its own segment.
+  - **Known gaps (phase 7.5).** Detection is line-based CommonMark-lite: an indented (4-space) code
+  block is not recognized as code (its `>` lines already fail the ≤3-space quote rule, so nothing is
+  misquoted, but its tokens stay live); a fence line inside a `>` blockquote (`> ``` `) is not a fence,
+  which is correct for CommonMark; and an unclosed fence makes the rest of the message inert, the same
+  reading the model gets. `@`-menu picking inside an inert span still inserts the token — it just stays
+  literal and unchipped, which is the send-path semantics. The composer's live caret/`@` drill is
+  unaffected.

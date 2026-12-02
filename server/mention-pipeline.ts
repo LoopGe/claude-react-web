@@ -27,7 +27,7 @@ import { ACTION_MENTION_LIMIT, rewriteActionMentions, type ActionCatalogs, type 
 import { collectSessionReferences, SESSION_MENTION_SCHEME } from '../shared/session-mention.js'
 import { collectUrlReferences, URL_MENTION_PREFIX } from '../shared/url-mention.js'
 import { MENTION_PATTERN_G, parseFileMention } from '../shared/file-mention.js'
-import { insideQuoteRun, messageQuoteRanges } from '../shared/quote-run.js'
+import { insideInertRegion, messageInertRegions } from '../shared/quote-run.js'
 import type { ScheduledSendContentBlock } from '../shared/scheduled-send.js'
 import { buildSessionContextGroup, type SessionTranscriptSource } from './session-reference.js'
 import { buildUrlContextGroup } from './url-reference.js'
@@ -221,18 +221,19 @@ export async function composeMentionContext(options: ComposeMentionOptions): Pro
   const ceiling = options.maxBytes ?? MENTION_CONTEXT_MAX_BYTES
   const actions = options.actions ?? []
   const actionGroup = buildActionContextGroup(actions)
-  // Quoted passages are inert (spec §13.6): a token the user quoted is prose,
-  // not a reference request. Computed once per message, not per family.
-  const quotes = messageQuoteRanges(text)
+  // Inert material is prose (spec §13.6): a token the user quoted, or one
+  // inside a fenced code block they pasted, is not a reference request.
+  // Computed once per message, not per family.
+  const inert = messageInertRegions(text)
 
   const collected: Array<{ family: PayloadFamily; index: number; ref: unknown }> = []
   for (const family of families) {
     if (!family.mayMatch(text)) continue
     for (const hit of family.collect(text, context)) {
-      // The token is never split by a quote boundary — a mention cannot contain
-      // a line break and a run covers the whole line — so its start offset is
+      // The token is never split by an inert boundary — a mention cannot contain
+      // a line break and a span covers the whole line — so its start offset is
       // enough to decide.
-      if (insideQuoteRun(quotes, hit.index)) continue
+      if (insideInertRegion(inert, hit.index)) continue
       collected.push({ family, index: hit.index, ref: hit.ref })
     }
   }

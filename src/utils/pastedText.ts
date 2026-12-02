@@ -20,6 +20,7 @@ import { findSessionMentions } from '../../shared/session-mention'
 import { isUrlMentionWord } from '../../shared/url-mention'
 import { isActionMentionWord } from '../../shared/mention-actions'
 import { isPluginMentionWord } from '../../shared/app-plugins/mention-sources'
+import { insideInertRegion, messageInertRegions } from '../../shared/quote-run'
 
 /** The grammar's quoted alternative (`@"[^"\n]+"`): a COMPLETE quoted mention.
  *  Used to tell a settled `@"…"` span from an open-quote opener fragment that the
@@ -189,6 +190,12 @@ export type PastedTextToken =
  * and a hit that starts inside an earlier token is dropped (first start wins),
  * so the kinds never overlap or double-count. Every token carries its exact
  * UTF-16 span, so `joinTokens(tokenize(s)) === s` holds for any ordering.
+ *
+ * A mention or session reference that starts inside INERT material — a quoted
+ * passage the user typed, or a fenced code block they pasted — is NOT a chip:
+ * the send path treats it as prose (spec §13.6), and the editor must not promise
+ * a reference the model will never receive. Paste/quote placeholders are left
+ * alone: they are the host's own bookkeeping, always resolved at send time.
  */
 export function tokenize(text: string): PastedTextToken[] {
   const hits: Array<{ index: number; length: number; token: PastedTextToken }> = []
@@ -206,10 +213,12 @@ export function tokenize(text: string): PastedTextToken[] {
       token: { kind: 'quote', id: ref.id, label: ref.match },
     })
   }
+  const inert = messageInertRegions(text)
   // Structured session references scan FIRST: the file grammar deliberately
   // rejects `@[` now, but keeping this first also makes the precedence explicit
   // instead of relying on "stable sort happened to keep my push order".
   for (const mention of findSessionMentions(text)) {
+    if (insideInertRegion(inert, mention.index)) continue
     hits.push({
       index: mention.index,
       length: mention.length,
@@ -223,6 +232,9 @@ export function tokenize(text: string): PastedTextToken[] {
   }
   // matchAll, not .exec/.test on the shared global regex (it carries lastIndex).
   for (const m of text.matchAll(MENTION_PATTERN_G)) {
+    // Inert material first: `>` lines the user typed as a quote, and snippets
+    // they fenced, are prose the send path keeps literal.
+    if (insideInertRegion(inert, m.index!)) continue
     // An open-quote opener (`@"my` in the forming drill `@"my dir/`) is matched
     // by the grammar's UNQUOTED alternative because the quoted alternative needs
     // a closing quote. That fragment is not a mention — it is the head of an

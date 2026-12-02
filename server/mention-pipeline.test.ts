@@ -206,6 +206,40 @@ describe('composeMentionContext — quoted passages are inert', () => {
     })
     expect(out).toContain('refs=1')
   })
+
+  it('drops a payload token inside a fenced code block (phase 7.5)', async () => {
+    const out = await composeMentionContext({
+      families: [at('file', '@a.ts#L1-2'), at('url', '@url:https://example.com')],
+      text: 'this breaks:\n```\n> @a.ts#L1-2\n@url:https://example.com\n```\n',
+      context: baseContext,
+    })
+    expect(out).toBeNull()
+  })
+
+  it('keeps a token outside the fence and drops the fenced one', async () => {
+    const built: unknown[] = []
+    const tokens = ['@a.ts#L1-2', '@c.ts#L5-5']
+    const fileFamily: PayloadFamily = {
+      id: 'file',
+      mayMatch: () => true,
+      collect: (text) =>
+        tokens.flatMap((token) => {
+          const index = text.indexOf(token)
+          return index < 0 ? [] : [{ index, ref: token }]
+        }),
+      build: async (refs) => {
+        built.push(...refs)
+        return group('file', 'a')
+      },
+    }
+    const out = await composeMentionContext({
+      families: [fileFamily],
+      text: '```\n@a.ts#L1-2\n```\n\nnow @c.ts#L5-5',
+      context: baseContext,
+    })
+    expect(built).toEqual(['@c.ts#L5-5'])
+    expect(out).toContain('refs=1')
+  })
 })
 
 describe('action rewrite helpers', () => {

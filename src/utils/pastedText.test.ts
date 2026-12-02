@@ -760,3 +760,41 @@ describe('tokenize session references', () => {
     ])
   })
 })
+
+describe('tokenize inert material (phase 7.5)', () => {
+  const sessionToken = (id: string, label: string) => formatSessionMention({ id, label })
+
+  it('keeps a mention on a hand-typed quote line as literal text', () => {
+    // The send path masks this line (spec §13.6), so the composer must not chip
+    // a reference the model will never receive.
+    expect(tokenize('> compare @src/a.ts to the old one')).toEqual([
+      { kind: 'text', text: '> compare @src/a.ts to the old one' },
+    ])
+  })
+
+  it('keeps a mention inside a fenced code block literal, and one after it a chip', () => {
+    expect(tokenize('```\n> see @src/a.ts\n```\n@src/b.ts')).toEqual([
+      { kind: 'text', text: '```\n> see @src/a.ts\n```\n' },
+      { kind: 'mention', text: '@src/b.ts', path: 'src/b.ts', dir: false },
+    ])
+  })
+
+  it('keeps a structured session reference inside a quote literal', () => {
+    const token = sessionToken('s1', 'Auth refactor')
+    expect(tokenize(`> see ${token}`)).toEqual([{ kind: 'text', text: `> see ${token}` }])
+  })
+
+  it('still chips host placeholders inside a fence (they are not references)', () => {
+    expect(tokenize('```\n[Quote #1][Pasted text #2]\n```')).toEqual([
+      { kind: 'text', text: '```\n' },
+      { kind: 'quote', id: 1, label: '[Quote #1]' },
+      { kind: 'ref', id: 2, label: '[Pasted text #2]' },
+      { kind: 'text', text: '\n```' },
+    ])
+  })
+
+  it('stays lossless through joinTokens', () => {
+    const text = '> @src/a.ts\n\n```\n$pdf\n```\n'
+    expect(joinTokens(tokenize(text))).toBe(text)
+  })
+})
