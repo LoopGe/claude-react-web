@@ -32,6 +32,9 @@ import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
 import type { ResolvedPluginContributions } from '../../shared/app-plugins/contributions.js'
 import type { PluginCommandContext } from '../../shared/app-plugins/command-context.js'
 import type { PluginCommandResult, PluginCommandErrorCode } from '../../shared/app-plugins/command-result.js'
+import type { MentionsCandidatesParams, MentionsResolveParams } from '../../shared/app-plugins/rpc-protocol.js'
+import type { PluginMentionSourceContribution } from '../../shared/app-plugins/mention-sources.js'
+import type { PluginMentionHost } from '../plugin-mentions.js'
 import type { SessionManager } from '../session-manager.js'
 
 const log = createLogger('app-plugins')
@@ -489,15 +492,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
   // ── Command execution (Stage B2) ───────────────────────────────────
 
   async executeCommand(req: { pluginId: string; commandId: string; context: PluginCommandContext }): Promise<PluginCommandResult> {
-    this.guardEnabled()
-    if (this.safeMode) throw new HttpError(503, 'app plugins are in safe mode (no subprocess activation)')
-    const record = this.requireRecord(req.pluginId)
-    if (!record.enabled) throw this.commandError('plugin-not-enabled', 'plugin is not enabled')
-    if (record.runtimeState === 'quarantined') throw this.commandError('plugin-quarantined', 'plugin is quarantined after repeated crashes')
-    if (record.runtimeState === 'permission-required') throw this.commandError('plugin-not-enabled', 'plugin requires re-consent')
-    if (record.runtimeState === 'incompatible' || record.runtimeState === 'corrupted') {
-      throw this.commandError('plugin-not-enabled', `plugin is ${record.runtimeState}`)
-    }
+    const record = this.usableRecord(req.pluginId)
 
     // invocationId is ALWAYS server-generated — a client-supplied id could
     // collide across tabs and orphan an in-flight command's controller.
@@ -754,8 +749,60 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
   // ── Internals ──────────────────────────────────────────────────────
 
+  /** Declared mention sources of every ENABLED plugin (phase 5.3), prefix-
+   *  unique and ordered. Empty when plugins are disabled entirely. */
+  mentionSources(): Array<PluginMentionSourceContribution & { pluginId: string }> {
+    if (this.disabled) return []
+    return this.contributions.mentionSources()
+  }
+
+  /** The narrow surface the mention pipeline is wired to (phase 5.3). Exists so
+   *  the router never holds a reference to the whole manager, and so tests can
+   *  hand the same object to the pipeline they exercise. */
+  mentionHost(): PluginMentionHost {
+    return {
+      sources: () => this.mentionSources(),
+      candidates: (pluginId, params, signal) => this.mentionCandidates(pluginId, params, signal),
+      resolve: (pluginId, params, signal) => this.mentionResolve(pluginId, params, signal),
+    }
+  }
+
+  /** Candidates for one declared mention source. Same runtime-state guards as
+   *  a command invocation, but no invocation registry: a candidate list is a
+   *  read, it never mutates a session and never blocks a rebuild. */
+  async mentionCandidates(pluginId: string, params: MentionsCandidatesParams, signal?: AbortSignal): Promise<unknown> {
+    const record = this.usableRecord(pluginId)
+    const proc = await this.pm.ensureActive(record)
+    return proc.mentionCandidates(params, signal)
+  }
+
+  /** Resolved text for one mention token. Fail-open is the CALLER's job (a
+   *  thrown error must leave the token literal), so this only translates the
+   *  runtime state into typed errors. */
+  async mentionResolve(pluginId: string, params: MentionsResolveParams, signal?: AbortSignal): Promise<unknown> {
+    const record = this.usableRecord(pluginId)
+    const proc = await this.pm.ensureActive(record)
+    return proc.mentionResolve(params, signal)
+  }
+
   private guardEnabled(): void {
     if (this.disabled) throw new HttpError(503, 'app plugins are disabled (--disable-app-plugins)')
+  }
+
+  /** The runtime-state gate shared by commands and mention calls: the plugin
+   *  must be enabled, past crash quarantine and past re-consent, and the host
+   *  must not be in safe mode (which forbids subprocess activation). */
+  private usableRecord(pluginId: string): AppPluginRecord {
+    this.guardEnabled()
+    if (this.safeMode) throw new HttpError(503, 'app plugins are in safe mode (no subprocess activation)')
+    const record = this.requireRecord(pluginId)
+    if (!record.enabled) throw this.commandError('plugin-not-enabled', 'plugin is not enabled')
+    if (record.runtimeState === 'quarantined') throw this.commandError('plugin-quarantined', 'plugin is quarantined after repeated crashes')
+    if (record.runtimeState === 'permission-required') throw this.commandError('plugin-not-enabled', 'plugin requires re-consent')
+    if (record.runtimeState === 'incompatible' || record.runtimeState === 'corrupted') {
+      throw this.commandError('plugin-not-enabled', `plugin is ${record.runtimeState}`)
+    }
+    return record
   }
 
   private requireRecord(id: string): AppPluginRecord {
@@ -834,5 +881,5 @@ function normaliseFromManifest(m: PluginManifest): AppPluginClientInfo['declared
 }
 
 function emptyContributions(): ResolvedPluginContributions {
-  return { commands: [], contextMenus: [], actions: [], configuration: { properties: [] }, statusIndicators: [], widgets: [], diagnostics: [] }
+  return { commands: [], contextMenus: [], actions: [], configuration: { properties: [] }, statusIndicators: [], widgets: [], mentionSources: [], diagnostics: [] }
 }

@@ -8,6 +8,7 @@ import { createErrorHandler, HttpError } from '../errors.js'
 import { REBUILD_REQUIRED } from '../../shared/ws-protocol.js'
 import { formatSessionMention } from '../../shared/session-mention.js'
 import { URL_MENTION_PREFIX } from '../../shared/url-mention.js'
+import type { PluginMentionHost } from '../plugin-mentions.js'
 
 // Skills are discovered from the filesystem; the action tests only need a
 // deterministic catalog. Other exports stay real for anything that imports
@@ -340,37 +341,42 @@ describe('POST /sessions/:id/messages — cross-session references', () => {
   })
 })
 
+/** Enabled agents 1..N, one enabled plugin, the PDF skill (mocked above).
+ *  `mentionHost` is the optional phase 5.3 plugin mention surface. */
+function makeActionApp(agents = ['reviewer', 'a1', 'a2', 'a3'], mentionHost?: PluginMentionHost) {
+  const sm = {
+    send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u1', receivedAt: 1, text })),
+    sendContent: vi.fn(async (_id: string, content: unknown) => ({ uuid: 'u2', receivedAt: 2, content })),
+    get: vi.fn(() => ({ cwd: 'C:\\work' })),
+  }
+  const agentStore = {
+    getEnabledDefinitions: () =>
+      Object.fromEntries(agents.map((name) => [name, { name, enabled: true }])),
+  } as unknown as AgentDefinitionStore
+  const mpStore = {
+    getEnabledPluginEntries: () => [
+      { key: 'quota-monitor@market', name: 'quota-monitor', dir: 'D:\\p', cloneDir: 'D:\\m' },
+    ],
+  } as unknown as MpStore
+  return {
+    app: buildSessionRouter(sm as unknown as SessionManager, mpStore, agentStore, undefined, mentionHost),
+    sm,
+  }
+}
+
+async function send(app: ReturnType<typeof buildSessionRouter>, body: unknown) {
+  return app.request('/sessions/s1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
 describe('POST /sessions/:id/messages — action mentions', () => {
   afterEach(() => {
     __setConfigForTest({ mentionsPayloadEnabled: true })
   })
 
-  /** Enabled agents 1..N, one enabled plugin, the PDF skill (mocked above). */
-  function makeActionApp(agents = ['reviewer', 'a1', 'a2', 'a3']) {
-    const sm = {
-      send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u1', receivedAt: 1, text })),
-      sendContent: vi.fn(async (_id: string, content: unknown) => ({ uuid: 'u2', receivedAt: 2, content })),
-      get: vi.fn(() => ({ cwd: 'C:\\work' })),
-    }
-    const agentStore = {
-      getEnabledDefinitions: () =>
-        Object.fromEntries(agents.map((name) => [name, { name, enabled: true }])),
-    } as unknown as AgentDefinitionStore
-    const mpStore = {
-      getEnabledPluginEntries: () => [
-        { key: 'quota-monitor@market', name: 'quota-monitor', dir: 'D:\\p', cloneDir: 'D:\\m' },
-      ],
-    } as unknown as MpStore
-    return { app: buildSessionRouter(sm as unknown as SessionManager, mpStore, agentStore), sm }
-  }
-
-  async function send(app: ReturnType<typeof buildSessionRouter>, body: unknown) {
-    return app.request('/sessions/s1/messages', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-  }
 
   it('rewrites an agent token into ONE envelope section and removes it from the body', async () => {
     const { app, sm } = makeActionApp()
@@ -502,5 +508,100 @@ describe('POST /sessions/:id/messages — action mentions', () => {
     const sent = sm.send.mock.calls[0]![1] as string
     expect(sent.startsWith('[mention-context v1')).toBe(true)
     expect(sent.endsWith('[/mention-context]')).toBe(true)
+  })
+})
+
+describe('plugin mention sources (phase 5.3)', () => {
+  const source = { id: 'com.example.jira', pluginId: 'com.example.jira', prefix: 'jira:', title: 'Jira' }
+
+  afterEach(() => {
+    __setConfigForTest({ mentionsPayloadEnabled: true })
+  })
+
+  function makeHost(overrides: Partial<PluginMentionHost> = {}): PluginMentionHost {
+    return {
+      sources: () => [source],
+      candidates: vi.fn(async () => ({ items: [{ id: 'PROJ-1', label: 'Fix login' }] })),
+      resolve: vi.fn(async () => ({ text: 'Login test is flaky.' })),
+      ...overrides,
+    } as PluginMentionHost
+  }
+
+  it('lists declared sources for the menu', async () => {
+    const { app } = makeActionApp(undefined, makeHost())
+    const res = await app.request('/sessions/s1/mention-sources')
+    expect(await res.json()).toEqual({ sources: [{ id: source.id, prefix: 'jira:', title: 'Jira' }] })
+  })
+
+  it('serves an empty source list without a plugin host or under the kill switch', async () => {
+    const plain = makeActionApp()
+    expect(await (await plain.app.request('/sessions/s1/mention-sources')).json()).toEqual({ sources: [] })
+    __setConfigForTest({ mentionsPayloadEnabled: false })
+    const off = makeActionApp(undefined, makeHost())
+    expect(await (await off.app.request('/sessions/s1/mention-sources')).json()).toEqual({ sources: [] })
+  })
+
+  it('returns candidates for a known source and 404s an unknown one', async () => {
+    const host = makeHost()
+    const { app } = makeActionApp(undefined, host)
+    const res = await app.request('/sessions/s1/mention-sources/com.example.jira?q=PROJ')
+    expect(await res.json()).toEqual({ items: [{ id: 'PROJ-1', label: 'Fix login' }] })
+    expect(host.candidates).toHaveBeenCalledWith(
+      'com.example.jira',
+      expect.objectContaining({ sourceId: source.id, query: 'PROJ' }),
+      expect.anything(),
+    )
+    const unknown = await app.request('/sessions/s1/mention-sources/nope')
+    expect(unknown.status).toBe(404)
+  })
+
+  it('turns a broken candidate call into an empty menu', async () => {
+    const host = makeHost({ candidates: vi.fn(async () => { throw new Error('command-timeout') }) })
+    const { app } = makeActionApp(undefined, host)
+    const res = await app.request('/sessions/s1/mention-sources/com.example.jira')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ items: [] })
+  })
+
+  it('resolves a plugin mention into the envelope at send time', async () => {
+    const host = makeHost()
+    const { app, sm } = makeActionApp(undefined, host)
+    await send(app, { text: '@jira:PROJ-1 fix it' })
+    const sent = sm.send.mock.calls[0]![1] as string
+    expect(sent).toContain('refs=1')
+    expect(sent).toContain('## Jira')
+    expect(sent).toContain('Login test is flaky.')
+    expect(host.resolve).toHaveBeenCalledWith(
+      'com.example.jira',
+      { sourceId: source.id, id: 'PROJ-1', token: '@jira:PROJ-1', sessionId: 's1' },
+      expect.anything(),
+    )
+  })
+
+  it('leaves the token literal when the plugin throws (fail-open)', async () => {
+    const host = makeHost({ resolve: vi.fn(async () => { throw new Error('plugin-crashed') }) })
+    const { app, sm } = makeActionApp(undefined, host)
+    await send(app, { text: '@jira:PROJ-1 fix it' })
+    const sent = sm.send.mock.calls[0]![1] as string
+    expect(sent.startsWith('[mention-context v1')).toBe(true)
+    expect(sent).toContain('_unavailable: plugin-crashed_')
+    expect(sent.endsWith('\n\n@jira:PROJ-1 fix it')).toBe(true)
+  })
+
+  it('does not call the plugin when the prefix is absent', async () => {
+    const host = makeHost()
+    const { app, sm } = makeActionApp(undefined, host)
+    await send(app, { text: 'plain message' })
+    expect(sm.send).toHaveBeenCalledWith('s1', 'plain message', undefined)
+    expect(host.resolve).not.toHaveBeenCalled()
+  })
+
+  it('off: a plugin token is byte-identical and nothing is resolved', async () => {
+    __setConfigForTest({ mentionsPayloadEnabled: false })
+    const host = makeHost()
+    const { app, sm } = makeActionApp(undefined, host)
+    await send(app, { text: '@jira:PROJ-1 fix it' })
+    expect(sm.send).toHaveBeenCalledWith('s1', '@jira:PROJ-1 fix it', undefined)
+    expect(host.resolve).not.toHaveBeenCalled()
   })
 })

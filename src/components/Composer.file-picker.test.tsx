@@ -22,6 +22,17 @@ vi.mock('../hooks/useMentionCatalog', () => ({
   useMentionCatalog: (...args: unknown[]) => catalogMock(...args),
 }))
 
+// Plugin mention sources: the list and the candidate fetch are pinned here;
+// the hooks' own debounce/abort contract lives with them.
+const sourcesMock = vi.fn()
+vi.mock('../hooks/useMentionSources', () => ({
+  useMentionSources: (...args: unknown[]) => sourcesMock(...args),
+}))
+const candidatesMock = vi.fn()
+vi.mock('../hooks/useMentionSourceCandidates', () => ({
+  useMentionSourceCandidates: (...args: unknown[]) => candidatesMock(...args),
+}))
+
 // happy-dom lacks scrollIntoView; the picker scrolls its highlighted row.
 Element.prototype.scrollIntoView = vi.fn()
 
@@ -128,6 +139,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   fileSearchMock.mockReturnValue({ results: [], loading: false, settledQuery: null })
   catalogMock.mockReturnValue({ agents: [], skills: [], plugins: [] })
+  sourcesMock.mockReturnValue([])
+  candidatesMock.mockReturnValue({ items: [], loading: false })
 })
 
 /** A settled search for whatever query is typed: the state after the
@@ -550,6 +563,54 @@ describe('Composer @ action candidates (phase 5.2)', () => {
     expect(picker()!.textContent).not.toContain('@agent:reviewer')
   })
 
+})
+
+describe('Composer @ plugin mention sources (phase 5.3)', () => {
+  const source = { id: 'com.example.jira', prefix: 'jira:', title: 'Jira' }
+
+  it('shows one prefix hint per source on a bare @ and Tab inserts the prefix', async () => {
+    sourcesMock.mockReturnValue([source])
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('Mentions')
+    expect(picker()!.textContent).toContain('@jira:')
+
+    // Bare @ Enter is the SEND path by contract; Tab settles the hinted row.
+    fireEvent.keyDown(editor, { key: 'Tab' })
+    expect(getEditorValue(editor)).toBe('@jira:')
+  })
+
+  it('fetches candidates for the typed prefix and settles `@prefix:id`', async () => {
+    sourcesMock.mockReturnValue([source])
+    candidatesMock.mockReturnValue({
+      items: [{ id: 'PROJ-1', label: 'Fix login' }],
+      loading: false,
+    })
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@jira:PR')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('Jira')
+    expect(picker()!.textContent).toContain('Fix login')
+
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(getEditorValue(editor)).toBe('@jira:PROJ-1 ')
+    expect(editor.querySelector('.file-mention-chip')).toBeNull()
+    expect(picker()).toBeNull()
+  })
+
+  it('leaves an unknown prefix to the file menu instead of a source', async () => {
+    sourcesMock.mockReturnValue([source])
+    settled([{ path: 'jira:notes.md', dir: false }])
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@linear:PR')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    expect(picker()!.textContent).toContain('jira:notes.md')
+    expect(candidatesMock.mock.calls.every(([, sid]) => sid === null)).toBe(true)
+  })
 })
 
 describe('Composer mention chip click-to-preview', () => {

@@ -16,6 +16,7 @@ import type {
   PluginConfigurationProperty,
   PluginContextMenuContribution,
   PluginContributions,
+  PluginMentionSourceContribution,
   PluginStatusIndicatorContribution,
   PluginWidgetContribution,
   ResolvedPluginContributions,
@@ -25,6 +26,12 @@ import { validateRelativePath } from './path-security.js'
 import { normalisePermissions, type NormalisedPermission } from './permissions.js'
 import { compileWhen } from './when.js'
 import { validateConfigValue } from './configuration.js'
+import {
+  isValidMentionPrefix,
+  MENTION_PREFIX_PATTERN,
+  MENTION_SOURCE_LIMITS,
+  RESERVED_MENTION_PREFIXES,
+} from './mention-sources.js'
 
 export interface ManifestDiagnostic {
   level: 'error' | 'warning'
@@ -179,6 +186,7 @@ function packageContributions(c: ContributionResolution): ResolvedPluginContribu
     configuration: c.configuration,
     statusIndicators: c.statusIndicators,
     widgets: c.widgets,
+    mentionSources: c.mentionSources,
     diagnostics: c.diagnostics,
   }
 }
@@ -192,6 +200,7 @@ interface ContributionResolution {
   configuration: { properties: PluginConfigurationProperty[] }
   statusIndicators: PluginStatusIndicatorContribution[]
   widgets: PluginWidgetContribution[]
+  mentionSources: PluginMentionSourceContribution[]
   diagnostics: string[]
 }
 
@@ -202,6 +211,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   const actions: PluginActionContribution[] = []
   const statusIndicators: PluginStatusIndicatorContribution[] = []
   const widgets: PluginWidgetContribution[] = []
+  const mentionSources: PluginMentionSourceContribution[] = []
 
   const seenIds = new Set<string>()
   const requirePrefix = (id: string, kind: string): boolean => {
@@ -319,5 +329,40 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     widgets.push(w)
   }
 
-  return { commands, contextMenus, actions, configuration: { properties: configurationProps }, statusIndicators, widgets, diagnostics }
+  // Mention sources (phase 5.3): a prefix the plugin claims plus the title it
+  // shows. Command ids are NOT referenced — the host calls the two fixed RPC
+  // methods (mentions.candidates / mentions.resolve) and passes the source id.
+  const seenPrefixes = new Set<string>()
+  for (const src of c.mentionSources ?? []) {
+    if (!requirePrefix(src.id, 'mentionSource')) continue
+    if (!isValidMentionPrefix(src.prefix)) {
+      diagnostics.push(
+        `mentionSource '${src.id}' has an invalid prefix '${String(src.prefix)}' ` +
+          `(expected ${MENTION_PREFIX_PATTERN.source}, reserved: ${RESERVED_MENTION_PREFIXES.join(', ')})`,
+      )
+      continue
+    }
+    if (seenPrefixes.has(src.prefix)) {
+      diagnostics.push(`mentionSource prefix '${src.prefix}' is declared twice`)
+      continue
+    }
+    if (typeof src.title !== 'string' || src.title.trim() === '') {
+      diagnostics.push(`mentionSource '${src.id}' title is required`)
+      continue
+    }
+    if (!checkWhen(src.when, `mentionSource '${src.id}'`)) continue
+    seenPrefixes.add(src.prefix)
+    mentionSources.push({ ...src, title: src.title.slice(0, MENTION_SOURCE_LIMITS.sourceTitleMax) })
+  }
+
+  return {
+    commands,
+    contextMenus,
+    actions,
+    configuration: { properties: configurationProps },
+    statusIndicators,
+    widgets,
+    mentionSources,
+    diagnostics,
+  }
 }

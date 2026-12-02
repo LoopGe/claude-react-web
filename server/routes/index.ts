@@ -12,6 +12,7 @@ import type { McpConfigStore } from '../mcp-config.js'
 import type { UploadStore } from '../upload-store.js'
 import type { AgentDefinitionStore } from '../agent-definition-store.js'
 import { buildSessionRouter } from './sessions.js'
+import type { PluginMentionHost } from '../plugin-mentions.js'
 import { buildPermissionRouter } from './permissions.js'
 import { buildElicitationRouter } from './elicitation.js'
 import { buildDialogRouter } from './dialog.js'
@@ -108,6 +109,9 @@ export function buildApiRouter(
   agentDefinitionStore?: AgentDefinitionStore,
   host: 'web' | 'desktop' = 'web',
   mcpConfigStore?: McpConfigStore,
+  /** Plugin-contributed mention sources (phase 5.3). Absent on hosts that
+   *  never built an AppPluginManager (tests, standalone tooling). */
+  mentionHost?: PluginMentionHost,
 ): Hono {
   const app = new Hono()
 
@@ -147,7 +151,7 @@ export function buildApiRouter(
     app.route('/', buildDaemonRouter(configDir))
   }
   app.route('/', buildProfilesRouter(configDir, sm))
-  app.route('/', buildSessionRouter(sm, mpStore, agentDefinitionStore, configDir))
+  app.route('/', buildSessionRouter(sm, mpStore, agentDefinitionStore, configDir, mentionHost))
   app.route('/', buildHooksRouter(sm))
   app.route('/', buildSkillsRouter(sm))
   app.route('/', buildDiagnosticsRouter(sm))

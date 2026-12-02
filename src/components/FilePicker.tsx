@@ -20,6 +20,7 @@ import { clamp } from '../utils/clamp'
 import type { FileSearchResult } from '../hooks/useFileSearch'
 import type { AtPickerRow } from './at-picker-rows'
 import { formatActionMention } from '../../shared/mention-actions'
+import { formatPluginMention } from '../../shared/app-plugins/mention-sources'
 import { IconFolder, IconFileText, IconChevronRight, IconMessageCircle, IconQuote, IconExternalLink, IconBot, IconZap, IconLayers } from './icons/ToolIcons'
 
 interface Props {
@@ -91,34 +92,28 @@ export default function FilePicker({
     activeRef.current?.scrollIntoView({ block: 'nearest' })
   }, [idx])
 
-  // Groups are contiguous by construction; a filter (not slice arithmetic on
-  // one array) keeps the render order identical to the Composer's flat array
-  // even when a group is empty. `sections` + running offset replace the manual
-  // index math: every row's keyboard index is its position in that flat order.
-  const quoteRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'quote' }> => r.kind === 'quote')
-  const urlRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'url' }> => r.kind === 'url')
-  const sessionRows = rows.filter((r) => r.kind === 'session')
-  const actionRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'action' }> => r.kind === 'action')
-  const fileRows = rows.filter((r): r is Extract<AtPickerRow, { kind: 'file' }> => r.kind === 'file')
-  const folderRows = fileRows.filter((r) => r.result.dir)
-  const plainFileRows = fileRows.filter((r) => !r.result.dir)
-  const sections = [
-    { title: 'Quotes', rows: quoteRows as AtPickerRow[] },
-    { title: 'Sessions', rows: sessionRows as AtPickerRow[] },
-    { title: 'Agents', rows: actionRows.filter((r) => r.action === 'agent') as AtPickerRow[] },
-    { title: 'Skills', rows: actionRows.filter((r) => r.action === 'skill') as AtPickerRow[] },
-    { title: 'Plugins', rows: actionRows.filter((r) => r.action === 'plugin') as AtPickerRow[] },
-    { title: 'Folders', rows: folderRows as AtPickerRow[] },
-    { title: 'Files', rows: plainFileRows as AtPickerRow[] },
-    { title: 'Link', rows: urlRows as AtPickerRow[] },
-  ]
-  // Offset of each section's first row in the flat array.
-  const sectionBase: number[] = []
-  let offset = 0
-  for (const section of sections) {
-    sectionBase.push(offset)
-    offset += section.rows.length
+  // Sections are derived from the rows themselves: a new section starts when
+  // the label of a row differs from the previous one. That keeps the render
+  // order EXACTLY the Composer's flat order (keyboard index = row index) for
+  // any row mix, including a plugin source whose title is only known at runtime.
+  const sectionTitle = (r: AtPickerRow): string => {
+    switch (r.kind) {
+      case 'quote': return 'Quotes'
+      case 'session': return 'Sessions'
+      case 'action': return r.action === 'agent' ? 'Agents' : r.action === 'skill' ? 'Skills' : 'Plugins'
+      case 'source': return r.title
+      case 'sourceHint': return 'Mentions'
+      case 'file': return r.result.dir ? 'Folders' : 'Files'
+      case 'url': return 'Link'
+    }
   }
+  const sections: Array<{ title: string; rows: AtPickerRow[]; base: number }> = []
+  rows.forEach((r, i) => {
+    const title = sectionTitle(r)
+    const last = sections.at(-1)
+    if (last !== undefined && last.title === title) last.rows.push(r)
+    else sections.push({ title, rows: [r], base: i })
+  })
   // Breadcrumbs only in the scoped drill state (query ends with `/`); they
   // navigate back up the drilled directory.
   const drillDir = query.endsWith('/') ? query.slice(0, -1) : ''
@@ -130,6 +125,8 @@ export default function FilePicker({
   const rowKey = (r: AtPickerRow): string => {
     if (r.kind === 'file') return r.result.path
     if (r.kind === 'action') return `${r.action}:${r.name}`
+    if (r.kind === 'source') return `${r.sourceId}:${r.id}`
+    if (r.kind === 'sourceHint') return `hint:${r.sourceId}`
     return r.kind === 'url' ? 'url' : r.id
   }
 
@@ -174,6 +171,20 @@ export default function FilePicker({
             {r.action === 'agent' ? <IconBot size={14} aria-hidden /> : r.action === 'skill' ? <IconZap size={14} aria-hidden /> : <IconLayers size={14} aria-hidden />}
             <span className="file-picker-name">{formatActionMention(r.action, r.name)}</span>
             <span className="file-picker-subtitle">{r.action}</span>
+          </>
+        ) : r.kind === 'source' ? (
+          <>
+            <IconExternalLink size={14} aria-hidden />
+            <span className="file-picker-name">{r.label}</span>
+            <span className="file-picker-subtitle">
+              {r.description ?? formatPluginMention(r.prefix, r.id)}
+            </span>
+          </>
+        ) : r.kind === 'sourceHint' ? (
+          <>
+            <IconLayers size={14} aria-hidden />
+            <span className="file-picker-name">@{r.prefix}</span>
+            <span className="file-picker-subtitle">{r.title}</span>
           </>
         ) : (
           <>
@@ -230,20 +241,18 @@ export default function FilePicker({
                 {loading ? 'Searching…' : isActionQuery ? 'No matching mentions' : 'No matching files'}
               </div>
             )
-          ) : query === '' && quoteRows.length === 0 && sessionRows.length === 0 && actionRows.length === 0 ? (
+          ) : query === '' && !rows.some((r) => r.kind !== 'file') ? (
             // Bare `@` with nothing but (invisible) file rows to offer: the
             // hint, while those rows stay navigable for a Tab drill.
             <div className="file-picker-empty">Type to search files and folders</div>
           ) : (
             <>
-              {sections.map((section, si) =>
-                section.rows.length === 0 ? null : (
-                  <Fragment key={section.title}>
-                    <div className="file-picker-group-header">{section.title}</div>
-                    {section.rows.map((r, i) => row(r, sectionBase[si]! + i))}
-                  </Fragment>
-                ),
-              )}
+              {sections.map((section) => (
+                <Fragment key={section.title}>
+                  <div className="file-picker-group-header">{section.title}</div>
+                  {section.rows.map((r, i) => row(r, section.base + i))}
+                </Fragment>
+              ))}
             </>
           )}
         </div>,

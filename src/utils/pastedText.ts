@@ -19,6 +19,7 @@ import { MENTION_PATTERN_G, parseFileMention } from '../../shared/file-mention'
 import { findSessionMentions } from '../../shared/session-mention'
 import { isUrlMentionWord } from '../../shared/url-mention'
 import { isActionMentionWord } from '../../shared/mention-actions'
+import { isPluginMentionWord } from '../../shared/app-plugins/mention-sources'
 
 /** The grammar's quoted alternative (`@"[^"\n]+"`): a COMPLETE quoted mention.
  *  Used to tell a settled `@"…"` span from an open-quote opener fragment that the
@@ -238,6 +239,10 @@ export function tokenize(text: string): PastedTextToken[] {
     // different consumer: the server rewrites them into an instruction, so they
     // must never become file chips pointing at a nonexistent path.
     if (isActionMentionWord(m[0])) continue
+    // Plugin-source tokens (`@jira:PROJ-1`) are the same shape again: the
+    // server resolves them through the plugin, so they stay plain text instead
+    // of becoming a chip for a path that does not exist.
+    if (isPluginMentionWord(m[0])) continue
     // Every remaining hit is exactly one of parseFileMention's two accepted
     // forms (closed quoted span or `@` + non-space run), so this never nulls.
     const parsed = parseFileMention(m[0])!

@@ -8,6 +8,7 @@ import { AppPluginManager } from './app-plugin-manager.js'
 import type { SessionManager } from '../session-manager.js'
 import type { Subscriber } from '../session-types.js'
 import type { SDKMessage } from '../../shared/sdk-shapes/index.js'
+import { fetchMentionCandidates } from '../plugin-mentions.js'
 
 // Real fixture dirs (repo-rooted). The test installs them by local-directory
 // reference, exactly like the management UI does.
@@ -82,6 +83,31 @@ describe('App Plugins — fixture integration (Stage D)', () => {
     if (cmd.type === 'notification') {
       expect((cmd.content as { text: string }).text).toContain('roundtripped')
     }
+  })
+
+  it('fixture.service: mention source round-trip through the real subprocess', async () => {
+    const dir = join(FIXTURES, 'fixture.service')
+    await manager.install({ type: 'local', path: dir })
+    await manager.enable('fixture.service')
+
+    const sources = manager.mentionSources()
+    expect(sources.map((s) => s.prefix)).toContain('ticket:')
+    expect(sources.find((s) => s.prefix === 'ticket:')!.pluginId).toBe('fixture.service')
+
+    const source = sources.find((s) => s.prefix === 'ticket:')!
+    // Same path the router uses: the manager is the host, the sanitiser runs
+    // host-side, so the fixture's invalid `id` never reaches the menu.
+    const items = await fetchMentionCandidates(manager.mentionHost(), source, 'login', { sessionId: 's1' })
+    expect(items).toEqual([{ id: 'T-1', label: 'Login test is flaky', description: 'suite: auth' }])
+
+    // Raw resolve passes through; the mention pipeline sanitises/escapes it.
+    const resolved = await manager.mentionResolve('fixture.service', {
+      sourceId: 'fixture.service.tickets',
+      id: 'T-1',
+      token: '@ticket:T-1',
+      sessionId: 's1',
+    })
+    expect(resolved).toEqual({ title: 'T-1 · ticket', text: 'Ticket T-1: login test is flaky.' })
   })
 
   it('fixture.service: crash command → crashed/quarantined state', async () => {

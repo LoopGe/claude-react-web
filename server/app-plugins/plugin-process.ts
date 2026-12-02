@@ -17,6 +17,7 @@ import type { PluginConfigurationProperty } from '../../shared/app-plugins/contr
 import type { AppPluginRecord, PluginRuntimeState } from '../../shared/app-plugins/runtime-state.js'
 import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
 import type { PluginCommandContext } from '../../shared/app-plugins/command-context.js'
+import type { MentionsCandidatesParams, MentionsResolveParams } from '../../shared/app-plugins/rpc-protocol.js'
 import type { PluginCommandResult } from '../../shared/app-plugins/command-result.js'
 import { parseStatGridPayload, type StatGridPayload } from '../../shared/app-plugins/widget.js'
 import type { SessionManager } from '../session-manager.js'
@@ -26,6 +27,10 @@ const log = createLogger('app-plugins:proc')
 const ACTIVATE_TIMEOUT_MS = 10_000
 const COMMAND_TIMEOUT_MS = 30_000
 const DEACTIVATE_TIMEOUT_MS = 5_000
+/** Mention sources run on the composer's critical path: a slow plugin must lose
+ *  its candidates, never block the menu or the send (contract §2). */
+const MENTION_CANDIDATES_TIMEOUT_MS = 3_000
+const MENTION_RESOLVE_TIMEOUT_MS = 5_000
 
 const EVENT_RATE_PER_MIN = 300
 
@@ -148,6 +153,17 @@ export class PluginProcess {
       { timeoutMs: COMMAND_TIMEOUT_MS, signal },
     )) as PluginCommandResult
     return result
+  }
+
+  /** Candidate list for one declared mention source. The raw result is
+   *  untrusted: the caller sanitises it (shared/app-plugins/mention-sources). */
+  async mentionCandidates(params: MentionsCandidatesParams, signal?: AbortSignal): Promise<unknown> {
+    return this.peer.call('mentions.candidates', params, { timeoutMs: MENTION_CANDIDATES_TIMEOUT_MS, signal })
+  }
+
+  /** Resolved text for one mention. Same contract: raw, caller sanitises. */
+  async mentionResolve(params: MentionsResolveParams, signal?: AbortSignal): Promise<unknown> {
+    return this.peer.call('mentions.resolve', params, { timeoutMs: MENTION_RESOLVE_TIMEOUT_MS, signal })
   }
 
   async deactivate(reason: 'disable' | 'uninstall' | 'shutdown' | 'reload'): Promise<void> {

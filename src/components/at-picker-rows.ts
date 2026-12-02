@@ -18,4 +18,10 @@ export type AtPickerRow =
   /** An action mention candidate (phase 5.2). Typed-only: the row inserts its
    *  token (`@agent:…` / `$skill` / `@plugin:…`), never a chip. */
   | { kind: 'action'; action: 'agent' | 'skill' | 'plugin'; name: string }
+  /** A plugin mention source's typed-prefix row (`@jira:`), shown on a bare
+   *  `@` so the source is discoverable without calling it (phase 5.3). */
+  | { kind: 'sourceHint'; sourceId: string; prefix: string; title: string }
+  /** One candidate from a plugin source. Typed-only: settling inserts
+   *  `@<prefix><id>` and the server resolves it at send time. */
+  | { kind: 'source'; sourceId: string; prefix: string; title: string; id: string; label: string; description?: string }
   | { kind: 'file'; result: FileSearchResult }

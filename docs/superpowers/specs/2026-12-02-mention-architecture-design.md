@@ -462,8 +462,33 @@ Where implementation disagrees with the text above, this section is authoritativ
   stripped before matching, and those prefixes suppress file rows so a file named `agent:notes.md`
   cannot shadow the candidates. Bare-`@` Enter still sends rather than splicing: listing candidates is
   a mouse/Tab action, the send path is never intercepted.
-- **Known gaps (phase 4).** Scheduled sends bypass the route composer (`server/routes/index.ts`
-  calls `sm.send` directly in the scheduler's delegate), so neither payload refs nor actions apply
+- **Plugin mention sources (phase 5.3).** The contract precedes the code
+  (`2026-12-02-plugin-mention-sources-contract.md`): a plugin declares
+  `contributes.mentionSources: [{ id, prefix, title, icon?, when?, order? }]`, where `prefix` is
+  `^[a-z][a-z0-9-]{0,15}:$` and `agent:` / `plugin:` / `url:` / `session:` stay reserved. No
+  command id is referenced: the host calls two fixed RPCs, `mentions.candidates` (3 s) and
+  `mentions.resolve` (5 s), with the source id. Manifest validation rejects an invalid or
+  within-plugin duplicate prefix, requires the title (60-char cap) and compiles `when`; the registry
+  is prefix-unique ACROSS plugins (first enabled plugin wins) and ordered by `order`. Each source
+  becomes one `PayloadFamily` (`plugin:<sourceId>`) appended after the built-ins, so the envelope
+  section order, the 192 KiB budget and the shared 3-ref cap all come from the pipeline rather than
+  a second code path. The route pre-filters sources by `text.includes('@<prefix>')`: a message
+  without the prefix never spawns the subprocess. Every ref resolves in its own try and fails open
+  (`_unavailable: <reason>`), the resolved text is escaped like any untrusted payload and cut at a
+  line boundary to 8 KiB (32 KiB per message, first mention wins). Client side the source list is
+  fetched once per session, a bare `@` shows one `@<prefix>` hint per source (Tab splices the prefix
+  only), and `@<prefix><q>` calls the candidate endpoint through a 180 ms debounce with abort, then
+  settles `@<prefix><id>` as plain text. Source tokens are kept out of the file-chip grammar by
+  `isPluginMentionWord` (lowercase prefix + colon + non-empty run), the same shape guard URL and
+  action tokens already use — without it `@jira:PROJ-1` chipped a path that does not exist.
+- **Known gaps (phase 5.3).** `cwd` is declared on both RPC requests but never populated (the
+  router has no workspace at that layer); `sessionId` is passed. `when` is compiled at manifest
+  validation but not evaluated when the source list is served, so a conditional source is always
+  offered and its token stays literal when it should not have appeared. Candidate fetches are one-per-source-per-keystroke-window: two open composers on the
+  same source pay two RPCs (no shared cache). The candidates menu has no empty-state copy of its
+  own beyond the generic "No matching mentions". Plugin tokens are not chips (typed-only), so a
+  stale source list can only leave the token literal, never a broken chip.
+- **Known gaps (phase 4).** Scheduled sends bypass the route composer (`server/routes/index.ts`  calls `sm.send` directly in the scheduler's delegate), so neither payload refs nor actions apply
   on scheduled delivery — a pre-existing phase 1 shape, not introduced here. Agent names whose text
   contains a `"` need no quoting (the scanner matches by prefix); names with spaces work unquoted
   when typed exactly, and the quoted form `@agent:"code reviewer"` is available for the ambiguous

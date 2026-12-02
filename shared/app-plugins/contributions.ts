@@ -8,6 +8,11 @@
 // contract (command-result.ts) which the host renders.
 
 import type { WhenLiteral } from './when.js'
+import type { PluginMentionSourceContribution } from './mention-sources.js'
+
+/** Re-exported so manifest/UI code imports the contribution shape from the
+ *  same module as every other contribution point. */
+export type { PluginMentionSourceContribution }
 
 // ── Locations ────────────────────────────────────────────────────────
 
@@ -153,6 +158,10 @@ export interface PluginContributions {
   configuration?: PluginConfigurationContribution
   statusIndicators?: PluginStatusIndicatorContribution[]
   widgets?: PluginWidgetContribution[]
+  /** Extra `@<prefix><id>` mention families the plugin resolves itself
+   *  (phase 5.3). Declarative only: the prefix and title live here, the
+   *  candidates/resolution cross the RPC boundary. */
+  mentionSources?: PluginMentionSourceContribution[]
 }
 
 /** A plugin's contributions after manifest validation, with `when` clauses
@@ -165,6 +174,7 @@ export interface ResolvedPluginContributions {
   configuration: PluginConfigurationContribution
   statusIndicators: PluginStatusIndicatorContribution[]
   widgets: PluginWidgetContribution[]
+  mentionSources: PluginMentionSourceContribution[]
   /** Contribution-level diagnostics (unknown location, duplicate id, etc.)
    *  that did not block registration. Surfaced in the management UI. */
   diagnostics: string[]

@@ -33,6 +33,7 @@ function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClie
       configuration: { properties: [] },
       statusIndicators: [],
       widgets: [],
+      mentionSources: [],
       diagnostics: [],
     },
     ...overrides,

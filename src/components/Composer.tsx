@@ -29,8 +29,11 @@ import { formatFileMention } from '../../shared/file-mention'
 import { formatSessionMention } from '../../shared/session-mention'
 import { URL_MENTION_PREFIX, isUrlMentionWord } from '../../shared/url-mention'
 import { formatActionMention } from '../../shared/mention-actions'
+import { formatPluginMention } from '../../shared/app-plugins/mention-sources'
 import { api } from '../hooks/useApi'
 import { useMentionCatalog } from '../hooks/useMentionCatalog'
+import { useMentionSources } from '../hooks/useMentionSources'
+import { useMentionSourceCandidates } from '../hooks/useMentionSourceCandidates'
 import type { AtPickerRow } from './at-picker-rows'
 import type { QuoteCandidate } from './quote-candidates'
 import { useFileSearch, type FileSearchResult } from '../hooks/useFileSearch'
@@ -447,6 +450,9 @@ export const Composer = memo(function Composer({
    *  per session, up front: the menu would otherwise flash file results for a
    *  bare `@` and then repaint when the catalog lands. */
   const mentionCatalog = useMentionCatalog(sessionId ?? null, sessionId != null)
+  /** Plugin mention sources (`@<prefix><id>`, phase 5.3). Same up-front load:
+   *  a source's hint row appears on the first `@`, not after a round trip. */
+  const mentionSources = useMentionSources(sessionId ?? null, sessionId != null)
   /** Sessions are loaded once per composer lifetime, on the first `@`. A failed
    *  load resets the latch so a later `@` retries; the picker degrades to
    *  file-only rather than blocking on a broken /sessions. */
@@ -541,15 +547,60 @@ export const Composer = memo(function Composer({
     ]
   }, [atQuery, atQuoted, mentionCatalog])
 
+  /** Which plugin source (if any) the query addresses: `@jira:PRO` is the
+   *  `jira:` source with the query `PRO`. A quoted span stays file-only, same
+   *  as every other non-file family. */
+  const activeSource = useMemo(() => {
+    if (atQuoted && !atQuery.endsWith('/')) return null
+    const q = atQuery.trim().toLowerCase()
+    return mentionSources.find((source) => q.startsWith(source.prefix)) ?? null
+  }, [atQuery, atQuoted, mentionSources])
+  const sourceQuery = activeSource === null ? '' : atQuery.trim().slice(activeSource.prefix.length)
+  const sourceCandidates = useMentionSourceCandidates(
+    sessionId ?? null,
+    activeSource?.id ?? null,
+    sourceQuery,
+  )
+
+  /** Candidates for the active plugin source, in the plugin's own order. */
+  const sourceAtRows = useMemo<AtPickerRow[]>(() => {
+    if (activeSource === null) return []
+    return sourceCandidates.items.map((item) => ({
+      kind: 'source' as const,
+      sourceId: activeSource.id,
+      prefix: activeSource.prefix,
+      title: activeSource.title,
+      id: item.id,
+      label: item.label,
+      ...(item.description === undefined ? {} : { description: item.description }),
+    }))
+  }, [activeSource, sourceCandidates.items])
+
+  /** One `@<prefix>` hint per source, ONLY on a bare `@`: the hint is how a
+   *  source becomes discoverable without calling it on every keystroke. */
+  const sourceHintRows = useMemo<AtPickerRow[]>(() => {
+    if (atQuery.trim() !== '') return []
+    return mentionSources.map((source) => ({
+      kind: 'sourceHint' as const,
+      sourceId: source.id,
+      prefix: source.prefix,
+      title: source.title,
+    }))
+  }, [atQuery, mentionSources])
+
   /** The picker's flat render/nav order: quotes, sessions, action candidates,
-   *  folders, files, then the synthetic link row. An open quoted span that is
-   *  not a trailing-slash drill restricts to files. The keyboard-selected index
+   *  plugin-source hints, folders, files, then the synthetic link row. A typed
+   *  action or source prefix owns the menu. An open quoted span that is not a
+   *  trailing-slash drill restricts to files. The keyboard-selected index
    *  resolves against THIS order (CommandPicker parity). */
   const atRows = useMemo<AtPickerRow[]>(() => {
     // A typed action prefix is an action-only menu: file results for the
     // literal `agent:` prefix would shadow the candidates the user is after.
     const q = atQuery.trim().toLowerCase()
     if (q.startsWith('agent:') || q.startsWith('plugin:')) return actionAtRows
+    // A typed source prefix likewise owns the menu: `@jira:PRO` must not list
+    // files whose names happen to contain it.
+    if (activeSource !== null) return sourceAtRows
     const visible = atQuoted && !atQuery.endsWith('/')
       ? fileSearch.results.filter((r) => !r.dir)
       : fileSearch.results
@@ -557,8 +608,8 @@ export const Composer = memo(function Composer({
       ...visible.filter((r) => r.dir),
       ...visible.filter((r) => !r.dir),
     ].map((result) => ({ kind: 'file', result }))
-    return [...quoteAtRows, ...sessionAtRows, ...actionAtRows, ...fileRows, ...urlAtRows]
-  }, [fileSearch.results, atQuoted, atQuery, sessionAtRows, quoteAtRows, urlAtRows, actionAtRows])
+    return [...quoteAtRows, ...sessionAtRows, ...actionAtRows, ...sourceHintRows, ...fileRows, ...urlAtRows]
+  }, [fileSearch.results, atQuoted, atQuery, sessionAtRows, quoteAtRows, urlAtRows, actionAtRows, activeSource, sourceAtRows, sourceHintRows])
 
   // Keep the highlight in range when rows shrink (a typed query narrows the
   // candidate list between keystrokes); Enter must settle what is highlighted.
@@ -598,6 +649,14 @@ export const Composer = memo(function Composer({
       // trailing space lands the caret past the token so the next word types
       // normally.
       h.replaceAtWord(formatActionMention(row.action, row.name) + ' ')
+    } else if (row.kind === 'source') {
+      // `@<prefix><id>` — the plugin's own token, typed-only (the server
+      // resolves it at send time, fail-open to literal).
+      h.replaceAtWord(formatPluginMention(row.prefix, row.id) + ' ')
+    } else if (row.kind === 'sourceHint') {
+      // Prefix only, no trailing space: the user types the id next, and the
+      // at-scan keeps the menu open on the now-active source.
+      h.replaceAtWord(`@${row.prefix}`)
     } else {
       h.replaceAtWord(formatFileMention(row.result.path, row.result.dir) + ' ')
     }

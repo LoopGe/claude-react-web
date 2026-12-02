@@ -37,7 +37,9 @@ import {
   payloadFamilies,
   rewriteActionBlocks,
   rewriteActionText,
+  type PayloadFamily,
 } from '../mention-pipeline.js'
+import { fetchMentionCandidates, pluginMentionFamilies, type PluginMentionHost } from '../plugin-mentions.js'
 import { listSkills } from '../skills.js'
 import type { ScheduledSendContentBlock } from '../../shared/scheduled-send.js'
 
@@ -339,8 +341,22 @@ export function buildSessionRouter(
   // Isolated worktrees live under <stateDir>/worktrees/<sessionId>, the same
   // layout session-worktree.ts provisions against the manager's store dir.
   stateDir?: string,
+  // Plugin-contributed mention sources (phase 5.3). Absent means no plugin
+  // family: the built-in session/url families are unaffected.
+  mentionHost?: PluginMentionHost,
 ): Hono {
   const app = new Hono()
+  /** Built-in families plus one per plugin source that the text actually
+   *  mentions. Prefix pre-check first: a message without `@jira:` must not pay
+   *  for that family's scan, let alone a subprocess call. */
+  function familiesFor(text: string): PayloadFamily[] {
+    const base = payloadFamilies()
+    if (mentionHost === undefined) return base
+    const sources = mentionHost.sources().filter((source) => text.includes(`@${source.prefix}`))
+    if (sources.length === 0) return base
+    return [...base, ...pluginMentionFamilies(sources, mentionHost)]
+  }
+
   const sessionSearch = createSessionSearchIndex({
     getWindow: (id, before, limit) => sm.getTranscriptWindow(id, before, limit),
     getAfter: (id, afterSeq, limit) => sm.getTranscriptWindowAfter(id, afterSeq, limit),
@@ -522,6 +538,40 @@ export function buildSessionRouter(
     })
   })
 
+  // Declared plugin mention sources and their candidate lists (phase 5.3).
+  // Both are affordances, not contracts: the send path re-resolves from the
+  // text, so a stale or missing candidate can only leave a token literal.
+  app.get('/sessions/:id/mention-sources', (c) => {
+    if (!config.mentionsPayloadEnabled || mentionHost === undefined) return c.json({ sources: [] })
+    const sources = mentionHost.sources().map((s) => ({
+      id: s.id,
+      prefix: s.prefix,
+      title: s.title,
+      ...(s.icon === undefined ? {} : { icon: s.icon }),
+    }))
+    return c.json({ sources })
+  })
+
+  app.get('/sessions/:id/mention-sources/:sourceId', async (c) => {
+    if (!config.mentionsPayloadEnabled || mentionHost === undefined) return c.json({ items: [] })
+    const source = mentionHost.sources().find((s) => s.id === c.req.param('sourceId'))
+    if (source === undefined) return c.json({ error: 'unknown mention source' }, 404)
+    const q = c.req.query('q') ?? ''
+    const limitRaw = Number(c.req.query('limit') ?? '')
+    try {
+      const items = await fetchMentionCandidates(mentionHost, source, q, {
+        signal: c.req.raw.signal,
+        sessionId: c.req.param('id'),
+        ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {}),
+      })
+      return c.json({ items })
+    } catch (err) {
+      // A broken source is an empty menu, not an error the composer must show.
+      log.warn(`mention source "${source.id}" candidates failed: ${String(err)}`)
+      return c.json({ items: [] })
+    }
+  })
+
   // Delete session. Opt-in transcript deletion keeps the ordinary route's
   // recoverable-CLI-log behavior for existing callers.
   app.delete('/sessions/:id', async (c) => {
@@ -699,7 +749,7 @@ export function buildSessionRouter(
       }
       const context = config.mentionsPayloadEnabled
         ? await composeMentionContext({
-            families: payloadFamilies(),
+            families: familiesFor(scanText),
             text: scanText,
             context: { source: sm, targetId: id, signal: c.req.raw.signal },
             actions: applied,
@@ -720,7 +770,7 @@ export function buildSessionRouter(
     }
     const context = config.mentionsPayloadEnabled
       ? await composeMentionContext({
-          families: payloadFamilies(),
+          families: familiesFor(text),
           text,
           context: { source: sm, targetId: id, signal: c.req.raw.signal },
           actions: applied,
