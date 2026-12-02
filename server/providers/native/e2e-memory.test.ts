@@ -584,6 +584,9 @@ describe('native auto-memory full chain', () => {
     await symlink(fx.configDir, link, 'junction')
 
     const id = await createSession(fx, {
+      // Creation defaults to Auto now; this case asserts the ASK boundary, so
+      // pin the session to Ask instead of inheriting the permissive default.
+      permissionMode: 'default',
       memory: { autoMemoryEnabled: false, autoMemoryDirectory: link },
     })
     const ch = channel(fx.sm, id)

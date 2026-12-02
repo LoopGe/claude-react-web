@@ -94,6 +94,10 @@ async function createSession(sm: SessionManager, cwd: string): Promise<string> {
     model: 'test-model',
     provider: 'native',
     title: 'worktree',
+    // The resume leg expects the session to stay in the mode it was created
+    // with; creation now defaults to Auto, which would ask the classifier and
+    // park an unattended Bash call.
+    permissionMode: 'bypassPermissions',
     canUseTool: allowingCanUseTool(),
   })
   sessionIds.push({ sm, id: info.id })
@@ -204,7 +208,9 @@ describe('native worktree isolation end to end', () => {
 
     expect(toolResultText(resumedBox.frames, 'tu-pwd')).toContain(worktreeOf(repo, 'resume-iso'))
     resumedBox.unsubscribe()
-  })
+    // Resume recreates/re-enters a real git worktree before the turn can run;
+    // that is slower than the 5s default and sendAndSettle itself allows 8s.
+  }, 20000)
 
   it('ExitWorktree keep returns the session to the launch checkout', async () => {
     const repo = await makeRepo()
