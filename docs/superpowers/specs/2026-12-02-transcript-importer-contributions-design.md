@@ -1,7 +1,7 @@
 # Transcript importer contributions — design
 
 Date: 2026-12-02
-Status: T0 host pipeline implemented (registry, validator, publisher, API); T1 Claude adoption bundled plugin implemented (ctx.transcripts, default install, registry auto-adopt). Picker UI pending.
+Status: T0 host pipeline implemented (registry, validator, publisher, API); T1 Claude adoption bundled plugin implemented (ctx.transcripts, default install, registry auto-adopt). Picker UI implemented (plugin rows/grouping, confirmation, typed refusal, diagnostics). Plugin Center importer diagnostics pending.
 Related:
 - `2026-12-01-plugin-center-design.md` Phase 4 (Claude adoption pilot)
 - `2026-12-02-session-contribution-sources-design.md` (session content sources)
