@@ -588,6 +588,30 @@ describe('Composer @ action candidates (phase 5.2)', () => {
     expect(picker()!.textContent).toContain('commands, agents and MCP tools')
   })
 
+  it('adds the skill description and the plugin MCP names (7.9)', async () => {
+    catalogMock.mockReturnValue({
+      agents: [],
+      skills: ['pdf'],
+      plugins: ['quota-monitor', 'lonely'],
+      pluginDescriptions: { 'quota-monitor': 'Watches API quotas' },
+      pluginMcpServers: { 'quota-monitor': ['quotas', 'alerts'], lonely: ['solo'] },
+      skillDescriptions: { pdf: 'Extract text and tables from PDFs' },
+    })
+    const { container } = render(<Harness />)
+    const editor = getEditor(container)
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
+    const rows = [...picker()!.querySelectorAll('.file-picker-item')]
+    const textOf = (token: string): string =>
+      rows.find((row) => row.textContent?.includes(token))?.textContent ?? ''
+    expect(textOf('$pdf')).toContain('Extract text and tables from PDFs')
+    expect(textOf('@plugin:quota-monitor')).toContain('Watches API quotas · mcp: quotas, alerts')
+    // MCP names without a description still say something useful, and never
+    // fall back to the generic kind hint.
+    expect(textOf('@plugin:lonely')).toContain('mcp: solo')
+    expect(textOf('@plugin:lonely')).not.toContain('commands, agents and MCP tools')
+  })
+
 })
 
 describe('Composer @ plugin mention sources (phase 5.3)', () => {

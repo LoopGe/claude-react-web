@@ -17,6 +17,10 @@ export interface MentionCatalog {
    *  omits entries it cannot describe, and a stale response simply means the
    *  picker shows its kind label. */
   pluginDescriptions?: Record<string, string>
+  /** MCP server names per plugin (phase 7.9), names only. Same optionality. */
+  pluginMcpServers?: Record<string, string[]>
+  /** One-line description per skill name (phase 7.9). Same optionality. */
+  skillDescriptions?: Record<string, string>
 }
 
 const EMPTY: MentionCatalog = { agents: [], skills: [], plugins: [] }
@@ -39,6 +43,8 @@ export function useMentionCatalog(sessionId: string | null, enabled: boolean): M
           skills: res.skills ?? [],
           plugins: res.plugins ?? [],
           ...(res.pluginDescriptions === undefined ? {} : { pluginDescriptions: res.pluginDescriptions }),
+          ...(res.pluginMcpServers === undefined ? {} : { pluginMcpServers: res.pluginMcpServers }),
+          ...(res.skillDescriptions === undefined ? {} : { skillDescriptions: res.skillDescriptions }),
         })
       })
       .catch(() => {

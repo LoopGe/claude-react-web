@@ -451,21 +451,35 @@ export function buildSessionRouter(
         .sort()
         .slice(0, 200)
     const plugins = capped(catalogs.plugins ?? [])
-    // Descriptions ride the SAME names the picker may insert (phase 7.8): a
-    // filtered-out name must not keep a row the menu never shows.
+    const skills = capped(catalogs.skills ?? [])
+    // Descriptions and MCP names ride the SAME lists the picker may insert from
+    // (phase 7.8/7.9): a filtered-out name must not keep a row the menu never
+    // shows, and a filtered-out skill must not keep its description.
     const descriptions = catalogs.pluginDescriptions ?? {}
     const pluginDescriptions: Record<string, string> = {}
+    const mcpServers = catalogs.pluginMcpServers ?? {}
+    const pluginMcpServers: Record<string, readonly string[]> = {}
     for (const name of plugins) {
       const text = descriptions[name]
       if (text !== undefined) pluginDescriptions[name] = text
+      const servers = mcpServers[name]
+      if (servers !== undefined && servers.length > 0) pluginMcpServers[name] = servers
+    }
+    const allSkillDescriptions = catalogs.skillDescriptions ?? {}
+    const skillDescriptions: Record<string, string> = {}
+    for (const name of skills) {
+      const text = allSkillDescriptions[name]
+      if (text !== undefined) skillDescriptions[name] = text
     }
     return c.json({
       agents: capped(catalogs.agents ?? []),
-      skills: capped(catalogs.skills ?? []),
+      skills,
       plugins,
-      // Omitted when empty: an older client and every non-plugin session keep
-      // the exact response shape they had before 7.8.
+      // Omitted when empty: an older client and every session without plugins
+      // or descriptions keep the exact response shape they had before 7.8.
       ...(Object.keys(pluginDescriptions).length === 0 ? {} : { pluginDescriptions }),
+      ...(Object.keys(pluginMcpServers).length === 0 ? {} : { pluginMcpServers }),
+      ...(Object.keys(skillDescriptions).length === 0 ? {} : { skillDescriptions }),
     })
   })
 

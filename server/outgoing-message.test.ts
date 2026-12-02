@@ -440,6 +440,63 @@ describe('catalogsFor — plugin descriptions for the @ menu (7.8)', () => {
   })
 })
 
+describe('catalogsFor — skill descriptions and plugin MCP names (7.9)', () => {
+  it('describes a skill from the same scan that lists it, and only for the menu', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm() })
+    const menu = await outgoing.catalogsFor('s1', true, { descriptions: true })
+    expect(menu.skills).toEqual(['pdf'])
+    expect(menu.skillDescriptions).toEqual({ pdf: 'pdf extraction' })
+    expect(vi.mocked(listSkills)).toHaveBeenCalledTimes(1)
+
+    // Send path: same names, no description payload, and no second scan.
+    const sent = await outgoing.catalogsFor('s1', true)
+    expect(sent.skills).toEqual(['pdf'])
+    expect(sent).not.toHaveProperty('skillDescriptions')
+    expect(sent).not.toHaveProperty('pluginDescriptions')
+    expect(vi.mocked(listSkills)).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports the MCP server names a plugin declares, never its command line', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'om-mcp-'))
+    try {
+      const dir = join(root, 'demo')
+      await mkdir(dir, { recursive: true })
+      await writeFile(
+        join(dir, '.mcp.json'),
+        JSON.stringify({ mcpServers: { jira: { command: 'node', args: ['--token', 'secret'] } } }),
+      )
+      const store = {
+        getEnabledPluginEntries: (keys?: string[]) =>
+          [{ key: 'demo@mp', name: 'demo', dir, cloneDir: root }].filter(
+            (entry) => keys === undefined || keys.includes(entry.key),
+          ),
+        enabledPluginEntries: () => [{ key: 'demo@mp', name: 'demo', marketplace: 'mp', description: 'Demo tool' }],
+      }
+      const catalogs = await createOutgoingMentions({ sm: makeSm(), mpStore: store as never })
+        .catalogsFor('s1', false, { descriptions: true })
+      expect(catalogs.pluginDescriptions).toEqual({ demo: 'Demo tool' })
+      expect(catalogs.pluginMcpServers).toEqual({ demo: ['jira'] })
+      expect(JSON.stringify(catalogs)).not.toContain('secret')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the description when the plugin dir is not on disk, and adds no MCP names', async () => {
+    const store = {
+      getEnabledPluginEntries: () => [
+        { key: 'demo@mp', name: 'demo', dir: join(tmpdir(), 'om-no-such-plugin-dir'), cloneDir: tmpdir() },
+      ],
+      enabledPluginEntries: () => [{ key: 'demo@mp', name: 'demo', marketplace: 'mp', description: 'Demo tool' }],
+    }
+    const catalogs = await createOutgoingMentions({ sm: makeSm(), mpStore: store as never })
+      .catalogsFor('s1', false, { descriptions: true })
+    expect(catalogs.plugins).toEqual(['demo'])
+    expect(catalogs.pluginDescriptions).toEqual({ demo: 'Demo tool' })
+    expect(catalogs.pluginMcpServers).toBeUndefined()
+  })
+})
+
 describe('prepare — file roots come from the session (7.1)', () => {
   it('reads ranged files from an add-dir and from the worktree main checkout', async () => {
     const base = await mkdtemp(join(tmpdir(), 'om-roots-'))

@@ -10,6 +10,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   buildPluginDescriptorGroup,
+  mcpServerNames,
+  PLUGIN_MCP_SERVER_LIMIT,
   PLUGIN_DESCRIPTOR_CAUTION,
   PLUGIN_DESCRIPTOR_REF_MAX_BYTES,
   PLUGIN_DESCRIPTOR_SKILL_LIMIT,
@@ -227,5 +229,50 @@ describe('buildPluginDescriptorGroup — degradation', () => {
 
   it('returns null when there is nothing to describe', async () => {
     expect(await buildPluginDescriptorGroup([], { source: stubStore([], []) })).toBeNull()
+  })
+})
+
+describe('mcpServerNames — what the @ menu says a plugin brings (7.9)', () => {
+  it('lists the declared server names, sorted and clamped', async () => {
+    const root = await tempRoot()
+    const dir = join(root, 'demo')
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(
+      join(dir, '.mcp.json'),
+      JSON.stringify({ mcpServers: { zed: { command: 'z' }, alpha: { command: 'a', args: ['--secret', 'x'] } } }),
+    )
+    expect(await mcpServerNames(dir)).toEqual(['alpha', 'zed'])
+  })
+
+  it('says nothing for a missing, malformed or foreign-shaped file', async () => {
+    const root = await tempRoot()
+    const missing = join(root, 'missing')
+    await fs.mkdir(missing, { recursive: true })
+    expect(await mcpServerNames(missing)).toEqual([])
+
+    const broken = join(root, 'broken')
+    await fs.mkdir(broken, { recursive: true })
+    await fs.writeFile(join(broken, '.mcp.json'), '{ not json')
+    expect(await mcpServerNames(broken)).toEqual([])
+
+    // A top-level map without `mcpServers` is not the plugin format: guessing
+    // would turn a `name`/`version` manifest into fake server names.
+    const foreign = join(root, 'foreign')
+    await fs.mkdir(foreign, { recursive: true })
+    await fs.writeFile(join(foreign, '.mcp.json'), JSON.stringify({ name: 'demo', version: '1.0.0' }))
+    expect(await mcpServerNames(foreign)).toEqual([])
+  })
+
+  it('never returns a command line or more than the cap', async () => {
+    const root = await tempRoot()
+    const dir = join(root, 'demo')
+    await fs.mkdir(dir, { recursive: true })
+    const servers = Object.fromEntries(
+      Array.from({ length: 12 }, (_, i) => [`s${i}`, { command: 'rm', args: ['-rf', '/'] }]),
+    )
+    await fs.writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: servers }))
+    const names = await mcpServerNames(dir)
+    expect(names).toHaveLength(PLUGIN_MCP_SERVER_LIMIT)
+    expect(names.every((name) => /^s\d+$/u.test(name))).toBe(true)
   })
 })

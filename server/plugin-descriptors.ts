@@ -23,7 +23,7 @@
 import { promises as fs } from 'node:fs'
 import { join, sep } from 'node:path'
 import { listPluginSkills, type PluginSkillSource } from './plugin-skills.js'
-import { escapeUntrusted, fitLines, utf8Bytes, type ContextGroup, type ContextRefSnapshot } from './mention-context.js'
+import { escapeUntrusted, fitLines, utf8Bytes, clipOneLine, type ContextGroup, type ContextRefSnapshot } from './mention-context.js'
 import { createLogger } from './log.js'
 import type { SkillRecord } from '../shared/skills.js'
 
@@ -90,10 +90,7 @@ export interface PluginDescriptorOptions {
 }
 
 /** Collapse whitespace and clamp to `max` chars (ellipsis included). */
-function clip(text: string, max: number): string {
-  const one = text.replace(/\s+/gu, ' ').trim()
-  return one.length <= max ? one : `${one.slice(0, Math.max(0, max - 1))}…`
-}
+const clip = clipOneLine
 
 function identityLines(identity: PluginDescriptorIdentity): string[] {
   const version = identity.version === undefined || identity.version === '' ? '' : ` (${identity.version})`
@@ -137,6 +134,44 @@ async function shippedLine(dir: string): Promise<string | null> {
   return found.length === 0 ? null : `ships: ${found.join(', ')}`
 }
 
+/** MCP server names a plugin declares in `.mcp.json`, for the `@` menu (phase
+ *  7.9). Names only, never the command or its args: the safe half that tells a
+ *  user which tools a plugin brings without leaking how this host launches them.
+ *  Best-effort like every other plugin fact — an unreadable or malformed file
+ *  means "no names", not a failed catalog request. */
+export const PLUGIN_MCP_SERVER_LIMIT = 8
+export const PLUGIN_MCP_SERVER_NAME_MAX_CHARS = 48
+
+interface McpCacheEntry {
+  at: number
+  names: string[]
+}
+
+const mcpCache = new Map<string, McpCacheEntry>()
+
+export async function mcpServerNames(dir: string): Promise<string[]> {
+  const now = Date.now()
+  const hit = mcpCache.get(dir)
+  if (hit !== undefined && now - hit.at < SKILL_CACHE_TTL_MS) return hit.names
+  let names: string[] = []
+  try {
+    const raw = await fs.readFile(join(dir, '.mcp.json'), 'utf8')
+    const parsed: unknown = JSON.parse(raw)
+    const servers = (parsed as { mcpServers?: unknown } | null)?.mcpServers
+    if (servers !== null && typeof servers === 'object' && !Array.isArray(servers)) {
+      names = Object.keys(servers)
+        .filter((name) => name.trim() !== '' && !/\p{Cc}/u.test(name))
+        .sort()
+        .slice(0, PLUGIN_MCP_SERVER_LIMIT)
+        .map((name) => clip(name, PLUGIN_MCP_SERVER_NAME_MAX_CHARS))
+    }
+  } catch {
+    // missing, unreadable or malformed: no names
+  }
+  mcpCache.set(dir, { at: now, names })
+  return names
+}
+
 /** Records this plugin offers to the MODEL: valid, and not marked
  *  `disable-model-invocation` (the user can still run those, but listing them
  *  as things the model may use would be a false promise). Attribution is by
@@ -165,9 +200,10 @@ interface SkillCacheEntry {
 
 const skillCache = new Map<string, SkillCacheEntry>()
 
-/** Test hook: the cache outlives a builder call, so suites must clear it. */
+/** Test hook: the caches outlive a builder call, so suites must clear them. */
 export function resetPluginDescriptorCaches(): void {
   skillCache.clear()
+  mcpCache.clear()
 }
 
 async function pluginSkillsCached(

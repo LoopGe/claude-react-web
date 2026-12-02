@@ -523,16 +523,26 @@ export const Composer = memo(function Composer({
    *  `@agent:rev` narrows agents; a skill query has no prefix to strip.
    *  Capped per kind: the menu is a shortcut, not a catalog browser.
    *
-   *  Each row carries what the token will DO (phase 7.8): agents and skills are
-   *  static because the pipeline is fixed, a plugin prefers its own one-line
-   *  description when the server could read one. */
+   *  Each row carries what the token will DO (phase 7.8): agents are static
+   *  because the subagent round is fixed, a skill prefers its own one-line
+   *  description, and a plugin prefers its description plus the MCP server names
+   *  it ships (7.9) when the server could read them. */
   const actionAtRows = useMemo<AtPickerRow[]>(() => {
     if (atQuoted && !atQuery.endsWith('/')) return []
     const q = atQuery.trim().toLowerCase()
     const hint = (action: 'agent' | 'skill' | 'plugin', name: string): string => {
       if (action === 'agent') return 'starts a subagent (another round)'
-      if (action === 'skill') return 'injects the skill body into this turn'
-      return mentionCatalog.pluginDescriptions?.[name] ?? 'commands, agents and MCP tools'
+      if (action === 'skill') {
+        return mentionCatalog.skillDescriptions?.[name] ?? 'injects the skill body into this turn'
+      }
+      const parts: string[] = []
+      const description = mentionCatalog.pluginDescriptions?.[name]
+      if (description !== undefined) parts.push(description)
+      // Names only: what the plugin's tools are, never how the host launches
+      // them (that stays server-side).
+      const servers = mentionCatalog.pluginMcpServers?.[name]
+      if (servers !== undefined && servers.length > 0) parts.push(`mcp: ${servers.join(', ')}`)
+      return parts.length === 0 ? 'commands, agents and MCP tools' : parts.join(' · ')
     }
     const pick = (action: 'agent' | 'skill' | 'plugin', names: string[], prefix: string | null): AtPickerRow[] => {
       const otherPrefix =

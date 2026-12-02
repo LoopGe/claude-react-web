@@ -77,6 +77,14 @@ export function utf8Bytes(text: string): number {
   return encoder.encode(text).length
 }
 
+/** Collapse all whitespace to single spaces and clamp to `max` chars, ellipsis
+ *  included. Shared by every one-line label (`@` menu rows, plugin descriptor
+ *  fields) so a manifest or SKILL.md cannot break a card or a row. */
+export function clipOneLine(text: string, max: number): string {
+  const one = text.replace(/\s+/gu, ' ').trim()
+  return one.length <= max ? one : `${one.slice(0, Math.max(0, max - 1))}…`
+}
+
 /** Split at line boundaries and keep as many whole lines as fit `maxBytes`.
  *  A single over-long line is cut by chars rather than dropped. Shared by the
  *  payload families that truncate a host-read excerpt (plugin text, file

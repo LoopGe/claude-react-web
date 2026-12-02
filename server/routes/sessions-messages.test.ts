@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { buildSessionRouter } from './sessions.js'
 import type { SessionManager } from '../session-manager.js'
 import type { AgentDefinitionStore } from '../agent-definition-store.js'
@@ -437,6 +440,31 @@ describe('POST /sessions/:id/messages — action mentions', () => {
     // drop-the-description-with-the-name case lives in outgoing-message.test.ts.
     expect(body.plugins).toEqual(['gone', 'quota-monitor'])
     expect(body.pluginDescriptions).toEqual({ gone: 'never offered', 'quota-monitor': 'Watches API quotas' })
+  })
+
+  it('ships the MCP server names a plugin declares (7.9)', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'catalog-mcp-'))
+    try {
+      const dir = join(root, 'quota-monitor')
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { quotas: { command: 'q' } } }))
+      const mpStore = {
+        getEnabledPluginEntries: () => [
+          { key: 'quota-monitor@market', name: 'quota-monitor', dir, cloneDir: root },
+        ],
+        enabledPluginEntries: () => [
+          { key: 'quota-monitor@market', name: 'quota-monitor', marketplace: 'market', description: 'Watches quotas' },
+        ],
+      } as unknown as MpStore
+      const agentStore = { getEnabledDefinitions: () => ({}) } as unknown as AgentDefinitionStore
+      const app = buildSessionRouter({ get: vi.fn(() => ({ cwd: 'C:\\work' })) } as unknown as SessionManager, mpStore, agentStore)
+      const body = (await (await app.request('/sessions/s1/mention-catalog')).json()) as {
+        pluginMcpServers?: Record<string, string[]>
+      }
+      expect(body.pluginMcpServers).toEqual({ 'quota-monitor': ['quotas'] })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('serves an empty catalog under the kill switch', async () => {

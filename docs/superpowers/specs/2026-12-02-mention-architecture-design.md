@@ -310,6 +310,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 7.6 | `$skill` injects every named body under a window-derived ceiling, spent by fair share, with compaction pairing a whole skill run | `$a $b` reaches the model as prompt + two bodies in one request, two `session/skill` events anchored to the same prompt; a body over its share is skipped (logged) and the turn still runs; a `/name` prompt still drops the mention batch |
 | 7.7 | `@plugin:` gains a host-built `Referenced plugins` capability block (identity, callable skill names, shipped layout) beside the directive | a `@plugin:demo` message carries the directive AND `skills (n): demo:…` in ONE envelope; the block never inflates `refs=`/`kept=`; an unknown or subset-filtered plugin renders `unavailable` while the directive still ships; a quoted token produces neither; a failing store drops only the block |
 | 7.8 | The `@` menu explains what each action will do (subagent / injected body / plugin one-liner) | an agent row reads "starts a subagent (another round)", a skill row "injects the skill body into this turn", a plugin row its manifest description when the server has one; no description → the kind hint; the send path's catalog call is unchanged (descriptions are menu-only) |
+| 7.9 | Skill rows carry the skill's own one-liner and plugin rows name the MCP servers the plugin declares | a `$pdf` row shows the SKILL.md description instead of the generic phrase, and `@plugin:quota-monitor` appends `mcp: quotas, alerts` read from the plugin's `.mcp.json` (names only, sorted, capped); with no description the MCP names stand alone; both come from the same menu-only reads and are absent when unknown |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -830,7 +831,28 @@ Where implementation disagrees with the text above, this section is authoritativ
     plugin catalog.
   - **Still an affordance, not a contract.** A missing description, a stale catalog or a failed read
     only changes the row's subtitle; the inserted token and the send path are untouched.
-  - **Known gaps (phase 7.8).** Descriptions share 7.7's manifest-snapshot staleness; agents and skills
-    get a fixed phrase rather than their own description (agent definitions are already in the model's
-    SDK options, so a menu-side copy would only drift); the row subtitle replaced the kind word, which
-    the token itself still spells out.
+  - **Known gaps (phase 7.8).** Descriptions share 7.7's manifest-snapshot staleness; agents get a fixed
+    phrase rather than their own description (agent definitions are already in the model's SDK options,
+    so a menu-side copy would only drift); the row subtitle replaced the kind word, which the token
+    itself still spells out.
+- **Skill and MCP detail on the menu rows (phase 7.9).** 7.8 left skills on a fixed phrase and plugins
+  with only prose, so a user still could not tell two skills apart or see that `@plugin:quota-monitor`
+  brings the tools they need.
+  - **Skill rows** show the SKILL.md description (the same record the catalog already listed, so no
+    second scan: the cached entry now carries `{ names, descriptions }`). 160 chars, one line, absent
+    when the record has none.
+  - **Plugin rows** append the MCP server NAMES from the plugin's `.mcp.json`
+    (`mcpServers` keys, sorted, ≤ 8 names, ≤ 48 chars each) as `mcp: a, b`, separated from the
+    description by `·`. When a plugin has names but no description, the names stand alone rather than
+    being prefixed with the generic kind hint. The command and args never leave the server: they carry
+    tokens and launch details, and "which tools" is the half a user needs.
+  - **Same construction as 7.8.** Both maps are menu-only (`catalogsFor(…, { descriptions: true })`),
+    filtered by the lists the response actually offers, omitted when empty, and best-effort
+    (`enabledPluginEntries` absent, dir not cloned, `.mcp.json` missing or malformed → no names).
+    `.mcp.json` reads are cached per dir for the same 15 s as the plugin skill scan, and
+    `resetPluginDescriptorCaches()` clears that cache too.
+  - **Known gaps (phase 7.9).** Names come from `.mcp.json` only: an app plugin declared by
+    `crw-plugin.json`, or any other MCP declaration path, contributes nothing. A plugin whose dir is
+    not cloned on this host keeps its description but shows no names. The description is the frontmatter
+    one-liner, not the skill's full "when to use" text. A row ellipsizes rather than wraps, so a
+    description plus names may be cut mid-word — the full token still inserts correctly.

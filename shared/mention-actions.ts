@@ -59,6 +59,12 @@ export interface ActionCatalogs {
    *  (phase 7.8). Best-effort and menu-only: `rewriteActionMentions` never reads
    *  it, and an absent map simply means the picker shows the kind label. */
   pluginDescriptions?: Readonly<Record<string, string>>
+  /** MCP server NAMES a plugin declares in its `.mcp.json` (phase 7.9), keyed
+   *  the same way. Names only — never a command line — and menu-only. */
+  pluginMcpServers?: Readonly<Record<string, readonly string[]>>
+  /** One-line descriptions for skills, keyed by skill name (phase 7.9). Same
+   *  contract as `pluginDescriptions`: optional, best-effort, menu-only. */
+  skillDescriptions?: Readonly<Record<string, string>>
 }
 
 /** True for a word that LOOKS like an action token (`@agent:…` / `@plugin:…`).
