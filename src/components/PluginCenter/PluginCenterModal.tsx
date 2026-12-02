@@ -6,9 +6,11 @@
 // intentionally NOT here yet — Phase 2d folds it into the same card language.
 import { useCallback, useRef, useState } from 'react'
 import { Overlay } from '../Overlay'
-import { IconX } from '../icons/ToolIcons'
+import { IconPlus, IconX } from '../icons/ToolIcons'
 import { AppPluginsTab } from '../AppPluginsTab'
 import { AppPluginMarketplaceSection } from '../AppPluginMarketplaceSection'
+import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
+import { PluginInstallDialog } from './PluginInstallDialog'
 
 type Pane = 'installed' | 'discover'
 
@@ -20,6 +22,8 @@ export function PluginCenterModal({ open, onClose, initialPane = 'installed' }: 
   const [pane, setPane] = useState<Pane>(initialPane)
   const saveAllRef = useRef<(() => Promise<void>) | null>(null)
   const [saving, setSaving] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
+  const { refresh } = usePluginRegistry()
 
   const save = useCallback(async () => {
     setSaving(true)
@@ -34,7 +38,12 @@ export function PluginCenterModal({ open, onClose, initialPane = 'installed' }: 
     <Overlay variant="globalSettings" ariaLabel="Plugin Center" open={open} onClose={onClose} inertOnExit>
       <div className="modal-header">
         <h3>Plugin Center</h3>
-        <button className="btn" onClick={onClose} style={{ padding: '2px 10px' }} aria-label="Close"><IconX size={14} /></button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button className="btn" onClick={() => setAddOpen(true)} aria-label="Add plugin">
+            <IconPlus size={14} /> Add plugin
+          </button>
+          <button className="btn" onClick={() => { setAddOpen(false); onClose() }} style={{ padding: '2px 10px' }} aria-label="Close"><IconX size={14} /></button>
+        </div>
       </div>
 
       <div className="global-settings-tabs" role="tablist" aria-label="Plugin Center sections">
@@ -72,6 +81,12 @@ export function PluginCenterModal({ open, onClose, initialPane = 'installed' }: 
           </button>
         </div>
       )}
+
+      <PluginInstallDialog
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        onInstalled={refresh}
+      />
     </Overlay>
   )
 }

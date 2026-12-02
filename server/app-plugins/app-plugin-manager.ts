@@ -28,7 +28,7 @@ import { pluginDirInClone } from './marketplace-parser.js'
 import { InProcessRuntimePool } from './runtime-v2/pool.js'
 import { PluginRuntimeError } from './runtime-v2/types.js'
 import { ConfigurationStore } from './configuration-store.js'
-import { diffPermissions, normalisePermissions, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
+import { diffPermissions, normalisePermissions, type NormalisedPermission, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
 import { canTransition, EPHEMERAL_RUNTIME_STATES, type AppPluginClientInfo, type AppPluginRecord, type PluginRuntimeState, type PluginSourceMode, type PluginSourceBase } from '../../shared/app-plugins/runtime-state.js'
 import { isPathInside } from '../../shared/app-plugins/path-security.js'
 import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
@@ -73,6 +73,22 @@ export interface InstallOptions {
    *  marketplace link, which is what a developer editing a plugin wants
    *  (HMR). Pass `true` to force a copy, `false` to force a link. */
   store?: boolean
+}
+
+/** Read-only result of inspecting an install source. `ok` gates install: a
+ *  source whose manifest fails validation must never be installed. */
+export interface PluginInspection {
+  ok: boolean
+  errors: string[]
+  warnings: string[]
+  /** Realpath of the plugin directory, when it resolved. */
+  dir?: string
+  manifest?: PluginManifest
+  /** Normalised permission list the user is being asked to trust. */
+  permissions: NormalisedPermission[]
+  /** Present when a plugin with the same id is already installed — the UI
+   *  warns that installing again updates/replaces it. */
+  existing?: { version: string; enabled: boolean; runtimeState: string }
 }
 
 export interface InstallResult {
@@ -328,6 +344,40 @@ export class AppPluginManager implements AppPluginBroadcaster {
   getRecord(id: string): AppPluginRecord | undefined {
     if (this.disabled) return undefined
     return this.store.get(id)
+  }
+
+  /** Inspect an install source without touching the store or the filesystem
+   *  (beyond reading the manifest). The Add-plugin dialog uses this so the
+   *  user sees what they are trusting before anything is installed. Errors are
+   *  returned, not thrown, so a bad source still renders a useful preview. */
+  async inspect(source: InstallSource): Promise<PluginInspection> {
+    this.guardEnabled()
+    let dir: string | undefined
+    try {
+      dir = (await this.resolveInstallSource(source)).dir
+      const { manifest, validation } = await loadManifest(dir, {
+        hostVersion: this.hostVersion,
+        hostNodeMajor: this.hostNodeMajor,
+      })
+      const existing = this.store.get(manifest.id)
+      return {
+        ok: validation.ok,
+        errors: validation.errors,
+        warnings: validation.warnings,
+        dir,
+        manifest,
+        permissions: validation.permissions,
+        existing: existing
+          ? {
+              version: existing.installedVersion,
+              enabled: existing.enabled,
+              runtimeState: existing.runtimeState,
+            }
+          : undefined,
+      }
+    } catch (err) {
+      return { ok: false, errors: [(err as Error).message], warnings: [], permissions: [], dir }
+    }
   }
 
   async install(source: InstallSource, opts: InstallOptions = {}): Promise<InstallResult> {

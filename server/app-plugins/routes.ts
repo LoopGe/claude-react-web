@@ -13,6 +13,7 @@ import { safeJson, safeJsonOptional } from '../routes/index.js'
 import { validateRelativePath, isPathInside } from '../../shared/app-plugins/path-security.js'
 import type { AppPluginManager } from './app-plugin-manager.js'
 import type { InstallSource } from './app-plugin-manager.js'
+import type { PermissionSpec } from '../../shared/app-plugins/permissions.js'
 
 const ASSET_MAX_BYTES = 1024 * 1024 // 1 MB
 const CLIENT_BUNDLE_MAX_BYTES = 4 * 1024 * 1024 // 4 MB
@@ -35,11 +36,37 @@ export function buildAppPluginRouter(manager: AppPluginManager): Hono {
     return c.json({ plugin: info })
   })
 
+  // Inspect-first install: read the source's manifest and permissions without
+  // landing anything. The UI shows this preview and only then asks for the
+  // explicit trust acknowledgement that /install requires.
+  app.post('/inspect', async (c) => {
+    const body = await safeJson<{ source?: InstallSource }>(c.req)
+    if (!body.source) throw new HttpError(400, 'source is required')
+    if (body.source.type !== 'local') throw new HttpError(400, 'only local-directory inspect is supported')
+    const inspection = await manager.inspect(body.source)
+    return c.json({ inspection })
+  })
+
   app.post('/install', async (c) => {
-    const body = await safeJson<{ source?: InstallSource; confirm?: boolean }>(c.req)
+    const body = await safeJson<{
+      source?: InstallSource
+      consent?: { acceptTrust?: boolean; granted?: PermissionSpec[] }
+    }>(c.req)
     if (!body.source) throw new HttpError(400, 'source is required')
     if (body.source.type !== 'local') throw new HttpError(400, 'only local-directory install is supported in v1')
+    // Trust is explicit: the client must echo the acknowledgement the UI
+    // showed. A missing/false flag is a programming error, not silently
+    // interpreted as consent.
+    if (body.consent?.acceptTrust !== true) {
+      throw new HttpError(400, 'install requires consent: { acceptTrust: true }')
+    }
     const result = await manager.install(body.source)
+    // An explicit grant is a subset chosen by the user; omitted means the
+    // install-wide consent covers every declared permission (existing
+    // semantics). The runtime checker enforces the stored subset.
+    if (Array.isArray(body.consent.granted)) {
+      await manager.setPermissions(result.id, body.consent.granted)
+    }
     return c.json({ result })
   })
 

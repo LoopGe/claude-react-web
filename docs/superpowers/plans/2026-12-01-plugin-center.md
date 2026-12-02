@@ -154,7 +154,10 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
   - 偏差（有意）：overlay union（D5）没有扩一个 `plugin-center` kind——这个入口是全局模态，不锚定某个 panel；塞进 per-panel union 反而要伪造 sessionId。等 Phase 3 做插件 panel 时再按 D5 放宽 union。
   - 偏差（有意）：Claude 插件市场 `MarketplaceTab` 仍留在 Global Settings，等 2d 与 MCP 区一起收进 Plugin Center；本期只搬 App Plugins。
 - 2b **Installed / Discover 两页**（部分完成）：两页分离已落地；bundled 分组 / 第三方分组的卡片语言、每插件设置页（`settingsPages`）分层仍待做。
-- 2c **Add plugin**：inspect-first 对话框（D7）：git URL / 本地路径 → 展示 manifest 要点 + 权限清单 + 长描述 → 信任告知（全信任语义的原话，不能写成「沙箱内运行」）→ 安装日志 → 失败回滚 → 「立即启用」。
+- 2c **Add plugin**（已完成）：`PluginCenter` 头部的 Add plugin 打开 inspect-first 对话框（`src/components/PluginCenter/PluginInstallDialog.tsx`）：本地目录路径 / Browse → `POST /app-plugins/inspect` 只读预览（manifest 名称/id/版本/描述、权限清单含 scope、贡献点计数、warnings/errors、已安装同 id 提示）→ 全信任告知（「run inside the app process with full trust … without a sandbox」，不含「沙箱内运行」字样）→ `POST /app-plugins/install` 必须带 `consent:{acceptTrust:true}`（缺省 400）→ 安装日志 → 「Enable after install」立即启用 → registry refresh，不重启即出现在 Installed。
+  - 安装输入框从 `AppPluginsTab` 移除（避免两条安装路径），安装入口只在 Plugin Center。
+  - 偏差（有意）：本期只支持本地目录。git URL 需要 clone 流程与来源记录，服务端 `InstallSource` 目前没有 git 分支，硬加一个「git URL」输入框会假装支持；等 clone/来源能力落地再补。
+  - 偏差（有意）：granted 子集能力已在 REST 落地（`consent.granted`），但对话框只走全量声明授权，不做逐项勾选；逐项授权 UI 留到权限清单交互设计确定后。
 - 2d **Claude 市场与 MCP 区**：复用同一套行/卡片语言，操作仍走各自路由；`MarketplaceUpdateButton` 的「Update = sync upstream」语义保持。
 - 2e **接线 `PluginContributionSlot`**：`chat.header`、`chat.composer`、`sidebar.footer` 三处真正挂上（今天是死代码）。顺带把 `sidebar.footer` 的样式与 `statusIndicators` 的角落位置定死（系统插件与插件贡献在同一角落，谁在上谁在下要有确定规则）。
 

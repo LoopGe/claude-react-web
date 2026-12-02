@@ -33,4 +33,11 @@ describe('PluginCenterModal', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])
     expect(onClose).toHaveBeenCalled()
   })
+
+  it('opens the inspect-first Add plugin dialog', () => {
+    render(<PluginCenterModal open onClose={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }))
+    expect(screen.getByRole('heading', { name: 'Add plugin' })).toBeTruthy()
+    expect(screen.getByLabelText('Plugin source path')).toBeTruthy()
+  })
 })

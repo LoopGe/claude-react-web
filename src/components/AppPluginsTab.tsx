@@ -1,23 +1,22 @@
-// App Plugins management tab — mounted as a lazy tab in GlobalSettingsModal.
+// App Plugins management tab — rendered inside the Plugin Center's Installed
+// pane.
 //
-// Lists installed plugins with runtime state, lets the user install from a
-// local development directory, enable/disable/uninstall, and view/adjust
-// permissions + configuration. This is the "Mod" surface, deliberately
-// separate from the Claude Plugin Marketplace (which extends the agent, not
-// the app shell).
+// Lists installed plugins with runtime state, lets the user
+// enable/disable/uninstall, and view/adjust permissions + configuration.
+// Installing is the Plugin Center's own inspect-first dialog (Add plugin), so
+// this surface stays read/manage-only. This is the "Mod" surface,
+// deliberately separate from the Claude Plugin Marketplace (which extends the
+// agent, not the app shell).
 //
 // All mutations go through REST; the WS snapshot in PluginRegistryProvider
 // keeps the list in sync across tabs without a manual refetch.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
-import { createPortal } from 'react-dom'
 import { api, apiRequest } from '../hooks/useApi'
 import { usePluginRegistry } from '../app-plugins/usePluginRegistry'
 import { StatusBadge } from './StatusBadge'
 import { getAppPluginRowStatus } from '../utils/app-plugin-status'
 import { AppPluginMarketplaceSection } from './AppPluginMarketplaceSection'
-import { DirectoryPicker } from './DirectoryPicker'
-import { IconFolder } from './icons/ToolIcons'
 import { HoverHint } from './HoverHint'
 import type { AppPluginClientInfo } from '../../shared/app-plugins/runtime-state.js'
 import type { NormalisedPermission, AppPluginPermission, PermissionSpec } from '../../shared/app-plugins/permissions.js'
@@ -28,8 +27,6 @@ import type { PluginConfigurationProperty } from '../../shared/app-plugins/contr
  *  Center renders discovery as its own tab and turns it off here. */
 export function AppPluginsTab({ saveAllRef, showMarketplace = true }: { saveAllRef?: MutableRefObject<(() => Promise<void>) | null>; showMarketplace?: boolean } = {}) {
   const { plugins, refresh } = usePluginRegistry()
-  const [installPath, setInstallPath] = useState('')
-  const [showDirPicker, setShowDirPicker] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -62,25 +59,6 @@ export function AppPluginsTab({ saveAllRef, showMarketplace = true }: { saveAllR
     }).catch(() => {})
     return () => { alive = false }
   }, [])
-
-  const install = useCallback(async () => {
-    const path = installPath.trim()
-    if (!path) return
-    setBusy(true); setError(null)
-    try {
-      await api.post('/app-plugins/install', { source: { type: 'local', path } })
-      setInstallPath('')
-      await refresh()
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }, [installPath, refresh])
-
-  const installFromPath = useCallback(async (path: string) => {
-    setBusy(true); setError(null)
-    try {
-      await api.post('/app-plugins/install', { source: { type: 'local', path } })
-      await refresh()
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }, [refresh])
 
   const enable = useCallback(async (id: string) => {
     setBusy(true); setError(null)
@@ -115,41 +93,7 @@ export function AppPluginsTab({ saveAllRef, showMarketplace = true }: { saveAllR
           <span className="settings-group-desc">File status reflects the last validation. Running means activation was confirmed by the host, not a live process heartbeat.</span>
         </div>
         <div className="settings-group-body">
-          <div className="app-plugins-install">
-            <input
-              className="input"
-              type="text"
-              placeholder="Local plugin directory path…"
-              value={installPath}
-              onChange={(e) => setInstallPath(e.target.value)}
-              aria-label="Plugin directory path"
-            />
-            <HoverHint label="Browse" side="top">
-              <button className="btn" onClick={() => setShowDirPicker(true)} disabled={busy}>
-                <IconFolder size={14} /> Browse
-              </button>
-            </HoverHint>
-            <button className="btn btn-primary" disabled={busy || !installPath.trim()} onClick={install}>
-              {busy ? 'Installing…' : 'Install'}
-            </button>
-          </div>
-
           {error && <div className="modal-error">{error}</div>}
-
-          {showDirPicker && createPortal(
-            <DirectoryPicker
-              title="Pick a plugin folder"
-              selectLabel="Install this folder"
-              footerHint="Select a folder that contains crw-plugin.json"
-              onPick={(path) => {
-                setInstallPath(path)
-                setShowDirPicker(false)
-                void installFromPath(path)
-              }}
-              onClose={() => setShowDirPicker(false)}
-            />,
-            document.body,
-          )}
 
           <ul className="app-plugins-list">
             {plugins.length === 0 && <li className="app-plugins-empty">No app plugins installed.</li>}
