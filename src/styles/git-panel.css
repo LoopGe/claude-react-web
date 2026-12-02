@@ -35,6 +35,15 @@
   flex-direction: column;
   overflow: hidden;
 }
+/* Runtime-v2 plugin panels get the same card chrome as the core Git panel;
+   the plugin's own DOM fills the body and owns its header/scroll region. */
+.git-overlay > .git-panel.plugin-panel-host {
+  height: min(72vh, 720px);
+}
+.plugin-panel-host > .gitp-root {
+  flex: 1;
+  min-height: 0;
+}
 
 /* Scroll region between the pinned header/filter and the commit footer.
    The overlay scrollbar (setPanelOs) attaches here, not to the panel. */

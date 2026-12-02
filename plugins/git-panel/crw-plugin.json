@@ -1,0 +1,21 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "git-panel.claude-react-web",
+  "name": "Git Panel",
+  "description": "Session-scoped Git workbench as a client-only plugin. Uses the same GitGateway HTTP API as the core panel, so it works even when the git-tools agent plugin is disabled.",
+  "version": "0.1.0",
+  "publisher": "claude-react-web",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },
+  "runtime": { "client": "dist/client.mjs" },
+  "permissions": [],
+  "contributes": {
+    "panels": [
+      { "id": "git", "title": "Git", "icon": "git", "location": "chat.overlay", "order": 10 }
+    ],
+    "headerChips": [
+      { "id": "git", "title": "Git", "panelId": "git", "icon": "git", "when": "session.active == true" }
+    ]
+  }
+}

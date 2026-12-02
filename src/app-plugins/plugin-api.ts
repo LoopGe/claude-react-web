@@ -8,6 +8,8 @@
 
 import type { PluginCommandContext } from '../../shared/app-plugins/command-context.js'
 import type { PluginCommandResult } from '../../shared/app-plugins/command-result.js'
+import type { PluginPanelMount } from './panel-registry'
+import { pluginPanelRegistry } from './panel-registry'
 
 export interface PluginClientHostApi {
   readonly pluginId: string
@@ -17,6 +19,9 @@ export interface PluginClientHostApi {
    *  invocationId. */
   executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
+  /** Register the DOM surface for a panel declared in the manifest's
+   *  `contributes.panels`. Returns an idempotent disposer. */
+  registerPanel(panelId: string, mount: PluginPanelMount): () => void
 }
 
 export interface PluginApiOptions {
@@ -72,6 +77,9 @@ export function createPluginHostApi(
     },
     log(level, message) {
       log[level](`[plugin:${pluginId}] ${message}`)
+    },
+    registerPanel(panelId, mount) {
+      return pluginPanelRegistry.register(pluginId, panelId, mount)
     },
   }
 }

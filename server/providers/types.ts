@@ -440,6 +440,10 @@ export interface ProviderCapabilities {
   supportsStructuredOutput: boolean
   supportsReadFile: boolean
   supportsSubagentTranscripts: boolean
+  /** Native session-log adoption from a foreign CLI transcript. Only the
+   *  native provider owns this format; the host gates adoption on this
+   *  capability instead of comparing provider names. */
+  supportsTranscriptAdoption?: boolean
   /** Live stdout/stderr tail of a running background shell / monitor. False
    *  (claude) — the CLI's own task output is a post-hoc, decimated read, so
    *  the panel shows the terminal result only. */

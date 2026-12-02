@@ -15,7 +15,7 @@
 // child (stdio-server.mjs fixture), both route calls through it, deleting one
 // session keeps it alive for the survivor, and deleting the last reaps it.
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync } from 'node:fs'
@@ -34,6 +34,9 @@ import type { CanonicalEvent } from './canonical.js'
 import type { NativeMcpServerConfig } from './mcp/connections.js'
 import { childIdentity, sharingKey } from './mcp/shared-record.js'
 import type { SharedRegistry } from './mcp/shared-registry.js'
+import { activate } from '../../../plugins/git-tools/dist/service.mjs'
+import { defineTool, toolServerRegistry } from '../../tool-servers/registry.js'
+import type { PluginToolDefinition, PluginToolServerLease } from '../../tool-servers/types.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -189,6 +192,55 @@ function toolResultsOf(request: StreamRequest): CapturedToolResult[] {
 const managers: SessionManager[] = []
 const sessionIds: Array<{ sm: SessionManager; id: string }> = []
 const dirs: string[] = []
+let gitToolsLease: PluginToolServerLease | undefined
+
+beforeAll(async () => {
+  await activate({
+    tools: {
+      z: z as never,
+      defineTool,
+      register: (serverId: string, provider: { tools: PluginToolDefinition[] }) => {
+        gitToolsLease = toolServerRegistry.register({
+          serverId,
+          pluginId: 'git-tools.claude-react-web',
+          source: 'bundled',
+          title: 'Git',
+          description: 'Git tools',
+          defaultEnabled: true,
+          requiresCwd: true,
+          tools: provider.tools,
+          createContext: ({ sessionId, signal, toolCallId }) => ({
+            pluginId: 'git-tools.claude-react-web',
+            sessionId,
+            cwd: '/repo',
+            toolCallId,
+            signal,
+            log: { info() {}, warn() {}, error() {}, debug() {} },
+            git: {
+              status: async () => ({
+                isRepo: true,
+                branch: 'main',
+                staged: [],
+                unstaged: [],
+                untracked: [],
+              }),
+            } as never,
+            ai: { request: async () => ({ text: '' }) } as never,
+            storage: {} as never,
+            secrets: {} as never,
+            config: { get: async () => ({}) } as never,
+            workspace: {} as never,
+            session: {} as never,
+            network: { fetch } as never,
+          }),
+        })
+        return gitToolsLease
+      },
+    },
+  })
+})
+
+afterAll(() => gitToolsLease?.dispose())
 
 afterEach(async () => {
   for (const { sm, id } of sessionIds) {

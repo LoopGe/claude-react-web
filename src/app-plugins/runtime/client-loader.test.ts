@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ClientPluginRuntimeLoader } from './client-loader'
+import { pluginPanelRegistry } from '../panel-registry'
 
 function bundleFetch(code = 'export default { activate() {} }'): typeof fetch {
   return (async () => new Response(code, { status: 200, headers: { 'Content-Type': 'text/javascript' } })) as typeof fetch
@@ -61,10 +62,12 @@ describe('ClientPluginRuntimeLoader', () => {
       importBundle: async () => ({ default: { activate() {}, deactivate } }),
     })
     await loader.activate({ id: 'p', version: '1' })
+    pluginPanelRegistry.register('p', 'git', () => {})
     await loader.deactivate('p')
     await loader.deactivate('p')
     expect(deactivate).toHaveBeenCalledTimes(1)
     expect(loader.isActive('p')).toBe(false)
+    expect(pluginPanelRegistry.get('p', 'git')).toBeNull()
   })
 
   it('tears down a runtime whose activate() finished after a deactivate landed', async () => {

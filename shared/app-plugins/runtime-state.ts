@@ -152,6 +152,9 @@ export interface AppPluginClientInfo {
   bundled?: boolean
   /** Whether the host considers this version compatible. */
   compatible: boolean
+  /** True when the manifest ships a `runtime.client` bundle. The client
+   *  bootstrap uses this to avoid probing service-only plugins. */
+  hasClientRuntime?: boolean
   /** Where the installed FILES live. `legacy` / `dev-linked` mean the runtime
    *  still reads the author's directory, so the UI can offer "move to store"
    *  (a same-version reinstall with `store: true`). */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createPluginHostApi } from './plugin-api'
+import { pluginPanelRegistry } from './panel-registry'
 
 describe('createPluginHostApi', () => {
   it('POSTs a global context with the qualified command id and unwraps the result', async () => {
@@ -39,5 +40,14 @@ describe('createPluginHostApi', () => {
       })) as unknown as typeof fetch
     const api = createPluginHostApi('com.example.ui', '1.0.0', { fetcher })
     await expect(api.executeCommand('run')).rejects.toThrow('permission denied: network')
+  })
+
+  it('registers a panel scoped to this plugin and returns a disposer', () => {
+    const mount = () => {}
+    const api = createPluginHostApi('com.example.ui', '1.0.0')
+    const dispose = api.registerPanel('git', mount)
+    expect(pluginPanelRegistry.get('com.example.ui', 'git')).toBe(mount)
+    dispose()
+    expect(pluginPanelRegistry.get('com.example.ui', 'git')).toBeNull()
   })
 })

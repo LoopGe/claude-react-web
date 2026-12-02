@@ -30,6 +30,12 @@
       "dir": "claude-adoption",
       "description": "List and import existing Claude CLI transcripts into native sessions. The CLI files are read-only.",
       "version": "1.0.0"
+    },
+    {
+      "name": "git-panel",
+      "dir": "git-panel",
+      "description": "Session-scoped Git workbench as a client-only plugin. Shares the core GitGateway HTTP API and works independently of git-tools.",
+      "version": "0.1.0"
     }
   ]
 }
