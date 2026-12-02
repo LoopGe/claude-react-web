@@ -33,7 +33,12 @@ jobs:
         run: npm run verify:agent-notes
 
       - name: Test
-        run: npm test
+        run: |
+          set +e
+          npm test 2>&1 | tee /tmp/test.log
+          code=${PIPESTATUS[0]}
+          grep -E '^ (FAIL|❯)|Tests  |Test Files  ' /tmp/test.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done
+          exit $code
 
       - name: Build
         run: npm run build
