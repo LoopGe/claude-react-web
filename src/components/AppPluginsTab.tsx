@@ -501,7 +501,7 @@ function ContributionsSection({ plugin }: { plugin: AppPluginClientInfo }) {
   const c = plugin.contributions
   const empty = c.commands.length === 0 && c.contextMenus.length === 0 && c.actions.length === 0
     && c.panels.length === 0 && c.headerChips.length === 0 && c.statusIndicators.length === 0
-    && c.widgets.length === 0 && c.settingsPages.length === 0
+    && c.widgets.length === 0 && c.settingsPages.length === 0 && c.toolServers.length === 0
   return (
     <div className="app-plugins-contribs">
       <h4>Contributions</h4>
@@ -517,6 +517,13 @@ function ContributionsSection({ plugin }: { plugin: AppPluginClientInfo }) {
           {c.statusIndicators.map((s) => <li key={s.id}>status indicator: <code>{s.id}</code> — {s.asset}</li>)}
           {c.widgets.map((w) => <li key={w.id}>widget: <code>{w.id}</code> @ {w.location}</li>)}
           {c.settingsPages.map((s) => <li key={s.id}>settings page: <code>{s.id}</code> — {s.title}</li>)}
+          {c.toolServers.map((s) => (
+            <li key={s.id}>
+              tool server: <code>{s.id}</code> — {s.title}
+              {s.requiresCwd ? ' (requires cwd)' : ''}
+              {s.defaultEnabled ? ' (default on)' : ''}
+            </li>
+          ))}
         </ul>
       )}
       {c.diagnostics.length > 0 && (

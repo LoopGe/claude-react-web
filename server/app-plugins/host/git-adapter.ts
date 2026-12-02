@@ -1,31 +1,38 @@
-// Git adapter — read-only git access scoped to a session's cwd.
+// Git Host API adapter.
 //
-// Every call goes through server/git.ts's exported safe functions (never
-// `runGit`, which is private; never a shell). Paths are validated by
-// `validateRepoRelativePath` (rejects absolute + `..`, prefixes `--`). The
-// adapter only exposes read ops in v1; git.write is declared as a permission
-// but the host API surface for writes is deferred.
+// Read/write access is scoped to a session's cwd. Every call goes through
+// GitGateway, which resolves cwd from the session id, asserts the plugin's
+// permission (including per-operation allowlists), applies the confirm policy,
+// serializes writes per repo, and emits one post-write snapshot event.
+//
+// No raw `runGit` is exposed. The legacy read(op) method remains as a
+// compatibility shim for existing plugins while `forSession` is the new API.
 
-import { getStatus, getDiff, getLog, validateRepoRelativePath } from '../../git.js'
 import type { PermissionChecker } from '../permission-manager.js'
+import type { GitGateway } from '../../git/gateway.js'
+import type { SessionGitApi } from '../../../shared/git-api.js'
 
 export class GitAdapter {
-  constructor(private readonly perm: PermissionChecker) {}
+  constructor(
+    private readonly checker: PermissionChecker,
+    private readonly gateway: GitGateway,
+    private readonly pluginId: string,
+  ) {}
 
-  async read(op: 'status' | 'diff' | 'log', cwd: string, params?: { path?: string; limit?: number }): Promise<unknown> {
-    // The host-api resolves `cwd` from the session the plugin named; the
-    // adapter itself only needs the cwd + op. Read-only in v1.
-    this.perm.assert('git.read')
-    if (!cwd) throw new Error('git.read requires a cwd')
+  forSession(sessionId: string): SessionGitApi {
+    return this.gateway.forPlugin(sessionId, this.pluginId, this.checker)
+  }
+
+  /** @deprecated compatibility shim; new plugins use forSession(sessionId). */
+  async read(op: 'status' | 'diff' | 'log', sessionId: string, params?: { path?: string; limit?: number }): Promise<unknown> {
+    const git = this.forSession(sessionId)
     switch (op) {
       case 'status':
-        return getStatus(cwd)
-      case 'diff': {
-        const path = params?.path ? validateRepoRelativePath(params.path) : undefined
-        return getDiff(cwd, path ?? '', false)
-      }
+        return git.status()
+      case 'diff':
+        return git.diff({ path: params?.path ?? '', staged: false })
       case 'log':
-        return getLog(cwd, params?.limit ?? 20)
+        return git.log({ limit: params?.limit ?? 20 })
     }
   }
 }

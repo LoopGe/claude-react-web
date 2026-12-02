@@ -19,6 +19,7 @@ function withIndicator(order?: number, asset = 'working.gif'): ResolvedPluginCon
     headerChips: [],
     transcriptImporters: [],
     settingsPages: [],
+    toolServers: [],
     diagnostics: [],
   }
 }

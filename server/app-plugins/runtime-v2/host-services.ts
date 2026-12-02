@@ -17,6 +17,7 @@ import { ConfigurationStore } from '../configuration-store.js'
 import { NetworkBroker } from '../host/network-broker.js'
 import { AiBroker } from '../host/ai-broker.js'
 import { GitAdapter } from '../host/git-adapter.js'
+import { GitGateway } from '../../git/gateway.js'
 import { WorkspaceAdapter } from '../host/workspace-adapter.js'
 import type { SessionManager } from '../../session-manager.js'
 import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
@@ -35,9 +36,9 @@ export interface HostServiceInput {
 }
 
 export interface HostServiceBundle {
-  /** Services minus `commands` / `widgets`, which the pool supplies per
-   *  activation (they need the plugin's declared contributions). */
-  services: Omit<PluginCtx, 'commands' | 'widgets'>
+  /** Services minus `commands` / `widgets` / `tools`, which the pool supplies
+   *  per activation (they need the plugin's declared contributions). */
+  services: Omit<PluginCtx, 'commands' | 'widgets' | 'tools'>
   checker: PermissionChecker
 }
 
@@ -48,7 +49,13 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
   const config = new ConfigurationStore(input.pluginId, input.dataDir)
   const network = new NetworkBroker(checker)
   const ai = new AiBroker(checker, (id) => input.sm.auxTargetFor(id, 'pluginAi'))
-  const git = new GitAdapter(checker)
+  const gateway = new GitGateway({
+    sessions: input.sm,
+    changeSink: {
+      publish: (event) => input.sm.broadcastGitStatusChanged(event.sessionId, { snapshot: event.snapshot }),
+    },
+  })
+  const git = new GitAdapter(checker, gateway, input.pluginId)
   const workspace = new WorkspaceAdapter(checker)
   const pluginLog = createLogger(`plugin:${input.pluginId}`)
 
@@ -64,7 +71,7 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
     else pluginLog[level](message)
   }
 
-  const services: Omit<PluginCtx, 'commands' | 'widgets'> = {
+  const services: Omit<PluginCtx, 'commands' | 'widgets' | 'tools'> = {
     pluginId: input.pluginId,
     dataDir: input.dataDir,
     log: {
@@ -144,7 +151,8 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
       write: async (sessionId, path, content) => workspace.write(cwdOf(sessionId), path, content),
     },
     git: {
-      read: async (sessionId, op, opts) => git.read(op, cwdOf(sessionId), opts),
+      forSession: (sessionId, _opts) => git.forSession(sessionId),
+      read: async (sessionId, op, opts) => git.read(op, sessionId, opts),
     },
     network: {
       fetch: async (params) => {

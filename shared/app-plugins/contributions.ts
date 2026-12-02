@@ -203,6 +203,18 @@ export interface PluginSettingsPageContribution {
   order?: number
 }
 
+/** An in-process MCP tool server contributed by a service plugin. `id` is a
+ *  global MCP server name, not a UI local id: bundled plugins may keep a short
+ *  name (git-tools) for FQN compatibility, third-party plugins must prefix it
+ *  with their publisher/plugin scope. */
+export interface PluginToolServerContribution {
+  id: string
+  title: string
+  description?: string
+  defaultEnabled: boolean
+  requiresCwd: boolean
+}
+
 // ── Aggregate ────────────────────────────────────────────────────────
 
 export interface PluginContributions {
@@ -216,6 +228,7 @@ export interface PluginContributions {
   headerChips?: PluginHeaderChipContribution[]
   transcriptImporters?: PluginTranscriptImporterContribution[]
   settingsPages?: PluginSettingsPageContribution[]
+  toolServers?: PluginToolServerContribution[]
 }
 
 /** A plugin's contributions after manifest validation, with `when` clauses
@@ -233,6 +246,7 @@ export interface ResolvedPluginContributions {
   headerChips: PluginHeaderChipContribution[]
   transcriptImporters: PluginTranscriptImporterContribution[]
   settingsPages: PluginSettingsPageContribution[]
+  toolServers: PluginToolServerContribution[]
   /** Contribution-level diagnostics (unknown location, duplicate id, etc.)
    *  that did not block registration. Surfaced in the management UI. */
   diagnostics: string[]

@@ -1,0 +1,1164 @@
+# Git 能力层与 Tool Provider 插件架构
+
+> 状态：Phase A–E 已实现；Phase F（GitPanel 抽取）与 Phase G（开发者 SDK）待做
+> 日期：2026-12-02
+> 范围：Git 服务拆分、完整 Host API、通用 Tool Provider 插件、`git-tools` 插件化、GitPanel 独立化
+> 非目标：把 Git 执行本身搬进插件；给插件暴露 `runGit`；本期实现所有代码
+>
+> 边界：本设计覆盖现有核心 Git 能力面（`server/git.ts` + Git HTTP 路由）。核心尚未实现的 `merge` / `rebase` / branch delete 等 verb 不凭空新增；后续按同一 operation registry 扩展，不需要改插件 API 形状。
+
+## 0. 核心结论
+
+1. **Git 执行留在核心，插件只提供工具面。**
+   `server/git.ts` 拆成 `GitService`（纯领域层）和 `GitGateway`（会话/权限/确认/广播编排层），但不把 Git 执行搬进插件。GitPanel、HTTP、Agent 工具、第三方插件全部复用同一套服务。
+
+2. **`git-tools` 变成 bundled Tool Provider 插件，不再是静态 first-party 注册。**
+   插件 id 为 `git-tools.claude-react-web`，贡献的 MCP server id 继续叫 `git-tools`，因此 `mcp__git-tools__git_status` 等 FQN 完全不变。
+
+3. **GitPanel 是独立的 client-only UI 插件。**
+   `git-panel.claude-react-web` 只消费 session-scoped HTTP API，不依赖 `git-tools`；禁用 `git-tools` 后面板照常工作，禁用 GitPanel 后 Agent 的 Git 工具照常工作。
+
+4. **Host API 不是“补 11 个写操作”，而是完整 Git 能力面。**
+   所有现有 `server/git.ts` 的用户级能力都进入 `SessionGitApi`，按 read / index / commit / stash / branch / sync / worktree 分组，方法级类型、统一错误、统一 operation 元数据。
+
+5. **权限、确认、广播、MCP 注解、审计由同一份 operation registry 派生。**
+   不再允许 HTTP 路由、`app-tools.ts`、GitAdapter 各写一套 stage/commit 规则。加一个 Git 操作只改一处元数据，所有面自动获得权限、确认和刷新行为。
+
+6. **Tool Provider 是通用插件能力，不是 Git 特例。**
+   任何 service 插件都可以通过 `ctx.tools.register()` 贡献一个或多个 MCP tool server；`git-tools` 只是第一个 bundled 使用者。
+
+7. **Tool Provider 生命周期用 lease 管理，失败关闭。**
+   插件禁用、卸载、激活竞态、HMR 重载时，旧 tool server 立即失效；即使 SDK 侧还留着旧 server 对象，handler 也会拒绝执行。
+
+8. **开发者体验是一等目标。**
+   提供 `@claude-react-web/plugin-api`、`plugin-testkit`、脚手架、manifest JSON Schema、完整示例和 Plugin Center 诊断面板。
+
+---
+
+## 1. 为什么这样分层
+
+### 1.1 Git 执行不能搬进插件
+
+`server/git.ts` 不只服务 Agent 工具，还被这些核心路径使用：
+
+- session 生命周期：worktree 创建/清理、`tryCaptureGitHead`、`tryCaptureRepoRoot`
+- HTTP：`/api/git/*` 与 `/api/sessions/:id/git/*`
+- native provider：worktree port、repo root 探测
+- snapshot/shadow-git：底层 `runGit`
+- first-party git tools：当前 `app-tools.ts`
+
+如果把 Git 执行搬进 `git-tools` 插件，会出现：
+
+- GitPanel 依赖 `git-tools` 才能工作，违背独立启停；
+- HTTP 路由和 session 生命周期要跨插件调用，核心启动顺序变复杂；
+- 两套 Git 实现或一个“插件必须存在”的隐性核心依赖；
+- 插件的 `process.execute` 权限与 Git 安全边界混在一起。
+
+因此拆分的是**服务层与传输层**，不是把服务所有权交给插件：
+
+```text
+GitPanel (client) ──HTTP──┐
+Agent ──MCP── git-tools ──┼── GitGateway ── GitService ── git executable
+第三方插件 ──ctx.git──────┘
+```
+
+### 1.2 Tool Provider 是“能力面插件”，不是“服务插件”
+
+`git-tools` 插件不实现 Git，它只做三件事：
+
+1. 声明一个 MCP tool server（`git-tools`）；
+2. 定义工具名、schema、注解和 handler；
+3. handler 调用 `ctx.git`（已绑定 session 的 Host API）。
+
+这样 `git-tools` 可以独立启停、独立安装、独立做权限同意，而 Git 服务仍然是核心不变量。
+
+---
+
+## 2. 目标分层
+
+### 2.1 服务端分层
+
+```text
+server/git/
+  exec.ts          # isGitAvailable / runGit / trimGitErrorOutput，核心私有
+  errors.ts        # GitError + 错误码
+  service.ts       # 纯领域操作，不依赖 Hono / HttpError / SessionManager
+  operations.ts    # operation id → service method / 权限 / 确认 / 刷新范围
+  locks.ts         # 按 repo 串行化写操作
+  gateway.ts       # session 绑定、权限、确认、审计、写锁、广播
+  index.ts
+server/git.ts      # 兼容 facade，逐步 re-export server/git/index.ts
+```
+
+`GitService` 的约束：
+
+- 入参只接受 repo cwd + 已校验的领域参数；不接收 session、plugin、HTTP 对象；
+- 抛 `GitError`，不抛 `HttpError`；
+- 不调用 `broadcastGitStatusChanged`，不做权限判断，不做 `confirm` 判断；
+- 不导出 `runGit` 给插件；`runGit` 只允许核心内部模块使用；
+- 保留现有 `validateRepoRelativePath`、`validateBranchName`、commit message 上限、路径数量上限等安全行为。
+
+`GitGateway` 的职责：
+
+- 从 `sessionId` 解析 `cwd`，插件不能自己传 cwd；
+- 按 principal 做权限断言；
+- 按 operation 元数据做 confirm 断言；
+- 写操作进入 `GitWriteQueue`；
+- 写成功后按 `refresh` 范围抓 snapshot；
+- 调 `GitChangeSink` 广播；
+- 写审计事件；
+- 把 `GitError` 返回给 surface adapter，由 HTTP/MCP 各自映射。
+
+### 2.2 传输面
+
+| Surface | 入口 | 权限来源 | 确认来源 |
+|---|---|---|---|
+| GitPanel / HTTP | `/api/sessions/:id/git/*` | 应用登录态 | 请求体 `confirm: true` |
+| Agent MCP | `mcp__git-tools__*` | 插件 `git.*` 权限 + MCP `canUseTool` | MCP 工具审批；handler 内显式 `confirm` |
+| 第三方插件 | `ctx.git.forSession(id)` | manifest `git.*` operations allowlist | 方法参数 `confirm` |
+| 旧 HTTP read | `/api/git/*?cwd=` | 应用登录态 | 无（只读） |
+
+GitPanel 不走 `ctx.git`：client 插件没有 server `PluginCtx`。它走 session-scoped HTTP，并由 `@claude-react-web/plugin-client` 提供 typed client。
+
+---
+
+## 3. 完整 Git Host API
+
+### 3.1 开发者看到的形态
+
+```ts
+const git = ctx.git.forSession(sessionId)
+
+const status = await git.status()
+await git.stage({ paths: ['src/App.tsx'] })
+await git.commit({ message: 'fix: composer slot' })
+await git.branchCreate({ name: 'feat/git-panel', checkout: true })
+```
+
+Tool provider 的 handler 不需要自己 `forSession`，调用上下文已经绑定：
+
+```ts
+async handler(args, ctx) {
+  const r = await ctx.git.stage({ paths: args.paths })
+  return ok(`staged ${args.paths.length} file(s)`, r.snapshot)
+}
+```
+
+设计要点：
+
+- **session-bound façade**：`forSession(sessionId)` 之后每个方法不再重复传 session；
+- **方法级类型**：不再用 `read(sessionId, op: 'status'|'diff'|'log')` 这种字符串 union；
+- **统一对象参数**：所有方法用 object 参数，便于扩展可选字段；
+- **统一返回**：读返回 DTO，写返回 `{ data, snapshot }`；
+- **统一取消**：每个方法接受 `{ signal?: AbortSignal }`；
+- **不暴露 cwd**：插件不能指定 repo 路径，只能指定 repo-relative path；唯一例外是 `worktreeCreate` / `worktreeRemove` 的 worktree 路径，它由 `WorktreePathPolicy` 限制在允许根目录内，不能指向任意磁盘位置。
+
+### 3.2 API 清单
+
+#### Read
+
+```ts
+interface SessionGitReadApi {
+  probe(opts?): Promise<GitRepoProbe | null>
+  status(opts?): Promise<GitStatusResponse>
+  snapshot(opts?): Promise<GitSnapshotPayload>
+
+  diff(params: { path: string; staged?: boolean; full?: boolean }, opts?)
+  stagedDiff(opts?)
+  diffRange(params: { from: string; to: string; mergeBase?: boolean }, opts?)
+  diffRangeFile(params: { from: string; to: string; path: string; mergeBase?: boolean; full?: boolean }, opts?)
+
+  log(params?: { limit?: number }, opts?)
+  commitFiles(params: { hash: string }, opts?)
+  commitDiffFile(params: { hash: string; path: string; full?: boolean }, opts?)
+
+  branches(opts?)
+  branchExists(params: { name: string }, opts?)
+  stashes(opts?)
+  worktrees(opts?)
+}
+```
+
+#### Write
+
+```ts
+interface SessionGitWriteApi {
+  stage(params: { paths: string[] }, opts?)
+  unstage(params: { paths: string[] }, opts?)
+
+  discard(params: {
+    paths: string[]
+    untracked?: boolean
+    confirm: true
+  }, opts?)
+
+  commit(params: {
+    message: string
+    amend?: boolean
+    confirm?: true          // amend === true 时必填
+  }, opts?)
+
+  abortMerge(params: { confirm: true }, opts?)
+  abortRebase(params: { confirm: true }, opts?)
+
+  stashCreate(params: { message?: string; includeUntracked?: boolean }, opts?)
+  stashPop(params: { index?: number }, opts?)
+  stashDrop(params: { index: number; confirm: true }, opts?)
+
+  branchCreate(params: {
+    name: string
+    checkout?: boolean
+    autoStash?: boolean
+  }, opts?)
+
+  checkoutBranch(params: {
+    name: string
+    autoStash?: boolean
+  }, opts?)
+
+  pull(opts?)
+  push(params: { force?: boolean; confirm?: true }, opts?)
+
+  worktreeCreate(params: {
+    path: string
+    branch: string
+    baseRef: string
+    newBranch: boolean
+  }, opts?)
+
+  worktreeRemove(params: { path: string; confirm: true }, opts?)
+  worktreePrune(params: { confirm: true }, opts?)
+}
+```
+
+`commit-message` 不在 `SessionGitApi` 里。它是 AI 生成能力（`server/commit-message.ts`），不是 Git 领域操作，继续作为 HTTP route 的独立端点。
+
+### 3.3 操作元数据
+
+`shared/git-api.ts` 维护唯一 operation registry：
+
+```ts
+type GitOperationId =
+  | 'probe' | 'status' | 'snapshot'
+  | 'diff' | 'staged-diff' | 'diff-range' | 'diff-range-file'
+  | 'log' | 'commit-files' | 'commit-diff-file'
+  | 'branches' | 'branch-exists' | 'stashes' | 'worktrees'
+  | 'stage' | 'unstage' | 'discard'
+  | 'commit' | 'amend'
+  | 'abort-merge' | 'abort-rebase'
+  | 'stash-create' | 'stash-pop' | 'stash-drop'
+  | 'branch-create' | 'checkout'
+  | 'pull' | 'push' | 'force-push'
+  | 'worktree-create' | 'worktree-remove' | 'worktree-prune'
+
+interface GitOperationSpec {
+  id: GitOperationId
+  permission: 'git.read' | 'git.write' | 'git.sync'
+  risk: 'read' | 'mutate' | 'destructive' | 'network'
+  confirm: boolean | ((input: unknown) => boolean)
+  refresh: Array<'status' | 'branches' | 'stashes' | 'worktrees'>
+  lock: 'none' | 'repo'
+  timeoutMs: number
+}
+```
+
+同一份 registry 派生：
+
+- HTTP route 的 `confirm` 校验与 400 错误；
+- `ctx.git` 的权限 op 断言；
+- MCP tool 的 `readOnlyHint` / `destructiveHint` 建议；
+- 写后刷新范围与广播快照；
+- 审计事件字段；
+- 测试中的“每个 operation 都被覆盖”清单。
+
+### 3.4 操作矩阵（review 结论）
+
+| Operation | Permission | Confirm | Refresh | 关键行为 |
+|---|---|---|---|---|
+| `probe` | `git.read` | 否 | 无 | 非 repo 返回 null，不抛错 |
+| `status` | `git.read` | 否 | 无 | 非 repo 返回 `{ isRepo: false }` |
+| `snapshot` | `git.read` | 否 | 无 | status + branches + stashes |
+| `diff` / `staged-diff` | `git.read` | 否 | 无 | path 必须 repo-relative；`full` 跳过截断 |
+| `diff-range` / `diff-range-file` | `git.read` | 否 | 无 | ref 校验；mergeBase 对应 `...` |
+| `log` | `git.read` | 否 | 无 | limit clamp 到 `[1,100]` |
+| `commit-files` / `commit-diff-file` | `git.read` | 否 | 无 | hash 7–40 hex |
+| `branches` / `branch-exists` | `git.read` | 否 | 无 | 当前分支标记 / upstream |
+| `stashes` / `worktrees` | `git.read` | 否 | 无 | 只读列表 |
+| `stage` / `unstage` | `git.write` | 否 | status | 路径 1–1000；不允许绝对路径/`..` |
+| `discard` | `git.write` | 是 | status | tracked 用 `checkout HEAD --`；untracked 用 `clean -f --`，不带 `-d/-x` |
+| `commit` | `git.write` | 否 | status | message 非空；max 8192 bytes；不加 `--no-verify`，hooks 会执行 |
+| `amend` | `git.write` | 是 | status | 改写上一 commit；必须 confirm |
+| `abort-merge` / `abort-rebase` | `git.write` | 是 | status | 冲突中止；必须 confirm |
+| `stash-create` | `git.write` | 否 | status/stashes | 无改动返回 `nothing-to-stash`；可选 `-u` |
+| `stash-pop` | `git.write` | 否 | status/stashes | index 非负整数；冲突时保留 stash 并返回 conflict |
+| `stash-drop` | `git.write` | 是 | stashes | index 非负整数；不可恢复 |
+| `branch-create` | `git.write` | 否 | status/branches | `git check-ref-format --branch`；可选 checkout/autoStash |
+| `checkout` | `git.write` | 否 | status/branches | 冲突返回 409；autoStash 失败保留 stash |
+| `pull` | `git.sync` | 否 | status/branches | 只 `--ff-only` |
+| `push` | `git.sync` | 否 | status/branches | 普通 push |
+| `force-push` | `git.sync` | 是 | status/branches | 只用 `--force-with-lease`；必须 confirm |
+| `worktree-create` | `git.write` | 否 | worktrees/status | 路径受 workspace root 策略约束 |
+| `worktree-remove` | `git.write` | 是 | worktrees | 只允许 `git worktree list` 已知路径；`--force` 必须 confirm |
+| `worktree-prune` | `git.write` | 是 | worktrees | 清理失效 worktree 记录 |
+
+说明：
+
+- `stashPop` 保持现有“不要求 confirm”的语义：它可能冲突，但不会像 drop 一样不可恢复地删除 stash。
+- `checkout` 保持现有“不要求 confirm”的语义：有本地改动时 git 会拒绝；`autoStash` 是显式 opt-in。
+- `worktree-create` 本身不删数据，但会写文件系统；路径策略比 confirm 更重要。
+- 确认不是安全沙箱。插件是 in-process trusted program，`confirm` 只防误触，不防恶意代码。
+
+### 3.5 错误模型
+
+```ts
+class GitError extends Error {
+  code:
+    | 'invalid-input'
+    | 'confirm-required'
+    | 'permission-denied'
+    | 'not-a-repo'
+    | 'not-found'
+    | 'invalid-path'
+    | 'invalid-ref'
+    | 'nothing-to-stash'
+    | 'conflict'
+    | 'busy'
+    | 'timeout'
+    | 'git-unavailable'
+    | 'internal'
+  details?: Record<string, unknown>
+}
+```
+
+映射：
+
+| GitError | HTTP |
+|---|---|
+| `invalid-input` / `confirm-required` / `invalid-path` / `invalid-ref` | 400 |
+| `permission-denied` | 403 |
+| `not-a-repo` / `not-found` | 404 |
+| `conflict` / `busy` | 409 |
+| `git-unavailable` | 503 |
+| `timeout` | 504 |
+| `internal` | 500 |
+
+MCP 侧由 `guard()` 转成 `isError: true` 的 tool result，文本包含 code，不返回堆栈。
+
+### 3.6 写串行化
+
+并发 `stage` + `commit` + `checkout` 会让 index/ref 状态互相踩。`GitGateway` 增加 `GitWriteQueue`：
+
+- key 为 `gitCommonDir`（同一 repo 的所有 worktree 共享 refs，统一串行更安全）；
+- 只有 `lock: 'repo'` 的写操作进入队列；
+- 读操作不排队；
+- 队列有超时和最大等待长度，超时返回 `busy`；
+- 队列在 `GitGateway` 内，HTTP / MCP / 插件调用都经过它，不存在“某个面绕过去”的情况。
+
+### 3.7 广播与审计
+
+`GitGateway` 不再让每个 route 自己拼 snapshot：
+
+```ts
+interface GitChangeSink {
+  publish(event: {
+    sessionId: string
+    snapshot: Partial<GitSnapshotPayload>
+    operation: GitOperationId
+  }): void
+}
+
+interface GitAuditSink {
+  record(event: {
+    operation: GitOperationId
+    principal: 'http' | 'mcp' | 'plugin'
+    pluginId?: string
+    sessionId: string
+    pathsCount?: number
+    confirmed: boolean
+    ok: boolean
+    durationMs: number
+  }): void
+}
+```
+
+写成功后：
+
+1. 按 `refresh` 抓需要更新的列表（status / branches / stashes / worktrees）；
+2. 调 `GitChangeSink.publish`，由 SessionManager 做 repo group fan-out；
+3. 返回 `{ data, snapshot }`；
+4. 无论成功失败都写审计（失败记录 code，不记录 commit message 内容）。
+
+这样 `server/routes/git-write.ts` 不再逐个 route 调 `sm.broadcastGitStatusChanged`，也不会漏广播。
+
+---
+
+## 4. 权限与确认
+
+### 4.1 权限目录调整
+
+新增：
+
+- `git.read`：所有只读操作；
+- `git.write`：index / commit / stash / branch / worktree 写操作；
+- `git.sync`：`pull` / `push` / `force-push`。
+
+为什么不把 sync 并进 write：
+
+- push/pull 会访问远端、使用 ambient credentials、受网络策略影响；
+- 用户对“本地改文件”和“推远端”的同意粒度通常不同；
+- 独立权限让 consent UI 文案更准确，也让第三方插件更难无意获得远端写能力。
+
+### 4.2 operations allowlist
+
+```ts
+interface PermissionParams {
+  hosts?: string[]
+  operations?: GitOperationId[]
+  purpose?: string
+}
+```
+
+manifest 示例：
+
+```json
+{
+  "permission": "git.write",
+  "params": {
+    "operations": ["stage", "unstage", "commit", "branch-create", "checkout"],
+    "purpose": "Stage and commit changes from the Git panel"
+  }
+}
+```
+
+语义：
+
+- `operations` 省略 = 该权限下的全部操作（broad grant，consent UI 显示“全部 Git 写操作，包括 discard/amend/force push”）；
+- 列出 operations = 只允许这些；
+- 新增 operation 视为权限扩大，走 `diffPermissions.isEscalation`，需要重新同意；
+- `hasPermission(granted, 'git.write', { operation })` 必须检查 operation；
+- `normalisePermissions` / `permissionKey` / `diffPermissions` 都要扩展 `git.write` 与 `git.sync` 的 operations 比较。
+
+### 4.3 三种 surface 的确认语义
+
+- **HTTP**：`confirm: true` 是防误触。路由从共享 contract 解析 body，缺 confirm 返回 `confirm-required` 400。
+- **MCP**：MCP `canUseTool` 的审批是用户同意；`git_discard` / `git_amend` / `git_force_push` 等工具仍然在 handler 里传 `confirm: true`，因为调用意图已经由工具名表达。审计同时记录 MCP 审批与 confirm。
+- **第三方插件**：`ctx.git` 的 destructive 方法要求 `confirm: true`；这是 API 层的误触保护。插件本身仍受 manifest operations allowlist 约束。
+
+不要把 `confirm` 描述成“防止恶意插件”的安全边界。真正的边界只有 iframe/CSP、网络 allowlist、auth token 不下发等；Git 写权限是 consent UX + audit。
+
+---
+
+## 5. Tool Provider 架构
+
+### 5.1 Manifest 贡献点
+
+新增 `contributes.toolServers`：
+
+```ts
+interface PluginToolServerContribution {
+  /** MCP server name，全局唯一；git-tools 保持短名以兼容既有 FQN。 */
+  id: string
+  title: string
+  description?: string
+  /** 全局默认；session override 仍可覆盖。 */
+  defaultEnabled: boolean
+  /** 无 cwd 的 session 不注入。 */
+  requiresCwd: boolean
+}
+```
+
+规则：
+
+- `id` 必须匹配 `^[a-z][a-z0-9._-]{1,63}$`；
+- bundled 插件可以申请短名（`git-tools`）；第三方插件必须使用 publisher/plugin 作用域前缀，避免抢注；
+- `id` 必须与 `ctx.tools.register()` 的 serverId 完全一致；
+- 同一 server id 不允许被两个 active provider 注册；
+- 与用户配置的 MCP server 同名时，**不静默覆盖**：该 tool server 报错、不注入，UI 显示冲突。
+
+manifest 不重复声明每个 tool 的 schema；tool 列表在运行时代码中定义，Plugin Center 在激活后展示。安装 inspect 阶段展示 tool server 数量、描述和权限。
+
+### 5.2 Runtime API
+
+```ts
+interface PluginCtx {
+  // ...现有字段
+  git: GitCapability            // 新：完整 Host API
+  tools: {
+    register(serverId: string, provider: PluginToolServerProvider): PluginToolServerLease
+  }
+}
+
+interface GitCapability {
+  forSession(sessionId: string, opts?: { signal?: AbortSignal }): SessionGitApi
+  /** @deprecated 旧的 read(op) 入口，迁移完成后删除 */
+  read(sessionId: string, op: 'status' | 'diff' | 'log', opts?: unknown): Promise<unknown>
+}
+
+interface PluginToolServerProvider {
+  tools: PluginToolDefinition[]
+}
+
+interface PluginToolServerLease {
+  readonly serverId: string
+  readonly active: boolean
+  dispose(): void
+}
+```
+
+`ctx.tools.register` 只能在 `activate` 期间调用，且只能注册 manifest 已声明的 `toolServers[].id`。未声明 id 直接抛错，避免插件偷偷增加工具面。
+
+注册时 runtime 会把当前 plugin 的 context factory 一并交给 registry：`createToolContext(sessionId, toolCallId, signal) -> PluginToolContext`。因此 registry 只保存 server 元数据和工具定义，不需要知道某个插件内部怎么构造 `ctx`；每次 tool 调用由该 factory 注入当前 session 的 `git`、`workspace`、`storage` 等能力。
+
+### 5.3 Tool 定义
+
+```ts
+const gitStage = defineTool({
+  name: 'git_stage',
+  description: 'Stage files into the index.',
+  input: {
+    paths: z.array(z.string()).min(1).max(1000)
+      .describe('repo-relative paths (no "..", no absolute paths)'),
+  },
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+  },
+  async handler(args, ctx) {
+    const result = await ctx.git.stage({ paths: args.paths })
+    return ok(`staged ${args.paths.length} file(s)`, result.snapshot)
+  },
+})
+```
+
+`PluginToolContext`：
+
+```ts
+interface PluginToolContext {
+  pluginId: string
+  sessionId: string
+  cwd: string | null
+  toolCallId: string
+  signal: AbortSignal
+  log: PluginLogger
+  git: SessionGitApi
+  // 其他 capability 与 PluginCtx 同源，但按需暴露
+}
+```
+
+关键点：
+
+- `git` 已绑定当前 session，handler 不需要拼 sessionId；
+- `signal` 来自 MCP 请求，取消会传到 Git 服务；
+- `cwd` 只读，不能改；
+- 不暴露 `runGit`、不暴露 `child_process`；
+- `defineTool` 从 zod raw shape 推导 args 类型；
+- `ok` / `err` / `json` / `guard` 由 SDK 提供，避免每个插件自己拼 `CallToolResult`；
+- `annotations.readOnlyHint` 是 read-only 权限豁免和 mutating 检测的唯一来源；缺省按 mutating 处理，安全优先。
+
+### 5.4 静态工具定义，而不是 per-session build
+
+现有 `FirstPartyToolServer.buildTools(cwd)` 把 cwd 闭包进工具定义，导致：
+
+- 元数据列举必须 `buildTools(null)`；
+- 每个 session 重建一套 tool 定义；
+- tool registry 和 session 注入耦合。
+
+新设计改为：
+
+- 一个 tool server 的 `tools[]` 是静态定义；
+- 每次调用由 host 注入 `PluginToolContext`，在 handler 里拿到绑定 session 的 `git`；
+- `listToolDefs()` 直接读静态 `tools`，不需要 session；
+- Session 注入时只包装 handler，不重建 schema。
+
+这让 Plugin Center 的工具列表、权限 broker、session 注入三处看到同一份定义。
+
+### 5.5 ToolServerRegistry
+
+`server/sdk-tools/registry.ts` 的 `FirstPartyToolRegistry` 升级为通用注册表：
+
+```ts
+interface RegisteredToolServer {
+  id: string
+  pluginId: string
+  source: 'bundled' | 'installed'
+  title: string
+  description?: string
+  defaultEnabled: boolean
+  requiresCwd: boolean
+  tools: PluginToolDefinition[]
+  lease: ToolServerLease
+}
+
+class ToolServerRegistry {
+  register(server: RegisteredToolServer): void
+  unregister(serverId: string, leaseId: string): void
+  list(): RegisteredToolServer[]
+  injectAll(...): Record<string, unknown> | undefined
+  readOnlyToolFqns(): ReadonlySet<string>
+  mutatingToolFqns(): ReadonlySet<string>
+  listToolDefs(): ToolServerInfo[]
+}
+```
+
+生命周期：
+
+1. 插件 enable / onStartup activate；
+2. `ctx.tools.register('git-tools', { tools })` 创建 lease；
+3. registry 校验 manifest id、server id 唯一、tool name 唯一；
+4. registry 发 `register` 事件，SessionMcpManager 刷新 live sessions；
+5. 插件 disable / uninstall / activation race / HMR：
+   - lease 先标记 inactive（fail closed）；
+   - 调插件 `deactivate`；
+   - registry 移除 server；
+   - SessionMcpManager 刷新 live sessions。
+6. handler 每次执行前检查 lease.active；不 active 返回 `tool server disabled` 错误。
+
+这样即使 `setMcpServers` 失败、旧 server 对象还挂在 live session 上，模型也无法继续调用已禁用插件的工具。
+
+### 5.6 Session 注入与刷新
+
+`SessionMcpManager` 的 first-party 注入改为 tool server 注入：
+
+- `injectAll` 来源是 `ToolServerRegistry`；
+- 生效条件 = `plugin enabled && server registered && server effective enabled && cwd 满足`；
+- `server effective enabled` 沿用 `session override ?? global config ?? server.defaultEnabled`；
+- `requiresCwd` 无 cwd 时跳过；
+- build 失败只影响该 server，其他 server 继续注入；
+- live session 刷新走现有 `setMcpServers` staging，失败不发布半成品状态；
+- registry 变更按 microtask 批量刷新，避免一个插件注册 3 个 server 触发 3 次全量注入；
+- 每个 session 串行刷新，spawn 中的 session 跳过，下次 spawn 自然拿到最新 registry；
+- 声明了 `toolServers` 的插件，`enable` 必须 await activation（不能沿用普通 onStartup 插件的 fire-and-forget），boot 的 onStartup 激活也必须在接受 session 前完成，否则刚启用的 tool provider 可能赶不上 session spawn。
+
+`toolServerStatus` 扩展字段：
+
+```ts
+{
+  id, pluginId, source, title, description,
+  enabled, injected, requiresCwd, hasCwd,
+  active, tools, error
+}
+```
+
+Plugin Center 的插件详情页展示这些信息；不再在 MCP tab 里混放 first-party tools 开关。
+
+### 5.7 与 MCP 的关系
+
+- Tool Provider 是 **app plugin 的 in-process MCP server**；
+- MCP Servers 面板仍是 **独立进程 / 远程服务**；
+- 二者在 UI 上分开、信任文案分开；
+- 两者都最终出现在 session 的 `mcpServers` map，但来源和生命周期不同；
+- Tool Provider 的 server id 与用户 MCP server id 冲突时，拒绝注入，不覆盖。
+
+这也回答了 2d 的一个结构问题：first-party tools 的 UI 应该跟着插件走，而不是跟 MCP 走。`git-tools` 成为插件后，它的开关、权限、工具列表自然落在插件详情，MCP tab 只保留外部 MCP。
+
+---
+
+## 6. `git-tools` 插件化
+
+### 6.1 插件身份
+
+```text
+plugin id:        git-tools.claude-react-web
+tool server id:   git-tools
+MCP FQN:          mcp__git-tools__<tool>
+```
+
+server id 保持 `git-tools`，因此：
+
+- `GIT_TOOLS_SERVER_NAME` 不变；
+- 现有 session 的 `firstPartyTools['git-tools']`、`appToolsGit` 配置继续可读；
+- 现有工具名 `git_status` / `git_stage` 等不变；
+- 只新增工具，不重命名旧工具。
+
+### 6.2 manifest 草案
+
+```json
+{
+  "manifestVersion": 2,
+  "id": "git-tools.claude-react-web",
+  "name": "Git Tools",
+  "version": "1.0.0",
+  "engines": {
+    "claudeReactWeb": "^0.0.0",
+    "pluginApi": "^2.1.0",
+    "node": ">=20"
+  },
+  "runtime": { "service": "dist/service.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": [
+    "git.read",
+    {
+      "permission": "git.write",
+      "params": {
+        "operations": [
+          "stage", "unstage", "discard", "commit", "amend",
+          "abort-merge", "abort-rebase",
+          "stash-create", "stash-pop", "stash-drop",
+          "branch-create", "checkout",
+          "worktree-create", "worktree-remove", "worktree-prune"
+        ],
+        "purpose": "Expose git operations to the agent"
+      }
+    },
+    {
+      "permission": "git.sync",
+      "params": {
+        "operations": ["pull", "push", "force-push"],
+        "purpose": "Pull and push the current branch"
+      }
+    }
+  ],
+  "contributes": {
+    "toolServers": [
+      {
+        "id": "git-tools",
+        "title": "Git tools",
+        "description": "Git operations bound to the session working directory",
+        "defaultEnabled": true,
+        "requiresCwd": true
+      }
+    ]
+  }
+}
+```
+
+### 6.3 工具清单
+
+读：
+
+- `git_status`
+- `git_diff`
+- `git_diff_range`
+- `git_log`
+- `git_show_commit`
+- `git_branches`
+- `git_stashes`
+- `git_worktrees`
+
+写：
+
+- `git_stage`
+- `git_unstage`
+- `git_discard`
+- `git_commit`
+- `git_amend`
+- `git_abort_merge`
+- `git_abort_rebase`
+- `git_stash_create`
+- `git_stash_pop`
+- `git_stash_drop`
+- `git_branch_create`
+- `git_checkout`
+- `git_pull`
+- `git_push`
+- `git_force_push`
+- `git_worktree_create`
+- `git_worktree_remove`
+- `git_worktree_prune`
+
+工具名按“用户意图”拆分，而不是把 `amend` / `force` 藏在布尔参数：
+
+- `git_commit` 与 `git_amend` 分开；
+- `git_push` 与 `git_force_push` 分开；
+- 这样 MCP 审批文案、`destructiveHint`、权限 allowlist 都更清楚。
+
+`git_status` 等读工具 `readOnlyHint: true`；`git_discard` / `git_amend` / `git_abort_*` / `git_stash_drop` / `git_force_push` / `git_worktree_remove` / `git_worktree_prune` `destructiveHint: true`。
+
+### 6.4 工具实现注意事项
+
+- 工具 handler 不 import `server/git.ts`，只 import SDK 类型和 `ctx.git`；
+- schema 与 HTTP 共用 `shared/git-api.ts` 的 zod contract，避免“HTTP 允许 1000 条、工具允许无限条”这类漂移；
+- `git_discard` 需要先读 status 区分 tracked/untracked，因此插件同时需要 `git.read`；
+- `git_stage` 等写工具返回 `snapshot`，让模型/客户端立刻看到最新状态；
+- `guard()` 捕获 `GitError`，转成结构化 tool error，不把 stderr 全文无脑塞给模型；
+- 路径数量、message 长度、ref 校验全部由 `GitService` 再校验一次，工具 schema 只是第一道。
+
+### 6.5 删除旧静态注册
+
+迁移完成后删除：
+
+- `server/sdk-tools/registry.ts` 末尾 `firstPartyRegistry.register(gitAppTools)`；
+- `server/sdk-tools/app-tools.ts` 的 `gitAppTools` 和 `buildAppToolsTools`（或降级为测试 fixture）；
+- `APP_TOOLS_READ_ONLY_TOOLS` / `APP_TOOLS_MUTATING_TOOLS` 手写集合；
+- `session-manager-mcp.ts` 对 `firstPartyRegistry` 的直接 import。
+
+保留：
+
+- `shared/first-party.ts` 的 `GIT_TOOLS_SERVER_NAME` 常量；
+- `appToolsGit` / `firstPartyTools['git-tools']` 的兼容读取；
+- 旧 FQN 与工具名。
+
+---
+
+## 7. GitPanel 插件
+
+### 7.1 身份与运行方式
+
+```text
+plugin id:     git-panel.claude-react-web
+runtime:       client only（runtime.client）
+server service: 无
+permissions:   []（client 插件不走 server Host API）
+```
+
+它通过 session-scoped HTTP API 工作：
+
+```text
+GET/POST /api/sessions/:id/git/*
+```
+
+由 `@claude-react-web/plugin-client` 提供 typed client：
+
+```ts
+const git = createGitClient({ sessionId })
+await git.status()
+await git.stage({ paths })
+await git.commit({ message })
+```
+
+### 7.2 独立性证明
+
+- `git-tools` disabled → tool registry 没有 `git-tools` server → Agent 没有 `mcp__git-tools__*`；GitPanel 的 HTTP 路由仍然调用核心 `GitGateway`，正常工作。
+- `git-panel` disabled → 没有 panel / header chip / git context menu；`git-tools` 插件仍然注册 MCP server，Agent 工具正常。
+- 两者共享 `GitService`，所以行为、校验、错误一致；但没有代码依赖。
+
+验收测试必须显式覆盖这两个组合。
+
+### 7.3 GitPanel 功能面
+
+至少包括：
+
+- status / staged / unstaged / untracked
+- per-file diff、staged diff、full diff
+- stage / unstage / discard（带确认）
+- commit / amend（amend 带确认）
+- stash create / pop / drop
+- branch list / create / checkout / autoStash
+- pull / push / force push（force 带确认）
+- abort merge / rebase
+- worktree list / create / remove / prune（remove/prune 带确认）
+- 订阅 git-snapshot 推送，写后无需手动 refetch
+
+这些操作全部走 HTTP，不要求安装 `git-tools`。
+
+### 7.4 与核心 GitPanel 的关系
+
+当前核心 GitPanel 先保留，逐步抽取：
+
+1. 新增 `plugins/git-panel` 客户端插件，复用现有组件；
+2. 通过 feature flag 双跑，比较行为；
+3. 切换默认入口到插件；
+4. 删除核心内嵌面板；
+5. 保留 `git.fileContextMenu` 等贡献点，由插件声明。
+
+---
+
+## 8. HTTP API 收敛
+
+### 8.1 新的 canonical session API
+
+所有读写统一到 `/api/sessions/:id/git/*`：
+
+```text
+GET  /status
+GET  /snapshot
+GET  /diff?path=&staged=&full=
+GET  /staged-diff
+GET  /diff-range?from=&to=&mode=
+GET  /diff-range-file?from=&to=&path=&mode=&full=
+GET  /log?limit=
+GET  /commit?hash=
+GET  /commit-file?hash=&path=&full=
+GET  /branches
+GET  /branch-exists?name=
+GET  /stashes
+GET  /worktrees
+
+POST /stage
+POST /unstage
+POST /discard
+POST /commit
+POST /amend
+POST /abort-merge
+POST /abort-rebase
+POST /stash
+POST /stash-pop
+POST /stash-drop
+POST /branch
+POST /checkout
+POST /pull
+POST /push
+POST /worktree
+POST /worktree-remove
+POST /worktree-prune
+```
+
+写响应统一：
+
+```ts
+{
+  data: unknown,
+  snapshot: {
+    status?: GitStatus,
+    branches?: GitBranch[],
+    stashes?: GitStashEntry[],
+    worktrees?: GitLinkedWorktree[]
+  }
+}
+```
+
+旧 `/api/sessions/:id/git/*` 写路由在过渡期由 adapter 映射成旧响应形状，GitPanel 插件直接用新形状。
+
+### 8.2 旧 `/api/git/*` 的处理
+
+`/api/git/status?cwd=`、`/api/git/diff?cwd=` 等读路由继续保留一段时间，内部改为调用 `GitService`，标记 deprecated。
+
+原因：
+
+- FileViewer 等核心组件可能还在用 cwd-scoped read；
+- 一次性改完风险大；
+- GitPanel 插件只使用新的 session-scoped API。
+
+最终目标：应用内不再有任意 `cwd` 的 Git 读接口；所有 Git 操作都从 session 解析 cwd。
+
+### 8.3 确认与错误
+
+- 路由不再各自写 `requireConfirm`，统一读 operation metadata；
+- `confirm` 缺失时返回 `{ error: { code: 'confirm-required', message, operation } }`；
+- `GitError` 由 `createGitErrorHandler` 映射；
+- 旧路由把新错误体降级为旧 `{ error: string }`，保持兼容。
+
+### 8.4 事件
+
+- 写成功由 `GitGateway` 发 `GitChangeSink`；
+- 路由不再显式 `sm.broadcastGitStatusChanged`；
+- SSE 帧仍为 `git-snapshot`，客户端协议不变；
+- GitPanel 与现有 Git UI 共用同一个推送通道。
+
+---
+
+## 9. 开发者体验
+
+### 9.1 包与 API
+
+- `@claude-react-web/plugin-api`
+  - manifest 类型 + JSON Schema
+  - `definePlugin` / `defineTool` / `defineToolServer`
+  - `PluginCtx` / `SessionGitApi` / `GitError`
+  - `z` re-export、`ok` / `err` / `json` / `guard`
+- `@claude-react-web/plugin-client`
+  - `createGitClient({ sessionId })`
+  - session-scoped HTTP typed client
+  - SSE snapshot 订阅 helper
+- `@claude-react-web/plugin-testkit`
+  - `createTestContext()`
+  - `createTestToolServer()`
+  - `invokeTool(server, name, args, { sessionId })`
+  - `createFakeGitService()`
+  - 权限矩阵断言 helper
+- `@claude-react-web/create-plugin`
+  - `tool-provider` 模板
+  - `panel` 模板
+  - `command` 模板
+
+### 9.2 开发循环
+
+- `npm run dev` 使用 dev-linked 插件，热重载；
+- 重载时旧 lease 自动 dispose，新 activate 重新注册；
+- Plugin Center 显示 activation 状态、tool server 状态、工具列表、权限、最近错误；
+- 工具调用审计可在诊断页查看 operation / duration / confirm / error code；
+- `npm test` 不需要启动完整 app，用 testkit 直接调 tool handler。
+
+### 9.3 文档
+
+- `docs/plugin-api/tool-providers.md`：从零写一个 tool provider；
+- `docs/plugin-api/git-api.md`：完整 `SessionGitApi` 参考、错误码、权限、确认；
+- `docs/plugin-api/lifecycle.md`：activation / lease / refresh / HMR；
+- bundled `git-tools` 本身就是参考实现；
+- manifest JSON Schema 发布，编辑器自动补全。
+
+### 9.4 版本与兼容
+
+- `engines.pluginApi` 从可选逐步变必填；
+- `toolServers` 作为 v2.1 新增贡献点，旧 host 不识别时 manifest 校验失败并明确报错；
+- `ctx.git.read` 保留一个 deprecation 周期；
+- `SessionGitApi` 新增方法是 additive，不需要插件重新同意权限，除非新增 operation 不在原 allowlist。
+
+---
+
+## 10. 实施阶段
+
+> 这些阶段是实施顺序，不是范围裁剪。目标是第 0 节列出的完整架构。
+
+### Phase A：领域层与元数据
+
+- 新建 `shared/git-api.ts`：operation id、request/response 类型、zod contract、operation specs；
+- 拆 `server/git/exec.ts`、`service.ts`、`errors.ts`；
+- `server/git.ts` 改为兼容 re-export；
+- 把 `HttpError` 从 service 中移除，路由统一映射 `GitError`；
+- 为每个 operation 写契约测试。
+
+验收：现有 Git 测试全绿；HTTP 行为不变；每个 operation 都有元数据。
+
+### Phase B：GitGateway 与写串行化
+
+- `GitGateway` 绑定 session、权限、confirm、write queue、refresh、change sink、audit sink；
+- `routes/git-write.ts` 改为薄 adapter；
+- 删除逐 route 的 `requireConfirm` 与 `broadcastGitStatusChanged`；
+- 新增并发写测试、广播次数测试。
+
+验收：HTTP 写路由行为不变；并发 stage/commit 不互相踩；每次写只广播一次。
+
+### Phase C：完整 Host API 与权限
+
+- `ctx.git.forSession()` 与 `SessionGitApi` 全量方法；
+- `git.sync` 权限、`git.write` / `git.sync` operations allowlist；
+- `normalisePermissions` / `hasPermission` / `diffPermissions` 扩展与测试；
+- `GitAdapter` 升级为完整 adapter，`ctx.git.read` 标记 deprecated。
+
+验收：权限矩阵测试覆盖每个 operation；allowlist 扩大触发 escalation；第三方插件不能越权。
+
+### Phase D：通用 ToolServerRegistry
+
+- 新 `server/tool-servers/registry.ts` + types；
+- `PluginCtx.tools.register`、lease、manifest `toolServers`；
+- `SessionMcpManager` 改为从 registry 注入；
+- activation race / disable / HMR / collision / live refresh 测试；
+- 旧 `gitAppTools` 暂时通过一个内置 adapter 注册，验证新 registry 行为。
+
+验收：现有 git-tools 工具全部可用；禁用时 session 内工具立即失效；重启后恢复。
+
+### Phase E：`git-tools` 插件化
+
+- 新建 `plugins/git-tools`（manifest + service + tools）；
+- 用 `ctx.git` 实现全量工具；
+- 删除静态 `firstPartyRegistry.register(gitAppTools)`；
+- `firstPartyTools['git-tools']` / `appToolsGit` 兼容；
+- `BUNDLED_PLUGIN_IDS` 增加 `git-tools.claude-react-web`；
+- 更新内置 marketplace 与构建脚本。
+
+验收：FQN 不变；工具行为与旧实现逐项 parity；旧配置迁移正确；CI 全绿。
+
+### Phase F：GitPanel 插件化
+
+- 新建 `plugins/git-panel`（client-only）；
+- 抽出组件，接 `@claude-react-web/plugin-client` 的 Git client；
+- 声明 panel/headerChip/contextMenu 贡献；
+- feature flag 双跑；
+- 删除核心内嵌 GitPanel；
+- 加“禁用 git-tools 仍可用”“禁用 GitPanel 工具仍可用”测试。
+
+验收：GitPanel 功能 parity；两个插件独立启停；无交叉 import。
+
+### Phase G：开发者 SDK 与文档
+
+- `plugin-api` / `plugin-client` / `plugin-testkit` / `create-plugin`；
+- manifest JSON Schema；
+- 文档与示例；
+- Plugin Center 工具服务器诊断页。
+
+验收：外部开发者按文档能在 30 分钟内跑起一个 tool provider；测试不需要完整 app。
+
+### Phase H：清理
+
+- 删除旧 `/api/git/*` 任意 cwd 读接口（在核心组件迁移后）；
+- 删除 `ctx.git.read`；
+- 删除 `FirstPartyToolRegistry` 旧类与手写 tool 集合；
+- 删除 `McpTab` 里的 first-party tools 开关，迁移到插件详情；
+- 更新计划文档与架构文档。
+
+---
+
+## 11. 验收清单
+
+### 11.1 能力完整性
+
+- [ ] 每个 `GitOperationId` 都有 `GitService` 实现、`SessionGitApi` 方法、HTTP 映射、权限映射；
+- [ ] 每个写 operation 都有 `refresh` 范围与广播；
+- [ ] 每个 destructive operation 都有 confirm；
+- [ ] `git-tools` 工具集覆盖全部用户级 Git operation，或明确记录“组合工具”的映射关系；
+- [ ] `stage` / `commit` / `stash` / `branch` / `sync` / `worktree` 全部可用。
+
+### 11.2 架构与生命周期
+
+- [ ] HTTP / MCP / 插件三个 surface 走同一个 `GitGateway`；
+- [ ] 写操作串行化，读不排队；
+- [ ] 插件禁用后，live session 的旧 tool server handler 立即 fail closed；
+- [ ] 插件注册/注销触发 live session 刷新；
+- [ ] server id 冲突不覆盖用户 MCP server；
+- [ ] 无 cwd session 不注入 `requiresCwd` server；
+- [ ] HMR 重载不留下旧 lease。
+
+### 11.3 独立性
+
+- [ ] 禁用 `git-tools`：GitPanel 全部功能可用，session 无 `mcp__git-tools__*`；
+- [ ] 禁用 GitPanel：`git-tools` 全部工具可用；
+- [ ] 卸载任一插件不破坏另一个；
+- [ ] GitPanel 不 import `server/git`、不 import `git-tools` 插件代码。
+
+### 11.4 开发者体验
+
+- [ ] `defineTool` 类型推导可用；
+- [ ] manifest 校验能指出未声明的 tool server id；
+- [ ] Plugin Center 显示工具列表、激活状态、最近错误；
+- [ ] testkit 能在无 app 的情况下调 tool handler；
+- [ ] 文档示例可复制运行。
+
+### 11.5 回归
+
+- [ ] 现有 Git HTTP 测试全绿；
+- [ ] 现有 first-party tool 测试全绿；
+- [ ] 现有 session MCP 注入测试全绿；
+- [ ] typecheck / eslint / build / CI 全绿；
+- [ ] 不夹带用户工作区未提交改动。
+
+---
+
+## 12. 风险与取舍
+
+| 风险 | 取舍 / 缓解 |
+|---|---|
+| `server/git.ts` 67KB 重构面大 | 保留 `server/git.ts` 兼容 facade；分 Phase A/B；现有测试作为护栏 |
+| 写串行化降低并发 | 只锁写，不锁读；key 按 repo；后续可按 worktree 细化 |
+| `git.write` allowlist 太宽 | 明确 operations；consent UI 展示 destructive 操作；扩权触发 escalation |
+| 第三方 tool provider 可能注册危险工具 | manifest 权限 + operations allowlist + MCP 审批 + Plugin Center 诊断；不宣称沙箱 |
+| 禁用插件后旧 MCP server 仍在 SDK 侧 | lease active 检查 fail closed；刷新失败也调不动 |
+| Tool server 与用户 MCP server 同名 | 拒绝注入并报错，不静默覆盖 |
+| GitPanel 抽取回归 | feature flag 双跑；行为 parity 测试；先读后写逐步切换 |
+| 工具数量多，模型上下文成本 | tool server 可后续支持 session-level tool allowlist；本期先完整暴露，GitPanel 不依赖工具数量 |
+| `worktreeCreate` 写任意路径 | `WorktreePathPolicy` 限制在 workspace root / 配置的 worktrees root；realpath 防 symlink escape |
+| `pull/push` 使用 ambient credentials | 独立 `git.sync` 权限；不把 token 传入插件；push force 必须 confirm |
+
+### 未决点
+
+1. `git.sync` 是否作为独立权限加入 catalog，还是并进 `git.write`。本设计建议独立。
+2. 第三方 tool server id 的前缀规则是否强制为 plugin id；建议强制，避免抢注。
+3. `worktreeCreate` 的允许根目录策略：workspace 父目录 vs 独立配置项；建议先限制在 workspace 父目录。
+4. 是否给 Tool Provider 增加 session-level tool allowlist；本期不做，留扩展点。
+5. `ctx.git.read` 的废弃周期长度；建议至少保留一个 minor 版本。
+
+---
+
+## 13. 一句话总结
+
+**Git 执行留在核心，`GitService` 负责完整领域能力，`GitGateway` 负责会话/权限/确认/广播；`git-tools` 只是 bundled Tool Provider 插件，`GitPanel` 只是独立的 HTTP 消费者；所有 surface 共用一份 operation registry 和一套 contract。**
+
+---
+
+## 14. 实现记录（2026-12-02）
+
+已落地：
+
+- `server/git/{service,locks,gateway,errors}.ts` + `shared/git-api.ts`：32 个 operation、operation 级权限、统一错误、process-wide 写队列。
+- HTTP：`/api/sessions/:id/git/*` 读写全部走 `GitGateway`，新增读接口与 worktree 写接口。
+- Host API：`ctx.git.forSession(sessionId)` 暴露完整 `SessionGitApi`；`GitAdapter.read` 保留兼容。
+- 通用 Tool Provider：`server/tool-servers/registry.ts`、`contributes.toolServers`、`ctx.tools.{z,defineTool,register}`、lease + fail-closed + live-session refresh。
+- `plugins/git-tools`：26 个工具，MCP server id / FQN 不变；源码在 `src/service.ts`，`node plugins/git-tools/build.mjs` 生成 dist。
+- Plugin Center 插件详情展示 tool server 贡献。
+
+未完成（下一阶段）：
+
+- `plugins/git-panel` 与 host 的动态 panel 渲染 API（当前核心 GitPanel 仍是内嵌面板）。
+- `@claude-react-web/plugin-client` / testkit / scaffold。
+- 内部 config tools 从 legacy `FirstPartyToolRegistry` 迁入通用 registry（当前双注册表并存，已做同名冲突保护）。

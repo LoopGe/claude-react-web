@@ -13,6 +13,13 @@
 import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
 import type { StatGridPayload } from '../../../shared/app-plugins/widget.js'
+import type { SessionGitApi, GitCallOptions } from '../../../shared/git-api.js'
+import type { z } from 'zod'
+import type {
+  PluginToolDefinition,
+  PluginToolServerLease,
+  PluginToolServerProvider,
+} from '../../tool-servers/types.js'
 
 export interface PluginLogger {
   info(message: string): void
@@ -73,7 +80,19 @@ export interface PluginCtx {
     read(sessionId: string, path: string): Promise<string>
     write(sessionId: string, path: string, content: string): Promise<void>
   }
-  git: { read(sessionId: string, op: 'status' | 'diff' | 'log', opts?: { path?: string; limit?: number }): Promise<unknown> }
+  git: {
+    /** New full Git API, bound to one session. */
+    forSession(sessionId: string, opts?: GitCallOptions): SessionGitApi
+    /** @deprecated compatibility shim; use forSession(sessionId). */
+    read(sessionId: string, op: 'status' | 'diff' | 'log', opts?: { path?: string; limit?: number }): Promise<unknown>
+  }
+  tools: {
+    /** Host-provided zod so a bundled plugin does not need its own node_modules. */
+    z: typeof import('zod')
+    defineTool<Schema extends z.ZodRawShape>(def: PluginToolDefinition<Schema>): PluginToolDefinition<Schema>
+    /** Only ids declared in manifest.contributes.toolServers are accepted. */
+    register(serverId: string, provider: PluginToolServerProvider): PluginToolServerLease
+  }
   network: { fetch(params: PluginNetworkRequest): Promise<unknown> }
   /** Register the handler for a manifest-declared command
    *  (`contributes.commands[].id`). A second registration of the same id is

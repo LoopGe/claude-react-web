@@ -59,6 +59,9 @@ export interface RunnerOptions {
   createContext: (register: (commandId: string, handler: PluginCommandHandler) => void) => PluginCtx
   /** Append a cache-busting query (dev-linked installs only — HMR). */
   bustCache?: boolean
+  /** Dispose any tool-server leases this activation registered. Called after
+   *  activate failure and on deactivate; must be idempotent. */
+  disposeTools?: () => void
   timeoutMs?: number
   /** Test seam: override module loading. Production uses loadServiceModule. */
   loadModule?: (filePath: string, bustCache: boolean) => Promise<unknown>
@@ -106,6 +109,7 @@ export class InProcessPluginRuntime {
     } catch (err) {
       this.handlers.clear()
       this.module = null
+      this.opts.disposeTools?.()
       throw new PluginRuntimeError(
         'activate-failed',
         `activate() failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -159,6 +163,7 @@ export class InProcessPluginRuntime {
     this.activated = false
     this.handlers.clear()
     this.module = null
+    this.opts.disposeTools?.()
     if (!mod?.deactivate) return
     try {
       await withTimeout(

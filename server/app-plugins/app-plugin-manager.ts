@@ -138,7 +138,15 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.pmV2 = new InProcessRuntimePool({
       stateDir: this.stateDir,
       sm: opts.sm,
-      onActivated: (pluginId) => this.markActive(pluginId),
+      onActivated: (pluginId) => {
+        this.markActive(pluginId)
+        const refresh = (this.sm as { refreshToolServers?: (reason: string) => Promise<void> }).refreshToolServers
+        if (refresh) {
+          void refresh.call(this.sm, 'plugin-activate').catch((err) =>
+            log.warn(`tool server refresh failed: ${(err as Error).message}`),
+          )
+        }
+      },
       onActivateError: (pluginId, err) => this.handleActivateError(pluginId, err),
       onWidgetEvent: (pluginId, widgetId, payload) => this.bus.emitPluginEvent(pluginId, widgetId, payload),
     })
@@ -177,6 +185,14 @@ export class AppPluginManager implements AppPluginBroadcaster {
   /** Tear the in-process runtime down for this id. */
   private async deactivateRuntime(id: string, reason: 'disable' | 'uninstall' | 'shutdown' | 'reload'): Promise<void> {
     await this.pmV2.deactivate(id, reason).catch((err) => log.warn(`[${id}] deactivate v2: ${(err as Error).message}`))
+    if (reason !== 'shutdown') {
+      const refresh = (this.sm as { refreshToolServers?: (reason: string) => Promise<void> }).refreshToolServers
+      if (refresh) {
+        void refresh.call(this.sm, `plugin-${reason}`).catch((err) =>
+          log.warn(`tool server refresh failed: ${(err as Error).message}`),
+        )
+      }
+    }
   }
 
   /** Transition a plugin inactive → active after its subprocess activated.
@@ -993,6 +1009,7 @@ function emptyContributions(): ResolvedPluginContributions {
     headerChips: [],
     transcriptImporters: [],
     settingsPages: [],
+    toolServers: [],
     diagnostics: [],
   }
 }

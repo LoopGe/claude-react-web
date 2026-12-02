@@ -6,7 +6,6 @@
 // (read-only exemption) and git-broadcast (mutating-tool detection) seams.
 
 import { createInProcessMcpServer } from './inprocess-server.js'
-import { gitAppTools } from './app-tools.js'
 import type { FirstPartyToolBuildContext, FirstPartyToolServer } from './types.js'
 import type { FirstPartyToolDef, FirstPartyToolServerInfo } from '../../shared/first-party.js'
 import { mcpToolFqn } from '../../shared/mcp-fqn.js'
@@ -117,7 +116,6 @@ export class FirstPartyToolRegistry {
   }
 }
 
-/** Singleton registry — first-party servers are code-registered at module
- *  load (no user-configurable registration this pass). */
+/** Singleton registry for code-internal tool servers (config/skills/dev). Git
+ *  tools are now a bundled Tool Provider plugin, not a static registration. */
 export const firstPartyRegistry = new FirstPartyToolRegistry()
-firstPartyRegistry.register(gitAppTools)

@@ -86,6 +86,44 @@ describe('diffPermissions', () => {
   })
 })
 
+describe('git operation allowlists', () => {
+  const git = (permission: 'git.write' | 'git.sync', operations?: string[]) =>
+    normalisePermissions([
+      p({ permission, params: operations === undefined ? {} : { operations: operations as never } }),
+    ]).permissions
+
+  it('keeps only operations that belong to the declared permission', () => {
+    const granted = git('git.write', ['stage', 'pull', 'commit', 'bogus'])
+    expect(granted[0].params.operations).toEqual(['commit', 'stage'])
+  })
+
+  it('an explicitly empty/invalid list fails closed (not a broad grant)', () => {
+    const granted = git('git.write', ['bogus'])
+    expect(granted[0].params.operations).toEqual([])
+    expect(hasPermission(granted, 'git.write', { operation: 'stage' })).toBe(false)
+  })
+
+  it('omitted operations is a broad grant', () => {
+    const granted = git('git.sync')
+    expect(hasPermission(granted, 'git.sync', { operation: 'push' })).toBe(true)
+  })
+
+  it('checks the concrete operation, not just the permission', () => {
+    const granted = git('git.write', ['stage'])
+    expect(hasPermission(granted, 'git.write', { operation: 'stage' })).toBe(true)
+    expect(hasPermission(granted, 'git.write', { operation: 'discard' })).toBe(false)
+    expect(hasPermission(granted, 'git.write')).toBe(false)
+  })
+
+  it('expanding the allowlist is an escalation; narrowing is not', () => {
+    const narrow = git('git.write', ['stage'])
+    const broad = git('git.write', ['stage', 'commit'])
+    expect(diffPermissions(narrow, broad)).toMatchObject({ isEscalation: true })
+    expect(diffPermissions(broad, narrow)).toMatchObject({ isEscalation: false })
+    expect(diffPermissions(narrow, git('git.write')).isEscalation).toBe(true)
+  })
+})
+
 describe('hasPermission', () => {
   const granted = normalisePermissions([
     'storage',

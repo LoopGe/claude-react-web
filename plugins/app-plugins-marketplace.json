@@ -18,6 +18,12 @@
       "dir": "quota-monitor",
       "description": "Queries API subscription quota for Volcengine Ark, Zhipu, Kimi, MiniMax, ZenMux, OpenCode Go and generic relays, shown in the bottom-left widget.",
       "version": "0.2.0"
+    },
+    {
+      "name": "git-tools",
+      "dir": "git-tools",
+      "description": "Git operations bound to the session working directory, exposed to the agent as mcp__git-tools__* tools.",
+      "version": "1.0.0"
     }
   ]
 }

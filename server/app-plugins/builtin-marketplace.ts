@@ -27,6 +27,7 @@ export const BUNDLED_PLUGIN_IDS = new Set([
   'translator.claude-react-web',
   'system-stats.claude-react-web',
   'quota-monitor.claude-react-web',
+  'git-tools.claude-react-web',
 ])
 
 /** Marker file that identifies a directory as an App Plugin marketplace. */

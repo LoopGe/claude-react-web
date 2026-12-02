@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { InProcessPluginRuntime } from './runner.js'
 import { PluginRuntimeError } from './types.js'
 import type { PluginCtx } from './types.js'
+import * as zod from 'zod'
 
 const noopLog = { info() {}, warn() {}, error() {}, debug() {} }
 
@@ -22,10 +23,15 @@ function baseCtx(pluginId: string, register: (id: string, h: unknown) => void): 
     config: { get: async () => ({}) },
     session: { read: deny, send: deny, interrupt: deny, list: deny, contextUsage: deny, compact: deny },
     workspace: { read: deny, write: deny },
-    git: { read: deny },
+    git: { forSession: deny, read: deny },
     network: { fetch: deny },
     commands: { register: register as PluginCtx['commands']['register'] },
     widgets: { update: deny },
+    tools: {
+      z: zod as unknown as typeof import('zod'),
+      defineTool: (def) => def,
+      register: deny,
+    },
   }
 }
 

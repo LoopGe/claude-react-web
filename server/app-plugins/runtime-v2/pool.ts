@@ -13,6 +13,11 @@ import { resolve as resolvePath } from 'node:path'
 import { createLogger } from '../../log.js'
 import { createHostServices } from './host-services.js'
 import { InProcessPluginRuntime } from './runner.js'
+import { toolServerRegistry, defineTool } from '../../tool-servers/registry.js'
+import type { ToolServerRegistry } from '../../tool-servers/registry.js'
+import type { PluginToolDefinition } from '../../tool-servers/types.js'
+import { BUNDLED_PLUGIN_IDS } from '../builtin-marketplace.js'
+import * as zod from 'zod'
 import type { AppPluginRecord } from '../../../shared/app-plugins/runtime-state.js'
 import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
 import type { PluginManifest } from '../../../shared/app-plugins/manifest.js'
@@ -27,6 +32,8 @@ const WIDGET_EVENTS_PER_MIN = 300
 export interface RuntimePoolOptions {
   stateDir: string
   sm: SessionManager
+  /** Defaults to the process-wide registry. Tests can pass a fresh one. */
+  toolServers?: ToolServerRegistry
   onActivated: (pluginId: string) => void
   /** Activation threw. The manager records the error and disables the plugin. */
   onActivateError: (pluginId: string, err: Error) => void
@@ -95,6 +102,11 @@ export class InProcessRuntimePool {
     if (!service) throw new Error(`plugin ${record.id} declares no runtime.service`)
 
     const token = Symbol('activation')
+    const toolRegistry = this.opts.toolServers ?? toolServerRegistry
+    const declaredToolServers = new Map(
+      (manifest.contributes?.toolServers ?? []).map((server) => [server.id, server]),
+    )
+    const leases: Array<{ dispose(): void }> = []
     const activating = (async () => {
       const dataDir = resolvePath(this.opts.stateDir, 'app-plugins', 'data', record.id)
       await mkdir(dataDir, { recursive: true })
@@ -113,6 +125,60 @@ export class InProcessRuntimePool {
         manifest.contributes?.widgets?.map((w) => w.id) ?? [],
         this.opts.onWidgetEvent ?? (() => {}),
       )
+      const tools = {
+        z: zod as unknown as typeof import('zod'),
+        defineTool,
+        register: (serverId: string, provider: { tools: PluginToolDefinition<any>[] }) => {
+          const declared = declaredToolServers.get(serverId)
+          if (!declared) {
+            throw new Error(
+              `plugin '${record.id}' cannot register undeclared tool server '${serverId}'; ` +
+                'declare it in manifest.contributes.toolServers',
+            )
+          }
+          const lease = toolRegistry.register({
+            serverId,
+            pluginId: record.id,
+            source: BUNDLED_PLUGIN_IDS.has(record.id) ? 'bundled' : 'installed',
+            title: declared.title,
+            description: declared.description,
+            defaultEnabled: declared.defaultEnabled,
+            requiresCwd: declared.requiresCwd,
+            tools: provider.tools,
+            createContext: ({ sessionId, signal, toolCallId }) => {
+              const session = this.opts.sm.get(sessionId) as { cwd?: string } | undefined
+              return {
+                pluginId: record.id,
+                sessionId,
+                cwd: session?.cwd ?? null,
+                toolCallId,
+                signal,
+                log: services.log,
+                git: services.git.forSession(sessionId, { signal }),
+                ai: services.ai,
+                storage: services.storage,
+                secrets: services.secrets,
+                config: services.config,
+                workspace: {
+                  read: (path) => services.workspace.read(sessionId, path),
+                  write: (path, body) => services.workspace.write(sessionId, path, body),
+                },
+                session: {
+                  read: () => services.session.read(sessionId),
+                  send: (text) => services.session.send(sessionId, text),
+                  interrupt: () => services.session.interrupt(sessionId),
+                  list: () => services.session.list(),
+                  contextUsage: () => services.session.contextUsage(sessionId),
+                  compact: () => services.session.compact(sessionId),
+                },
+                network: services.network,
+              }
+            },
+          })
+          leases.push(lease)
+          return lease
+        },
+      }
       const runtime = new InProcessPluginRuntime({
         pluginId: record.id,
         servicePath,
@@ -120,7 +186,10 @@ export class InProcessRuntimePool {
         // the source module takes effect on the next activate. Store snapshots
         // never bust: their bytes are immutable until an update.
         bustCache: (record.source as { mode?: string }).mode === 'dev-linked',
-        createContext: (register) => ({ ...services, commands: { register }, widgets }),
+        createContext: (register) => ({ ...services, commands: { register }, widgets, tools }),
+        disposeTools: () => {
+          for (const lease of leases.splice(0)) lease.dispose()
+        },
       })
       await runtime.activate()
       const current = this.pool.get(record.id)

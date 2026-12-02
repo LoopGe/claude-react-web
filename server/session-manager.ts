@@ -1359,6 +1359,7 @@ export class SessionManager {
       broadcastGlobal: (ev) => this.broadcastGlobal(ev),
       info: (s) => this.info(s),
       persist: (s) => this.persist(s),
+      listSessions: () => [...this.sessions.values()],
       timeSdkControl: (id, label, fn) => this.timeSdkControl(id, label, fn),
       mcpStore: this.mcpStore,
     })
@@ -7425,6 +7426,12 @@ export class SessionManager {
    *  SessionMcpManager.toolServerStatus. */
   toolServerStatus(id: string, opts?: { includeTools?: boolean }): FirstPartyToolServerStatus[] {
     return this.mcp.toolServerStatus(id, opts)
+  }
+
+  /** Refresh every live session's in-process tool servers after a provider
+   *  plugin activation/deactivation. */
+  async refreshToolServers(reason: string): Promise<void> {
+    return this.mcp.refreshToolServers(reason)
   }
 
   /** Set a per-session first-party tool server override. See

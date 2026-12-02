@@ -1,0 +1,47 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "git-tools.claude-react-web",
+  "name": "Git Tools",
+  "description": "Git operations bound to the session working directory, exposed to the agent as mcp__git-tools__* tools.",
+  "version": "1.0.0",
+  "publisher": "claude-react-web",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": [
+    "git.read",
+    {
+      "permission": "git.write",
+      "params": {
+        "operations": [
+          "stage", "unstage", "discard", "commit", "amend",
+          "abort-merge", "abort-rebase",
+          "stash-create", "stash-pop", "stash-drop",
+          "branch-create", "checkout",
+          "worktree-create", "worktree-remove", "worktree-prune"
+        ],
+        "purpose": "Expose git operations to the agent"
+      }
+    },
+    {
+      "permission": "git.sync",
+      "params": {
+        "operations": ["pull", "push", "force-push"],
+        "purpose": "Pull and push the current branch"
+      }
+    }
+  ],
+  "contributes": {
+    "toolServers": [
+      {
+        "id": "git-tools",
+        "title": "Git tools",
+        "description": "Git operations bound to the session working directory",
+        "defaultEnabled": true,
+        "requiresCwd": true
+      }
+    ]
+  }
+}

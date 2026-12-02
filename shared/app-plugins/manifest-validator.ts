@@ -21,6 +21,7 @@ import type {
   PluginSettingsPageContribution,
   PluginStatusIndicatorContribution,
   PluginTranscriptImporterContribution,
+  PluginToolServerContribution,
   PluginWidgetContribution,
   ResolvedPluginContributions,
 } from './contributions.js'
@@ -228,6 +229,7 @@ function packageContributions(c: ContributionResolution): ResolvedPluginContribu
     headerChips: c.headerChips,
     transcriptImporters: c.transcriptImporters,
     settingsPages: c.settingsPages,
+    toolServers: c.toolServers,
     diagnostics: c.diagnostics,
   }
 }
@@ -245,6 +247,7 @@ interface ContributionResolution {
   headerChips: PluginHeaderChipContribution[]
   transcriptImporters: PluginTranscriptImporterContribution[]
   settingsPages: PluginSettingsPageContribution[]
+  toolServers: PluginToolServerContribution[]
   diagnostics: string[]
 }
 
@@ -264,9 +267,11 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   const headerChips: PluginHeaderChipContribution[] = []
   const transcriptImporters: PluginTranscriptImporterContribution[] = []
   const settingsPages: PluginSettingsPageContribution[] = []
+  const toolServers: PluginToolServerContribution[] = []
   const panelLocalIds = new Set<string>()
 
   const seenIds = new Set<string>()
+  const seenToolServerIds = new Set<string>()
   const requirePrefix = (id: string, kind: string): boolean => {
     if (typeof id !== 'string' || id.length === 0) {
       diagnostics.push(`${kind} id is required`)
@@ -471,6 +476,33 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     settingsPages.push({ ...page, id: qualify(page.id) })
   }
 
+  for (const server of c.toolServers ?? []) {
+    if (typeof server.id !== 'string' || !/^[a-z][a-z0-9._-]{1,63}$/.test(server.id)) {
+      diagnostics.push(`toolServer id must match ^[a-z][a-z0-9._-]{1,63}$ (got ${JSON.stringify(server.id)})`)
+      continue
+    }
+    if (seenToolServerIds.has(server.id)) {
+      diagnostics.push(`toolServer id '${server.id}' is duplicated`)
+      continue
+    }
+    if (typeof server.title !== 'string' || server.title.trim() === '') {
+      diagnostics.push(`toolServer '${server.id}' title is required`)
+      continue
+    }
+    if (typeof server.defaultEnabled !== 'boolean' || typeof server.requiresCwd !== 'boolean') {
+      diagnostics.push(`toolServer '${server.id}' must declare boolean defaultEnabled and requiresCwd`)
+      continue
+    }
+    seenToolServerIds.add(server.id)
+    toolServers.push({
+      id: server.id,
+      title: server.title,
+      description: server.description,
+      defaultEnabled: server.defaultEnabled,
+      requiresCwd: server.requiresCwd,
+    })
+  }
+
   return {
     commands,
     contextMenus,
@@ -482,6 +514,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     headerChips,
     transcriptImporters,
     settingsPages,
+    toolServers,
     diagnostics,
   }
 }

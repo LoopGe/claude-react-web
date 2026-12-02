@@ -4,6 +4,12 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { PermissionBroker, firstPartyReadOnlyTools, isQuestionResult, type BrokerPermissionResult } from './permission-broker.js'
 import { firstPartyRegistry } from './sdk-tools/registry.js'
+import { gitAppTools } from './sdk-tools/app-tools.js'
+
+// The production registry no longer statically registers git tools (they are
+// a bundled Tool Provider plugin now); these broker tests exercise the
+// read-only exemption using the legacy definitions as a fixture.
+firstPartyRegistry.register(gitAppTools)
 import type { Session, PendingPermission } from './session-types.js'
 import { __setConfigForTest } from './config.js'
 

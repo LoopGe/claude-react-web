@@ -30,6 +30,7 @@ import { createLogger } from './log.js'
 import { isAutoApprovableEditBash, isInScopeEditTool, isSensitiveAutoEditPath, EDIT_TOOL_PATH_FIELD } from './accept-edits-bash.js'
 import { isMemoryRootWrite, isMemoryRootRead, type MemoryRoots } from './memory-permission.js'
 import { firstPartyRegistry } from './sdk-tools/registry.js'
+import { toolServerRegistry } from './tool-servers/registry.js'
 
 /** First-party read-only tool FQNs (e.g. `mcp__git-tools__git_status`).
  *  These are safe in every permission mode the way the built-in read tools
@@ -42,7 +43,7 @@ import { firstPartyRegistry } from './sdk-tools/registry.js'
  *  and deny/prompt for tools the spec requires to auto-approve. The registry
  *  holds a handful of servers, so rebuilding the Set is cheap. */
 export function firstPartyReadOnlyTools(): ReadonlySet<string> {
-  return firstPartyRegistry.readOnlyToolFqns()
+  return new Set([...firstPartyRegistry.readOnlyToolFqns(), ...toolServerRegistry.readOnlyToolFqns()])
 }
 import { isAutoApprovableEditPowerShell } from './accept-edits-powershell.js'
 import { config as serverConfig } from './config.js'
