@@ -5,8 +5,6 @@ import { HttpError } from './errors.js'
 import { createLogger } from './log.js'
 import { claudeConfigDir } from './claude-config-dir.js'
 import { MAX_SKILL_IMPORT_TOTAL_BYTES } from './constants.js'
-import { listPluginSkills } from './plugin-skills.js'
-import type { MpStore } from './mp-store.js'
 
 const log = createLogger('skills-core')
 import type { SkillImportFile, SkillRecord, SkillRootInfo, SkillScope, SkillValidationResponse } from '../shared/skills.js'
@@ -207,15 +205,6 @@ export function getSkillRoots(cwd?: string): SkillRootInfo[] {
   ]
 }
 
-/** Opt-in plugin discovery for plugin-aware callers (native skill catalog,
- *  policy keyspace). The plain `listSkills(cwd)` call stays the four writable
- *  roots — the skill-manager UI route keeps it unchanged. */
-export interface PluginSkillOptions {
-  mpStore: MpStore
-  /** undefined = all enabled plugins; [] = none; otherwise key membership. */
-  enabledPlugins?: string[]
-}
-
 /** Realpath for dedup, or null when it cannot be resolved. A failed realpath
  *  means dedup is impossible for that path — the record is kept (§5.8 VXt:
  *  resolution failure keeps the skill but abandons dedup, with a warning). */
@@ -227,7 +216,7 @@ function realpathOrNull(path: string): string | null {
   }
 }
 
-export async function listSkills(cwd?: string, pluginOpts?: PluginSkillOptions): Promise<{ roots: SkillRootInfo[]; skills: SkillRecord[] }> {
+export async function listSkills(cwd?: string, contributed: readonly SkillRecord[] = []): Promise<{ roots: SkillRootInfo[]; skills: SkillRecord[] }> {
   // Scan order IS the same-name precedence contract: the native catalog
   // dedupes last-wins, so project .claude > project .agents > user .claude >
   // user .agents (client-native wins a level, project wins over user).
@@ -238,22 +227,22 @@ export async function listSkills(cwd?: string, pluginOpts?: PluginSkillOptions):
     listScope('project', cwd),
   ])
   const skills = [...agentsUserSkills, ...userSkills, ...agentsProjectSkills, ...projectSkills]
-  if (pluginOpts) {
-    const pluginRecords = await listPluginSkills(pluginOpts.mpStore, pluginOpts.enabledPlugins)
+  if (contributed.length > 0) {
     // The writable user/project record wins a realpath collision (§5.8 Eze:
-    // plugin skills dedup against the user-level realpath set first).
+    // contributed skills dedup against the user-level realpath set first).
     const claimed = new Set<string>()
     for (const record of skills) {
       const real = realpathOrNull(record.path)
       if (real !== null) claimed.add(real)
     }
-    for (const record of pluginRecords) {
+    for (const record of contributed) {
       const real = realpathOrNull(record.path)
       if (real !== null && claimed.has(real)) continue
       skills.push(record)
+      if (real !== null) claimed.add(real)
     }
   }
-  // roots stays the four writable roots — plugin discovery adds no root.
+  // roots stays the four writable roots — contributed skills add no root.
   return { roots: getSkillRoots(cwd), skills }
 }
 

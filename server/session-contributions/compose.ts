@@ -173,10 +173,10 @@ export async function composeSessionContributions(
       for (const [name, config] of Object.entries(payload.mcpServers ?? {})) {
         const owner = mcpNames.get(name)
         if (owner !== undefined) {
-          log.warn(`MCP server "${name}" from ${source.id} collides with ${owner}; keeping the first declaration`)
+          log.warn(`MCP server "${name}" from ${source.selectionKey ?? source.id} collides with ${owner}; keeping the first declaration`)
           continue
         }
-        mcpNames.set(name, source.id)
+        mcpNames.set(name, source.selectionKey ?? source.id)
         // The accumulator is null-prototype (emptyMcpMap), so a hostile name
         // such as `__proto__` lands as an own data property.
         snapshot.mcpServers[name] = config

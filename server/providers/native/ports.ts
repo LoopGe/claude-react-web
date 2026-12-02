@@ -17,8 +17,11 @@ import type { ResolvedFileAttachment } from '../../../shared/attachment-types.js
 import type { ImageAttachmentRef } from '../../../shared/image-attachment.js'
 import type { SupportedImageMediaType } from '../../../shared/image-media.js'
 import type { SkillRecord, SkillRootInfo } from '../../../shared/skills.js'
-import type { StoredAgentDefinition } from '../../../shared/agent-definitions.js'
 import type { SessionHooksConfig } from '../../../shared/hooks.js'
+import type {
+  SessionContributionSnapshot,
+  SourceQuery,
+} from '../../../shared/session-contributions/types.js'
 import type { HistoryPage, RawLine } from '../../../shared/transcript-format.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 
@@ -120,65 +123,21 @@ export interface NativeImagePort {
   readImage(attachment: ImageAttachmentRef, signal?: AbortSignal): Promise<{ mediaType: SupportedImageMediaType; base64: string }>
 }
 
-/** Skill discovery over the host's user/project skill roots, plus the
- *  read-only plugin roots when the host adapter has a marketplace store.
- *  `enabledPlugins` is the per-session plugin subset (compound
- *  `<plugin>@<marketplace>` keys); `undefined` = all enabled, `[]` = none.
- *  Plugin discovery stays host-side — the port only forwards the subset. */
+/** Skill discovery over the host's user/project skill roots. `contributed`
+ *  carries the already-composed third-party skill records for this session;
+ *  the host applies its writable-root dedupe against them. Plugin discovery
+ *  itself never happens here — it enters through the contribution port. */
 export interface NativeSkillPort {
-  listSkills(cwd?: string, enabledPlugins?: string[]): Promise<{ roots: SkillRootInfo[]; skills: SkillRecord[] }>
+  listSkills(cwd?: string, contributed?: readonly SkillRecord[]): Promise<{ roots: SkillRootInfo[]; skills: SkillRecord[] }>
 }
 
-/** One plugin slash command. `name` is the BARE command name — the plugin's
- *  subdirectory namespace plus the sanitized file basename (`frontend:component`),
- *  or the sanitized manifest object-map key. The `plugin:` qualification happens at
- *  integration, exactly like plugin skills. `body` is the prompt template (file
- *  body or manifest inline content, frontmatter already parsed out). */
-export interface PluginCommand {
-  name: string
-  description: string
-  argumentHint: string
-  body: string
-}
-
-/** A contained per-plugin failure. `kind` names what refused: the contribution
- *  type ('manifest' | 'commands' | 'agents' | 'hooks' | 'mcp'), 'modules'
- *  (executable hook modules — native loads data only), 'traversal' (a manifest
- *  path escaping the plugin dir) or 'scan' (an unexpected per-plugin failure).
- *  `detail` is the human-readable reason, including the offending path. */
-export interface PluginContributionError {
-  kind: string
-  detail: string
-}
-
-/** Everything one enabled plugin contributes besides skills (the skill catalog
- *  owns those). `key` is the compound `<plugin>@<marketplace>` Settings key;
- *  `name` is the plugin's own manifest name with the catalog name as fallback.
- *  Command and agent names are path-derived and subdir-namespaced, bare of the
- *  plugin prefix. `hooks` is validated SessionHooksConfig (files deduped by
- *  realpath); `mcpServers` stays opaque server configs — merge precedence
- *  belongs to the consumer, not the loader. */
-export interface PluginContributions {
-  key: string
-  name: string
-  dir: string
-  commands: PluginCommand[]
-  agents: StoredAgentDefinition[]
-  hooks: SessionHooksConfig
-  mcpServers: Record<string, unknown>
-  errors: PluginContributionError[]
-}
-
-/** Plugin contribution discovery over the host's marketplace store — the
- *  commands/agents/hooks/MCP parallel to NativeSkillPort. `enabledPlugins` is
- *  the per-session subset (undefined = all enabled, [] = none, else compound
- *  key membership). Discovery, parsing and containment stay host-side
- *  (server/plugin-contributions.ts); the core receives typed data only.
- *  The payload types live here rather than in the loader because this file may
- *  import only shared/** and native/** (host-free pin) — the loader re-exports
- *  them for host consumers. */
-export interface NativePluginPort {
-  listContributions(enabledPlugins?: string[]): Promise<PluginContributions[]>
+/** Everything third-party sources contribute to one session, already ordered,
+ *  deduped and conflict-checked by the host's contribution composition.
+ *  `listSelectionTokens` returns the opaque tokens a session may pin its own
+ *  subset with (empty when the host has no keyed sources). */
+export interface NativeContributionPort {
+  list(query: SourceQuery): Promise<SessionContributionSnapshot>
+  listSelectionTokens(): Promise<readonly string[]>
 }
 
 /** Transcript format transforms: raw-line normalization, renderable paging,
@@ -298,10 +257,9 @@ export interface NativeHostPorts {
    *  needs image projection then fails loudly instead of silently dropping. */
   image?: NativeImagePort
   skill: NativeSkillPort
-  /** Absent when the host has no marketplace store (handle-only unit
-   *  sessions): plugin contributions are then simply unavailable, exactly as
-   *  the skill port stays user/project-only without one. */
-  plugin?: NativePluginPort
+  /** Absent when the host has no contribution sources (handle-only unit
+   *  sessions): the session then runs on its own skills/commands only. */
+  contribution?: NativeContributionPort
   transcript: NativeTranscriptPort
   memory: NativeMemoryPort
   autoMemory: NativeAutoMemoryPort

@@ -794,13 +794,14 @@ describe('NativePluginPort host adapter', () => {
     // Flush so no debounced write timer outlives the temp dir (afterEach rm).
     await store.flush()
 
-    expect(makeNativePorts({ stateDir: join(root, 'state') }).plugin).toBeUndefined()
+    expect(makeNativePorts({ stateDir: join(root, 'state') }).contribution).toBeUndefined()
 
-    const port = makeNativePorts({ stateDir: join(root, 'state'), mpStore: store }).plugin
-    expect((await port!.listContributions()).map((c) => [c.key, c.commands.map((cmd) => cmd.name)])).toEqual([
-      ['demo@m', ['about']],
+    const port = makeNativePorts({ stateDir: join(root, 'state'), mpStore: store }).contribution
+    const query = { sessionId: 'port-test', cwd: root, providerId: 'native' }
+    expect((await port!.list(query)).commands.map((c) => [c.namespace, c.name])).toEqual([
+      ['demo', 'about'],
     ])
-    expect(await port!.listContributions([])).toEqual([])
-    expect(await port!.listContributions(['demo@m'])).toHaveLength(1)
+    expect((await port!.list({ ...query, selection: [] })).commands).toEqual([])
+    expect((await port!.list({ ...query, selection: ['demo@m'] })).commands).toHaveLength(1)
   })
 })

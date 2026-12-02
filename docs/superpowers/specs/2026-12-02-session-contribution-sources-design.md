@@ -1,7 +1,7 @@
 # Session contribution sources — design
 
 Date: 2026-12-02
-Status: proposed
+Status: Phase A+B implemented, Phase C/D pending
 Supersedes: the Claude-shaped seam described in
 `2026-11-25-native-plugin-skill-discovery-design.md` (G1/G3/G4 keep their
 behavior; this design replaces the seam they ride on).
@@ -265,13 +265,23 @@ listener fan-out. Nothing calls the registry yet; `npm run typecheck` and the
 three new test files are green. Exit gate: typecheck + new tests green.
 
 **Phase B — swap the ports.**
-Replace `ports.plugin` with `ports.contribution`, drop the `enabledPlugins`
-argument from `NativeSkillPort`, update `native-host-adapters.ts`, the three
-`native-session.ts` sites, and `makeNativePorts` tests. Keep
-`listPluginContributions` as the adapter's internal loader so its existing
-tests keep passing unchanged. Exit gate: `plugin-contributions.test.ts`,
-`agent-lookup.test.ts`, `native-session.test.ts`, `session-manager.test.ts`,
-`e2e-plugin-parity.test.ts` all green.
+Implemented 2026-12-02: `ports.plugin` → `ports.contribution`
+(`NativeContributionPort.list(query)` + `listSelectionTokens()`), and
+`NativeSkillPort.listSkills(cwd, contributed)` — the plugin half now arrives as
+composed `SkillRecord`s, with the writable-root realpath dedupe still host-side.
+`native-session.ts` owns ONE contribution load per spawn/reload (`contributionReady`,
+generation-fenced) that both the skill and command readers await; every
+projection (skills / commands / agents / hooks / MCP / errors) commits from that
+snapshot. The host port re-derives the Claude sources on every call, so a live
+marketplace add/remove/toggle is visible to `reloadSkills` without a provider
+restart. Per-session pinning stays a client-compatible `{pluginKey: bool}` map
+translated to `SourceQuery.selection` (opaque tokens; `selectionKey` on the
+source). `pluginAgentDefs`/`pluginCommandRows` now project composed data and no
+longer arbitrate collisions — composition does. `PluginContributions` and
+friends moved out of `ports.ts` into `plugin-contributions.ts` (the adapter's
+loader) but are not deleted yet; that is Phase C. Exit gate: typecheck, ESLint,
+and `plugin-contributions`, `agent-lookup`, `native-session`,
+`session-manager`, `session-manager-skills`, `e2e-plugin-parity` tests green.
 
 **Phase C — delete the dead shapes.**
 Remove `PluginContributions`/`PluginCommand`/`PluginContributionError` from

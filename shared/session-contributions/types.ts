@@ -57,6 +57,12 @@ export interface SourceQuery {
   sessionId: string
   cwd: string
   providerId: string
+  /** Opaque per-session selection tokens, forwarded from whatever session flag
+   *  produced them (for the Claude marketplace: the compound plugin keys).
+   *  `undefined` means "no session-specific selection — every registered source
+   *  contributes"; a concrete list selects only sources whose `selectionKey`
+   *  appears in it. Core never interprets the tokens. */
+  selection?: readonly string[]
 }
 
 /** One producer of session content. `id` is an opaque, namespaced string owned
@@ -70,6 +76,10 @@ export interface ContributionSource {
   priority: number
   /** Kinds this source may emit. Composition rejects anything undeclared. */
   kinds: readonly ContributionKind[]
+  /** Opaque token under which a session can select this source when the host
+   *  forwards a per-session selection (see SourceQuery.selection). Sources
+   *  without a token are always on once registered. */
+  selectionKey?: string
   list(query: SourceQuery): Promise<SourcePayload>
 }
 

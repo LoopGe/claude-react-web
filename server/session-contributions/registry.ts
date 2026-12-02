@@ -93,6 +93,16 @@ export class ContributionRegistry {
     return this.activeEntries(sessionId).map((entry) => entry.source.id)
   }
 
+  /** Every registered selection token, in registration order. Core treats them
+   *  as opaque; only the adapter that set `selectionKey` knows their shape. */
+  selectionTokens(): string[] {
+    const tokens: string[] = []
+    for (const entry of this.entries.values()) {
+      if (entry.source.selectionKey !== undefined) tokens.push(entry.source.selectionKey)
+    }
+    return tokens
+  }
+
   /** Forget a destroyed session's overrides. */
   clearSession(sessionId: string): void {
     this.sessionActive.delete(sessionId)

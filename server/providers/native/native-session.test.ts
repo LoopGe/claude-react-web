@@ -63,9 +63,47 @@ import { UploadStore } from '../../upload-store.js'
 import { aliasPathOf, attachmentRoot } from '../../attachment-paths.js'
 import { estimateText, estimateMessage, estimateToolSchema, ROLE_OVERHEAD } from './estimate.js'
 import { BUILTIN_COMMANDS } from './commands.js'
-import { listPluginContributions } from '../../plugin-contributions.js'
-import type { EnabledPluginEntry } from '../../mp-store.js'
+import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
+import { ContributionRegistry } from '../../session-contributions/registry.js'
+import { createClaudeMarketplaceSources } from '../../session-contributions/claude-marketplace.js'
+import type { NativeContributionPort } from './ports.js'
+import { ALL_CONTRIBUTION_KINDS, type SourcePayload } from '../../../shared/session-contributions/types.js'
 import type { SkillRecord } from '../../../shared/skills.js'
+
+/** A port over hand-written payloads (no disk): one source per payload. */
+function contributionPortFromPayloads(items: Array<{ key: string; payload: SourcePayload }>): NativeContributionPort {
+  const registry = new ContributionRegistry()
+  for (const { key, payload } of items) {
+    registry.register({
+      id: `test:${key}`,
+      trust: 'third-party',
+      priority: 1000,
+      kinds: ALL_CONTRIBUTION_KINDS,
+      selectionKey: key,
+      list: async (query) => (query.selection !== undefined && !query.selection.includes(key)
+        ? { namespace: payload.namespace }
+        : payload),
+    })
+  }
+  return {
+    list: (query) => registry.snapshot(query),
+    listSelectionTokens: async () => registry.selectionTokens(),
+  }
+}
+
+/** Real adapter + registry over a stub marketplace source — the test-side twin
+ *  of the host's contribution port, so fixtures exercise the production path. */
+function contributionPortOf(source: Pick<MpStore, 'getEnabledPluginEntries'>): NativeContributionPort {
+  const derive = (): ContributionRegistry => {
+    const registry = new ContributionRegistry()
+    for (const entry of createClaudeMarketplaceSources(source as MpStore)) registry.register(entry)
+    return registry
+  }
+  return {
+    list: (query) => derive().snapshot(query),
+    listSelectionTokens: async () => derive().selectionTokens(),
+  }
+}
 
 /** Hermetic memory default: session tests must never read the developer's real
  *  CLAUDE.md chain (the host reader walks cwd ancestors + the user config dir).
@@ -4232,12 +4270,7 @@ describe('NativeSession', () => {
       requests.push(structuredClone(req.messages))
       for (const ev of textTurn('recovered')) yield ev
     }
-    let session: ReturnType<NativeProvider['createSession']>
-    try {
-      session = provider.createSession({ id: 'skill-expand-fail', cwd: dir })
-    } finally {
-      reload.mockRestore()
-    }
+    const session = provider.createSession({ id: 'skill-expand-fail', cwd: dir })
     const frames: Frame[] = []
     void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
     session.enqueueUserMessage(userMsg('/demo do this') as never)
@@ -4252,6 +4285,7 @@ describe('NativeSession', () => {
     const onDisk = loadNativeSessionLogSync(dir, 'skill-expand-fail') as unknown as LogLike
     expect(userTextsOf(onDisk)).toEqual(['/demo do this'])
     expect(requests).toEqual([])
+    reload.mockRestore()
 
     // Recovery must make the failed raw prompt visible to the NEXT live
     // request exactly once; the pre-run failure had no runTurn to append it.
@@ -4532,12 +4566,7 @@ describe('NativeSession', () => {
       streamed.push('called')
       for (const ev of textTurn('unreachable')) yield ev
     }
-    let session: ReturnType<NativeProvider['createSession']>
-    try {
-      session = provider.createSession({ id: 'skill-fail', cwd: dir })
-    } finally {
-      reload.mockRestore()
-    }
+    const session = provider.createSession({ id: 'skill-fail', cwd: dir })
     const frames: Frame[] = []
     void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
     session.enqueueUserMessage(userMsg('go') as never)
@@ -4549,6 +4578,7 @@ describe('NativeSession', () => {
     // The turn died BEFORE the model was called — the failure is not masked
     // as an empty catalog.
     expect(streamed).toEqual([])
+    reload.mockRestore()
     await session.destroy()
   })
 
@@ -4563,17 +4593,13 @@ describe('NativeSession', () => {
       requests.push(structuredClone(req))
       for (const ev of textTurn('ok')) yield ev
     }
-    let session: ReturnType<NativeProvider['createSession']>
-    try {
-      session = provider.createSession({ id: 'skill-recover', cwd: dir })
-    } finally {
-      reload.mockRestore()
-    }
+    const session = provider.createSession({ id: 'skill-recover', cwd: dir })
     const frames: Frame[] = []
     void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
     session.enqueueUserMessage(userMsg('first') as never)
     await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
     expect((frames.find((f) => f.type === 'result') as Frame).is_error).toBe(true)
+    reload.mockRestore()
 
     // The manual reload supersedes the failed construction pass, so the NEXT
     // turn awaits the fresh one and sees the discovered skill.
@@ -9311,7 +9337,7 @@ describe('NativeSession plugin commands', () => {
     }
     return {
       ...makeNativePorts({ stateDir }),
-      plugin: { listContributions: (enabled) => listPluginContributions(source, enabled) },
+      contribution: contributionPortOf(source),
       ...overrides,
     }
   }
@@ -9573,16 +9599,17 @@ describe('NativeSession plugin commands', () => {
     // the projection's grammar gate must keep it out of the catalog.
     const ports: NativeHostPorts = {
       ...makeNativePorts({ stateDir: dir }),
-      plugin: {
-        listContributions: async () => [{
-          key: 'demo@mp', name: 'demo', dir,
+      contribution: contributionPortFromPayloads([{
+        key: 'demo@mp',
+        payload: {
+          namespace: 'demo',
           commands: [
             { name: 'about', description: 'About', argumentHint: '', body: 'ABOUT' },
             { name: 'my cmd', description: 'Broken', argumentHint: '', body: 'BROKEN' },
           ],
-          agents: [], hooks: {}, mcpServers: {}, errors: [],
-        }],
-      },
+          errors: [],
+        },
+      }]),
     }
     const provider = new NativeProvider({ stateDir: dir, ports })
     const session = provider.createSession({ id: 'plugin-cmd-gate', cwd: dir })
@@ -9627,7 +9654,7 @@ describe('NativeSession plugin hooks', () => {
     }
     return {
       ...makeNativePorts({ stateDir }),
-      plugin: { listContributions: (enabled) => listPluginContributions(source, enabled) },
+      contribution: contributionPortOf(source),
     }
   }
 
@@ -9895,7 +9922,7 @@ describe('NativeSession plugin MCP', () => {
     }
     return {
       ...makeNativePorts({ stateDir }),
-      plugin: { listContributions: (enabled) => listPluginContributions(source, enabled) },
+      contribution: contributionPortOf(source),
     }
   }
 
@@ -10068,7 +10095,7 @@ describe('NativeSession plugin MCP', () => {
         expect(rows[0].config?.args).toEqual([stdioFixture, byeA])
         // The second plugin's child never spawned.
         expect(existsSync(byeB)).toBe(false)
-        const warned = readLogRing({ scope: 'native', level: 'warn', grep: 'dup' }).lines
+        const warned = readLogRing({ scope: 'session-contributions', level: 'warn', grep: 'dup' }).lines
         expect(warned.length).toBeGreaterThan(0)
         expect(warned[0].msg).toContain('a@mp')
         expect(warned[0].msg).toContain('b@mp')
@@ -10123,17 +10150,17 @@ describe('NativeSession plugin toggle', () => {
     await writeFile(join(entry.dir, '.mcp.json'), JSON.stringify({ mcpServers: servers }), 'utf8')
   }
 
-  /** A real plugin-scope SKILL.md + its catalog record, served by the stub skill
-   *  port only while the subset admits the owning plugin key. */
-  async function makePluginSkill(root: string, entry: EnabledPluginEntry, name: string): Promise<{ key: string; record: SkillRecord }> {
-    const skillDir = join(root, 'plugin-skills', name)
+  /** A real plugin-scope SKILL.md inside the plugin's own `skills/` dir, so the
+   *  marketplace adapter discovers it exactly as it would in production. */
+  async function makePluginSkill(_root: string, entry: EnabledPluginEntry, name: string): Promise<{ key: string; record: SkillRecord }> {
+    const skillDir = join(entry.dir, 'skills', name)
     await mkdir(skillDir, { recursive: true })
     await writeFile(join(skillDir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name} description\n---\n\n# ${name}\n`, 'utf8')
     return {
       key: entry.key,
       record: {
         scope: 'plugin', name: `${entry.name}:${name}`, description: `${name} description`,
-        path: join(skillDir, 'SKILL.md'), relativePath: name,
+        path: join(skillDir, 'SKILL.md'), relativePath: join('skills', name, 'SKILL.md'),
         readOnly: true, valid: true, errors: [], plugin: entry.name,
       },
     }
@@ -10142,7 +10169,7 @@ describe('NativeSession plugin toggle', () => {
   function portsWithPlugins(
     stateDir: string,
     entries: EnabledPluginEntry[],
-    pluginSkills: Array<{ key: string; record: SkillRecord }> = [],
+    _pluginSkills: Array<{ key: string; record: SkillRecord }> = [],
   ): NativeHostPorts {
     const source = {
       getEnabledPluginEntries: (keys?: string[]) =>
@@ -10150,12 +10177,9 @@ describe('NativeSession plugin toggle', () => {
     }
     return {
       ...makeNativePorts({ stateDir }),
-      plugin: { listContributions: (enabled) => listPluginContributions(source, enabled) },
+      contribution: contributionPortOf(source),
       skill: {
-        listSkills: async (_cwd, enabled) => ({
-          roots: [],
-          skills: pluginSkills.filter((s) => enabled === undefined || enabled.includes(s.key)).map((s) => s.record),
-        }),
+        listSkills: async (_cwd, contributed = []) => ({ roots: [], skills: [...contributed] }),
       },
     }
   }
@@ -10801,7 +10825,7 @@ describe('NativeSession settings-file hooks bridge', () => {
     const source = { getEnabledPluginEntries: (keys?: string[]) => keys === undefined ? [entry] : [entry].filter((e) => keys.includes(e.key)) }
     const ports: NativeHostPorts = {
       ...makeNativePorts({ stateDir: dir }),
-      plugin: { listContributions: (enabled) => listPluginContributions(source, enabled) },
+      contribution: contributionPortOf(source),
     }
     const previous = { ...config }
     let session: ReturnType<NativeProvider['createSession']> | undefined

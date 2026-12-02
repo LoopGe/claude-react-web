@@ -13,7 +13,9 @@ import { join } from 'node:path'
 import { AgentDefinitionStore } from '../../agent-definition-store.js'
 import { agentUnusableReason, type StoredAgentDefinition } from '../../../shared/agent-definitions.js'
 import { listPluginContributions } from '../../plugin-contributions.js'
-import type { EnabledPluginEntry } from '../../mp-store.js'
+import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
+import { ContributionRegistry } from '../../session-contributions/registry.js'
+import { createClaudeMarketplaceSources } from '../../session-contributions/claude-marketplace.js'
 import { makeNativePorts } from '../native-host-adapters.js'
 import { NativeProvider } from './native-provider.js'
 import type { NativeHostPorts } from './ports.js'
@@ -87,8 +89,8 @@ async function makeStore(dir: string, defs: StoredAgentDefinition[]): Promise<Ag
   return store
 }
 
-function contribution(name: string, agents: StoredAgentDefinition[]) {
-  return { key: `${name}@mp`, name, dir: `/plugins/${name}`, commands: [], agents, hooks: {}, mcpServers: {}, errors: [] }
+function composed(namespace: string, agents: StoredAgentDefinition[]) {
+  return agents.map((definition) => ({ sourceId: `test:${namespace}`, namespace, definition }))
 }
 
 // ── PluginAgentLookup unit surface ──────────────────────────────────────────
@@ -210,19 +212,19 @@ describe('pluginAgentDefs — qualification', () => {
   it('qualifies bare and nested names, copies (never mutates) the source def', () => {
     const source = def('reviewer')
     const nested = def('frontend:component')
-    const out = pluginAgentDefs([contribution('demo', [source, nested])])
+    const out = pluginAgentDefs(composed('demo', [source, nested]))
     expect(out.map((d) => d.name)).toEqual(['demo:frontend:component', 'demo:reviewer'])
     expect(out.find((d) => d.name === 'demo:reviewer')).toMatchObject({ prompt: 'reviewer-PROMPT' })
     expect(source.name).toBe('reviewer')
     expect(nested.name).toBe('frontend:component')
   })
 
-  it('first plugin wins a same-qualified-name collision', () => {
+  it('projects every composed agent in order (name arbitration belongs to composition)', () => {
     const out = pluginAgentDefs([
-      contribution('demo', [def('reviewer', { prompt: 'FIRST' })]),
-      contribution('demo', [def('reviewer', { prompt: 'SECOND' })]),
+      ...composed('demo', [def('reviewer', { prompt: 'FIRST' })]),
+      ...composed('demo', [def('reviewer', { prompt: 'SECOND' })]),
     ])
-    expect(out).toHaveLength(1)
+    expect(out).toHaveLength(2)
     expect(out[0]).toMatchObject({ name: 'demo:reviewer', prompt: 'FIRST' })
   })
 
@@ -266,7 +268,9 @@ describe('plugin agent coerce pipeline (real loader)', () => {
       bogusField: 'x',
     }, 'You are a reviewer.')
     const contributions = await listPluginContributions({ getEnabledPluginEntries: () => [entry] })
-    const lookup = new PluginAgentLookup(undefined, () => pluginAgentDefs(contributions))
+    const composedAgents = contributions.flatMap((c) =>
+      c.agents.map((definition) => ({ sourceId: c.key, namespace: c.name, definition })))
+    const lookup = new PluginAgentLookup(undefined, () => pluginAgentDefs(composedAgents))
     const resolved = lookup.get('demo:reviewer')!
     expect(resolved).toMatchObject({ tools: ['Read', 'Grep'], model: 'sonnet' })
     expect(resolved.prompt).toContain('You are a reviewer.')
@@ -323,7 +327,15 @@ function portsWithPlugins(stateDir: string, entries: EnabledPluginEntry[]): Nati
     getEnabledPluginEntries: (keys?: string[]) =>
       keys === undefined ? entries : entries.filter((e) => keys.includes(e.key)),
   }
-  return { ...makeNativePorts({ stateDir }), plugin: { listContributions: (enabled) => listPluginContributions(source, enabled) } }
+  const registry = new ContributionRegistry()
+  for (const entry of createClaudeMarketplaceSources(source as MpStore)) registry.register(entry)
+  return {
+    ...makeNativePorts({ stateDir }),
+    contribution: {
+      list: (query) => registry.snapshot(query),
+      listSelectionTokens: async () => registry.selectionTokens(),
+    },
+  }
 }
 
 async function makePluginEntry(root: string, name: string): Promise<EnabledPluginEntry> {

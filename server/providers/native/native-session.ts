@@ -48,7 +48,8 @@ import { finishReasonOf, parseToolInput, type ContentBlock, type TokenUsage, typ
 import type { AssistantStreamRecord, NativeSessionEvent, SessionEvent } from './vocabulary/session-event.js'
 import type { OperationalFrame, NativeCoreFrame, AssistantFrame } from './vocabulary/live-frame.js'
 import type { RawStreamEvent } from './vocabulary/stream.js'
-import type { MemoryCandidate, NativeHostPorts, NativeMemoryReadResult, PluginContributions } from './ports.js'
+import type { MemoryCandidate, NativeHostPorts, NativeMemoryReadResult } from './ports.js'
+import type { SessionContributionSnapshot } from '../../../shared/session-contributions/types.js'
 import { joinPromptParts, renderMemorySection, renderAutoMemorySection, renderEnvironment } from './prompt/overlay.js'
 import { readNativeEnvironment, type NativeEnvironmentFacts } from './prompt/environment.js'
 import { streamAnthropicMessages, EFFORT_LEVELS, type EffortLevel, type RequestOutputFormat, type StreamRequest } from './anthropic-stream.js'
@@ -174,7 +175,7 @@ import {
   sidechainTranscriptArtifactPath,
   transcriptArtifactPath,
 } from './hooks/transcript.js'
-import type { HookDecision, HookEvent, HookMatcherConfig, HookSource } from './hooks/types.js'
+import type { HookDecision, HookEvent, HookSource } from './hooks/types.js'
 import { formatHooksValidationErrors, validateSessionHooksConfig, type AgentHookConfig, type HttpHookConfig, type PromptHookConfig, type SessionHooksConfig } from '../../../shared/hooks.js'
 import { isPlainObject } from '../../../shared/type-guards.js'
 
@@ -415,42 +416,16 @@ function withRetryPermission(message: string, retry: boolean): string {
   return retry ? `${message} You may retry this tool call.` : message
 }
 
-/** Merge the enabled plugins' validated hooks configs into the plugin-source
- *  config: matcher groups concatenate per event in plugin key order (the
- *  port's enabled-entry order). Identical hooks across plugins are NOT deduped
- *  here — collectForEvent's earlier-wins identity dedupe resolves them at
- *  collection time, so the earlier plugin's copy (with all its fields) wins. */
-function mergePluginHooks(contributions: readonly PluginContributions[]): SessionHooksConfig {
-  const merged: SessionHooksConfig = {}
-  for (const contribution of contributions) {
-    // validateSessionHooksConfig only ever sets matcher ARRAYS, so the partial
-    // record's entries are total here (the loader's mergeHooks convention).
-    for (const [event, matchers] of Object.entries(contribution.hooks) as Array<[HookEvent, HookMatcherConfig[]]>) {
-      merged[event] = [...(merged[event] ?? []), ...matchers]
-    }
-  }
-  return merged
-}
-
-/** Merge the enabled plugins' MCP server maps in plugin key order (the port's
- *  enabled-entry order). FIRST declaration wins a cross-plugin name collision,
- *  with a logged warning naming both plugins; the user map wins over ALL plugin
- *  entries at compose time. A Map + fromEntries keeps a hostile server name
- *  (e.g. `__proto__`) an own data property, never a prototype write. */
-function mergePluginMcpServers(sessionId: string, contributions: readonly PluginContributions[]): Record<string, unknown> {
-  const merged = new Map<string, unknown>()
-  const owner = new Map<string, string>()
-  for (const contribution of contributions) {
-    for (const [name, config] of Object.entries(contribution.mcpServers)) {
-      if (merged.has(name)) {
-        log.warn(`[${sessionId}] plugin MCP server "${name}" from ${contribution.key} collides with ${owner.get(name)}; keeping the first declaration`)
-        continue
-      }
-      merged.set(name, config)
-      owner.set(name, contribution.key)
-    }
-  }
-  return Object.fromEntries(merged)
+/** The no-source payload: an empty, stable snapshot so a session without a
+ *  contribution port behaves exactly like one whose sources contribute
+ *  nothing. Shared (never mutated) — callers only read it. */
+const EMPTY_CONTRIBUTIONS: SessionContributionSnapshot = {
+  skills: [],
+  commands: [],
+  agents: [],
+  hooks: {},
+  mcpServers: {},
+  errors: [],
 }
 
 export interface NativeSessionOptions {
@@ -781,13 +756,21 @@ export class NativeSession implements NativeSessionCore {
    *  value back, so a resume starts clean). */
   private readonly mcpPermissionModeOverrides = new Map<string, 'default' | 'auto'>()
   private readonly mcp: NativeMcpConnections | undefined
+  /** The current contribution load in flight. Both discovery readers await the
+   *  SAME pass, so a reload cost one host scan and every projection commits
+   *  from one snapshot. */
+  private contributionReady: Promise<SessionContributionSnapshot> = Promise.resolve(EMPTY_CONTRIBUTIONS)
+  /** Fences a stale contribution pass: only the newest load may seed the skill
+   *  catalog, so a slow earlier query cannot overwrite a newer one. */
+  private contributionGeneration = 0
   /** The two halves of the MCP composition. `userMcpServers` is the LAST
    *  user-supplied map (spawn `mcpServers` opts, then every live
-   *  `setMcpServers`); `pluginMcpServers` is the plugin port's merged map as of
-   *  the last command-reload commit (same generation fence as the other plugin
-   *  projections). Every apply to `mcp` is `composeMcpServers()` — user ∪
-   *  plugin, user-wins — so a user-driven wholesale replace never drops plugin
-   *  servers, and a plugin reload never drops user servers. */
+   *  `setMcpServers`); `pluginMcpServers` is the composed contribution snapshot's
+   *  MCP third as of the last command-reload commit (same generation fence as
+   *  the other contribution projections). Every apply to `mcp` is
+   *  `composeMcpServers()` — user ∪ contributed, user-wins — so a user-driven
+   *  wholesale replace never drops contributed servers, and a reload never
+   *  drops user servers. */
   private userMcpServers: Record<string, unknown>
   private pluginMcpServers: Record<string, unknown> = {}
   /** Base values survive independently of the selected persona. The effective
@@ -1167,7 +1150,10 @@ export class NativeSession implements NativeSessionCore {
       // policy is stored separately from discovery (the catalog resolves state
       // lazily), so configure-before/after-reload makes no difference.
       this.enabledPlugins = opts.enabledPlugins
-      this.skills = new NativeSkillCatalog(opts.cwd, opts.ports.skill, this.enabledPlugins)
+      // One contribution load per spawn; the skill and command readers below
+      // both await it (and `reloadSkills` replaces it for the next pass).
+      this.startContributionLoad()
+      this.skills = new NativeSkillCatalog(opts.cwd, opts.ports.skill)
       this.skills.configure(opts.skills)
       this.skillsReady = this.startSkillReload()
       // Custom commands are discovered before the first turn can invoke them,
@@ -2521,15 +2507,40 @@ export class NativeSession implements NativeSessionCore {
     }
   }
 
-  /** Start a discovery pass and return it as the current `skillsReady`.
-   *
-   *  Discovery is awaited only by a turn, so a session destroyed before its
-   *  first turn would leave the promise unhandled at process level. The
-   *  handler marks it observed while the turn path still awaits the ORIGINAL
-   *  promise — a real discovery failure stays a loud turn error, never a
-   *  silent empty catalog. */
+  /** Resolve the composed contribution snapshot for this session. `selection`
+   *  is forwarded verbatim from the session's pinned enable list; the port owns
+   *  what those opaque tokens mean. */
+  private loadContributions(): Promise<SessionContributionSnapshot> {
+    const port = this.opts.ports.contribution
+    if (!port) return Promise.resolve(EMPTY_CONTRIBUTIONS)
+    return port.list({
+      sessionId: this.opts.id,
+      cwd: this.opts.cwd,
+      providerId: 'native',
+      ...(this.enabledPlugins ? { selection: this.enabledPlugins } : {}),
+    })
+  }
+
+  private startContributionLoad(): Promise<SessionContributionSnapshot> {
+    this.contributionGeneration += 1
+    this.contributionReady = this.loadContributions()
+    return this.contributionReady
+  }
+
+  /** Start a skill-discovery pass and return it as the current `skillsReady`.
+   *  The catalog receives the contributed skills from the same contribution
+   *  snapshot the command pass consumes; the host port applies the writable-root
+   *  realpath dedupe. A failure keeps the loud-turn contract: the catch marks the
+   *  promise handled at process level while the turn path awaits the ORIGINAL
+   *  promise, and the previous catalog snapshot stands. */
   private startSkillReload(): Promise<void> {
-    const reload = this.skills.reload()
+    const contributionGeneration = this.contributionGeneration
+    const reload = this.contributionReady.then(async (contributions) => {
+      // A newer load superseded this pass; its reader owns the catalog commit.
+      if (contributionGeneration !== this.contributionGeneration) return
+      this.skills.setContributionSkills(contributions.skills)
+      return this.skills.reload()
+    })
     void reload.catch((err) => log.warn(`[${this.opts.id}] skill discovery failed:`, err))
     return reload
   }
@@ -2547,17 +2558,16 @@ export class NativeSession implements NativeSessionCore {
    *  reload reach MCP through the same single commit point. */
   private startCommandReload(): Promise<void> {
     const generation = ++this.commandGeneration
-    const pluginPort = this.opts.ports.plugin
     const reload = Promise.all([
       discoverClaudeCompatCommands(this.opts.cwd, this.opts.commandsUserRoot),
-      pluginPort ? pluginPort.listContributions(this.enabledPlugins) : Promise.resolve([]),
+      this.contributionReady,
     ]).then(async ([commands, contributions]) => {
       if (generation <= this.committedCommandGeneration) return
       this.customCommands = commands
-      this.pluginCommands = pluginCommandRows(contributions)
-      this.pluginAgentDefs = pluginAgentDefs(contributions)
-      this.pluginHooks = mergePluginHooks(contributions)
-      this.pluginMcpServers = mergePluginMcpServers(this.opts.id, contributions)
+      this.pluginCommands = pluginCommandRows(contributions.commands)
+      this.pluginAgentDefs = pluginAgentDefs(contributions.agents)
+      this.pluginHooks = contributions.hooks
+      this.pluginMcpServers = contributions.mcpServers
       this.committedCommandGeneration = generation
       // Re-compose the MCP set with the freshly committed plugin half. Riding
       // the reload promise makes `reloadSkills` (and every per-turn
@@ -2572,8 +2582,11 @@ export class NativeSession implements NativeSessionCore {
       // discovery pass or a destroyed core's replacement owns the session now).
       if (!this._closed && generation === this.committedCommandGeneration) {
         try {
-          this.opts.onPluginErrors?.(contributions.flatMap((c) =>
-            c.errors.map((e) => ({ plugin: c.key, type: e.kind, message: e.detail }))))
+          this.opts.onPluginErrors?.(contributions.errors.map((e) => ({
+            plugin: e.sourceId,
+            type: e.kind,
+            message: e.detail,
+          })))
         } catch (err) {
           log.warn(`[${this.opts.id}] plugin error surfacing failed:`, err)
         }
@@ -4584,6 +4597,7 @@ export class NativeSession implements NativeSessionCore {
    *  relays the array as `commands-changed`, so it carries the FULL slash
    *  surface (builtin + custom + skill rows), not skill rows alone. */
   async reloadSkills(): Promise<unknown> {
+    this.startContributionLoad()
     this.skillsReady = this.startSkillReload()
     this.commandsReady = this.startCommandReload()
     await this.skillsReady
@@ -4798,7 +4812,7 @@ export class NativeSession implements NativeSessionCore {
       // immediate construction-time timing. The turn path awaits this same
       // promise, so this adds no turn latency; a discovery failure lands in the
       // catch below and the session starts regardless (RS §3 non-blocking).
-      if (this.opts.ports.plugin) await this.commandsReady
+      if (this.opts.ports.contribution) await this.commandsReady
       // hasContext:false — SessionStart is a no-conversation-context event
       // (RS §12.2): prompt/agent hooks report a non-blocking availability error.
       const decision = await this.dispatchHook('SessionStart', this.sessionStartInput(source), {
@@ -4968,9 +4982,9 @@ export class NativeSession implements NativeSessionCore {
       if (!isPlainObject(pluginFlags) || Object.values(pluginFlags).some((on) => typeof on !== 'boolean')) {
         throw new Error('native provider enabledPlugins flag must be a {[pluginKey]: boolean} map')
       }
-      const pluginPort = this.opts.ports.plugin
+      const pluginPort = this.opts.ports.contribution
       const base = this.enabledPlugins
-        ?? (pluginPort ? (await pluginPort.listContributions()).map((contribution) => contribution.key) : [])
+        ?? (pluginPort ? await pluginPort.listSelectionTokens() : [])
       const next = new Set(base)
       for (const [key, on] of Object.entries(pluginFlags)) {
         if (on) next.add(key)
@@ -5071,7 +5085,6 @@ export class NativeSession implements NativeSessionCore {
     // the MCP composition all re-resolve with the new subset.
     if (nextEnabledPlugins !== undefined) {
       this.enabledPlugins = nextEnabledPlugins
-      this.skills.setEnabledPlugins(nextEnabledPlugins)
       await this.reloadSkills()
     }
 

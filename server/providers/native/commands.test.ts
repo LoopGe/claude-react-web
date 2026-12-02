@@ -11,7 +11,7 @@ import {
   mcpPromptCommandRows,
   pluginCommandRows,
 } from './commands.js'
-import type { PluginCommand, PluginContributions } from './ports.js'
+import type { ContributionCommand, ComposedCommand } from '../../../shared/session-contributions/types.js'
 import { disableLogRing, enableLogRing, readLogRing } from '../../log.js'
 
 // Creating a file symlink needs no privileges on POSIX but does on Windows
@@ -185,17 +185,9 @@ describe('discoverCommands', () => {
 })
 
 describe('pluginCommandRows', () => {
-  const contribution = (name: string, commands: PluginCommand[]): PluginContributions => ({
-    key: `${name}@mp`,
-    name,
-    dir: `/plugins/${name}`,
-    commands,
-    agents: [],
-    hooks: {},
-    mcpServers: {},
-    errors: [],
-  })
-  const command = (name: string, body: string): PluginCommand => ({
+  const contribution = (namespace: string, commands: ContributionCommand[]): ComposedCommand[] =>
+    commands.map((command) => ({ ...command, sourceId: `test:${namespace}`, namespace }))
+  const command = (name: string, body: string): ContributionCommand => ({
     name,
     description: `${name} description`,
     argumentHint: '[topic]',
@@ -203,7 +195,7 @@ describe('pluginCommandRows', () => {
   })
 
   it('namespaces each plugin command with the plugin name and keeps its metadata', () => {
-    const rows = pluginCommandRows([contribution('demo', [command('about', 'Tell me about $ARGUMENTS')])])
+    const rows = pluginCommandRows(contribution('demo', [command('about', 'Tell me about $ARGUMENTS')]))
     expect(rows).toEqual([
       {
         name: 'demo:about',
@@ -218,28 +210,28 @@ describe('pluginCommandRows', () => {
   it('passes a multi-segment bare name through under the plugin prefix', () => {
     // The loader's path-derived name for commands/frontend/component.md is
     // already `frontend:component`; qualification only adds the plugin prefix.
-    const rows = pluginCommandRows([contribution('demo', [command('frontend:component', 'BUILD')])])
+    const rows = pluginCommandRows(contribution('demo', [command('frontend:component', 'BUILD')]))
     expect(rows.map((row) => row.name)).toEqual(['demo:frontend:component'])
   })
 
   it('accepts raw CJK command names under the plugin prefix (widened composed grammar)', () => {
     // The loader keeps CJK basenames raw; the composed grammar admits Unicode
     // letters/digits after the first ':', so the rows are listed, not gated out.
-    const rows = pluginCommandRows([contribution('demo', [command('中文命令', '命令正文'), command('前端:组件', '嵌套')])])
+    const rows = pluginCommandRows(contribution('demo', [command('中文命令', '命令正文'), command('前端:组件', '嵌套')]))
     expect(rows.map((row) => row.name).sort()).toEqual(['demo:中文命令', 'demo:前端:组件'].sort())
   })
 
   it('sorts rows by qualified name across plugins', () => {
     const rows = pluginCommandRows([
-      contribution('zeta', [command('last', 'Z')]),
-      contribution('demo', [command('zulu', 'DZ'), command('about', 'DA')]),
+      ...contribution('zeta', [command('last', 'Z')]),
+      ...contribution('demo', [command('zulu', 'DZ'), command('about', 'DA')]),
     ])
     expect(rows.map((row) => row.name)).toEqual(['demo:about', 'demo:zulu', 'zeta:last'])
   })
 
   it('returns an empty list for no contributions and for plugins without commands', () => {
     expect(pluginCommandRows([])).toEqual([])
-    expect(pluginCommandRows([contribution('empty', [])])).toEqual([])
+    expect(pluginCommandRows(contribution('empty', []))).toEqual([])
   })
 
   it('omits and loudly reports a row whose qualified name is not invocable', () => {
@@ -249,11 +241,11 @@ describe('pluginCommandRows', () => {
     enableLogRing()
     try {
       const rows = pluginCommandRows([
-        contribution('demo', [
+        ...contribution('demo', [
           command('about', 'OK'),
           { name: 'my cmd', description: '', argumentHint: '', body: 'BROKEN' },
         ]),
-        contribution('bad plugin', [command('about', 'BROKEN PREFIX')]),
+        ...contribution('bad plugin', [command('about', 'BROKEN PREFIX')]),
       ])
       expect(rows.map((row) => row.name)).toEqual(['demo:about'])
       const warned = readLogRing({ scope: 'native-commands', level: 'warn' }).lines

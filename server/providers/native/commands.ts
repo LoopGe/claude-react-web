@@ -23,7 +23,7 @@ import {
   parseSkillFrontmatter,
 } from '../../../shared/skills.js'
 import { createLogger } from '../../log.js'
-import type { PluginContributions } from './ports.js'
+import type { ComposedCommand } from '../../../shared/session-contributions/types.js'
 import { substituteSkillArguments } from './skill-render.js'
 
 const log = createLogger('native-commands')
@@ -260,23 +260,21 @@ export async function discoverCommands(cwd: string | undefined, userRoot: string
  *  keys) keeps valid plugins inside this domain, so a refusal here means the
  *  name derivation drifted from the grammar — a loud invariant fence, the
  *  same role ensureInside plays for path containment. */
-export function pluginCommandRows(contributions: readonly PluginContributions[]): NativeCommand[] {
+export function pluginCommandRows(commands: readonly ComposedCommand[]): NativeCommand[] {
   const out: NativeCommand[] = []
-  for (const contribution of contributions) {
-    for (const cmd of contribution.commands) {
-      const name = `${contribution.name}:${cmd.name}`
-      if (!CANONICAL_SKILL_NAME.test(name)) {
-        log.warn(`plugin command ${name}: qualified name is outside the slash grammar, omitting the row`)
-        continue
-      }
-      out.push({
-        name,
-        description: cmd.description,
-        argumentHint: cmd.argumentHint,
-        builtin: false,
-        body: cmd.body,
-      })
+  for (const cmd of commands) {
+    const name = `${cmd.namespace}:${cmd.name}`
+    if (!CANONICAL_SKILL_NAME.test(name)) {
+      log.warn(`plugin command ${name}: qualified name is outside the slash grammar, omitting the row`)
+      continue
     }
+    out.push({
+      name,
+      description: cmd.description,
+      argumentHint: cmd.argumentHint,
+      builtin: false,
+      body: cmd.body,
+    })
   }
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }

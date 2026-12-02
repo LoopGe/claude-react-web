@@ -42,7 +42,13 @@ export function createClaudeMarketplaceSources(store: MpStore): ContributionSour
     trust: 'third-party',
     priority: 1000,
     kinds: ALL_CONTRIBUTION_KINDS,
-    async list(_query: SourceQuery): Promise<SourcePayload> {
+    selectionKey: entry.key,
+    async list(query: SourceQuery): Promise<SourcePayload> {
+      // A pinned session selection is the LIVE enable list for that session;
+      // `undefined` keeps the historical "follow the global enabled set".
+      if (query.selection !== undefined && !query.selection.includes(entry.key)) {
+        return { namespace: entry.name }
+      }
       const [contributions, skills] = await Promise.all([
         listPluginContributions(store, [entry.key]),
         listPluginSkills(store, [entry.key]),

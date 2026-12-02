@@ -23,6 +23,7 @@
 import { policyToDynamicSkillOverrides, type SessionSkillOverride, type EffectiveSkillPolicy } from '../shared/skills.js'
 import type { SessionToolProfile } from '../shared/tool-profile.js'
 import { listSkills } from './skills.js'
+import { listPluginSkills } from './plugin-skills.js'
 import type { MpStore } from './mp-store.js'
 import type { ControlWrapOpts } from './errors.js'
 import type { Session, SessionInfo } from './session-types.js'
@@ -168,11 +169,11 @@ export class SessionSkillManager {
     const policy = this.deps.effectiveSkillPolicyFor(s.skillOverride)
     let availableSkills: string[]
     try {
-      const list = await listSkills(
-        s.cwd,
-        this.deps.mpStore ? { mpStore: this.deps.mpStore, enabledPlugins: s.enabledPlugins } : undefined,
-      )
-      availableSkills = list.skills.map((skill) => skill.name)
+      const list = await listSkills(s.cwd)
+      const contributed = this.deps.mpStore
+        ? await listPluginSkills(this.deps.mpStore, s.enabledPlugins)
+        : []
+      availableSkills = [...list.skills, ...contributed].map((skill) => skill.name)
     } catch (err) {
       log.warn(`[session ${s.id}] applyDynamicSkillOverrides: listSkills failed:`, err)
       availableSkills = []

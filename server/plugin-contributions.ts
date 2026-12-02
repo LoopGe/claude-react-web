@@ -40,13 +40,29 @@ import { MAX_SKILL_BYTES, parseSkillFrontmatter } from '../shared/skills.js'
 import { validateSessionHooksConfig, type HookEvent, type HookMatcherConfig, type SessionHooksConfig } from '../shared/hooks.js'
 import { isPlainObject } from '../shared/type-guards.js'
 import { coerceStoredAgentDefinition, type StoredAgentDefinition } from './agent-definition-store.js'
-import type { PluginCommand, PluginContributionError, PluginContributions } from './providers/native/ports.js'
+import type { ContributionCommand } from '../shared/session-contributions/types.js'
 
 const log = createLogger('plugin-contributions')
 
-// The record types are defined with the port (the host-free pin allows ports.ts
-// only shared/** + native/** imports); host consumers import them from here.
-export type { PluginCommand, PluginContributionError, PluginContributions }
+/** The loader's legacy record types. They stay here (not in native/ports.ts)
+ *  until Phase C deletes them: the native provider now consumes the neutral
+ *  `SessionContributionSnapshot`, and only this host-side loader still speaks
+ *  this dialect. */
+export type PluginCommand = ContributionCommand
+export interface PluginContributionError {
+  kind: string
+  detail: string
+}
+export interface PluginContributions {
+  key: string
+  name: string
+  dir: string
+  commands: PluginCommand[]
+  agents: StoredAgentDefinition[]
+  hooks: SessionHooksConfig
+  mcpServers: Record<string, unknown>
+  errors: PluginContributionError[]
+}
 
 /** The structural minimum the loader consumes from MpStore — a real MpStore
  *  satisfies it; tests stub just this method. */
