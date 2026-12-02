@@ -16,7 +16,9 @@
 //    before any scan, because they change the text a payload scan sees.
 // 2. RESOLVE — payload families (`session`, `url`, `file`) collect refs from
 //    the rewritten text; refs are capped across families by document order, then
-//    each family builds one envelope group.
+//    each family builds one envelope group. Actions do not go through a family:
+//    `$skill` bodies are provider-side (7.4/7.6) and `@plugin:` gets a host
+//    descriptor block built from the applied list (7.7).
 //
 // Registry order = envelope section order = budget order. Sessions are
 // resolved before links, links before file ranges, so each family receives
@@ -31,9 +33,14 @@ import { insideInertRegion, messageInertRegions } from '../shared/quote-run.js'
 import type { ScheduledSendContentBlock } from '../shared/scheduled-send.js'
 import { buildSessionContextGroup, type SessionTranscriptSource } from './session-reference.js'
 import { buildUrlContextGroup } from './url-reference.js'
-import { buildActionContextGroup, actionGroupBytes } from './mention-actions.js'
+import { buildActionContextGroup } from './mention-actions.js'
 import { buildFileRangeContextGroup, type FileRangeRef } from './file-reference.js'
-import { MENTION_CONTEXT_MAX_BYTES, renderMentionContext, type ContextGroup } from './mention-context.js'
+import {
+  contextGroupBytes,
+  MENTION_CONTEXT_MAX_BYTES,
+  renderMentionContext,
+  type ContextGroup,
+} from './mention-context.js'
 import { createLogger } from './log.js'
 
 /** ONE reference cap per message across payload kinds (spec §6: maxRefs=3). */
@@ -194,6 +201,12 @@ export interface ComposeMentionOptions {
   context: MentionPipelineContext
   /** Actions already applied to the message (directives only, no reads). */
   actions?: readonly ActionMention[]
+  /** Phase 7.7: the capability block for `@plugin:` actions. The rewrite
+   *  consumed those tokens, so no payload family can collect them; the host
+   *  describes the plugins from its own marketplace store instead, and the
+   *  group renders directly after `Requested actions`. Fail-open: a throwing
+   *  resolver drops the block, the directives and every payload still ship. */
+  describePlugins?: (names: readonly string[]) => Promise<ContextGroup | null>
   limit?: number
   maxBytes?: number
 }
@@ -221,6 +234,20 @@ export async function composeMentionContext(options: ComposeMentionOptions): Pro
   const ceiling = options.maxBytes ?? MENTION_CONTEXT_MAX_BYTES
   const actions = options.actions ?? []
   const actionGroup = buildActionContextGroup(actions)
+  // Plugin capability block (phase 7.7): derived from the directive list, not
+  // from the text — the rewrite already consumed the tokens. Resolved here so
+  // its bytes are priced before any family claims the ceiling, and rendered
+  // right after the actions it explains.
+  const pluginNames = actions.filter((action) => action.kind === 'plugin').map((action) => action.name)
+  let descriptorGroup: ContextGroup | null = null
+  if (pluginNames.length > 0 && options.describePlugins !== undefined) {
+    try {
+      descriptorGroup = await options.describePlugins(pluginNames)
+    } catch (err) {
+      // Fail-open: the directive line still says what the user asked for.
+      log.warn(`plugin descriptors failed, sending without them: ${String(err)}`)
+    }
+  }
   // Inert material is prose (spec §13.6): a token the user quoted, or one
   // inside a fenced code block they pasted, is not a reference request.
   // Computed once per message, not per family.
@@ -238,16 +265,18 @@ export async function composeMentionContext(options: ComposeMentionOptions): Pro
     }
   }
   const survivors = collected.sort((a, b) => a.index - b.index).slice(0, limit)
-  if (survivors.length === 0 && actionGroup === null) return null
+  if (survivors.length === 0 && actionGroup === null && descriptorGroup === null) return null
 
   const groups: ContextGroup[] = []
-  let bytes = actionGroup === null ? 0 : actionGroupBytes(actionGroup)
+  let bytes = contextGroupBytes(actionGroup) + contextGroupBytes(descriptorGroup)
   let refCount = 0
   let trimmed = false
   if (actionGroup !== null) groups.push(actionGroup)
+  if (descriptorGroup !== null && descriptorGroup.refs.length > 0) groups.push(descriptorGroup)
 
   const active = families.filter((family) => survivors.some((hit) => hit.family === family))
-  // Shares are computed once, off the room left after actions. At the full
+  // Shares are computed once, off the room left after the action/directive
+  // groups (and the plugin descriptors they carry). At the full
   // ceiling reservation is off: there is room for everything, and capping the
   // first family would only change long-standing behaviour.
   const shares = new Map<PayloadFamily, { own: number; later: number }>()

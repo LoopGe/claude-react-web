@@ -403,6 +403,75 @@ describe('prepare — file roots come from the session (7.1)', () => {
   })
 })
 
+describe('prepare — @plugin: capability block (7.7)', () => {
+  /** A marketplace plugin whose dir really exists, with one skill in it. */
+  async function makePlugin(name: string, skills: string[]) {
+    const root = await mkdtemp(join(tmpdir(), 'om-plugin-'))
+    const dir = join(root, name)
+    for (const skill of skills) {
+      const skillDir = join(dir, 'skills', skill)
+      await mkdir(skillDir, { recursive: true })
+      await writeFile(
+        join(skillDir, 'SKILL.md'),
+        `---\nname: ${skill}\ndescription: ${skill} skill\n---\n\nbody\n`,
+      )
+    }
+    return { root, dir }
+  }
+
+  function storeFor(name: string, dir: string, marketplace = 'mp') {
+    return {
+      enabledPluginEntries: () => [
+        { key: `${name}@${marketplace}`, name, marketplace, version: '1.0.0', description: `${name} plugin` },
+      ],
+      getEnabledPluginEntries: () => [{ key: `${name}@${marketplace}`, name, dir, cloneDir: dir }],
+    }
+  }
+
+  it('adds the capability block next to the directive that asked for the plugin', async () => {
+    const plugin = await makePlugin('demo', ['alpha', 'beta'])
+    try {
+      const outgoing = createOutgoingMentions({ sm: makeSm(), mpStore: storeFor('demo', plugin.dir) as never })
+      const prepared = await outgoing.prepare('s1', { text: '@plugin:demo lint the repo' }, new AbortController().signal)
+      const text = (prepared as { text: string }).text
+      // Both halves ship: the user's request and what the plugin offers.
+      expect(text).toContain('use its commands, agents and MCP tools')
+      expect(text).toContain('## Referenced plugins')
+      expect(text).toContain('skills (2): demo:alpha — alpha skill; demo:beta — beta skill')
+      expect(text.indexOf('## Requested actions')).toBeLessThan(text.indexOf('## Referenced plugins'))
+      expect(text.endsWith('\n\nlint the repo')).toBe(true)
+    } finally {
+      await rm(plugin.root, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves a quoted token alone: no directive, no block, no scan', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm() })
+    const prepared = await outgoing.prepare('s1', { text: '> @plugin:demo stays quoted' }, new AbortController().signal)
+    const text = (prepared as { text: string }).text
+    expect(text).toBe('> @plugin:demo stays quoted')
+  })
+
+  it('keeps the directive when the store cannot describe the plugin', async () => {
+    const outgoing = createOutgoingMentions({
+      sm: makeSm(),
+      // The catalog still knows the name (the token rewrites), but the
+      // descriptor read fails: the block is dropped, the directive is not.
+      mpStore: {
+        getEnabledPluginEntries: () => [{ key: 'demo@mp', name: 'demo', dir: 'C:\\nope', cloneDir: 'C:\\' }],
+        enabledPluginEntries: () => {
+          throw new Error('store offline')
+        },
+      } as never,
+      agentDefinitionStore: agentStore as never,
+    })
+    const prepared = await outgoing.prepare('s1', { text: '@plugin:demo lint' }, new AbortController().signal)
+    const text = (prepared as { text: string }).text
+    expect(text).toContain('use its commands, agents and MCP tools')
+    expect(text).not.toContain('## Referenced plugins')
+  })
+})
+
 describe('createScheduledSendPlan — fire-time transport', () => {
   it('sends the prepared body and passes a deadline signal', async () => {
     const sm = makeSm()

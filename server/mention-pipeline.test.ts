@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   composeMentionContext,
   mayContainActionMention,
@@ -7,8 +7,9 @@ import {
   rewriteActionText,
   type PayloadFamily,
 } from './mention-pipeline.js'
-import type { ContextRefSnapshot } from './mention-context.js'
-import { ACTION_MENTION_LIMIT } from '../shared/mention-actions.js'
+import { contextGroupBytes, type ContextGroup, type ContextRefSnapshot } from './mention-context.js'
+import { buildActionContextGroup } from './mention-actions.js'
+import { ACTION_MENTION_LIMIT, type ActionMention } from '../shared/mention-actions.js'
 
 function group(heading: string, label: string): { group: { heading: string; refs: ContextRefSnapshot[] }; refCount: number; bytes: number; trimmed: boolean } {
   const refs: ContextRefSnapshot[] = [{ label, detail: null, lines: ['line'], note: null, unavailable: null }]
@@ -239,6 +240,96 @@ describe('composeMentionContext — quoted passages are inert', () => {
     })
     expect(built).toEqual(['@c.ts#L5-5'])
     expect(out).toContain('refs=1')
+  })
+})
+
+describe('composeMentionContext — plugin descriptors (7.7)', () => {
+  const pluginAction: ActionMention = { kind: 'plugin', name: 'demo', text: '@plugin:demo', index: 0, length: 12 }
+  const descriptor = (lines: string[]): ContextGroup => ({
+    heading: 'Referenced plugins',
+    countsTowardTotals: false,
+    refs: [{ marker: '@', label: 'plugin:demo', detail: 'plugin metadata', lines, note: null, unavailable: null }],
+  })
+
+  it('renders the block between the directives and the payload sections', async () => {
+    const out = await composeMentionContext({
+      families: [family('session', [{ index: 5, ref: 's' }], async () => group('Referenced sessions', 's'))],
+      text: 'x',
+      context: baseContext,
+      actions: [pluginAction],
+      describePlugins: async () => descriptor(['name: demo']),
+    })
+    expect(out).not.toBeNull()
+    expect(out!.indexOf('## Requested actions')).toBeLessThan(out!.indexOf('## Referenced plugins'))
+    expect(out!.indexOf('## Referenced plugins')).toBeLessThan(out!.indexOf('## Referenced sessions'))
+  })
+
+  it('does not inflate the kept tally: the actions count already reports it', async () => {
+    const out = await composeMentionContext({
+      families: [],
+      text: 'hi',
+      context: baseContext,
+      actions: [pluginAction],
+      describePlugins: async () => descriptor(['name: demo']),
+    })
+    expect(out).toContain('refs=0 kept=0')
+    expect(out).toContain('actions=1')
+  })
+
+  it('prices the block before the payload families', async () => {
+    const seen: number[] = []
+    const session = family('session', [{ index: 0, ref: 's' }], async (_refs, _ctx, budget) => {
+      seen.push(budget)
+      return group('Referenced sessions', 's')
+    })
+    await composeMentionContext({
+      families: [session],
+      text: 'x',
+      context: baseContext,
+      actions: [pluginAction],
+      describePlugins: async () => descriptor(['x'.repeat(100)]),
+      maxBytes: 1000,
+    })
+    const actionBytes = contextGroupBytes(buildActionContextGroup([pluginAction]))
+    // 100 chars + the line's trailing newline byte are spent before the family.
+    expect(seen[0]).toBe(1000 - actionBytes - 101)
+  })
+
+  it('drops only the block when the resolver throws', async () => {
+    const out = await composeMentionContext({
+      families: [],
+      text: 'hi',
+      context: baseContext,
+      actions: [pluginAction],
+      describePlugins: async () => {
+        throw new Error('store bug')
+      },
+    })
+    expect(out).toContain('## Requested actions')
+    expect(out).not.toContain('## Referenced plugins')
+  })
+
+  it('asks for nothing when the resolved block is empty', async () => {
+    const out = await composeMentionContext({
+      families: [],
+      text: 'hi',
+      context: baseContext,
+      actions: [pluginAction],
+      describePlugins: async () => null,
+    })
+    expect(out).not.toContain('## Referenced plugins')
+  })
+
+  it('never resolves descriptors for non-plugin actions', async () => {
+    const describePlugins = vi.fn(async () => descriptor(['name: demo']))
+    await composeMentionContext({
+      families: [],
+      text: 'hi',
+      context: baseContext,
+      actions: [{ kind: 'skill', name: 'pdf', text: '$pdf', index: 0, length: 4 }],
+      describePlugins,
+    })
+    expect(describePlugins).not.toHaveBeenCalled()
   })
 })
 

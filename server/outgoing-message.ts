@@ -20,7 +20,7 @@ import { config } from './config.js'
 import { createLogger } from './log.js'
 import { listSkills } from './skills.js'
 import { withMentionContext } from './session-reference.js'
-import { deriveMentionBudget } from './mention-context.js'
+import { deriveMentionBudget, type ContextGroup } from './mention-context.js'
 import type { SkillMentionBatch } from './agent-message.js'
 import {
   composeMentionContext,
@@ -31,6 +31,7 @@ import {
   type PayloadFamily,
 } from './mention-pipeline.js'
 import { pluginMentionFamilies, type PluginMentionHost } from './plugin-mentions.js'
+import { buildPluginDescriptorGroup } from './plugin-descriptors.js'
 import type { ActionCatalogs, ActionMention } from '../shared/mention-actions.js'
 import { maskInertRegions } from '../shared/quote-run.js'
 import type { ScheduledSendBody, ScheduledSendContentBlock } from '../shared/scheduled-send.js'
@@ -270,6 +271,22 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
     return [...base, ...pluginMentionFamilies(sources, mentionHost)]
   }
 
+  /** Phase 7.7: what the named marketplace plugins ship, for the envelope's
+   *  `Referenced plugins` section. Gated by the same per-session capability the
+   *  action catalog used, so a session that never loaded plugins cannot be
+   *  handed their descriptions; a host without a marketplace store (or with a
+   *  store that cannot answer) contributes nothing and the directive still
+   *  ships. */
+  async function descriptorGroupFor(sessionId: string, names: readonly string[]): Promise<ContextGroup | null> {
+    if (mpStore === undefined) return null
+    const capability = capabilityOf(sessionId)
+    if (!capability.plugins) return null
+    return buildPluginDescriptorGroup(names, {
+      source: mpStore,
+      ...(capability.enabledPlugins === undefined ? {} : { enabledPlugins: capability.enabledPlugins }),
+    })
+  }
+
   async function prepare(
     sessionId: string,
     body: ScheduledSendBody,
@@ -301,6 +318,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
         text: scanText,
         context: { source: sm, targetId: sessionId, signal },
         actions: applied,
+        describePlugins: (names) => descriptorGroupFor(sessionId, names),
         maxBytes,
       })
       if (context === null) return { content, ...(skillMentions === undefined ? {} : { skillMentions }) }
@@ -324,6 +342,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
       text,
       context: { source: sm, targetId: sessionId, signal },
       actions: applied,
+      describePlugins: (names) => descriptorGroupFor(sessionId, names),
       maxBytes,
     })
     return { text: withMentionContext(context, text), ...(skillMentions === undefined ? {} : { skillMentions }) }

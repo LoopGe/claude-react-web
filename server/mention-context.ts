@@ -107,9 +107,24 @@ export interface ContextGroup {
   /** Section heading, e.g. `Referenced sessions`. */
   heading: string
   /** False for a group whose refs are directives, not excerpts (the action
-   *  section): it renders, but does not inflate the payload `kept` tally. */
+   *  section), or for one derived from those directives (the plugin capability
+   *  block, phase 7.7): it renders, but does not inflate the payload `kept`
+   *  tally — the `actions=` count already reports what the user asked for. */
   countsTowardTotals?: boolean
   refs: ContextRefSnapshot[]
+}
+
+/** Byte cost of a group's body lines, for the envelope's `bytes=` tally. The
+ *  heading and label overhead is a few dozen bytes per ref; the body is the
+ *  part every budget is expressed in. Null-safe so callers can price an
+ *  optional group without branching. */
+export function contextGroupBytes(group: ContextGroup | null): number {
+  if (group === null) return 0
+  let total = 0
+  for (const ref of group.refs) {
+    for (const line of ref.lines) total += encoder.encode(line).length + 1
+  }
+  return total
 }
 
 export interface ContextTotals {
