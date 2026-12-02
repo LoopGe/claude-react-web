@@ -68,11 +68,11 @@ export interface CreateSessionOptions {
   includePartialMessages?: boolean
   includeHookEvents?: boolean
   /** Forward in-process read+react hook callbacks' structured input into the
-   *  session's hook run-log channel (see inprocess-hooks.ts). */
+   *  session's hook run-log channel (see providers/native/hooks/). */
   inProcessHookForward?: InProcessHookForward
-  /** Receive the authoritative in-flight background-task list the CLI attaches
+  /** Receive the authoritative in-flight background-task list the runtime attaches
    *  to the Stop hook input, so the host can reconcile its folded task map
-   *  (see inprocess-hooks.ts / session-pump.ts reconcileTasksFromStopHook). */
+   *  (see providers/native/hooks/stop.ts / session-pump.ts reconcileTasksFromStopHook). */
   inProcessTaskSnapshot?: InProcessTaskSnapshot
   /** Receive the CLI's `SubagentStop` edge (agent_id + transcript path) so the
    *  host can settle that subagent's watcher immediately instead of waiting for
@@ -99,14 +99,14 @@ export interface CreateSessionOptions {
    *  turn 结束的余量由 drainSupplements + 宿主 requeue 处理，不经此回调。 */
   onSupplementDelivered?: (uuid: string, outcome: SupplementOutcome) => void
   canUseTool?: (...args: unknown[]) => Promise<unknown>
-  /** Host-bound permission-mode change request (native tool-driven plan entry).
-   *  A native tool (EnterPlanMode) calls this to route a mode change through
-   *  SessionManager.setPermissionMode, so the manager's LIVE permissionMode
-   *  (the broker plan gate + UI chip) AND the native handle (persistence +
-   *  per-round guidance) update together. The manager binds it on every spawn
-   *  path; the claude provider ignores it (the CLI enforces plan mode before
-   *  canUseTool, so its EnterPlanMode never reaches this callback). */
-  requestPermissionModeChange?: (mode: string) => Promise<void>
+  /** Host-bound soft planning-state change (native `/plan` + EnterPlanMode).
+   *  Routes through the manager so the session field, the handle's per-round
+   *  guidance and the UI badge update together. Never touches permissionMode.
+   *  Absent on a bare neutral core (no host). */
+  requestPlanModeChange?: (active: boolean) => Promise<void>
+  /** Soft planning state at spawn (resume/fork restore). Native consumes it;
+   *  the claude provider has no soft plan state. */
+  planMode?: boolean
   /** Host-bound in-place compaction request (native `/compact` control
    *  action). The native session intercepts a leading `/compact` before
    *  command/skill expansion and calls this instead of running a model turn,
@@ -286,6 +286,8 @@ export interface ProviderSessionHandle {
   setMaxThinkingTokens?(tokens: number | null, display?: 'summarized' | 'omitted' | 'highlights' | null): Promise<void>
   setModel?(model?: string): Promise<void>
   setPermissionMode?(mode: string): Promise<void>
+  /** Soft planning switch (native). Never changes the permission mode. */
+  setPlanMode?(active: boolean): Promise<void>
   applyFlagSettings?(settings: Record<string, unknown>): Promise<void>
   /** Values the NEXT main-thread turn will actually use after any provider-
    *  internal preset overrides. Synchronous because the handle already owns
@@ -457,13 +459,11 @@ export interface ProviderCapabilities {
    *  accept the memory keys in applyFlagSettings; native validates the directory
    *  override through its auto-memory port's realpath resolve. */
   supportsMemory: boolean
-  /** Background tasks survive a server restart. True for a runtime that
-   *  settles its own orphans and tells the model (the claude CLI settles them,
-   *  wakes once and injects a restart reminder — it does NOT resume the work).
-   *  When false, the host owns both halves on hydrate: non-terminal records
-   *  become 'stopped', and an equivalent reminder is queued as startup
-   *  context (task-restart-notice.ts), because the workers died with the
-   *  process. */
+  /** Background tasks survive a server restart. False for native: its workers
+   *  die with the process, so the host owns both halves on hydrate — non-terminal
+   *  records become 'stopped', and an equivalent reminder is queued as startup
+   *  context (task-restart-notice.ts), which tells the model the work did NOT
+   *  resume. */
   tasksSurviveRestart: boolean
   /** The provider's history log interleaves main-thread and subagent frames
    *  in one stream (native), so a resume seed page must budget both rings;

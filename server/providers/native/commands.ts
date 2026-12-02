@@ -118,7 +118,8 @@ export function mcpPromptArguments(cmd: NativeCommand, rawArgs: string): Record<
  *  the shared substitution contract's `\n\nARGUMENTS: <args>` fallback (see
  *  substituteSkillArguments). `/compact` is a CONTROL ACTION, not a prompt:
  *  it carries no body and is intercepted by the session before command/skill
- *  expansion (the host callback triggers in-place compaction). Reaching
+ *  expansion (the host callback triggers in-place compaction). `/plan` is also
+ *  a control action (soft planning on/off), with no body. Reaching
  *  expandCommandBody with a bodyless row is a loud invariant violation. */
 export const BUILTIN_COMMANDS: NativeCommand[] = [
   {
@@ -160,6 +161,15 @@ export const BUILTIN_COMMANDS: NativeCommand[] = [
     builtin: true,
     // No body: a control action intercepted before expansion, never a prompt.
     // Trailing arguments are focus instructions for the host summarizer.
+  },
+  {
+    name: 'plan',
+    description: 'Enter planning: explore and design before implementing',
+    argumentHint: '[off|<message>]',
+    builtin: true,
+    // No body: a control action intercepted before expansion. `/plan` and
+    // `/plan off` flip the soft planning flag with no model round; `/plan <message>`
+    // strips the token and runs the turn with the message as the prompt.
   },
 ]
 

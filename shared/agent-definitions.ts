@@ -22,6 +22,14 @@ export {
  */
 export const LEGACY_INVALID_PERMISSION_MODE = 'disabled'
 
+/**
+ * `'plan'` used to be a permission mode, so older agent definitions could pin
+ * it. Plan mode is now a per-session soft toggle (`SessionInfo.planMode`)
+ * rather than an SDK PermissionMode: load-time migration drops the field and
+ * leaves the agent on the session's permission mode.
+ */
+export const LEGACY_PLAN_PERMISSION_MODE = 'plan'
+
 /** Fields that make up an SDK AgentDefinition, in Options.agents payload shape. */
 export const AGENT_FIELDS = [
   'description', 'prompt', 'tools', 'disallowedTools', 'model', 'mcpServers',

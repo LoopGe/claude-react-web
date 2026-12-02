@@ -258,6 +258,7 @@ export function applyPermissionResolved(
     persisted: boolean
     message?: string
     questionResolution?: 'clarified'
+    planReview?: 'approve' | 'revise' | 'dismiss'
   },
 ): SessionState {
   // Allocate fresh Maps lazily — most PERMISSION_RESOLVED frames
@@ -273,7 +274,18 @@ export function applyPermissionResolved(
   if (toolUseId) {
     if (planStatus.has(toolUseId)) {
       planStatus = new Map(planStatus)
-      planStatus.set(toolUseId, decision.behavior === 'allow' ? 'approved' : 'rejected')
+      // A plan review carries its own outcome; a plain permission resolution
+      // falls back to the legacy allow/deny mapping.
+      planStatus.set(
+        toolUseId,
+        decision.planReview === 'revise'
+          ? 'revising'
+          : decision.planReview === 'dismiss'
+            ? 'dismissed'
+            : decision.planReview === 'approve'
+              ? 'approved'
+              : decision.behavior === 'allow' ? 'approved' : 'dismissed',
+      )
     }
     // AskUserQuestion answers ride on the resolution `message` field
     // (built by server/permission-helpers.ts:formatQuestionAnswers).

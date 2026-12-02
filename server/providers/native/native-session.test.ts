@@ -761,28 +761,29 @@ describe('NativeSession', () => {
     await session.destroy()
   })
 
-  it('EnterPlanMode tool callback routes through requestPermissionModeChange', async () => {
+  it('EnterPlanMode tool callback routes through requestPlanModeChange', async () => {
     const dir = await tempDir('native-plan-callback-')
-    const requestPermissionModeChange = vi.fn(async () => {})
+    const requestPlanModeChange = vi.fn(async () => {})
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
-    const session = provider.createSession({ id: 'plan-cb', cwd: dir, requestPermissionModeChange })
+    const session = provider.createSession({ id: 'plan-cb', cwd: dir, requestPlanModeChange })
     // The session exposes a bound enter-plan hook; the EnterPlanMode tool deps
-    // bind to it (registration itself is Task 4). Drive the real tool body.
+    // bind to it. Drive the real tool body.
     const core = nativeCoreOf(session)!
     const tool = createEnterPlanModeTool({ enterPlanMode: () => core.enterPlanMode!() })
     const out = await tool.run({}, { cwd: dir, signal: new AbortController().signal })
-    expect(requestPermissionModeChange).toHaveBeenCalledOnce()
-    expect(requestPermissionModeChange).toHaveBeenCalledWith('plan')
+    expect(requestPlanModeChange).toHaveBeenCalledOnce()
+    expect(requestPlanModeChange).toHaveBeenCalledWith(true)
     expect(out.isError).toBeFalsy()
     await session.destroy()
   })
 
-  it('enterPlanMode is a no-op when no host callback is bound', async () => {
+  it('enterPlanMode flips the local flag when no host callback is bound', async () => {
     const dir = await tempDir('native-plan-noop-')
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
     const session = provider.createSession({ id: 'plan-noop', cwd: dir })
     const core = nativeCoreOf(session)!
     await expect(core.enterPlanMode!()).resolves.toBeUndefined()
+    expect((core as unknown as { getPlanMode(): boolean }).getPlanMode()).toBe(true)
     await session.destroy()
   })
 
@@ -2190,14 +2191,15 @@ describe('NativeSession', () => {
     })
 
     // The parent advertises both delegation names plus the discovered MCP
-    // tool; every nested request drops both (depth cap 1) but keeps MCP and Skill.
+    // tool; every nested request drops both (depth cap 1) and the plan-mode
+    // pair (no reviewer in a sub-agent) but keeps MCP and Skill.
     expect(requests[0].tools.map((t) => t.name)).toEqual([
       'Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'EnterPlanMode', 'ExitPlanMode', 'mcp__a__echo',
     ])
     const nestedRequests = requests.filter((r) => !r.tools.some((t) => t.name === 'Agent'))
     expect(nestedRequests).toHaveLength(2)
     for (const r of nestedRequests) {
-      expect(r.tools.map((t) => t.name)).toEqual(['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'EnterPlanMode', 'ExitPlanMode', 'mcp__a__echo'])
+      expect(r.tools.map((t) => t.name)).toEqual(['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'mcp__a__echo'])
       expect(r.tools.some((tool) => tool.name === 'Task')).toBe(false)
       expect(r.system).not.toContain(AGENT_GUIDANCE)
     }
@@ -2598,7 +2600,7 @@ describe('NativeSession', () => {
       tools: ['Read', 'Skill', 'Bash'],
       disallowedTools: ['Bash'],
       skills: ['demo'],
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effort: 'xhigh',
     })
     const provider = new NativeProvider({ stateDir: dir, agentStore: agentStoreOf({ reviewer: definition }), ports: makeNativePorts({ stateDir: dir }) })
@@ -2633,7 +2635,7 @@ describe('NativeSession', () => {
 
     expect(effectiveSettingsOf(session)).toEqual({
       model: 'reviewer-model',
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effortLevel: 'xhigh',
       agent: 'reviewer',
     })
@@ -2742,7 +2744,7 @@ describe('NativeSession', () => {
       cwd: dir,
       agent: 'reviewer',
       model: 'base-model',
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effortLevel: 'high',
       providerExtras: { sdkOptions: { tools: ['Bash', 'Read', 'Skill'], skills: 'all' } },
     })
@@ -2752,7 +2754,7 @@ describe('NativeSession', () => {
       await session.applyFlagSettings?.({ agent: null })
       expect(effectiveSettingsOf(session)).toEqual({
         model: 'base-model',
-        permissionMode: 'plan',
+        permissionMode: 'acceptEdits',
         effortLevel: 'high',
         agent: null,
       })
@@ -2772,7 +2774,7 @@ describe('NativeSession', () => {
         name: null,
         base: {
           model: 'base-model',
-          permissionMode: 'plan',
+          permissionMode: 'acceptEdits',
           effortLevel: 'high',
           skillPolicy: 'all',
           toolProfile: { tools: ['Bash', 'Read', 'Skill'] },
@@ -2796,7 +2798,7 @@ describe('NativeSession', () => {
       cwd: dir,
       agent: 'reviewer',
       model: 'base-old',
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effortLevel: 'high',
     })
     await original.setModel?.('base-new')
@@ -2845,7 +2847,7 @@ describe('NativeSession', () => {
       cwd: dir,
       agent: 'reviewer',
       model: 'base-old',
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effortLevel: 'high',
     })
     try {
@@ -2872,7 +2874,7 @@ describe('NativeSession', () => {
       id: 'preset-switch-invalid',
       cwd: dir,
       model: 'base-model',
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effortLevel: 'low',
     })
     try {
@@ -2961,7 +2963,7 @@ describe('NativeSession', () => {
       prompt: 'OLD-REVIEW-PROMPT',
       model: 'reviewer-old',
       tools: ['Read'],
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effort: 'xhigh',
     })
     const provider = new NativeProvider({ stateDir: dir, agentStore: agentStoreOf({ reviewer: definition }), ports: makeNativePorts({ stateDir: dir }) })
@@ -3010,7 +3012,7 @@ describe('NativeSession', () => {
     expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Read'])
     expect(effectiveSettingsOf(resumed)).toEqual({
       model: 'reviewer-old',
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effortLevel: 'xhigh',
       agent: 'reviewer',
     })
@@ -3214,7 +3216,7 @@ describe('NativeSession', () => {
       prompt: 'MIGRATED-PERSONA',
       model: 'persona-model',
       tools: ['Read'],
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       effort: 'xhigh',
     })
     const legacy = NativeSessionLog.open({ stateDir: dir, id: sourceId, cwd: dir, resume: false })
@@ -3241,7 +3243,7 @@ describe('NativeSession', () => {
     try {
       expect(effectiveSettingsOf(session)).toEqual({
         model: 'persona-model',
-        permissionMode: 'plan',
+        permissionMode: 'acceptEdits',
         effortLevel: 'xhigh',
         agent: 'reviewer',
       })
@@ -3282,7 +3284,7 @@ describe('NativeSession', () => {
       prompt: 'MUST-NOT-APPLY',
       model: 'persona-model',
       tools: ['Read'],
-      permissionMode: 'plan',
+      permissionMode: 'acceptEdits',
       background: true,
       memory: 'project',
       effort: 3,
@@ -3664,7 +3666,7 @@ describe('NativeSession', () => {
     }
   })
 
-  it('still raises the plan review for ExitPlanMode under bypassPermissions', async () => {
+  it('still raises the plan review for ExitPlanMode under bypassPermissions while planning', async () => {
     const dir = await tempDir('native-plan-bypass-')
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
     const scripts: CanonicalEvent[][] = [
@@ -3679,6 +3681,7 @@ describe('NativeSession', () => {
       id: 'plan-bypass',
       cwd: dir,
       permissionMode: 'bypassPermissions',
+      planMode: true,
       canUseTool: async (toolName: unknown, input: unknown) => {
         asked.push(String(toolName))
         return { behavior: 'allow', updatedInput: input as Record<string, unknown> }
@@ -3940,7 +3943,7 @@ describe('NativeSession', () => {
     await writeProjectSkill(dir, 'other')
     const first = agentDefinition({
       prompt: 'FIRST-PERSONA', model: 'first-model', tools: ['Read', 'Skill'], skills: ['demo'],
-      permissionMode: 'plan', effort: 'low',
+      permissionMode: 'acceptEdits', effort: 'low',
     })
     const second = agentDefinition({
       name: 'second', prompt: 'SECOND-PERSONA', model: 'second-model', tools: ['Bash'], skills: ['other'],
@@ -4005,7 +4008,7 @@ describe('NativeSession', () => {
       expect(requests[0].system).toContain('- demo: demo description')
       expect(requests[0].system).not.toContain('SECOND-PERSONA')
       expect(requests[0].system).not.toContain('- other: other description')
-      expect(permissionModes).toEqual(['plan'])
+      expect(permissionModes).toEqual(['acceptEdits'])
       expect(efforts).toEqual(['low', 'low'])
     } finally {
       mcpGate.resolve()

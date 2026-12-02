@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { computePlanStatus } from './plan-status'
 import type { SdkMessage } from '../types'
 
-function asstWithToolUse(name: string, id: string, plan = 'do stuff'): SdkMessage {
+function asstWithToolUse(name: string, id: string, plan = '# do stuff'): SdkMessage {
   return {
     type: 'assistant',
     message: {
@@ -14,13 +14,13 @@ function asstWithToolUse(name: string, id: string, plan = 'do stuff'): SdkMessag
   }
 }
 
-function userToolResult(id: string, text: string): SdkMessage {
+function userToolResult(id: string, text: string, isError = false): SdkMessage {
   return {
     type: 'user',
     message: {
       role: 'user',
       content: [
-        { type: 'tool_result', tool_use_id: id, content: text },
+        { type: 'tool_result', tool_use_id: id, content: text, is_error: isError },
       ],
     },
   }
@@ -39,37 +39,67 @@ describe('computePlanStatus', () => {
     expect(out.get('tu_1')).toBe('pending')
   })
 
-  it('marks plan as rejected when the result contains "keep planning"', () => {
+  it('marks approved from the tool approved marker', () => {
     const out = computePlanStatus([
       asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', 'User chose to keep planning. They said: needs more detail.'),
+      userToolResult('tu_1', '{"approved":true}'),
     ])
-    expect(out.get('tu_1')).toBe('rejected')
+    expect(out.get('tu_1')).toBe('approved')
   })
 
-  it('marks plan as rejected for the "Send feedback" deny message', () => {
-    // The plan dialog constructs: "Plan denied by user. Feedback: <text>"
-    // — must contain the `denied by user` needle so it classifies as rejected
-    // (Claude is revising, not approved).
+  it('marks revising from a request-changes denial', () => {
+    const out = computePlanStatus([
+      asstWithToolUse('ExitPlanMode', 'tu_1'),
+      userToolResult('tu_1', 'Plan revision requested: add more tests'),
+    ])
+    expect(out.get('tu_1')).toBe('revising')
+  })
+
+  it('marks revising from a request-changes denial with empty feedback', () => {
+    const out = computePlanStatus([
+      asstWithToolUse('ExitPlanMode', 'tu_1'),
+      userToolResult('tu_1', 'Plan revision requested: revise the plan and present it again.'),
+    ])
+    expect(out.get('tu_1')).toBe('revising')
+  })
+
+  it('keeps legacy "Feedback:" denials as revising', () => {
     const out = computePlanStatus([
       asstWithToolUse('ExitPlanMode', 'tu_1'),
       userToolResult('tu_1', 'Plan denied by user. Feedback: add more tests'),
     ])
-    expect(out.get('tu_1')).toBe('rejected')
+    expect(out.get('tu_1')).toBe('revising')
   })
 
-  it('marks plan as rejected for the "Stop & take over" deny message', () => {
-    // The plan dialog's stop action (and Esc) construct:
-    // "Plan denied by user — stopping the turn." — must classify as rejected.
+  it('marks dismissed from the dismiss denial', () => {
     const out = computePlanStatus([
       asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', 'Plan denied by user — stopping the turn.'),
+      userToolResult(
+        'tu_1',
+        'Plan review dismissed by user — they will reply directly. Plan mode remains active.',
+        true,
+      ),
     ])
-    expect(out.get('tu_1')).toBe('rejected')
+    expect(out.get('tu_1')).toBe('dismissed')
   })
 
-  it('marks plan as approved on a generic non-rejection tool_result', () => {
-    // The SDK echoes the plan back in tool_result on approval.
+  it('marks legacy stop / keep-planning denials as dismissed', () => {
+    for (const text of [
+      'User chose to keep planning. They said: needs more detail.',
+      'Plan denied by user — stopping the turn.',
+      'Denied by user',
+      'PERMISSION DENIED — try again',
+      "The user doesn't want to proceed with this tool use.",
+    ]) {
+      const out = computePlanStatus([
+        asstWithToolUse('ExitPlanMode', 'tu_1'),
+        userToolResult('tu_1', text),
+      ])
+      expect(out.get('tu_1')).toBe('dismissed')
+    }
+  })
+
+  it('marks a generic non-error echo as approved', () => {
     const out = computePlanStatus([
       asstWithToolUse('ExitPlanMode', 'tu_1', '## Plan\n- step 1'),
       userToolResult('tu_1', '## Plan\n- step 1'),
@@ -77,102 +107,17 @@ describe('computePlanStatus', () => {
     expect(out.get('tu_1')).toBe('approved')
   })
 
-  it('ignores rejection words inside an explicitly approved plan body', () => {
+  it('does not scan approval prose for rejection words', () => {
     const raw =
       'User has approved your plan. You can now start coding.\n\n' +
       '## Approved Plan:\n# Plan Card refactor\n' +
-      '- Keep rejected as an internal status.\n' +
+      '- Keep dismissed as a terminal status.\n' +
       '- Preserve "denied by user" in denial messages.'
     const out = computePlanStatus([
       asstWithToolUse('ExitPlanMode', 'tu_1'),
       userToolResult('tu_1', raw),
     ])
     expect(out.get('tu_1')).toBe('approved')
-  })
-
-  it('keeps rejection when denial feedback quotes an Approved Plan section', () => {
-    const raw =
-      'Plan denied by user. Feedback: revise this draft\n\n' +
-      '## Approved Plan:\n# Old draft\n- rejected step'
-    const out = computePlanStatus([
-      asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', raw),
-    ])
-    expect(out.get('tu_1')).toBe('rejected')
-  })
-
-  it('ignores rejection words in approval metadata paths', () => {
-    const raw =
-      'User has approved your plan.\n\n' +
-      'Your plan has been saved to: /tmp/rejected/plan.md\n\n' +
-      '## Approved Plan:\n# Title'
-    const out = computePlanStatus([
-      asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', raw),
-    ])
-    expect(out.get('tu_1')).toBe('approved')
-  })
-
-  it('approves a generic plan with an introduction and rejection words in its body', () => {
-    const raw = 'Here is the plan:\n\n## Steps\n- Remove rejected states'
-    const out = computePlanStatus([
-      asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', raw),
-    ])
-    expect(out.get('tu_1')).toBe('approved')
-  })
-
-  it('approves a generic plan when its introduction mentions rejected states', () => {
-    const raw = 'Here is the plan for rejected states:\n\n## Steps\n- implement'
-    const out = computePlanStatus([
-      asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', raw),
-    ])
-    expect(out.get('tu_1')).toBe('approved')
-  })
-
-  it('recognizes a denial after leading blank lines', () => {
-    const raw = '\nPlan denied by user. Feedback: revise\n\n## Approved Plan:\n# Old'
-    const out = computePlanStatus([
-      asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', raw),
-    ])
-    expect(out.get('tu_1')).toBe('rejected')
-  })
-
-  it('recognizes the harness rejection envelope', () => {
-    const raw =
-      "The user doesn't want to proceed with this tool use. The tool use was rejected " +
-      '(eg. if it was a file edit, the new_string was NOT written to the file).'
-    const out = computePlanStatus([
-      asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', raw),
-    ])
-    expect(out.get('tu_1')).toBe('rejected')
-  })
-
-  it('recognizes a direct Denied by user result', () => {
-    const out = computePlanStatus([
-      asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', 'Denied by user'),
-    ])
-    expect(out.get('tu_1')).toBe('rejected')
-  })
-
-  it('approves a plan whose title starts with Rejected', () => {
-    const out = computePlanStatus([
-      asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', 'Rejected states\n\n- Remove legacy rejected labels'),
-    ])
-    expect(out.get('tu_1')).toBe('approved')
-  })
-
-  it('matches case-insensitively against rejection needles', () => {
-    const out = computePlanStatus([
-      asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', 'PERMISSION DENIED — try again'),
-    ])
-    expect(out.get('tu_1')).toBe('rejected')
   })
 
   it('handles content as an array of blocks', () => {
@@ -184,19 +129,16 @@ describe('computePlanStatus', () => {
           role: 'user',
           content: [
             { type: 'tool_result', tool_use_id: 'tu_1', content: [
-              { type: 'text', text: 'rejected by user' },
+              { type: 'text', text: 'Plan revision requested: split it' },
             ] },
           ],
         },
       },
     ])
-    expect(out.get('tu_1')).toBe('rejected')
+    expect(out.get('tu_1')).toBe('revising')
   })
 
   it('does NOT treat EnterPlanMode as a plan proposal', () => {
-    // EnterPlanMode is the plan-mode ENTRY signal (empty input, nothing to
-    // review) — semantically opposite to ExitPlanMode. It must not appear in
-    // the plan-status map, so its tool_use stays out of PlanCard rendering.
     const out = computePlanStatus([asstWithToolUse('EnterPlanMode', 'tu_1')])
     expect(out.has('tu_1')).toBe(false)
   })
@@ -204,13 +146,13 @@ describe('computePlanStatus', () => {
   it('tracks multiple plans in one transcript independently', () => {
     const out = computePlanStatus([
       asstWithToolUse('ExitPlanMode', 'tu_1'),
-      userToolResult('tu_1', 'User chose to keep planning'),
+      userToolResult('tu_1', 'Plan revision requested: split it'),
       asstWithToolUse('ExitPlanMode', 'tu_2'),
-      userToolResult('tu_2', '## Revised plan'),
+      userToolResult('tu_2', '{"approved":true}'),
       asstWithToolUse('ExitPlanMode', 'tu_3'),
       // tu_3 still pending — no result yet.
     ])
-    expect(out.get('tu_1')).toBe('rejected')
+    expect(out.get('tu_1')).toBe('revising')
     expect(out.get('tu_2')).toBe('approved')
     expect(out.get('tu_3')).toBe('pending')
   })

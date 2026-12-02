@@ -26,7 +26,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './useApi'
 
 export type PendingResource = 'permissions' | 'elicitations' | 'dialogs'
-export type PendingAction = 'decide' | 'answer-question' | 'clarify-question'
+export type PendingAction = 'decide' | 'answer-question' | 'clarify-question' | 'plan-review'
 
 export interface PendingRequestChannel<
   Req extends { id: string },
@@ -194,7 +194,13 @@ export function usePendingRequestChannel<
       })
       // 3. POST.
       try {
-        await api.post(`/sessions/${captured}/${resource}/${id}/${action}`, body)
+        // Plan reviews settle through their own router: a plan review is not a
+        // permission decision, so it must not share the /permissions/:pid shape.
+        const url =
+          action === 'plan-review'
+            ? `/sessions/${captured}/plan-reviews/${id}`
+            : `/sessions/${captured}/${resource}/${id}/${action}`
+        await api.post(url, body)
         // POST success: clean up the token only if it is still current.
         setState((prev) => {
           if (prev.sessionId !== captured) return prev

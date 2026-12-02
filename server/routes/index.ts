@@ -13,6 +13,7 @@ import type { UploadStore } from '../upload-store.js'
 import type { AgentDefinitionStore } from '../agent-definition-store.js'
 import { buildSessionRouter } from './sessions.js'
 import { buildPermissionRouter } from './permissions.js'
+import { buildPlanReviewRouter } from './plan-reviews.js'
 import { buildElicitationRouter } from './elicitation.js'
 import { buildDialogRouter } from './dialog.js'
 import { buildClientDebugRouter } from './client-debug.js'
@@ -161,6 +162,7 @@ export function buildApiRouter(
     app.route('/', buildImageUploadRouter(sm, new AttachmentObjectStore(configDir)))
   }
   app.route('/', buildPermissionRouter(sm))
+  app.route('/', buildPlanReviewRouter(sm))
   app.route('/', buildElicitationRouter(sm))
   app.route('/', buildDialogRouter(sm))
   app.route('/', buildClientDebugRouter(sm))

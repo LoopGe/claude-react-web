@@ -27,7 +27,6 @@ describe('permission-mode-display', () => {
 
   it('exposes short labels for chip bodies / menus that are not raw enum values', () => {
     expect(PERMISSION_MODE_SHORT_LABELS.default).toBe('ask')
-    expect(PERMISSION_MODE_SHORT_LABELS.plan).toBe('plan')
     expect(PERMISSION_MODE_SHORT_LABELS.acceptEdits).toBe('accept edits')
     expect(PERMISSION_MODE_SHORT_LABELS.bypassPermissions).toBe('bypass')
     expect(PERMISSION_MODE_SHORT_LABELS.dontAsk).toBe('lockdown')

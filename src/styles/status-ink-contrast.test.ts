@@ -232,7 +232,6 @@ describe('status ink contrast', () => {
     const headerWash = Number(headerWashMatch![1])
     const MODES: Array<[string, string]> = [
       ['default', '--fg'],
-      ['plan', '--warn-text'],
       ['bypassPermissions', '--danger-text'],
       ['dontAsk', '--danger-text'],
       ['acceptEdits', '--accent-text'],

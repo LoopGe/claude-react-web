@@ -11,11 +11,12 @@
 
 import type { PermissionMode } from './sdk-shapes/index.js'
 
-/** The permission modes this host offers in user-facing pickers. */
+/** The permission modes this host offers in user-facing pickers.
+ *  `plan` is NOT here: planning is a soft workflow phase (`planMode`),
+ *  orthogonal to permissions, so there is no execution mode to pick. */
 export const USER_SELECTABLE_PERMISSION_MODES = [
   'default',
   'acceptEdits',
-  'plan',
   'bypassPermissions',
   'dontAsk',
   'auto',
@@ -25,7 +26,7 @@ export const USER_SELECTABLE_PERMISSION_MODES = [
  *  values this host accepts). Client-side PermissionMode is this type. */
 export type SdkAgentPermissionMode = (typeof USER_SELECTABLE_PERMISSION_MODES)[number]
 
-export function isUserSelectablePermissionMode(value: unknown): value is PermissionMode {
+export function isUserSelectablePermissionMode(value: unknown): value is SdkAgentPermissionMode {
   return typeof value === 'string' && (USER_SELECTABLE_PERMISSION_MODES as readonly string[]).includes(value)
 }
 

@@ -39,7 +39,8 @@ describe('PlanCard', () => {
   it.each([
     ['pending', 'Pending review', 'open'],
     ['approved', 'Approved', 'closed'],
-    ['rejected', 'Rejected', 'closed'],
+    ['revising', 'Revision requested', 'closed'],
+    ['dismissed', 'Dismissed', 'closed'],
   ] as const)('renders %s with the expected label and default disclosure state', (status, label, dataState) => {
     const { container } = renderPlan(status)
     const details = container.querySelector('details')!
@@ -51,9 +52,11 @@ describe('PlanCard', () => {
     expect(container.querySelector('.plan-card-chevron')?.classList).toContain('decision-card-chevron')
   })
 
-  it('uses a neutral explanation for a rejected plan', () => {
-    const { container } = renderPlan('rejected')
-    expect(container.querySelector('.plan-card-status')?.getAttribute('title')).toBe('This plan was not approved.')
+  it('explains a dismissed review without implying permissions changed', () => {
+    const { container } = renderPlan('dismissed')
+    expect(container.querySelector('.plan-card-status')?.getAttribute('title')).toBe(
+      'You dismissed the review — plan mode stays on; reply when ready.',
+    )
   })
 
   it('collapses by default when a pending plan becomes approved', () => {

@@ -102,7 +102,7 @@ export interface UseSessionNotificationsResult {
   maybePermissionNotify: (
     sessionId: string,
     toolLabel: string,
-    kind?: 'permission' | 'question',
+    kind?: 'permission' | 'question' | 'plan-review',
     /** Permission request id — passed through to the SW so it can call
      *  the decide API directly from a notification action button. */
     permissionId?: string,
@@ -190,7 +190,7 @@ export function useSessionNotifications({
   }, [])
 
   const maybePermissionNotify = useCallback(
-    (sessionId: string, toolLabel: string, kind: 'permission' | 'question' = 'permission', permissionId?: string, toolInput?: Record<string, unknown>) => {
+    (sessionId: string, toolLabel: string, kind: 'permission' | 'question' | 'plan-review' = 'permission', permissionId?: string, toolInput?: Record<string, unknown>) => {
       // Use hasFocus() rather than visibilityState: the tab can be "visible"
       // (foreground tab) while the browser window itself is minimized, behind
       // another app (Alt-Tab), or the screen is locked. In all those cases
@@ -236,9 +236,12 @@ export function useSessionNotifications({
       // Word it accordingly so the toast/desktop notification doesn't say
       // "needs permission" / "Approve or deny" for what is really a question.
       const isQuestion = kind === 'question'
+      const isPlanReview = kind === 'plan-review'
       const headline = isQuestion
         ? `❓ ${title} is asking a question`
-        : `⚠ ${title} needs permission`
+        : isPlanReview
+          ? `🔎 ${title} has a plan ready`
+          : `⚠ ${title} needs permission`
 
       if (mode === 'toast') {
         // User is in the page, just on another session. A sticky toast
@@ -251,13 +254,18 @@ export function useSessionNotifications({
         // desktop fallback keeps — the in-app kind icon already signals it.)
         const toastTitle = isQuestion
           ? `${title} is asking a question`
-          : `${title} needs permission`
-        const toastId = toastRef.current.info(isQuestion ? 'Open to answer' : `Approve or deny: ${toolLabel}`, {
-          title: toastTitle,
-          durationMs: 0,
-          actionLabel: isQuestion ? 'Answer' : 'Open',
-          onClick: () => handleSelectRef.current?.(sessionId),
-        })
+          : isPlanReview
+            ? `${title} has a plan ready`
+            : `${title} needs permission`
+        const toastId = toastRef.current.info(
+          isQuestion ? 'Open to answer' : isPlanReview ? 'Review plan' : `Approve or deny: ${toolLabel}`,
+          {
+            title: toastTitle,
+            durationMs: 0,
+            actionLabel: isQuestion ? 'Answer' : 'Open',
+            onClick: () => handleSelectRef.current?.(sessionId),
+          },
+        )
         permLiveRef.current.set(sessionId, { toastId })
         return
       }
@@ -270,7 +278,7 @@ export function useSessionNotifications({
       // the master switch may be off or the browser permission revoked,
       // and arming the close path then would be a wasted IPC. (For the SW
       // path "requested" is the strongest signal available without an ack.)
-      const shown = !isQuestion && permissionId
+      const shown = kind === 'permission' && permissionId
         ? notifyWithActionsRef.current({
             title: headline,
             body: `Approve or deny: ${toolLabel}`,
@@ -285,7 +293,9 @@ export function useSessionNotifications({
           })
         : notifyRef.current({
             title: headline,
-            body: isQuestion ? 'Open to answer' : `Approve or deny: ${toolLabel}`,
+            body: isQuestion
+              ? 'Open to answer'
+              : isPlanReview ? 'Open to review the plan' : `Approve or deny: ${toolLabel}`,
             tag: permTag(sessionId),
             requireInteraction: true,
             onClick: () => { handleSelectRef.current?.(sessionId) },

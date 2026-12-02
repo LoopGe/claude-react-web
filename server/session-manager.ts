@@ -73,7 +73,8 @@ import { createPushable, type Pushable } from './pushable.js'
 import type { TerminalSnapshot } from '../shared/terminal.js'
 import { config as defaultConfig, effectiveDefaultProvider, effectiveProfileFor } from './config.js'
 import { findProfile, profileDefaultModel } from './profiles.js'
-import { isSdkForwardedMode, isUserSelectablePermissionMode, permissionModeList } from './permission-modes.js'
+import { isSdkForwardedMode } from './permission-modes.js'
+import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { createAsyncSubscription } from './async-subscription.js'
 import {
   pump as pumpSession,
@@ -1593,6 +1594,7 @@ export class SessionManager {
       // active.
       profileId: s.profileId,
       permissionMode: s.permissionMode,
+      planMode: s.planMode === true ? true : undefined,
       title: s.title,
       betas: s.betas,
       fastMode: s.fastMode,
@@ -1688,7 +1690,7 @@ export class SessionManager {
   }
 
   /** Options we store and expose on SessionInfo (subset of full SDK Options). */
-  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; profileId?: string; permissionMode?: PermissionMode; title?: string; betas?: string[]; additionalDirectories?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
+  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; profileId?: string; permissionMode?: SdkAgentPermissionMode; planMode?: boolean; title?: string; betas?: string[]; additionalDirectories?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
     const settingsHooks = typeof opts.settings === 'object' && opts.settings && !Array.isArray(opts.settings)
       ? (opts.settings as { hooks?: SessionHooksConfig }).hooks
       : undefined
@@ -1700,7 +1702,8 @@ export class SessionManager {
       // restart the session in the same persona.
       agent: opts.agent,
       profileId: (opts as { profileId?: string }).profileId,
-      permissionMode: opts.permissionMode,
+      permissionMode: opts.permissionMode === 'plan' ? 'default' : opts.permissionMode,
+      planMode: (opts as { planMode?: boolean }).planMode === true || opts.permissionMode === 'plan' ? true : undefined,
       title: opts.title,
       // `betas` carries flags like `context-1m-...` that change the
       // model's context window. Must survive restart / resume / fork
@@ -1774,7 +1777,7 @@ export class SessionManager {
    *  For resume, use `resume()` instead — this path always allocates a
    *  fresh UUID and won't wire up SDK `resume`. */
   async create(
-    opts: Options & { provider?: string },
+    opts: Options & { provider?: string; planMode?: boolean },
     customEnv?: Record<string, string>,
     /** Set by the restart flow: the id of the session Y joins. Threaded
      *  through to spawn() so the `created` broadcast carries `joinGroupOf`,
@@ -1880,7 +1883,7 @@ export class SessionManager {
    *  - Refuses to resume terminated sessions; the SDK can't continue past
    *    a `result` message anyway.
    */
-  resume(id: string, opts?: { permissionMode?: PermissionMode; allowAdopt?: boolean }): Promise<SessionInfo> {
+  resume(id: string, opts?: { permissionMode?: SdkAgentPermissionMode; allowAdopt?: boolean }): Promise<SessionInfo> {
     // Coalesce: resume() awaits hasSdkTranscript / history / MCP refresh before
     // spawning, so two racing calls (parallel /resume POSTs) both pass the live
     // guard above and both reach spawn() — the second sessions.set() orphans the
@@ -1910,7 +1913,7 @@ export class SessionManager {
     return p
   }
 
-  private async doResume(id: string, opts?: { permissionMode?: PermissionMode; allowAdopt?: boolean }): Promise<SessionInfo> {
+  private async doResume(id: string, opts?: { permissionMode?: SdkAgentPermissionMode; allowAdopt?: boolean }): Promise<SessionInfo> {
     if (opts?.allowAdopt
       && !this.completedPermanentDeletes.has(id)
       && !this.permanentDeleteCounts.has(id)) {
@@ -2623,6 +2626,7 @@ export class SessionManager {
       cwd: meta.worktree?.mainRepoPath ?? meta.cwd,
       model: meta.model,
       permissionMode: meta.permissionMode,
+      planMode: meta.planMode === true,
       title,
       // Carry effort + thinking forward so the fork matches the source.
       // Thinking is a spawn-time Options key, so unlike fastMode (re-applied
@@ -3445,7 +3449,12 @@ export class SessionManager {
       // activates another profile (RAM-only — see Session.spawnProfile).
       spawnProfile: profile,
       model: metaSnapshot.model,
-      permissionMode: requestedMode,
+      // Legacy callers may still send permissionMode 'plan'; fold it into the
+      // soft plan flag so no live session ever runs under the retired mode.
+      permissionMode: requestedMode === 'plan' ? 'default' : requestedMode,
+      planMode: existingMeta?.planMode === true
+        || (fullOpts as { planMode?: boolean }).planMode === true
+        || requestedMode === 'plan',
       handle: undefined as unknown as ProviderSessionHandle,
       canUseTool: undefined,
       subscribers: new Map(),
@@ -3714,7 +3723,8 @@ export class SessionManager {
       cwd: fullOpts.cwd,
       model: fullOpts.model,
       agent: fullOpts.agent,
-      permissionMode: requestedMode,
+      permissionMode: requestedMode === 'plan' ? 'default' : requestedMode,
+      planMode: session.planMode === true,
       title: fullOpts.title,
       betas: Array.isArray(fullOpts.betas) ? fullOpts.betas : undefined,
       effortLevel: session.effortLevel,
@@ -3748,22 +3758,11 @@ export class SessionManager {
       },
       onSupplementDelivered: (uuid, outcome) => this.onSupplementDelivered(id, uuid, outcome),
       canUseTool: fullOpts.canUseTool as ((...args: unknown[]) => Promise<unknown>) | undefined,
-      // Tool-driven permission-mode change (native EnterPlanMode). Bound on
-      // every spawn path through this funnel (create / resume / respawnFresh /
-      // fork / clear / Side Chat) so the mode change routes through the manager:
-      // doSetPermissionMode updates the LIVE s.permissionMode (the broker plan
-      // gate + UI chip) first, then forwards to the handle (persistence +
-      // guidance). Passed unconditionally like systemPromptAppend — the manager
-      // is provider-agnostic; native consumes it, claude ignores it (the CLI
-      // enforces plan mode before canUseTool). The seam accepts any string,
-      // so validate against the PermissionMode vocabulary and throw loudly
-      // on anything else rather than casting an unvalidated value into the
-      // mode setter.
-      requestPermissionModeChange: async (mode) => {
-        if (!isUserSelectablePermissionMode(mode)) {
-          throw new Error(`requestPermissionModeChange: invalid permission mode ${JSON.stringify(mode)} (expected one of: ${permissionModeList()})`)
-        }
-        await this.setPermissionMode(id, mode)
+      // Soft planning-state change (native EnterPlanMode / `/plan`). Routes
+      // through the manager so the session flag, the handle guidance and the
+      // UI badge update together. NEVER touches permissionMode.
+      requestPlanModeChange: async (active) => {
+        await this.setPlanMode(id, active)
       },
       // Native `/compact` control action: record the request (with its focus
       // instructions) on the session; the post-settle trigger (onTurnSettling's
@@ -6675,16 +6674,15 @@ export class SessionManager {
     }
   }
 
-  async setPermissionMode(id: string, mode: PermissionMode): Promise<SessionInfo> {
+  async setPermissionMode(id: string, mode: SdkAgentPermissionMode): Promise<SessionInfo> {
     return this.opLock.run(id, () => this.doSetPermissionMode(id, mode))
   }
 
-  private async doSetPermissionMode(id: string, mode: PermissionMode): Promise<SessionInfo> {
+  private async doSetPermissionMode(id: string, mode: SdkAgentPermissionMode): Promise<SessionInfo> {
     const s = this.requireLive(id)
     // Local state is updated FIRST and unconditionally — it is the source of
     // truth for canUseTool and the UI, and guarantees the switch never fails
     // (including — bypassPermissions, which the SDK refuses mid-session).
-    const previousMode = s.permissionMode
     s.permissionMode = mode
     s.lastActivityAt = Date.now()
     // Forward SDK-side modes so the CLI's plan steering / native auto-mode
@@ -6711,35 +6709,15 @@ export class SessionManager {
     try {
       await setSdkMode()(providerMode)
     } catch (err) {
-      // The only CLI-side lock that silently bricks the session is plan
-      // steering (the broker has no app-side plan enforcement — the model
-      // would keep refusing to emit mutating tools while the UI shows the new
-      // mode). So release it when the CLI refused a new mode while holding
-      // plan. A previously-held 'auto' is left alone: the broker pipeline
-      // enforces it locally, and releasing on an ambiguous error (e.g. a
-      // control-request timeout after the CLI already applied the new mode)
-      // would strip a mode that actually engaged.
-      if (!this.capsOf(s.provider).cliSidePlanSteering || forwarded === 'default' || previousMode !== 'plan') {
-        log.warn(
-          `[session ${id}] SDK setPermissionMode(${providerMode}) failed; ` +
-          `mode kept locally and enforced via canUseTool:`,
-          err,
-        )
-      } else {
-        try {
-          await setSdkMode()('default')
-          log.info(
-            `[session ${id}] SDK rejected setPermissionMode(${forwarded}); ` +
-            `released plan steering with 'default' — canUseTool broker enforces the mode locally`,
-          )
-        } catch (releaseErr) {
-          log.warn(
-            `[session ${id}] SDK setPermissionMode(${forwarded}) failed and the ` +
-            `'default' release also failed; mode kept locally and enforced via canUseTool:`,
-            releaseErr,
-          )
-        }
-      }
+      // Plan mode is no longer a CLI-side permission mode, so there is no plan
+      // lock to release. A previously-held 'auto' is also left alone: the broker
+      // pipeline enforces it locally, and releasing on an ambiguous error could
+      // strip a mode that actually engaged.
+      log.warn(
+        `[session ${id}] SDK setPermissionMode(${providerMode}) failed; ` +
+        `mode kept locally and enforced via canUseTool:`,
+        err,
+      )
     }
     this.syncEffectiveSettings(s)
     this.persist(s)
@@ -8345,32 +8323,61 @@ export class SessionManager {
    * suggestions to the current session scope, so the same tool+args won't
    * prompt again within this Query.
    *
-   * For "deny": `interrupt` defaults to false (model re-plans). `interrupt: true`
-   * aborts the turn — used by the plan dialog's "Stop & take over" action.
+   * For "deny": `interrupt` defaults to false (the model re-plans).
+   * `interrupt: true` aborts the turn. Plan reviews do not use this method —
+   * they settle through `resolvePlanReview`.
    */
   async decide(
     sid: string,
     pid: string,
     decision:
-      | { behavior: 'allow'; persistForSession?: boolean; planTargetMode?: PermissionMode }
+      | { behavior: 'allow'; persistForSession?: boolean }
       | { behavior: 'deny'; message?: string; interrupt?: boolean },
   ): Promise<void> {
     const s = this.require(sid)
-    // Capture whether this pending is a plan proposal BEFORE broker.decide
-    // deletes it from the pending map. Approving an ExitPlanMode request must
-    // also switch the session out of plan mode into an execution mode — the
-    // SDK's read-only plan lock is still engaged, so without this the model
-    // would be stuck unable to execute the plan it just got approved.
-    const isPlanApproval =
-      decision.behavior === 'allow' &&
-      s.pending.get(pid)?.toolName === 'ExitPlanMode'
     this.permBroker.decide(s, pid, decision)
     s.lastActivityAt = Date.now()
     this.persist(s)
-    if (isPlanApproval) {
-      // default = "review each edit" if the client didn't specify a target.
-      const target = (decision as { planTargetMode?: PermissionMode }).planTargetMode ?? 'default'
-      await this.setPermissionMode(sid, target)
+  }
+
+  /** Toggle the soft planning state. NEVER changes permissionMode: plan is a
+   *  workflow phase, not a permission gate. Persisted so resume/fork/restart
+   *  keep it; forwarded to the handle for the per-round guidance. */
+  async setPlanMode(sid: string, active: boolean): Promise<SessionInfo> {
+    return this.opLock.run(sid, async () => {
+      const s = this.require(sid)
+      const next = active === true
+      const changed = s.planMode !== next
+      s.planMode = next
+      if (changed) {
+        s.lastActivityAt = Date.now()
+        try {
+          await s.handle?.setPlanMode?.(next)
+        } catch (err) {
+          // Local state is authoritative for the UI and guidance; a failed
+          // provider write is logged and corrected on the next spawn.
+          log.warn(`[session ${sid}] setPlanMode(${next}) failed:`, err)
+        }
+      }
+      this.persist(s)
+      return this.info(s)
+    })
+  }
+
+  /** Resolve a pending plan review with one of the three outcomes. Approve
+   *  additionally clears the soft plan flag; revise/dismiss keep it so the
+   *  feedback loop (or the user's next message) continues in planning. */
+  async resolvePlanReview(
+    sid: string,
+    pid: string,
+    decision: { action: 'approve' | 'revise' | 'dismiss'; feedback?: string },
+  ): Promise<void> {
+    const s = this.require(sid)
+    this.permBroker.resolvePlanReview(s, pid, decision)
+    s.lastActivityAt = Date.now()
+    this.persist(s)
+    if (decision.action === 'approve') {
+      await this.setPlanMode(sid, false)
     }
   }
 
@@ -11968,7 +11975,8 @@ export class SessionManager {
     model?: string
     agent?: string
     profileId?: string
-    permissionMode?: PermissionMode
+    permissionMode?: SdkAgentPermissionMode
+    planMode?: boolean
     title?: string
     fastMode?: boolean
     memory?: SessionMemorySettings
@@ -12009,6 +12017,7 @@ export class SessionManager {
       profileId: x.profileId,
       profileName: this.profileNameFor(x.profileId),
       permissionMode: x.permissionMode,
+      planMode: x.planMode === true,
       title: x.title,
       fastMode: x.fastMode,
       memory: x.memory,
@@ -12683,7 +12692,8 @@ export class SessionManager {
     cwd?: string
     worktree?: WorktreeInfo
     model?: string
-    permissionMode?: PermissionMode
+    permissionMode?: SdkAgentPermissionMode
+    planMode?: boolean
     title?: string
     effortLevel?: EffortLevel
     thinking?: ThinkingSetting
@@ -12694,7 +12704,7 @@ export class SessionManager {
     additionalDirectories?: string[]
     enabledPlugins?: string[]
     cliDebug?: boolean
-  }): Options & { provider?: string; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
+  }): Options & { provider?: string; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo; planMode?: boolean } {
     return {
       provider: source.provider,
       cwd: source.cwd,
@@ -12705,6 +12715,7 @@ export class SessionManager {
       worktree: source.worktree,
       model: source.model,
       permissionMode: source.permissionMode,
+      planMode: source.planMode,
       title: source.title,
       effort: source.effortLevel,
       thinking: thinkingForSpawn(source.thinking),
@@ -12733,12 +12744,13 @@ export class SessionManager {
    *  semantics — MCP re-apply, Side Chat systemPrompt re-injection, skill
    *  policy, beta flags, canUseTool. Async because MCP OAuth tokens may need
    *  refreshing. */
-  private async buildResumeOpts(session: Session): Promise<Options> {
-    const resumeOpts: Options = {
+  private async buildResumeOpts(session: Session): Promise<Options & { planMode?: boolean }> {
+    const resumeOpts: Options & { planMode?: boolean } = {
       resume: session.id,
       cwd: session.cwd,
       model: session.model,
       permissionMode: session.permissionMode,
+      planMode: session.planMode === true,
       title: session.title,
       effort: session.effortLevel,
       thinking: thinkingForSpawn(session.thinking),
@@ -12853,6 +12865,7 @@ export class SessionManager {
       // would otherwise set Options.agent to an absent entry.
       agent: this.effectiveStartAsAgent({ agent: session.agent }, 'respawn', session.id),
       permissionMode: session.permissionMode,
+      planMode: session.planMode === true,
       title: session.title,
       betas: session.betas,
       effortLevel: session.effortLevel,
@@ -12882,11 +12895,11 @@ export class SessionManager {
       // respawn (autoResume) must re-bind it or the resumed native session
       // loses tool-driven plan entry. See the funnel site (including the mode
       // validation).
-      requestPermissionModeChange: async (mode) => {
-        if (!isUserSelectablePermissionMode(mode)) {
-          throw new Error(`requestPermissionModeChange: invalid permission mode ${JSON.stringify(mode)} (expected one of: ${permissionModeList()})`)
-        }
-        await this.setPermissionMode(session.id, mode)
+      // Same soft plan binding as the spawn funnel: an in-place respawn
+      // (autoResume) must re-bind it or the resumed native session loses
+      // tool-driven planning entry and `/plan`.
+      requestPlanModeChange: async (active) => {
+        await this.setPlanMode(session.id, active)
       },
       // Same /compact request binding as the spawn funnel: an in-place respawn
       // must re-bind it or a recovered native session loses the control action.

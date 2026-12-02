@@ -367,14 +367,15 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     fireEvent.click(permTrigger())
     expect(document.querySelector('.field-picker-search')).toBeNull()
     const texts = fieldItems().map((el) => el.textContent)
-    expect(texts.some((t) => t?.includes('Plan mode'))).toBe(true)
+    expect(texts.some((t) => t?.includes('Auto-accept edits'))).toBe(true)
+    expect(texts.some((t) => t?.includes('Plan mode'))).toBe(false)
     // Raw enum values must not be the visible labels.
     expect(texts.some((t) => t?.trim() === 'bypassPermissions')).toBe(false)
     expect(texts.some((t) => t?.includes('Bypass (allow all)'))).toBe(true)
 
-    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('Plan mode'))!)
+    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('Auto-accept edits'))!)
     const form = await clickCreate(onSubmit)
-    expect(form.permissionMode).toBe('plan')
+    expect(form.permissionMode).toBe('acceptEdits')
   })
 
   it('lists groups with capacity and submits the chosen group', async () => {

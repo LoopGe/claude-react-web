@@ -19,7 +19,7 @@ const agentDefinition: StoredAgentDefinition = {
   disallowedTools: ['Bash'],
   mcpServers: ['workspace'],
   skills: ['code-review'],
-  permissionMode: 'plan',
+  permissionMode: 'acceptEdits',
   maxTurns: 5,
   effort: 'high',
 }
@@ -61,7 +61,7 @@ const descriptorEvent: NativeLogEvent = {
     disallowedTools: ['Bash'],
     mcpServers: ['workspace'],
     skills: [],
-    permissionMode: 'plan',
+    permissionMode: 'acceptEdits',
     maxTurns: 5,
     effort: 'high',
   },

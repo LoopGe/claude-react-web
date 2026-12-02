@@ -15,6 +15,7 @@ import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import type { EffortLevel, PermissionMode } from '../shared/sdk-shapes/index.js'
+import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { JsonFileStore, DEFAULT_DIR_NAME } from './json-file-store.js'
 import type { JsonFileStoreOptions } from './json-file-store.js'
 import { createLogger } from './log.js'
@@ -42,7 +43,12 @@ export interface SessionMeta {
   /** Provider profile id this session is pinned to. Persisted so
    *  resume/fork/clear keep the pin. */
   profileId?: string
-  permissionMode?: PermissionMode
+  permissionMode?: SdkAgentPermissionMode
+  /** Soft planning state: the user is planning (guided, not permission-gated).
+   *  Orthogonal to permissionMode; absent/false = not planning. Persisted so
+   *  resume/fork/restart keep the planning intent. Legacy metas that stored
+   *  `permissionMode: 'plan'` are migrated on load (see normalizePlanModeMeta). */
+  planMode?: boolean
   title?: string
   /** Anthropic beta flags forwarded verbatim to the SDK on every
    *  re-spawn (restart / resume / fork). Persists the 1M-context flag
@@ -241,6 +247,25 @@ export function coerceTaskBudget(v: unknown): { total: number } | undefined {
   return { total: Math.round(total) }
 }
 
+/** The ONE legacy-plan migration: the old `permissionMode: 'plan'` was both
+ *  the effect/approval gate and the planning intent. Plan is now a soft
+ *  session flag, so a persisted 'plan' becomes `planMode: true` with the
+ *  execution mode reset to `default`. Idempotent; used by coerceMeta (disk
+ *  load) and the create/resume paths that accept a legacy mode value. */
+export function normalizePlanModeMeta(meta: {
+  permissionMode?: PermissionMode
+  planMode?: boolean
+}): { permissionMode?: SdkAgentPermissionMode; planMode: boolean; migrated: boolean } {
+  if (meta.permissionMode === 'plan') {
+    return { permissionMode: 'default', planMode: true, migrated: true }
+  }
+  return {
+    permissionMode: meta.permissionMode,
+    planMode: meta.planMode === true,
+    migrated: false,
+  }
+}
+
 /** Narrow and normalise untrusted JSON into a SessionMeta, or null if it's
  *  unusable. Forward-compatible: unknown extra fields are ignored. */
 function coerceMeta(raw: unknown): SessionMeta | null {
@@ -255,6 +280,10 @@ function coerceMeta(raw: unknown): SessionMeta | null {
   // on the DISK FACT (a CLI transcript with no native successor), so a
   // remapped meta still converts its intact CLI JSONL on first resume.
   const provider = typeof r.provider === 'string' && r.provider !== 'claude' ? r.provider : 'native'
+  const planState = normalizePlanModeMeta({
+    permissionMode: typeof r.permissionMode === 'string' ? (r.permissionMode as PermissionMode) : undefined,
+    planMode: typeof r.planMode === 'boolean' ? r.planMode : undefined,
+  })
   return {
     id,
     provider,
@@ -264,7 +293,8 @@ function coerceMeta(raw: unknown): SessionMeta | null {
     model: typeof r.model === 'string' ? r.model : undefined,
     agent: typeof r.agent === 'string' ? r.agent : undefined,
     profileId: typeof r.profileId === 'string' ? r.profileId : undefined,
-    permissionMode: typeof r.permissionMode === 'string' ? (r.permissionMode as PermissionMode) : undefined,
+    permissionMode: planState.permissionMode,
+    planMode: planState.planMode ? true : undefined,
     title: typeof r.title === 'string' ? r.title : undefined,
     betas: Array.isArray(r.betas) && r.betas.every((b) => typeof b === 'string')
       ? (r.betas as string[])

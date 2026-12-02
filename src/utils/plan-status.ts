@@ -13,18 +13,18 @@ import type { Block, SdkMessage } from '../types'
 import { classifyPlanResult } from '../session-store/normalize'
 import { PLAN_TOOL_NAMES } from '../constants/toolNames'
 
-/** Lookup: tool_use_id → 'approved' | 'rejected' | 'pending'. */
-export type PlanStatusMap = ReadonlyMap<string, 'approved' | 'rejected' | 'pending'>
+/** Lookup: tool_use_id → 'approved' | 'revising' | 'dismissed' | 'pending'. */
+export type PlanStatusMap = ReadonlyMap<string, 'approved' | 'revising' | 'dismissed' | 'pending'>
 
 /**
  * Walk the transcript and decide a status for every plan-mode tool_use.
  *
  * - Plan-mode tool_use without a matching tool_result → 'pending'
- * - Matched tool_result whose content contains a rejection needle → 'rejected'
- * - Otherwise → 'approved' (SDK echo of the plan, or any other non-error result)
+ * - Matched tool_result mapped by `classifyPlanResult` → approved / revising /
+ *   dismissed (the three review outcomes, plus legacy markers)
  */
 export function computePlanStatus(messages: readonly SdkMessage[]): PlanStatusMap {
-  const out = new Map<string, 'approved' | 'rejected' | 'pending'>()
+  const out = new Map<string, 'approved' | 'revising' | 'dismissed' | 'pending'>()
 
   // First pass: collect all plan tool_use ids — start as pending.
   for (const m of messages) {

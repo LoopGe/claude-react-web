@@ -68,6 +68,7 @@ export interface MockQueryHandle {
   setMaxThinkingTokens: ReturnType<typeof vi.fn>
   setModel: ReturnType<typeof vi.fn>
   setPermissionMode: ReturnType<typeof vi.fn>
+  setPlanMode: ReturnType<typeof vi.fn>
   applyFlagSettings: ReturnType<typeof vi.fn>
   supportedModels: ReturnType<typeof vi.fn>
   supportedCommands: ReturnType<typeof vi.fn>
@@ -137,6 +138,7 @@ export function createMockQuery(prompt: AsyncIterable<unknown>, options: Record<
     setMaxThinkingTokens: vi.fn(async () => {}),
     setModel: vi.fn(async () => {}),
     setPermissionMode: vi.fn(async () => {}),
+    setPlanMode: vi.fn(async () => {}),
     applyFlagSettings: vi.fn(async () => {}),
     supportedModels: vi.fn(async () => []),
     supportedCommands: vi.fn(async () => []),
@@ -235,6 +237,7 @@ export class FakeTestHandle implements ProviderSessionHandle {
   setMaxThinkingTokens(tokens: number | null, display?: 'summarized' | 'omitted' | 'highlights' | null): Promise<void> { return this.q.setMaxThinkingTokens(tokens, display) }
   setModel(model?: string): Promise<void> { return this.q.setModel(model) }
   setPermissionMode(mode: string): Promise<void> { return this.q.setPermissionMode(mode) }
+  setPlanMode(active: boolean): Promise<void> { return this.q.setPlanMode(active) }
   applyFlagSettings(settings: Record<string, unknown>): Promise<void> { return this.q.applyFlagSettings(settings) }
   supportedModels(): Promise<unknown> { return this.q.supportedModels() }
   supportedCommands(): Promise<unknown> { return this.q.supportedCommands() }

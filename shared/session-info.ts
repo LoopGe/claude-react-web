@@ -195,6 +195,9 @@ export interface SessionInfoBase<PM = string> {
    *  persisted — recomputed from profileId / the active profile at info time. */
   profileName?: string
   permissionMode?: PM
+  /** Soft planning state, independent of permissionMode. The composer shows a
+   *  "Planning" badge while true; no permission is changed by it. Persisted. */
+  planMode?: boolean
   title?: string
   /** Anthropic beta flags the session was created with — kept around so
    *  restart / resume / fork can re-spawn with the same flags. The

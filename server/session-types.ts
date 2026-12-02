@@ -1,6 +1,7 @@
 // Type definitions extracted from session-manager.ts for modularity.
 // This file contains all public/internal interfaces and types.
 
+import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import type { CanUseTool, EffortLevel, ElicitationResult, FastModeState, OnElicitation, OnUserDialog, PermissionMode, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage, UserDialogResult } from '../shared/sdk-shapes/index.js'
 import type { Pushable } from './pushable.js'
 import type { ProviderProfile } from './config.js'
@@ -227,7 +228,7 @@ export type PendingUserDialog = UserDialogRequestUi & {
 
 /** Metadata returned by list() / get(). Field shape lives in
  *  shared/session-info.ts so client and server cannot drift. */
-export type SessionInfo = SessionInfoBase<PermissionMode>
+export type SessionInfo = SessionInfoBase<SdkAgentPermissionMode>
 
 /** A session discoverable on disk via the SDK's `listSessions()`, surfaced
  *  to the frontend's /resume picker. Spans BOTH sessions this app created
@@ -318,7 +319,11 @@ export interface Session {
   /** Provider profile id this session is pinned to. Undefined = follow the
    *  active profile. Persisted via SessionMeta; resolved at spawn. */
   profileId?: string
-  permissionMode?: PermissionMode
+  permissionMode?: SdkAgentPermissionMode
+  /** Soft planning state (orthogonal to permissionMode). While true the native
+   *  provider appends planning guidance and ExitPlanMode opens a plan review;
+   *  no tool is denied on account of this flag. */
+  planMode?: boolean
   title?: string
   /** Anthropic beta flags the session was spawned with (e.g.
    *  `context-1m-...`). Stored on the live session so restart / resume

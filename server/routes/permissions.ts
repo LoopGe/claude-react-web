@@ -1,13 +1,11 @@
 // Permission-related routes: list pending, decide, answer-question.
 
 import { Hono } from 'hono'
-import type { PermissionMode } from '../../shared/sdk-shapes/index.js'
 import { SessionManager } from '../session-manager.js'
 import { createLogger } from '../log.js'
 import { safeJson } from './index.js'
 
 const log = createLogger('permissions')
-import { isPlanApprovalTargetMode, permissionModeList, PLAN_APPROVAL_TARGET_MODES } from '../permission-modes.js'
 
 export function buildPermissionRouter(sm: SessionManager): Hono {
   const app = new Hono()
@@ -19,27 +17,18 @@ export function buildPermissionRouter(sm: SessionManager): Hono {
     return c.json({ pending: sm.listPending(id) })
   })
 
-  // Decide a pending request.
+  // Decide a pending request. Plan reviews are a separate kind and have their
+  // own router (server/routes/plan-reviews.ts); reaching this route with a
+  // plan-review pid is a 400.
   app.post('/sessions/:id/permissions/:pid/decide', async (c) => {
     const id = c.req.param('id')
     const pid = c.req.param('pid')
-    const raw = await safeJson<{ behavior: unknown; persistForSession: unknown; message: unknown; planTargetMode: unknown; interrupt: unknown }>(c.req)
+    const raw = await safeJson<{ behavior: unknown; persistForSession: unknown; message: unknown; interrupt: unknown }>(c.req)
     if (raw.behavior === 'allow') {
       log.info(`decide session=${id} pid=${pid} behavior=allow persistForSession=${!!raw.persistForSession}`)
-      // planTargetMode: when approving an ExitPlanMode (plan proposal), the
-      // execution mode the session should switch to. Ignored for non-plan
-      // approvals. Explicit unsupported values are rejected so `auto` cannot
-      // sneak in through the plan-approval path on this backend.
-      if (raw.planTargetMode != null && !isPlanApprovalTargetMode(raw.planTargetMode)) {
-        return c.json({ error: `planTargetMode must be one of ${permissionModeList(PLAN_APPROVAL_TARGET_MODES)}` }, 400)
-      }
-      const planTargetMode = isPlanApprovalTargetMode(raw.planTargetMode)
-        ? (raw.planTargetMode as PermissionMode)
-        : undefined
       await sm.decide(id, pid, {
         behavior: 'allow',
         persistForSession: typeof raw.persistForSession === 'boolean' ? raw.persistForSession : false,
-        planTargetMode,
       })
       return c.json({ ok: true })
     }

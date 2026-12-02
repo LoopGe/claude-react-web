@@ -6,7 +6,7 @@ describe('frontend permission mode lists', () => {
   it('keeps dontAsk out of the keyboard cycle but includes auto', () => {
     expect(PERMISSION_MODES).toContain('dontAsk')
     expect(PERMISSION_MODES).toContain('auto')
-    expect(PERMISSION_MODE_CYCLE).toEqual(['default', 'acceptEdits', 'plan', 'bypassPermissions', 'auto'])
+    expect(PERMISSION_MODE_CYCLE).toEqual(['default', 'acceptEdits', 'bypassPermissions', 'auto'])
     expect(PERMISSION_MODE_CYCLE).toContain('auto')
     expect(PERMISSION_MODE_CYCLE).not.toContain('dontAsk')
   })

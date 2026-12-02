@@ -274,10 +274,17 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
       const filteredTools = requested === EXPLORE_AGENT_NAME
         ? filterExploreTools(profileTools)
         : profileTools
+      // Plan is a per-session phase: a subagent must not enter it or open a
+      // plan review (there is exactly one human reviewer, on the parent turn).
+      // Removing both tools from the nested surface is the strongest form of
+      // that rule — a call can never reach the broker.
+      const planFilteredTools = filteredTools.filter(
+        (tool) => tool.name !== 'EnterPlanMode' && tool.name !== 'ExitPlanMode',
+      )
       // The terminal capture tool is the run's contract, not a profile tool: it
       // rides AFTER allow/deny/MCP/Explore filtering so the subagent can always
       // finish, whatever tool subset the profile selected.
-      const nestedTools = structured ? [...filteredTools, structured.tool] : filteredTools
+      const nestedTools = structured ? [...planFilteredTools, structured.tool] : planFilteredTools
       // The schema declares a string, but a model can still emit a number or
       // blank string. Treat both as absent so the nested run inherits the
       // definition/parent model instead of sending an invalid id to the API.

@@ -938,10 +938,9 @@ body.resizing-col .app {
   transition: background var(--motion-duration-fast) var(--motion-ease-standard), color var(--motion-duration-moderate) var(--motion-ease-standard), transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 /* Per-mode text colour — mirrors the sidebar's --mode-color language:
-   default stays muted, plan warns, permission-heavy modes signal danger,
+   default stays muted, permission-heavy modes signal danger,
    editing/auto modes read as the session accent. */
 .chat-panel-mode-badge.mode-default { color: var(--fg); }
-.chat-panel-mode-badge.mode-plan { color: var(--warn-text); }
 .chat-panel-mode-badge.mode-bypassPermissions,
 .chat-panel-mode-badge.mode-dontAsk { color: var(--danger-text); }
 .chat-panel-mode-badge.mode-acceptEdits,
@@ -1815,15 +1814,11 @@ body.resizing-col .app {
   border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--mode-color, var(--fg-muted)) 15%, transparent);
   /* The chip's glyph needs --mode-ink where the fill tint itself fails the 3:1
-     non-text bar (mode-plan: --warn on its own 15% tint is 2.31:1); the tint
-     above stays on --mode-color so the chip keeps its amber wash. */
+     non-text bar; the tint above stays on --mode-color so the chip keeps
+     its wash. */
   color: var(--mode-ink, var(--mode-color, var(--fg-muted)));
 }
 .session-item.mode-default { --mode-color: var(--fg-muted); }
-.session-item.mode-plan {
-  --mode-color: var(--warn);
-  --mode-ink: var(--warn-text);
-}
 /* danger modes pass 3:1 on their own tint with only ~0.1 to spare, so they take
    the ink too. The accent modes still use --accent as ink — there is no
    --accent-text to point at yet (anthropic light measures 2.27:1). */

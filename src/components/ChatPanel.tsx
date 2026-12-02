@@ -605,6 +605,19 @@ export const ChatPanel = memo(function ChatPanel({
     )
   }
 
+  const commitPlanMode = (active: boolean) => {
+    if ((session.planMode === true) === active) return
+    commitWithRollback(
+      session,
+      `/sessions/${session.id}/plan-mode`,
+      { active },
+      { planMode: session.planMode },
+      `Couldn't change plan mode`,
+      onSessionUpdate,
+      toast.error,
+    )
+  }
+
   const commitFastMode = useCallback(() => {
     const next = !(session.fastMode ?? false)
     commitWithRollback(
@@ -769,6 +782,28 @@ export const ChatPanel = memo(function ChatPanel({
   // Model control and all existing menu/popover wiring remain unchanged.
   const composerControls = useMemo(() => (
     <>
+      {/* Soft planning badge. Planning is orthogonal to the permission mode:
+          the badge never changes the mode chip, and its × only turns planning
+          off. */}
+      {session.planMode === true && (
+        <HoverHint
+          label="Planning — tools are not restricted. Click × to leave plan mode."
+          side="top"
+        >
+          <span className="chat-panel-plan-badge-wrap" onMouseDown={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="btn chat-panel-plan-badge"
+              disabled={chipsDisabled}
+              aria-label="Planning — click to leave plan mode"
+              onClick={() => commitPlanMode(false)}
+            >
+              Planning
+              <span aria-hidden className="chat-panel-plan-badge-x">×</span>
+            </button>
+          </span>
+        </HoverHint>
+      )}
       {/* Permission-mode control. Doubles as the at-a-glance cue and the
           switch control — clicking opens the mode menu. */}
       <HoverHint label={`Permission mode: ${permissionModeLabel(permMode)} · click to change`} side="top">
@@ -934,6 +969,7 @@ export const ChatPanel = memo(function ChatPanel({
   ), [
     chipsDisabled,
     commitFastMode,
+    commitPlanMode,
     currentDisplay,
     effortLevel,
     effortMenu,

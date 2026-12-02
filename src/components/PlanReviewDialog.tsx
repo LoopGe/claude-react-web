@@ -1,0 +1,189 @@
+// Plan review dialog: the three-outcome review for a proposed plan.
+//
+// Deliberately separate from <PermissionDialog />. A plan review is not a
+// permission: there is no "always allow", no mode picker, and no raw input.
+// The three outcomes are:
+//   - approve: accept the plan; the soft planning flag is cleared.
+//   - revise:  send feedback; the model keeps planning in this same turn.
+//   - dismiss: close the review and end the turn; planning stays on, so the
+//              user's next message continues from the plan.
+
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import type { PermissionRequest } from '../types'
+import { Markdown } from './Markdown'
+import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
+import { measureCappedContentHeight } from '../utils/capped-height-measure'
+import { useMergedRef } from '../utils/mergedRef'
+import { Overlay } from './Overlay'
+import { HoverHint } from './HoverHint'
+import { IconClipboardList, IconMinus } from './icons/ToolIcons'
+
+export type PlanReviewRequest = Extract<PermissionRequest, { kind: 'plan-review' }>
+export type PlanReviewAction = 'approve' | 'revise' | 'dismiss'
+
+interface Props {
+  open?: boolean
+  request: PlanReviewRequest
+  onDecide: (action: PlanReviewAction, feedback?: string) => void
+  /** Hide the overlay so the user can read the transcript; the inline plan
+   *  card provides a reopen affordance. */
+  onMinimize?: () => void
+}
+
+export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, request, onDecide, onMinimize }: Props) {
+  const [busy, setBusy] = useState(false)
+  const [view, setView] = useState<'review' | 'feedback'>('review')
+  const [feedback, setFeedback] = useState('')
+  const busyRef = useRef(false)
+  const feedbackRef = useRef<HTMLTextAreaElement>(null)
+  const requestChangesRef = useRef<HTMLButtonElement>(null)
+  const previousView = useRef<'review' | 'feedback'>('review')
+  const setModalSectionOs = useOverlayScrollbar({ autoHide: 'leave' })
+  const sectionRef = useRef<HTMLDivElement>(null)
+  const sectionContentRef = useRef<HTMLDivElement>(null)
+  const sectionRefMerged = useMergedRef(sectionRef, setModalSectionOs)
+
+  useEffect(() => {
+    if (view === 'feedback') feedbackRef.current?.focus()
+    else if (previousView.current === 'feedback') requestChangesRef.current?.focus()
+    previousView.current = view
+  }, [view])
+
+  const submit = (action: PlanReviewAction, text?: string) => {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    onDecide(action, text)
+  }
+
+  // Esc = dismiss: end this turn and let the user reply directly. Planning
+  // stays on, so this is NOT a denial of the plan itself.
+  const handleEscape = () => submit('dismiss')
+
+  const measureSectionHeight = useCallback(() => {
+    const section = sectionRef.current
+    const content = sectionContentRef.current
+    const card = section?.closest('.perm-card') as HTMLElement | null
+    if (!section || !content || !card) return null
+    return measureCappedContentHeight(section, content, card)
+  }, [])
+  useAutoHeightTransition(
+    sectionRef,
+    `${request.id}|${view}|${request.plan.length}`,
+    { measureTargetHeight: measureSectionHeight, observe: sectionContentRef },
+  )
+
+  return (
+    <Overlay
+      variant="perm"
+      ariaLabel="Review plan"
+      open={open}
+      onClose={handleEscape}
+      backdropDismiss={false}
+      escapeBehavior="custom"
+      onEscape={handleEscape}
+      canCloseOnEscape={() => !busyRef.current}
+      focusEscapeSelector=".chat-panel"
+      trapRefTarget="backdrop"
+      cardClassName="perm-card-plan"
+    >
+      <div className="modal-header">
+        <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span aria-hidden style={{ display: 'inline-flex' }}><IconClipboardList size={16} /></span>
+          Review plan
+        </h3>
+        {onMinimize && (
+          <button
+            className="btn-icon"
+            aria-label="Minimize"
+            disabled={busy}
+            onClick={onMinimize}
+          >
+            <IconMinus size={14} />
+          </button>
+        )}
+      </div>
+
+      <div className="modal-section" ref={sectionRefMerged}>
+        <div className="modal-section-content" ref={sectionContentRef} role="presentation">
+          <div className="perm-plan-content">
+            <div className="plan-card-body">
+              <Markdown text={request.plan} />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="modal-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+        {view === 'review' ? (
+          <>
+            <span className="hint" style={{ textAlign: 'center' }}>
+              Approving runs the plan with your current permissions — plan mode never changes them.
+            </span>
+            <div className="perm-plan-actions decision-actions">
+              <button
+                className="btn btn-primary"
+                onClick={() => submit('approve')}
+                disabled={busy}
+                style={{ flex: 1 }}
+              >
+                Approve plan
+              </button>
+              <button
+                ref={requestChangesRef}
+                className="btn"
+                onClick={() => setView('feedback')}
+                disabled={busy}
+                style={{ flex: 1 }}
+              >
+                Request changes
+              </button>
+              <HoverHint label="Dismiss this review and reply yourself — plan mode stays on" side="top">
+                <button
+                  className="btn"
+                  onClick={() => submit('dismiss')}
+                  disabled={busy}
+                >
+                  Dismiss
+                </button>
+              </HoverHint>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="perm-feedback-title">What should Claude change?</div>
+            <textarea
+              ref={feedbackRef}
+              className="perm-feedback-input"
+              placeholder="Tell Claude what to change (optional)"
+              value={feedback}
+              onChange={(e) => setFeedback(e.target.value)}
+              disabled={busy}
+              rows={2}
+              aria-label="Plan feedback"
+            />
+            <div style={{ display: 'flex', gap: 8 }}>
+              <HoverHint
+                label="Send this feedback — Claude keeps planning in this turn"
+                side="top"
+              >
+                <button
+                  className="btn btn-primary"
+                  onClick={() => submit('revise', feedback.trim())}
+                  disabled={busy}
+                  style={{ flex: 1 }}
+                >
+                  Send feedback
+                </button>
+              </HoverHint>
+              <button className="btn" onClick={() => setView('review')} disabled={busy}>
+                Back
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </Overlay>
+  )
+})

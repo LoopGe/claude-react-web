@@ -82,6 +82,7 @@ import { SessionBottomCards } from './SessionBottomCards'
 import { OlderHistoryFloat } from './message-list/transcript-chrome'
 import { ChatEmptyStateEnv } from './ChatEmptyStateEnv'
 import { PermissionDialog } from './PermissionDialog'
+import { PlanReviewDialog } from './PlanReviewDialog'
 import { QuestionDialog, type QuestionDraft } from './QuestionDialog'
 import { ElicitationDialog } from './ElicitationDialog'
 import { UserDialog } from './UserDialog'
@@ -118,7 +119,6 @@ import { useAllContributions } from '../app-plugins/usePluginRegistry'
 import { usePluginCommands } from '../app-plugins/usePluginCommands'
 import { buildWhenContext, filterContributions } from '../app-plugins/when'
 import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, IconArrowUp, IconArrowDown, IconArrowDownToLine, IconMessageCircle, IconArrowLeft, IconTrash, IconGlobe, IconScissors, IconRotateCcw } from './icons/ToolIcons'
-import { PLAN_TOOL_NAMES } from '../constants/toolNames'
 import { useToast } from '../hooks/useToast'
 import { Overlay } from './Overlay'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -144,9 +144,9 @@ import { DRAFT_KEY_PREFIX, DRAFT_BODIES_KEY_PREFIX, DRAFT_WRITE_DEBOUNCE_MS } fr
 // can take them as deps without re-binding callbacks/memos on every render.
 const isQuestion = (p: PermissionRequest): boolean => p.kind === 'question'
 const isPlanPermission = (p: PermissionRequest): boolean =>
-  p.kind === 'permission' && PLAN_TOOL_NAMES.has(p.toolName)
+  p.kind === 'plan-review'
 const isNonPlanPermission = (p: PermissionRequest): boolean =>
-  p.kind === 'permission' && !PLAN_TOOL_NAMES.has(p.toolName)
+  p.kind === 'permission'
 
 /**
  * In-memory mirror of every draft, kept in step synchronously.
@@ -1212,7 +1212,6 @@ export const Chat = memo(function Chat({
   const {
     minimized: minimizedPermission,
     minimizedToolUseIds: minimizedPermissionToolUseIds,
-    minimize: minimizePermission,
     reopen: reopenPermission,
   } = useMinimizedSet(permissions.pending, isNonPlanPermission)
 
@@ -1229,8 +1228,8 @@ export const Chat = memo(function Chat({
   )
   const activePendingRequest = permissions.pending[0]
   const isMinimizedQuestion = activePendingRequest?.kind === 'question' && minimizedQ.has(activePendingRequest.id)
-  const isMinimizedPlan = activePendingRequest?.kind === 'permission' && PLAN_TOOL_NAMES.has(activePendingRequest.toolName) && minimizedPlan.has(activePendingRequest.id)
-  const isMinimizedPermission = activePendingRequest?.kind === 'permission' && !PLAN_TOOL_NAMES.has(activePendingRequest.toolName) && minimizedPermission.has(activePendingRequest.id)
+  const isMinimizedPlan = activePendingRequest?.kind === 'plan-review' && minimizedPlan.has(activePendingRequest.id)
+  const isMinimizedPermission = activePendingRequest?.kind === 'permission' && minimizedPermission.has(activePendingRequest.id)
   const activeVisiblePendingRequest = (isMinimizedQuestion || isMinimizedPlan || isMinimizedPermission) ? null : activePendingRequest
   const pendingDialogPresence = usePresenceValue(activeVisiblePendingRequest)
   // Elicitation (MCP auth) dialog state. Kept separate from the permission
@@ -1744,35 +1743,15 @@ export const Chat = memo(function Chat({
     // carries the attachment array), so the key is always the placeholder id.
     const clientOperationId = pendingId
 
-    // POST with a bounded retry for the crash-recovery window: the server
-    // 409s sends while a session is `recovering` (the old handle is dead).
-    // That window is usually sub-second, so retry instead of rolling the
-    // optimistic bubble back and forcing the user to re-send. Only the
-    // recovering 409 is retried (other 409s, e.g. "not running", won't
-    // resolve and would just waste the backoff). The optimistic placeholder
-    // stays during retry; the outer catch rolls it back on final failure.
-    const postMessage = async (body: unknown): Promise<SendMessageResponse> => {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await api.post<SendMessageResponse>(`/sessions/${session.id}/messages`, body)
-        } catch (e) {
-          const recovering = (e as { status?: number }).status === 409
-            && /recovering/i.test((e as Error).message)
-          if (recovering && attempt < 3) {
-            await new Promise((r) => setTimeout(r, 500 * (attempt + 1)))
-            continue
-          }
-          throw e
-        }
-      }
-    }
-
     try {
-      // clientOperationId (spec §8.3): the server dedups a retried POST (the
-      // recovering-409 loop above, or a lost ACK the user re-sends) so it cannot
-      // mint a second prompt. `outgoing` was built before the optimistic insert
-      // and is reused here — the placeholder and the POST carry identical content.
-      const res: SendMessageResponse = await postMessage({ ...outgoing, clientOperationId })
+      // clientOperationId (spec §8.3): the server dedups a retried POST (a lost
+      // ACK the user re-sends) so it cannot mint a second prompt. `outgoing` was
+      // built before the optimistic insert and is reused here — the placeholder
+      // and the POST carry identical content.
+      const res: SendMessageResponse = await api.post<SendMessageResponse>(
+        `/sessions/${session.id}/messages`,
+        { ...outgoing, clientOperationId },
+      )
       if (typeof res.message?.uuid === 'string') {
         ackUserMessage(pendingId, res.message.uuid, res.message.receivedAt)
       }
@@ -2801,6 +2780,20 @@ export const Chat = memo(function Chat({
           )
         }
 
+        if (pendingHead?.kind === 'plan-review') {
+          return (
+            <PlanReviewDialog
+              key={pendingHead.id}
+              open={pendingDialogOpen}
+              request={pendingHead}
+              onDecide={(action, feedback) => {
+                void permissions.reviewPlan(pendingHead.id, { action, feedback })
+              }}
+              onMinimize={() => minimizePlan(pendingHead.id)}
+            />
+          )
+        }
+
         if (pendingHead?.kind === 'permission') {
           return (
             <PermissionDialog
@@ -2808,9 +2801,6 @@ export const Chat = memo(function Chat({
               open={pendingDialogOpen}
               request={pendingHead}
               onDecide={(d) => void permissions.decide(pendingHead.id, d)}
-              planContentMap={planContent}
-              currentMode={session.permissionMode}
-              onMinimize={PLAN_TOOL_NAMES.has(pendingHead.toolName) ? () => minimizePlan(pendingHead.id) : () => minimizePermission(pendingHead.id)}
             />
           )
         }

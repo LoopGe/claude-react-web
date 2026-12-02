@@ -68,10 +68,10 @@ describe('builtin catalog', () => {
     for (const c of BUILTIN_COMMANDS) {
       expect(c.builtin).toBe(true)
       expect(c.description.length).toBeGreaterThan(0)
-      // /compact is a control action (intercepted before expansion), not a
-      // prompt: it is the ONE bodyless builtin row. Every other builtin is a
-      // prompt template and must carry a non-empty body.
-      if (c.name === 'compact') expect(c.body).toBeUndefined()
+      // /compact and /plan are control actions (intercepted before expansion),
+      // not prompts: they are the bodyless builtin rows. Every other builtin is
+      // a prompt template and must carry a non-empty body.
+      if (c.name === 'compact' || c.name === 'plan') expect(c.body).toBeUndefined()
       else expect(c.body!.length).toBeGreaterThan(0)
     }
   })

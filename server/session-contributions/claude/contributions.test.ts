@@ -639,10 +639,12 @@ describe('listClaudePluginContributions — agent frontmatter fields', () => {
       disallowedTools: ['Bash'],
       mcpServers: ['github'],
       skills: ['tdd'],
-      permissionMode: 'plan',
       maxTurns: 12,
       effort: 'high',
     })
+    // Retired permission mode: plan is no longer selectable, so the plugin
+    // frontmatter's `permissionMode: plan` is dropped by the closed-field coerce.
+    expect(def.permissionMode).toBeUndefined()
     expect(coerceStoredAgentDefinition(def)).toEqual(def)
     expect(contrib!.errors).toEqual([])
   })

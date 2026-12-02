@@ -25,14 +25,19 @@ describe('createExitPlanModeTool', () => {
     expect(tool.name).toBe('ExitPlanMode')
     expect(tool.schema.required).toEqual(['plan'])
   })
-  it('accepts a plan starting with a # heading', async () => {
+  it('accepts a plan starting with a # heading and returns the approved marker', async () => {
     const out = await createExitPlanModeTool().run({ plan: '# Title\n\n- step' }, ctx)
     expect(out.isError).toBeFalsy()
-    expect(out.text).toContain('# Title')
+    expect(out.text).toBe('{"approved":true}')
   })
   it('rejects a plan without a leading # heading', async () => {
     const out = await createExitPlanModeTool().run({ plan: 'no heading here' }, ctx)
     expect(out.isError).toBe(true)
+  })
+  it('rejects a call outside an active soft plan phase', async () => {
+    const out = await createExitPlanModeTool({ isPlanActive: () => false }).run({ plan: '# Title' }, ctx)
+    expect(out.isError).toBe(true)
+    expect(out.text).toContain('only available in plan mode')
   })
 })
 

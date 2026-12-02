@@ -7,7 +7,7 @@
 
 import type { ReactElement } from 'react'
 import type { PermissionMode } from '../types'
-import { IconFileText, IconZap, IconPencil, IconBot, IconShield, IconLock } from './icons/ToolIcons'
+import { IconZap, IconPencil, IconBot, IconShield, IconLock } from './icons/ToolIcons'
 
 /** Human-readable label for a permission mode — used for aria-label and
  *  tooltips so screen readers don't announce raw enum values like
@@ -17,7 +17,6 @@ import { IconFileText, IconZap, IconPencil, IconBot, IconShield, IconLock } from
 // eslint-disable-next-line react-refresh/only-export-components -- shared constants tightly coupled with this file's components
 export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
   default: 'Default (ask)',
-  plan: 'Plan mode',
   acceptEdits: 'Auto-accept edits',
   bypassPermissions: 'Bypass (allow all)',
   dontAsk: 'Lockdown (deny unless pre-approved)',
@@ -30,7 +29,6 @@ export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
 // eslint-disable-next-line react-refresh/only-export-components -- shared constants tightly coupled with this file's components
 export const PERMISSION_MODE_SHORT_LABELS: Record<PermissionMode, string> = {
   default: 'ask',
-  plan: 'plan',
   acceptEdits: 'accept edits',
   bypassPermissions: 'bypass',
   dontAsk: 'lockdown',
@@ -59,8 +57,6 @@ export function PermissionModeIcon({
   size?: number
 }): ReactElement {
   switch (mode) {
-    case 'plan':
-      return <IconFileText size={size} aria-hidden />
     case 'bypassPermissions':
       return <IconZap size={size} aria-hidden />
     case 'dontAsk':

@@ -12,7 +12,7 @@
 //   - persist() after decide/answerQuestion (session metadata updates)
 //   - setPermissionMode (session.permissionMode mutation)
 
-import type { CanUseTool, PermissionResult, PermissionMode } from '../shared/sdk-shapes/index.js'
+import type { CanUseTool, PermissionResult } from '../shared/sdk-shapes/index.js'
 import { randomUUID } from 'node:crypto'
 import type {
   PendingPermission,
@@ -80,8 +80,9 @@ export type BrokerCanUseTool = (
      *  (`ToolDef.readOnlyHint` — for MCP tools, the server's declared
      *  `annotations.readOnlyHint`). The SDK's canUseTool options do not
      *  surface it, so the native loop threads it through its permission
-     *  seam. The plan gate accepts it as read-only evidence; absent is
-     *  always "not proven" (fail-closed). */
+     *  seam. It remains part of the permission-request evidence (tool cards
+     *  and dontAsk's conservative read-only set); absent is always "not
+     *  proven" (fail-closed). */
     readOnlyHint?: boolean
   },
 ) => Promise<BrokerPermissionResult>
@@ -113,17 +114,6 @@ const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   // exemption: the hint channel would also admit native WebFetch/WebSearch
   // (readOnlyHint: true), which dontAsk excludes as network ops.
   'StructuredOutput',
-])
-
-/** Read-only built-ins the plan gate passes through. A SUPERSET of the
- *  dontAsk set: WebFetch/WebSearch are network reads — exploration, which is
- *  exactly what plan mode is for — while dontAsk (CI lockdown) deliberately
- *  excludes them. Bash is handled separately via isReadOnlyBash; MCP and
- *  first-party tools via their own read-only metadata (see the gate). */
-const PLAN_READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
-  ...READONLY_TOOL_NAMES,
-  'WebFetch',
-  'WebSearch',
 ])
 
 /** Tools that are always safe in auto-mode — they either only read,
@@ -173,22 +163,13 @@ export class PermissionBroker {
    *  every tool call. */
   private auxTargetFor: (sessionId: string) => AuxLlmTarget | undefined
 
-  /** Whether a provider enforces plan mode on its own side BEFORE canUseTool
-   *  (the `cliSidePlanSteering` capability — true for claude, false for
-   *  native). The host plan gate applies ONLY to providers without it: the
-   *  claude CLI has already classified and allowed the calls that reach us,
-   *  and re-classifying them here would hard-deny tools the CLI proved
-   *  read-only (e.g. a quoted `grep "x" f`, which fails isReadOnlyBash's
-   *  metachar gate). Injected by the manager from its ProviderRegistry —
-   *  the broker stays provider-agnostic. */
-  private cliSidePlanSteeringOf: (provider: string) => boolean
-
   constructor(
     auxTargetFor: (sessionId: string) => AuxLlmTarget | undefined,
-    cliSidePlanSteeringOf: (provider: string) => boolean,
+    // Retained for call-site compatibility. Plan is now a soft session flag,
+    // so the broker no longer branches on the provider's CLI-side plan mode.
+    _cliSidePlanSteeringOf: (provider: string) => boolean,
   ) {
     this.auxTargetFor = auxTargetFor
-    this.cliSidePlanSteeringOf = cliSidePlanSteeringOf
   }
 
   /** Per-session denial tracker for auto mode. When consecutive denials
@@ -356,65 +337,53 @@ export class PermissionBroker {
         }
       }
       // ExitPlanMode is a plan PROPOSAL: "I'm done planning, here's the plan —
-      // should I start executing?" It requires human review of the proposed
-      // plan regardless of permission mode. This check MUST come before the
-      // bypassPermissions early-return so that even in bypass mode the user
-      // sees the plan card and can approve or reject it.
+      // should I start executing?" It requires human review regardless of
+      // permission mode. This check MUST come before the bypassPermissions
+      // early-return so that even in bypass mode the user sees the plan card.
+      // The review is its own pending kind, NOT a permission: its three
+      // outcomes (approve / revise / dismiss) must never grow permission
+      // semantics such as "always allow".
       if (toolName === 'ExitPlanMode') {
+        const plan = (toolInput as { plan?: unknown }).plan
+        if (typeof plan !== 'string' || !plan.trim()) {
+          return {
+            behavior: 'deny',
+            message: 'ExitPlanMode requires a non-empty markdown plan.',
+            interrupt: false,
+            toolUseID: ctx.toolUseID,
+          } satisfies PermissionResult
+        }
+        // Match the tool's contract: a "#" heading is what the plan card and
+        // the executor rely on to parse the proposal. Bad input is rejected
+        // here, BEFORE a pending exists, so the user never sees a card for a
+        // plan the model could not have produced correctly.
+        if (!/^#\s+\S/.test(plan.trim())) {
+          return {
+            behavior: 'deny',
+            message: 'ExitPlanMode requires a markdown plan starting with a "#" heading.',
+            interrupt: false,
+            toolUseID: ctx.toolUseID,
+          } satisfies PermissionResult
+        }
+        if (session.planMode !== true) {
+          return {
+            behavior: 'deny',
+            message: 'ExitPlanMode is only available in plan mode.',
+            interrupt: false,
+            toolUseID: ctx.toolUseID,
+          } satisfies PermissionResult
+        }
         return this.createPendingRequest(session, ctx, broadcastReq, broadcastRes, onPendingChanged, (pid, resolve, abortHandler) => ({
-          kind: 'permission' as const,
+          kind: 'plan-review' as const,
           id: pid,
-          toolName,
-          input: toolInput,
-          title: ctx.title,
-          displayName: ctx.displayName,
-          description: ctx.description,
-          suggestions: ctx.suggestions,
-          defaultToNo: ctx.defaultToNo,
-          suppressAlwaysAllowRule: ctx.suppressAlwaysAllowRule,
-          mcpServer: ctx.mcpServer,
+          toolName: 'ExitPlanMode' as const,
+          plan,
           toolUseID: ctx.toolUseID,
           createdAt: Date.now(),
           resolve,
           signal: ctx.signal,
           abortHandler,
         }), `plan review request — ${toolName}`)
-      }
-      // Plan-mode hard enforcement: while the session is in plan mode only
-      // PROVABLY read-only exploration runs — anything else denies, so a
-      // mutating tool can never reach a prompt the user could approve while
-      // the chip says plan. Scoped to providers WITHOUT cliSidePlanSteering
-      // (native): the claude CLI enforces plan mode itself before canUseTool,
-      // and re-classifying its already-allowed calls here would hard-deny
-      // tools the CLI proved read-only. Reads the LIVE session.permissionMode,
-      // NOT the per-call snapshot `mode` above — native main turns carry
-      // their turn-start snapshot, and a mid-turn plan transition must bind
-      // the very next tool call. Placed after the EnterPlanMode/ExitPlanMode
-      // branches (entry stays auto-allowed; a plan proposal always reaches
-      // the user) and BEFORE acceptEdits/bypassPermissions so no auto-allow
-      // path can skip enforcement.
-      if (session.permissionMode === 'plan' && !this.cliSidePlanSteeringOf(session.provider)) {
-        // Read-only evidence, fail-closed (unknown → deny): the built-in
-        // read set (incl. WebFetch/WebSearch exploration), Bash proven by
-        // isReadOnlyBash, the registry-declared read-only first-party FQNs,
-        // and the provider's tool-definition readOnlyHint (native threads
-        // its ToolDef metadata — MCP tools' declared annotations — through
-        // the permission seam). Edit-family tools, mutating Bash, mutating
-        // MCP/first-party tools and everything unprovable deny and the
-        // model re-plans.
-        const provablyReadOnly =
-          PLAN_READONLY_TOOL_NAMES.has(toolName) ||
-          (toolName === 'Bash' && isReadOnlyBash((toolInput as { command?: unknown })?.command)) ||
-          firstPartyReadOnlyTools().has(toolName) ||
-          ctx.readOnlyHint === true
-        if (!provablyReadOnly) {
-          return {
-            behavior: 'deny',
-            message: 'plan mode is active — present a plan via ExitPlanMode before making changes',
-            interrupt: false,
-            toolUseID: ctx.toolUseID,
-          } satisfies PermissionResult
-        }
       }
       // Native auto-memory root-scoped exemption. The memory store lives
       // OUTSIDE the session cwd, so acceptEdits' in-cwd auto-approve never
@@ -425,8 +394,7 @@ export class PermissionBroker {
       // dir, or the native session-log tree (the dream's consolidation source).
       // claudeDir NEVER gets a write exemption (write-isolation invariant —
       // the write helper checks own only). Realpath, not lexical, so a symlink
-      // inside a root cannot escape it. Placed AFTER the plan hard gate (plan
-      // stays fail-closed) and gated off dontAsk (CI lockdown keeps its
+      // inside a root cannot escape it. Gated off dontAsk (CI lockdown keeps its
       // restrictive posture); bypassPermissions is unaffected. Inert when
       // session.memoryRoots is undefined (claude sessions). The session-log
       // read root grants the main session no new reach — its tool-layer
@@ -440,7 +408,7 @@ export class PermissionBroker {
       // refused — a cwd-internal junction into the claude config dir passes the
       // lexical root resolve and the tool's lexical cwd check, but the core's
       // realpath guard rejects it and this gate keeps the write prompting.
-      if (session.memoryRoots && session.memory?.autoMemoryEnabled !== false && mode !== 'plan' && mode !== 'dontAsk') {
+      if (session.memoryRoots && session.memory?.autoMemoryEnabled !== false && mode !== 'dontAsk') {
         const validated = session.handle.getAutoMemoryRoots?.()
         if (validated) {
           const roots: MemoryRoots = {
@@ -732,20 +700,20 @@ export class PermissionBroker {
    *
    * For "deny": `interrupt` defaults to false (the model sees the deny result
    * and re-plans). A caller can pass `interrupt: true` to abort the whole turn
-   * instead (used by the plan dialog's "Stop & take over" action).
+   * instead. Plan reviews never ride this path — they use `resolvePlanReview`.
    */
   decide(
     session: Session,
     pid: string,
     decision:
-      // `planTargetMode` is consumed by SessionManager.decide (post-approval
-      // mode switch), not here — accepted in the type so the same decision
-      // object can flow through unchanged.
-      | { behavior: 'allow'; persistForSession?: boolean; planTargetMode?: PermissionMode }
+      | { behavior: 'allow'; persistForSession?: boolean }
       | { behavior: 'deny'; message?: string; interrupt?: boolean },
   ): void {
     const p = session.pending.get(pid)
     if (!p) throw new HttpError(404, `pending permission ${pid} not found`)
+    if (p.kind === 'plan-review') {
+      throw new HttpError(400, `pending ${pid} is a plan review, use /plan-reviews instead`)
+    }
     log.info(`[session ${session.id}] decide ${pid} -> ${decision.behavior} (${p.toolName})`)
     if (p.kind === 'question') {
       throw new HttpError(
@@ -792,8 +760,61 @@ export class PermissionBroker {
     }
   }
 
-  /**
-   * Resolve a pending AskUserQuestion with user-selected answers.
+  /** Settle a `plan-review` pending. Three outcomes, no permission semantics:
+   *  - approve: allow the ExitPlanMode call (the tool then reports the
+   *    approved marker); the manager clears the soft plan flag.
+   *  - revise: deny with the user's feedback as the tool result and DO NOT
+   *    interrupt — the model reads the feedback and revises in the same turn.
+   *  - dismiss: deny and interrupt the turn; the plan stays active so the
+   *    user's next message continues in planning.
+   */
+  resolvePlanReview(
+    session: Session,
+    pid: string,
+    decision: { action: 'approve' | 'revise' | 'dismiss'; feedback?: string },
+  ): void {
+    const p = session.pending.get(pid)
+    if (!p) throw new HttpError(404, `pending plan review ${pid} not found`)
+    if (p.kind !== 'plan-review') {
+      throw new HttpError(400, `pending ${pid} is not a plan review`)
+    }
+    log.info(`[session ${session.id}] plan review ${pid} -> ${decision.action}`)
+    this.cleanupPending(p)
+    session.pending.delete(pid)
+
+    if (decision.action === 'approve') {
+      p.resolve({
+        behavior: 'allow',
+        updatedInput: { plan: p.plan },
+        toolUseID: p.toolUseID,
+      })
+      this.broadcastPermissionResolved(session, pid, {
+        behavior: 'allow',
+        persisted: false,
+        planReview: 'approve',
+      })
+      return
+    }
+
+    const feedback = decision.feedback?.trim()
+    const message = decision.action === 'revise'
+      ? `Plan revision requested: ${feedback || 'revise the plan and present it again.'}`
+      : 'Plan review dismissed by user — they will reply directly. Plan mode remains active.'
+    p.resolve({
+      behavior: 'deny',
+      message,
+      interrupt: decision.action === 'dismiss',
+      toolUseID: p.toolUseID,
+    })
+    this.broadcastPermissionResolved(session, pid, {
+      behavior: 'deny',
+      persisted: false,
+      message,
+      planReview: decision.action,
+    })
+  }
+
+  /** Resolve a pending AskUserQuestion with user-selected answers.
    *
    * The SDK's built-in AskUserQuestion handler is bypassed via canUseTool
    * deny+message: the `message` ends up in the tool_result block the model

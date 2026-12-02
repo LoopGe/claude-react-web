@@ -385,6 +385,10 @@ export interface PermissionDecision {
   persisted: boolean
   message?: string
   questionResolution?: 'clarified'
+  /** Plan-review outcome, present only for a resolved `plan-review` pending.
+   *  The client maps it to the plan card's status (approved / revising /
+   *  dismissed) without having to parse the deny message. */
+  planReview?: 'approve' | 'revise' | 'dismiss'
 }
 
 /** Existing request was resolved (by this tab or another). */

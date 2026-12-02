@@ -932,8 +932,19 @@ const PLAN_REJECTION_PREFIX = /^(?:plan\s+denied\s+by\s+user|denied\s+by\s+user|
  *  introductory prose are arbitrary Markdown and must not be scanned for
  *  rejection words. Anything without a denial prefix is an approval. */
 export function classifyPlanResult(content: unknown, isError = false): Exclude<PlanStatus, 'pending'> {
-  if (isError) return 'rejected'
-  return PLAN_REJECTION_PREFIX.test(textOfContent(content).trimStart()) ? 'rejected' : 'approved'
+  const text = textOfContent(content).trimStart()
+  // The three plan-review outcomes are distinguishable from the tool_result:
+  //   approve  -> the tool body returns the approved marker
+   //   revise   -> "Plan revision requested: <feedback>"
+  //   dismiss  -> "Plan review dismissed by user — ..." (interrupt: true)
+  // Legacy transcripts used a plain deny for both "request changes" and
+  // "stop & take over"; keep their intent by reading the old markers.
+  if (/^\{["']?approved["']?\s*:\s*true/.test(text)) return 'approved'
+  if (/plan revision requested/i.test(text)) return 'revising'
+  if (/plan review dismissed/i.test(text)) return 'dismissed'
+  if (/feedback:/i.test(text)) return 'revising'
+  if (isError) return 'dismissed'
+  return PLAN_REJECTION_PREFIX.test(text) ? 'dismissed' : 'approved'
 }
 
 export function getPlanResultDecisions(msg: SdkMessage, known: ReadonlyMap<string, PlanStatus>): Array<{ toolUseId: string; status: PlanStatus }> {

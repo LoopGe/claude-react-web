@@ -24,7 +24,6 @@ export const PERMISSION_MODES: readonly PermissionMode[] = USER_SELECTABLE_PERMI
 export const PERMISSION_MODE_CYCLE: PermissionMode[] = [
   'default',
   'acceptEdits',
-  'plan',
   'bypassPermissions',
   'auto',
 ]
@@ -272,6 +271,8 @@ export interface PermissionResolved {
   persisted: boolean
   message?: string
   questionResolution?: 'clarified'
+  /** Plan-review outcome (see shared/ws-protocol.ts). */
+  planReview?: 'approve' | 'revise' | 'dismiss'
 }
 
 /** Subset of SDK message shapes we actually render in the Chat panel. */
