@@ -50,13 +50,13 @@ async function adapter(cwd: string) {
     adoptOnResume: true,
     handler: handlerFromPlugin(),
     rootPaths: { 'claude.projects': join(root, 'projects') },
-    isWindows: true,
+    isWindows: process.platform === 'win32',
   })
 }
 
 describe('plugin transcript adapter + registry', () => {
   it('scans, imports, and revalidates a plugin proposal', async () => {
-    const cwd = 'C:\\repo'
+    const cwd = process.platform === 'win32' ? 'C:\\repo' : '/repo'
     const registry = new TranscriptImporterRegistry()
     const a = await adapter(cwd)
     registry.register(a)
@@ -73,7 +73,7 @@ describe('plugin transcript adapter + registry', () => {
   })
 
   it('refuses an import after the source changes', async () => {
-    const cwd = 'C:\\repo'
+    const cwd = process.platform === 'win32' ? 'C:\\repo' : '/repo'
     const registry = new TranscriptImporterRegistry()
     const a = await adapter(cwd)
     registry.register(a)
@@ -87,7 +87,7 @@ describe('plugin transcript adapter + registry', () => {
   })
 
   it('adopts by source id without a scan', async () => {
-    const cwd = 'C:\\repo'
+    const cwd = process.platform === 'win32' ? 'C:\\repo' : '/repo'
     const registry = new TranscriptImporterRegistry()
     registry.register(await adapter(cwd))
     const result = await registry.adopt('session-a')
@@ -99,7 +99,7 @@ describe('plugin transcript adapter + registry', () => {
 
   it('returns a quiet noSource for an unknown session', async () => {
     const registry = new TranscriptImporterRegistry()
-    registry.register(await adapter('C:\\repo'))
+    registry.register(await adapter(process.platform === 'win32' ? 'C:\\repo' : '/repo'))
     const result = await registry.adopt('missing-session')
     expect(result).toMatchObject({ ok: false, noSource: true })
   })
