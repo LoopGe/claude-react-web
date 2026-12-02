@@ -286,7 +286,7 @@ describe('marketplace GET /:id/plugins — installed annotation', () => {
     mkdirSync(join(cloneDir, 'translator', 'dist'), { recursive: true })
     writeFileSync(join(cloneDir, 'translator', 'dist', 'service.mjs'), 'export function activate(){}')
     writeFileSync(join(cloneDir, 'translator', 'crw-plugin.json'), JSON.stringify({
-      manifestVersion: 1, id: 'translator.claude-react-web', name: 'translator', version: '1.0.0',
+      manifestVersion: 2, id: 'translator.claude-react-web', name: 'translator', version: '1.0.0',
       engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
       runtime: { service: 'dist/service.mjs' },
       permissions: ['storage'],

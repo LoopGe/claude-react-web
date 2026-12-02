@@ -14,7 +14,7 @@ function buildSource(root: string, id = 'com.example.demo'): string {
   mkdirSync(join(dir, 'src'), { recursive: true })
   mkdirSync(join(dir, 'node_modules', 'evil'), { recursive: true })
   mkdirSync(join(dir, '.git'), { recursive: true })
-  writeFileSync(join(dir, 'crw-plugin.json'), JSON.stringify({ manifestVersion: 1, id, version: '1.0.0' }))
+  writeFileSync(join(dir, 'crw-plugin.json'), JSON.stringify({ manifestVersion: 2, id, version: '1.0.0' }))
   writeFileSync(join(dir, 'package.json'), '{"name":"demo"}')
   writeFileSync(join(dir, 'README.md'), '# demo')
   writeFileSync(join(dir, 'LICENSE'), 'MIT')
@@ -125,7 +125,7 @@ describe('plugin store', () => {
 
     // The integration's job is to pass the hash it validated; this proves the
     // store refuses to swap when the source moved under it.
-    writeFileSync(join(src, 'crw-plugin.json'), JSON.stringify({ manifestVersion: 1, id: 'com.example.demo', version: '1.0.0', permissions: ['ai.request'] }))
+    writeFileSync(join(src, 'crw-plugin.json'), JSON.stringify({ manifestVersion: 2, id: 'com.example.demo', version: '1.0.0', permissions: ['ai.request'] }))
     await expect(
       store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src, expectManifestHash: hash }),
     ).rejects.toThrow(/changed since it was validated/)

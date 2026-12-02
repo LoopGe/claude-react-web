@@ -133,7 +133,7 @@ bundled 插件由 `server/app-plugins/builtin-marketplace.ts` 旁的常量列出
   - `system-stats`：同样接 `ctx.widgets.update`；抽出 `createSystemStatsService(collectOverride?)` 测试缝，硬件探针（`collect`/`pdh`/`sensor-cache`）仍由各自的注入式测试覆盖，service 测试只验「config 合并 → sampler → widgets」。
   - 证据：`plugins/app-plugins-marketplace.json` 的三个内置插件现在全部 `manifestVersion: 2` 且 `pluginApi ^2.0.0`。
 
-- 1g **子进程运行时退役**（原 1e 后半）：前置 = 1f 完成且三个内置插件都在 v2 上跑过。之后 `plugin-process-manager` / `plugin-process` / `rpc-peer` 删除（保留 `shared/app-plugins/rpc-protocol.ts` 一版以防第三方 v1 插件，标注 deprecated）；v1 manifest 在加载器处直接判 `incompatible`，文案指向迁移文档；`host/host-api.ts` 与 `session-plugin-subscription` 的 RPC 面随之下线（`runtime-v2/host-services.ts` 已复用同一批适配器，不重复实现）。
+- 1g **子进程运行时退役**（已完成）：`plugin-process-manager` / `plugin-process` / `rpc-peer` / `host/host-api.ts` / `host/session-adapter.ts` / `session-plugin-subscription` 及其测试已删除；`shared/app-plugins/rpc-protocol.ts` 保留一版并标 `DEPRECATED`，只用于识别第三方 v1 插件。manifest 校验器默认只接受 major 2，v1 直接产出 `incompatible` 并指向 `docs/app-plugins/migration-v2.md`；manager 只剩进程内池一条路径（`isRuntimeV2` 只看 `runtime.service`），`prepareForShutdown` 退化为 no-op。测试 fixture 的 `manifestVersion` 全部升到 2；v1 端到端用例随运行时一起删除。
 
 验收（逐条可测）：
 - 本地目录 `copy` 安装后删掉源目录，插件仍能启用并跑通一条命令；

@@ -76,16 +76,14 @@ describe('translator plugin — install + manifest against the framework', () =>
 
     await manager.enable('translator.claude-react-web')
 
-    // The in-process pool is the router for this plugin; the v1 subprocess
-    // pool must stay empty — a stray v1 route would spawn a stdio child for a
-    // module with no JSON-RPC loop and hang the command.
+    // After v1 retirement the in-process pool is the ONLY runtime; there is
+    // no subprocess pool left to accidentally route to.
     const pools = manager as unknown as {
-      pm: { get(id: string): unknown }
       pmV2: { get(id: string): unknown }
       isRuntimeV2(record: unknown): boolean
     }
     expect(pools.isRuntimeV2(record)).toBe(true)
-    expect(pools.pm.get('translator.claude-react-web')).toBeFalsy()
+    expect(pools.pmV2.get('translator.claude-react-web')).toBeFalsy()
     // onCommand-only activation: enabling does not start the module eagerly.
     expect(manager.get('translator.claude-react-web')!.runtimeState).toBe('inactive')
 

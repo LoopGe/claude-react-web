@@ -219,7 +219,6 @@ import { buildOrderedProjection, type PendingOperation, type ProjectionEntry } f
 import { occurrenceIdOf } from './transcript-projection.js'
 import { ScheduledSendManager } from './scheduled-send-manager.js'
 import { REBUILD_REQUIRED } from '../shared/ws-protocol.js'
-import { SessionSubscriptionRegistry } from './session-plugin-subscription.js'
 import { AppPluginStore } from './app-plugins/app-plugin-store.js'
 import { AppPluginManager } from './app-plugins/app-plugin-manager.js'
 import { ResetJournal } from './reset-journal.js'
@@ -418,7 +417,7 @@ function buildHangPlugin(root: string, id: string): string {
   const dir = join(root, id.replace(/\./g, '_'))
   mkdirSync(join(dir, 'dist'), { recursive: true })
   const manifest = {
-    manifestVersion: 1, id, name: id, version: '1.0.0',
+    manifestVersion: 2, id, name: id, version: '1.0.0',
     engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
     runtime: { service: 'dist/service.mjs' },
     permissions: ['storage'],
@@ -10548,23 +10547,6 @@ describe('SessionManager', () => {
       ].map((m) => JSON.stringify(m)).join('\n') + '\n')
       return { info, sub, frames }
     }
-
-    it('C1: the rebuild envelope is delivered to pluginSubscribers (capable typed, incapable reset-required)', async () => {
-      const { info } = await seedInvertedWithSubscriber()
-      const live = (sm as unknown as { sessions: Map<string, unknown> }).sessions.get(info.id)
-      const getSession = ((id: string) => (id === info.id ? live : undefined)) as never
-      const capNotify = vi.fn()
-      const incNotify = vi.fn()
-      const rCap = new SessionSubscriptionRegistry({ getSession })
-      const rInc = new SessionSubscriptionRegistry({ getSession })
-      rCap.subscribe(info.id, { notify: capNotify, closed: false } as never, { orderedRebase: true })
-      rInc.subscribe(info.id, { notify: incNotify, closed: false } as never)
-      // First in-place reconcile rebuilds (inversion) and fans the envelope out
-      // to BOTH browser subscribers and pluginSubscribers.
-      await sm.getTranscriptWindow(info.id)
-      expect(capNotify).toHaveBeenCalledWith('sessions.event', expect.objectContaining({ kind: 'transcript-rebased', reason: 'ordered-rebuild' }))
-      expect(incNotify).toHaveBeenCalledWith('sessions.event', expect.objectContaining({ kind: 'reset-required', sessionId: info.id }))
-    })
 
     it('publishes transcript-rebased on the primary queue, ordered before new-generation frames', async () => {
       const { info, sub, frames } = await seedInvertedWithSubscriber()

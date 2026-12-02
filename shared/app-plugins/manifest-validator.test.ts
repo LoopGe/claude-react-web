@@ -3,7 +3,7 @@ import { validateManifest } from './manifest-validator.js'
 import type { PluginManifest } from './manifest.js'
 
 const base: PluginManifest = {
-  manifestVersion: 1,
+  manifestVersion: 2,
   id: 'com.example.plugin',
   name: 'Example',
   version: '1.0.0',
@@ -47,6 +47,13 @@ describe('validateManifest — structural errors', () => {
     expect(r.errors.join()).toMatch(/manifestVersion/)
   })
 
+  it('rejects manifest v1 with a migration pointer', () => {
+    const r = validateManifest({ ...base, manifestVersion: 1 }, opts)
+    expect(r.ok).toBe(false)
+    expect(r.errors.join()).toMatch(/manifest v2/)
+    expect(r.errors.join()).toMatch(/migration-v2\.md/)
+  })
+
   it('accepts manifestVersion 2', () => {
     const v2: PluginManifest = {
       ...base,
@@ -70,12 +77,6 @@ describe('validateManifest — structural errors', () => {
     const r = validateManifest({ ...base, manifestVersion: 2, runtime: {} }, opts)
     expect(r.ok).toBe(false)
     expect(r.errors.join()).toMatch(/at least one of service \/ client/)
-  })
-
-  it('rejects runtime.client on a v1 manifest', () => {
-    const r = validateManifest({ ...base, runtime: { service: 'dist/service.mjs', client: 'dist/client.mjs' } }, opts)
-    expect(r.ok).toBe(false)
-    expect(r.errors.join()).toMatch(/requires manifestVersion 2/)
   })
 
   it('rejects bad id', () => {
@@ -227,12 +228,12 @@ describe('validateManifest — contribution diagnostics (warnings, not errors)',
 
 describe('validateManifest — widgets', () => {
   const base = {
-    manifestVersion: 1,
+    manifestVersion: 2,
     id: 'com.example.w',
     name: 'W',
     version: '1.0.0',
     engines: { claudeReactWeb: '^2.5.0', node: '>=20' },
-    runtime: { service: 'dist/service.mjs' },
+    runtime: { service: 'dist/service.mjs', client: 'dist/client.mjs' },
     permissions: [],
     contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } },
   }

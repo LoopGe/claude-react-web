@@ -24,7 +24,7 @@ describe('app-plugins asset route', () => {
     // relative to the plugin dir, and the URL is /:id/assets/<asset>).
     writeFileSync(join(pluginDir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>')
     writeFileSync(join(pluginDir, 'crw-plugin.json'), JSON.stringify({
-      manifestVersion: 1, id: 'test.asset', name: 'test', version: '1.0.0',
+      manifestVersion: 2, id: 'test.asset', name: 'test', version: '1.0.0',
       engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
       runtime: { service: 'dist/service.mjs' },
       permissions: [],

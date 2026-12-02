@@ -30,7 +30,7 @@ function buildPluginDir(root: string, id: string, overrides?: Record<string, unk
   mkdirSync(join(dir, 'dist'), { recursive: true })
   writeFileSync(join(dir, 'dist', 'service.mjs'), `export function activate(){}\n`)
   const manifest = {
-    manifestVersion: 1,
+    manifestVersion: 2,
     id,
     name: id,
     version: '1.0.0',

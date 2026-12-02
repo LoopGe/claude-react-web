@@ -9,13 +9,14 @@
 import type { PluginContributions } from './contributions.js'
 import type { PermissionSpec } from './permissions.js'
 
-export const MANIFEST_VERSION = 1
-/** Manifest v2 (in-process runtime + client bundle + new contribution points).
- *  v1 stays accepted while the subprocess runtime is still alive; Phase 1e
- *  turns a v1 manifest into `incompatible` and points at the migration doc. */
+export const MANIFEST_VERSION = 2
+/** Legacy v1 manifest discriminator — retained in the type only so old
+ *  records/fixtures can be read and reported as `incompatible`. No loader
+ *  accepts it any more (Phase 1g). */
+export const MANIFEST_VERSION_V1 = 1
 export const MANIFEST_VERSION_V2 = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
-export const SUPPORTED_MANIFEST_VERSIONS = [1, 2] as const
+export const SUPPORTED_MANIFEST_VERSIONS = [2] as const
 
 export interface PluginManifestEngines {
   /** SemVer range against the host's package version. Required. */

@@ -52,7 +52,7 @@ export interface ValidateManifestOptions {
   hostVersion: string
   /** Node major version, for engines.node range check. */
   hostNodeMajor: number
-  /** Accepted manifest majors (default 1 and 2). */
+  /** Accepted manifest majors (default: 2 only — v1 retired in Phase 1g). */
   supportedManifestMajors?: number[]
   /** Back-compat single-major override (tests / a future hard cut). */
   supportedManifestMajor?: number
@@ -80,7 +80,7 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
   const isWin = opts.isWindows ?? false
   const supportedMajors =
     opts.supportedManifestMajors ??
-    (typeof opts.supportedManifestMajor === 'number' ? [opts.supportedManifestMajor] : [1, 2])
+    (typeof opts.supportedManifestMajor === 'number' ? [opts.supportedManifestMajor] : [2])
 
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, errors: ['manifest is not an object'], warnings, permissions: [] }
@@ -89,7 +89,9 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
 
   if (typeof m.manifestVersion !== 'number' || !supportedMajors.includes(m.manifestVersion)) {
     errors.push(
-      `manifestVersion must be one of ${supportedMajors.join('|')} (got ${JSON.stringify(m.manifestVersion)})`,
+      m.manifestVersion === 1 && !supportedMajors.includes(1)
+        ? 'manifestVersion 1 is no longer supported: this host requires manifest v2 (in-process runtime). See docs/app-plugins/migration-v2.md and set "manifestVersion": 2.'
+        : `manifestVersion must be one of ${supportedMajors.join('|')} (got ${JSON.stringify(m.manifestVersion)})`,
     )
   }
   const isV2 = m.manifestVersion === 2

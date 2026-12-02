@@ -63,7 +63,7 @@ describe('app-plugins client bundle route', () => {
 
   it('404s when the manifest declares no runtime.client', async () => {
     writeFileSync(join(pluginDir, 'crw-plugin.json'), JSON.stringify({
-      manifestVersion: 1,
+      manifestVersion: 2,
       id: 'test.noclient',
       name: 'test',
       version: '1.0.0',
