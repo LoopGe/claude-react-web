@@ -475,6 +475,18 @@ describe('SessionManager', () => {
     expect(mockHandles[0].options.sessionId).toBe(info.id)
   })
 
+  it('create() defaults brand-new sessions to Auto', async () => {
+    const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
+    expect(info.permissionMode).toBe('auto')
+    expect(mockHandles[0].options.permissionMode).toBe('auto')
+  })
+
+  it('create() keeps an explicit Ask selection', async () => {
+    const info = await sm.create({ cwd: TEST_CWD, model: 'test-model', permissionMode: 'default' })
+    expect(info.permissionMode).toBe('default')
+    expect(mockHandles[0].options.permissionMode).toBe('default')
+  })
+
   describe('effective default provider (native-only)', () => {
     // The manager's effective default is private; read it through the same
     // cast precedent as subagentProviderForTest. Every create / resume /

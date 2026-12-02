@@ -238,7 +238,7 @@ describe('default session creation after setup', () => {
     expect(h.create).toHaveBeenCalledWith({
       cwd: '/fresh/default',
       model: 'fresh-model',
-      permissionMode: 'default',
+      permissionMode: 'auto',
       enabledMcpServers: ['enabled-server'],
       groupId: undefined,
     })
@@ -331,7 +331,7 @@ describe('default session creation from the sidebar', () => {
     expect(h.create).toHaveBeenCalledWith({
       cwd: '/fresh/default',
       model: 'fresh-model',
-      permissionMode: 'default',
+      permissionMode: 'auto',
       enabledMcpServers: ['enabled-server'],
       groupId: undefined,
     })

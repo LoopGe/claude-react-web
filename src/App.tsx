@@ -65,6 +65,7 @@ import { buildWhenContext, whenHolds } from './app-plugins/when'
 import type { PaletteItem } from './components/CommandPalette'
 import type { WsServerFrame } from './ws-types'
 import type { MessageSearchHit } from '../shared/search-results'
+import { DEFAULT_NEW_SESSION_PERMISSION_MODE } from '../shared/permission-modes'
 import { createMessageJumpTarget, type MessageJumpTarget } from '../shared/message-jump'
 import type { NewSessionForm, McpServerConfigMeta, PermissionMode, SessionInfo, SessionGroup, SidebarSection } from './types'
 import type { ClearSessionOptions } from './local-commands'
@@ -2174,7 +2175,7 @@ export function App() {
       const opened = await handleCreate({
         cwd: effectiveDefaults.cwd,
         model: effectiveDefaults.model,
-        permissionMode: 'default',
+        permissionMode: DEFAULT_NEW_SESSION_PERMISSION_MODE,
         enabledMcpServers,
         groupId,
       }, viewOrigin)

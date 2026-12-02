@@ -75,6 +75,7 @@ import type { TerminalSnapshot } from '../shared/terminal.js'
 import { config as defaultConfig, effectiveDefaultProvider, effectiveProfileFor } from './config.js'
 import { findProfile, profileDefaultModel } from './profiles.js'
 import { isSdkForwardedMode } from './permission-modes.js'
+import { DEFAULT_NEW_SESSION_PERMISSION_MODE } from '../shared/permission-modes.js'
 import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { createAsyncSubscription } from './async-subscription.js'
 import {
@@ -1818,6 +1819,10 @@ export class SessionManager {
       ...opts,
       provider: opts.provider ?? this.defaultProvider,
       model: opts.model ?? profileDefaultModel(profile),
+      // Creation default only. Resume/fork/clear carry their persisted
+      // permissionMode forward, and the broker still falls back to `default`
+      // for legacy sessions whose meta has none — do not change that.
+      permissionMode: opts.permissionMode ?? DEFAULT_NEW_SESSION_PERMISSION_MODE,
     }
     // Create-time per-first-party-server override (app-level `firstPartyTools`
     // body field — NOT an SDK Options key; the provider whitelists what
