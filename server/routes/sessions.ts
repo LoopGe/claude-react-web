@@ -28,104 +28,20 @@ import { worktreePathOf } from '../session-worktree.js'
 import { imagePayloadOfMessage } from '../../shared/user-frames.js'
 import { metrics } from '../metrics.js'
 import { TASK_RESULT_PAGE_MAX_CHARS } from '../../shared/tasks.js'
-import { collectSessionReferences, splitMentionContext } from '../../shared/session-mention.js'
-import { collectUrlReferences } from '../../shared/url-mention.js'
-import { ACTION_MENTION_LIMIT, rewriteActionMentions, type ActionCatalogs, type ActionMention } from '../../shared/mention-actions.js'
-import { buildSessionContextGroup, withMentionContext } from '../session-reference.js'
-import { buildUrlContextGroup } from '../url-reference.js'
-import { MENTION_CONTEXT_MAX_BYTES, renderMentionContext, type ContextGroup } from '../mention-context.js'
-import { actionGroupBytes, buildActionContextGroup } from '../mention-actions.js'
+import { splitMentionContext } from '../../shared/session-mention.js'
+import { type ActionCatalogs, type ActionMention } from '../../shared/mention-actions.js'
+import { withMentionContext } from '../session-reference.js'
+import {
+  composeMentionContext,
+  mayContainActionMention,
+  payloadFamilies,
+  rewriteActionBlocks,
+  rewriteActionText,
+} from '../mention-pipeline.js'
 import { listSkills } from '../skills.js'
 import type { ScheduledSendContentBlock } from '../../shared/scheduled-send.js'
 
 const log = createLogger('http')
-
-/** ONE per-message reference cap across payload kinds (spec §6: maxRefs=3). */
-const MAX_MENTION_REFS = 3
-
-/** True when the text could carry an action token. A cheap pre-check so the
- *  common send never builds catalogs (skills need an FS scan). */
-function mayContainActionMention(text: string): boolean {
-  return text.includes('@agent:') || text.includes('@plugin:') || text.includes('$')
-}
-
-/** Resolve every mention a message carries into ONE context prefix.
- *
- *  Actions (spec §2, phase 4) join the same envelope: their directive lines
- *  are host-authored from validated catalog entries, so they render in the
- *  `Requested actions` section instead of leaking into the user's bubble as a
- *  prompt preamble (spec §7.1). `actions` arrives already validated and capped
- *  by the caller; payload refs are collected here.
- *
- *  Returns null when there is nothing to resolve (the common case: zero reads)
- *  or when composition throws: a reference is additive, so a resolver bug must
- *  never fail a send. */
-async function mentionContextFor(
-  source: SessionManager,
-  text: string,
-  targetId: string,
-  signal: AbortSignal,
-  actions: readonly ActionMention[] = [],
-): Promise<string | null> {
-  // Kill switch (config `mentions.payload.enabled`, default on). Off must be
-  // byte-identical to a legacy send: no parse, no resolve, no extra text
-  // block, no 400 — callers fall back to the untouched body.
-  if (!config.mentionsPayloadEnabled) return null
-  const sessions = collectSessionReferences(text, { limit: MAX_MENTION_REFS, excludeId: targetId })
-  const urls = collectUrlReferences(text, { limit: MAX_MENTION_REFS })
-  const actionGroup = buildActionContextGroup(actions)
-  if (sessions.length === 0 && urls.length === 0 && actionGroup === null) return null
-
-  const merged = [
-    ...sessions.map((ref) => ({ kind: 'session' as const, index: ref.index, ref })),
-    ...urls.map((ref) => ({ kind: 'url' as const, index: ref.index, ref })),
-  ].sort((a, b) => a.index - b.index).slice(0, MAX_MENTION_REFS)
-  const sessionRefs = merged.filter((r) => r.kind === 'session').map((r) => r.ref)
-  const urlRefs = merged.filter((r) => r.kind === 'url').map((r) => r.ref)
-
-  // The action section never depends on a payload read: directives are built
-  // from validated catalog entries. Resolver work is therefore isolated — a
-  // throwing session/URL read drops those refs, not the user's own directives.
-  const groups: ContextGroup[] = []
-  let refCount = 0
-  let trimmed = false
-  // Actions render first: the directives are the request, the excerpts are
-  // material for it.
-  let bytes = actionGroup === null ? 0 : actionGroupBytes(actionGroup)
-  if (actionGroup !== null) groups.push(actionGroup)
-  try {
-    const sessionGroup = await buildSessionContextGroup(
-      source,
-      targetId,
-      sessionRefs as Array<{ id: string; label: string }>,
-      { signal },
-    )
-    if (sessionGroup !== null) {
-      groups.push(sessionGroup.group)
-      refCount += sessionGroup.totals.refCount
-      bytes += sessionGroup.totals.bytes
-      trimmed ||= sessionGroup.totals.trimmed
-    }
-    const urlGroup = await buildUrlContextGroup(
-      urlRefs.map((ref) => ({ url: ref.url, label: ref.label })),
-      // The envelope has ONE ceiling: links get what sessions left behind.
-      { signal, totalBudgetBytes: MENTION_CONTEXT_MAX_BYTES - bytes },
-    )
-    if (urlGroup !== null) {
-      groups.push(urlGroup.group)
-      refCount += urlGroup.totals.refCount
-      bytes += urlGroup.totals.bytes
-      trimmed ||= urlGroup.totals.trimmed
-    }
-  } catch (err) {
-    // Fail open per family: a resolver bug must never fail a send, and any
-    // group already built (always including actions) still ships.
-    log.warn(`mention-context resolve failed, sending without that family: ${String(err)}`)
-    return groups.length === 0 ? null : renderMentionContext(groups, { refCount, bytes, trimmed, actions: actions.length })
-  }
-  if (groups.length === 0) return null
-  return renderMentionContext(groups, { refCount, bytes, trimmed, actions: actions.length })
-}
 
 /** Prepend the composed context to the FIRST text block, leaving every other
  *  block (images, files) untouched and in order. A content array with no text
@@ -744,43 +660,47 @@ export function buildSessionRouter(
         .join('\n')
       // Action mentions rewrite the user's token into an instruction. Applied
       // per text block, each (kind, name) at most once, and capped across the
-      // whole message so a draft cannot compose an unbounded preamble.
-      const applied: ActionMention[] = []
+      // whole message (see mention-pipeline).
+      let applied: ActionMention[] = []
       if (config.mentionsPayloadEnabled && mayContainActionMention(scanText)) {
         const catalogs = await actionCatalogsFor(id, scanText.includes('$'))
-        const seen = new Set<string>()
-        content = content.map((block) => {
-          if (block.type !== 'text' || applied.length >= ACTION_MENTION_LIMIT) return block
-          const rewritten = rewriteActionMentions(block.text, catalogs, {
-            limit: ACTION_MENTION_LIMIT - applied.length,
-            exclude: seen,
-          })
-          for (const action of rewritten.applied) {
-            seen.add(`${action.kind}:${action.name}`)
-            applied.push(action)
-          }
-          return { ...block, text: rewritten.text }
-        })
+        const rewritten = rewriteActionBlocks(content, catalogs)
+        content = rewritten.blocks
+        applied = rewritten.applied
         scanText = content
           .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
           .map((b) => b.text)
           .join('\n')
       }
-      const context = await mentionContextFor(sm, scanText, id, c.req.raw.signal, applied)
+      const context = config.mentionsPayloadEnabled
+        ? await composeMentionContext({
+            families: payloadFamilies(),
+            text: scanText,
+            context: { source: sm, targetId: id, signal: c.req.raw.signal },
+            actions: applied,
+          })
+        : null
       const composed = context === null ? content : withContextInContent(content, context)
       log.info(`POST /sessions/${id}/messages — content array with ${composed.length} blocks`)
       const accepted = await sm.sendContent(id, composed, v.clientOperationId)
       return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
     }
     let text = v.body.text
-    const applied: ActionMention[] = []
+    let applied: ActionMention[] = []
     if (config.mentionsPayloadEnabled && mayContainActionMention(text)) {
       const catalogs = await actionCatalogsFor(id, text.includes('$'))
-      const rewritten = rewriteActionMentions(text, catalogs)
+      const rewritten = rewriteActionText(text, catalogs)
       text = rewritten.text
-      applied.push(...rewritten.applied)
+      applied = rewritten.applied
     }
-    const context = await mentionContextFor(sm, text, id, c.req.raw.signal, applied)
+    const context = config.mentionsPayloadEnabled
+      ? await composeMentionContext({
+          families: payloadFamilies(),
+          text,
+          context: { source: sm, targetId: id, signal: c.req.raw.signal },
+          actions: applied,
+        })
+      : null
     const sentText = withMentionContext(context, text)
     log.info(`POST /sessions/${id}/messages — ${sentText.length} chars`)
     const accepted = await sm.send(id, sentText, v.clientOperationId)

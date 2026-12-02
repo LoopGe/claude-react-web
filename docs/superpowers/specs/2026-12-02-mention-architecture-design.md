@@ -293,6 +293,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 2 | `@quote` from the transcript (no resolver) | one new source file; orchestrator untouched |
 | 3 | A second payload (`@url` or `@terminal`) | **the proof**: adds one resolver + one source, zero edits to orchestrator/editor |
 | 4 | Action hints (`@agent`, `$skill`, `@plugin`) | resolver-level only; typed-only tokens, no new picker group |
+| 5.1 | Registry: payload families behind one `PayloadFamily` list | mention suite green; envelope byte-identical for payload-only messages; per-family fail-open |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -436,6 +437,15 @@ Where implementation disagrees with the text above, this section is authoritativ
   coding message can contain `$` for reasons unrelated to skills (`$PATH`, `$1`).
   `mentions.payload.enabled` is the whole pipeline's kill switch: off returns before catalogs, before
   parsing and before injection, so an action token also sends byte-identical.
+- **One pipeline, two phases (phase 5.1).** `server/mention-pipeline.ts` owns both mutation phases:
+  rewrite (`rewriteActionBlocks` / `rewriteActionText`, cap 3, one application per `(kind, name)`
+  across the whole content array) and resolve (`composeMentionContext`). Payload sources are
+  `PayloadFamily` entries in `payloadFamilies()` — `session`, then `url`; registry order is both the
+  envelope section order and the budget order, so links receive what sessions left of the ONE 192 KiB
+  ceiling (actions now spend from it too, which the route-level composer had missed). Ref cap (3) is
+  applied across families by document order, before each family builds. Each family's `build` runs in
+  its own try: a throwing resolver drops that family only, and an action-only envelope still ships.
+  Adding a source means adding one `PayloadFamily`, not editing the send route.
 - **Known gaps (phase 4).** Scheduled sends bypass the route composer (`server/routes/index.ts`
   calls `sm.send` directly in the scheduler's delegate), so neither payload refs nor actions apply
   on scheduled delivery — a pre-existing phase 1 shape, not introduced here. Agent names whose text

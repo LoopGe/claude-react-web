@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest'
+import {
+  composeMentionContext,
+  mayContainActionMention,
+  payloadFamilies,
+  rewriteActionBlocks,
+  rewriteActionText,
+  type PayloadFamily,
+} from './mention-pipeline.js'
+import type { ContextRefSnapshot } from './mention-context.js'
+import { ACTION_MENTION_LIMIT } from '../shared/mention-actions.js'
+
+function group(heading: string, label: string): { group: { heading: string; refs: ContextRefSnapshot[] }; refCount: number; bytes: number; trimmed: boolean } {
+  const refs: ContextRefSnapshot[] = [{ label, detail: null, lines: ['line'], note: null, unavailable: null }]
+  return { group: { heading, refs }, refCount: 1, bytes: 5, trimmed: false }
+}
+
+const fakeSource = { getTranscriptWindow: async () => ({ messages: [], totalCount: 0, degraded: false }) }
+const baseContext = { source: fakeSource, targetId: 'self', signal: new AbortController().signal }
+
+function family(
+  id: string,
+  hits: Array<{ index: number; ref: unknown }>,
+  build: PayloadFamily['build'],
+): PayloadFamily {
+  return { id, mayMatch: () => true, collect: () => hits, build }
+}
+
+describe('composeMentionContext — cap and order', () => {
+  it('caps refs across families by document order', async () => {
+    const a = family('session', [{ index: 0, ref: 'a0' }, { index: 2, ref: 'a2' }], async () => group('A', 'a'))
+    const b = family('url', [{ index: 1, ref: 'b1' }], async () => group('B', 'b'))
+    const out = await composeMentionContext({ families: [a, b], text: 'x', context: baseContext })
+    expect(out).not.toBeNull()
+    // index 0 and 1 survive; index 2 is dropped by the global cap.
+    expect(out).toContain('refs=2')
+    expect(out).toContain('## A')
+    expect(out).toContain('## B')
+  })
+
+  it('renders groups in registry order, not mention order', async () => {
+    const session = family('session', [{ index: 5, ref: 's' }], async () => group('Referenced sessions', 's'))
+    const url = family('url', [{ index: 1, ref: 'u' }], async () => group('Referenced links', 'u'))
+    const out = await composeMentionContext({ families: [session, url], text: 'x', context: baseContext })
+    expect(out!.indexOf('## Referenced sessions')).toBeLessThan(out!.indexOf('## Referenced links'))
+  })
+
+  it('returns null when nothing matched and no action', async () => {
+    const empty = family('session', [], async () => null)
+    expect(await composeMentionContext({ families: [empty], text: 'hi', context: baseContext })).toBeNull()
+  })
+})
+
+describe('composeMentionContext — fail-open per family', () => {
+  it('drops only the throwing family', async () => {
+    const bad = family('session', [{ index: 0, ref: 'x' }], async () => {
+      throw new Error('resolver bug')
+    })
+    const good = family('url', [{ index: 1, ref: 'y' }], async () => group('Referenced links', 'y'))
+    const out = await composeMentionContext({ families: [bad, good], text: 'x', context: baseContext })
+    expect(out).not.toBeNull()
+    expect(out).not.toContain('## A')
+    expect(out).toContain('## Referenced links')
+  })
+
+  it('keeps an action-only envelope when every payload family throws', async () => {
+    const bad = family('session', [{ index: 0, ref: 'x' }], async () => {
+      throw new Error('boom')
+    })
+    const out = await composeMentionContext({
+      families: [bad],
+      text: 'x',
+      context: baseContext,
+      actions: [{ kind: 'skill', name: 'pdf', text: '$pdf', index: 0, length: 4 }],
+    })
+    expect(out).toContain('## Requested actions')
+    expect(out).toContain('actions=1')
+  })
+})
+
+describe('composeMentionContext — budget', () => {
+  it('hands the remaining ceiling to the next family', async () => {
+    const seen: number[] = []
+    const a = family('session', [{ index: 0, ref: 'a' }], async () => {
+      const built = group('A', 'a')
+      return { group: built.group, refCount: 1, bytes: 100, trimmed: false }
+    })
+    const b = family('url', [{ index: 1, ref: 'b' }], async (_refs, _ctx, budget) => {
+      seen.push(budget)
+      return { group: group('B', 'b').group, refCount: 1, bytes: 1, trimmed: false }
+    })
+    await composeMentionContext({ families: [a, b], text: 'x', context: baseContext, maxBytes: 1000 })
+    expect(seen).toEqual([900])
+  })
+})
+
+describe('action rewrite helpers', () => {
+  const catalogs = { agents: ['reviewer'], skills: ['pdf'], plugins: ['quota-monitor'] }
+
+  it('recognizes action tokens in a pre-check', () => {
+    expect(mayContainActionMention('hi $pdf')).toBe(true)
+    expect(mayContainActionMention('@agent:reviewer')).toBe(true)
+    expect(mayContainActionMention('plain text')).toBe(false)
+  })
+
+  it('rewrites a text body into one instruction', () => {
+    const out = rewriteActionText('please $pdf this', catalogs)
+    expect(out.text).toBe('please this')
+    expect(out.applied).toHaveLength(1)
+  })
+
+  it('applies each action once across blocks and leaves non-text blocks alone', () => {
+    const blocks = [
+      { type: 'text' as const, text: '@agent:reviewer do it' },
+      { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png' as const, data: 'AA==' } },
+      { type: 'text' as const, text: 'again @agent:reviewer' },
+    ]
+    const out = rewriteActionBlocks(blocks, catalogs)
+    expect(out.applied).toHaveLength(1)
+    expect(out.blocks[0]).toMatchObject({ text: 'do it' })
+    expect(out.blocks[1]).toBe(blocks[1])
+    // A duplicate in a later block keeps its literal token: the directive
+    // already covers it, and stripping it would imply a second application.
+    expect(out.blocks[2]).toMatchObject({ text: 'again @agent:reviewer' })
+  })
+
+  it('caps at three actions per message', () => {
+    const text = '$pdf @agent:reviewer @plugin:quota-monitor $pdf'
+    const out = rewriteActionText(text, catalogs)
+    expect(out.applied).toHaveLength(ACTION_MENTION_LIMIT)
+  })
+
+  it('keeps payload families registry ordered', () => {
+    expect(payloadFamilies().map((f) => f.id)).toEqual(['session', 'url'])
+  })
+})

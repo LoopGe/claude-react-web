@@ -167,11 +167,17 @@ export async function buildSessionContextGroup(
   source: SessionTranscriptSource,
   targetId: string,
   refs: Array<{ id: string; label: string }>,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; totalBudgetBytes?: number } = {},
 ): Promise<SessionContextGroup | null> {
   if (refs.length === 0) return null
   if (options.signal?.aborted) return null
   void targetId // self-refs are already excluded by collectSessionReferences
+  // The caller may hand over what is left of the ONE envelope ceiling after
+  // actions and earlier families spent theirs; never exceed the family cap.
+  const budget = Math.max(
+    0,
+    Math.min(SESSION_REF_TOTAL_MAX_BYTES, options.totalBudgetBytes ?? SESSION_REF_TOTAL_MAX_BYTES),
+  )
 
   const snapshots: RefSnapshot[] = []
   let total = 0
@@ -180,8 +186,8 @@ export async function buildSessionContextGroup(
     const snap = await snapshotOne(source, ref, options.signal)
     // Total budget: a later ref may push us over; trim from ITS oldest kept
     // lines. Earlier refs stay whole (they were cited first).
-    if (total + snap.bytes > SESSION_REF_TOTAL_MAX_BYTES) {
-      const room = Math.max(0, SESSION_REF_TOTAL_MAX_BYTES - total)
+    if (total + snap.bytes > budget) {
+      const room = Math.max(0, budget - total)
       const trimmed: string[] = []
       let used = 0
       for (let i = snap.lines.length - 1; i >= 0; i--) {
