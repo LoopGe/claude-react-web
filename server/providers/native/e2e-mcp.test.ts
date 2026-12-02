@@ -199,7 +199,7 @@ beforeAll(async () => {
     tools: {
       z: z as never,
       defineTool,
-      register: (serverId: string, provider: { tools: PluginToolDefinition<unknown>[] }) => {
+      register: (serverId: string, provider: { tools: PluginToolDefinition[] }) => {
         gitToolsLease = toolServerRegistry.register({
           serverId,
           pluginId: 'git-tools.claude-react-web',
