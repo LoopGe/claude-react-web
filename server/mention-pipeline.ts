@@ -147,12 +147,21 @@ function fileFamily(cwdOf: ((sessionId: string) => string | undefined) | undefin
 
 function collectFileRanges(text: string): Array<{ index: number; ref: unknown }> {
   const out: Array<{ index: number; ref: FileRangeRef }> = []
+  const seen = new Set<string>()
   for (const match of text.matchAll(MENTION_PATTERN_G)) {
     if (out.length >= MENTION_REF_LIMIT) break
     const token = match[0]
     if (OTHER_CONSUMER_PREFIX.test(token) && !DRIVE_LETTER_PREFIX.test(token)) continue
     const parsed = parseFileMention(token)
     if (parsed === null || parsed.range === undefined) continue
+    // Same file + same span cited twice is ONE payload. `out` only holds unique
+    // refs, so the quota check above can never be spent by a repeat and starve
+    // a different file. `./a.ts` and `a.ts` name the same workspace file: leading
+    // `./` is stripped for the KEY only — the ref keeps the path the user wrote,
+    // which is what a click opens.
+    const key = `${parsed.path.replace(/^(?:\.\/)+/u, '')}#L${parsed.range.start}-${parsed.range.end}`
+    if (seen.has(key)) continue
+    seen.add(key)
     out.push({
       index: match.index,
       ref: { index: match.index, token, path: parsed.path, dir: parsed.dir, range: parsed.range },

@@ -84,6 +84,15 @@ describe('plugin mention family', () => {
     expect(host.resolve).toHaveBeenCalledTimes(3)
   })
 
+  it('dedupes a repeated id before spending quota or an RPC', async () => {
+    const host = makeHost(async (_pluginId, params) => ({ text: `body ${params.id}` }))
+    const envelope = await compose('@jira:A @jira:A @jira:B', host)
+    expect(envelope).toContain('refs=2')
+    expect(envelope).toContain('body A')
+    expect(envelope).toContain('body B')
+    expect(host.resolve).toHaveBeenCalledTimes(2)
+  })
+
   it('does no work when the prefix is absent', async () => {
     const host = makeHost(async () => ({ text: 'x' }))
     const envelope = await compose('just prose', host)

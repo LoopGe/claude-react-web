@@ -140,7 +140,10 @@ function trimId(id: string): string {
   return out
 }
 
-/** Tokens for ONE source, in document order, capped. */
+/** Tokens for ONE source, in document order, deduped by id and capped.
+ *  A repeated `@jira:PROJ-1` must not cost a second RPC or a quota slot: the
+ *  first occurrence wins, exactly like the session and URL collectors. Ids are
+ *  case-sensitive — the plugin owns its key space. */
 export function collectPluginMentionRefs(
   text: string,
   prefix: string,
@@ -149,6 +152,7 @@ export function collectPluginMentionRefs(
   if (limit <= 0) return []
   const trigger = `@${prefix}`
   const out: Array<{ id: string; token: string; index: number; length: number }> = []
+  const seen = new Set<string>()
   let from = 0
   while (out.length < limit) {
     const pos = text.indexOf(trigger, from)
@@ -164,8 +168,12 @@ export function collectPluginMentionRefs(
     const id = trimId(match[0])
     if (id === '') continue
     const token = `${trigger}${id}`
-    out.push({ id, token, index: pos, length: token.length })
+    // Advance past THIS token whether or not it is a duplicate, or the next
+    // indexOf could land back inside the same id.
     from = pos + token.length
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, token, index: pos, length: token.length })
   }
   return out
 }

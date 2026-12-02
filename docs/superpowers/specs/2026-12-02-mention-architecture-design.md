@@ -300,6 +300,7 @@ on cards is kept so select-to-quote ignores chrome.
 | 5.5 | `@file#Lx-Ly` becomes a payload family (host-sliced lines); plain `@file` stays a pointer | ranged token injects exactly the requested lines; escapes/symlinks/oversize fail open |
 | 6.1 | Envelope ceiling derives from the model window (5% × 4 bytes/token, 32 KiB floor, 192 KiB cap) | 1M stays at 192 KiB byte-identical; 200k shrinks to 40 KiB; no snapshot falls back to 40 KiB |
 | 6.2 | A tight ceiling reserves a share per surviving payload family | a greedy session excerpt no longer starves a file/plugin ref into `unavailable`; unused share flows on |
+| 6.3 | Duplicate payload refs dedupe in the collector, before the 3-ref quota | a repeated `@a.ts#L1-L2` is one ref and cannot starve a third distinct ref; a repeated plugin id costs one RPC |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -573,3 +574,14 @@ Where implementation disagrees with the text above, this section is authoritativ
   a message with session + file + plugin splits 32 KiB three ways and each ref may still trim.
   Plugin families each carry weight 2, so two plugin sources plus a session split the room 3:2:2
   rather than treating plugin output as one bucket.
+- **Duplicate references (phase 6.3).** Session and URL refs were already deduped by id / URL; file
+  and plugin refs were not, so a repeat consumed a quota slot and a plugin repeat paid a second RPC.
+  Both now dedupe inside their collector, BEFORE the three-ref quota: the file key is
+  `<path>#Lx-Ly` with a leading `./` stripped for the KEY only (the ref keeps the path the user
+  wrote, which is what a click opens); the plugin key is the id, case-sensitively. First occurrence
+  in document order wins, so the label is the first token's. Two different ranges of one file stay
+  two refs, and a ranged token vs a plain `@file` pointer stay distinct (the pointer produces no
+  payload).
+- **Known gaps (phase 6.3).** Identity is token-level: `../a.ts` vs `a.ts`, Windows case variants and
+  symlink aliases are not folded (the collector must not touch the filesystem). Overlapping ranges
+  (`#L1-20` + `#L10-30`) are not merged; they are two refs with different content.

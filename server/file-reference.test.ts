@@ -196,4 +196,41 @@ describe('composeMentionContext with the file family', () => {
     })
     expect(context).toBeNull()
   })
+
+  it('dedupes an identical range before it can spend a quota slot', async () => {
+    await writeFile(join(root, 'a.ts'), 'alpha\nbeta')
+    await writeFile(join(root, 'b.ts'), 'gamma')
+    const context = await composeMentionContext({
+      families: payloadFamilies({ cwdOf: () => root }),
+      text: '@a.ts#L1-L2 @a.ts#L1-L2 @b.ts#L1',
+      context: { source: { readTranscript: async () => [] } as never, targetId: 's1', signal: signal() },
+    })
+    expect(context).toContain('refs=2') // the repeat did not starve b.ts
+    expect(context!.match(/### @a\.ts#L1-L2/gu)).toHaveLength(1)
+    expect(context).toContain('### @b.ts#L1')
+    expect(context).toContain('gamma')
+  })
+
+  it('keeps two different ranges of one file as two refs', async () => {
+    await writeFile(join(root, 'a.ts'), 'l1\nl2\nl3')
+    const context = await composeMentionContext({
+      families: payloadFamilies({ cwdOf: () => root }),
+      text: '@a.ts#L1-L2 @a.ts#L2-L3',
+      context: { source: { readTranscript: async () => [] } as never, targetId: 's1', signal: signal() },
+    })
+    expect(context).toContain('refs=2')
+    expect(context).toContain('### @a.ts#L1-L2')
+    expect(context).toContain('### @a.ts#L2-L3')
+  })
+
+  it('treats a leading ./ as the same workspace file', async () => {
+    await writeFile(join(root, 'a.ts'), 'alpha\nbeta')
+    const context = await composeMentionContext({
+      families: payloadFamilies({ cwdOf: () => root }),
+      text: '@./a.ts#L1-L2 @a.ts#L1-L2',
+      context: { source: { readTranscript: async () => [] } as never, targetId: 's1', signal: signal() },
+    })
+    expect(context).toContain('refs=1')
+    expect(context!.match(/### @/gu)).toHaveLength(1)
+  })
 })
