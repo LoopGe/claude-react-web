@@ -20,6 +20,7 @@ import { config } from './config.js'
 import { createLogger } from './log.js'
 import { listSkills } from './skills.js'
 import { withMentionContext } from './session-reference.js'
+import { deriveMentionBudget } from './mention-context.js'
 import {
   composeMentionContext,
   mayContainActionMention,
@@ -63,8 +64,10 @@ export function resetOutgoingMentionCaches(): void {
 }
 
 /** A session store that can both read transcripts (for session refs) and
- *  report a workspace (for the skill scan). `SessionManager` satisfies it. */
-export type OutgoingSessionSource = SessionTranscriptSource & Pick<SessionManager, 'get'>
+ *  report the cached context snapshot (for the envelope budget) plus a
+ *  workspace (for the skill scan). `SessionManager` satisfies it. */
+export type OutgoingSessionSource = SessionTranscriptSource
+  & Pick<SessionManager, 'get' | 'getCachedContextUsage'>
 
 export interface OutgoingMentionOptions {
   sm: OutgoingSessionSource
@@ -122,6 +125,29 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
     } catch {
       return undefined
     }
+  }
+
+  /** Model window for the envelope budget, read from the cached context
+   *  snapshot's `maxTokens` — the CLI's effective window for this session, which
+   *  already reflects the chat's model and any spawn pin. Synchronous on
+   *  purpose: `sm.contextUsage` is a blocking SDK control request that the 8s
+   *  scheduled-send abort cannot cancel, so it must never sit on the send path.
+   *  Null means "no snapshot yet": the caller falls back to the conservative
+   *  default window rather than guessing the large one. */
+  function windowOf(sessionId: string): number | null {
+    try {
+      const usage = sm.getCachedContextUsage(sessionId)
+      if (usage === null) return null
+      const window = usage.maxTokens
+      return Number.isFinite(window) && window > 0 ? Math.trunc(window) : null
+    } catch {
+      return null
+    }
+  }
+
+  /** The single budget decision for this send. */
+  function budgetFor(sessionId: string): number {
+    return deriveMentionBudget(windowOf(sessionId))
   }
 
   async function skillNamesFor(targetId: string): Promise<string[]> {
@@ -188,6 +214,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
         text: scanText,
         context: { source: sm, targetId: sessionId, signal },
         actions: applied,
+        maxBytes: budgetFor(sessionId),
       })
       if (context === null) return { content }
       return { content: withContextInContent(content, context) }
@@ -206,6 +233,7 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
       text,
       context: { source: sm, targetId: sessionId, signal },
       actions: applied,
+      maxBytes: budgetFor(sessionId),
     })
     return { text: withMentionContext(context, text) }
   }

@@ -298,6 +298,8 @@ on cards is kept so select-to-quote ignores chrome.
 | 5.3 | Plugin-contributed mention sources (`contributes.mentionSources`) | contract documented first; a failing plugin degrades to a literal token |
 | 5.4 | Scheduled sends run the same outgoing preparation at fire time | one shared chokepoint; failure falls back to the raw body, never a terminal `failed` |
 | 5.5 | `@file#Lx-Ly` becomes a payload family (host-sliced lines); plain `@file` stays a pointer | ranged token injects exactly the requested lines; escapes/symlinks/oversize fail open |
+| 6.1 | Envelope ceiling derives from the model window (5% × 4 bytes/token, 32 KiB floor, 192 KiB cap) | 1M stays at 192 KiB byte-identical; 200k shrinks to 40 KiB; no snapshot falls back to 40 KiB |
+| 6.2 | A tight ceiling reserves a share per surviving payload family | a greedy session excerpt no longer starves a file/plugin ref into `unavailable`; unused share flows on |
 
 Feature flag in `server/config.ts` (`mentions.payload.enabled`), default off until phase 1 lands;
 disabled = tokens pass through as text (today's behavior).
@@ -544,3 +546,19 @@ Where implementation disagrees with the text above, this section is authoritativ
   a directory mention or on a token owned by another consumer (`@url:…#Lx-Ly`) is left to
   that consumer / marked unavailable. Ranged tokens are typed, not pickable: the file picker
   has no "insert range" affordance yet.
+- **Window-derived envelope budget (phase 6.1).** `deriveMentionBudget` (`server/mention-context.ts`)
+  turns the session's cached context window into the envelope ceiling:
+  `min(192 KiB, max(32 KiB, floor(window × 4 × 0.05)))`. The window is
+  `sm.getCachedContextUsage(id).maxTokens` — synchronous, the CLI's effective window for the
+  session, never the blocking `sm.contextUsage` control request. No snapshot (spawn probe still in
+  flight, dormant session) falls back to 200k → 40 KiB. At 1M the derivation is clamped to the
+  existing 192 KiB, so today's default stays byte-identical; 200k gives 40 KiB, 128k hits the
+  32 KiB floor (one family's worth, so a small window still fits one payload). Bytes stay the unit:
+  four bytes/token is a sizing heuristic (a CJK payload costs ~3 bytes/token, i.e. ~6.7% of the
+  window rather than 5%). Per-family absolute caps (session 64 KiB/ref + 192 KiB total, file
+  8 KiB/ref + 32 KiB, plugin 32 KiB) are unchanged, and the budget is derived per message at
+  prepare time.
+- **Known gaps (phase 6.1).** A mid-flight compaction or model switch does not re-derive the ceiling
+  already attached to a prepared message. The first message right after a resume can race the
+  spawn-time probe (~2 s) and get the conservative 40 KiB. The 4:1 byte/token bridge is not the
+  CJK-aware `estimateText` the native provider uses, so Chinese payloads land above the nominal 5%.

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { escapeUntrusted, renderMentionContext, type ContextGroup } from './mention-context.js'
+import {
+  deriveMentionBudget,
+  escapeUntrusted,
+  renderMentionContext,
+  type ContextGroup,
+} from './mention-context.js'
 
 function group(
   heading: string,
@@ -16,6 +21,32 @@ function group(
     })),
   }
 }
+
+describe('deriveMentionBudget', () => {
+  it('keeps a 1M window at the pre-Phase-6 ceiling (no behaviour change)', () => {
+    expect(deriveMentionBudget(1_000_000)).toBe(192 * 1024)
+  })
+
+  it('scales linearly below the hard ceiling', () => {
+    expect(deriveMentionBudget(400_000)).toBe(80_000) // 5% × 4 bytes/token
+    expect(deriveMentionBudget(200_000)).toBe(40_000)
+  })
+
+  it('never shrinks below one family cap on a small window', () => {
+    expect(deriveMentionBudget(128_000)).toBe(32 * 1024)
+    expect(deriveMentionBudget(10_000)).toBe(32 * 1024)
+  })
+
+  it('falls back to the smallest plausible window when nothing is cached', () => {
+    for (const missing of [null, undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(deriveMentionBudget(missing)).toBe(40_000)
+    }
+  })
+
+  it('never exceeds the ceiling even for an absurd window', () => {
+    expect(deriveMentionBudget(10_000_000)).toBe(192 * 1024)
+  })
+})
 
 describe('renderMentionContext', () => {
   it('wraps groups in ONE envelope with the stable header and warning', () => {

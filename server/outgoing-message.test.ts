@@ -28,6 +28,7 @@ import { listSkills } from './skills.js'
 function makeSm(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     get: vi.fn(() => ({ cwd: 'C:\\work' })),
+    getCachedContextUsage: vi.fn(() => null),
     getTranscriptWindow: vi.fn(async () => ({ messages: [], totalCount: 0, degraded: false })),
     getTranscriptWindowAfter: vi.fn(async () => ({ messages: [], totalCount: 0, degraded: false })),
     send: vi.fn(async (_id: string, text: string) => ({ uuid: 'u-text', receivedAt: 1, text })),
@@ -130,6 +131,61 @@ describe('prepare — actions and envelope', () => {
     const text = (prepared as { text: string }).text
     expect(text).toContain('refs=1')
     expect(text).toContain('source fact')
+  })
+})
+
+describe('prepare — window-derived budget', () => {
+  /** 60 retained transcript rows × ~2 KiB: larger than every derived ceiling
+   *  below, so the session family always has to trim and the header reports the
+   *  budget it was actually given. */
+  function bigTranscript() {
+    return {
+      messages: Array.from({ length: 60 }, (_, i) => ({
+        seq: i + 1,
+        uuid: null,
+        msg: { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'x'.repeat(2048) }] } },
+      })),
+      totalCount: 60,
+      degraded: false,
+    }
+  }
+
+  function usage(window: number) {
+    return { rawMaxTokens: window, maxTokens: window, totalTokens: 0, percentage: 0, model: 'm' }
+  }
+
+  async function bytesFor(sm: SessionManager): Promise<number> {
+    const outgoing = createOutgoingMentions({ sm })
+    const prepared = await outgoing.prepare('s1', {
+      text: `@[S](claude-session:s-source) ${formatSessionMention({ id: 's-source', label: 'S' })}`,
+    }, new AbortController().signal)
+    return Number(/bytes=(\d+)/u.exec((prepared as { text: string }).text)![1])
+  }
+
+  it('keeps the old 192 KiB ceiling for a 1M window and shrinks a 200k one', async () => {
+    const wide = makeSm({ getCachedContextUsage: vi.fn(() => usage(1_000_000)), getTranscriptWindow: vi.fn(async () => bigTranscript()) })
+    const narrow = makeSm({ getCachedContextUsage: vi.fn(() => usage(200_000)), getTranscriptWindow: vi.fn(async () => bigTranscript()) })
+    expect(await bytesFor(wide)).toBeGreaterThan(60_000) // saturates the 64 KiB per-session ref cap
+    expect(await bytesFor(narrow)).toBeLessThanOrEqual(40_000) // 5% × 4 × 200k
+    expect(await bytesFor(narrow)).toBeGreaterThan(0)
+  })
+
+  it('caps the window at the session auto-compact pin', async () => {
+    // The cached snapshot's maxTokens is the CLI-effective window, so a pinned
+    // session already reports 100k even though the model advertises 1M.
+    const pinned = makeSm({
+      getCachedContextUsage: vi.fn(() => usage(100_000)),
+      getTranscriptWindow: vi.fn(async () => bigTranscript()),
+    })
+    expect(await bytesFor(pinned)).toBeLessThanOrEqual(32 * 1024) // 100k → 20 KB, floor 32 KiB
+  })
+
+  it('falls back to a conservative window while the spawn probe is in flight', async () => {
+    const probing = makeSm({
+      getCachedContextUsage: vi.fn(() => null),
+      getTranscriptWindow: vi.fn(async () => bigTranscript()),
+    })
+    expect(await bytesFor(probing)).toBeLessThanOrEqual(40_000)
   })
 })
 

@@ -17,6 +17,42 @@ import { MENTION_CONTEXT_CLOSE, MENTION_CONTEXT_OPEN } from '../shared/session-m
  *  Payload builders budget inside this, so the envelope never grows past it. */
 export const MENTION_CONTEXT_MAX_BYTES = 192 * 1024
 
+/** Share of the model's context window the auto-derived ceiling may take.
+ *  Chosen so a 1M-token window lands on MENTION_CONTEXT_MAX_BYTES (no behaviour
+ *  change where there is plenty of room) while a 128k window shrinks to the
+ *  floor. The injected block is not one-shot: it stays in history and is re-sent
+ *  every later turn, which is why this is a small single-digit percentage rather
+ *  than the 20%-per-source DSH uses for its recall snapshots. */
+export const MENTION_BUDGET_CONTEXT_FRACTION = 0.05
+
+/** Lower bound so a small window still fits one full payload family (the file
+ *  and plugin families cap themselves at 32 KiB). Only binds below ~160k
+ *  tokens, where one family is all the room there is anyway. */
+export const MENTION_BUDGET_MIN_BYTES = 32 * 1024
+
+/** Window assumed when nothing is cached for the target session — including the
+ *  gap before the spawn-time context probe answers. Deliberately the smallest
+ *  plausible window: over-spending a small model's context is worse than
+ *  under-spending a large one's. */
+export const MENTION_BUDGET_FALLBACK_WINDOW_TOKENS = 200_000
+
+/**
+ * Derive the envelope ceiling from a model context window.
+ *
+ * Bytes, not tokens, because every family budgets in UTF-8 bytes; four
+ * bytes/token is the same sizing heuristic DSH uses (`contextWindow * 4 *
+ * fraction`). It is a heuristic, not counting: a CJK payload costs ~3 bytes per
+ * token, so it overshoots the fraction by ~4/3 (~6.7% instead of 5%). That is
+ * acceptable for a ceiling that must stay allocation-free on the send path.
+ */
+export function deriveMentionBudget(windowTokens: number | null | undefined): number {
+  const window = typeof windowTokens === 'number' && Number.isFinite(windowTokens) && windowTokens > 0
+    ? Math.trunc(windowTokens)
+    : MENTION_BUDGET_FALLBACK_WINDOW_TOKENS
+  const derived = Math.floor(window * 4 * MENTION_BUDGET_CONTEXT_FRACTION)
+  return Math.min(MENTION_CONTEXT_MAX_BYTES, Math.max(MENTION_BUDGET_MIN_BYTES, derived))
+}
+
 export interface ContextRefSnapshot {
   /** Display label, without the leading marker. */
   label: string
