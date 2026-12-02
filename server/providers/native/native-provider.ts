@@ -207,6 +207,7 @@ export class NativeProvider implements AgentProvider {
     supportsStructuredOutput: true,
     supportsReadFile: true,
     supportsSubagentTranscripts: true,
+    supportsTranscriptAdoption: true,
     supportsTaskOutputStream: true,
     supportsSteering: true,
     // Session-scoped hooks (the flag/config source the Settings Hooks tab

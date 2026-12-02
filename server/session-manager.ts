@@ -2388,7 +2388,8 @@ export class SessionManager {
    *  session stays on its CLI transcript (bytes untouched). */
   private async adoptToNativeIfPossible(meta: SessionMeta): Promise<SessionMeta> {
     if (!this.store) return meta
-    if (this.defaultProvider !== 'native') return meta
+    const defaultProvider = this.providers.get(this.defaultProvider)
+    if (!defaultProvider?.capabilities?.supportsTranscriptAdoption) return meta
     if (!canAdoptToNative(meta.profileId)) return meta
     const stateDir = this.store.getDir()
     if (await hasNativeSessionLog(stateDir, meta.id)) {

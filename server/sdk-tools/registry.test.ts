@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { FirstPartyToolRegistry } from './registry.js'
 import { firstPartyRegistry } from './registry.js'
 import type { FirstPartyToolServer, InProcessToolDefinition } from './types.js'
-import { APP_TOOLS_SERVER_NAME, APP_TOOLS_READ_ONLY_TOOLS, APP_TOOLS_MUTATING_TOOLS } from './app-tools.js'
+import { APP_TOOLS_SERVER_NAME } from './app-tools.js'
 
 function makeServer(name = 'srv'): FirstPartyToolServer {
   return {
@@ -79,18 +79,14 @@ describe('FirstPartyToolRegistry', () => {
     expect(built).toHaveBeenCalledWith(null)
   })
 
-  it('the singleton registers the git-tools server', () => {
-    expect(firstPartyRegistry.get(APP_TOOLS_SERVER_NAME)).toBeDefined()
+  it('the singleton no longer owns the retired static git-tools server', () => {
+    expect(firstPartyRegistry.get(APP_TOOLS_SERVER_NAME)).toBeUndefined()
     const names = firstPartyRegistry.list().map((s) => s.name)
-    expect(names).toContain(APP_TOOLS_SERVER_NAME)
-    const git = firstPartyRegistry.get(APP_TOOLS_SERVER_NAME)!
-    expect(git.requiresCwd).toBe(true)
-    expect(git.defaultEnabled).toBe(true)
-    // Bare-name sets — FQN derivation prefixes them.
-    expect(git.readOnlyToolNames).toEqual(APP_TOOLS_READ_ONLY_TOOLS)
-    expect(git.mutatingToolNames).toEqual(APP_TOOLS_MUTATING_TOOLS)
-    expect(firstPartyRegistry.mutatingToolFqns()).toContain('mcp__git-tools__git_stage')
-    expect(firstPartyRegistry.readOnlyToolFqns()).toContain('mcp__git-tools__git_status')
+    expect(names).not.toContain(APP_TOOLS_SERVER_NAME)
+    // git-tools now arrives from the bundled tool-provider plugin; the
+    // singleton must not retain a stale second registration.
+    expect(firstPartyRegistry.mutatingToolFqns()).not.toContain('mcp__git-tools__git_stage')
+    expect(firstPartyRegistry.readOnlyToolFqns()).not.toContain('mcp__git-tools__git_status')
   })
 
   describe('listToolDefs', () => {
@@ -125,14 +121,9 @@ describe('FirstPartyToolRegistry', () => {
       ])
     })
 
-    it('the singleton lists the 15 git-tools tools, 4 of them read-only', () => {
-      const gitTools = firstPartyRegistry.listToolDefs().find((s) => s.name === APP_TOOLS_SERVER_NAME)!
-      expect(gitTools.error).toBeUndefined()
-      expect(gitTools.tools).toHaveLength(15)
-      expect(gitTools.tools.filter((t) => t.readOnly).map((t) => t.name))
-        .toEqual(['git_status', 'git_branches', 'git_stashes', 'git_log'])
-      expect(gitTools.tools.every((t) => t.description.length > 0)).toBe(true)
-      expect(gitTools.tools.find((t) => t.name === 'git_stage')).toMatchObject({ readOnly: false })
+    it('does not list the retired static git-tools server', () => {
+      const gitTools = firstPartyRegistry.listToolDefs().find((s) => s.name === APP_TOOLS_SERVER_NAME)
+      expect(gitTools).toBeUndefined()
     })
   })
 })
