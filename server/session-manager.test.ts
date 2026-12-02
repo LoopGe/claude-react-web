@@ -7622,16 +7622,16 @@ describe('SessionManager', () => {
     expect(sm.get(info.id).permissionMode).toBe('bypassPermissions')
   })
 
-  // The spawn fallback must pin 'default', not omit — SDK 0.3.286 redefined
-  // omission as "leave it to Claude Code" (see SDK_FORWARDED_PERMISSION_MODES
-  // in server/permission-modes.ts); the broker's enforcement depends on the
-  // CLI actually being in default mode.
+  // The spawn fallback must pin a concrete mode, not omit — SDK 0.3.286
+  // redefined omission as "leave it to Claude Code" (see
+  // SDK_FORWARDED_PERMISSION_MODES in server/permission-modes.ts). Omitted
+  // creation now materializes Auto; non-forwarded modes still pin default.
   it('spawn forwards only SDK-forwarded modes (auto) to the SDK options; other modes pin default', async () => {
     await sm.create({ permissionMode: 'acceptEdits' })
     expect(mockHandles[0].options.permissionMode).toBe('default')
 
     await sm.create({})
-    expect(mockHandles[1].options.permissionMode).toBe('default')
+    expect(mockHandles[1].options.permissionMode).toBe('auto')
 
     await sm.create({ permissionMode: 'auto' })
     expect(mockHandles[2].options.permissionMode).toBe('auto')
@@ -8035,14 +8035,14 @@ describe('SessionManager', () => {
     expect(store.get(id)?.agent).toBeUndefined()
   })
 
-  it('keeps an unspecified native permission intent unset at spawn and across base controls', async () => {
+  it('materializes Auto for a native session with no explicit permission intent and keeps it across base controls', async () => {
     const info = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
 
-    expect(info.permissionMode).toBeUndefined()
-    expect(store.get(info.id)?.permissionMode).toBeUndefined()
-    expect((await sm.setModel(info.id, 'next-model')).permissionMode).toBeUndefined()
-    expect((await sm.setEffortLevel(info.id, 'high')).permissionMode).toBeUndefined()
-    expect(store.get(info.id)?.permissionMode).toBeUndefined()
+    expect(info.permissionMode).toBe('auto')
+    expect(store.get(info.id)?.permissionMode).toBe('auto')
+    expect((await sm.setModel(info.id, 'next-model')).permissionMode).toBe('auto')
+    expect((await sm.setEffortLevel(info.id, 'high')).permissionMode).toBe('auto')
+    expect(store.get(info.id)?.permissionMode).toBe('auto')
   })
 
   it('syncs native effective settings into SessionInfo and the permission broker at spawn', async () => {

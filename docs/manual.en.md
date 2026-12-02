@@ -90,7 +90,7 @@ A row of chips sits in each panel header, left to right:
 | --- | --- | --- |
 | Slot number `1/2/3` | Focus that panel | Hold `Ctrl` to reveal the numbering; `Ctrl+1/2/3` jumps directly |
 | Session title | Regenerate the title | Tooltip `Click title to regenerate · <cwd>` |
-| Permission mode | Open the mode menu | Shows the raw mode name (`default`/`acceptEdits`/`bypassPermissions`/`dontAsk`/`auto`) |
+| Permission mode | Open the mode menu | Shows the three presets: Always ask / Ask when needed / Allow everything |
 | `fast` | Toggle fast mode | `Fast mode: on/off · Opus-only · faster output, premium pricing · click to toggle` |
 | Effort | Open `EffortSlider` | Reasoning depth vs. spend (`low`→`max`) |
 | Persona | Pick a custom agent | `Persona: <name> · its prompt, model and tool limits drive the main thread · click to change` |
@@ -265,17 +265,24 @@ You can also upload files directly from this dialog: drag files onto it, or clic
 
 ![Permission mode menu](screenshots/manual/ch5-permission-modes.png)
 
-Click the mode chip in the panel header, or cycle with `Shift+Tab`. The menu shows raw mode names; the friendly names are:
+Click the mode chip in the panel header, or cycle with `Shift+Tab`. The menu has exactly three choices, ordered from least to most permissive; **Ask when needed (Auto)** is selected for new sessions:
 
-| Raw name | Friendly label | Behaviour |
-| --- | --- | --- |
-| `default` | Default (ask) | Asks before every tool use |
-| `acceptEdits` | Auto-accept edits | File edits are auto-approved; other tools still prompt |
-| `bypassPermissions` | Bypass permissions | Skips every prompt (use with care) |
-| `dontAsk` | Don't ask | Denies anything not pre-approved instead of asking |
-| `auto` | Autonomous | Acts on its own |
+```
+[hand]   Always ask
+         Confirm each tool call that needs permission before it runs.
+[check]  Ask when needed                                  ✓
+         Only risky actions ask for confirmation. Safe edits and reads run automatically.
+[oct]    Allow everything
+         Unrestricted internet access and edits to any file on this computer.
+```
 
-> Reading files **inside** the working directory is normally auto-approved; reading paths outside it triggers an approval prompt.
+| Preset | Internal mode | Behaviour | Default |
+| --- | --- | --- | --- |
+| Always ask | `default` | Every tool call that needs permission prompts first | No |
+| Ask when needed | `auto` | Safe fast paths run automatically; edits and commands go through the classifier, and risky or failed decisions fall back to a manual prompt | **Yes (new sessions)** |
+| Allow everything | `bypassPermissions` | Allows everything, including `.git`, `.claude`, shell configs and destructive commands; only plan review and questions still interact | No |
+
+> Reading files **inside** the working directory is normally auto-approved; reading paths outside it triggers an approval prompt. Legacy sessions using `acceptEdits` display as **Ask when needed**, and `dontAsk` displays as **Always ask**; the server still accepts those wire values, but they are no longer offered in any picker. Auto is only the creation default — sessions whose persisted meta has no mode still run as Ask.
 
 ### 5.2 The tool permission dialog
 

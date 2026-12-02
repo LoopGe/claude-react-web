@@ -90,7 +90,7 @@ npm i -g claude-react-web && claude-react-web
 | --- | --- | --- |
 | 槽位号 `1/2/3` | 聚焦该面板 | 按住 `Ctrl` 会提示各面板编号，`Ctrl+1/2/3` 直接跳 |
 | 会话标题 | 重新生成标题 | 悬停提示 `Click title to regenerate · <工作目录>` |
-| 权限模式 | 打开模式菜单 | 显示原始模式名（`default`/`acceptEdits`/`bypassPermissions`/`dontAsk`/`auto`） |
+| 权限模式 | 打开模式菜单 | 显示三档：始终询问 / 按需确认 / 全部允许 |
 | `fast` | 开关快速模式 | 提示 `Fast mode: on/off · Opus-only · faster output, premium pricing · click to toggle` |
 | Effort | 打开 `EffortSlider` | 推理深度与花费（`low`→`max`） |
 | Persona | 选择自定义 Agent | `Persona: <名称> · its prompt, model and tool limits drive the main thread · click to change` |
@@ -265,17 +265,24 @@ npm i -g claude-react-web && claude-react-web
 
 ![权限模式菜单](screenshots/manual/ch5-permission-modes.png)
 
-点面板头部的模式胶囊切换，或按 `Shift+Tab` 循环。界面里显示的是原始模式名，友好名如下：
+点面板头部的模式胶囊切换，或按 `Shift+Tab` 循环。菜单只有三档，按风险从低到高排列，新会话默认选中 **按需确认（Auto）**：
 
-| 原始名 | 界面友好名 | 行为 |
-| --- | --- | --- |
-| `default` | Default (ask) | 每次用工具都问你 |
-| `acceptEdits` | Auto-accept edits | 文件编辑自动放行，其他工具仍问 |
-| `bypassPermissions` | Bypass permissions | 全部跳过（慎用） |
-| `dontAsk` | Don't ask | 未预授权的直接拒绝，不打扰你 |
-| `auto` | Autonomous | 自主执行 |
+```
+[手]    始终询问
+        每次需要权限的工具调用都先确认。
+[圆勾]  按需确认                                  ✓
+        只有有风险的操作才确认；安全的读写自动执行。
+[八边]  全部允许
+        不受限制地访问互联网、编辑这台电脑上的任何文件。
+```
 
-> 读**工作目录以内**的文件通常自动放行；读目录之外的路径会弹权限确认。
+| 档位 | 内部模式 | 行为 | 默认 |
+| --- | --- | --- | --- |
+| 始终询问（Ask） | `default` | 每个需要权限的工具调用都先问你 | 否 |
+| 按需确认（Auto） | `auto` | 安全快路径自动放行；编辑、命令等由分类器判断，有风险或判断失败时回落到人工确认 | **是（新会话）** |
+| 全部允许（Bypass） | `bypassPermissions` | 全部放行，包括 `.git`、`.claude`、shell 配置等敏感路径与删除命令；只保留计划评审和提问交互 | 否 |
+
+> 读**工作目录以内**的文件通常自动放行；读目录之外的路径会弹权限确认。存量会话里的 `acceptEdits` 显示为「按需确认」，`dontAsk` 显示为「始终询问」；这两个旧值仍会被服务端接受，但不再出现在选择器里。Auto 只影响新建会话，旧会话缺省仍按 Ask 运行。
 
 ### 5.2 工具权限弹窗
 

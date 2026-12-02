@@ -684,17 +684,17 @@ function ServerTab({
           <h4>Permissions</h4>
           <span className="settings-group-desc">
             Relaxes the sensitive-path safety check that still prompts in
-            acceptEdits and bypassPermissions modes.
+            acceptEdits and auto modes.
           </span>
         </div>
         <SettingsRow
           title="Allow editing sensitive paths in auto-approve modes"
-          hint={<>When on, acceptEdits and bypassPermissions also auto-approve edits
+          hint={<>When on, acceptEdits and auto also auto-approve edits
             and commands targeting <code>.git/</code>, <code>.claude/</code>,{' '}
             <code>.vscode/</code>, <code>.idea/</code>, and shell/git config
             files instead of prompting. Off (default) keeps the safe behavior.
-            Plan review (ExitPlanMode) and questions (AskUserQuestion) still
-            prompt regardless.</>}
+            Bypass already allows everything. Plan review (ExitPlanMode) and
+            questions (AskUserQuestion) still prompt regardless.</>}
         >
           <Switch
             label="Allow editing sensitive paths in auto-approve modes"
