@@ -880,11 +880,13 @@ export class NativeSession implements NativeSessionCore {
    *  sessions that never set them. */
   private readonly additionalDirectories: readonly string[]
   /** The session-level auto-memory index snapshot (spec §6): the validated
-   *  ownDir plus the MEMORY.md index text, loaded once at the spawn/settings
-   *  seed. The per-turn render reads THIS — never a fresh readIndex — so
-   *  directory CONTENT changes (model writes, dream) become visible next
-   *  session; only a memory-settings change reloads it. Null until the seed
-   *  settles. */
+   *  ownDir plus the MEMORY.md index text, loaded at the spawn/settings seed
+   *  and refreshed at the head of every main user turn. The per-turn render
+   *  reads THIS — never a fresh readIndex mid-turn. Directory CONTENT changes
+   *  (model writes, dream) therefore become visible on the NEXT turn, while an
+   *  unchanged index leaves the rendered system prefix byte-stable (no cache
+   *  churn); only a memory-settings change reloads it synchronously. Null until
+   *  the seed settles. */
   private autoMemorySnapshot: { ownDir: string; index: string | null } | null = null
   /** The auto-memory spawn/settings validation seed. The first turn awaits it
    *  BEFORE any tool dispatch (the sessionStartInit precedent): a rejected
@@ -1883,10 +1885,33 @@ export class NativeSession implements NativeSessionCore {
     return extra.length > 0 ? { write: extra, read: extra } : undefined
   }
 
+  /** Re-read the MEMORY.md index at the head of a main user turn and swap the
+   *  snapshot only when its bytes changed (spec §6). Model writes and dream
+   *  consolidation therefore surface on the NEXT turn, while an unchanged index
+   *  leaves the snapshot — and the rendered system prefix — byte-identical (no
+   *  prompt-cache churn). Fail-soft: a read failure keeps the previous snapshot
+   *  and warns; a concurrent settings change wins over this in-flight read. */
+  private async refreshAutoMemorySnapshot(): Promise<void> {
+    if (this.memorySettings.autoMemoryEnabled === false) return
+    const roots = this.resolvedMemoryRoots
+    if (!roots) return
+    try {
+      const index = await this.opts.ports.autoMemory.readIndex(roots.ownDir)
+      // The settings path resolves AND stores its own snapshot; if the roots
+      // object was replaced while this read was in flight, drop the stale read.
+      if (this.resolvedMemoryRoots !== roots) return
+      const prev = this.autoMemorySnapshot
+      if (prev && prev.ownDir === roots.ownDir && prev.index === index) return
+      this.autoMemorySnapshot = { ownDir: roots.ownDir, index }
+    } catch (err) {
+      log.warn(`[${this.opts.id}] memory index refresh failed:`, err)
+    }
+  }
+
   /** The `# Memory` auto-memory section for the per-turn overlay, or '' when
    *  disabled (`autoMemoryEnabled === false`; default on, CLI parity) or the
    *  session-level snapshot has not settled. Reads the snapshot — never a fresh
-   *  index read (spec §6: content changes surface next session). */
+   *  index read (spec §6: content changes surface on the next turn). */
   private autoMemorySection(): string {
     if (this.memorySettings.autoMemoryEnabled === false) return ''
     return this.autoMemorySnapshot ? renderAutoMemorySection(this.autoMemorySnapshot) : ''
@@ -4076,6 +4101,10 @@ export class NativeSession implements NativeSessionCore {
     if (this.memorySettings.autoMemoryEnabled === false) return
     const roots = this.resolvedMemoryRoots
     if (!roots) return
+    // Main-turn head: pick up index edits before the request (and the # Memory
+    // section) is built. Only main user turns reach here, so wake/compact/
+    // subagent paths keep whatever snapshot the last main turn left.
+    await this.refreshAutoMemorySnapshot()
     try {
       const dirs = [roots.ownDir, roots.claudeDir].filter((dir): dir is string => dir !== null)
       const candidates = await this.opts.ports.autoMemory.listCandidates(dirs)

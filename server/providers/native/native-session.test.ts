@@ -9137,7 +9137,7 @@ describe('auto-memory prompt section (Task 5)', () => {
     }
   })
 
-  it('a mid-session memory write does NOT change the rendered index next turn (session-level snapshot)', async () => {
+  it('a mid-session memory write surfaces in the rendered index on the NEXT turn', async () => {
     const { root, provider } = await fixture()
     const dirA = join(root, 'mem-a')
     await writeIndex(dirA, 'INDEX-ORIGINAL')
@@ -9155,8 +9155,39 @@ describe('auto-memory prompt section (Task 5)', () => {
       await writeIndex(dirA, 'INDEX-CHANGED')
       session.enqueueUserMessage(userMsg('second') as never)
       await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2))
-      expect(requests[1].system).toContain('INDEX-ORIGINAL')
-      expect(requests[1].system).not.toContain('INDEX-CHANGED')
+      // The main-turn head refresh picks the new bytes up; the next session is
+      // NOT required any more (spec §6, 2026-12-03).
+      expect(requests[1].system).toContain('INDEX-CHANGED')
+      expect(requests[1].system).not.toContain('INDEX-ORIGINAL')
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('an unchanged index keeps the # Memory section byte-identical across turns', async () => {
+    const { root, provider } = await fixture()
+    const dirA = join(root, 'mem-a')
+    await writeIndex(dirA, 'INDEX-STABLE')
+    const requests: CapturedRequest[] = []
+    streamerOf(provider, [textTurn('one'), textTurn('two')], requests)
+    const session = provider.createSession({ id: 'mem-section-stable', cwd: root, memory: { autoMemoryDirectory: dirA } })
+    const frames: Frame[] = []
+    void drain(session, frames)
+    const memorySection = (sys: string): string => {
+      const start = sys.indexOf('# Memory\n')
+      if (start < 0) return ''
+      const end = sys.indexOf('# Environment\n', start)
+      return end < 0 ? sys.slice(start) : sys.slice(start, end)
+    }
+    try {
+      session.enqueueUserMessage(userMsg('first') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      session.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2))
+      expect(memorySection(requests[0].system)).toContain('INDEX-STABLE')
+      // Same bytes: no snapshot swap, so the rendered system prefix does not
+      // move and the prompt cache survives (the refresh compares text first).
+      expect(memorySection(requests[1].system)).toBe(memorySection(requests[0].system))
     } finally {
       await session.destroy()
     }
