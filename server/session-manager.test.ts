@@ -723,7 +723,13 @@ describe('SessionManager', () => {
       const nativeSm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
       registerClaudeAdoption(nativeSm)
       try {
-        return await (nativeSm as unknown as { adoptToNativeIfPossible(m: unknown): Promise<{ provider?: string }> }).adoptToNativeIfPossible(m)
+        return await (nativeSm as unknown as {
+          adoptToNativeIfPossible(m: unknown): Promise<{
+            provider?: string
+            terminated?: boolean
+            terminatedReason?: string
+          }>
+        }).adoptToNativeIfPossible(m)
       } finally {
         await nativeSm.shutdown()
       }
@@ -771,6 +777,29 @@ describe('SessionManager', () => {
         const kept = await adopt(store.get(id))
         expect(kept.provider).toBe('test')
         expect(await hasNativeSessionLog(store.getDir(), id)).toBe(false)
+      } finally {
+        __setConfigForTest({ authToken: before })
+      }
+    })
+
+    it('a successful late adoption clears a stale transcript_missing tombstone', async () => {
+      const before = defaultConfig.authToken
+      const id = randomUUID()
+      plant(id, [userLine('u1', 'hello')])
+      store.upsert({
+        ...claudeMeta(id),
+        provider: 'native',
+        terminated: true,
+        terminatedReason: 'transcript_missing',
+      } as never)
+      try {
+        __setConfigForTest({ authToken: 'tok' })
+        const healed = await adopt(store.get(id))
+        expect(healed.provider).toBe('native')
+        expect(healed.terminated).toBe(false)
+        expect(store.get(id)?.terminated).toBe(false)
+        expect(store.get(id)?.terminatedReason).toBeUndefined()
+        expect(await hasNativeSessionLog(store.getDir(), id)).toBe(true)
       } finally {
         __setConfigForTest({ authToken: before })
       }
@@ -5081,6 +5110,28 @@ describe('SessionManager', () => {
       store.upsert({ ...meta, terminatedReason: reason })
       await expect(sm.resume(info.id)).rejects.toThrow(/ended/i)
     }
+  })
+
+  it('resume() retries transcript adoption before refusing a transcript_missing session', async () => {
+    const info = await sm.create({ cwd: TEST_CWD, model: 'm1' })
+    await sm.send(info.id, 'hi')
+    mockHandles[0].emit({ type: 'result', session_id: info.id })
+    mockHandles[0].finish()
+    await tick()
+    await sm.unload(info.id)
+    store.upsert({ ...store.get(info.id)!, terminated: true, terminatedReason: 'transcript_missing' })
+
+    // A late-successful adoption is the only thing that can heal this dead
+    // session: the native transcript probe is meaningless until it publishes.
+    const adoption = vi
+      .spyOn(sm as unknown as { adoptToNativeIfPossible(meta: unknown): Promise<unknown> }, 'adoptToNativeIfPossible')
+      .mockImplementation(async (meta) => ({ ...(meta as object), terminated: false, terminatedReason: undefined }))
+
+    const resumed = await sm.resume(info.id)
+    expect(adoption).toHaveBeenCalled()
+    expect(resumed.terminated).toBe(false)
+    expect(store.get(info.id)?.terminated).toBe(false)
+    expect(store.get(info.id)?.terminatedReason).toBeUndefined()
   })
 
   it('resume() allows resuming a transiently-terminated session when the transcript still exists', async () => {

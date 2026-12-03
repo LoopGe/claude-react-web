@@ -1990,6 +1990,18 @@ export class SessionManager {
           `[session ${id}] resume requested on transiently-terminated session ` +
           `(reason=${meta.terminatedReason}); probing transcript before allowing`,
         )
+      } else if (meta.terminatedReason === 'transcript_missing') {
+        // A legacy Claude CLI session is coerced to provider:native on load.
+        // If its first adopt-on-resume attempt was refused (e.g. a newer CLI
+        // line type), hasSdkTranscript looked for the native successor, found
+        // none, and marked the session dead. The source JSONL may still be
+        // perfectly adoptable after an importer fix, so try adoption once more
+        // before enforcing the hard terminal gate.
+        log.info(`[session ${id}] transcript_missing; retrying adopt-on-resume before refusal`)
+        meta = await this.adoptToNativeIfPossible(meta)
+        if (meta.terminated) {
+          throw new HttpError(410, `session ${id} has ended and cannot be resumed`)
+        }
       } else {
         throw new HttpError(410, `session ${id} has ended and cannot be resumed`)
       }
@@ -2400,7 +2412,11 @@ export class SessionManager {
     const stateDir = this.store.getDir()
     if (await hasNativeSessionLog(stateDir, meta.id)) {
       const snapshot = await loadNativeSessionLog(stateDir, meta.id).catch(() => null)
-      if (snapshot && snapshot.totalBytes === snapshot.completeBytes) return meta
+      if (snapshot && snapshot.totalBytes === snapshot.completeBytes) {
+        const healed = this.clearTranscriptMissingTermination(meta)
+        if (healed !== meta) this.store.upsert(healed)
+        return healed
+      }
     }
     const adopted = await this.transcriptImporters.adopt(meta.id)
     if (!adopted.ok) {
@@ -2418,10 +2434,18 @@ export class SessionManager {
       log.warn(`[${meta.id}] adopt-on-resume publication refused: ${published.reason}`)
       return meta
     }
-    const flipped: SessionMeta = { ...meta, provider: 'native' }
+    const flipped = this.clearTranscriptMissingTermination({ ...meta, provider: 'native' })
     this.store.upsert(flipped)
     log.info(`[${meta.id}] adopt-on-resume: session is now native`)
     return flipped
+  }
+
+  /** Adoption/publish is positive ground truth that a resumable transcript now
+   *  exists. Clear the stale transcript_missing tombstone so the session leaves
+   *  the dimmed "ended" state instead of remaining dead after a successful heal. */
+  private clearTranscriptMissingTermination(meta: SessionMeta): SessionMeta {
+    if (!meta.terminated || meta.terminatedReason !== 'transcript_missing') return meta
+    return { ...meta, terminated: false, terminatedReason: undefined }
   }
 
   /** Probe the SDK's on-disk transcript for a session.
