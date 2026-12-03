@@ -88,7 +88,7 @@ function resolveNpm(): NpmInvocation | null {
   const isWin = process.platform === 'win32'
   let npmExec: string | undefined
 
-  // PATH lookup — same approach as resolveClaudeBinary() in cli.ts.
+  // PATH lookup — `where npm` on Windows, `which` elsewhere.
   try {
     const out = execSync(isWin ? 'where npm' : 'which npm', {
       encoding: 'utf8',

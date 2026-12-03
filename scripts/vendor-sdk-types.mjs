@@ -38,8 +38,8 @@ const sdkDts = join(repoRoot, 'node_modules', SDK_PKG, 'sdk.d.ts')
 const sdkVersion = JSON.parse(readFileSync(join(repoRoot, 'node_modules', SDK_PKG, 'package.json'), 'utf8')).version
 const apiVersion = JSON.parse(readFileSync(join(repoRoot, 'node_modules', API_PKG, 'package.json'), 'utf8')).version
 
-// The host-consumed surface (enumerated from production imports outside
-// server/providers/claude/** at extraction time).
+// The host-consumed surface (enumerated from host imports — production and
+// test — across server/, shared/, src/ and desktop/ at extraction time).
 const SEEDS = [
   'AgentDefinition', 'CanUseTool', 'EffortLevel', 'ElicitationResult', 'FastModeState',
   'McpHttpServerConfig', 'McpServerConfig', 'McpSSEServerConfig', 'McpStdioServerConfig',
