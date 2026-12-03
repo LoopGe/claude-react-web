@@ -20,13 +20,26 @@ interface Props {
 export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose }: Props) {
   const mount = usePluginPanelMount(pluginId, panelId)
   const hostRef = useRef<HTMLDivElement>(null)
+  // Parent render closures change on nearly every Chat update. Keep the latest
+  // close callback in a ref so a new identity does not tear down and remount the
+  // plugin's DOM (which would lose scroll, focus and in-flight panel state).
+  const closeRef = useRef(onClose)
+  useEffect(() => {
+    closeRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
     const container = hostRef.current
     if (!container || !mount) return
     let disposed = false
     let cleanup: (() => void) | undefined
-    const context: PluginPanelContext = { pluginId, panelId, sessionId, cwd, close: onClose }
+    const context: PluginPanelContext = {
+      pluginId,
+      panelId,
+      sessionId,
+      cwd,
+      close: () => closeRef.current(),
+    }
     container.replaceChildren()
     try {
       const result = mount(container, context)
@@ -50,7 +63,7 @@ export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose }: 
       cleanup?.()
       container.replaceChildren()
     }
-  }, [mount, pluginId, panelId, sessionId, cwd, onClose])
+  }, [mount, pluginId, panelId, sessionId, cwd])
 
   if (!mount) {
     return (

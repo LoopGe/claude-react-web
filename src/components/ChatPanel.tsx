@@ -25,7 +25,13 @@ import { dndData, panelDropHint, pointerOnlyListeners } from '../dnd/payload'
 import { useActiveDrag } from '../dnd/active-drag'
 import { useGitStatus } from '../hooks/useGitStatus'
 import { PluginHeaderChipSlot } from '../app-plugins/PluginHeaderChipSlot'
-import { isPluginGitPanelEnabled } from '../app-plugins/gitPanelPluginFlag'
+import { usePluginPanelMount } from '../app-plugins/panel-registry'
+import {
+  GIT_PANEL_PANEL_ID,
+  GIT_PANEL_PLUGIN_ID,
+  isPluginGitPanelEnabled,
+  shouldUsePluginGitPanel,
+} from '../app-plugins/gitPanelPluginFlag'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { usePermissionChannel } from '../hooks/usePermissionChannel'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -390,16 +396,32 @@ export const ChatPanel = memo(function ChatPanel({
   // ChatPanel owns the local selection because the panel is scoped to this
   // chat; opening any core overlay closes it (and vice versa via App's union).
   const [pluginPanel, setPluginPanel] = useState<{ pluginId: string; panelId: string } | null>(null)
-  const pluginGitSurface = useMemo(() => isPluginGitPanelEnabled(), [])
-  const openPluginPanel = (pluginId: string, panelId: string) => {
-    onCloseSettings()
-    onCloseGitPanel()
-    onCloseTasksPanel()
-    onCloseSearch()
-    onCloseTerminal()
-    onCloseWorktree()
-    setPluginPanel({ pluginId, panelId })
-  }
+  const gitPanelPluginMount = usePluginPanelMount(GIT_PANEL_PLUGIN_ID, GIT_PANEL_PANEL_ID)
+  const pluginGitSurface = useMemo(
+    () => shouldUsePluginGitPanel(isPluginGitPanelEnabled(), gitPanelPluginMount),
+    [gitPanelPluginMount],
+  )
+  const closePluginPanel = useCallback(() => setPluginPanel(null), [])
+  const openPluginPanel = useCallback(
+    (pluginId: string, panelId: string) => {
+      onCloseSettings()
+      onCloseGitPanel()
+      onCloseTasksPanel()
+      onCloseSearch()
+      onCloseTerminal()
+      onCloseWorktree()
+      setPluginPanel({ pluginId, panelId })
+    },
+    [onCloseSettings, onCloseGitPanel, onCloseTasksPanel, onCloseSearch, onCloseTerminal, onCloseWorktree],
+  )
+  // If the selected plugin is disabled or its bundle crashes while its panel
+  // is open, drop the surface instead of leaving an empty host overlay. The
+  // next render falls back to the core Git chip/panel when the flag allows it.
+  useEffect(() => {
+    if (pluginPanel?.pluginId === GIT_PANEL_PLUGIN_ID && !gitPanelPluginMount) {
+      setPluginPanel(null)
+    }
+  }, [pluginPanel, gitPanelPluginMount])
   useEffect(() => {
     if (settingsOpen || gitPanelOpen || tasksPanelOpen || searchOpen || terminalOpen || worktreeOpen) {
       setPluginPanel(null)
@@ -1424,7 +1446,7 @@ export const ChatPanel = memo(function ChatPanel({
             gitPanelOpen={gitPanelOpen}
             onCloseGitPanel={onCloseGitPanel}
             pluginPanel={pluginPanel}
-            onClosePluginPanel={() => setPluginPanel(null)}
+            onClosePluginPanel={closePluginPanel}
             tasksPanelOpen={tasksPanelOpen}
             onCloseTasksPanel={onCloseTasksPanel}
             onOpenTasksPanel={onOpenTasksPanel}

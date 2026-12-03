@@ -1,6 +1,6 @@
 # Git 能力层与 Tool Provider 插件架构
 
-> 状态：Phase A–E 已实现；Phase F 客户端插件与通用面板 runtime 已落地（默认仍走核心面板，feature flag 双跑）；Phase G（开发者 SDK）待做
+> 状态：Phase A–F 已实现；Phase F 默认仍走核心面板，feature flag 双跑；Phase G（开发者 SDK）待做
 > 日期：2026-12-02
 > 范围：Git 服务拆分、完整 Host API、通用 Tool Provider 插件、`git-tools` 插件化、GitPanel 独立化
 > 非目标：把 Git 执行本身搬进插件；给插件暴露 `runGit`；本期实现所有代码
@@ -1188,6 +1188,16 @@ POST /worktree-prune
 
 未完成（下一阶段）：
 
-- `plugins/git-panel` 与 host 的动态 panel 渲染 API（当前核心 GitPanel 仍是内嵌面板）。
 - `@claude-react-web/plugin-client` / testkit / scaffold。
 - 内部 config tools 从 legacy `FirstPartyToolRegistry` 迁入通用 registry（当前双注册表并存，已做同名冲突保护）。
+- GitPanel 插件与核心面板的完整 parity（键盘导航、per-commit 缓存、session diff、`git-snapshot` 推送刷新）。
+- `git.fileContextMenu` 贡献点尚无宿主消费者。
+
+## 15. 实现记录（2026-12-03，Phase F 收口）
+
+- `plugins/git-panel`、`src/app-plugins/panel-registry.ts`、`PluginPanelHost`、`PluginHeaderChipSlot` 已落地；插件只走 session-scoped HTTP，不 import 核心 Git 实现。
+- feature flag `crw.gitPanelSurface=plugin` 双跑；默认仍走核心面板。
+- 修正 flag 的 fallback：只有插件实际注册了 panel 才隐藏核心 Git 入口；插件被禁用/卸载/bundle 加载失败时保留核心面板。
+- 修正 `PluginPanelHost` 生命周期：父组件 `onClose` identity 变化不再拆装插件 DOM，避免丢失滚动、焦点和进行中的表单状态。
+- 补测试：panel registry、host lifecycle、flag fail-safe、client bundle 对 canonical HTTP 的挂载与渲染。
+

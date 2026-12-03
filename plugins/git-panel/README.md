@@ -50,7 +50,10 @@ localStorage.setItem('crw.gitPanelSurface', 'plugin')
 ```
 
 and reload. With the flag set, the core Git chip is hidden and the plugin header
-chip is shown. Remove the key (or set any other value) to return to the core
+chip is shown. The plugin surface is selected only after `dist/client.mjs` has
+actually registered its panel; if the plugin is disabled, uninstalled or its
+bundle fails to load, the host keeps the core Git chip/panel instead of removing
+Git from the UI. Remove the key (or set any other value) to return to the core
 panel. This flag exists only for the parity burn-in; the default can flip once
 the remaining core-only affordances (keyboard navigation, per-commit caching,
 full session-diff view) reach parity.
