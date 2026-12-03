@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, fireEvent, within, cleanup, screen } from '@testing-library/react'
 import { PermissionDialog } from './PermissionDialog'
+import { LocaleContext } from '../i18n/useT'
 import type { PermissionRequest } from '../types'
 
 // Cleanup is registered globally in src/test-setup.ts. PermissionDialog keeps
@@ -99,6 +100,50 @@ describe('PermissionDialog', () => {
     fireEvent.click(within(container).getByRole('button', { name: 'Show raw input' }))
     expect(container.textContent).toContain('"command": "ls"')
     expect(screen.getAllByText(/Bash/).length).toBeGreaterThan(0)
+  })
+
+  it('asks with the Bash description the model authored', () => {
+    const { container } = render(
+      <PermissionDialog
+        request={{
+          ...toolRequest(),
+          input: { command: 'npm install', description: 'install package dependencies' },
+        }}
+        onDecide={vi.fn()}
+      />,
+    )
+    expect(container.textContent).toContain('Allow the assistant to install package dependencies?')
+    // Consumed by the headline — not repeated as an input-preview row.
+    expect(container.querySelector('.perm-preview')?.textContent ?? '').not.toContain('Why')
+  })
+
+  it('ignores a description-shaped input on tools where it is not an intent line', () => {
+    const { container } = render(
+      <PermissionDialog
+        request={{ ...toolRequest(), toolName: 'Agent', input: { description: 'audit the parser' } }}
+        onDecide={vi.fn()}
+      />,
+    )
+    expect(container.textContent).toContain('The assistant wants to use Agent')
+    expect(container.textContent).not.toContain('Allow the assistant to audit the parser?')
+    // Still visible as the input-preview "Why" row.
+    expect(container.textContent).toContain('audit the parser')
+  })
+
+  it('renders the ask in the active locale', () => {
+    const { container } = render(
+      <LocaleContext.Provider value="zh">
+        <PermissionDialog
+          request={{
+            ...toolRequest(),
+            input: { command: 'ls', description: '列出当前目录中的文件' },
+          }}
+          onDecide={vi.fn()}
+        />
+      </LocaleContext.Provider>,
+    )
+    expect(container.textContent).toContain('是否允许列出当前目录中的文件？')
+    expect(within(container).getByRole('button', { name: '允许一次' })).toBeTruthy()
   })
 
   it('attaches the project overlay scrollbar to the modal-section scroll region', () => {

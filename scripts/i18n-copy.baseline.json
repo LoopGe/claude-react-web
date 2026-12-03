@@ -1,5 +1,5 @@
 {
-  "total": 1439,
+  "total": 1430,
   "files": {
     "app-plugins/PluginCommandResultHost.tsx": 4,
     "app-plugins/PluginPanelHost.tsx": 4,
@@ -63,7 +63,6 @@
     "components/MonitorBar.tsx": 3,
     "components/MonitorDetailPopover.tsx": 2,
     "components/PerformancePanel.tsx": 33,
-    "components/PermissionDialog.tsx": 9,
     "components/PinnedUserMessage.tsx": 9,
     "components/PlanReviewDialog.tsx": 14,
     "components/PluginCenter/PluginCard.tsx": 5,

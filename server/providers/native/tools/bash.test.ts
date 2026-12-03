@@ -35,6 +35,18 @@ describe('bashTool', () => {
     expect(bashTool.guidance).not.toContain('permission prompt')
   })
 
+  it('schema asks for a permission-prompt description without gating hook rewrites', () => {
+    const schema = bashTool.schema as {
+      properties: Record<string, { type?: string; description?: string }>
+      required?: string[]
+    }
+    expect(schema.properties.description?.type).toBe('string')
+    expect(schema.properties.description?.description).toContain("the language of the user's request")
+    // NOT required: updatedInputRefusal schema-checks hook rewrites, and a UI
+    // label must never fail a hook that only rewrites the command.
+    expect(schema.required).toEqual(['command'])
+  })
+
   it('runs a command and appends the exit marker', async () => {
     const res = await bashTool.run({ command: 'echo hello' }, ctx(process.cwd()))
     expect(res.text).toContain('hello')

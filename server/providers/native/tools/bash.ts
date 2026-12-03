@@ -24,13 +24,25 @@ export function capToolText(text: string): string {
   return text.slice(0, HEAD_CHARS) + `\n${TRUNCATION_MARK}\n` + text.slice(-TAIL_CHARS)
 }
 
-export type BashInput = { command: string; timeout_ms?: number; run_in_background?: boolean }
+export type BashInput = {
+  command: string
+  /** Model-authored UI label: what the command does, phrased as a bare verb
+   *  phrase that completes "Allow the assistant to …". Optional at runtime —
+   *  it only feeds the permission prompt's intent line, never execution. */
+  description?: string
+  timeout_ms?: number
+  run_in_background?: boolean
+}
 
 /** Total input validation, shared by the loop's pre-registration `validate`
  *  hook and `run` (direct calls). Throws ToolInputError on malformed input so a
  *  bad call never registers a background record (the loop validates before
  *  describe()/runForeground — a detached record whose run then throws would
- *  inject a completion with an undefined description). */
+ *  inject a completion with an undefined description). `description` is
+ *  deliberately NOT validated (or schema-required): it is a permission-prompt
+ *  label, and hook `updatedInput` rewrites are schema-checked — a UI label must
+ *  not fail a legitimate hook rewrite, and its absence degrades that line,
+ *  never the command. */
 function validateBashInput(input: BashInput): void {
   if (typeof input.command !== 'string' || input.command.trim() === '') {
     throw new ToolInputError('command is required')
@@ -48,6 +60,15 @@ export const bashTool: ToolDef<BashInput> = {
   schema: {
     type: 'object',
     properties: {
+      description: {
+        type: 'string',
+        description:
+          'Always provide this field. Clear, concise description of what this command does, ' +
+          "in the language of the user's request: a bare verb phrase that completes " +
+          '"Allow the assistant to …" — active voice, 5-10 words (shown in the permission prompt). ' +
+          'Examples: "ls" → "list files in the current directory"; "git status" → "show working tree status"; ' +
+          '"npm install" → "install package dependencies".',
+      },
       command: { type: 'string', description: 'The shell command to run.' },
       timeout_ms: { type: 'number', description: `Kill the command after this many ms. Defaults to ${DEFAULT_TIMEOUT_MS}, max ${MAX_TIMEOUT_MS}.` },
       run_in_background: {

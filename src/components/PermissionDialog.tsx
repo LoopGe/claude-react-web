@@ -18,6 +18,7 @@ import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useMergedRef } from '../utils/mergedRef'
+import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
 import { HoverHint } from './HoverHint'
 import { IconLock } from './icons/ToolIcons'
@@ -37,6 +38,7 @@ interface Props {
 }
 
 export const PermissionDialog = memo(function PermissionDialog({ open = true, request, onDecide }: Props) {
+  const t = useT('permission')
   const [showRaw, setShowRaw] = useState(false)
   const [busy, setBusy] = useState(false)
   // Ref provides a synchronous guard so that rapid double-clicks
@@ -81,7 +83,17 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
   // swallows while busy (click also re-guards).
   const handleEscape = () => click({ behavior: 'deny' })
 
-  const headline = request.title ?? `The assistant wants to use ${request.toolName}`
+  // Bash carries a model-authored `description` (a bare verb phrase, in the
+  // user's language) — the ask becomes "Allow the assistant to <that>?",
+  // instead of the generic tool headline. Scoped to Bash on purpose: other
+  // tools' `description` inputs (Agent/Task) and MCP inputs mean other things.
+  const bashIntent =
+    request.toolName === 'Bash' && typeof request.input.description === 'string'
+      ? request.input.description.trim()
+      : ''
+  const intentLine = bashIntent !== '' ? t('headline.intent', { description: bashIntent }) : undefined
+  const headline = request.title ?? intentLine ?? t('headline.default', { tool: request.toolName })
+  const intentConsumed = intentLine !== undefined && request.title === undefined
 
   const measureSectionHeight = useCallback(() => {
     const section = sectionRef.current
@@ -99,7 +111,7 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
   return (
     <Overlay
       variant="perm"
-      ariaLabel="Tool permission required"
+      ariaLabel={t('header.title')}
       open={open}
       onClose={handleEscape}
       backdropDismiss={false}
@@ -112,7 +124,7 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
       <div className="modal-header">
         <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span aria-hidden style={{ display: 'inline-flex' }}><IconLock size={16} /></span>
-          Tool permission required
+          {t('header.title')}
         </h3>
       </div>
 
@@ -127,23 +139,24 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
           {request.mcpServer && (
             // SDK 0.3.274 provenance: trust the SOURCE, not the name.
             <HoverHint
-              label={`MCP server: ${request.mcpServer.name} (${request.mcpServer.source})`}
+              label={t('mcp.serverLabel', { name: request.mcpServer.name, source: request.mcpServer.source })}
               side="top"
             >
               <div className="perm-sub">
-                via {request.mcpServer.name}
-                {request.mcpServer.source === 'sdk' ? ' (in-process)' : ` (${request.mcpServer.source})`}
+                {request.mcpServer.source === 'sdk'
+                  ? t('mcp.viaInProcess', { name: request.mcpServer.name })
+                  : t('mcp.via', { name: request.mcpServer.name, source: request.mcpServer.source })}
               </div>
             </HoverHint>
           )}
-          <InputPreview input={request.input} />
+          <InputPreview input={request.input} descriptionConsumed={intentConsumed} />
 
           <button
             type="button"
             className="perm-raw-toggle"
             onClick={() => setShowRaw((v) => !v)}
           >
-            {showRaw ? 'Hide raw input' : 'Show raw input'}
+            {showRaw ? t('raw.hide') : t('raw.show')}
           </button>
           {showRaw && (
             <pre className="perm-raw">{JSON.stringify(request.input, null, 2)}</pre>
@@ -154,7 +167,7 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
       <div className="modal-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
         {request.suppressAlwaysAllowRule === true && (
           <span className="hint" style={{ textAlign: 'center' }}>
-            A session-wide allow isn&apos;t offered for this request.
+            {t('suppress.alwaysAllow')}
           </span>
         )}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -164,20 +177,17 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
             disabled={busy}
             style={{ flex: 1 }}
           >
-            Allow once
+            {t('allow.once')}
           </button>
           {hasSuggestions && (
-            <HoverHint
-              label="Apply the SDK's suggested allow rule for the rest of this session"
-              side="top"
-            >
+            <HoverHint label={t('allow.sessionHint')} side="top">
               <button
                 className="btn"
                 onClick={() => click({ behavior: 'allow', persistForSession: true })}
                 disabled={busy}
                 style={{ flex: 1 }}
               >
-                Allow for session
+                {t('allow.session')}
               </button>
             </HoverHint>
           )}
@@ -188,11 +198,11 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
             disabled={busy}
             style={{ flex: 1 }}
           >
-            Deny
+            {t('deny.label')}
           </button>
         </div>
         <span className="hint" style={{ textAlign: 'center' }}>
-          Deny returns a message to the model — it keeps thinking, but won&apos;t execute this tool.
+          {t('deny.hint')}
         </span>
       </div>
     </Overlay>
@@ -204,19 +214,23 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
  * (Bash.command, Read.file_path, Edit.file_path, etc.) and fall back to
  * showing nothing when the input is opaque — the "Show raw input" button
  * is always available below.
+ *
+ * `descriptionConsumed` drops the `description` row when the headline already
+ * rendered that same value as the ask itself.
  */
-function InputPreview({ input }: { input: Record<string, unknown> }) {
+function InputPreview({ input, descriptionConsumed }: { input: Record<string, unknown>; descriptionConsumed: boolean }) {
+  const t = useT('permission')
   const rows: { label: string; value: string }[] = []
   const pick = (key: string, label: string) => {
     const v = input[key]
     if (typeof v === 'string' && v.trim()) rows.push({ label, value: v })
   }
-  pick('command', 'Command')
-  pick('file_path', 'File')
-  pick('path', 'Path')
-  pick('url', 'URL')
-  pick('pattern', 'Pattern')
-  pick('description', 'Why')
+  pick('command', t('preview.command'))
+  pick('file_path', t('preview.file'))
+  pick('path', t('preview.path'))
+  pick('url', t('preview.url'))
+  pick('pattern', t('preview.pattern'))
+  if (!descriptionConsumed) pick('description', t('preview.why'))
 
   if (!rows.length) return null
   return (
