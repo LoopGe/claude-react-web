@@ -400,5 +400,15 @@ npx vitest run src/components/GlobalSettingsModal.test.tsx \
   `PluginCenterPage.test.tsx`；原 `AppPluginsTab.status.test.tsx` 迁移为
   `PluginCenterPage.status.test.tsx`。未单建 `PluginDetail.test.tsx`，避免
   重复挂载整套 registry/API mock。
-- 待办：P3 接入详情页 Tool servers 实时区块并统一全局行组件；P4 做
-  Discover/Add 与键盘、窄屏、空态打磨。
+- P3：`/tool-servers` 改为页面级缓存（`useToolServerDiagnostics`），详情页
+  新增 `ToolServersSection` 按 `pluginId` 过滤并展示 FQN，全局 Tool servers
+  tab 复用 `ToolServerRow` / `ToolServerList`；loading/error/empty 文案共用。
+  刷新、启停、卸载与安装成功后都会静默重载 tool servers；详情 Components
+  中删除与 live registry 重复的静态声明列表。
+- P3 验证：`ToolServersPane` / `ToolServersSection` / `PluginCenterPage` /
+  `PluginCenterPage.status` 共 28 tests 通过；`tsc`、P3 ESLint 与
+  `build:client` 通过。i18n baseline 的 P3 条目已随并行 i18n 提交进入 HEAD；
+  另用独立提交吸收已提交的 `CommandPalette.tsx` 漂移（11 → 17），否则全局
+  `verify:i18n-copy` 仍会红。
+- 待办：P4 做 Discover/Add 卡片语言统一、安装成功回列表并高亮，以及键盘、
+  焦点、窄屏、空态/加载态打磨。

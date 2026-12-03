@@ -16,6 +16,7 @@ import { PluginCenterInstalledPane } from './PluginCenterInstalledPane'
 import { PluginDetail } from './PluginDetail'
 import { PluginInstallDialog } from './PluginInstallDialog'
 import { ToolServersPane } from './ToolServersPane'
+import { useToolServerDiagnostics } from './tool-server-diagnostics'
 
 type Pane = 'installed' | 'discover' | 'toolServers'
 
@@ -25,6 +26,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   initialPane?: Pane
 }) {
   const { plugins, refresh } = usePluginRegistry()
+  const { state: toolServers, reload: reloadToolServers } = useToolServerDiagnostics(open)
   const [pane, setPane] = useState<Pane>(initialPane)
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -75,6 +77,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
     setError(null)
     try {
       await refresh()
+      await reloadToolServers(true)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -88,6 +91,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
     try {
       await api.post(`/app-plugins/${encodeURIComponent(plugin.id)}/${enabled ? 'enable' : 'disable'}`)
       await refresh()
+      await reloadToolServers(true)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -108,6 +112,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
         setSelectedPluginId(null)
       }
       await refresh()
+      await reloadToolServers(true)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -187,6 +192,8 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
                 <PluginDetail
                   plugin={selectedPlugin}
                   busy={busyId !== null}
+                  toolServers={toolServers}
+                  onReloadToolServers={() => void reloadToolServers()}
                   onBack={backToList}
                   onToggleEnabled={(enabled) => void setEnabled(selectedPlugin, enabled)}
                   onRequestRemove={() => setPendingRemove(selectedPlugin)}
@@ -204,7 +211,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
                 )
               : pane === 'discover'
                 ? <AppPluginMarketplaceSection />
-                : <ToolServersPane />}
+                : <ToolServersPane state={toolServers} onRetry={() => void reloadToolServers()} />}
         </div>
       </div>
 
@@ -235,7 +242,10 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
       <PluginInstallDialog
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onInstalled={refresh}
+        onInstalled={async () => {
+          await refresh()
+          await reloadToolServers(true)
+        }}
       />
     </Overlay>
   )

@@ -160,6 +160,76 @@ describe('PluginCenterPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open Example Plugin' })).toBeTruthy())
   })
 
+  it('scopes live tool servers to plugin detail and shows all in the global tab', async () => {
+    const base = makePlugin()
+    mockRegistry.plugins = [
+      makePlugin({
+        contributions: {
+          ...base.contributions,
+          toolServers: [{
+            id: 'acme-tools',
+            title: 'Acme tools',
+            description: '',
+            requiresCwd: false,
+            defaultEnabled: true,
+          }],
+        },
+      }),
+    ]
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
+      if (url === '/tool-servers') {
+        return {
+          servers: [
+            {
+              id: 'acme-tools',
+              pluginId: 'example.plugin',
+              source: 'installed',
+              title: 'Acme tools',
+              defaultEnabled: true,
+              requiresCwd: false,
+              active: true,
+              tools: [{ name: 'lookup', description: '', readOnly: true, destructive: false }],
+            },
+            {
+              id: 'other-tools',
+              pluginId: 'other.plugin',
+              source: 'installed',
+              title: 'Other tools',
+              defaultEnabled: true,
+              requiresCwd: false,
+              active: true,
+              tools: [{ name: 'ping', description: '', readOnly: false, destructive: false }],
+            },
+          ],
+        }
+      }
+      if (url === '/config') return { models: [] }
+      return {}
+    })
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
+    await screen.findByText('mcp__acme-tools__lookup')
+    expect(screen.queryByText('Other tools')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Plugins' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Tool servers' }))
+    await screen.findByText('mcp__other-tools__ping')
+    expect(screen.getByText('mcp__acme-tools__lookup')).toBeTruthy()
+  })
+
+  it('reloads tool servers after a plugin is enabled or disabled', async () => {
+    mockRegistry.plugins = [makePlugin()]
+    ;(api.post as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/tool-servers'))
+    fireEvent.click(screen.getByRole('switch', { name: 'Disable Example Plugin' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/app-plugins/example.plugin/disable'))
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
+    expect(api.get).toHaveBeenLastCalledWith('/tool-servers')
+  })
+
   it('closes from the header button', () => {
     const onClose = vi.fn()
     render(<PluginCenterPage open onClose={onClose} />)

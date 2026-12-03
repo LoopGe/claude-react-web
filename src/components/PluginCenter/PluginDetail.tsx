@@ -9,16 +9,22 @@ import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
 import { IconChevronLeft, IconLayers } from '../icons/ToolIcons'
 import { sourceLabel } from './plugin-labels'
+import type { ToolServersState } from './tool-server-diagnostics'
+import { ToolServersSection } from './ToolServersSection'
 
 export function PluginDetail({
   plugin,
   busy,
+  toolServers,
+  onReloadToolServers,
   onBack,
   onToggleEnabled,
   onRequestRemove,
 }: {
   plugin: AppPluginClientInfo
   busy: boolean
+  toolServers: ToolServersState
+  onReloadToolServers: () => void
   onBack: () => void
   onToggleEnabled: (enabled: boolean) => void
   onRequestRemove: () => void
@@ -92,6 +98,7 @@ export function PluginDetail({
 
       <div className="settings-stack">
         <ComponentsSection plugin={plugin} />
+        <ToolServersSection plugin={plugin} state={toolServers} onRetry={onReloadToolServers} />
 
         <PermissionsSection
           key={`${plugin.id}:${plugin.grantedPermissions.map((grant) => grant.permission).join(',')}`}
@@ -132,11 +139,11 @@ function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
   const c = plugin.contributions
   const empty = c.commands.length === 0 && c.contextMenus.length === 0 && c.actions.length === 0
     && c.panels.length === 0 && c.headerChips.length === 0 && c.statusIndicators.length === 0
-    && c.widgets.length === 0 && c.settingsPages.length === 0 && c.toolServers.length === 0
+    && c.widgets.length === 0 && c.settingsPages.length === 0
   return (
     <Section
       title="Components"
-      description="Commands, menus, panels, widgets and tool servers declared by this plugin."
+      description="Commands, menus, panels and widgets declared by this plugin."
     >
       {empty ? (
         <p className="app-plugins-empty">No components declared.</p>
@@ -150,13 +157,6 @@ function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
           {c.statusIndicators.map((s) => <li key={s.id}>status indicator: <code>{s.id}</code> — {s.asset}</li>)}
           {c.widgets.map((w) => <li key={w.id}>widget: <code>{w.id}</code> @ {w.location}</li>)}
           {c.settingsPages.map((s) => <li key={s.id}>settings page: <code>{s.id}</code> — {s.title}</li>)}
-          {c.toolServers.map((s) => (
-            <li key={s.id}>
-              tool server: <code>{s.id}</code> — {s.title}
-              {s.requiresCwd ? ' (requires cwd)' : ''}
-              {s.defaultEnabled ? ' (default on)' : ''}
-            </li>
-          ))}
         </ul>
       )}
       {c.diagnostics.length > 0 && (
