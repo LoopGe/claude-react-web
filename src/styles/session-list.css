@@ -25,9 +25,9 @@
 .new-session-btn.drop-target {
   outline-color: var(--accent);
 }
-/* Plugin Center entry sits directly under the New button, before the session
-   filter. It is a full-width secondary action so it stays in the sidebar's
-   primary control stack instead of competing with the accent New button. */
+/* Plugin Center entry sits directly under the New button. It is a full-width
+   secondary action so it stays in the sidebar's primary control stack instead
+   of competing with the accent New button. */
 .plugin-center-entry {
   width: 100%;
   display: flex;
@@ -35,53 +35,6 @@
   justify-content: flex-start;
   gap: var(--space-1-5);
 }
-.session-filter {
-  position: relative;
-  display: flex;
-  max-height: 36px;
-  opacity: 1;
-  transform: translateY(0);
-  overflow: hidden;
-  transition:
-    max-height var(--motion-duration-base) var(--motion-ease-standard),
-    opacity var(--motion-duration-fast) var(--motion-ease-standard),
-    transform var(--motion-duration-base) var(--motion-ease-standard);
-}
-.session-filter.collapsed {
-  max-height: 0;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(calc(-1 * var(--motion-distance-sm)));
-}
-.session-filter .input { width: 100%; padding-left: 28px; padding-right: 26px; }
-@media (prefers-reduced-motion: reduce) {
-  .session-filter { transition: none; }
-  .session-filter.collapsed { transform: none; }
-}
-.session-filter-icon {
-  position: absolute;
-  left: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  color: var(--fg-muted);
-  pointer-events: none;
-}
-.session-filter-clear {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  background: none;
-  border: none;
-  color: var(--fg-muted);
-  cursor: pointer;
-  padding: var(--space-0-5) var(--space-1-5);
-  border-radius: var(--radius-xs);
-  font-size: var(--fs-xs);
-}
-.session-filter-clear:hover { background: var(--bg-elev-2); color: var(--fg); }
 
 /* ── Session section (grouped sidebar view) ── */
 .session-section {

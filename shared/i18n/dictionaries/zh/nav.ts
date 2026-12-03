@@ -17,13 +17,10 @@ export const zh = {
   'plugins.open': '插件中心',
   'plugins.hint': '安装、启用和配置应用插件',
 
-  'filter.label': '筛选会话',
-  'filter.placeholder': '按标题 / 工作目录 / ID 筛选...',
-  'filter.clear': '清除筛选',
-  'filter.clearHint': '清除',
+  // 品牌行右侧的搜索按钮，打开 Ctrl+K 命令面板。
+  'brand.search': '搜索',
 
   'empty.none': '还没有会话。',
-  'empty.noMatch': '没有与“{query}”匹配的会话。',
   'section.ungrouped': '未分组',
 
   'group.hover.expand': '展开 {name}',

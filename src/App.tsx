@@ -56,6 +56,7 @@ import { useTheme } from './hooks/useTheme'
 import { useBackground } from './hooks/useBackground'
 import { useToast } from './hooks/useToast'
 import { useWsHub } from './hooks/useWsHub'
+import { useT } from './i18n/useT'
 import { useResourcePaneStore } from './resources/context'
 import { ResourcePreviewButton } from './resources/ResourcePreviewButton'
 import { usePluginRegistry } from './app-plugins/usePluginRegistry'
@@ -76,7 +77,7 @@ import { DevTraceButton } from './components/DevTraceButton'
 import { ProfileSwitcher } from './components/ProfileSwitcher'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { BackgroundVideo } from './components/BackgroundVideo'
-import { IconSettings, IconBell, IconBellOff, IconMenu, IconSidebar, IconFolderSearch, IconChevronDown, IconChevronRight } from './components/icons/ToolIcons'
+import { IconSettings, IconBell, IconBellOff, IconMenu, IconSidebar, IconFolderSearch, IconChevronDown, IconChevronRight, IconSearch } from './components/icons/ToolIcons'
 import { useUpdateInfo } from './hooks/useUpdateInfo'
 import { useUpdateNag, nagDismissValueFor, writeNagDismiss } from './hooks/useUpdateNag'
 import type { UpdateDialogMode } from './components/UpdateDialog'
@@ -486,6 +487,7 @@ export function App() {
   // Reconnected) rides the same hub via <ReconnectToasts /> — sticky while
   // offline — so every user-facing notice has one outlet.
   const toast = useToast()
+  const tNav = useT('nav')
   // Theme + accent. Lives in its own hook so App.tsx isn't on the hook for
   // the OS-theme subscription and the accent CSS-var sync.
   const {
@@ -5256,6 +5258,18 @@ export function App() {
       >
         <div className="brand">
           <span className="brand-dot" /> claude-react-web
+          {/* The palette's mouse entry point: a right-aligned magnifier on
+              the sidebar header row (Ctrl+K opens the same surface). */}
+          <HoverHint label={tNav('brand.search')} side="bottom" align="end">
+            <button
+              type="button"
+              className="icon-btn brand-search"
+              aria-label={tNav('brand.search')}
+              onClick={() => setPaletteOpen(true)}
+            >
+              <IconSearch size={16} />
+            </button>
+          </HoverHint>
         </div>
         <SessionList
           sessions={orderedSessions}

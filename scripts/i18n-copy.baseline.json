@@ -1,11 +1,11 @@
 {
-  "total": 1438,
+  "total": 1436,
   "files": {
     "app-plugins/PluginCommandResultHost.tsx": 4,
     "app-plugins/PluginPanelHost.tsx": 4,
     "app-plugins/PluginStatusIndicator.tsx": 1,
     "app-plugins/PluginSurfaceBoundary.tsx": 3,
-    "App.tsx": 67,
+    "App.tsx": 65,
     "components/AccentPicker.tsx": 5,
     "components/agent-definitions/AgentDefinitionForm.tsx": 30,
     "components/agent-definitions/AgentDefinitionsSection.tsx": 7,

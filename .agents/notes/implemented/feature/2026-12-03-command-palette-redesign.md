@@ -15,6 +15,14 @@ conversation icons and right-aligned clock timestamps.
 
 ## Decision
 
+### Entry points
+
+Ctrl+K (and, in the desktop app, the same registered shortcut) plus a
+right-aligned magnifier button on the sidebar's brand row. The brand row no
+longer carries a session-filter input: the palette is the single search
+surface, and its Conversations section keeps that filter's matching
+(title, cwd) with the full session id in each row's extra `search` text.
+
 ### Search field + filter chips
 
 The palette opens with a composed search field (magnifier in the field, close X
@@ -109,8 +117,9 @@ family consistency, not a palette-only restyle.
   ResumeSessionDialog too (shared classes).
 - `formatCompactTimestamp` uses absolute clock times, not relative wording:
   a list of long-lived conversations scans better with stable values.
-- Pins: `CommandPalette.test.tsx` (idle layout, full-set search, chips,
-  Messages hint), `useFocusTrap.test.tsx` (tabindex −1 wrap), `format.test.ts`
-  (compact timestamp ladder), `focus-indicator.test.ts` (border companion),
-  and the terminal-palette tests in `App.default-session.test.tsx` now type a
-  query before asserting a non-primary command row.
+- Pins: `CommandPalette.test.tsx` (idle layout, full-set search, id-fragment
+  matching, chips, Messages hint), `useFocusTrap.test.tsx` (tabindex −1 wrap),
+  `format.test.ts` (compact timestamp ladder), `focus-indicator.test.ts`
+  (border companion), the brand-row entry-point test in
+  `App.default-session.test.tsx`, and its terminal-palette tests, which now
+  type a query before asserting a non-primary command row.

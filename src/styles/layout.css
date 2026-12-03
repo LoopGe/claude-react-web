@@ -77,13 +77,25 @@ body.resizing-col .app {
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: var(--space-2);
+  /* The wordmark stays left-aligned (flex default); this anchors the
+     right-aligned palette entry — an in-flow sibling would sit right after
+     the wordmark instead of at the row's edge. */
+  position: relative;
 }
 .brand-dot {
   width: var(--size-10px); height: var(--size-10px); border-radius: var(--radius-circle);
   background: radial-gradient(circle at 30% 30%, var(--accent-bright), var(--accent));
   box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+/* Right-aligned palette entry on the brand row. inset-block + auto margins
+   center it without a transform, which would collide with .icon-btn's press
+   scale. */
+.brand-search {
+  position: absolute;
+  inset-inline-end: var(--space-2);
+  inset-block: 0;
+  margin-block: auto;
 }
 
 .main {

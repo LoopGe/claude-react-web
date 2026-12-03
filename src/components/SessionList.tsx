@@ -23,21 +23,12 @@ import { HoverValue } from './HoverPopover'
 import type { ConfirmRequest, PromptRequest } from '../hooks/useDialogHosts'
 import { ContextMenu } from './ContextMenu'
 import type { SessionDeleteHandler } from './session-delete-menu'
-import { IconX, IconChevronRight, IconChevronDown, IconSquare, IconSearch, IconLayers } from './icons/ToolIcons'
+import { IconChevronRight, IconChevronDown, IconSquare, IconLayers } from './icons/ToolIcons'
 import { Skeleton } from './Skeleton'
 import { Virtuoso } from 'react-virtuoso'
 import { useExitPresence } from '../hooks/useExitPresence'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { AnimatedCollapse } from './AnimatedCollapse'
-
-/** Text filter shared by the flat and grouped sidebar views — a session
- *  matches when the query hits its title, cwd, or 8-char id prefix. */
-function sessionMatchesFilter(s: SessionInfo, q: string): boolean {
-  if (s.title && s.title.toLowerCase().includes(q)) return true
-  if (s.cwd && s.cwd.toLowerCase().includes(q)) return true
-  if (s.id.slice(0, 8).toLowerCase().includes(q)) return true
-  return false
-}
 
 // ── dnd-kit building blocks ──────────────────────────────────────────────
 // One DndContext lives at App level (a session card can travel between the
@@ -293,10 +284,6 @@ export const SessionList = memo(function SessionList({
   /** Active right-click menu. `id` tells us which session it targets. */
   const t = useT('nav')
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
-  /** Sidebar filter text. Case-insensitive substring match against title,
-   *  cwd, and the first 8 chars of the id. Not persisted — a stale filter
-   *  after a reload causes more confusion than it saves typing. */
-  const [filter, setFilter] = useState('')
   /** When the user drags a folder onto the "+ New" button we
    *  pre-fill the dialog's cwd here and open it. `undefined` means
    *  "use defaults" (the dialog behaves as before). */
@@ -339,41 +326,6 @@ export const SessionList = memo(function SessionList({
   const virtuosoScrollerRef = useCallback((ref: Window | HTMLElement | null) => {
     setVirtuosoScroller(ref instanceof HTMLElement ? ref : null)
   }, [setVirtuosoScroller])
-  const visibleSessions = useMemo<SessionInfo[]>(() => {
-    const q = filter.trim().toLowerCase()
-    if (!q) return sessions
-    return sessions.filter((s) => sessionMatchesFilter(s, q))
-  }, [sessions, filter])
-
-  /** Filtered version of sidebarSections — applies the same text filter
-   *  to each section's session list so the grouped view respects the
-   *  filter input. Empty group sections are preserved (so a user can still
-   *  see/manage an empty group) UNLESS the filter is active and the
-   *  section has no matches — in that case dropping it keeps the result
-   *  focused on what the user typed. The Ungrouped section is dropped
-   *  when it has no matches in either mode (a header with zero items
-   *  there is noise, not affordance). */
-  const filteredSections = useMemo<SidebarSection[]>(() => {
-    if (sidebarSections.length === 0) return []
-    const q = filter.trim().toLowerCase()
-    const filtering = q.length > 0
-    const match = (s: SessionInfo) => (!q ? true : sessionMatchesFilter(s, q))
-    const result: SidebarSection[] = []
-    for (const sec of sidebarSections) {
-      const filtered = sec.sessions.filter(match)
-      if (sec.kind === 'group') {
-        // Keep empty groups when no filter is active — they're a target
-        // for drag-and-drop and an entry point for "Delete group". When
-        // filtering, only keep groups whose members matched.
-        if (filtering && filtered.length === 0) continue
-        result.push({ kind: 'group', group: sec.group, sessions: filtered })
-      } else if (sec.kind === 'ungrouped') {
-        if (filtered.length === 0) continue
-        result.push({ kind: 'ungrouped', sessions: filtered })
-      }
-    }
-    return result
-  }, [sidebarSections, filter])
 
   /** Capture the current nav positions (sidebar cards + header strip slots)
    *  and return a function that animates any moved rows after React applies a
@@ -568,14 +520,14 @@ export const SessionList = memo(function SessionList({
   )
 
   /** Resolve which ordered list a session belongs to and, when it lives in
-   *  a group, that group's id. The flat view orders `visibleSessions`; the
+   *  a group, that group's id. The flat view orders `sessions`; the
    *  grouped view splits across sections. Returns the sibling list (in
    *  display order) plus the containing groupId (undefined for the flat
    *  view or the Ungrouped section). */
   const resolveSiblings = useCallback(
     (id: string): { list: SessionInfo[]; groupId?: string } | null => {
-      if (filteredSections.length > 0) {
-        for (const sec of filteredSections) {
+      if (sidebarSections.length > 0) {
+        for (const sec of sidebarSections) {
           if (sec.sessions.some((s) => s.id === id)) {
             return {
               list: sec.sessions,
@@ -585,9 +537,9 @@ export const SessionList = memo(function SessionList({
         }
         return null
       }
-      return visibleSessions.some((s) => s.id === id) ? { list: visibleSessions } : null
+      return sessions.some((s) => s.id === id) ? { list: sessions } : null
     },
-    [filteredSections, visibleSessions],
+    [sidebarSections, sessions],
   )
 
   /** Keyboard-accessible reorder. Moves `id` one step up/down within its
@@ -672,35 +624,6 @@ export const SessionList = memo(function SessionList({
             </button>
           </HoverHint>
         )}
-        {/* Filter input: visible only when there are at least a handful
-            of sessions. Keep it mounted so threshold changes animate instead
-            of snapping in/out. */}
-        <div className={`session-filter${sessions.length > 3 || filter ? '' : ' collapsed'}`}>
-          <span className="session-filter-icon" aria-hidden>
-            <IconSearch size={13} />
-          </span>
-          <input
-            className="input"
-            type="text"
-            aria-label={t('filter.label')}
-            placeholder={t('filter.placeholder')}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            tabIndex={sessions.length > 3 || filter ? 0 : -1}
-          />
-          {filter && (
-            <HoverHint label={t('filter.clearHint')} side="bottom" align="end">
-              <button
-                type="button"
-                className="session-filter-clear"
-                onClick={() => setFilter('')}
-                aria-label={t('filter.clear')}
-              >
-                <IconX size={12} />
-              </button>
-            </HoverHint>
-          )}
-        </div>
       </div>
       <div className={`session-list${entered ? '' : ' session-entering'}`} ref={setListScroller}>
           {sessions.length === 0 ? (
@@ -711,14 +634,14 @@ export const SessionList = memo(function SessionList({
                 {t('empty.none')}
               </div>
             )
-          ) : filteredSections.length > 0 ? (
+          ) : sidebarSections.length > 0 ? (
           // ── Sectioned view (groups exist). One SortableContext over all
           // group sections: useSortable needs it to resolve an item's index
           // (without it sections never compute displacement transforms). The
           // Ungrouped section isn't a sortable member — its cards have their
           // own context below.
-          <SortableContext items={filteredSections.filter((s) => s.kind === 'group').map((s) => s.group.id)} strategy={verticalListSortingStrategy}>
-          {filteredSections.map((sec) => {
+          <SortableContext items={sidebarSections.filter((s) => s.kind === 'group').map((s) => s.group.id)} strategy={verticalListSortingStrategy}>
+          {sidebarSections.map((sec) => {
             if (sec.kind === 'group') {
               const collapsed = !!collapsedGroups[sec.group.id]
               const active = isGroupActive(sec.group)
@@ -942,21 +865,17 @@ export const SessionList = memo(function SessionList({
             return null
           })}
           </SortableContext>
-          ) : visibleSessions.length === 0 ? (
-            <div className="sidebar-empty-note">
-              {t('empty.noMatch', { query: filter })}
-            </div>
           ) : (
             // ── Flat view (no groups) — virtualized. SortableContext wraps
             // the list so cards reorder live; only rendered items register
             // as droppables, which is fine for pointer-driven drags.
-            <SortableContext items={visibleSessions.map((s) => s.id)} strategy={verticalListSortingStrategy}>
+            <SortableContext items={sessions.map((s) => s.id)} strategy={verticalListSortingStrategy}>
               <Virtuoso
-                data={visibleSessions}
+                data={sessions}
                 style={{ flex: 1 }}
                 scrollerRef={virtuosoScrollerRef}
                 itemContent={(index, s) =>
-                  renderCard(s, undefined, index === 0, index === visibleSessions.length - 1, index)
+                  renderCard(s, undefined, index === 0, index === sessions.length - 1, index)
                 }
               />
             </SortableContext>

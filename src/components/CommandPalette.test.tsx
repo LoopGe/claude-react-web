@@ -240,6 +240,15 @@ describe('CommandPalette idle layout', () => {
     expect(document.querySelector('.palette-section-label')?.textContent).toBe('Commands')
   })
 
+  it('matches a conversation by an id fragment (sidebar-filter parity)', async () => {
+    // Titled sessions must stay findable by id fragment, not just by title
+    // or cwd.
+    renderPalette([primaryShortcut('Quick action', 'mod+1')])
+    await waitFor(() => expect(rowLabels()).toHaveLength(4))
+    fireEvent.change(document.querySelector('.palette-input')!, { target: { value: 's3' } })
+    await waitFor(() => expect(rowLabels()).toEqual(['Side chat']))
+  })
+
   it('the Commands chip reveals the full command list', async () => {
     renderPalette([primaryShortcut('Quick action', 'mod+1'), shortcut('Deep command', 'mod+2')])
     await waitFor(() => expect(rowLabels()).toHaveLength(4))

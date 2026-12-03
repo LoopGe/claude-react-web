@@ -965,3 +965,20 @@ describe('terminal shortcut capability gating', () => {
     expect(panelTerminalOpen('s-pty')).toBe('false')
   })
 })
+
+describe('command palette entry points', () => {
+  // Setup must be complete, or App renders the setup page and the sidebar
+  // (with the brand row) never mounts.
+  beforeEach(() => {
+    h.config = config(true)
+    h.refreshedConfig = h.config
+  })
+
+  it('opens the palette from the brand-row search button', async () => {
+    // The mouse entry point for the Ctrl+K surface.
+    renderApp()
+    await waitFor(() => expect(document.querySelector('.brand-search')).not.toBeNull())
+    fireEvent.click(document.querySelector('.brand-search')!)
+    await waitFor(() => expect(document.querySelector('.palette-input')).not.toBeNull())
+  })
+})

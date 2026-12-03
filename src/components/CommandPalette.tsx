@@ -165,8 +165,9 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
     return result
   }, [shortcuts, pluginCommands])
 
-  // Conversations: recency-sorted. Side chats are included — the pre-refactor
-  // palette listed every session, and dropping them would remove a jump path.
+  // Conversations: recency-sorted, side chats included — the palette lists
+  // every session and can jump to any of them. The id rides `search` so an
+  // id fragment finds a titled session.
   const sessionItems: PaletteItem[] = useMemo(
     () =>
       [...sessions]
@@ -176,6 +177,7 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
           section: 'Sessions',
           label: session.title || session.id.slice(0, 12),
           detail: session.cwd,
+          search: session.id,
           timestamp: activityOf(session),
           action: () => onSelectSession(session.id),
         })),

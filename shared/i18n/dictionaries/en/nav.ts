@@ -18,13 +18,10 @@ export const en = {
   'plugins.open': 'Plugins',
   'plugins.hint': 'Install, enable and configure app plugins',
 
-  'filter.label': 'Filter sessions',
-  'filter.placeholder': 'Filter by title / cwd / id...',
-  'filter.clear': 'Clear filter',
-  'filter.clearHint': 'Clear',
+  // Brand-row magnifier that opens the command palette (Ctrl+K).
+  'brand.search': 'Search',
 
   'empty.none': 'No sessions yet.',
-  'empty.noMatch': 'No sessions match "{query}".',
   'section.ungrouped': 'Ungrouped',
 
   'group.hover.expand': 'Expand {name}',
