@@ -222,6 +222,35 @@ describe('Claude adoption conversion', () => {
     expect(events[0].type).toBe('user/message')
   })
 
+  it('skips Claude Code bookkeeping records instead of refusing the transcript', async () => {
+    const events = await eventsOf([
+      { type: 'atis-latch', token: 'opaque' },
+      { type: 'bridge-session', account: 'opaque' },
+      { type: 'frame-link', url: 'https://example.test/frame' },
+      { type: 'cost-state', cost: 1 },
+      { type: 'mode', mode: 'normal' },
+      { type: 'permission-mode', mode: 'auto' },
+      { type: 'file-history-delta', path: 'src/a.ts' },
+      { type: 'custom-title', title: 'a title' },
+      { type: 'agent-name', name: 'agent' },
+      { type: 'pr-link', prNumber: 1 },
+      { type: 'isolation-latch', token: 'opaque' },
+      { type: 'relocated', cwd: '/repo' },
+      { type: 'launched', pid: 1 },
+      { type: 'started', at: 'now' },
+      { type: 'result', result: 'done' },
+      { type: 'artifact-comment-monitor', id: 'artifact-1' },
+      { type: 'api-request', request: {} },
+      { type: 'api-request-blob', blob: 'opaque' },
+      { type: 'api-request-shape', shape: {} },
+      { type: 'worktree-state', cwd: '/repo' },
+      { type: 'tools-used', tools: [] },
+      userLine('u1', 'hello'),
+    ])
+    expect(events).toHaveLength(1)
+    expect(events[0].type).toBe('user/message')
+  })
+
   it('refuses an unknown line type with the offending index', async () => {
     const r = await convertCliTranscript([userLine('u1', 'hello'), { type: 'mystery-line', uuid: 'x' }])
     expect(r.ok).toBe(false)

@@ -14,8 +14,14 @@ const MAX_DEPTH = 2
 const ROOT = 'claude.projects'
 
 const SKIP_LINE_TYPES = new Set([
-  'file-history-snapshot', 'queue-operation', 'summary', 'progress',
-  'last-prompt', 'attachment', 'ai-title', 'tool_use_summary', 'tool_progress',
+  // Claude Code 2.1 bookkeeping records. They carry UI/session metadata, not
+  // conversation content; refusing on one blocks the whole transcript.
+  'file-history-snapshot', 'file-history-delta', 'queue-operation', 'summary', 'progress',
+  'last-prompt', 'attachment', 'ai-title', 'custom-title', 'agent-name',
+  'tool_use_summary', 'tool_progress', 'atis-latch', 'bridge-session', 'frame-link',
+  'cost-state', 'mode', 'permission-mode', 'pr-link', 'isolation-latch',
+  'relocated', 'launched', 'started', 'result',
+  'api-request', 'api-request-blob', 'api-request-shape', 'worktree-state', 'tools-used',
 ])
 const SIDECHAIN_SPAWNERS = new Set(['Agent', 'Task', 'Explore'])
 const IMAGE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
@@ -232,7 +238,7 @@ async function convertLines(lines, facts) {
     const line = raw
     const type = line.type
     if (typeof type !== 'string') return refuse(`line ${i} has no type`, i)
-    if (SKIP_LINE_TYPES.has(type)) continue
+    if (SKIP_LINE_TYPES.has(type) || type.startsWith('artifact-')) continue
     if (type === 'system') {
       if (line.subtype === 'compact_boundary') {
         flushAssistant()
