@@ -1,0 +1,741 @@
+<!doctype html>
+<!--
+  Throwaway UI prototype — session search popup.
+  Three structurally different variants, switchable via ?variant=A|B|C or the
+  floating bottom bar. Not production code.
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会话搜索弹窗 · 原型</title>
+<style>
+  :root {
+    --bg: #0f1216;
+    --panel: #171b21;
+    --panel-2: #1d232b;
+    --panel-3: #232b35;
+    --line: #2a323d;
+    --line-soft: #232a33;
+    --text: #e7ebf1;
+    --muted: #96a0ae;
+    --faint: #6b7684;
+    --accent: #6ea8fe;
+    --accent-soft: rgba(110, 168, 254, .14);
+    --mark: #ffd76a;
+    --user: #7cc4ff;
+    --assistant: #b7a6ff;
+    --tool: #7fd1a8;
+    --radius: 16px;
+    --shadow: 0 30px 90px rgba(0, 0, 0, .6);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    overflow: hidden;
+  }
+  button { font: inherit; color: inherit; }
+  ::selection { background: rgba(110, 168, 254, .3); }
+
+  .app { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; }
+  .sidebar {
+    border-right: 1px solid var(--line);
+    background: linear-gradient(180deg, #12161b, #0f1216);
+    padding: 14px 12px;
+    overflow: hidden;
+  }
+  .brand { display: flex; align-items: center; gap: 9px; padding: 6px 8px 16px; }
+  .brand-mark {
+    width: 26px; height: 26px; border-radius: 8px;
+    background: linear-gradient(135deg, #6ea8fe, #8b6ef6);
+    box-shadow: 0 0 18px rgba(110, 168, 254, .28);
+  }
+  .brand-name { font-weight: 650; letter-spacing: .2px; }
+  .side-label { padding: 8px 10px 6px; color: var(--faint); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+  .side-item {
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 9px 10px; border-radius: 10px; color: var(--muted);
+    border: 1px solid transparent;
+  }
+  .side-item.active { background: var(--panel-2); border-color: var(--line); color: var(--text); }
+  .side-item span { font-size: 12.5px; }
+  .side-item small { font-size: 11px; color: var(--faint); }
+
+  .main { display: flex; flex-direction: column; min-width: 0; }
+  .topbar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 13px 20px; border-bottom: 1px solid var(--line);
+    background: rgba(15, 18, 22, .82); backdrop-filter: blur(10px);
+  }
+  .topbar-title { font-weight: 620; }
+  .topbar-sub { color: var(--faint); font-size: 12px; }
+  .chip {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px;
+    color: var(--muted); font-size: 12px; background: var(--panel);
+  }
+  .chip-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tool); box-shadow: 0 0 10px var(--tool); }
+
+  .transcript { flex: 1; overflow: auto; padding: 26px 0 120px; scroll-behavior: smooth; }
+  .turn { max-width: 860px; margin: 0 auto 6px; padding: 0 28px 18px; position: relative; }
+  .turn-marker {
+    display: inline-flex; align-items: center; gap: 8px;
+    margin: 4px 0 12px; color: var(--faint); font-size: 11px; letter-spacing: .06em;
+  }
+  .turn-marker::after { content: ""; width: 110px; height: 1px; background: var(--line-soft); }
+  .msg { margin: 0 0 12px; padding: 12px 14px; border-radius: 13px; border: 1px solid var(--line-soft); background: var(--panel); }
+  .msg.user { background: linear-gradient(180deg, rgba(124, 196, 255, .07), rgba(124, 196, 255, .025)); border-color: rgba(124, 196, 255, .16); }
+  .msg.assistant { background: var(--panel); }
+  .msg.tool-msg { background: #12171d; border-style: dashed; }
+  .msg-head, .tool-head { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
+  .role-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--assistant); }
+  .msg.user .role-dot { background: var(--user); }
+  .role-name { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .msg-time { margin-left: auto; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .msg-body { color: #d9dfe7; white-space: pre-wrap; }
+  .msg.flash { animation: flash 1.7s ease; }
+  @keyframes flash {
+    0% { box-shadow: 0 0 0 0 rgba(255, 215, 106, .55); border-color: rgba(255, 215, 106, .75); }
+    70% { box-shadow: 0 0 0 8px rgba(255, 215, 106, 0); border-color: rgba(255, 215, 106, .2); }
+    100% { box-shadow: 0 0 0 0 rgba(255, 215, 106, 0); }
+  }
+  .tool-head { font-size: 12px; color: var(--muted); }
+  .tool-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tool); }
+  .tool-name { color: var(--tool); font-weight: 600; }
+  .tool-detail { color: var(--faint); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .composer {
+    position: absolute; left: 264px; right: 0; bottom: 0;
+    padding: 14px 24px 18px;
+    background: linear-gradient(180deg, transparent, rgba(15, 18, 22, .92) 34%);
+    pointer-events: none;
+  }
+  .composer-box {
+    max-width: 820px; margin: 0 auto; pointer-events: auto;
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px;
+    background: var(--panel-2); color: var(--faint);
+  }
+  .composer-box .send {
+    margin-left: auto; width: 28px; height: 28px; border-radius: 9px;
+    display: grid; place-items: center; background: var(--accent); color: #0b1220; font-weight: 700;
+  }
+
+  .backdrop {
+    position: fixed; inset: 0; z-index: 20;
+    background: rgba(4, 6, 9, .58); backdrop-filter: blur(2.5px);
+  }
+  .search-modal {
+    position: fixed; z-index: 30;
+    left: 50%; top: 11vh; transform: translateX(-50%);
+    width: min(820px, calc(100vw - 40px)); max-height: 74vh;
+    display: flex; flex-direction: column;
+    background: linear-gradient(180deg, #1b2129, #171c23);
+    border: 1px solid #343d4a; border-radius: var(--radius);
+    box-shadow: var(--shadow); overflow: hidden;
+    animation: pop .16s ease-out;
+  }
+  @keyframes pop { from { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(.99); } }
+  .search-modal[data-variant="B"] { width: min(1040px, calc(100vw - 40px)); }
+  .search-modal[data-variant="C"] {
+    left: auto; right: 14px; top: 14px; bottom: 14px; transform: none;
+    width: min(430px, calc(100vw - 28px)); max-height: none;
+    animation-name: slide-in;
+  }
+  @keyframes slide-in { from { opacity: 0; transform: translateX(14px); } }
+
+  .search-head { padding: 14px 16px 10px; border-bottom: 1px solid var(--line-soft); }
+  .search-row { display: flex; align-items: center; gap: 10px; }
+  .search-icon { color: var(--faint); display: grid; place-items: center; }
+  .search-input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    color: var(--text); font: 500 16px/1.4 inherit;
+  }
+  .search-input::placeholder { color: var(--faint); }
+  .scope-chip {
+    display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+    padding: 4px 9px; border-radius: 999px; font-size: 11.5px;
+    color: #bcd6ff; background: var(--accent-soft); border: 1px solid rgba(110, 168, 254, .25);
+  }
+  .search-meta {
+    display: flex; align-items: center; gap: 8px; margin-top: 8px;
+    color: var(--faint); font-size: 11.5px;
+  }
+  .search-meta b { color: var(--muted); font-weight: 600; }
+  .search-meta .spacer { margin-left: auto; }
+  .kbd {
+    display: inline-block; min-width: 18px; padding: 1px 5px; text-align: center;
+    border: 1px solid #3a4350; border-bottom-width: 2px; border-radius: 5px;
+    background: #222a34; color: #c7d0dc; font: 600 10.5px/1.5 ui-monospace, Consolas, monospace;
+  }
+
+  .search-body { flex: 1; display: flex; min-height: 0; }
+  .results { flex: 1; overflow: auto; padding: 8px 8px 12px; min-width: 0; }
+  .search-modal[data-variant="B"] .search-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .search-modal[data-variant="B"] .results { border-right: 1px solid var(--line-soft); }
+  .preview { display: none; min-width: 0; overflow: auto; padding: 16px; }
+  .search-modal[data-variant="B"] .preview { display: block; }
+  .preview-title { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
+  .preview-title b { color: var(--text); }
+  .preview-msg {
+    padding: 10px 12px; border-radius: 11px; border: 1px solid var(--line-soft);
+    background: var(--panel); margin-bottom: 8px; color: #cfd6df; font-size: 13px;
+  }
+  .preview-msg.hit { border-color: rgba(255, 215, 106, .5); background: rgba(255, 215, 106, .06); }
+  .preview-msg .pv-role { display: block; margin-bottom: 4px; color: var(--faint); font-size: 11px; }
+  .jump-btn {
+    margin-top: 12px; width: 100%; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid rgba(110, 168, 254, .35); background: var(--accent-soft);
+    color: #cfe0ff; cursor: pointer;
+  }
+  .jump-btn:hover { background: rgba(110, 168, 254, .22); }
+
+  .result-group { margin-bottom: 4px; }
+  .result-group-head {
+    display: flex; align-items: baseline; gap: 8px;
+    padding: 9px 10px 5px; color: var(--faint); font-size: 11px;
+  }
+  .turn-no { color: var(--accent); font-weight: 650; letter-spacing: .04em; white-space: nowrap; }
+  .turn-prompt { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .turn-time { margin-left: auto; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .result-row {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 9px; align-items: start; width: 100%; text-align: left;
+    padding: 9px 10px; border: 1px solid transparent; border-radius: 10px;
+    background: transparent; cursor: pointer; color: var(--text);
+  }
+  .result-row:hover { background: rgba(255, 255, 255, .035); }
+  .result-row.active { background: var(--accent-soft); border-color: rgba(110, 168, 254, .28); }
+  .role-badge {
+    margin-top: 1px; padding: 1px 7px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 650; white-space: nowrap;
+    color: var(--assistant); background: rgba(183, 166, 255, .12);
+  }
+  .role-badge.user { color: var(--user); background: rgba(124, 196, 255, .12); }
+  .role-badge.tool { color: var(--tool); background: rgba(127, 209, 168, .12); }
+  .snippet { min-width: 0; color: #cfd6df; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .snippet mark { background: rgba(255, 215, 106, .2); color: var(--mark); border-radius: 3px; padding: 0 1px; }
+  .row-time { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .flat-turn { color: var(--accent); font-size: 10.5px; font-weight: 650; white-space: nowrap; }
+
+  .search-foot {
+    display: flex; align-items: center; gap: 12px;
+    padding: 9px 14px; border-top: 1px solid var(--line-soft);
+    color: var(--faint); font-size: 11.5px; background: #141920;
+  }
+  .search-foot .hint { display: inline-flex; align-items: center; gap: 5px; }
+  .search-foot .variant-note { margin-left: auto; color: var(--muted); }
+  .empty { padding: 34px 16px; text-align: center; color: var(--faint); }
+  .empty b { display: block; color: var(--muted); margin-bottom: 4px; }
+  .searching { display: inline-flex; align-items: center; gap: 6px; }
+  .spinner {
+    width: 11px; height: 11px; border-radius: 50%;
+    border: 2px solid #3a4452; border-top-color: var(--accent);
+    animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .reopen {
+    position: fixed; left: 282px; bottom: 84px; z-index: 15;
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 14px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--muted);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  }
+  .reopen:hover { color: var(--text); border-color: #3b4654; }
+
+  .proto-bar {
+    position: fixed; z-index: 100; left: 50%; bottom: 16px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px; border-radius: 999px;
+    border: 1px solid #3b4654; background: #0a0d11;
+    box-shadow: 0 16px 50px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .03) inset;
+    color: #cfd7e1; font-size: 12px; user-select: none;
+  }
+  .proto-bar button {
+    width: 26px; height: 26px; border-radius: 50%; border: 0; cursor: pointer;
+    background: #1b222b; color: #cfd7e1; display: grid; place-items: center;
+  }
+  .proto-bar button:hover { background: #27313d; }
+  .proto-label { min-width: 210px; text-align: center; font-weight: 600; }
+  .proto-label small { display: block; color: #8792a0; font-weight: 400; font-size: 10.5px; }
+  .proto-tag {
+    position: fixed; top: 12px; right: 14px; z-index: 100;
+    padding: 4px 9px; border-radius: 999px; font-size: 10.5px; letter-spacing: .08em;
+    color: #ffd76a; background: rgba(255, 215, 106, .1); border: 1px solid rgba(255, 215, 106, .3);
+  }
+
+  @media (max-width: 900px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar { display: none; }
+    .composer { left: 0; }
+    .reopen { left: 16px; }
+    .search-modal { top: 8vh; max-height: 80vh; }
+    .search-modal[data-variant="B"] .search-body { display: flex; }
+    .search-modal[data-variant="B"] .preview { display: none; }
+  }
+</style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark"></div><div class="brand-name">claude-react-web</div></div>
+      <div class="side-label">Sessions</div>
+      <div class="side-item active"><span>搜索弹窗设计</span><small>刚刚 · 8 轮</small></div>
+      <div class="side-item"><span>sidechain 计数修复</span><small>今天 09:02</small></div>
+      <div class="side-item"><span>会话列表闪烁</span><small>昨天 18:41</small></div>
+      <div class="side-item"><span>native provider 持久化</span><small>昨天 15:20</small></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <div class="topbar-title">搜索弹窗设计</div>
+          <div class="topbar-sub">~/.claude-react-web · claude-opus-4-5</div>
+        </div>
+        <span class="chip"><span class="chip-dot"></span> idle · 8 turns</span>
+      </header>
+      <div class="transcript" id="transcript"></div>
+    </main>
+    <div class="composer">
+      <div class="composer-box">
+        <span>回复 Claude…</span>
+        <span class="send">↑</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="backdrop" id="backdrop"></div>
+
+  <section class="search-modal" id="searchModal" data-variant="A" role="dialog" aria-modal="true" aria-label="搜索会话历史">
+    <div class="search-head">
+      <div class="search-row">
+        <span class="search-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        </span>
+        <input class="search-input" id="searchInput" type="text" autocomplete="off" spellcheck="false" placeholder="搜索这个会话的历史…" aria-label="搜索会话历史">
+        <span class="scope-chip">当前会话 · 完整历史</span>
+      </div>
+      <div class="search-meta">
+        <span id="resultCount"><b>0</b> 条结果</span>
+        <span aria-hidden="true">·</span>
+        <span id="searchState">覆盖已加载 + 未加载的全部消息</span>
+        <span class="spacer"></span>
+        <span class="hint" id="metaHint"><span class="kbd">↑</span><span class="kbd">↓</span> 选择 · <span class="kbd">↵</span> 跳转 · <span class="kbd">Esc</span> 关闭</span>
+      </div>
+    </div>
+    <div class="search-body">
+      <div class="results" id="results" role="listbox" aria-label="搜索结果"></div>
+      <aside class="preview" id="previewPane" aria-label="上下文预览"></aside>
+    </div>
+    <div class="search-foot">
+      <span class="hint"><span class="kbd">↑</span><span class="kbd">↓</span> 浏览</span>
+      <span class="hint"><span class="kbd">↵</span> 跳转</span>
+      <span class="hint"><span class="kbd">Esc</span> 关闭</span>
+      <span class="variant-note" id="variantNote">按轮次分组 · 选中后关闭弹窗</span>
+    </div>
+  </section>
+
+  <button class="reopen" id="reopenBtn" hidden>重新打开搜索 <span class="kbd">Ctrl</span><span class="kbd">F</span></button>
+
+  <div class="proto-tag">PROTOTYPE</div>
+  <div class="proto-bar">
+    <button id="prevVariant" aria-label="上一个方案">←</button>
+    <div class="proto-label" id="protoLabel">A (居中弹窗 · 按轮次分组)<small>三种搜索弹窗方案，←/→ 切换</small></div>
+    <button id="nextVariant" aria-label="下一个方案">→</button>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ── Fake transcript ──────────────────────────────────────────────────
+  // ['u' | 'a' | 't', time, text] or ['t', time, toolName, detail]
+  const RAW_TURNS = [
+    { no: 1, prompt: "为什么会话列表在刷新后会闪一下？", messages: [
+      ["u", "09:12", "为什么会话列表在刷新后会闪一下？"],
+      ["a", "09:13", "我先看了 panel-cache 的保留逻辑。问题不在滚动位置，而是切换会话时面板被真正卸载，replay 重建造成了闪烁。"],
+      ["t", "09:13", "Read", "src/utils/panel-cache.ts · 128 行"],
+      ["a", "09:14", "把 LRU cap 调大，并在切换时缓存 scrollTop，闪烁就消失了。"]
+    ]},
+    { no: 2, prompt: "把搜索里 sidechain 的计数修一下", messages: [
+      ["u", "09:20", "把搜索里 sidechain 的计数修一下"],
+      ["a", "09:21", "我先确认一下根因，不直接改判定。"],
+      ["t", "09:21", "Grep", 'pattern: "parent_tool_use_id" · 3 files'],
+      ["a", "09:22", "确认了：items 里包含子代理帧，但主视图只渲染 root 行；搜索计数把这些不可跳转的命中也算进去了。修复是把搜索域收敛到 root 行。"]
+    ]},
+    { no: 3, prompt: "现在需要上下翻消息历史", messages: [
+      ["u", "09:31", "现在需要上下翻消息历史"],
+      ["a", "09:32", "我理解你的场景了：Ctrl+F 只覆盖已加载的那段，找较早的内容只能手动往上滚、等分页加载。真正要补的是搜索范围覆盖全量历史，并且结果可跳转。"],
+      ["t", "09:32", "history_search", 'query: "搜索" · 4 hits'],
+      ["a", "09:33", "如果弹窗里搜到很早的一条，点它之后你希望发生什么？"]
+    ]},
+    { no: 4, prompt: "弹窗关掉，滚到那条并高亮", messages: [
+      ["u", "09:35", "弹窗关掉，滚到那条并高亮？或者你有什么其他idea吗"],
+      ["a", "09:36", "可以。弹窗只负责找，transcript 负责到位和高亮。按轮次分组会比平铺更好翻历史。"],
+      ["t", "09:36", "Read", "src/components/CommandPalette.tsx · 251 行"],
+      ["a", "09:37", "底层还有两个约束：全量搜索没有索引，跳转需要能直接加载目标页。"]
+    ]},
+    { no: 5, prompt: "搜索结果的排序应该按什么？", messages: [
+      ["u", "09:41", "搜索结果的排序应该按什么？"],
+      ["a", "09:42", "我建议默认按时间倒序，但同一轮内保持消息顺序。相关度排序在会话内搜索里意义不大，因为一轮里的上下文是连续的。"],
+      ["a", "09:43", "如果以后加跨会话搜索，再考虑把最近活跃的会话排前面。"]
+    ]},
+    { no: 6, prompt: "结果列表按轮次分组会不会太重？", messages: [
+      ["u", "09:46", "结果列表按轮次分组会不会太重？"],
+      ["a", "09:47", "分组头只在有命中的轮次出现，不会把整轮都渲染出来。轮次提示词本身也是一条消息，命中时同样可以点。"],
+      ["a", "09:48", "搜索结果按轮次分组后，扫读成本比平铺低很多，尤其是代码密集型会话。"]
+    ]},
+    { no: 7, prompt: "弹窗要不要支持跨会话？", messages: [
+      ["u", "09:52", "弹窗要不要支持跨会话？"],
+      ["a", "09:53", "第一版建议只做当前会话，把入口和交互定下来；接口参数预留 sessionId / all，后面加 scope 切换。"],
+      ["a", "09:54", "如果搜索只在当前会话，结果里的会话标题、项目路径都可以省掉，界面会干净很多。"]
+    ]},
+    { no: 8, prompt: "做个 HTML 我预览下", messages: [
+      ["u", "09:58", "做个HTML我预览下"],
+      ["a", "09:59", "我做了三个结构不同的方案：居中弹窗按轮次分组、分栏预览平铺、右侧抽屉时间线。用底部切换器或者 ←/→ 翻。"],
+      ["t", "09:59", "Write", "docs/superpowers/mockups/search-popup.prototype.html"]
+    ]}
+  ];
+
+  const TURNS = RAW_TURNS.map((t) => ({
+    no: t.no,
+    prompt: t.prompt,
+    messages: t.messages.map((m, i) => {
+      const id = "m-" + t.no + "-" + i;
+      if (m[0] === "t") {
+        return { id, role: "tool", time: m[1], toolName: m[2], toolDetail: m[3], text: m[2] + " · " + m[3] };
+      }
+      return { id, role: m[0] === "u" ? "user" : "assistant", time: m[1], text: m[2] };
+    })
+  }));
+
+  // ── DOM ─────────────────────────────────────────────────────────────
+  const transcriptEl = document.getElementById("transcript");
+  const modalEl = document.getElementById("searchModal");
+  const backdropEl = document.getElementById("backdrop");
+  const resultsEl = document.getElementById("results");
+  const previewEl = document.getElementById("previewPane");
+  const inputEl = document.getElementById("searchInput");
+  const countEl = document.getElementById("resultCount");
+  const stateEl = document.getElementById("searchState");
+  const noteEl = document.getElementById("variantNote");
+  const reopenEl = document.getElementById("reopenBtn");
+  const protoLabelEl = document.getElementById("protoLabel");
+
+  const VARIANTS = {
+    A: { name: "居中弹窗 · 按轮次分组", note: "按轮次分组 · 选中后关闭弹窗" },
+    B: { name: "分栏预览 · 平铺结果", note: "左侧结果 · 右侧上下文 · 选中后跳转" },
+    C: { name: "右侧抽屉 · 时间线", note: "抽屉保持打开 · 点击逐条跳转" }
+  };
+
+  const state = {
+    variant: (new URLSearchParams(location.search).get("variant") || "A").toUpperCase(),
+    query: "搜索",
+    active: 0,
+    open: true,
+    searching: false
+  };
+  if (!VARIANTS[state.variant]) state.variant = "A";
+
+  let results = [];
+  let searchTimer = null;
+
+  // ── Helpers ─────────────────────────────────────────────────────────
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function highlight(text, q) {
+    if (!q) return escapeHtml(text);
+    const lower = text.toLowerCase();
+    const needle = q.toLowerCase();
+    const out = [];
+    let i = 0;
+    while (true) {
+      const j = lower.indexOf(needle, i);
+      if (j < 0) { out.push(escapeHtml(text.slice(i))); break; }
+      out.push(escapeHtml(text.slice(i, j)));
+      out.push("<mark>" + escapeHtml(text.slice(j, j + q.length)) + "</mark>");
+      i = j + q.length;
+    }
+    return out.join("");
+  }
+
+  function snippetFor(text, q) {
+    const lower = text.toLowerCase();
+    const idx = lower.indexOf(q.toLowerCase());
+    if (idx < 0) return highlight(text.slice(0, 96), q);
+    const start = Math.max(0, idx - 22);
+    const end = Math.min(text.length, idx + q.length + 54);
+    const body = text.slice(start, end).replace(/\s+/g, " ");
+    return (start > 0 ? "…" : "") + highlight(body, q) + (end < text.length ? "…" : "");
+  }
+
+  function collectResults() {
+    const q = state.query.trim();
+    if (!q) return [];
+    const out = [];
+    for (const turn of TURNS) {
+      for (const msg of turn.messages) {
+        if (msg.text.toLowerCase().includes(q.toLowerCase())) {
+          out.push({ turn, msg, snippet: snippetFor(msg.text, q) });
+        }
+      }
+    }
+    return out;
+  }
+
+  function roleLabel(role) {
+    return role === "user" ? "你" : role === "tool" ? "工具" : "Claude";
+  }
+
+  // ── Transcript ──────────────────────────────────────────────────────
+  function renderTranscript() {
+    transcriptEl.innerHTML = TURNS.map((t) => (
+      '<div class="turn">' +
+        '<div class="turn-marker">第 ' + t.no + ' 轮</div>' +
+        t.messages.map(renderMessage).join("") +
+      "</div>"
+    )).join("");
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  }
+
+  function renderMessage(m) {
+    if (m.role === "tool") {
+      return '<div class="msg tool-msg" data-msg-id="' + m.id + '">' +
+        '<div class="tool-head"><span class="tool-dot"></span>' +
+        '<span class="tool-name">' + escapeHtml(m.toolName) + "</span>" +
+        '<span class="tool-detail">' + escapeHtml(m.toolDetail) + "</span>" +
+        '<span class="msg-time">' + m.time + "</span></div></div>";
+    }
+    return '<div class="msg ' + m.role + '" data-msg-id="' + m.id + '">' +
+      '<div class="msg-head"><span class="role-dot"></span>' +
+      '<span class="role-name">' + roleLabel(m.role) + "</span>" +
+      '<span class="msg-time">' + m.time + "</span></div>" +
+      '<div class="msg-body">' + escapeHtml(m.text) + "</div></div>";
+  }
+
+  // ── Results ─────────────────────────────────────────────────────────
+  function rowHtml(r, index, opts) {
+    const role = r.msg.role;
+    return '<button class="result-row" role="option" data-index="' + index + '">' +
+      (opts && opts.flat ? '<span class="flat-turn">第 ' + r.turn.no + " 轮</span>" : "") +
+      '<span class="role-badge ' + role + '">' + roleLabel(role) + "</span>" +
+      '<span class="snippet">' + r.snippet + "</span>" +
+      '<span class="row-time">' + r.msg.time + "</span>" +
+    "</button>";
+  }
+
+  function renderResults() {
+    results = collectResults();
+    if (state.active >= results.length) state.active = Math.max(0, results.length - 1);
+
+    countEl.innerHTML = "<b>" + results.length + "</b> 条结果";
+    stateEl.innerHTML = state.searching
+      ? '<span class="searching"><span class="spinner"></span>搜索中…</span>'
+      : "覆盖已加载 + 未加载的全部消息";
+
+    noteEl.textContent = VARIANTS[state.variant].note;
+
+    if (results.length === 0) {
+      resultsEl.innerHTML = '<div class="empty"><b>没有找到匹配</b>试试更短的关键词，或清空搜索。</div>';
+      previewEl.innerHTML = '<div class="empty">选中左侧结果查看上下文</div>';
+      return;
+    }
+
+    if (state.variant === "B") {
+      resultsEl.innerHTML = results.map((r, i) => rowHtml(r, i, { flat: true })).join("");
+    } else {
+      const groups = [];
+      let current = null;
+      results.forEach((r, i) => {
+        if (!current || current.turn.no !== r.turn.no) {
+          current = { turn: r.turn, rows: [] };
+          groups.push(current);
+        }
+        current.rows.push(rowHtml(r, i));
+      });
+      resultsEl.innerHTML = groups.map((g) => (
+        '<div class="result-group">' +
+          '<div class="result-group-head">' +
+            '<span class="turn-no">第 ' + g.turn.no + " 轮</span>" +
+            '<span class="turn-prompt">' + escapeHtml(g.turn.prompt) + "</span>" +
+            '<span class="turn-time">' + g.turn.messages[0].time + "</span>" +
+          "</div>" + g.rows.join("") +
+        "</div>"
+      )).join("");
+    }
+
+    paintActive();
+    if (state.variant === "B") renderPreview();
+  }
+
+  function paintActive() {
+    const rows = resultsEl.querySelectorAll(".result-row");
+    rows.forEach((el, i) => el.classList.toggle("active", i === state.active));
+    const activeEl = rows[state.active];
+    if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+  }
+
+  function setActive(i) {
+    if (!results.length) return;
+    state.active = (i + results.length) % results.length;
+    paintActive();
+    if (state.variant === "B") renderPreview();
+  }
+
+  function renderPreview() {
+    const r = results[state.active];
+    if (!r) { previewEl.innerHTML = '<div class="empty">选中左侧结果查看上下文</div>'; return; }
+    const turn = r.turn;
+    const idx = turn.messages.findIndex((m) => m.id === r.msg.id);
+    const from = Math.max(0, idx - 1);
+    const to = Math.min(turn.messages.length, idx + 2);
+    const ctx = turn.messages.slice(from, to).map((m) => (
+      '<div class="preview-msg ' + (m.id === r.msg.id ? "hit" : "") + '">' +
+        '<span class="pv-role">' + escapeHtml(roleLabel(m.role)) + " · " + m.time + "</span>" +
+        escapeHtml(m.text) +
+      "</div>"
+    )).join("");
+    previewEl.innerHTML =
+      '<div class="preview-title">第 <b>' + turn.no + "</b> 轮 · " + escapeHtml(turn.prompt) + "</div>" +
+      ctx +
+      '<button class="jump-btn" id="previewJump">跳转到这条消息 <span class="kbd">↵</span></button>';
+    const jump = document.getElementById("previewJump");
+    if (jump) jump.addEventListener("click", () => jumpTo(r.msg.id));
+  }
+
+  // ── Jump / open / close ─────────────────────────────────────────────
+  function jumpTo(id) {
+    const el = transcriptEl.querySelector('[data-msg-id="' + id + '"]');
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("flash");
+    void el.offsetWidth;
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 1800);
+    if (state.variant !== "C") closeSearch();
+  }
+
+  function closeSearch() {
+    state.open = false;
+    modalEl.hidden = true;
+    backdropEl.hidden = true;
+    reopenEl.hidden = false;
+  }
+
+  function openSearch() {
+    state.open = true;
+    modalEl.hidden = false;
+    backdropEl.hidden = false;
+    reopenEl.hidden = true;
+    inputEl.focus();
+    inputEl.select();
+  }
+
+  // ── Variants ────────────────────────────────────────────────────────
+  function setVariant(v) {
+    if (!VARIANTS[v]) return;
+    state.variant = v;
+    state.active = 0;
+    modalEl.dataset.variant = v;
+    const url = new URL(location.href);
+    url.searchParams.set("variant", v);
+    history.replaceState(null, "", url);
+    protoLabelEl.innerHTML = v + " (" + VARIANTS[v].name + ")<small>三种搜索弹窗方案，←/→ 切换</small>";
+    backdropEl.style.background = v === "C"
+      ? "linear-gradient(to left, rgba(4,6,9,.42), rgba(4,6,9,.08) 42%, transparent 70%)"
+      : "rgba(4, 6, 9, .58)";
+    backdropEl.style.backdropFilter = v === "C" ? "none" : "blur(2.5px)";
+    renderResults();
+  }
+
+  function cycleVariant(delta) {
+    const keys = Object.keys(VARIANTS);
+    const i = keys.indexOf(state.variant);
+    setVariant(keys[(i + delta + keys.length) % keys.length]);
+  }
+
+  // ── Events ──────────────────────────────────────────────────────────
+  resultsEl.addEventListener("click", (e) => {
+    const row = e.target.closest(".result-row");
+    if (!row) return;
+    const i = Number(row.dataset.index);
+    if (!Number.isFinite(i) || !results[i]) return;
+    state.active = i;
+    jumpTo(results[i].msg.id);
+  });
+
+  resultsEl.addEventListener("mousemove", (e) => {
+    const row = e.target.closest(".result-row");
+    if (!row) return;
+    const i = Number(row.dataset.index);
+    if (Number.isFinite(i) && i !== state.active) {
+      state.active = i;
+      paintActive();
+      if (state.variant === "B") renderPreview();
+    }
+  });
+
+  inputEl.addEventListener("input", () => {
+    state.query = inputEl.value;
+    state.active = 0;
+    state.searching = true;
+    renderResults();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      state.searching = false;
+      renderResults();
+    }, 140);
+  });
+
+  inputEl.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setActive(state.active + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setActive(state.active - 1); }
+    else if (e.key === "Enter") {
+      e.preventDefault();
+      const r = results[state.active];
+      if (r) jumpTo(r.msg.id);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeSearch();
+    }
+  });
+
+  reopenEl.addEventListener("click", openSearch);
+  backdropEl.addEventListener("click", closeSearch);
+  document.getElementById("prevVariant").addEventListener("click", () => cycleVariant(-1));
+  document.getElementById("nextVariant").addEventListener("click", () => cycleVariant(1));
+
+  window.addEventListener("keydown", (e) => {
+    const tag = document.activeElement && document.activeElement.tagName;
+    const inField = tag === "INPUT" || tag === "TEXTAREA";
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      openSearch();
+      return;
+    }
+    if (e.key === "Escape" && state.open) { closeSearch(); return; }
+    if (inField) return;
+    if (e.key === "ArrowLeft") { e.preventDefault(); cycleVariant(-1); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); cycleVariant(1); }
+  });
+
+  // ── Boot ────────────────────────────────────────────────────────────
+  renderTranscript();
+  inputEl.value = state.query;
+  setVariant(state.variant);
+  setTimeout(() => { inputEl.focus(); inputEl.select(); }, 30);
+})();
+</script>
+</body>
+</html>

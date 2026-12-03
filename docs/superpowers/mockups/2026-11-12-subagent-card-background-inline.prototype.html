@@ -1,0 +1,397 @@
+<!doctype html>
+<!--
+  Throwaway UI prototype for the synchronous Subagent background action.
+  Not production code. The proposed header separates the details trigger from
+  the metadata/actions so no button is nested inside another button.
+-->
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Subagent card · inline background action</title>
+<style>
+  :root {
+    --page: #0f1216;
+    --surface: #171b21;
+    --surface-hover: #1d232b;
+    --surface-inset: #12161b;
+    --text: #e7ebf1;
+    --muted: #96a0ae;
+    --faint: #6b7684;
+    --border: #2a323d;
+    --border-strong: #3a4350;
+    --accent: #6ea8fe;
+    --accent-soft: rgba(110, 168, 254, .12);
+    --ok: #7fd1a8;
+    --shadow: 0 18px 60px rgba(0, 0, 0, .24);
+    color-scheme: dark;
+  }
+  [data-theme="light"] {
+    --page: #f3f5f8;
+    --surface: #ffffff;
+    --surface-hover: #f7f8fa;
+    --surface-inset: #f5f6f8;
+    --text: #1a1d24;
+    --muted: #687386;
+    --faint: #8b95a6;
+    --border: #dfe3ea;
+    --border-strong: #cbd2dd;
+    --accent: #426fdf;
+    --accent-soft: rgba(66, 111, 223, .08);
+    --ok: #2c8b65;
+    --shadow: 0 18px 60px rgba(31, 41, 55, .08);
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-width: 340px;
+    min-height: 100vh;
+    background: var(--page);
+    color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  button, input { font: inherit; }
+  button { color: inherit; }
+  button:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+  .page {
+    width: min(960px, calc(100% - 40px));
+    margin: 0 auto;
+    padding: 46px 0 56px;
+  }
+  .page-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 24px;
+    margin-bottom: 30px;
+  }
+  .page-title { margin: 0; font-size: 24px; line-height: 1.25; letter-spacing: -.02em; }
+  .page-subtitle { margin: 8px 0 0; max-width: 620px; color: var(--muted); }
+  .theme-toggle {
+    flex: none;
+    margin-left: auto;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--surface);
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .theme-toggle:hover { background: var(--surface-hover); color: var(--text); }
+
+  .controls {
+    display: grid;
+    grid-template-columns: auto minmax(120px, 1fr) 52px;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 30px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface);
+  }
+  .controls label { color: var(--muted); font-size: 13px; }
+  .controls output { color: var(--muted); font: 12px ui-monospace, Consolas, monospace; text-align: right; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+  .variant + .variant { margin-top: 30px; }
+  .variant-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .variant-title { margin: 0; font-size: 14px; font-weight: 650; }
+  .variant-note { color: var(--faint); font-size: 12px; }
+  .variant-note strong { color: var(--ok); font-weight: 550; }
+  .card-shell { width: 720px; max-width: 100%; container-type: inline-size; }
+  .subagent-card {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .subagent-card:hover { border-color: var(--border-strong); }
+  .card-header {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 45px;
+    padding: 7px 12px;
+  }
+  .status-dot {
+    flex: 0 0 7px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .details-trigger {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+  .details-label {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .details-trigger:hover .details-label { color: var(--accent); }
+  .kind {
+    flex: none;
+    color: var(--faint);
+    font-size: 11px;
+    font-weight: 400;
+  }
+  .card-meta { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+  .meta-text { color: var(--muted); font: 11px ui-monospace, Consolas, monospace; white-space: nowrap; }
+  .mode-chip {
+    padding: 1px 5px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.4;
+  }
+  .icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .icon-button:hover { background: var(--surface-inset); color: var(--accent); }
+  .background-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 24px;
+    height: 25px;
+    padding: 0 7px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .background-button:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .card-activity { padding: 2px 14px 11px 28px; }
+  .progress { margin-bottom: 10px; color: var(--muted); font-size: 12px; }
+  .latest { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }
+  .latest-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .latest code { color: var(--muted); font: 11px ui-monospace, Consolas, monospace; }
+  .old-action-row { display: flex; justify-content: flex-end; padding: 0 12px 8px; }
+  .current .card-header { width: 100%; border: 0; background: transparent; text-align: left; cursor: pointer; }
+  .current .details-trigger { cursor: default; }
+  .current .details-trigger:hover .details-label { color: var(--text); }
+  .current .card-header:hover { background: var(--surface-hover); }
+  .current .card-header > .card-meta { margin-left: auto; }
+
+  .structure-note {
+    display: grid;
+    grid-template-columns: 1fr auto 1.2fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+    color: var(--faint);
+    font-size: 11px;
+  }
+  .structure-zone { padding: 8px 10px; border: 1px dashed var(--border); border-radius: 6px; }
+  .structure-zone b { display: block; margin-bottom: 2px; color: var(--muted); font-weight: 550; }
+  .structure-arrow { color: var(--border-strong); }
+  .explanation { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+  .short-tools { display: none; }
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    padding: 8px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 140ms ease;
+  }
+  .toast.visible { opacity: 1; }
+  @container (max-width: 590px) {
+    .proposed .background-label { display: none; }
+    .proposed .background-button { padding: 0 5px; }
+  }
+  @container (max-width: 470px) {
+    .proposed .full-tools { display: none; }
+    .proposed .short-tools { display: inline; }
+    .proposed .kind { display: none; }
+  }
+  @container (max-width: 380px) {
+    .proposed .elapsed { display: none; }
+    .proposed .card-meta { gap: 7px; }
+  }
+  @media (max-width: 600px) {
+    .page { width: min(100% - 24px, 960px); padding-top: 28px; }
+    .page-head { gap: 12px; }
+    .page-title { font-size: 20px; }
+    .structure-note { grid-template-columns: 1fr; }
+    .structure-arrow { display: none; }
+    .variant-head { flex-direction: column; gap: 2px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .toast { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="page-head">
+    <div>
+      <h1 class="page-title">Subagent card · inline background action</h1>
+      <p class="page-subtitle">标题只负责打开详情，元信息和操作各自独立。卡片变窄时先收起文字标签，不把 background 推到下一行。</p>
+    </div>
+    <button class="theme-toggle" type="button" id="themeToggle" aria-label="切换深浅主题">切换主题</button>
+  </header>
+
+  <div class="controls">
+    <label for="widthControl">卡片宽度</label>
+    <input id="widthControl" type="range" min="320" max="760" value="720" step="10">
+    <output id="widthOutput" for="widthControl">720px</output>
+  </div>
+
+  <section class="variant proposed" aria-labelledby="proposedTitle">
+    <div class="variant-head">
+      <h2 class="variant-title" id="proposedTitle">方案 A · 单行操作区</h2>
+      <span class="variant-note"><strong>推荐</strong> · 没有嵌套按钮，background 与元信息同行</span>
+    </div>
+    <div class="card-shell" data-card-shell>
+      <article class="subagent-card" id="proposedCard">
+        <div class="card-header">
+          <span class="status-dot" aria-label="运行中"></span>
+          <button class="details-trigger" type="button" data-action="open" title="Open subagent details">
+            <span class="details-label">Review overlay architecture plan</span>
+            <span class="kind">Subagent</span>
+          </button>
+          <div class="card-meta">
+            <span class="mode-chip" id="modeChip">sync</span>
+            <span class="meta-text elapsed">09:55</span>
+            <span class="meta-text" title="82 tools"><span class="full-tools">82 tools</span><span class="short-tools">82</span></span>
+            <button class="background-button" type="button" id="backgroundButton" title="Background this subagent" aria-label="Background this subagent">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 15v5h14v-5"/></svg>
+              <span class="background-label">background</span>
+            </button>
+            <button class="icon-button" type="button" data-action="open" title="Open subagent details" aria-label="Open subagent details">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="card-activity">
+          <div class="progress">Inspecting App.tsx drawer surfaces</div>
+          <div class="latest"><span class="latest-dot"></span><span>Read</span><code>src/App.tsx</code></div>
+        </div>
+      </article>
+    </div>
+    <div class="structure-note" aria-label="交互结构">
+      <div class="structure-zone"><b>标题区域</b>独立按钮，点击打开详情</div>
+      <span class="structure-arrow">→</span>
+      <div class="structure-zone"><b>元信息区域</b>sync、耗时和工具数只读展示</div>
+      <span class="structure-arrow">→</span>
+      <div class="structure-zone"><b>操作区域</b>background 与打开详情各自独立</div>
+    </div>
+    <p class="explanation">点击 background 试试：状态变为 async，按钮退出，不再占用操作区。</p>
+  </section>
+
+  <section class="variant current" aria-labelledby="currentTitle">
+    <div class="variant-head">
+      <h2 class="variant-title" id="currentTitle">当前结构 · 独立操作行</h2>
+      <span class="variant-note">整个 header 是一个按钮，因此 background 只能作为 sibling row</span>
+    </div>
+    <div class="card-shell" data-card-shell>
+      <article class="subagent-card">
+        <button class="card-header" type="button" data-action="open">
+          <span class="status-dot"></span>
+          <span class="details-trigger">
+            <span class="details-label">Review overlay architecture plan</span>
+            <span class="kind">Subagent</span>
+          </span>
+          <span class="card-meta">
+            <span class="mode-chip">sync</span>
+            <span class="meta-text">09:55</span>
+            <span class="meta-text">82 tools</span>
+            <span class="icon-button">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
+            </span>
+          </span>
+        </button>
+        <div class="old-action-row">
+          <button class="background-button" type="button" data-action="background-demo">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 15v5h14v-5"/></svg>
+            <span>background</span>
+          </button>
+        </div>
+        <div class="card-activity">
+          <div class="progress">Inspecting App.tsx drawer surfaces</div>
+          <div class="latest"><span class="latest-dot"></span><span>Read</span><code>src/App.tsx</code></div>
+        </div>
+      </article>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+  const shells = document.querySelectorAll('[data-card-shell]')
+  const widthControl = document.getElementById('widthControl')
+  const widthOutput = document.getElementById('widthOutput')
+  const toast = document.getElementById('toast')
+  let toastTimer
+
+  function notify(message) {
+    toast.textContent = message
+    toast.classList.add('visible')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => toast.classList.remove('visible'), 1600)
+  }
+
+  widthControl.addEventListener('input', () => {
+    const width = `${widthControl.value}px`
+    shells.forEach(shell => { shell.style.width = width })
+    widthOutput.value = width
+  })
+
+  document.getElementById('themeToggle').addEventListener('click', () => {
+    document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
+  })
+
+  document.querySelectorAll('[data-action="open"]').forEach(button => {
+    button.addEventListener('click', () => notify('Open subagent details'))
+  })
+  document.querySelector('[data-action="background-demo"]').addEventListener('click', () => {
+    notify('Background this subagent')
+  })
+  document.getElementById('backgroundButton').addEventListener('click', event => {
+    event.currentTarget.remove()
+    document.getElementById('modeChip').textContent = 'async'
+    notify('Moved to background · 09:55')
+  })
+</script>
+</body>
+</html>
