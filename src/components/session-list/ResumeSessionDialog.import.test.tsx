@@ -107,6 +107,14 @@ describe('ResumeSessionDialog — importable plugin rows', () => {
     expect(order[0]).toContain('Newer native session')
     expect(order[1]).toContain('External session')
     expect(order[2]).toContain('Older native session')
+
+    const importTrack = screen.getByText('External session').closest<HTMLElement>('.palette-item-label')!
+    const nativeTrack = screen
+      .getByText('Newer native session')
+      .closest<HTMLElement>('.palette-item-label')!
+    expect(importTrack.style.width).toBe('100%')
+    expect(importTrack.style.width).toBe(nativeTrack.style.width)
+    expect(importTrack.style.gap).toBe(nativeTrack.style.gap)
   })
 
   it('navigates from a native row into a plugin import with the keyboard', async () => {

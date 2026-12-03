@@ -39,6 +39,15 @@ const PROMPT_PREVIEW_STYLE: React.CSSProperties = {
   maxWidth: '100%',
 }
 
+/** Native and plugin rows share the same label track so their trailing badges
+ *  align on the right edge instead of following the title text. */
+const ROW_LABEL_STYLE: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  width: '100%',
+}
+
 /** Rows are host-issued proposals; drop malformed wire entries instead of
  *  letting one bad plugin response break the native resume list. */
 function isImportableTranscript(value: unknown): value is ImportableTranscript {
@@ -477,7 +486,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                 >
                   <span
                     className="palette-item-label truncate"
-                    style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                    style={ROW_LABEL_STYLE}
                   >
                     <span className="truncate" style={{ flex: 1, minWidth: 0 }}>
                       {label}
@@ -523,7 +532,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
               >
                 <span
                   className="palette-item-label truncate"
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}
+                  style={ROW_LABEL_STYLE}
                 >
                   <span
                     style={{
