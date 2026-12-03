@@ -11,6 +11,7 @@ import { usePlanStatus, usePlanContent } from '../../hooks/usePlanStatus'
 import { useReopenQuestion } from '../../hooks/useReopenQuestion'
 import { AnimatedDetails } from '../AnimatedCollapse'
 import { IconChevronDown, IconClipboardList } from '../icons/ToolIcons'
+import { useT } from '../../i18n/useT'
 
 /**
  * Plan card. Renders the proposed plan as markdown so headings, lists,
@@ -50,24 +51,25 @@ export const PlanCard = memo(function PlanCard({
     : []
 
   const status = usePlanStatus(toolUseId)
+  const t = useT('transcript')
   const { minimizedPlanToolUseIds, onReopenPlan } = useReopenQuestion()
   const isMinimized = status === 'pending' && !!toolUseId && minimizedPlanToolUseIds.has(toolUseId)
   const statusLabel =
     status === 'approved'
-      ? 'Approved'
+      ? t('plan.statusApproved')
       : status === 'revising'
-        ? 'Revision requested'
+        ? t('plan.statusRevisionRequested')
         : status === 'dismissed'
-          ? 'Dismissed'
-          : 'Pending review'
+          ? t('plan.statusDismissed')
+          : t('plan.statusPendingReview')
   const statusTitle =
     status === 'approved'
-      ? 'You approved this plan — plan mode exited; execution uses your current permissions.'
+      ? t('plan.titleApproved')
       : status === 'revising'
-        ? 'You asked for changes — Claude is revising the plan in this turn.'
+        ? t('plan.titleRevising')
         : status === 'dismissed'
-          ? 'You dismissed the review — plan mode stays on; reply when ready.'
-          : 'Pending your decision.'
+          ? t('plan.titleDismissed')
+          : t('plan.titlePending')
   // Pending plans auto-expand (the user wants to read them right now);
   // resolved plans collapse to a one-line summary by default to keep
   // the transcript scannable. `key` forces a remount when status flips
@@ -87,7 +89,7 @@ export const PlanCard = memo(function PlanCard({
           <span className="plan-card-icon decision-card-icon" aria-hidden>
             <IconClipboardList size={14} />
           </span>
-          <span className="plan-card-title decision-card-title">Plan proposal</span>
+          <span className="plan-card-title decision-card-title">{t('plan.proposal')}</span>
           <span className={`plan-card-status decision-card-status ${status}`} title={statusTitle}>
             {statusLabel}
           </span>
@@ -101,7 +103,7 @@ export const PlanCard = memo(function PlanCard({
                 onReopenPlan(toolUseId)
               }}
             >
-              Review plan
+              {t('plan.review')}
             </button>
           )}
         </div>
@@ -111,20 +113,20 @@ export const PlanCard = memo(function PlanCard({
         {body ? <Markdown text={body} /> : (
           <div className="plan-card-empty">
             {status === 'pending'
-              ? 'Waiting for the plan text to arrive.'
-              : 'The plan was not echoed into this card.'}
+              ? t('plan.waiting')
+              : t('plan.notEchoed')}
           </div>
         )}
       </div>
       {allowedPrompts.length > 0 && (
         <div className="plan-card-allowed">
           <div className="plan-card-allowed-label">
-            On approval, allow:
+            {t('plan.onApproval')}
           </div>
           <ul className="plan-card-allowed-list">
             {allowedPrompts.map((p, i) => (
               <li key={i} className="plan-card-allowed-item">
-                <code>{p.tool ?? 'tool'}</code> · {p.prompt ?? '(no description)'}
+                <code>{p.tool ?? t('plan.toolFallback')}</code> · {p.prompt ?? t('plan.noDescription')}
               </li>
             ))}
           </ul>

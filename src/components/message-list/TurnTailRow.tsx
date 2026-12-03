@@ -7,6 +7,8 @@
 
 import { useRef } from 'react'
 import type { SdkMessage } from '../../types'
+import type { TranscriptKey } from '../../../shared/i18n/dictionaries/en/transcript'
+import { useT } from '../../i18n/useT'
 import { isEmptyResultFrame, localCommandOf } from '../../../shared/results.js'
 import { useCopy } from '../../hooks/useCopy'
 import { HoverHint } from '../HoverHint'
@@ -18,26 +20,26 @@ const exact = (n: number): string => n.toLocaleString('en-US')
 /** Human explanations for `SDKStartupFailureReason` — why Claude Code refused
  *  to start. Moved here from the retired result footer (turn-tail spec); the
  *  startup pill shows the cause on hover instead of a bare error subtype. */
-const STARTUP_FAILURE_LABELS: Record<string, string> = {
-  org_pin_api_key_conflict: 'an API key conflicts with the organization sign-in policy',
-  provider_not_allowed: 'the API provider is not allowed by managed settings',
-  org_verify_failed: 'the sign-in organization could not be verified',
-  org_pin_mismatch: 'the sign-in belongs to a disallowed organization',
-  managed_settings_invalid: 'managed policy settings could not be read',
-  remote_settings_required_unavailable: 'required managed settings were unavailable',
-  org_config_required_unavailable: 'required organization policy settings could not be loaded',
-  org_config_refused: 'organization policy settings were refused for this sign-in',
-  gateway_signin_required: 'the gateway requires sign-in',
-  gateway_access_denied: 'the gateway denied access',
-  proxy_invalid: 'a proxy setting is not a valid URL',
-  temp_dir_unusable: 'the temp directory is unusable',
-  cwd_unavailable: 'the working directory is unavailable',
-  shell_tool_missing: 'no shell tool is available',
-  session_held_by_background: 'the conversation is running in the background',
-  worktree_resume_refused: 'the worktree resume was refused',
-  worktree_unverified: 'the worktree could not be verified',
-  cli_version_too_old: 'this Claude Code version is below the minimum required',
-  bypass_root: 'bypass permissions cannot run as root',
+const STARTUP_FAILURE_LABELS: Record<string, TranscriptKey> = {
+  org_pin_api_key_conflict: 'turn.startup.orgPinApiKeyConflict',
+  provider_not_allowed: 'turn.startup.providerNotAllowed',
+  org_verify_failed: 'turn.startup.orgVerifyFailed',
+  org_pin_mismatch: 'turn.startup.orgPinMismatch',
+  managed_settings_invalid: 'turn.startup.managedSettingsInvalid',
+  remote_settings_required_unavailable: 'turn.startup.remoteSettingsRequiredUnavailable',
+  org_config_required_unavailable: 'turn.startup.orgConfigRequiredUnavailable',
+  org_config_refused: 'turn.startup.orgConfigRefused',
+  gateway_signin_required: 'turn.startup.gatewaySigninRequired',
+  gateway_access_denied: 'turn.startup.gatewayAccessDenied',
+  proxy_invalid: 'turn.startup.proxyInvalid',
+  temp_dir_unusable: 'turn.startup.tempDirUnusable',
+  cwd_unavailable: 'turn.startup.cwdUnavailable',
+  shell_tool_missing: 'turn.startup.shellToolMissing',
+  session_held_by_background: 'turn.startup.sessionHeldByBackground',
+  worktree_resume_refused: 'turn.startup.worktreeResumeRefused',
+  worktree_unverified: 'turn.startup.worktreeUnverified',
+  cli_version_too_old: 'turn.startup.cliVersionTooOld',
+  bypass_root: 'turn.startup.bypassRoot',
 }
 
 interface ResultUsage {
@@ -103,6 +105,7 @@ export function TurnTailRow({
   onRewindTurn?: (userUuid: string) => void
   isRewindable?: (userUuid: string) => boolean
 }) {
+  const t = useT('transcript')
   const usageRef = useRef<HTMLSpanElement>(null)
   const { copied, copy } = useCopy()
   if (isEmptyResultFrame(msg)) return null
@@ -142,9 +145,9 @@ export function TurnTailRow({
   const showRewind = anchors.userUuid != null && onRewindTurn != null && (isRewindable?.(anchors.userUuid) ?? false)
 
   return (
-    <div className="turn-tail" data-session-id={sessionId} aria-label={isInterrupted ? 'turn interrupted' : isError ? 'turn failed' : 'turn complete'}>
-      {isInterrupted && <span className="pill turn-tail-warn">! interrupted</span>}
-      {isError && <span className="pill turn-tail-danger">✕ error</span>}
+    <div className="turn-tail" data-session-id={sessionId} aria-label={isInterrupted ? t('turn.ariaInterrupted') : isError ? t('turn.ariaFailed') : t('turn.ariaComplete')}>
+      {isInterrupted && <span className="pill turn-tail-warn">{t('turn.interrupted')}</span>}
+      {isError && <span className="pill turn-tail-danger">{t('turn.error')}</span>}
       {errorText && (
         <HoverHint label={errorText} side="top">
           <span className="turn-tail-text">{errorText}</span>
@@ -154,7 +157,7 @@ export function TurnTailRow({
         <button
           type="button"
           className={`icon-btn${copied ? ' copied' : ''}`}
-          title="Copy reply"
+          title={t('turn.copyReply')}
           onClick={() => {
             const text = copyTextForTurn!(anchors.assistantUuid!)
             if (text) void copy(() => text)
@@ -167,20 +170,20 @@ export function TurnTailRow({
         <button
           type="button"
           className="icon-btn"
-          title={forkIsTurnEnd ? 'Fork from here' : 'Fork from last completed turn'}
+          title={forkIsTurnEnd ? t('turn.forkHere') : t('turn.forkLastCompleted')}
           onClick={() => onForkTurn!(forkAnchorUuid!)}
         >
           <IconGitFork size={15} aria-hidden />
         </button>
       )}
       {showRewind && (
-        <button type="button" className="icon-btn" title="Rewind files to this turn" onClick={() => onRewindTurn!(anchors.userUuid!)}>
+        <button type="button" className="icon-btn" title={t('turn.rewind')} onClick={() => onRewindTurn!(anchors.userUuid!)}>
           <IconRotateCcw size={15} aria-hidden />
         </button>
       )}
       <span className="turn-tail-pills">
         {total > 0 && (
-          <span className="turn-tail-usage" ref={usageRef} tabIndex={0} aria-label="Turn usage details">
+          <span className="turn-tail-usage" ref={usageRef} tabIndex={0} aria-label={t('turn.usageDetails')}>
             <DatabaseGlyph />
           </span>
         )}
@@ -188,17 +191,17 @@ export function TurnTailRow({
           <HoverPopover triggerRef={usageRef} side="top" align="start">
             <div className="turn-tail-detail">
               <div className="turn-tail-detail-title">
-                <span>Turn usage</span>
+                <span>{t('turn.usage')}</span>
                 <span>{exact(total)}</span>
               </div>
               <dl>
-                {cacheHit != null && (<><dt>Cache hit</dt><dd>{cacheHit}%</dd></>)}
-                <dt>Uncached input</dt><dd>{exact(input)}</dd>
-                {typeof cacheRead === 'number' && (<><dt>Cache read</dt><dd>{exact(cacheRead)}</dd></>)}
-                {typeof cacheCreation === 'number' && (<><dt>Cache write</dt><dd>{exact(cacheCreation)}</dd></>)}
-                <dt>Output</dt><dd>{exact(output)}</dd>
-                {dur != null && (<><dt>Duration</dt><dd>{dur}</dd></>)}
-                {typeof msg.num_turns === 'number' && (<><dt>API round-trips</dt><dd>{msg.num_turns}</dd></>)}
+                {cacheHit != null && (<><dt>{t('turn.cacheHit')}</dt><dd>{cacheHit}%</dd></>)}
+                <dt>{t('turn.uncachedInput')}</dt><dd>{exact(input)}</dd>
+                {typeof cacheRead === 'number' && (<><dt>{t('turn.cacheRead')}</dt><dd>{exact(cacheRead)}</dd></>)}
+                {typeof cacheCreation === 'number' && (<><dt>{t('turn.cacheWrite')}</dt><dd>{exact(cacheCreation)}</dd></>)}
+                <dt>{t('turn.output')}</dt><dd>{exact(output)}</dd>
+                {dur != null && (<><dt>{t('turn.duration')}</dt><dd>{dur}</dd></>)}
+                {typeof msg.num_turns === 'number' && (<><dt>{t('turn.apiRoundTrips')}</dt><dd>{msg.num_turns}</dd></>)}
               </dl>
             </div>
           </HoverPopover>
@@ -207,7 +210,7 @@ export function TurnTailRow({
           <span
             className="turn-tail-ctx"
             tabIndex={0}
-            aria-label={`Context usage ${Math.round(ctx.percentage)} percent, ${exact(ctx.totalTokens)} of ${exact(ctx.maxTokens)} tokens`}
+            aria-label={t('turn.contextUsageAria', { pct: Math.round(ctx.percentage), total: exact(ctx.totalTokens), max: exact(ctx.maxTokens) })}
           >
             <span className="turn-tail-ctx-ring"><ContextGlyph percentage={ctx.percentage} /></span>
             {/* Mounted but collapsed at rest (max-width 0); hover animates it
@@ -219,10 +222,10 @@ export function TurnTailRow({
           </span>
         )}
         {localCommand && <span className="pill turn-tail-provenance">/{localCommand}</span>}
-        {resumeReason && <span className="pill turn-tail-provenance">resumed</span>}
+        {resumeReason && <span className="pill turn-tail-provenance">{t('turn.resumed')}</span>}
         {startupReason && (
-          <HoverHint label={STARTUP_FAILURE_LABELS[startupReason] ?? startupReason} side="top">
-            <span className="pill turn-tail-warn">startup failed</span>
+          <HoverHint label={STARTUP_FAILURE_LABELS[startupReason] ? t(STARTUP_FAILURE_LABELS[startupReason]) : startupReason} side="top">
+            <span className="pill turn-tail-warn">{t('turn.startupFailed')}</span>
           </HoverHint>
         )}
       </span>

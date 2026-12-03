@@ -112,6 +112,22 @@ export const zh = {
   'panel.marketplaceDesc': '浏览并从已注册的插件市场安装插件。',
   'panel.browsePlugins': '浏览插件',
 
+  // ── 工具页签 ──
+  'panel.tools.title': '内置工具面',
+  'panel.tools.desc': '限制本会话可见的内置工具。改动在下次清空会话或分叉时生效（spawn 阶段生效——SDK 没有对应运行时开关），会话被卸载并从磁盘重新接管后会重置。',
+  'panel.tools.toolsLabel': 'tools（逗号分隔，留空 = 默认）',
+  'panel.tools.allowedLabel': 'allowedTools（自动允许、不再询问）',
+  'panel.tools.disallowedLabel': 'disallowedTools（从上下文中移除）',
+  'panel.tools.aliasesLabel': 'toolAliases（JSON 对象，例如 { "Bash": "mcp__ws__bash" }）',
+  'panel.tools.configLabel': 'toolConfig（JSON 对象，例如 { "askUserQuestion": { "previewFormat": "html" } }）',
+  'panel.tools.save': '保存工具面',
+  'panel.tools.saving': '保存中…',
+  'panel.tools.aliasesInvalid': 'toolAliases 必须是 JSON 对象：{message}',
+  'panel.tools.configInvalid': 'toolConfig 必须是 JSON 对象：{message}',
+  'panel.tools.savedToast': '工具面已保存。将在下次清空会话或分叉时生效。',
+  'panel.tools.saveFailed': '无法保存工具面：{message}',
+
+  // ── MCP 服务器 ──
   'panel.mcp.title': 'MCP 服务器',
   'panel.mcp.manage': '管理',
   'panel.mcp.builtinTitle': '内置工具',

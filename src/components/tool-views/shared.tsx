@@ -15,6 +15,7 @@ import { fileResource } from '../../../shared/resource-address'
 import { useResourceLinkContext } from '../../resources/ResourceLinkContext'
 import type { ResourceParams } from '../../resources/tab-store'
 import { IconEye } from '../icons/ToolIcons'
+import { useT } from '../../i18n/useT'
 
 // Per-tool input view. Each view receives the raw tool_use input (loosely
 // type because SDK schemas drift) and falls back to formatJson internally
@@ -124,6 +125,7 @@ export function FilePathTitle({
   badge?: string
 }) {
   const { copied, title, onClick } = useCopyablePath(path)
+  const t = useT('transcript')
   const { dir, base } = splitFilePath(path)
   const shortDir = dir ? shortenDir(dir, 48) : ''
   return (
@@ -136,7 +138,7 @@ export function FilePathTitle({
       <span className="tool-card-filepath-base">{base || path}</span>
       {badge && <span className="tool-card-filepath-badge">{badge}</span>}
       {shortDir && <span className="tool-card-filepath-dir">{shortDir}</span>}
-      {copied && <span className="tool-card-filepath-copied copied-pop">copied</span>}
+      {copied && <span className="tool-card-filepath-copied copied-pop">{t('action.copied')}</span>}
     </button>
   )
 }

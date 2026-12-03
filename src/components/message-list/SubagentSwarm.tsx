@@ -34,6 +34,7 @@ import { useListSelection } from '../../hooks/useListSelection'
 import { useOutsideMouseDown } from '../../hooks/useOutsideMouseDown'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../../utils/mergedRef'
+import { useT } from '../../i18n/useT'
 import { useAnchorPosition } from '../../hooks/useAnchorPosition'
 import { PANEL_SELECTOR, markPortaledSurface } from '../../theme'
 import { ElapsedTimer } from '../ElapsedTimer'
@@ -106,6 +107,7 @@ export const SubagentSwarmPill = memo(function SubagentSwarmPill({
   const triggerRef = useRef<HTMLButtonElement>(null)
 
   const total = subagents.length
+  const t = useT('transcript')
   const waiting = useMemo(
     () => subagents.reduce((n, a) => (a.status === 'pending' ? n + 1 : n), 0),
     [subagents],
@@ -164,7 +166,7 @@ export const SubagentSwarmPill = memo(function SubagentSwarmPill({
         <span className="subagent-swarm-count">{pillLabel}</span>
         {waiting > 0 && running > 0 && (
           <span className="subagent-swarm-split" aria-hidden>
-            {waiting} waiting
+            {t('msg.waiting', { count: waiting })}
           </span>
         )}
         {startedAt != null && (

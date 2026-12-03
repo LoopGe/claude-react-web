@@ -10,6 +10,7 @@ import { formatJson } from '../../utils/format'
 import { truncate } from '../../utils/text'
 import { parseTaskId, resultText } from '../../utils/task-events'
 import type { ToolViewProps } from './shared'
+import { useT } from '../../i18n/useT'
 
 /**
  * Compact card for task-management tool calls. Both shapes share enough
@@ -36,6 +37,7 @@ export function TaskMutationView({ input, toolUseId, searchQuery, activeMatchIdx
     : null
   const taskInfo = useTaskInfo(taskIdRaw ?? undefined)
   const resultEntry = useToolResult(toolUseId)
+  const t = useT('transcript')
 
   if (!input || typeof input !== 'object') {
     return <div className="tool-input">{formatJson(input)}</div>
@@ -69,21 +71,21 @@ export function TaskMutationView({ input, toolUseId, searchQuery, activeMatchIdx
   const heading =
     subject ??
     (verb === 'create'
-      ? '(no subject)'
+      ? t('tool.noSubject')
       : idLabel
-        ? `Task #${idLabel}`
-        : '(no subject)')
+        ? t('tool.taskHeading', { id: idLabel })
+        : t('tool.noSubject'))
 
   const chips = (
     <>
-      <span className={`pill task-mutation-verb verb-${verb}`}>{verb}</span>
+      <span className={`pill task-mutation-verb verb-${verb}`}>{verb === 'create' ? t('tool.verbCreate') : t('tool.verbUpdate')}</span>
       {idLabel && !headingIsTaskIdFallback && <span className="task-mutation-id">#{idLabel}</span>}
       {status && (
-        <span className={`pill task-mutation-status status-${status}`} title={`Status: ${status}`}>
+        <span className={`pill task-mutation-status status-${status}`} title={t('tool.statusTitle', { status })}>
           {status}
         </span>
       )}
-      {owner && <span className="task-mutation-owner" title="Owner">@{owner}</span>}
+      {owner && <span className="task-mutation-owner" title={t('tool.ownerTitle')}>@{owner}</span>}
     </>
   )
 
@@ -104,12 +106,12 @@ export function TaskMutationView({ input, toolUseId, searchQuery, activeMatchIdx
             <div className="task-mutation-deps">
               {addBlocks?.length ? (
                 <span>
-                  blocks <code>{addBlocks.join(', ')}</code>
+                  {t('tool.blocks')} <code>{addBlocks.join(', ')}</code>
                 </span>
               ) : null}
               {addBlockedBy?.length ? (
                 <span>
-                  blocked by <code>{addBlockedBy.join(', ')}</code>
+                  {t('tool.blockedBy')} <code>{addBlockedBy.join(', ')}</code>
                 </span>
               ) : null}
             </div>

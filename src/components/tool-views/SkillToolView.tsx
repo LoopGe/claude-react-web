@@ -11,6 +11,7 @@ import { splitSkillName } from '../../session-store/normalize'
 import { formatJson } from '../../utils/format'
 import { truncate } from '../../utils/text'
 import type { ToolViewProps } from './shared'
+import { useT } from '../../i18n/useT'
 
 /**
  * Skill invocation. Input shape (loosely typed — the SDK schema drifts, so
@@ -34,6 +35,7 @@ import type { ToolViewProps } from './shared'
  * such a sidechain actually exists, so the ordinary case is untouched.
  */
 export function SkillToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
+  const t = useT('transcript')
   // Hook first — the early returns below are conditional, hooks can't be.
   const ctx = useSkillContext()
   const record = toolUseId ? ctx?.index.get(toolUseId) : undefined
@@ -60,7 +62,7 @@ export function SkillToolView({ input, toolUseId, searchQuery, activeMatchIdx }:
   const isRunning = record?.status === 'running'
 
   const chips = namespace ? (
-    <span className="pill tool-chip tool-chip-accent" title="Skill namespace">{namespace}</span>
+    <span className="pill tool-chip tool-chip-accent" title={t('tool.skillNamespace')}>{namespace}</span>
   ) : null
 
   return (
@@ -70,7 +72,7 @@ export function SkillToolView({ input, toolUseId, searchQuery, activeMatchIdx }:
       chips={chips}
       toolUseId={toolUseId}
       copyValue={() => raw}
-      copyLabel="Copy skill name"
+      copyLabel={t('copy.skillName')}
       className="tool-card-skill"
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
@@ -87,13 +89,13 @@ export function SkillToolView({ input, toolUseId, searchQuery, activeMatchIdx }:
           className="skill-tool-fork"
           onClick={() => ctx?.open(toolUseId)}
           disabled={!ctx}
-          title={`Open the forked execution — ${skillName || raw}`}
+          title={t('tool.openForkedExecution', { name: skillName || raw })}
         >
           <span className="skill-tool-fork-marker" aria-hidden><IconChevronRight size={12} /></span>
-          <span className="skill-tool-fork-label">forked execution</span>
+          <span className="skill-tool-fork-label">{t('tool.forkedExecution')}</span>
           <span className="skill-tool-fork-meta">
-            {childCalls.length} call{childCalls.length === 1 ? '' : 's'}
-            {agentCount > 0 && ` · ${agentCount} agent${agentCount === 1 ? '' : 's'}`}
+            {t.plural('tool.childCalls', childCalls.length)}
+            {agentCount > 0 && ` · ${t.plural('tool.childAgents', agentCount)}`}
           </span>
           <ElapsedTimer
             startedAt={record?.startedAt}

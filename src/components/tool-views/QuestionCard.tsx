@@ -19,6 +19,7 @@ import {
 } from '../icons/ToolIcons'
 import type { QuestionAnswerEntry } from '../../utils/question-answers'
 import type { QuestionSpec } from '../../types'
+import { useT } from '../../i18n/useT'
 
 type QuestionCardStatus = 'pending' | 'answered' | 'skipped' | 'clarified'
 
@@ -54,6 +55,7 @@ export const QuestionCard = memo(function QuestionCard({
     : []
   const answers = useQuestionAnswers(toolUseId)
   const { minimizedToolUseIds, onReopen } = useReopenQuestion()
+  const t = useT('transcript')
 
   const status: QuestionCardStatus = (() => {
     if (!answers || answers.length === 0) return 'pending'
@@ -65,16 +67,20 @@ export const QuestionCard = memo(function QuestionCard({
   const isMinimized = status === 'pending' && !!toolUseId && minimizedToolUseIds.has(toolUseId)
   const statusLabel =
     status === 'pending'
-      ? 'Pending answer'
-      : status.charAt(0).toUpperCase() + status.slice(1)
+      ? t('question.statusPending')
+      : status === 'answered'
+        ? t('question.statusAnswered')
+        : status === 'skipped'
+          ? t('question.statusSkipped')
+          : t('question.statusClarified')
   const statusTitle =
     status === 'answered'
-      ? 'You answered - Claude received your selections.'
+      ? t('question.titleAnswered')
       : status === 'skipped'
-        ? 'You skipped every question - Claude is continuing without guidance.'
+        ? t('question.titleSkipped')
         : status === 'clarified'
-          ? 'You sent context or a follow-up instead of selecting an answer.'
-          : 'Pending your answer.'
+          ? t('question.titleClarified')
+          : t('question.titlePending')
   // `key` forces a remount when status flips so the default-open state
   // re-applies; same trick PlanCard uses.
   const defaultOpen = status === 'pending'
@@ -93,7 +99,7 @@ export const QuestionCard = memo(function QuestionCard({
             <IconMessageQuestion size={14} />
           </span>
           <span className="question-inline-title decision-card-title">
-            {questions.length === 1 ? 'Question for you' : `${questions.length} questions for you`}
+            {t.plural('question.titleCount', questions.length)}
           </span>
           <span className={`question-inline-status decision-card-status ${status}`} title={statusTitle}>
             {statusLabel}
@@ -109,9 +115,9 @@ export const QuestionCard = memo(function QuestionCard({
                 e.stopPropagation()
                 onReopen(toolUseId)
               }}
-              title="Reopen question dialog"
+              title={t('question.reopen')}
             >
-              Answer questions
+              {t('question.answer')}
             </button>
           )}
         </div>
@@ -119,7 +125,7 @@ export const QuestionCard = memo(function QuestionCard({
       contentClassName="question-inline-body"
     >
       {questions.length === 0 ? (
-        <div className="question-inline-empty">(no questions in tool input)</div>
+        <div className="question-inline-empty">{t('question.noneInInput')}</div>
       ) : (
         questions.map((q, i) => (
           <QuestionItemView
@@ -147,6 +153,7 @@ function QuestionItemView({
   status: QuestionCardStatus
 }) {
   const isMulti = question.multiSelect === true
+  const t = useT('transcript')
   // Build the selected-set from the answer payload so we can highlight
   // the user's pick(s). For single-select string answers we wrap into
   // a one-element set; multi-select arrays go in directly.
@@ -172,9 +179,9 @@ function QuestionItemView({
     <div className={`question-inline-item ${skipped ? 'skipped' : ''}`}>
       <div className="question-inline-item-header">
         {question.header && <span className="pill question-chip">{question.header}</span>}
-        <span className="question-index">Q{index + 1}</span>
-        {isMulti && <span className="question-mode">multi-select</span>}
-        {skipped && <span className="question-inline-skipped-badge">Skipped</span>}
+        <span className="question-index">{t('question.index', { index: index + 1 })}</span>
+        {isMulti && <span className="question-mode">{t('question.multiSelect')}</span>}
+        {skipped && <span className="question-inline-skipped-badge">{t('question.skipped')}</span>}
       </div>
       <div className="question-text">{question.question}</div>
       <ul className="question-inline-options">
@@ -207,7 +214,7 @@ function QuestionItemView({
             </span>
             <div className="question-inline-option-body">
               <div className="question-inline-option-label">
-                {custom} <span className="question-inline-option-custom-tag">(custom)</span>
+                {custom} <span className="question-inline-option-custom-tag">{t('question.custom')}</span>
               </div>
             </div>
           </li>

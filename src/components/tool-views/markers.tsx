@@ -6,6 +6,7 @@
 // Extracted from ToolUseBlock.tsx for modularity.
 
 import { IconClipboardList, IconGitBranch } from '../icons/ToolIcons'
+import { useT } from '../../i18n/useT'
 
 // ---------------------------------------------------------------------------
 // EnterPlanMode
@@ -19,13 +20,14 @@ import { IconClipboardList, IconGitBranch } from '../icons/ToolIcons'
  * shows the mode transition without the noise of an empty Plan proposal card.
  */
 export function EnterPlanModeMarker() {
+  const t = useT('transcript')
   return (
-    <div className="enter-plan-marker" role="note" aria-label="Claude entered plan mode">
+    <div className="enter-plan-marker" role="note" aria-label={t('tool.enterPlanAria')}>
       <span className="enter-plan-marker-icon" aria-hidden>
         <IconClipboardList size={13} />
       </span>
-      <span className="enter-plan-marker-label">Entered plan mode</span>
-      <span className="enter-plan-marker-sub truncate">Claude is planning before acting</span>
+      <span className="enter-plan-marker-label">{t('tool.enterPlan')}</span>
+      <span className="enter-plan-marker-sub truncate">{t('tool.enterPlanSub')}</span>
     </div>
   )
 }
@@ -37,10 +39,11 @@ export function EnterPlanModeMarker() {
  *  EnterWorktree: shows the worktree name (new) or path basename (switch).
  *  ExitWorktree: shows the action (kept on disk / removed). */
 export function WorktreeMarker({ input, action }: { input?: Record<string, unknown>; action: 'enter' | 'exit' }) {
+  const t = useT('transcript')
   if (action === 'enter') {
     const name = typeof input?.name === 'string' ? input.name : null
     const path = typeof input?.path === 'string' ? input.path : null
-    const label = path && !name ? 'Switched to worktree' : 'Entered worktree'
+    const label = path && !name ? t('tool.switchedWorktree') : t('tool.enteredWorktree')
     const detail = name ?? (path ? path.split(/[/\\]/).filter(Boolean).pop() : null)
     return (
       <div className="worktree-marker" role="note" aria-label={label}>
@@ -58,15 +61,15 @@ export function WorktreeMarker({ input, action }: { input?: Record<string, unkno
   }
   // exit
   const act =
-    input?.action === 'remove' ? 'removed'
-    : input?.action === 'keep' ? 'kept on disk'
-    : 'exited'
+    input?.action === 'remove' ? t('tool.worktreeRemoved')
+    : input?.action === 'keep' ? t('tool.worktreeKept')
+    : t('tool.worktreeExited')
   return (
-    <div className="worktree-marker" role="note" aria-label="Exited worktree">
+    <div className="worktree-marker" role="note" aria-label={t('tool.exitedWorktree')}>
       <span className="worktree-marker-icon" aria-hidden>
         <IconGitBranch size={13} />
       </span>
-      <span className="worktree-marker-label">Exited worktree</span>
+      <span className="worktree-marker-label">{t('tool.exitedWorktree')}</span>
       <span className="worktree-marker-sub truncate">{act}</span>
     </div>
   )

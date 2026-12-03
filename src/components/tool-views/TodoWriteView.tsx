@@ -7,8 +7,10 @@ import { ToolCard } from '../ToolCard'
 import { IconCheck, IconCircle, IconCircleDot, IconListTodo } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import type { ToolViewProps } from './shared'
+import { useT } from '../../i18n/useT'
 
 export function TodoWriteView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
+  const t = useT('transcript')
   if (!input || !Array.isArray(input.todos)) {
     return <div className="tool-input">{formatJson(input)}</div>
   }
@@ -24,19 +26,19 @@ export function TodoWriteView({ input, toolUseId, searchQuery, activeMatchIdx }:
   }
   const chips: ReactNode[] = []
   if (counts.in_progress > 0) chips.push(
-    <span key="ip" className="pill tool-chip tool-chip-accent">{counts.in_progress} active</span>,
+    <span key="ip" className="pill tool-chip tool-chip-accent">{t('tool.activeCount', { count: counts.in_progress })}</span>,
   )
   if (counts.pending > 0) chips.push(
-    <span key="p" className="pill tool-chip">{counts.pending} pending</span>,
+    <span key="p" className="pill tool-chip">{t('tool.pendingCount', { count: counts.pending })}</span>,
   )
   if (counts.completed > 0) chips.push(
-    <span key="c" className="pill tool-chip tool-chip-success">{counts.completed} done</span>,
+    <span key="c" className="pill tool-chip tool-chip-success">{t('tool.doneCount', { count: counts.completed })}</span>,
   )
 
   return (
     <ToolCard
       icon={<IconListTodo />}
-      title="Todo list"
+      title={t('tool.todoTitle')}
       chips={<>{chips}</>}
       toolUseId={toolUseId}
       className="tool-card-todo"

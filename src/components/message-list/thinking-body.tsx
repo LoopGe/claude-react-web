@@ -23,6 +23,7 @@ import { useOptionalSessionField } from '../../session-store/selectors'
 import { useStickToBottom, syncScrollState } from '../../hooks/useStickToBottom'
 import { DraftBlocks } from './draft-body'
 import { thinkingPreviewText } from './thinking-preview'
+import { useT } from '../../i18n/useT'
 
 /** The three modes the body renders in. Frozen precedence (below) is real
  *  behavior, not just a prop-shape rule: a frozen row stays in the transcript
@@ -83,6 +84,7 @@ export const ThinkingBody = memo(function ThinkingBody(props: ThinkingBodyProps)
   // The summary hides the preview while open; computing it only when it is
   // displayed keeps the 80ms stream off a whole-accumulator regex.
   const preview = open ? '' : thinkingPreviewText(text)
+  const t = useT('transcript')
   return (
     <AnimatedDetails
       className="thinking-details"
@@ -95,7 +97,7 @@ export const ThinkingBody = memo(function ThinkingBody(props: ThinkingBodyProps)
       nativeSnapHeight={live}
       summary={(
         <>
-          <span className="thinking-label">thinking</span>
+          <span className="thinking-label">{t('msg.thinking')}</span>
           <span className="thinking-preview">{preview}</span>
         </>
       )}

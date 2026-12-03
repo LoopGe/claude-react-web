@@ -13,6 +13,7 @@ import { useEditDiffInfo, type EditAnchor } from '../../hooks/useEditDiffInfo'
 import { AnimatedDetails } from '../AnimatedCollapse'
 import { CopyButton, ToolCard, ToolResultSection, ToolStatusBadge } from '../ToolCard'
 import { useToolResult } from '../../hooks/usePlanStatus'
+import { useT } from '../../i18n/useT'
 import { useEnterOnArrival } from '../../hooks/useEnterOnArrival'
 import { useReopenQuestion } from '../../hooks/useReopenQuestion'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
@@ -33,6 +34,7 @@ import { countDiffDelta, countHunkDelta, DiffChunk, ExpandableDiff, locateActive
 // ---------------------------------------------------------------------------
 
 export const EditToolView = memo(function EditToolView({ input, toolUseId, searchQuery, activeMatchIdx, diffActiveMatchIdx }: ToolViewProps) {
+  const t = useT('transcript')
   // Hooks must run before the early return below, so derive editList /
   // filePath via useMemo and resolve start lines unconditionally.
   const cwd = useSessionCwd()
@@ -142,10 +144,10 @@ export const EditToolView = memo(function EditToolView({ input, toolUseId, searc
     return (
       <ToolCard
         icon={<IconFileCode />}
-        title="edit"
+        title={t('edit.title')}
         toolUseId={toolUseId}
         copyValue={copyValue}
-        copyLabel="Copy edit"
+        copyLabel={t('edit.copyEdit')}
         className="tool-card-diff"
         searchQuery={searchQuery}
         activeMatchIdx={activeMatchIdx}
@@ -189,6 +191,7 @@ function EditFileCard({ path, editList, diffInfos, delta, copyValue, toolUseId, 
   activeMatchIdx?: number
   activeEdit: { segment: number; local: number } | null
 }) {
+  const t = useT('transcript')
   const { absPath } = useCopyablePath(path)
   const { base } = splitFilePath(path)
   const result = useToolResult(toolUseId)
@@ -204,9 +207,9 @@ function EditFileCard({ path, editList, diffInfos, delta, copyValue, toolUseId, 
       <span className="diff-stat diff-stat-del">−{delta.del}</span>
       {' '}
       <span className="diff-stat diff-stat-add">+{delta.add}</span>
-      {editList.length > 1 && <> · {editList.length} edits</>}
+      {editList.length > 1 && <> · {t.plural('edit.edits', editList.length)}</>}
       {' · '}
-      {delta.del + delta.add > 0 ? 'view changes' : 'no change'}
+      {delta.del + delta.add > 0 ? t('edit.viewChanges') : t('edit.noChange')}
     </>
   )
 
@@ -226,7 +229,7 @@ function EditFileCard({ path, editList, diffInfos, delta, copyValue, toolUseId, 
             {/* The summary's click toggles the fold — the actions must not. */}
             <span className="tool-card-actions" onClick={(e) => e.stopPropagation()}>
               {toolUseId && <ToolStatusBadge toolUseId={toolUseId} />}
-              <CopyButton getValue={copyValue} label="Copy edit" />
+              <CopyButton getValue={copyValue} label={t('edit.copyEdit')} />
               <PreviewOpenButton path={path} />
             </span>
           </span>
@@ -394,23 +397,25 @@ function WriteRawView({ input, toolUseId, searchQuery, activeMatchIdx }: {
  *  same chip in its actions cluster; the Write card owns its innards, so
  *  it mirrors that behaviour here. Renders nothing otherwise. */
 function WriteReopenRow({ toolUseId }: { toolUseId?: string }) {
+  const t = useT('transcript')
   const { minimizedPermissionToolUseIds, onReopenPermission } = useReopenQuestion()
   if (!toolUseId || !minimizedPermissionToolUseIds.has(toolUseId)) return null
   return (
     <div className="file-card-reopen">
       <button type="button" className="tool-card-perm-reopen" onClick={() => onReopenPermission(toolUseId)}>
-        Review permission
+        {t('edit.reviewPermission')}
       </button>
     </div>
   )
 }
 
 const FileSizeLine = memo(function FileSizeLine({ content }: { content: string }) {
+  const t = useT('transcript')
   const lines = content.split('\n').length
   const bytes = new TextEncoder().encode(content).length
   return (
     <span className="file-card-sub">
-      {lines} line{lines === 1 ? '' : 's'} · {formatBytes(bytes)}
+      {t.plural('edit.lineCount', lines)} · {formatBytes(bytes)}
     </span>
   )
 })
@@ -429,6 +434,7 @@ const FileSizeLine = memo(function FileSizeLine({ content }: { content: string }
  *                           "(cell deleted)" instead of a diff.
  */
 export function NotebookEditToolView({ input, toolUseId, searchQuery, activeMatchIdx, diffActiveMatchIdx }: ToolViewProps) {
+  const t = useT('transcript')
   if (!input || typeof input !== 'object') {
     return <div className="tool-input">{formatJson(input)}</div>
   }
@@ -449,9 +455,9 @@ export function NotebookEditToolView({ input, toolUseId, searchQuery, activeMatc
       <span className={`pill tool-chip tool-chip-${editMode === 'delete' ? 'danger' : 'accent'}`}>
         {editMode}
       </span>
-      {cellId && <span className="pill tool-chip">cell {cellId}</span>}
+      {cellId && <span className="pill tool-chip">{t('edit.cellChip', { id: cellId })}</span>}
       {cellType && <span className="pill tool-chip">{cellType}</span>}
-      {!isDelete && <span className="pill tool-chip">{totalLines} line{totalLines === 1 ? '' : 's'}</span>}
+      {!isDelete && <span className="pill tool-chip">{t.plural('edit.lineCount', totalLines)}</span>}
     </>
   )
 
@@ -463,14 +469,14 @@ export function NotebookEditToolView({ input, toolUseId, searchQuery, activeMatc
       chips={chips}
       toolUseId={toolUseId}
       copyValue={isDelete ? undefined : () => newSource}
-      copyLabel="Copy cell content"
+      copyLabel={t('edit.copyCellContent')}
       className="tool-card-diff"
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
     >
       {isDelete ? (
         <div className="notebook-edit-deleted">
-          <IconAlertCircle size={12} /> cell deleted
+          <IconAlertCircle size={12} /> {t('edit.cellDeleted')}
         </div>
       ) : (
         <div className="diff-block-inner">

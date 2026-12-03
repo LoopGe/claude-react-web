@@ -7,6 +7,7 @@
 
 import { memo, useMemo, type ReactNode } from 'react'
 import { AnimatedDetails } from '../AnimatedCollapse'
+import { useT } from '../../i18n/useT'
 import type { EditDiffHunk, EditDiffInfo } from '../../hooks/useEditDiffInfo'
 import { detectLanguage } from '../../utils/file-display'
 import { highlightLineHast } from '../../utils/diff-highlight'
@@ -360,6 +361,7 @@ export const ExpandableDiff = memo(function ExpandableDiff({
   activeMatchIdx?: number
 }) {
   const language = filePath ? detectLangSafe(filePath) : null
+  const t = useT('transcript')
   const total = lines.length
   // Pure additions (Write / NotebookEdit) → single new-file line-number
   // column, no old column.
@@ -418,7 +420,7 @@ export const ExpandableDiff = memo(function ExpandableDiff({
         open={q ? true : undefined}
         summary={(
           <span className="diff-truncation-summary">
-            ... show {total - MAX_PREVIEW_LINES} more line{total - MAX_PREVIEW_LINES === 1 ? '' : 's'} ({total} total)
+            {t.plural('diff.moreLines', total - MAX_PREVIEW_LINES, { total })}
           </span>
         )}
       >

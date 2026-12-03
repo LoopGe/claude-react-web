@@ -42,6 +42,7 @@ import { useRevealClass } from '../../hooks/useRevealClass'
 import { BlockView } from './blocks'
 import { MonitorEventView } from './views/frame-views'
 import { useToolStatuses, useToolResults } from '../../hooks/usePlanStatus'
+import { useT } from '../../i18n/useT'
 import { groupMayMatchSearch, summarizeToolGroup } from './tool-grouping'
 import { memberBlockOrdinals } from './search-addressing'
 import { extractToolUseId, getBlocks } from '../../session-store/normalize'
@@ -514,10 +515,11 @@ function ToolGroupCardInner({
     )
   }
 
+  const t = useT('transcript')
   const badge = summary.anyRunning ? (
-    <HoverHint label="A tool in this group is still running." side="top">
+    <HoverHint label={t('msg.groupRunningHint')} side="top">
       <span className="tool-status-slot">
-        <span className="tool-status tool-status-running" aria-label="Tool group status: running">
+        <span className="tool-status tool-status-running" aria-label={t('msg.groupRunningAria')}>
           <IconLoader size={12} />
         </span>
       </span>
@@ -525,12 +527,12 @@ function ToolGroupCardInner({
   ) : summary.anyError ? (
     // Clickable: knowing the group failed is only half an answer when the body
     // holds a dozen cards. This takes the user to the one that did.
-    <HoverHint label="A tool in this group failed — show it." side="top">
+    <HoverHint label={t('msg.groupFailedHint')} side="top">
       <span className="tool-status-slot">
         <button
           type="button"
           className="tool-status tool-status-error tool-group-failed-jump"
-          aria-label="Show the tool call that failed"
+          aria-label={t('msg.groupFailedAria')}
           onClick={revealFirstError}
         >
           <IconAlertCircle size={12} />

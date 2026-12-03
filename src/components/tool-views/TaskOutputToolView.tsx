@@ -7,6 +7,7 @@ import { IconDownload } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import { truncate } from '../../utils/text'
 import type { ToolViewProps } from './shared'
+import { useT } from '../../i18n/useT'
 
 /**
  * Retrieve output from a background task/agent. Input shape (loosely typed):
@@ -24,6 +25,7 @@ import type { ToolViewProps } from './shared'
  * to scan for — is buried.
  */
 export function TaskOutputToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
+  const t = useT('transcript')
   if (!input || typeof input !== 'object') {
     return <div className="tool-input">{formatJson(input)}</div>
   }
@@ -46,8 +48,8 @@ export function TaskOutputToolView({ input, toolUseId, searchQuery, activeMatchI
 
   const chips = (
     <>
-      {block === true && <span className="pill tool-chip tool-chip-accent">blocking</span>}
-      {block === false && <span className="pill tool-chip">non-blocking</span>}
+      {block === true && <span className="pill tool-chip tool-chip-accent">{t('tool.blocking')}</span>}
+      {block === false && <span className="pill tool-chip">{t('tool.nonBlocking')}</span>}
       {timeoutChip}
     </>
   )

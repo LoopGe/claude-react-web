@@ -8,6 +8,8 @@ export const zh = {
   'action.delete': '删除',
   'action.save': '保存',
   'action.retry': '重试',
+  'action.copy': '复制',
+  'action.copied': '已复制',
 
   'state.loading': '加载中…',
   'state.failed': '失败',

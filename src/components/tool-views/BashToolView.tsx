@@ -11,6 +11,7 @@ import { AnimatedDetails } from '../AnimatedCollapse'
 import { IconTerminal } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import type { ToolViewProps } from './shared'
+import { useT } from '../../i18n/useT'
 
 const BASH_FOLD_THRESHOLD = 240
 const BASH_PREVIEW_LINES = 3
@@ -30,6 +31,7 @@ const BASH_SINGLE_LINE_PREVIEW = 200
  * at a glance when both tools appear in the same transcript.
  */
 export const BashToolView = memo(function BashToolView({ input, toolName, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
+  const t = useT('transcript')
   // Hook first (before the early return below) — the session-level
   // background action from the BackgroundTool context.
   const backgroundTool = useBackgroundTool()
@@ -53,9 +55,9 @@ export const BashToolView = memo(function BashToolView({ input, toolName, toolUs
 
   const chips = (
     <>
-      {inBackground && <span className="pill tool-chip tool-chip-accent">background</span>}
+      {inBackground && <span className="pill tool-chip tool-chip-accent">{t('tool.background')}</span>}
       {timeoutMs != null && (
-        <span className="pill tool-chip" title="Timeout in milliseconds">
+        <span className="pill tool-chip" title={t('tool.timeoutHint')}>
           {formatBashTimeout(timeoutMs)}
         </span>
       )}
@@ -80,7 +82,7 @@ export const BashToolView = memo(function BashToolView({ input, toolName, toolUs
       chips={chips}
       toolUseId={toolUseId}
       copyValue={() => command}
-      copyLabel="Copy command"
+      copyLabel={t('copy.command')}
       // Per-card background action: only a FOREGROUND shell command is
       // backgroundable (`run_in_background: true` already detached at spawn)
       // and only when the parent wired the session action in. ToolCard

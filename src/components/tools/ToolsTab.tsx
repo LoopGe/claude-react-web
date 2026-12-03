@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import type { SessionToolProfile } from '../../../shared/tool-profile'
 import { api } from '../../hooks/useApi'
 import { useToast } from '../../hooks/useToast'
+import { useT } from '../../i18n/useT'
+import { TOOLS_ALLOWED_PLACEHOLDER, TOOLS_DISALLOWED_PLACEHOLDER } from '../settings/settings-copy'
 
 /** First-party built-in tools a session can enable / allow / disallow. The
  *  list is illustrative — unknown names are forwarded to the SDK verbatim. */
@@ -35,6 +37,7 @@ interface Props {
  *  editor would silently drop rules it didn't know about. */
 export default function ToolsTab({ sessionId }: Props) {
   const toast = useToast()
+  const t = useT('settingsPanel')
   const [tools, setTools] = useState('')
   const [allowed, setAllowed] = useState('')
   const [disallowed, setDisallowed] = useState('')
@@ -74,7 +77,7 @@ export default function ToolsTab({ sessionId }: Props) {
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('must be a JSON object')
         profile.toolAliases = parsed as Record<string, string>
       } catch (e) {
-        toast.error(`toolAliases must be a JSON object: ${(e as Error).message}`)
+        toast.error(t('panel.tools.aliasesInvalid', { message: (e as Error).message }))
         return
       }
     }
@@ -84,16 +87,16 @@ export default function ToolsTab({ sessionId }: Props) {
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('must be a JSON object')
         profile.toolConfig = parsed as Record<string, unknown>
       } catch (e) {
-        toast.error(`toolConfig must be a JSON object: ${(e as Error).message}`)
+        toast.error(t('panel.tools.configInvalid', { message: (e as Error).message }))
         return
       }
     }
     setSaving(true)
     try {
       await api.put<{ session: unknown }>(`/sessions/${sessionId}/tool-profile`, { toolProfile: profile })
-      toast.success('Tool surface saved. It applies the next time this session is cleared or forked.')
+      toast.success(t('panel.tools.savedToast'))
     } catch (e) {
-      toast.error(`Couldn't save tool surface: ${(e as Error).message}`)
+      toast.error(t('panel.tools.saveFailed', { message: (e as Error).message }))
     } finally {
       setSaving(false)
     }
@@ -103,26 +106,24 @@ export default function ToolsTab({ sessionId }: Props) {
     <div className="settings-stack">
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Built-in tool surface</h4>
+          <h4>{t('panel.tools.title')}</h4>
           <span className="settings-group-desc">
-            Restrict which built-in tools this session sees. Applies the next time this session is
-            cleared or forked (spawn-time — the SDK has no runtime setting for it), and resets if the
-            session is unloaded and re-adopted from disk.
+            {t('panel.tools.desc')}
           </span>
         </div>
         <div className="settings-group-body tools-tab">
-          <label className="field-label">tools (comma-separated, empty = default)</label>
+          <label className="field-label">{t('panel.tools.toolsLabel')}</label>
           <input value={tools} onChange={(e) => setTools(e.target.value)} placeholder={BUILTIN_TOOLS.join(', ')} />
-          <label className="field-label">allowedTools (auto-allow without prompting)</label>
-          <input value={allowed} onChange={(e) => setAllowed(e.target.value)} placeholder="Edit, Read" />
-          <label className="field-label">disallowedTools (removed from context)</label>
-          <input value={disallowed} onChange={(e) => setDisallowed(e.target.value)} placeholder="WebFetch" />
-          <label className="field-label">toolAliases (JSON object, e.g. {"{ \"Bash\": \"mcp__ws__bash\" }"})</label>
+          <label className="field-label">{t('panel.tools.allowedLabel')}</label>
+          <input value={allowed} onChange={(e) => setAllowed(e.target.value)} placeholder={TOOLS_ALLOWED_PLACEHOLDER} />
+          <label className="field-label">{t('panel.tools.disallowedLabel')}</label>
+          <input value={disallowed} onChange={(e) => setDisallowed(e.target.value)} placeholder={TOOLS_DISALLOWED_PLACEHOLDER} />
+          <label className="field-label">{t('panel.tools.aliasesLabel')}</label>
           <textarea value={aliases} onChange={(e) => setAliases(e.target.value)} rows={3} />
-          <label className="field-label">toolConfig (JSON object, e.g. {"{ \"askUserQuestion\": { \"previewFormat\": \"html\" } }"})</label>
+          <label className="field-label">{t('panel.tools.configLabel')}</label>
           <textarea value={config} onChange={(e) => setConfig(e.target.value)} rows={3} />
           <button className="btn btn-sm" onClick={() => void saveProfile()} disabled={saving}>
-            {saving ? 'Saving…' : 'Save tool surface'}
+            {saving ? t('panel.tools.saving') : t('panel.tools.save')}
           </button>
         </div>
       </section>

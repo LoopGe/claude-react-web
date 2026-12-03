@@ -9,6 +9,7 @@ import { IconSearch } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import type { ToolViewProps } from './shared'
 import { CopyablePathChip } from './shared'
+import { useT } from '../../i18n/useT'
 
 /**
  * Pattern in quotes (the most important bit visually) plus modifier chips
@@ -16,6 +17,7 @@ import { CopyablePathChip } from './shared'
  * mirrors how a human reads `rg "pattern" --glob='*.tsx' src/`.
  */
 export const GrepToolView = memo(function GrepToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
+  const t = useT('transcript')
   if (!input || typeof input !== 'object') {
     return <div className="tool-input">{formatJson(input)}</div>
   }
@@ -45,13 +47,13 @@ export const GrepToolView = memo(function GrepToolView({ input, toolUseId, searc
         <span className="pill tool-chip">{outputMode}</span>
       )}
       {caseInsensitive && (
-        <HoverHint label="Case insensitive" side="top">
-          <span className="pill tool-chip">-i</span>
+        <HoverHint label={t('tool.caseInsensitive')} side="top">
+          <span className="pill tool-chip">{'-i'}</span>
         </HoverHint>
       )}
       {multiline && (
-        <HoverHint label="Multiline mode" side="top">
-          <span className="pill tool-chip">multiline</span>
+        <HoverHint label={t('tool.multilineMode')} side="top">
+          <span className="pill tool-chip">{t('tool.multiline')}</span>
         </HoverHint>
       )}
       {context != null
@@ -63,18 +65,18 @@ export const GrepToolView = memo(function GrepToolView({ input, toolUseId, searc
               {after != null ? `-A${after}` : ''}
             </span>
           )}
-      {headLimit != null && <span className="pill tool-chip">head:{headLimit}</span>}
+      {headLimit != null && <span className="pill tool-chip">{t('tool.headLimit', { limit: headLimit })}</span>}
     </>
   )
 
   return (
     <ToolCard
       icon={<IconSearch />}
-      title={<code className="grep-tool-pattern">&ldquo;{pattern}&rdquo;</code>}
+      title={<code className="grep-tool-pattern">{t('msg.quotedText', { text: pattern })}</code>}
       chips={chips}
       toolUseId={toolUseId}
       copyValue={() => pattern}
-      copyLabel="Copy pattern"
+      copyLabel={t('copy.pattern')}
       className="tool-card-grep"
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}

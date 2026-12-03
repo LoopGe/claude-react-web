@@ -7,6 +7,8 @@
 //
 // Split out of MessageList so the container is readable; no logic changed.
 
+import { useT } from '../../../i18n/useT'
+import type { TranscriptKey } from '../../../../shared/i18n/dictionaries/en/transcript'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Markdown } from '../../Markdown'
 import { AnsiText } from '../../AnsiText'
@@ -40,6 +42,7 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
   searchQuery?: string
   activeMatchInItem?: number
 }) {
+  const t = useT('transcript')
   const command = extractTag(text, 'bash-input') ?? ''
   // Same fold shape as BashToolView: long/multiline commands collapse to a
   // preview title + a "show full command" details body.
@@ -105,25 +108,25 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
       }
       chips={exitCode !== null ? (
         <span className={`pill bash-msg-exit ${ok ? 'ok' : 'err'}`}>
-          {timedOut ? 'timeout' : interrupted ? 'interrupted' : `exit ${exitCode}`}
+          {timedOut ? t('msg.timeout') : interrupted ? t('msg.interrupted') : t('msg.exitCode', { code: exitCode })}
         </span>
       ) : undefined}
       status={status}
       actions={running && onAbort ? (
-        <HoverHint label="Stop command (Ctrl+C)" side="top">
+        <HoverHint label={t('msg.stopHint')} side="top">
           <button
             type="button"
             className="action-btn bash-msg-abort"
             onClick={onAbort}
-            aria-label="Stop command"
+            aria-label={t('msg.stopAria')}
           >
             <IconSquare size={11} />
-            <span>Stop</span>
+            <span>{t('msg.stop')}</span>
           </button>
         </HoverHint>
       ) : undefined}
       copyValue={() => command}
-      copyLabel="Copy command"
+      copyLabel={t('copy.command')}
       className="tool-card-bash tool-card-bash-msg"
     >
       {(tooLong || stdout || stderr || running) ? (
@@ -143,22 +146,22 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
             </AnimatedDetails>
           )}
           {running ? (
-            <span className="bash-msg-pending-text">Running…</span>
+            <span className="bash-msg-pending-text">{t('msg.running')}</span>
           ) : (
             <>
               {stdout && (
                 <div className="bash-msg-out bash-msg-out--stdout">
-                  <span className="bash-msg-out-label">stdout</span>
+                  <span className="bash-msg-out-label">{t('msg.stdout')}</span>
                   <pre className="bash-msg-pre"><AnsiText text={stdout} searchQuery={searchQuery} activeMatchIdx={stdoutActiveIdx} /></pre>
                 </div>
               )}
               {stderr && (
                 <div className="bash-msg-out bash-msg-out--stderr">
-                  <span className="bash-msg-out-label">stderr</span>
+                  <span className="bash-msg-out-label">{t('msg.stderr')}</span>
                   <pre className="bash-msg-pre"><AnsiText text={stderr} searchQuery={searchQuery} activeMatchIdx={stderrActiveIdx} /></pre>
                 </div>
               )}
-              {truncated && <div className="bash-msg-truncated">output truncated</div>}
+              {truncated && <div className="bash-msg-truncated">{t('msg.outputTruncated')}</div>}
             </>
           )}
         </div>
@@ -189,6 +192,7 @@ export function RecapCard({ msg, summaryText, boundary, searchQuery, activeMatch
   searchQuery?: string
   activeMatchIdx?: number
 }) {
+  const t = useT('transcript')
   // The metadata lives on the boundary frame; when the summary frame
   // renders the fused card, MessageView hands the boundary in explicitly.
   const msgShape = (boundary ?? msg) as { handoff?: boolean; compact_metadata?: {
@@ -204,25 +208,25 @@ export function RecapCard({ msg, summaryText, boundary, searchQuery, activeMatch
   const pre = typeof meta.pre_tokens === 'number' ? meta.pre_tokens : undefined
   const post = typeof meta.post_tokens === 'number' ? meta.post_tokens : undefined
   const trigger = meta.trigger === 'manual' ? 'manual' : 'auto'
-  const title = handoff ? 'Handoff' : `Recap (${trigger})`
+  const title = handoff ? t('recap.handoff') : trigger === 'manual' ? t('recap.manual') : t('recap.auto')
   const hasPair = pre !== undefined && pre > 0 && post !== undefined
   const chips = (
     <>
       {hasPair && (
-        <span className="pill tool-chip" title="Context tokens before → after compaction">
+        <span className="pill tool-chip" title={t('recap.beforeAfterTitle')}>
           {formatTokens(pre)} → {formatTokens(post)}
         </span>
       )}
       {handoff && pre !== undefined && pre > 0 && post === undefined && (
-        <span className="pill tool-chip" title="Context tokens carried into the new session">
-          {formatTokens(pre)} carried
+        <span className="pill tool-chip" title={t('recap.carriedTitle')}>
+          {t('recap.carried', { tokens: formatTokens(pre) })}
         </span>
       )}
       {hasPair && (
-        <span className="pill tool-chip tool-chip-accent">saved {Math.round(((pre - post!) / pre!) * 100)}%</span>
+        <span className="pill tool-chip tool-chip-accent">{t('recap.saved', { percent: Math.round(((pre - post!) / pre!) * 100) })}</span>
       )}
       {typeof meta.duration_ms === 'number' && (
-        <span className="pill tool-chip">{Math.round(meta.duration_ms)}ms</span>
+        <span className="pill tool-chip">{t('recap.ms', { ms: Math.round(meta.duration_ms) })}</span>
       )}
     </>
   )
@@ -240,14 +244,14 @@ export function RecapCard({ msg, summaryText, boundary, searchQuery, activeMatch
       chips={chips}
       hideStatus
       copyValue={text ? () => text : undefined}
-      copyLabel="Copy recap"
+      copyLabel={t('recap.copy')}
       className="tool-card-recap"
     >
       {text ? (
         <AnimatedDetails
           className="tool-result-details recap-details"
           summaryClassName="tool-result-summary"
-          summary={peek || 'Show recap'}
+          summary={peek || t('recap.show')}
           open={q ? true : undefined}
         >
           <div className="recap-body">
@@ -267,15 +271,16 @@ export function RecapCard({ msg, summaryText, boundary, searchQuery, activeMatch
  *  body (future SDK shape change) renders a muted fallback instead of
  *  crashing. */
 export function LocalCommandOutputView({ msg }: { msg: SdkMessage }) {
+  const t = useT('transcript')
   const body = typeof msg.content === 'string' ? msg.content : ''
   if (!body) return null
   return (
     <ToolCard
       icon={<IconTerminal size={14} />}
-      title="command output"
+      title={t('cmd.title')}
       hideStatus
       copyValue={() => body}
-      copyLabel="Copy output"
+      copyLabel={t('cmd.copy')}
       className="tool-card-local-command"
     >
       <div className="local-command-output-body">
@@ -293,6 +298,7 @@ export function LocalCommandOutputView({ msg }: { msg: SdkMessage }) {
  *  of denied calls doesn't flood the transcript; the full rejection message
  *  the model saw rides on hover. */
 export function PermissionDeniedView({ msg }: { msg: SdkMessage }) {
+  const t = useT('transcript')
   const m = msg as {
     tool_name?: unknown
     tool_use_id?: unknown
@@ -310,10 +316,10 @@ export function PermissionDeniedView({ msg }: { msg: SdkMessage }) {
   return (
     <StatusRow
       tone="danger"
-      mark="✕ denied"
+      mark={t('denied.mark')}
       text={`${tool}${reasonParts ? ` — ${reasonParts}` : ''}`}
       hoverText={detail}
-      ariaLabel="tool call denied"
+      ariaLabel={t('denied.aria')}
     />
   )
 }
@@ -355,6 +361,7 @@ export function InformationalView({ msg }: { msg: SdkMessage }) {
  *  CLI's banner text; api_refusal_explanation is unstable prose shown as the
  *  detail line. */
 export function ModelRefusalFallbackView({ msg }: { msg: SdkMessage }) {
+  const t = useT('transcript')
   const m = msg as {
     original_model?: unknown
     fallback_model?: unknown
@@ -362,16 +369,16 @@ export function ModelRefusalFallbackView({ msg }: { msg: SdkMessage }) {
     api_refusal_explanation?: unknown
     api_refusal_category?: unknown
   }
-  const from = typeof m.original_model === 'string' && m.original_model ? m.original_model : 'primary model'
-  const to = typeof m.fallback_model === 'string' && m.fallback_model ? m.fallback_model : 'fallback model'
+  const from = typeof m.original_model === 'string' && m.original_model ? m.original_model : t('refusal.primaryModel')
+  const to = typeof m.fallback_model === 'string' && m.fallback_model ? m.fallback_model : t('refusal.fallbackModel')
   const body = typeof m.content === 'string' ? m.content : ''
   const explanation = typeof m.api_refusal_explanation === 'string' ? m.api_refusal_explanation : undefined
   const category = typeof m.api_refusal_category === 'string' ? m.api_refusal_category : undefined
   return (
-    <div className="msg refusal-fallback" aria-label="model refusal fallback">
+    <div className="msg refusal-fallback" aria-label={t('refusal.ariaFallback')}>
       <div className="msg-header">
         <span>
-          refused by {from} — retrying on {to}
+          {t('refusal.fallbackText', { from, to })}
           {category ? ` (${category})` : ''}
         </span>
       </div>
@@ -393,21 +400,22 @@ export function ModelRefusalFallbackView({ msg }: { msg: SdkMessage }) {
  *  the CLI's banner text; api_refusal_explanation is unstable prose shown as
  *  the detail line. */
 export function ModelRefusalNoFallbackView({ msg }: { msg: SdkMessage }) {
+  const t = useT('transcript')
   const m = msg as {
     original_model?: unknown
     content?: unknown
     api_refusal_explanation?: unknown
     api_refusal_category?: unknown
   }
-  const from = typeof m.original_model === 'string' && m.original_model ? m.original_model : 'primary model'
+  const from = typeof m.original_model === 'string' && m.original_model ? m.original_model : t('refusal.primaryModel')
   const body = typeof m.content === 'string' ? m.content : ''
   const explanation = typeof m.api_refusal_explanation === 'string' ? m.api_refusal_explanation : undefined
   const category = typeof m.api_refusal_category === 'string' ? m.api_refusal_category : undefined
   return (
-    <div className="msg refusal-fallback" aria-label="model refusal (no fallback)">
+    <div className="msg refusal-fallback" aria-label={t('refusal.ariaNoFallback')}>
       <div className="msg-header">
         <span>
-          refused by {from} — no fallback available
+          {t('refusal.noFallbackText', { from })}
           {category ? ` (${category})` : ''}
         </span>
       </div>
@@ -429,17 +437,18 @@ const PLUGIN_INSTALL_STATUSES = new Set(['started', 'installed', 'failed', 'comp
  *  drives the accent. `name`/`error` are optional per the SDK shape, so all
  *  fields are read defensively. */
 export function PluginInstallView({ msg }: { msg: SdkMessage }) {
+  const t = useT('transcript')
   const m = msg as { status?: unknown; name?: unknown; error?: unknown }
   const status = typeof m.status === 'string' && PLUGIN_INSTALL_STATUSES.has(m.status) ? m.status : 'started'
   const name = typeof m.name === 'string' && m.name ? m.name : undefined
   const error = typeof m.error === 'string' && m.error ? m.error : undefined
   const label =
-    (status === 'installed' && 'plugin installed') ||
-    (status === 'completed' && 'plugin install complete') ||
-    (status === 'failed' && 'plugin install failed') ||
-    'plugin installing'
+    (status === 'installed' && t('plugin.installed')) ||
+    (status === 'completed' && t('plugin.complete')) ||
+    (status === 'failed' && t('plugin.failed')) ||
+    t('plugin.installing')
   return (
-    <div className={`msg plugin-install plugin-install--${status}`} aria-label={`plugin install ${status}`}>
+    <div className={`msg plugin-install plugin-install--${status}`} aria-label={t('plugin.aria', { status })}>
       <div className="msg-header">
         <span>{label}</span>
         {name && <span className="plugin-install-name">{name}</span>}
@@ -457,11 +466,12 @@ export function PluginInstallView({ msg }: { msg: SdkMessage }) {
  *  after a tool cascade (transcript compression). Subdued single line; the
  *  detailed tool cards above it are unaffected. */
 export function ToolUseSummaryView({ msg }: { msg: SdkMessage }) {
+  const t = useT('transcript')
   const summary = typeof msg.summary === 'string' ? msg.summary : ''
   if (!summary) return null
   return (
-    <div className="msg tool-use-summary" aria-label="tool use summary">
-      <span className="tool-use-summary-mark" aria-hidden="true">Σ</span>
+    <div className="msg tool-use-summary" aria-label={t('tool.summaryAria')}>
+      <span className="tool-use-summary-mark" aria-hidden="true">{'Σ'}</span>
       <span className="tool-use-summary-body">{summary}</span>
     </div>
   )
@@ -500,6 +510,7 @@ function memoryRecallPathLabel(path: string): { label: string; synthesisDir?: st
 }
 
 function MemoryRecallEntry({ entry }: { entry: { path: string; scope: string; content?: string } }) {
+  const t = useT('transcript')
   const path = typeof entry.path === 'string' ? entry.path : String(entry?.path ?? '')
   const { label, synthesisDir } = memoryRecallPathLabel(path)
   const scope = String(entry?.scope ?? '')
@@ -508,7 +519,7 @@ function MemoryRecallEntry({ entry }: { entry: { path: string; scope: string; co
     return (
       <li className="memory-recall-entry memory-recall-entry--synthesis">
         <div className="memory-recall-entry-head">
-          <span className="memory-recall-name">Synthesized summary</span>
+          <span className="memory-recall-name">{t('memory.synthesizedSummary')}</span>
           {scope && <span className={`pill memory-recall-scope memory-recall-scope--${scope}`}>{scope}</span>}
         </div>
         <div className="memory-recall-source">{synthesisDir}</div>
@@ -538,15 +549,16 @@ function MemoryRecallEntry({ entry }: { entry: { path: string; scope: string; co
 }
 
 export function MemoryRecallView({ msg }: { msg: SdkMessage }) {
+  const t = useT('transcript')
   const memories = Array.isArray(msg.memories) ? msg.memories : []
   const [expanded, setExpanded] = useState(false)
   const collapsible = memories.length > MEMORY_RECALL_COLLAPSE_LIMIT
   const visible = collapsible && !expanded ? memories.slice(0, MEMORY_RECALL_PEEK) : memories
-  const modeLabel = msg.mode === 'synthesize' ? 'synthesized' : 'selected files'
+  const modeLabel = msg.mode === 'synthesize' ? t('memory.modeSynthesized') : t('memory.modeSelected')
   return (
     <ToolCard
       icon={<IconBrain size={14} />}
-      title="Recalled from memory"
+      title={t('memory.recalled')}
       chips={<span className="pill tool-chip">{modeLabel}</span>}
       hideStatus
       className="tool-card-memory-recall"
@@ -567,7 +579,7 @@ export function MemoryRecallView({ msg }: { msg: SdkMessage }) {
               aria-expanded={expanded}
               onClick={() => setExpanded((v) => !v)}
             >
-              {expanded ? 'Show less' : `+${memories.length - MEMORY_RECALL_PEEK} more`}
+              {expanded ? t('memory.showLess') : t('memory.more', { count: memories.length - MEMORY_RECALL_PEEK })}
             </button>
           )}
         </>
@@ -578,32 +590,32 @@ export function MemoryRecallView({ msg }: { msg: SdkMessage }) {
 
 /** Display names for `rate_limit_event.rateLimitType`. Unknown values fall
  *  back to the raw string — new SDK enum members should still read OK. */
-const RATE_LIMIT_TYPE_LABELS: Record<string, string> = {
-  five_hour: '5-hour window',
-  seven_day: '7-day limit',
-  seven_day_opus: 'Opus 7-day',
-  seven_day_sonnet: 'Sonnet 7-day',
-  seven_day_overage_included: '7-day overage-included',
-  overage: 'Overage',
+const RATE_LIMIT_TYPE_LABELS: Record<string, TranscriptKey> = {
+  five_hour: 'rate.typeFiveHour',
+  seven_day: 'rate.typeSevenDay',
+  seven_day_opus: 'rate.typeSevenDayOpus',
+  seven_day_sonnet: 'rate.typeSevenDaySonnet',
+  seven_day_overage_included: 'rate.typeSevenDayOverageIncluded',
+  overage: 'rate.typeOverage',
 }
 
 /** Display names for `rate_limit_event.overageDisabledReason` (why extra
  *  usage is unavailable). Same house pattern as RATE_LIMIT_TYPE_LABELS:
  *  known enum → prose, unknown → raw string. */
-const OVERAGE_DISABLED_REASON_LABELS: Record<string, string> = {
-  overage_not_provisioned: 'not provisioned',
-  org_level_disabled: 'disabled by org',
-  org_level_disabled_until: 'disabled by org (temporary)',
-  out_of_credits: 'out of credits',
-  seat_tier_level_disabled: 'disabled for seat tier',
-  member_level_disabled: 'disabled by member setting',
-  seat_tier_zero_credit_limit: 'zero credit limit (seat tier)',
-  group_zero_credit_limit: 'zero credit limit (group)',
-  member_zero_credit_limit: 'zero credit limit (member)',
-  org_service_level_disabled: 'disabled by service',
-  no_limits_configured: 'no limits configured',
-  fetch_error: 'status unknown (fetch error)',
-  unknown: 'unknown reason',
+const OVERAGE_DISABLED_REASON_LABELS: Record<string, TranscriptKey> = {
+  overage_not_provisioned: 'rate.reasonNotProvisioned',
+  org_level_disabled: 'rate.reasonOrgDisabled',
+  org_level_disabled_until: 'rate.reasonOrgDisabledTemp',
+  out_of_credits: 'rate.reasonOutOfCredits',
+  seat_tier_level_disabled: 'rate.reasonSeatTierDisabled',
+  member_level_disabled: 'rate.reasonMemberDisabled',
+  seat_tier_zero_credit_limit: 'rate.reasonZeroCreditLimit',
+  group_zero_credit_limit: 'rate.reasonGroupZeroCreditLimit',
+  member_zero_credit_limit: 'rate.reasonMemberZeroCreditLimit',
+  org_service_level_disabled: 'rate.reasonServiceDisabled',
+  no_limits_configured: 'rate.reasonNoLimitsConfigured',
+  fetch_error: 'rate.reasonFetchError',
+  unknown: 'rate.reasonUnknown',
 }
 
 /** `resetsAt`-style unit sniff shared by `resetsAt` and `overageResetsAt`:
@@ -625,9 +637,11 @@ function rateLimitResetMs(value: unknown): number | null {
  *  `overageResetsAt` units are undocumented — pass them through
  *  rateLimitResetMs, never multiply by hand. */
 export function RateLimitView({ msg }: { msg: SdkMessage }) {
+  const t = useT('transcript')
   const info = msg.rate_limit_info ?? {}
   const status = info.status ?? 'allowed'
-  const kind = info.rateLimitType ? RATE_LIMIT_TYPE_LABELS[info.rateLimitType] ?? info.rateLimitType : undefined
+  const typeKey = info.rateLimitType ? RATE_LIMIT_TYPE_LABELS[info.rateLimitType] : undefined
+  const kind = info.rateLimitType ? (typeKey ? t(typeKey) : info.rateLimitType) : undefined
   const util =
     typeof info.utilization === 'number' && Number.isFinite(info.utilization)
       ? Math.round(info.utilization)
@@ -638,28 +652,29 @@ export function RateLimitView({ msg }: { msg: SdkMessage }) {
   const overageResets = overageResetsMs != null ? formatClockTime(overageResetsMs) : undefined
 
   const tone = status === 'rejected' ? 'danger' : status === 'allowed_warning' ? 'warn' : 'ok'
-  const mark = status === 'rejected' ? '⛔ rate limited' : status === 'allowed_warning' ? '⚠ near limit' : '✓ within limit'
+  const mark = status === 'rejected' ? t('rate.markRejected') : status === 'allowed_warning' ? t('rate.markWarning') : t('rate.markOk')
   const parts: string[] = []
   if (kind) parts.push(kind)
-  if (util !== undefined) parts.push(`${util}% used`)
-  if (resets) parts.push(status === 'rejected' ? `blocked until ${resets}` : `resets ${resets}`)
-  if (info.isUsingOverage || info.overageInUse) parts.push('using extra usage')
+  if (util !== undefined) parts.push(t('rate.util', { percent: util }))
+  if (resets) parts.push(status === 'rejected' ? t('rate.blockedUntil', { time: resets }) : t('rate.resets', { time: resets }))
+  if (info.isUsingOverage || info.overageInUse) parts.push(t('rate.usingExtra'))
   if (info.overageStatus) parts.push(String(info.overageStatus))
   // overageEnabled requires isUsingOverage on frames where credits burn, so
   // suppress the duplicate state fragment when 'using extra usage' fired.
-  if (info.overageEnabled && !(info.isUsingOverage || info.overageInUse)) parts.push('extra usage on')
+  if (info.overageEnabled && !(info.isUsingOverage || info.overageInUse)) parts.push(t('rate.extraOn'))
   if (info.overageDisabledReason) {
-    const reason = OVERAGE_DISABLED_REASON_LABELS[info.overageDisabledReason] ?? info.overageDisabledReason
-    parts.push(`extra usage unavailable (${reason})`)
+    const reasonKey = OVERAGE_DISABLED_REASON_LABELS[info.overageDisabledReason]
+    const reason = reasonKey ? t(reasonKey) : info.overageDisabledReason
+    parts.push(t('rate.extraUnavailable', { reason }))
   }
-  if (overageResets) parts.push(`extra usage resets ${overageResets}`)
+  if (overageResets) parts.push(t('rate.extraResets', { time: overageResets }))
 
   return (
     <StatusRow
       tone={tone}
       mark={mark}
       text={parts.length > 0 ? parts.join(' · ') : undefined}
-      ariaLabel="rate limit status"
+      ariaLabel={t('rate.aria')}
     />
   )
 }
@@ -685,6 +700,7 @@ export const MonitorEventView = memo(function MonitorEventView({ batch, searchQu
   searchQuery?: string
   activeMatchIdx?: number
 }) {
+  const t = useT('transcript')
   const title = monitorEventTitle(batch)
   const q = searchQuery?.trim()
   // Segment-local active ordinals, walked in the index's order (title
@@ -716,16 +732,16 @@ export const MonitorEventView = memo(function MonitorEventView({ batch, searchQu
     <ToolCard
       icon={<IconCircleDot size={14} />}
       title={
-        <span className="monitor-event-title" aria-label={`Monitor event: ${title || 'watch'}`}>
-          {q ? renderMatchMarks(title, q, { activeIdx: titleActive }) : title || 'monitor event'}
+        <span className="monitor-event-title" aria-label={t('monitor.ariaTitle', { title: title || t('monitor.watch') })}>
+          {q ? renderMatchMarks(title, q, { activeIdx: titleActive }) : title || t('monitor.title')}
         </span>
       }
       chips={batch.events.length > 1
-        ? <span className="pill tool-chip">{batch.events.length} events</span>
+        ? <span className="pill tool-chip">{t.plural('monitor.events', batch.events.length)}</span>
         : undefined}
       hideStatus
       copyValue={() => batch.events.join('\n')}
-      copyLabel="Copy events"
+      copyLabel={t('monitor.copy')}
       className="tool-card-monitor-event"
     >
       <div className="monitor-event-body" ref={bodyRef} data-text-interaction-source="">

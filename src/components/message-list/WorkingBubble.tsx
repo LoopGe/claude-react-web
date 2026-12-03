@@ -20,6 +20,7 @@ import { useCountUp } from '../../hooks/useCountUp'
 import { usePhaseDwell } from '../../hooks/usePhaseDwell'
 import { SubagentSwarmPill } from './SubagentSwarm'
 import { PluginStatusIndicator } from '../../app-plugins/PluginStatusIndicator'
+import { useT } from '../../i18n/useT'
 
 /** Stable empty fallback so the `activeSubagents ?? …` default doesn't hand a
  *  fresh array identity to the memoized pill on every render. */
@@ -67,6 +68,7 @@ interface ApiRetryMessage {
  *  flight; either it succeeds (no more frames) or a new frame arrives and
  *  the effect restarts the timer. */
 function RetryPill({ msg }: { msg: SdkMessage }) {
+  const t = useT('transcript')
   const m = msg as unknown as ApiRetryMessage
   const attempt = m.attempt ?? 0
   const maxRetries = m.max_retries ?? 0
@@ -135,7 +137,7 @@ function RetryPill({ msg }: { msg: SdkMessage }) {
           The ticking countdown span below is aria-hidden so a mutating
           "26s" → "25s" → … doesn't re-announce the pill once per second;
           the attempt count still announces when a fresh frame lands. */}
-      <span className="sr-only">retrying </span>
+      <span className="sr-only">{t('msg.retrying')}{' '}</span>
       <span aria-hidden="true">{waitText}</span> {attemptText}
     </span>
   )
@@ -197,6 +199,7 @@ export const WorkingBubble = memo(function WorkingBubble({
   const subagents = activeSubagents ?? EMPTY_SUBAGENTS
   const hasSubagents = subagents.length > 0
   const active = _active ?? true
+  const t = useT('transcript')
   const idle = !active && !waiting
   // A retry is in flight. Waiting outranks it (the parent turn ended — the
   // result frame already cleared the slot, so the two can't genuinely
@@ -308,7 +311,7 @@ export const WorkingBubble = memo(function WorkingBubble({
       )}
       {!waiting && !idle && estimateTok == null && tokenRate != null && tokenRate > 0 && (
         <span className="pill pill--bar working-rate">
-          {countRate} tok/s
+          {t('msg.tokenRate', { rate: countRate })}
         </span>
       )}
       {/* Thinking-phase progress: no text deltas stream (tokenRate stays
@@ -316,7 +319,7 @@ export const WorkingBubble = memo(function WorkingBubble({
           marks it as an approximation of the current thinking block. */}
       {!waiting && !idle && estimateTok != null && (
         <span className="pill pill--bar working-rate">
-          ~{formatTokens(estimateTok)} tok
+          {t('msg.tokenEstimate', { count: formatTokens(estimateTok) })}
         </span>
       )}
       {/* Retry pill: wait time + attempt count ("26s 7/10"), to the right of

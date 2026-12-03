@@ -9,6 +9,7 @@ import { formatJson } from '../../utils/format'
 import { imageBlockToDataUrl } from '../../utils/image-block'
 import { isImageRefBlock } from '../../../shared/image-attachment'
 import { useImageContent } from '../../hooks/useImageContent'
+import { useT } from '../../i18n/useT'
 
 // Memoised because parent MessageView re-renders on every searchQuery
 // keystroke. MessageView keeps block references stable with useMemo([msg]),
@@ -56,27 +57,28 @@ export const BlockView = memo(function BlockView({ block, searchQuery, activeMat
  *    other src.
  *  - legacy base64 (`source`): the synchronous data-URL path, unchanged. */
 function ImageBlockView({ block }: { block: Block }) {
+  const t = useT('transcript')
   const ref = isImageRefBlock(block) ? block.attachment : null
   const content = useImageContent(ref)
   if (ref !== null) {
-    if (content.failed) return <div className="tool-input">[image: unavailable]</div>
+    if (content.failed) return <div className="tool-input">{t('msg.imageUnavailable')}</div>
     if (content.url === null) {
       return (
         <div
           className="msg-image-loading"
           role="img"
-          aria-label="Loading image"
+          aria-label={t('msg.imageLoading')}
           style={{ aspectRatio: `${ref.width} / ${ref.height}`, width: `min(100%, 600px, ${ref.width}px)` }}
         />
       )
     }
-    return <MsgImage src={content.url} alt="pasted image" decoding="async" />
+    return <MsgImage src={content.url} alt={t('msg.pastedImage')} decoding="async" />
   }
   const src = imageBlockToDataUrl(block)
   if (src) {
-    return <MsgImage src={src} alt="pasted image" decoding="async" />
+    return <MsgImage src={src} alt={t('msg.pastedImage')} decoding="async" />
   }
-  return <div className="tool-input">[image: invalid]</div>
+  return <div className="tool-input">{t('msg.imageInvalid')}</div>
 }
 
 // Standalone orphan-result bubble: a tool_result whose tool_use_id never

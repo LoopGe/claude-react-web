@@ -17,12 +17,14 @@ import { en as navEn, type NavKey } from './en/nav'
 import { en as settingsEn, type SettingsKey } from './en/settings'
 import { en as settingsPanelEn, type SettingsPanelKey } from './en/settingsPanel'
 import { en as setupEn, type SetupKey } from './en/setup'
+import { en as transcriptEn, type TranscriptKey } from './en/transcript'
 import { zh as chatZh } from './zh/chat'
 import { zh as commonZh } from './zh/common'
 import { zh as navZh } from './zh/nav'
 import { zh as settingsZh } from './zh/settings'
 import { zh as settingsPanelZh } from './zh/settingsPanel'
 import { zh as setupZh } from './zh/setup'
+import { zh as transcriptZh } from './zh/transcript'
 
 /** namespace → its key union. The single source of typing for `useT`. */
 export interface NamespaceKeys {
@@ -32,6 +34,7 @@ export interface NamespaceKeys {
   nav: NavKey
   chat: ChatKey
   setup: SetupKey
+  transcript: TranscriptKey
 }
 
 export type Namespace = keyof NamespaceKeys
@@ -44,6 +47,7 @@ export const DICTIONARIES: LocaleDictionaries = {
     nav: navEn,
     chat: chatEn,
     setup: setupEn,
+    transcript: transcriptEn,
   },
   zh: {
     common: commonZh,
@@ -52,5 +56,6 @@ export const DICTIONARIES: LocaleDictionaries = {
     nav: navZh,
     chat: chatZh,
     setup: setupZh,
+    transcript: transcriptZh,
   },
 }

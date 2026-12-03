@@ -60,6 +60,9 @@ export const MEMORY_DIR_PLACEHOLDER = '<projects dir>/<this project>/memory/ (de
 
 /** Permission-rule grammar shown next to the allow/deny lists. */
 export const PERMISSION_RULE_FORM = 'Tool(pattern)'
+/** Placeholders that illustrate the tool-name grammar in the Tools tab. */
+export const TOOLS_ALLOWED_PLACEHOLDER = 'Edit, Read'
+export const TOOLS_DISALLOWED_PLACEHOLDER = 'WebFetch'
 
 /** The SDK call the raw-JSON flag editor documents. */
 export const FLAG_SETTINGS_CALL = 'Query.applyFlagSettings()'

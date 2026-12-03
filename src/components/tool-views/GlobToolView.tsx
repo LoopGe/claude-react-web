@@ -6,6 +6,7 @@ import { ToolCard } from '../ToolCard'
 import { IconFolderSearch } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import type { ToolViewProps } from './shared'
+import { useT } from '../../i18n/useT'
 import { CopyablePathChip } from './shared'
 
 /**
@@ -13,6 +14,7 @@ import { CopyablePathChip } from './shared'
  * layout, same chip vocabulary.
  */
 export function GlobToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
+  const t = useT('transcript')
   if (!input || typeof input !== 'object') {
     return <div className="tool-input">{formatJson(input)}</div>
   }
@@ -28,7 +30,7 @@ export function GlobToolView({ input, toolUseId, searchQuery, activeMatchIdx }: 
       chips={path ? <CopyablePathChip path={path} /> : null}
       toolUseId={toolUseId}
       copyValue={() => pattern}
-      copyLabel="Copy pattern"
+      copyLabel={t('copy.pattern')}
       className="tool-card-glob"
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}

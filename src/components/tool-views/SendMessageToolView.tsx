@@ -9,6 +9,7 @@ import { IconMessageCircle } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import { truncate } from '../../utils/text'
 import type { ToolViewProps } from './shared'
+import { useT } from '../../i18n/useT'
 
 /**
  * Agent-to-agent / agent-to-main message. Input shape (loosely typed — the
@@ -31,6 +32,7 @@ import type { ToolViewProps } from './shared'
  * instead of falling through to the raw-JSON fallback.
  */
 export function SendMessageToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
+  const t = useT('transcript')
   if (!input || typeof input !== 'object') {
     return <div className="tool-input">{formatJson(input)}</div>
   }
@@ -42,9 +44,9 @@ export function SendMessageToolView({ input, toolUseId, searchQuery, activeMatch
   // hand back to the raw-JSON branch so the user still sees something.
   if (!to && !message) return <div className="tool-input">{formatJson(input)}</div>
 
-  const toLabel = to ? truncate(to, 40) : '(no recipient)'
+  const toLabel = to ? truncate(to, 40) : t('tool.noRecipient')
   const firstLine = message ? (message.split('\n')[0]?.trim() || message) : ''
-  const preview = firstLine ? truncate(firstLine, 120) : '(empty message)'
+  const preview = firstLine ? truncate(firstLine, 120) : t('tool.emptyMessage')
   const hasSearch = Boolean(searchQuery?.trim())
 
   const chips = summary ? (
@@ -63,7 +65,7 @@ export function SendMessageToolView({ input, toolUseId, searchQuery, activeMatch
       chips={chips}
       toolUseId={toolUseId}
       copyValue={message ? () => message : undefined}
-      copyLabel="Copy message"
+      copyLabel={t('copy.message')}
       className="tool-card-sendmessage"
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
@@ -78,7 +80,7 @@ export function SendMessageToolView({ input, toolUseId, searchQuery, activeMatch
           {message ? (
             <Markdown text={message} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />
           ) : (
-            <div className="tool-input">(empty message)</div>
+            <div className="tool-input">{t('tool.emptyMessage')}</div>
           )}
         </div>
       </AnimatedDetails>

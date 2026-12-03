@@ -9,6 +9,7 @@ import { formatJson } from '../../utils/format'
 import { truncate } from '../../utils/text'
 import type { ToolViewProps } from './shared'
 import { isSafeUrl } from './shared'
+import { useT } from '../../i18n/useT'
 
 /**
  * URL on top as a real anchor so the user can click through; prompt as
@@ -20,6 +21,7 @@ import { isSafeUrl } from './shared'
  * inherits this app's window context could read its origin.
  */
 export function WebFetchToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
+  const t = useT('transcript')
   if (!input || typeof input !== 'object') {
     return <div className="tool-input">{formatJson(input)}</div>
   }
@@ -47,11 +49,11 @@ export function WebFetchToolView({ input, toolUseId, searchQuery, activeMatchIdx
         <code className="web-tool-url">{url}</code>
       </HoverHint>
       <HoverHint
-        label="URL scheme is not in the http/https/mailto/ftp allowlist; rendered as plain text to avoid javascript: / data: URL execution."
+        label={t('tool.unsafeSchemeHint')}
         side="top"
       >
         <span className="pill tool-chip">
-          unsafe scheme
+          {t('tool.unsafeScheme')}
         </span>
       </HoverHint>
     </>
@@ -65,7 +67,7 @@ export function WebFetchToolView({ input, toolUseId, searchQuery, activeMatchIdx
       copyValue={() => url}
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
-      copyLabel="Copy URL"
+      copyLabel={t('copy.url')}
       className="tool-card-web"
     >
       {prompt && (

@@ -22,6 +22,8 @@ export const en = {
   'action.delete': 'Delete',
   'action.save': 'Save',
   'action.retry': 'Retry',
+  'action.copy': 'Copy',
+  'action.copied': 'copied',
 
   'state.loading': 'Loading…',
   'state.failed': 'Failed',

@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import { IconAlertCircle, IconLoader } from '../icons/ToolIcons'
+import { useT } from '../../i18n/useT'
 
 /** Floating top-center pill for reverse infinite scroll. Replaces the old
  *  in-flow Virtuoso Header strip (which ate layout space and carried a
@@ -20,12 +21,13 @@ export const OlderHistoryFloat = memo(function OlderHistoryFloat({
   onRetry: () => void
 }) {
   const visible = loading || error != null
+  const t = useT('transcript')
   return (
     <div className={`chat-older-float${visible ? ' is-visible' : ''}`} aria-live="polite">
       {loading ? (
         <span className="chat-older-float-pill">
           <IconLoader size={12} className="chat-older-float-spin" aria-hidden />
-          <span className="chat-older-float-text">Loading earlier messages...</span>
+          <span className="chat-older-float-text">{t('msg.loadingOlder')}</span>
         </span>
       ) : error != null ? (
         <span className="chat-older-float-pill chat-older-float-pill--error">
@@ -38,7 +40,7 @@ export const OlderHistoryFloat = memo(function OlderHistoryFloat({
               void onRetry()
             }}
           >
-            Retry
+            {t('action.retry')}
           </button>
         </span>
       ) : null}

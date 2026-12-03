@@ -132,7 +132,22 @@ export const en = {
   'panel.marketplaceDesc': 'Browse and install plugins from registered marketplaces.',
   'panel.browsePlugins': 'Browse plugins',
 
-  // ── MCP tab ──
+  // ── Tools tab ──
+  'panel.tools.title': "Built-in tool surface",
+  'panel.tools.desc': "Restrict which built-in tools this session sees. Applies the next time this session is cleared or forked (spawn-time — the SDK has no runtime setting for it), and resets if the session is unloaded and re-adopted from disk.",
+  'panel.tools.toolsLabel': "tools (comma-separated, empty = default)",
+  'panel.tools.allowedLabel': "allowedTools (auto-allow without prompting)",
+  'panel.tools.disallowedLabel': "disallowedTools (removed from context)",
+  'panel.tools.aliasesLabel': "toolAliases (JSON object, e.g. { \"Bash\": \"mcp__ws__bash\" })",
+  'panel.tools.configLabel': "toolConfig (JSON object, e.g. { \"askUserQuestion\": { \"previewFormat\": \"html\" } })",
+  'panel.tools.save': "Save tool surface",
+  'panel.tools.saving': "Saving…",
+  'panel.tools.aliasesInvalid': "toolAliases must be a JSON object: {message}",
+  'panel.tools.configInvalid': "toolConfig must be a JSON object: {message}",
+  'panel.tools.savedToast': "Tool surface saved. It applies the next time this session is cleared or forked.",
+  'panel.tools.saveFailed': "Couldn't save tool surface: {message}",
+
+  // ── MCP servers ──
   'panel.mcp.title': 'MCP servers',
   'panel.mcp.manage': 'Manage',
   'panel.mcp.builtinTitle': 'Built-in tools',

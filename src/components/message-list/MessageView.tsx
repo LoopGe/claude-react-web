@@ -53,6 +53,7 @@ import {
 import { ContextUsageReportCard, UsageReportCard } from './views/structured-reports'
 import { TurnTailRow } from './TurnTailRow'
 import { StatusRow } from './StatusRow'
+import { useT } from '../../i18n/useT'
 import type { ForkAnchor } from './fork-anchor'
 
 export const MessageView = memo(function MessageView({
@@ -159,6 +160,7 @@ export const MessageView = memo(function MessageView({
    *  row's filter output genuinely has to change without the row going away. */
   consumedKey: string
 }) {
+  const t = useT('transcript')
   const type = msg.type
 
   // Memoise the block list so the child `BlockView` / `ToolResultBlock`
@@ -613,10 +615,10 @@ export const MessageView = memo(function MessageView({
         return (
           <StatusRow
             tone="danger"
-            mark="✕ rate limited"
-            text="too many requests — message saved, send again"
-            hoverText={apiErrText || msg.error || 'rate limit'}
-            ariaLabel="rate limit error"
+            mark={t('msg.rateLimited')}
+            text={t('msg.rateLimitedText')}
+            hoverText={apiErrText || msg.error || t('msg.rateLimit')}
+            ariaLabel={t('msg.ariaRateLimit')}
           />
         )
       }
@@ -628,9 +630,9 @@ export const MessageView = memo(function MessageView({
           <StatusRow
             tone="warn"
             mark="!"
-            text="connection interrupted · reply may be incomplete, resend to continue"
+            text={t('msg.disconnectedText')}
             hoverText={apiErrText || undefined}
-            ariaLabel="connection interrupted"
+            ariaLabel={t('msg.ariaDisconnected')}
           />
         )
       }
@@ -701,7 +703,7 @@ export const MessageView = memo(function MessageView({
                   />
                   {modelNotFound && i === splitParts.length - 1 && onSwitchModel && (
                     <button type="button" className="btn btn-sm msg-switch-model-btn" onClick={onSwitchModel}>
-                      Switch model
+                      {t('msg.switchModel')}
                     </button>
                   )}
                 </div>
@@ -768,7 +770,7 @@ export const MessageView = memo(function MessageView({
             {msg.usage_report && <UsageReportCard report={msg.usage_report} />}
             {(msg.context_usage || msg.usage_report) ? (
               <details className="msg-report-raw">
-                <summary>Raw output</summary>
+                <summary>{t('msg.rawOutput')}</summary>
                 {blocks.map((b, i) => (
                   <BlockView key={i} block={b} searchQuery={searchQuery} activeMatchIdx={blockActiveIdx[i]} toolResultActiveMatchIdx={activeResultIdxByBlock?.[i]} />
                 ))}
@@ -782,7 +784,7 @@ export const MessageView = memo(function MessageView({
           )}
           {modelNotFound && onSwitchModel && (
             <button type="button" className="btn btn-sm msg-switch-model-btn" onClick={onSwitchModel}>
-              Switch model
+              {t('msg.switchModel')}
             </button>
           )}
         </div>
@@ -817,13 +819,13 @@ export const MessageView = memo(function MessageView({
       return (
         <StatusRow
           tone="danger"
-          mark="✕ rate limited"
-          text="too many requests — message saved, send again"
-          ariaLabel="rate limit error"
+          mark={t('msg.rateLimited')}
+          text={t('msg.rateLimitedText')}
+          ariaLabel={t('msg.ariaRateLimit')}
         />
       )
     }
-    return <StatusRow tone="danger" mark="✕ error" text={raw} ariaLabel="system error" />
+    return <StatusRow tone="danger" mark={t('msg.errorMark')} text={raw} ariaLabel={t('msg.ariaSystemError')} />
   }
 
   if (type === 'system' && msg.subtype === 'compact_boundary') {
