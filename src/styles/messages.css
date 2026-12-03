@@ -1122,7 +1122,7 @@
   font-size: var(--fs-xs);
   line-height: 1.5;
   padding: 0 var(--space-1-5);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   color: var(--fg-muted);
   white-space: nowrap;
