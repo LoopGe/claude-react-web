@@ -1,9 +1,11 @@
 // The turn-tail action row (turn-tail spec, 2026-11-30): replaces the retired
 // result divider. Left-aligned ghost actions (copy / fork / rewind) + a usage
 // pill whose hover card carries the exact per-turn accounting + a context
-// occupancy pill. Fail-closed throughout: a missing datum hides its control,
-// never guesses a number. Status words appear only for interrupted turns —
-// a quiet row IS the success signal.
+// occupancy pill, closed by the turn's compact date-aware clock (the agent
+// message's time lives at its END; the full stamp rides the clock's hover).
+// Fail-closed throughout: a missing datum hides its control, never guesses a
+// number. Status words appear only for interrupted turns — a quiet row IS the
+// success signal.
 
 import { useRef } from 'react'
 import type { SdkMessage } from '../../types'
@@ -11,6 +13,7 @@ import type { TranscriptKey } from '../../../shared/i18n/dictionaries/en/transcr
 import { useT } from '../../i18n/useT'
 import { isEmptyResultFrame, localCommandOf } from '../../../shared/results.js'
 import { useCopy } from '../../hooks/useCopy'
+import { formatCompactTimestamp, formatFullTimestamp } from '../../utils/format'
 import { HoverHint } from '../HoverHint'
 import { HoverPopover } from '../HoverPopover'
 import { IconCopy, IconGitFork, IconRotateCcw } from '../icons/ToolIcons'
@@ -229,6 +232,16 @@ export function TurnTailRow({
           </HoverHint>
         )}
       </span>
+      {/* The agent message's clock lives at its END (the turn tail) rather
+          than on the card body's hover: same contract as DSH's
+          `clock: 'end'` icon-row placement. Compact + date-aware at rest;
+          the full date+time rides the hover hint. Fail-closed on frames
+          without a stamp. */}
+      {msg.receivedAt != null && (
+        <HoverHint label={formatFullTimestamp(msg.receivedAt)} side="top" align="end">
+          <span className="turn-tail-clock" tabIndex={0}>{formatCompactTimestamp(msg.receivedAt)}</span>
+        </HoverHint>
+      )}
     </div>
   )
 }

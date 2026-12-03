@@ -17,12 +17,14 @@ route, three carry paths) for a row nobody wanted.
 
 ## Decision
 
-Message cards are headerless. Hovering a user/assistant card root reveals
+Message cards are headerless. Hovering a user card root reveals
 `formatFullTimestamp(msg.receivedAt)` through a `HoverHint` (portalled
 `HoverPopover`, 200 ms dwell, flip/clamp, registry arbitration with the
 context menu and nested hints). The hint is `disabled` when `receivedAt` is
 absent — drafts, pre-ack optimistic bubbles, and old disk lines — so no empty
-bubble opens (`HoverHint` has no empty-label guard). `showMessageHeaders` is
+bubble opens (`HoverHint` has no empty-label guard). Assistant cards moved
+their clock to the turn tail — see the 2026-12-03 amendment below.
+`showMessageHeaders` is
 removed end to end: global config key, the per-session layer (`SessionMeta`,
 `coerceMeta`, `setPrefs`, the `/sessions/:id/prefs` route, the create
 whitelist/validation, and the spawn/fork/clear carry paths), and the client
@@ -70,6 +72,31 @@ next `writeStore` erases them. `SessionPrefs` is now four fields.
 The hover relies on `receivedAt` being present on disk-restored history — it
 is (the CLI JSONL's ISO timestamp, normalized by history-reader). Three stale
 doc comments that claimed disk history has no time were corrected.
+
+## Amendment (2026-12-03): the agent clock moves to the turn tail
+
+Hovering a long assistant reply popped its timestamp at the TOP of the card —
+the popover anchors to the card root, so the bubble could sit far from the
+pointer and from the turn's end. The agent clock now lives where the turn
+ends, porting DSH's `clock: 'end'` icon-row placement: `TurnTailRow` renders
+`formatCompactTimestamp(msg.receivedAt)` (date-aware: HH:MM today, month/day +
+time earlier this year, full date beyond) as the row's LAST element, and the
+same element's `HoverHint` still carries `formatFullTimestamp` — so the
+original full-date+time surface survives, just at the end of the message.
+USER cards keep the card-root hover; MAIN-thread assistant cards own no hover
+timestamp. SUBAGENT (`parent_tool_use_id != null`) assistant cards keep the
+hint: their sidechain views (SubagentOverlay / Workflow drill-in) render no
+turn tail, so deleting it would remove their only time surface. The clock is
+focusable so the full stamp is keyboard-reachable, matching the row's other
+informational indicators. Fail-closed on result frames without `receivedAt`.
+
+The result frame is live-only in the native log, but `result-frame-store`
+merges it back into resumed seeds and reconciled pages, so the tail clock
+survives reload/resume within the sidecar's cap — the same cap that bounds the
+tail row's copy/fork actions. Turns older than the cap have no tail row (and
+so no clock), matching their already-missing actions. Suppressed result rows
+(empty bookends, page-seam orphans) likewise carry no clock — silent, like
+their suppressed actions.
 
 ## Related
 

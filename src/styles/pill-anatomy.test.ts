@@ -22,9 +22,10 @@ const T2_MEMBERS = [
   'findings-level-badge',
   'task-mutation-verb',
   'task-mutation-status',
-  // turn-tail-usage (informational span) and turn-tail-ctx (usage ring with a
-  // hover-reveal detail) are icon-sized indicators, not pills (messages.css) —
-  // both own their anatomy and are exempt from this tier.
+  // turn-tail-usage (informational span), turn-tail-ctx (usage ring with a
+  // hover-reveal detail) and turn-tail-clock (the turn-end timestamp text) are
+  // icon-sized/text-tail indicators, not pills (messages.css) — each owns its
+  // anatomy and is exempt from this tier.
   'turn-tail-provenance',
   'turn-tail-ok',
   'turn-tail-warn',

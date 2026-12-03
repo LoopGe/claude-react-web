@@ -692,7 +692,7 @@ export const MessageView = memo(function MessageView({
       return (
         <div className="msg-split">
           {splitParts.map(({ block, index }, i) => (
-            <HoverHint key={index} label={formatFullTimestamp(msg.receivedAt)} side="top" disabled={msg.receivedAt == null}>
+            <HoverHint key={index} label={formatFullTimestamp(msg.receivedAt)} side="top" disabled={!isSubagent || msg.receivedAt == null}>
               <div className={`msg assistant${isSubagent ? ' subagent' : ''}${modelNotFound ? ' msg-error-card' : ''}`}>
                 <div className="msg-body" data-text-interaction-source="">
                   <BlockView
@@ -735,7 +735,7 @@ export const MessageView = memo(function MessageView({
       return block.thinking
     })()
     return (
-      <HoverHint label={formatFullTimestamp(msg.receivedAt)} side="top" disabled={msg.receivedAt == null}>
+      <HoverHint label={formatFullTimestamp(msg.receivedAt)} side="top" disabled={!isSubagent || msg.receivedAt == null}>
         <div className={`msg assistant${isSubagent ? ' subagent' : ''}${modelNotFound ? ' msg-error-card' : ''}`}>
         <div
           className={msg.isDraft ? 'msg-body assistant-body draft-body' : 'msg-body'}

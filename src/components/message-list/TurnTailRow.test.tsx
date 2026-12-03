@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { SdkMessage } from '../../types'
+import { formatCompactTimestamp, formatFullTimestamp } from '../../utils/format'
 import { TurnTailRow } from './TurnTailRow'
 import { StatusRow } from './StatusRow'
 
@@ -175,6 +176,28 @@ describe('TurnTailRow', () => {
   it('fork tooltip degrades when the anchor is a previous safe turn', () => {
     renderTail(resultMsg({ terminal_reason: 'aborted_tools', is_error: true }), { forkIsTurnEnd: false })
     expect(screen.getByTitle('Fork from last completed turn')).toBeTruthy()
+  })
+
+  it('renders the compact clock at the END of the row and reveals the full time on hover', () => {
+    vi.useFakeTimers()
+    try {
+      const ms = Date.UTC(2026, 5, 1, 14, 23, 5)
+      const { container } = renderTail(resultMsg({ receivedAt: ms }))
+      const clock = container.querySelector('.turn-tail-clock') as HTMLElement
+      expect(clock.textContent).toBe(formatCompactTimestamp(ms))
+      // The clock closes the action row (DSH clock:'end' placement).
+      expect(clock.parentElement?.lastElementChild).toBe(clock)
+      fireEvent.pointerEnter(clock)
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(document.querySelector('.hover-pop')?.textContent).toContain(formatFullTimestamp(ms))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('fail-closed: no receivedAt → no clock', () => {
+    const { container } = renderTail(resultMsg())
+    expect(container.querySelector('.turn-tail-clock')).toBeNull()
   })
 })
 

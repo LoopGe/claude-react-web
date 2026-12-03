@@ -1,7 +1,11 @@
-// Card-root hover timestamp: hovering a user/assistant card reveals its full
-// date+time (formatFullTimestamp of msg.receivedAt) in a portalled HoverPopover.
-// Cards without a server-stamped time (drafts, pre-ack optimistic bubbles)
-// disable the hint so no empty bubble opens.
+// Card-root hover timestamp: hovering a USER card reveals its full date+time
+// (formatFullTimestamp of msg.receivedAt) in a portalled HoverPopover. MAIN
+// agent (assistant) messages carry their clock at the turn tail instead — see
+// TurnTailRow tests — so their card body no longer opens a time bubble.
+// SUBAGENT assistant cards keep the hint: sidechain views (SubagentOverlay)
+// render no turn tail, so removing it there would delete their only time
+// surface. Cards without a server-stamped time (drafts, pre-ack optimistic
+// bubbles) disable the hint so no empty bubble opens.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import type { SdkMessage } from '../../types'
@@ -92,9 +96,18 @@ describe('MessageView card-root hover timestamp', () => {
     expect(pop()?.textContent).toContain(formatFullTimestamp(ms))
   })
 
-  it('shows the full timestamp when hovering an assistant card', () => {
+  it('does not open a bubble when hovering an assistant card (the tail clock owns its time)', () => {
     const ms = Date.UTC(2026, 5, 1, 14, 23, 5)
     const { card } = renderCard(assistantMsg(ms))
+    hover(card)
+    expect(pop()).toBeNull()
+  })
+
+  it('keeps the card hover on subagent assistant cards (sidechain views have no turn tail)', () => {
+    const ms = Date.UTC(2026, 5, 1, 14, 23, 5)
+    const msg = assistantMsg(ms)
+    ;(msg as { parent_tool_use_id: string | null }).parent_tool_use_id = 'toolu_1'
+    const { card } = renderCard(msg)
     hover(card)
     expect(pop()?.textContent).toContain(formatFullTimestamp(ms))
   })

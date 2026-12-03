@@ -51,6 +51,17 @@
   gap: var(--gap-actions);
   min-width: 0;
 }
+/* The agent turn's clock (DSH `clock: 'end'` parity): compact, date-aware tail
+   metadata at the END of the action row, never an action itself. Inherits the
+   row's mono + muted ink; the full date+time rides its hover hint. The leading
+   inset reproduces the icon slots' glyph inset (26px slot, 15px glyph, 5.5px
+   each side): without it the ring→text gap reads ~5.5px tighter than the
+   icon→icon rhythm (6px row gap + 5.5px glyph inset each side). */
+.turn-tail-clock {
+  padding-left: calc((var(--size-26px) - 15px) / 2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 /* The usage indicator is INFORMATIONAL, not an action: it has no click handler,
    so it must not wear the .icon-btn clickable affordance (pointer cursor + ghost
    hover triad). It is a 26×26 slot (same footprint as the action buttons and the
