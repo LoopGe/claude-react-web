@@ -5533,11 +5533,11 @@ export function App() {
                 no-op. Falls back to the first open panel when focus was
                 dropped (e.g. the focused session was deleted). */}
             <ResourcePreviewButton sessionId={focusedId ?? openIds[0] ?? null} />
-            <HoverHint label="Plugin Center" side="bottom" align="end">
+            <HoverHint label="Plugins" side="bottom" align="end">
               <button
                 className="btn btn-icon"
                 onClick={() => setPluginCenterOpen(true)}
-                aria-label="Plugin Center"
+                aria-label="Plugins"
               >
                 <IconLayers size={16} />
               </button>
@@ -5840,7 +5840,6 @@ export function App() {
             versionsError={updateInfo.versionsError}
             onFetchVersions={updateInfo.fetchVersions}
             onOpenCurrentReleaseNotes={openCurrentReleaseNotes}
-            onOpenPluginCenter={() => { setGlobalSettingsOpen(false); setPluginCenterOpen(true) }}
           />
         </Suspense>
       )}

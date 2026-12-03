@@ -505,8 +505,10 @@ describe('GlobalSettingsModal grouped tab nav', () => {
     fireEvent.click(groupBtns().find((b) => b.textContent === 'Extensions')!)
     await waitFor(() => expect(screen.getByText('MCP Servers')).toBeTruthy())
     expect(leafBtns().map((b) => b.textContent)).toEqual([
-      'Skills', 'MCP Servers', 'Marketplace', 'App Plugins',
+      'Skills', 'MCP Servers', 'Marketplace',
     ])
+    // Plugin management is a top-level surface; Settings must not link to it.
+    expect(screen.queryByText('App Plugins')).toBeNull()
     // The group click must land on the group's FIRST leaf (Skills), not
     // merely render the row.
     expect(document.querySelector('.settings-tab-leaves .active')?.textContent).toBe('Skills')

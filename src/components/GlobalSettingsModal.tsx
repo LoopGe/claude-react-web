@@ -66,7 +66,7 @@ const ShareTab = lazy(() =>
   import('./ShareTab').then((m) => ({ default: m.ShareTab })),
 )
 
-type Tab = 'profiles' | 'server' | 'appearance' | 'skills' | 'mcp' | 'marketplace' | 'app-plugins' | 'share' | 'logs' | 'about'
+type Tab = 'profiles' | 'server' | 'appearance' | 'skills' | 'mcp' | 'marketplace' | 'share' | 'logs' | 'about'
 
 type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace'
 
@@ -104,8 +104,6 @@ interface Props {
    *  tab's "what did this version bring" entry. Owned by <App> (the dialog is
    *  app-level, one instance across all panels). */
   onOpenCurrentReleaseNotes?: () => void
-  /** Deep link to the Plugin Center — app plugins now live there, not here. */
-  onOpenPluginCenter?: () => void
 }
 
 export function GlobalSettingsModal({
@@ -123,7 +121,6 @@ export function GlobalSettingsModal({
   versionsError,
   onFetchVersions,
   onOpenCurrentReleaseNotes,
-  onOpenPluginCenter,
 }: Props) {
   const [tab, setTab] = useState<Tab>('profiles')
   const settingsBodyRef = useRef<HTMLDivElement | null>(null)
@@ -342,7 +339,6 @@ export function GlobalSettingsModal({
         { key: 'skills', label: 'Skills' },
         { key: 'mcp', label: 'MCP Servers' },
         { key: 'marketplace', label: 'Marketplace' },
-        { key: 'app-plugins', label: 'App Plugins' },
       ],
     },
     {
@@ -477,23 +473,6 @@ export function GlobalSettingsModal({
                 <Suspense fallback={<Skeleton className="lazy-tab-loading" />}>
                   <MarketplaceTab />
                 </Suspense>
-              )}
-              {tab === 'app-plugins' && (
-                <div className="settings-stack">
-                  <section className="settings-group">
-                    <div className="settings-group-head">
-                      <h4>App Plugins</h4>
-                      <span className="settings-group-desc">
-                        Install, enable and configure app plugins in the Plugin Center.
-                      </span>
-                    </div>
-                    <div className="settings-group-body">
-                      <button className="btn" onClick={() => onOpenPluginCenter?.()}>
-                        Open Plugin Center
-                      </button>
-                    </div>
-                  </section>
-                </div>
               )}
               {tab === 'share' && (
                 <Suspense fallback={<Skeleton className="lazy-tab-loading" />}>
