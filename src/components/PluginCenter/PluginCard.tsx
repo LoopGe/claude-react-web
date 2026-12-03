@@ -44,7 +44,7 @@ export function PluginCard({
       onClick={onOpen}
       aria-label={`Open ${name}`}
     >
-      <span className="app-plugins-name">{text(plugin.name) ?? plugin.id}</span>
+      <span className="app-plugins-name">{name}</span>
       {applying && <StatusBadge tone="warn">Applying…</StatusBadge>}
       <span role="status" aria-live="polite">
         <StatusBadge tone={status.runtime.tone}>{status.runtime.label}</StatusBadge>
@@ -104,7 +104,7 @@ export function PluginCard({
               className="btn"
               disabled={busy}
               onClick={onRequestRemove}
-              aria-label={`Remove ${plugin.name}`}
+              aria-label={`Remove ${name}`}
             >
               Remove
             </button>

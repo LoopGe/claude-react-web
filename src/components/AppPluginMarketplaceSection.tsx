@@ -463,7 +463,7 @@ export function AppPluginMarketplaceSection() {
         </div>
       )}
 
-      <ul className="app-plugins-list">
+      <ul className="app-plugins-list app-plugins-mp-list">
         {loading && <li className="app-plugins-empty" role="status">Loading marketplaces…</li>}
         {!loading && marketplaces.length === 0 && <li className="app-plugins-empty">No marketplaces added.</li>}
         {marketplaces.map((mp) => (
@@ -628,28 +628,6 @@ function MarketplaceRow(props: {
                           {updateAvailable && <StatusBadge tone="warn">Update available</StatusBadge>}
                           {installing === p.name && <StatusBadge tone="warn">Installing…</StatusBadge>}
                         </div>
-                        <div className="app-plugins-row-actions">
-                          {installed && updateAvailable && (
-                            <button
-                              className="btn"
-                              disabled={installing === p.name || pluginActionsBlocked}
-                              onClick={() => install(p.name)}
-                              aria-label={`Update ${p.name}`}
-                            >
-                              Update
-                            </button>
-                          )}
-                          {!installed && (
-                            <button
-                              className="btn btn-primary"
-                              disabled={installing === p.name || pluginActionsBlocked}
-                              onClick={() => install(p.name)}
-                              aria-label={`Install ${p.name}`}
-                            >
-                              {installing === p.name ? 'Installing…' : 'Install'}
-                            </button>
-                          )}
-                        </div>
                       </div>
 
                       {p.description && <p className="app-plugins-desc">{p.description}</p>}
@@ -659,6 +637,28 @@ function MarketplaceRow(props: {
                         {installed && p.installedVersion && <span>Installed v{p.installedVersion}</span>}
                         {installed && !updateAvailable && <span>Up to date</span>}
                       </div>
+                    </div>
+                    <div className="app-plugins-row-actions">
+                      {installed && updateAvailable && (
+                        <button
+                          className="btn"
+                          disabled={installing === p.name || pluginActionsBlocked}
+                          onClick={() => install(p.name)}
+                          aria-label={`Update ${p.name}`}
+                        >
+                          Update
+                        </button>
+                      )}
+                      {!installed && (
+                        <button
+                          className="btn btn-primary"
+                          disabled={installing === p.name || pluginActionsBlocked}
+                          onClick={() => install(p.name)}
+                          aria-label={`Install ${p.name}`}
+                        >
+                          {installing === p.name ? 'Installing…' : 'Install'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </li>

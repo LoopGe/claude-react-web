@@ -424,3 +424,19 @@ npx vitest run src/components/GlobalSettingsModal.test.tsx \
   `verify:i18n-copy` 通过；1200px 与 600px 浏览器实测 Discover/空 tab 布局。
 - 后续：P4 已收口，插件中心 UI 重构主线完成；只保留按需的浏览器回归与
   后续真实安装路径验收。
+- P5：Installed 合并为单一分组，`Bundled` 不再是视觉分类；`bundled` 仅保留
+  “不可移除”的功能判断，`PluginCard` / `PluginDetail` 的 ownership badge、
+  说明与旧分组标题全部删除。
+- P5：`PluginCard` 改为图标 / 内容 / 操作三列，开关与 Remove 收进右侧独立
+  操作列并垂直居中；`.app-plugins-list` 与 marketplace catalog 改为
+  `repeat(auto-fill, minmax(min(100%, 360px), 1fr))` 自适应多列。marketplace
+  外层行新增 `app-plugins-mp-list` 保持全宽纵向布局，避免把行本身变成网格。
+- P5：高度变化复用项目统一 `useAutoHeightTransition`（`src/hooks/useAutoHeightTransition.ts`），
+  在 tab 切换、打开详情、返回列表、详情内卸载前 `captureHeight()`；key 为
+  `pane|selectedPluginId|plugins.length|error`。内容容器加 `data-animate`，
+  复用 `settings-tab-fade-in`；重复点当前已激活 tab 只清高亮、不 capture。
+  高度测量尊重页面 `min-height: min(640px, 88vh)`、viewport cap 与 body padding。
+- P5 验证：插件中心与 marketplace 6 个测试文件 57 tests、selector/pill 样式
+  45 tests 通过；改动文件 ESLint、`build:client`、`verify:i18n-copy` 与
+  `tsc` 均在基于 `origin/main` 的干净 worktree 通过。浏览器实测 960px 页面
+  Installed 与 Discover 均两列、详情展开高度 640 → 792 有连续 tween。

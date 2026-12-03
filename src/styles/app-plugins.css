@@ -76,11 +76,12 @@
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
   gap: var(--space-2);
 }
 .app-plugins-empty {
+  grid-column: 1 / -1;
   color: var(--fg-muted);
   font-size: var(--fs-sm);
   padding: var(--space-3) 0;
@@ -117,9 +118,10 @@
   }
 }
 .app-plugins-card {
-  display: flex;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: start;
   gap: var(--space-2-5);
-  align-items: flex-start;
 }
 .app-plugins-card-icon {
   display: inline-flex;
@@ -133,6 +135,8 @@
   color: var(--fg-muted);
 }
 .app-plugins-card-main {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
 }
@@ -141,11 +145,6 @@
   color: var(--fg-muted);
   font-size: var(--fs-sm);
   line-height: 1.5;
-}
-.app-plugins-bundled-note {
-  margin: var(--space-1-5) 0 0;
-  color: var(--fg-muted);
-  font-size: var(--fs-xs);
 }
 .app-plugins-row-head {
   display: flex;
@@ -180,6 +179,13 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-1-5);
+}
+/* Cards put the controls in their own grid column, aligned with the middle of
+   the card, rather than wrapping them onto a second title row. */
+.app-plugins-card > .app-plugins-row-actions {
+  flex-direction: column;
+  align-self: center;
+  align-items: flex-end;
 }
 .app-plugins-meta {
   display: flex;
@@ -374,13 +380,22 @@
 /* ── Marketplace section ─────────────────────────────────────────── */
 /* The section renders as a settings-group (AppPluginMarketplaceSection). */
 
+/* Marketplace rows stay full-width so their nested catalog can use the grid
+   below; only the plugin cards themselves go multi-column. */
+.app-plugins-mp-list {
+  display: flex;
+  flex-direction: column;
+}
 .app-plugins-mp-plugins {
   list-style: none;
   margin: var(--space-2) 0 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
   gap: var(--space-2);
+}
+.app-plugins-mp-plugins .app-plugins-empty {
+  grid-column: 1 / -1;
 }
 .app-plugins-mp-plugins .app-plugins-row {
   background: var(--bg);
