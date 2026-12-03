@@ -49,6 +49,11 @@ export type DesktopViewAction =
 export const DESKTOP_VIEW_ACTION_CHANNEL = 'crw:view-action'
 /** Renderer → main: open an external URL in the system browser. */
 export const DESKTOP_OPEN_EXTERNAL_CHANNEL = 'crw:open-external'
+/** Renderer → main: the UI language changed. macOS/Linux keep a native menu
+ *  that the OS draws, so the labels live outside React — the renderer tells
+ *  main which locale to rebuild it with. Windows clears the menu (custom
+ *  titlebar + ☰) and ignores this. */
+export const DESKTOP_MENU_LOCALE_CHANNEL = 'crw:menu-locale'
 
 /** Shared titlebar strip height in CSS px. MUST stay in sync with
  *  `--titlebar-height` in src/styles/tokens.css and `--app-header-height`

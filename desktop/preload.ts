@@ -19,6 +19,7 @@ import {
   DESKTOP_EDIT_ACTION_CHANNEL,
   DESKTOP_GET_MAXIMIZE_CHANNEL,
   DESKTOP_OPEN_EXTERNAL_CHANNEL,
+  DESKTOP_MENU_LOCALE_CHANNEL,
   DESKTOP_TITLEBAR_THEME_CHANNEL,
   DESKTOP_VIEW_ACTION_CHANNEL,
   DESKTOP_WINDOW_ACTION_CHANNEL,
@@ -60,6 +61,8 @@ interface DesktopBridge {
   onMaximizeChange(handler: (maximized: boolean) => void): () => void
   /** Request an initial maximize snapshot (fires onMaximizeChange once). */
   requestMaximizeState(): void
+  /** Tell main which locale to build the native (mac/linux) menu with. */
+  setMenuLocale(locale: string): void
 }
 
 /** One live connection at a time (the hub opens exactly one). */
@@ -102,6 +105,10 @@ const bridge: DesktopBridge = {
 
   requestMaximizeState() {
     ipcRenderer.send(DESKTOP_GET_MAXIMIZE_CHANNEL)
+  },
+
+  setMenuLocale(locale: string) {
+    ipcRenderer.send(DESKTOP_MENU_LOCALE_CHANNEL, locale)
   },
 
   connect(handlers: FrameHandlers) {

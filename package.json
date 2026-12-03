@@ -59,13 +59,14 @@
     "test:browser:app": "playwright test --config playwright.app.config.ts",
     "verify:agent-notes": "node scripts/verify-agent-notes.mjs",
     "verify:i18n-copy": "node scripts/verify-i18n-copy.mjs",
-    "verify": "npm run typecheck && npm run lint && npm run verify:agent-notes && npm run verify:i18n-copy && npm test && npm run build",
+    "verify": "npm run typecheck && npm run lint && npm run verify:agent-notes && npm run verify:i18n-copy && npm run verify:installer-locales && npm test && npm run build",
     "release": "node scripts/release.mjs",
     "commitlint": "commitlint",
     "prepare": "node scripts/setup-hooks.mjs",
     "postinstall": "node scripts/postinstall.mjs",
     "prepublishOnly": "npm run build",
-    "analyze:bundle": "npm run build:client && node scripts/analyze-bundle.mjs"
+    "analyze:bundle": "npm run build:client && node scripts/analyze-bundle.mjs",
+    "verify:installer-locales": "node scripts/verify-installer-locales.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

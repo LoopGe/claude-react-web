@@ -33,6 +33,10 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     configureI18n(locale)
     document.documentElement.lang = documentLanguageTag(locale)
+    // macOS/Linux keep an OS-drawn application menu, which React cannot reach.
+    // Tell the host which locale to build it with; the window-less web build
+    // and Windows (no app menu) simply have no bridge.
+    window.__CRW_DESKTOP__?.setMenuLocale?.(locale)
   }, [locale])
 
   return <LocaleContext.Provider value={locale}>{children}</LocaleContext.Provider>

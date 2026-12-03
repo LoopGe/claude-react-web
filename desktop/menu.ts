@@ -166,10 +166,13 @@ export function buildAppMenu(
  *  Windows clears it (custom titlebar + ☰); macOS and Linux keep the full
  *  native template — Linux has no custom chrome and would otherwise lose
  *  every role accelerator with no replacement. */
-export function installAppMenu(getWindow: () => BrowserWindow | null): void {
+export function installAppMenu(
+  getWindow: () => BrowserWindow | null,
+  locale: LocaleId = nativeMenuLocale(),
+): void {
   if (process.platform === 'win32') {
     Menu.setApplicationMenu(null)
     return
   }
-  Menu.setApplicationMenu(buildAppMenu(getWindow))
+  Menu.setApplicationMenu(buildAppMenu(getWindow, locale))
 }

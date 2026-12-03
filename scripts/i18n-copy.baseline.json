@@ -1,5 +1,5 @@
 {
-  "total": 1436,
+  "total": 1439,
   "files": {
     "app-plugins/PluginCommandResultHost.tsx": 4,
     "app-plugins/PluginPanelHost.tsx": 4,
@@ -11,7 +11,7 @@
     "components/agent-definitions/AgentDefinitionsSection.tsx": 7,
     "components/agent-definitions/RunAsAgentControl.tsx": 9,
     "components/AppearancePanel.tsx": 28,
-    "components/AppPluginMarketplaceSection.tsx": 24,
+    "components/AppPluginMarketplaceSection.tsx": 30,
     "components/BackgroundPicker.tsx": 14,
     "components/Chat.tsx": 46,
     "components/ChatPanel.tsx": 15,
@@ -68,7 +68,7 @@
     "components/PlanReviewDialog.tsx": 14,
     "components/PluginCenter/PluginCard.tsx": 5,
     "components/PluginCenter/PluginCenterInstalledPane.tsx": 5,
-    "components/PluginCenter/PluginCenterPage.tsx": 15,
+    "components/PluginCenter/PluginCenterPage.tsx": 12,
     "components/PluginCenter/PluginDetail.tsx": 33,
     "components/PluginCenter/PluginInstallDialog.tsx": 20,
     "components/PluginCenter/ToolServerRow.tsx": 4,

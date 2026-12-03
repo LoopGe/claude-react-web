@@ -68,6 +68,17 @@ mac:
   # Notarization/entitlements are left to the release pipeline.
 win:
   target: [nsis]
+# The installer wizard is the first screen a user sees, and it is NOT drawn by
+# the app's dictionaries (it is an NSIS script). Keep this list in sync with
+# `shared/i18n/locales.ts` — `scripts/verify-installer-locales.mjs` fails when a
+# shipped locale has no installer language.
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  multiLanguageInstaller: true
+  installerLanguages:
+    - en_US
+    - zh_CN
 linux:
   target: [AppImage, deb]
   category: Development

@@ -52,6 +52,8 @@ export interface DesktopBridge extends DesktopRealtimeBridge {
   setTitlebarTheme?(theme: TitlebarThemePayload): void
   onMaximizeChange?(handler: (maximized: boolean) => void): () => void
   requestMaximizeState?(): void
+  /** Native (mac/linux) menu labels follow the UI language; Windows has none. */
+  setMenuLocale?(locale: string): void
 }
 
 declare global {

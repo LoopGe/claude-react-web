@@ -26,9 +26,9 @@ import { SessionStore } from '../server/persistence.js'
 import { pickLastUsedCwd } from '../server/default-cwd.js'
 import { SessionConnection } from '../server/frame-bridge.js'
 import { PortFrameSink } from './frame-sink-ipc.js'
-import { installAppMenu } from './menu.js'
+import { installAppMenu, nativeMenuLocale } from './menu.js'
 import { attachMaximizeMirror, wireWindowControls } from './window-controls.js'
-import { TITLEBAR_HEIGHT_PX } from '../shared/desktop-bridge.js'
+import { DESKTOP_MENU_LOCALE_CHANNEL, TITLEBAR_HEIGHT_PX } from '../shared/desktop-bridge.js'
 import { setupAutoUpdate } from './updater.js'
 import type { WsClientFrame } from '../shared/ws-protocol.js'
 import { createLogger } from '../server/log.js'
@@ -47,6 +47,10 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let ctx: ServerContext | null = null
+/** Locale the native menu is currently built with. Starts from the OS so the
+ *  menu is usable before the renderer mounts, then follows the renderer's
+ *  reported preference. Windows never builds a menu; the value is inert. */
+let menuLocale = nativeMenuLocale()
 /** Live realtime connections, keyed by an incrementing id. `owner` is the
  *  renderer's webContents id so a disconnect tears down only its own. */
 const connections = new Map<number, { conn: SessionConnection; owner: number }>()
@@ -259,8 +263,7 @@ async function resolveDefaultCwd(stateDir: string): Promise<string> {
   }
 }
 
-async function boot(): Promise<void> {
-  // Pin the process cwd before anything resolves a relative path. A GUI launch
+async function boot(): Promise<void> {  // Pin the process cwd before anything resolves a relative path. A GUI launch
   // gives us `/` (macOS) or the install dir (Windows shortcuts), and anything
   // that falls back to the process cwd — including an SDK subprocess spawned
   // without an explicit cwd — would otherwise land there.
@@ -283,7 +286,19 @@ async function boot(): Promise<void> {
   wireWindowControls()
   const win = buildWindow()
   // Menu items target the focused window; fall back to the one we just built.
-  installAppMenu(() => BrowserWindow.getFocusedWindow() ?? win ?? BrowserWindow.getAllWindows()[0] ?? null)
+  const menuTarget = () => BrowserWindow.getFocusedWindow() ?? win ?? BrowserWindow.getAllWindows()[0] ?? null
+  installAppMenu(menuTarget, menuLocale)
+
+  // macOS/Linux draw the menu themselves, so it cannot read React state. The
+  // renderer reports its locale on mount and on every change; Windows has no
+  // application menu (custom titlebar + ☰) and this is a no-op there.
+  ipcMain.on(DESKTOP_MENU_LOCALE_CHANNEL, (_evt, locale: unknown) => {
+    if (typeof locale !== 'string') return
+    const next = nativeMenuLocale(locale)
+    if (next === menuLocale) return
+    menuLocale = next
+    installAppMenu(menuTarget, menuLocale)
+  })
 
   // Auto-update is fire-and-forget: it no-ops when unpackaged or feedless and
   // never blocks the window. Errors are handled inside setupAutoUpdate.
