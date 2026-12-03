@@ -1,5 +1,5 @@
 {
-  "total": 1560,
+  "total": 1575,
   "files": {
     "app-plugins/PluginCommandResultHost.tsx": 4,
     "app-plugins/PluginPanelHost.tsx": 4,
@@ -12,7 +12,6 @@
     "components/agent-definitions/RunAsAgentControl.tsx": 9,
     "components/AppearancePanel.tsx": 28,
     "components/AppPluginMarketplaceSection.tsx": 24,
-    "components/AppPluginsTab.tsx": 34,
     "components/BackgroundPicker.tsx": 14,
     "components/Chat.tsx": 46,
     "components/ChatPanel.tsx": 15,
@@ -77,7 +76,10 @@
     "components/PermissionDialog.tsx": 9,
     "components/PinnedUserMessage.tsx": 9,
     "components/PlanReviewDialog.tsx": 14,
-    "components/PluginCenter/PluginCenterModal.tsx": 10,
+    "components/PluginCenter/PluginCard.tsx": 5,
+    "components/PluginCenter/PluginCenterInstalledPane.tsx": 5,
+    "components/PluginCenter/PluginCenterPage.tsx": 15,
+    "components/PluginCenter/PluginDetail.tsx": 34,
     "components/PluginCenter/PluginInstallDialog.tsx": 20,
     "components/PluginCenter/ToolServersPane.tsx": 12,
     "components/ProfileActivateDialog.tsx": 3,

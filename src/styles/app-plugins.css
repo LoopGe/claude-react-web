@@ -4,8 +4,9 @@
    theme — no hardcoded hex. */
 
 /* ── Management tab ──────────────────────────────────────────────── */
-/* The tab itself renders as settings-groups (AppPluginsTab), so only the
-   install rows / plugin rows / details keep rules here. */
+/* The Installed pane renders as settings-groups
+   (PluginCenterInstalledPane), so only the install rows / plugin cards /
+   detail sections keep rules here. */
 
 /* Plugin Center is the app's plugin page, not a settings-sized dialog: a
    960px surface with the same chrome/animation as the global modal. */
@@ -175,36 +176,8 @@
 .app-plugins-reason-detail {
   overflow-wrap: anywhere;
 }
-.app-plugins-details {
-  margin-top: var(--space-2-5);
-  padding-top: var(--space-2-5);
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-.app-plugins-details h4 {
-  margin: 0 0 var(--space-1-5);
-  font-size: var(--fs-sm);
-}
-.app-plugins-perms ul,
-.app-plugins-contribs ul {
-  list-style: none;
-  margin: 0 0 var(--space-2);
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  font-size: var(--fs-sm);
-}
-.app-plugins-perms label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
 .app-plugins-hosts,
-.app-plugins-trust,
-.app-plugins-hosts-ref {
+.app-plugins-trust {
   color: var(--fg-muted);
   font-size: var(--fs-xs);
 }
@@ -218,6 +191,113 @@
   margin-top: var(--space-1);
 }
 .app-plugins-diag > div { margin-top: var(--space-0-5); }
+
+/* ── Plugin detail ───────────────────────────────────────────────── */
+
+.plugin-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.plugin-detail-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+.plugin-detail-breadcrumb .btn-icon {
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+}
+.plugin-detail-breadcrumb > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  font-weight: 600;
+}
+.plugin-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elev);
+}
+.plugin-detail-head.app-plugins-row-error {
+  border-color: var(--danger-text);
+}
+.plugin-detail-head-main {
+  flex: 1;
+  min-width: 0;
+}
+.plugin-detail-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.plugin-detail-title-row h3 {
+  margin: 0;
+  font-size: var(--fs-lg);
+  overflow-wrap: anywhere;
+}
+.plugin-detail-desc {
+  margin: var(--space-1-5) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.plugin-detail-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.plugin-detail-components,
+.plugin-detail-permissions {
+  list-style: none;
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
+}
+.plugin-detail-permissions label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.plugin-detail-source {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: var(--space-1-5) var(--space-3);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.plugin-detail-source > div { display: contents; }
+.plugin-detail-source dt {
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
+.plugin-detail-source dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .plugin-detail-head,
+  .plugin-detail-actions {
+    flex-wrap: wrap;
+  }
+  .plugin-detail-actions {
+    justify-content: flex-start;
+  }
+}
 
 /* ── Configuration editor ───────────────────────────────────────── */
 

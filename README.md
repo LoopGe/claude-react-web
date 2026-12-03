@@ -369,7 +369,7 @@ shared/                 # types + logic shared by server and client
 src/
   App.tsx               # multi-panel chat grid, sidebar, settings overlay, command palette
   components/           # Chat, Composer, MessageList, SessionList, GitPanel, TasksPanel,
-                        # CommandPalette, MarketplaceTab, McpInstaller, AppPluginsTab,
+                        # CommandPalette, MarketplaceTab, McpInstaller, PluginCenterPage,
                         # UsagePanel, RecapWindow, SubagentOverlay, …
   hooks/                # useWsHub, useChatStream, usePastedImages, usePermissionChannel,
                         # useGitStatus, useUpdateInfo, useUiState, useSessionRecap, useTaskInfo, …

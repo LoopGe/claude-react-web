@@ -383,3 +383,19 @@ npx vitest run src/components/GlobalSettingsModal.test.tsx \
   丢改动，再加关闭确认。
 - **i18n**：现有插件中心文案是硬编码英文；若并行 i18n 线落地，新增文案
   应走同一套 copy 机制，不在组件里散落字符串。
+
+## 12. 实施记录（2026-12-03）
+
+- P0：Settings 入口、`onOpenPluginCenter` 与标题栏文案已清理，提交 `c15e2f7e`。
+- P1：`PluginCenterModal` → `PluginCenterPage`；实际采用 960px 的
+  `globalSettings` 固定遮罩承载页面壳，保留 Escape、焦点与退出动画，未使用
+  480px 的 `settings-panel`。已提交 `b3695c57`。
+- P2：列表拆为 `PluginCenterInstalledPane` / `PluginCard` / `PluginDetail`；
+  行内展开、`AppPluginsTab` 与全局保存退役；详情页分区保存权限/设置，返回
+  恢复列表滚动位置。
+- 测试落点：详情进入/返回、滚动恢复、配置/权限保存、详情移除并入
+  `PluginCenterPage.test.tsx`；原 `AppPluginsTab.status.test.tsx` 迁移为
+  `PluginCenterPage.status.test.tsx`。未单建 `PluginDetail.test.tsx`，避免
+  重复挂载整套 registry/API mock。
+- 待办：P3 接入详情页 Tool servers 实时区块并统一全局行组件；P4 做
+  Discover/Add 与键盘、窄屏、空态打磨。

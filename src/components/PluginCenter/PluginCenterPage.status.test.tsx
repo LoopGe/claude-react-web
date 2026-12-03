@@ -1,18 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { AppPluginsTab } from './AppPluginsTab'
-import type { AppPluginClientInfo } from '../../shared/app-plugins/runtime-state.js'
+import { PluginCenterPage } from './PluginCenterPage'
+import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 
 const mockRegistry = vi.hoisted(() => ({ plugins: [] as AppPluginClientInfo[], refresh: vi.fn() }))
 
-vi.mock('../app-plugins/usePluginRegistry', () => ({ usePluginRegistry: () => mockRegistry }))
-vi.mock('./AppPluginMarketplaceSection', () => ({ AppPluginMarketplaceSection: () => null }))
-vi.mock('../hooks/useApi', () => ({
+vi.mock('../../app-plugins/usePluginRegistry', () => ({ usePluginRegistry: () => mockRegistry }))
+vi.mock('../AppPluginMarketplaceSection', () => ({ AppPluginMarketplaceSection: () => null }))
+vi.mock('../../hooks/useApi', () => ({
   api: { get: vi.fn(), post: vi.fn() },
   apiRequest: vi.fn(),
 }))
 
-import { api, apiRequest } from '../hooks/useApi'
+import { api, apiRequest } from '../../hooks/useApi'
 
 function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClientInfo {
   return {
@@ -48,10 +48,10 @@ function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClie
 
 function renderPlugin(overrides: Partial<AppPluginClientInfo> = {}) {
   mockRegistry.plugins = [makePlugin(overrides)]
-  return render(<AppPluginsTab />)
+  return render(<PluginCenterPage open onClose={() => {}} />)
 }
 
-describe('AppPluginsTab status projection', () => {
+describe('PluginCenterPage status projection', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockRegistry.plugins = []
@@ -75,7 +75,7 @@ describe('AppPluginsTab status projection', () => {
     expect(screen.getByText('Running').className).toContain('status-badge-accent')
     expect(screen.getByText('Running').parentElement?.getAttribute('role')).toBe('status')
 
-    const toggle = screen.getByRole('button', { name: /Example Plugin Running/ })
+    const toggle = screen.getByRole('button', { name: 'Open Example Plugin' })
     fireEvent.focus(toggle)
     await waitFor(() => expect(toggle.getAttribute('aria-describedby')).toBeTruthy())
     expect(
@@ -161,11 +161,12 @@ describe('AppPluginsTab status projection', () => {
       makePlugin({ id: 'app.bundled', name: 'Bundled One', bundled: true }),
       makePlugin({ id: 'user.third', name: 'Third Party' }),
     ]
-    render(<AppPluginsTab />)
+    render(<PluginCenterPage open onClose={() => {}} />)
     expect(screen.getByText('Bundled', { selector: 'h4' })).toBeTruthy()
     expect(screen.getByText('Installed', { selector: 'h4' })).toBeTruthy()
     expect(screen.getAllByText('Bundled').length).toBeGreaterThan(1)
-    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: /Remove Bundled One/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /Remove Third Party/ })).toBeTruthy()
     expect(screen.getByText('Ships with the app — disable to turn it off.')).toBeTruthy()
   })
 
@@ -179,9 +180,9 @@ describe('AppPluginsTab status projection', () => {
 
   it('confirms removal and passes the delete-data choice', async () => {
     mockRegistry.plugins = [makePlugin({ id: 'user.third', name: 'Third Party' })]
-    render(<AppPluginsTab />)
+    render(<PluginCenterPage open onClose={() => {}} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    fireEvent.click(screen.getByRole('button', { name: /Remove Third Party/ }))
     expect(screen.getByText(/will be uninstalled and disabled/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('checkbox'))

@@ -1,5 +1,6 @@
 // App Plugin Marketplace section — add GitHub-hosted marketplaces, browse,
-// and install App Plugins from them. Rendered at the top of AppPluginsTab.
+// and install App Plugins from them. Rendered by the Plugin Center's Discover
+// tab.
 //
 // The App Plugin analogue of the Claude Plugin Marketplace (MarketplaceTab) —
 // deliberately a separate subsystem (own store/parser/routes) but the SAME
@@ -536,9 +537,9 @@ function MarketplaceRow(props: {
     try {
       await api.post(`/app-plugins/marketplaces/${encodeURIComponent(mp.id)}/plugins/${encodeURIComponent(name)}/install`)
       // The WS state-changed frame from manager.install refreshes the
-      // installed list in AppPluginsTab. This row's cached plugin list also
-      // needs a refresh so the freshly-installed plugin flips from "Install"
-      // to "Installed" without a collapse/expand.
+      // installed list in PluginCenterInstalledPane. This row's cached plugin
+      // list also needs a refresh so the freshly-installed plugin flips from
+      // "Install" to "Installed" without a collapse/expand.
       const fresh = await fetchPlugins()
       if (fresh !== null) setPlugins(fresh)
     } catch { /* surfaced via the installed list / next expand */ } finally {

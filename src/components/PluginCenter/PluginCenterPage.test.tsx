@@ -1,20 +1,66 @@
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
+
+const mockRegistry = vi.hoisted(() => ({
+  plugins: [] as AppPluginClientInfo[],
+  refresh: vi.fn(),
+}))
 
 vi.mock('../../app-plugins/usePluginRegistry', () => ({
-  usePluginRegistry: () => ({ plugins: [], refresh: vi.fn() }),
+  usePluginRegistry: () => mockRegistry,
 }))
 vi.mock('../../hooks/useApi', () => ({
-  api: { get: vi.fn().mockResolvedValue({}), post: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
   apiRequest: vi.fn(),
 }))
 vi.mock('../AppPluginMarketplaceSection', () => ({
   AppPluginMarketplaceSection: () => <div>marketplace-catalogs</div>,
 }))
 
+import { api, apiRequest } from '../../hooks/useApi'
 import { PluginCenterPage } from './PluginCenterPage'
 
+function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClientInfo {
+  return {
+    id: 'example.plugin',
+    name: 'Example Plugin',
+    version: '1.0.0',
+    enabled: true,
+    runtimeState: 'inactive',
+    declaredPermissions: [],
+    grantedPermissions: [],
+    permissionRequired: false,
+    compatible: true,
+    sourceMode: 'store',
+    secretsBackend: 'none',
+    contributions: {
+      commands: [],
+      contextMenus: [],
+      actions: [],
+      configuration: { properties: [] },
+      statusIndicators: [],
+      widgets: [],
+      mentionSources: [],
+      panels: [],
+      headerChips: [],
+      transcriptImporters: [],
+      settingsPages: [],
+      toolServers: [],
+      diagnostics: [],
+    },
+    ...overrides,
+  }
+}
+
 describe('PluginCenterPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockRegistry.plugins = []
+    mockRegistry.refresh.mockResolvedValue(undefined)
+    ;(api.get as ReturnType<typeof vi.fn>).mockResolvedValue({})
+  })
+
   it('opens on Installed and switches to Discover', () => {
     render(<PluginCenterPage open onClose={() => {}} />)
 
@@ -25,6 +71,93 @@ describe('PluginCenterPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Discover' }))
     expect(screen.getByRole('tab', { name: 'Discover' }).getAttribute('aria-selected')).toBe('true')
     expect(screen.getByText('marketplace-catalogs')).toBeTruthy()
+  })
+
+  it('opens a plugin detail and returns to the list', () => {
+    mockRegistry.plugins = [makePlugin()]
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
+    expect(screen.getByRole('heading', { name: 'Example Plugin' })).toBeTruthy()
+    expect(screen.getByText('Components', { selector: 'h4' })).toBeTruthy()
+    expect(screen.getByText('Permissions', { selector: 'h4' })).toBeTruthy()
+    expect(screen.getByText('Source', { selector: 'h4' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save permissions' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Disable Example Plugin' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Plugins' }))
+    expect(screen.getByRole('button', { name: 'Open Example Plugin' })).toBeTruthy()
+    expect(screen.getByText('Installed', { selector: 'h4' })).toBeTruthy()
+  })
+
+  it('restores the list scroll position after returning from detail', async () => {
+    mockRegistry.plugins = [makePlugin()]
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    const body = document.querySelector('.global-settings-body') as HTMLDivElement
+    body.scrollTop = 420
+    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
+    await waitFor(() => expect(body.scrollTop).toBe(0))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Plugins' }))
+    await waitFor(() => expect(body.scrollTop).toBe(420))
+  })
+
+  it('saves plugin settings from the detail page', async () => {
+    const base = makePlugin()
+    mockRegistry.plugins = [
+      makePlugin({
+        contributions: {
+          ...base.contributions,
+          configuration: {
+            properties: [{ key: 'model', title: 'Model', type: 'string' }],
+          },
+        },
+      }),
+    ]
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
+    await screen.findByText('Settings', { selector: 'h4' })
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'claude-sonnet' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/app-plugins/example.plugin/configuration', {
+        values: { model: 'claude-sonnet' },
+      }),
+    )
+  })
+
+  it('saves permissions from the detail page', async () => {
+    mockRegistry.plugins = [
+      makePlugin({
+        declaredPermissions: [{ permission: 'sessions.read', params: {} }],
+      }),
+    ]
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'sessions.read' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/app-plugins/example.plugin/permissions', {
+        granted: ['sessions.read'],
+      }),
+    )
+  })
+
+  it('removes a plugin from its detail page and returns to the list', async () => {
+    mockRegistry.plugins = [makePlugin()]
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Example Plugin' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove plugin' }))
+
+    await waitFor(() => expect(apiRequest).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Example Plugin' })).toBeTruthy())
   })
 
   it('closes from the header button', () => {

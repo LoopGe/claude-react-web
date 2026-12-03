@@ -368,7 +368,7 @@ shared/                 # 服务端与客户端共享的类型与逻辑
 src/
   App.tsx               # 多面板聊天网格、侧栏、设置浮层、命令面板
   components/           # Chat, Composer, MessageList, SessionList, GitPanel, TasksPanel,
-                        # CommandPalette, MarketplaceTab, McpInstaller, AppPluginsTab,
+                        # CommandPalette, MarketplaceTab, McpInstaller, PluginCenterPage,
                         # UsagePanel, RecapWindow, SubagentOverlay, …
   hooks/                # useWsHub, useChatStream, usePastedImages, usePermissionChannel,
                         # useGitStatus, useUpdateInfo, useUiState, useSessionRecap, useTaskInfo, …
