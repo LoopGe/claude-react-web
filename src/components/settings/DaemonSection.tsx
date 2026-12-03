@@ -9,6 +9,7 @@ import { api } from '../../hooks/useApi'
 import { isDesktopHost } from '../../host-capabilities'
 import { Switch } from '../Switch'
 import { SettingsRow } from '../SettingsRow'
+import { useT } from '../../i18n/useT'
 
 interface DaemonStatus {
   supported: boolean
@@ -24,6 +25,7 @@ interface DaemonStatus {
 type DaemonAction = '/daemon/enable' | '/daemon/disable' | '/daemon/start' | '/daemon/stop'
 
 export function DaemonSection() {
+  const t = useT('settings')
   const [status, setStatus] = useState<DaemonStatus | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -75,13 +77,13 @@ export function DaemonSection() {
     return (
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Auto-start (daemon)</h4>
+          <h4>{t('daemon.title')}</h4>
         </div>
         <SettingsRow
-          title="Couldn't load the daemon status"
-          hint={<span style={{ color: 'var(--msg-error-fg)' }}>{error ?? 'Unknown error.'}</span>}
+          title={t('daemon.loadFailed')}
+          hint={<span style={{ color: 'var(--msg-error-fg)' }}>{error ?? t('daemon.unknownError')}</span>}
         >
-          <button type="button" className="btn" onClick={() => void refresh()}>Retry</button>
+          <button type="button" className="btn" onClick={() => void refresh()}>{t('action.retry')}</button>
         </SettingsRow>
       </section>
     )
@@ -93,11 +95,11 @@ export function DaemonSection() {
     return (
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Auto-start (daemon)</h4>
+          <h4>{t('daemon.title')}</h4>
         </div>
         <SettingsRow
-          title="Not available in this mode"
-          hint={status.supportReason ?? 'Auto-start is not supported here.'}
+          title={t('daemon.unsupportedTitle')}
+          hint={status.supportReason ?? t('daemon.unsupportedHint')}
         >
           <span className="settings-row-hint">—</span>
         </SettingsRow>
@@ -110,18 +112,17 @@ export function DaemonSection() {
   return (
     <section className="settings-group">
       <div className="settings-group-head">
-        <h4>Auto-start (daemon)</h4>
+        <h4>{t('daemon.title')}</h4>
         <span className="settings-group-desc">
-          Run the server automatically when you log in, supervised in the
-          background ({status.mechanism}).
+          {t('daemon.hint', { mechanism: status.mechanism })}
         </span>
       </div>
       <SettingsRow
-        title="Run automatically at login"
-        hint="The server starts hidden at login and restarts automatically if it crashes. Turning this off removes the OS registration but does not stop a running daemon."
+        title={t('daemon.switch')}
+        hint={t('daemon.switchHint')}
       >
         <Switch
-          label="Run automatically at login"
+          label={t('daemon.switch')}
           checked={checked}
           disabled={busy}
           onChange={(v) => void act(v ? '/daemon/enable' : '/daemon/disable')}
@@ -129,31 +130,37 @@ export function DaemonSection() {
       </SettingsRow>
       {status.drift && (
         <SettingsRow
-          title="Registration drift detected"
-          hint="Config says auto-start is on, but the OS registration is missing (removed manually, or the install path changed). Re-register to repair."
+          title={t('daemon.driftTitle')}
+          hint={t('daemon.driftHint')}
         >
-          <button type="button" className="btn" disabled={busy} onClick={() => void act('/daemon/enable')}>Re-register</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => void act('/daemon/enable')}>{t('daemon.reregister')}</button>
         </SettingsRow>
       )}
       {status.daemonAlive && (
         <SettingsRow
-          title={`Daemon running — server ${status.child ? status.child.state : 'unknown'}`}
+          title={t('daemon.runningTitle', { state: status.child ? status.child.state : t('daemon.stateUnknown') })}
           hint={status.child
-            ? `Uptime ${status.child.uptimeSec}s, ${status.child.restartCount} restarts${status.child.lastError ? `, last error: ${status.child.lastError}` : ''}. Stopping here exits the supervised server; the daemon stays alive.`
-            : 'Stopping here exits the supervised server; the daemon stays alive.'}
+            ? t('daemon.runningHint', {
+                uptime: status.child.uptimeSec,
+                restarts: `${status.child.restartCount} ${t.plural('daemon.restartsSuffix', status.child.restartCount)}`,
+                lastError: status.child.lastError
+                  ? t('daemon.lastErrorSuffix', { error: status.child.lastError })
+                  : '',
+              })
+            : t('daemon.stopHint')}
         >
           <button type="button" className="btn" disabled={busy} onClick={() => void act('/daemon/stop')}>
-            Stop now
+            {t('daemon.stopNow')}
           </button>
         </SettingsRow>
       )}
       {!status.daemonAlive && status.osRegistered && (
         <SettingsRow
-          title="Daemon not running"
-          hint="Auto-start is registered but the daemon is not running right now."
+          title={t('daemon.notRunningTitle')}
+          hint={t('daemon.notRunningHint')}
         >
           <button type="button" className="btn" disabled={busy} onClick={() => void act('/daemon/start')}>
-            Start now
+            {t('daemon.startNow')}
           </button>
         </SettingsRow>
       )}

@@ -36,6 +36,8 @@ const NON_DEFAULT_PREFS: GlobalPrefs = {
   textSpacing: 'compact',
   fontSize: 'small',
   animationSpeed: 'slow',
+  // Not 'auto' — every scalar here is a NON-default so a fallback bug shows.
+  language: 'zh',
   firstPartyTools: { 'git-tools': { enabled: false } },
 }
 
@@ -66,6 +68,10 @@ describe('DEFAULT_GLOBAL_PREFS', () => {
     expect(DEFAULT_GLOBAL_PREFS.textSpacing).toBe('spacious')
     expect(DEFAULT_GLOBAL_PREFS.fontSize).toBe('standard')
     expect(DEFAULT_GLOBAL_PREFS.animationSpeed).toBe('standard')
+    // 'auto' keeps a fresh host following the browser/OS; pinning 'en' here
+    // would ship an English UI to every Chinese user until they found the
+    // setting.
+    expect(DEFAULT_GLOBAL_PREFS.language).toBe('auto')
   })
 
   it('does not carry firstPartyTools (AppearancePrefs has no firstPartyTools)', () => {
@@ -208,6 +214,7 @@ describe('sameGlobalPrefs', () => {
       ['textSpacing', 'compact'],
       ['fontSize', 'small'],
       ['animationSpeed', 'slow'],
+      ['language', 'zh'],
     ] as const) {
       const a: GlobalPrefs = { ...ALL_DEFAULT }
       const b: GlobalPrefs = { ...ALL_DEFAULT, [key]: alt }
@@ -318,6 +325,9 @@ describe('appearanceFromFullConfig', () => {
       autoRecap: false,
       toolGroupCards: false,
       autoExpandRunningGroups: false,
+      // Interface language is staged in this same slice: it is a global UI
+      // preference with no per-session meaning.
+      language: 'zh',
     })
   })
 

@@ -1,5 +1,6 @@
 import { motionSuppressed } from '../utils/reduced-motion'
 import { useRef, type ReactNode } from 'react'
+import { useT } from '../i18n/useT'
 
 // Default empty state for a chat panel: shown when there are zero messages
 // and replay is ready. A minimal, theme-token-driven stack — line-art icon
@@ -40,6 +41,7 @@ const UNLOCK_CLICKS = 3
 const BOUNCE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
 export function ChatEmptyState({ onUnlockEasterEgg, env }: ChatEmptyStateProps) {
+  const t = useT('chat')
   const countRef = useRef(0)
   const lastClickAtRef = useRef(0)
   const iconRef = useRef<HTMLDivElement>(null)
@@ -115,8 +117,8 @@ export function ChatEmptyState({ onUnlockEasterEgg, env }: ChatEmptyStateProps) 
           <path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4" />
         </svg>
       </div>
-      <div className="chat-empty-title">Start a conversation</div>
-      <div className="chat-empty-subtitle">Type a message below, or paste an image to begin</div>
+      <div className="chat-empty-title">{t('empty.title')}</div>
+      <div className="chat-empty-subtitle">{t('empty.hint')}</div>
       {env}
     </div>
   )

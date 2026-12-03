@@ -1,5 +1,6 @@
 import { memo, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
+import { useT } from '../i18n/useT'
 
 export interface SettingsNavLeaf<K extends string> {
   key: K
@@ -39,6 +40,7 @@ interface SettingsTabNavProps<K extends string> {
  * the panel is open) don't re-diff the two button rows.
  */
 function SettingsTabNavInner<K extends string>({ groups, active, onSelect }: SettingsTabNavProps<K>) {
+  const t = useT('common')
   const populated = groups.filter((g) => g.tabs.length > 0)
   const activeGroup = populated.find((g) => g.tabs.some((t) => t.key === active)) ?? populated[0]!
 
@@ -54,7 +56,7 @@ function SettingsTabNavInner<K extends string>({ groups, active, onSelect }: Set
 
   return (
     <div className="global-settings-tabs settings-tabs-grouped">
-      <div className="settings-tab-groups" role="group" aria-label="Settings sections">
+      <div className="settings-tab-groups" role="group" aria-label={t('nav.sections')}>
         {populated.map((g) => (
           <button
             key={g.key}
@@ -66,7 +68,7 @@ function SettingsTabNavInner<K extends string>({ groups, active, onSelect }: Set
           </button>
         ))}
       </div>
-      <div className="settings-tab-leaves" role="group" aria-label={`${activeGroup.label} tabs`}>
+      <div className="settings-tab-leaves" role="group" aria-label={`${activeGroup.label as string} ${t('nav.tabsSuffix')}`}>
         {activeGroup.tabs.map((t) => (
           <button
             key={t.key}

@@ -7,6 +7,9 @@
 
 import { Menu, shell, app, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
 import { DESKTOP_MENU_CHANNEL, type DesktopMenuCommand } from '../shared/desktop-bridge.js'
+import { DICTIONARIES } from '../shared/i18n/dictionaries/index.js'
+import { DEFAULT_LOCALE, type LocaleId } from '../shared/i18n/locales.js'
+import { translate } from '../shared/i18n/translate.js'
 import {
   DESKTOP_MENU,
   desktopMenuVisible,
@@ -16,6 +19,25 @@ import {
   type DesktopMenuGroup,
   type DesktopMenuPlatform,
 } from '../shared/desktop-menu.js'
+
+/**
+ * Locale for the native menu. The renderer's own preference lives in
+ * config.json, which the main process does not read before the window opens;
+ * the OS locale is the only language signal available here. `zh-*` → zh,
+ * everything else → the base locale (which is also the label fallback).
+ */
+export function nativeMenuLocale(raw?: string): LocaleId {
+  const tag = (raw ?? app.getLocale() ?? '').toLowerCase()
+  return tag.startsWith('zh') ? 'zh' : DEFAULT_LOCALE
+}
+
+/** Resolve an entry's label through `common`, falling back to its English
+ *  literal when the locale has no entry for the key yet. */
+function labelOf(entry: { label: string; labelKey?: string }, locale: LocaleId): string {
+  if (!entry.labelKey) return entry.label
+  const translated = translate(DICTIONARIES, locale, 'common', entry.labelKey)
+  return translated === entry.labelKey ? entry.label : translated
+}
 
 /** Send a menu command to the focused renderer over the shared menu channel.
  *  The preload's `onMenu` subscription dispatches by command. */
@@ -61,6 +83,7 @@ function buildEntry(
   entry: DesktopMenuEntry,
   platform: DesktopMenuPlatform,
   getWindow: () => BrowserWindow | null,
+  locale: LocaleId,
 ): MenuItemConstructorOptions | null {
   if (!desktopMenuVisible(entry, platform)) return null
   if (entry.type === 'separator') return { type: 'separator' }
@@ -68,14 +91,14 @@ function buildEntry(
   const role = resolveRole(entry.action)
   if (role) {
     return {
-      label: entry.label,
+      label: labelOf(entry, locale),
       role: role as MenuItemConstructorOptions['role'],
       accelerator: entry.electronAccelerator,
     }
   }
 
   const item: MenuItemConstructorOptions = {
-    label: entry.label,
+    label: labelOf(entry, locale),
     accelerator: entry.electronAccelerator,
   }
 
@@ -106,30 +129,34 @@ function buildGroup(
   group: DesktopMenuGroup,
   platform: DesktopMenuPlatform,
   getWindow: () => BrowserWindow | null,
+  locale: LocaleId,
 ): MenuItemConstructorOptions | null {
   if (!desktopMenuVisible(group, platform)) return null
 
   const items = group.entries
-    .map((e) => buildEntry(e, platform, getWindow))
+    .map((e) => buildEntry(e, platform, getWindow, locale))
     .filter((x): x is MenuItemConstructorOptions => x !== null)
 
   if (group.role === 'help') {
-    return { role: 'help', label: group.label, submenu: items }
+    return { role: 'help', label: labelOf(group, locale), submenu: items }
   }
   if (group.role === 'window') {
-    return { role: 'windowMenu', label: group.label, submenu: items }
+    return { role: 'windowMenu', label: labelOf(group, locale), submenu: items }
   }
   if (group.role === 'app') {
     // Always the real productName — the shared data's label is a placeholder
     // for the Windows ☰ flatten (which skips this group entirely).
     return { label: app.name, submenu: items }
   }
-  return { label: group.label, submenu: items }
+  return { label: labelOf(group, locale), submenu: items }
 }
 
-export function buildAppMenu(getWindow: () => BrowserWindow | null): Menu {
+export function buildAppMenu(
+  getWindow: () => BrowserWindow | null,
+  locale: LocaleId = nativeMenuLocale(),
+): Menu {
   const platform = menuPlatformOf(process.platform)
-  const template = DESKTOP_MENU.map((g) => buildGroup(g, platform, getWindow)).filter(
+  const template = DESKTOP_MENU.map((g) => buildGroup(g, platform, getWindow, locale)).filter(
     (x): x is MenuItemConstructorOptions => x !== null,
   )
   return Menu.buildFromTemplate(template)

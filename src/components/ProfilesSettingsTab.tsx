@@ -19,6 +19,12 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { useProfiles, type ProfileUpdateResult } from '../hooks/useProfiles'
 import { useProfileListDnd, type ProfileModelRow } from '../hooks/useProfileListDnd'
 import { HoverHint } from './HoverHint'
+import { useT } from '../i18n/useT'
+import {
+  ANTHROPIC_API_URL,
+  ANTHROPIC_TOKEN_PLACEHOLDER,
+  SORT_AZ_GLYPH,
+} from './settings/settings-copy'
 import { useAppDndSensors } from '../dnd/sensors'
 import { dndData } from '../dnd/payload'
 import { DragGhost } from '../dnd/DragGhost'
@@ -85,6 +91,7 @@ function SortableItem({ id, kind, disabled, className, dataAttr, children }: {
 }
 
 export function ProfilesSettingsTab({ saveAllRef }: { saveAllRef?: MutableRefObject<(() => Promise<void>) | null> } = {}) {
+  const t = useT('settings')
   const { profiles, activeProfileId, create, update, remove, activate } = useProfiles()
 
   // Registry of dirty-card save callbacks, keyed by profile id. The parent
@@ -230,24 +237,24 @@ export function ProfilesSettingsTab({ saveAllRef }: { saveAllRef?: MutableRefObj
       <section className="settings-group">
         <div className="settings-group-head">
           <div className="settings-group-head-row">
-            <h4>Profiles</h4>
+            <h4>{t('profiles.title')}</h4>
             <button
               className="btn"
               onClick={() => { setCreateError(null); setShowCreateDialog(true) }}
               disabled={creating}
             >
-              {creating ? 'Adding...' : '+ Add profile'}
+              {creating ? t('profiles.adding') : t('profiles.addProfile')}
             </button>
           </div>
           <span className="settings-group-desc">
-            {profiles.length} profile{profiles.length !== 1 ? 's' : ''}. The active profile supplies
-            credentials + model set for new sessions.
+            {profiles.length} {t.plural('profiles.countSuffix', profiles.length)}
+            {t('profiles.introSuffix')}
           </span>
         </div>
         <div className="settings-group-body settings-carded-group-body">
           {profiles.length === 0 && (
             <div className="settings-profile-empty">
-              No profiles yet. Add one to get started.
+              {t('profiles.empty')}
             </div>
           )}
           {profiles.map((p) => (
@@ -288,6 +295,7 @@ function ProfileCard({
   onActivate: () => unknown
   onRegisterDirtySave: (save: (() => Promise<void>) | null) => void
 }) {
+  const t = useT('settings')
   // — Editor state (local; initialized from the profile prop once) ?
   const [name, setName] = useState(profile.name)
   const [baseUrl, setBaseUrl] = useState(profile.baseUrl ?? '')
@@ -614,19 +622,19 @@ function ProfileCard({
             {expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
           </span>
           <span className="settings-card-name">{profile.name}</span>
-          {profile.isActive && <StatusBadge tone="accent">Active</StatusBadge>}
+          {profile.isActive && <StatusBadge tone="accent">{t('profiles.active')}</StatusBadge>}
         </button>
         <div className="settings-mcp-actions">
           <HoverHint
-            label={!canTest ? 'Enter a token first' : 'Send a minimal request to verify the token and URL'}
+            label={!canTest ? t('profiles.testNeedToken') : t('profiles.testHint')}
             side="top"
           >
             <button className="btn" onClick={() => void handleTest()} disabled={testing || saving || !canTest}>
-              {testing ? 'Testing...' : 'Test connection'}
+              {testing ? t('profiles.testing') : t('profiles.testConnection')}
             </button>
           </HoverHint>
           <HoverHint
-            label={profile.isActive ? 'Already active' : 'Make this the active profile'}
+            label={profile.isActive ? t('profiles.alreadyActive') : t('profiles.makeActive')}
             side="top"
           >
             <button
@@ -634,17 +642,17 @@ function ProfileCard({
               onClick={() => void onActivate()}
               disabled={profile.isActive || saving}
             >
-              Set active
+              {t('profiles.setActive')}
             </button>
           </HoverHint>
           <button className="btn btn-primary" onClick={() => void handleSave()} disabled={saving}>
-            {saving ? 'Saving...' : 'Save'}
+            {saving ? t('profiles.saving') : t('action.save')}
           </button>
           {!confirmDelete ? (
             <HoverHint
               label={deleteDisabled
-                ? (profile.isActive ? 'Cannot delete the active profile' : 'Cannot delete the last profile')
-                : 'Delete this profile'}
+                ? (profile.isActive ? t('profiles.cannotDeleteActive') : t('profiles.cannotDeleteLast'))
+                : t('profiles.deleteThis')}
               side="top"
             >
               <button
@@ -652,7 +660,7 @@ function ProfileCard({
                 onClick={() => setConfirmDelete(true)}
                 disabled={deleteDisabled}
               >
-                Delete
+                {t('action.delete')}
               </button>
             </HoverHint>
           ) : (
@@ -661,9 +669,9 @@ function ProfileCard({
                 className="btn btn-danger"
                 onClick={() => { void onDelete(); setConfirmDelete(false) }}
               >
-                Confirm
+                {t('profiles.confirm')}
               </button>
-              <button className="btn" onClick={() => setConfirmDelete(false)} aria-label="Cancel">
+              <button className="btn" onClick={() => setConfirmDelete(false)} aria-label={t('action.cancel')}>
                 <IconX size={12} />
               </button>
             </div>
@@ -678,10 +686,10 @@ function ProfileCard({
       {testResult && (
         <div className={`settings-mcp-result ${testResult.ok ? 'status-connected' : 'status-failed'}`}>
           {testResult.ok ? (
-            <span><IconCheck size={12} /> Token &amp; URL valid</span>
+            <span><IconCheck size={12} /> {t('profiles.tokenValid')}</span>
           ) : (
             <span>
-              {testResult.status ? `${testResult.status}: ` : ''}{testResult.error ?? 'Failed'}
+              {testResult.status ? `${testResult.status}: ` : ''}{testResult.error ?? t('state.failed')}
             </span>
           )}
         </div>
@@ -698,9 +706,9 @@ function ProfileCard({
         >
           <div className="settings-card-body settings-profile-body">
           <section className="settings-profile-section">
-            <h4 className="settings-profile-section-label">Connection</h4>
+            <h4 className="settings-profile-section-label">{t('profiles.connection')}</h4>
             <div className="settings-field">
-              <label htmlFor={`${uid}-name`}>Name</label>
+              <label htmlFor={`${uid}-name`}>{t('profiles.name')}</label>
               <input
                 className="input"
                 id={`${uid}-name`}
@@ -711,51 +719,49 @@ function ProfileCard({
             </div>
 
             <div className="settings-field">
-              <label htmlFor={`${uid}-authtoken`}>Auth Token</label>
+              <label htmlFor={`${uid}-authtoken`}>{t('profiles.authToken')}</label>
               <input
                 className="input"
                 id={`${uid}-authtoken`}
                 type="password"
                 value={authToken}
                 onChange={(e) => { setAuthToken(e.target.value); setAuthTokenDirty(true); setTestResult(null); setDirty(true) }}
-                placeholder={profile.authTokenMasked ? `Current: ${profile.authTokenMasked} — enter new to replace` : 'sk-ant-...'}
+                placeholder={profile.authTokenMasked ? t('profiles.tokenCurrent', { masked: profile.authTokenMasked }) : ANTHROPIC_TOKEN_PLACEHOLDER}
               />
               <span className="hint">
-                {profile.authTokenMasked
-                  ? 'Leave empty to keep the existing token. Enter a new value to replace it.'
-                  : 'Required for this profile to authenticate.'}
+                {profile.authTokenMasked ? t('profiles.tokenKeep') : t('profiles.tokenRequired')}
               </span>
             </div>
 
             <div className="settings-field">
-              <label htmlFor={`${uid}-baseurl`}>Base URL</label>
+              <label htmlFor={`${uid}-baseurl`}>{t('profiles.baseUrl')}</label>
               <input
                 className="input"
                 id={`${uid}-baseurl`}
                 value={baseUrl}
                 onChange={(e) => { setBaseUrl(e.target.value); setTestResult(null); setDirty(true) }}
-                placeholder="https://api.anthropic.com"
+                placeholder={ANTHROPIC_API_URL}
               />
-              <span className="hint">API endpoint (default: https://api.anthropic.com)</span>
+              <span className="hint">{t('profiles.endpointHint', { url: ANTHROPIC_API_URL })}</span>
             </div>
           </section>
 
           <section className="settings-profile-section">
-            <h4 className="settings-profile-section-label">Models</h4>
+            <h4 className="settings-profile-section-label">{t('profiles.modelsTitle')}</h4>
 
             {/* Available Models — ordered list editor (adapted from ModelsTab) */}
             <div className="settings-field">
-              <label>Available Models</label>
-              <span className="hint">First model is the default. Drag the rank badge, or use the arrows, to reorder.</span>
+              <label>{t('models.label')}</label>
+              <span className="hint">{t('profiles.modelsHint')}</span>
               <div className="settings-model-list">
                 {modelList.length > 1 && (
                   <div className="settings-model-list-toolbar">
-                    <HoverHint label="Sort alphabetically (A→Z)" side="top">
+                    <HoverHint label={t('profiles.sortAZ')} side="top">
                       <button
                         className="btn btn-xs settings-model-sort-btn"
                         onClick={sortModels}
                       >
-                        A→Z
+                        {SORT_AZ_GLYPH}
                       </button>
                     </HoverHint>
                   </div>
@@ -779,8 +785,8 @@ function ProfileCard({
                         <HoverHint
                           label={
                             canDragModels
-                              ? (i === 0 ? 'Default model · Drag to reorder' : 'Drag to reorder')
-                              : (i === 0 ? 'Default model' : undefined)
+                              ? (i === 0 ? t('profiles.defaultDragHint') : t('profiles.dragHint'))
+                              : (i === 0 ? t('profiles.defaultHint') : undefined)
                           }
                           side="top"
                           disabled={!canDragModels && i !== 0}
@@ -791,7 +797,7 @@ function ProfileCard({
                             {...attributes}
                             {...listeners}
                           >
-                            {i === 0 ? 'Default' : i + 1}
+                            {i === 0 ? t('profiles.defaultBadge') : i + 1}
                           </span>
                         </HoverHint>
                         <HoverHint label={shown} side="top">
@@ -830,36 +836,36 @@ function ProfileCard({
                             }
                             commitModelEdit(row.uid)
                           }}
-                          aria-label={`Model ID ${i + 1}: ${row.id}`}
+                          aria-label={t('profiles.modelIdAria', { index: i + 1, model: row.id })}
                         />
                         </HoverHint>
-                        <div className="settings-model-move" role="group" aria-label="Move model priority">
-                          <HoverHint label="Move up" side="top">
+                        <div className="settings-model-move" role="group" aria-label={t('profiles.priorityAria')}>
+                          <HoverHint label={t('models.moveUp')} side="top">
                             <button
                               className="btn-icon-sm settings-model-action"
                               onClick={() => moveModel(i, -1)}
                               disabled={i === 0}
-                              aria-label="Move up"
+                              aria-label={t('models.moveUp')}
                             >
                               <IconArrowUp size={12} />
                             </button>
                           </HoverHint>
-                          <HoverHint label="Move down" side="top">
+                          <HoverHint label={t('models.moveDown')} side="top">
                             <button
                               className="btn-icon-sm settings-model-action"
                               onClick={() => moveModel(i, 1)}
                               disabled={i === modelList.length - 1}
-                              aria-label="Move down"
+                              aria-label={t('models.moveDown')}
                             >
                               <IconArrowDown size={12} />
                             </button>
                           </HoverHint>
                         </div>
-                        <HoverHint label="Remove" side="top">
+                        <HoverHint label={t('models.remove')} side="top">
                           <button
                             className="btn-icon-sm settings-model-action danger"
                             onClick={() => removeModel(row.uid)}
-                            aria-label="Remove"
+                            aria-label={t('models.remove')}
                           >
                             <IconX size={12} />
                           </button>
@@ -880,19 +886,19 @@ function ProfileCard({
                       // here would insert a half-composed id.
                       if (e.key === 'Enter' && !e.nativeEvent.isComposing) addModel()
                     }}
-                    aria-label="New model ID"
-                    placeholder="model-id (e.g. claude-sonnet-4-20250514)"
+                    aria-label={t('models.newLabel')}
+                    placeholder={t('models.addPlaceholder')}
                   />
-                  <button className="btn btn-xs settings-model-add-btn" onClick={addModel}>Add</button>
+                  <button className="btn btn-xs settings-model-add-btn" onClick={addModel}>{t('models.add')}</button>
                 </div>
               </div>
             </div>
 
             {/* Recap Model dropdown (over this profile's own modelList) */}
             <div className="settings-field">
-              <label htmlFor={`${uid}-recap-model`}>Recap Model</label>
+              <label htmlFor={`${uid}-recap-model`}>{t('models.recapLabel')}</label>
               <span className="hint">
-                Model used for AI session summaries. (default) uses the session's own model.
+                {t('models.recapHint')}
               </span>
               <div className="settings-model-select-wrap">
                 <select
@@ -901,13 +907,13 @@ function ProfileCard({
                   value={recapModel}
                   onChange={(e) => { setRecapModel(e.target.value); setDirty(true) }}
                 >
-                  <option value="">(default)</option>
+                  <option value="">{t('models.defaultOption')}</option>
                   {/* A stored model that is not in this list needs its own
                       option: with no matching option the select renders
                       blank, hiding which model will actually be used (and
                       leaving no way to re-pick or clear it). */}
                   {recapModel && !modelList.some((r) => r.id === recapModel) ? (
-                    <option value={recapModel}>{recapModel} (not in this list)</option>
+                    <option value={recapModel}>{recapModel} {t('models.notInList')}</option>
                   ) : null}
                   {modelList.map((r) => (
                     <option key={r.uid} value={r.id}>{r.id}</option>
@@ -919,10 +925,9 @@ function ProfileCard({
 
             {/* Commit Message Model dropdown (over this profile's own modelList) */}
             <div className="settings-field">
-              <label htmlFor={`${uid}-commit-message-model`}>Commit Message Model</label>
+              <label htmlFor={`${uid}-commit-message-model`}>{t('models.commitLabel')}</label>
               <span className="hint">
-                Model used for AI-generated commit messages in Git panel. (default) uses the
-                session's own model.
+                {t('models.commitHint')}
               </span>
               <div className="settings-model-select-wrap">
                 <select
@@ -931,9 +936,9 @@ function ProfileCard({
                   value={commitMessageModel}
                   onChange={(e) => { setCommitMessageModel(e.target.value); setDirty(true) }}
                 >
-                  <option value="">(default)</option>
+                  <option value="">{t('models.defaultOption')}</option>
                   {commitMessageModel && !modelList.some((r) => r.id === commitMessageModel) ? (
-                    <option value={commitMessageModel}>{commitMessageModel} (not in this list)</option>
+                    <option value={commitMessageModel}>{commitMessageModel} {t('models.notInList')}</option>
                   ) : null}
                   {modelList.map((r) => (
                     <option key={r.uid} value={r.id}>{r.id}</option>

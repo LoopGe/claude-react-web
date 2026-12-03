@@ -35,6 +35,12 @@ export const FILE_DRAFT_KEY_PREFIX = 'claude-react-web:file-drafts:'
  *  cadence. Tune once — both follow. */
 export const DRAFT_WRITE_DEBOUNCE_MS = 400
 
+/** The last interface locale this browser actually rendered (`'en'` / `'zh'`).
+ *  A first-paint seed only — the authoritative preference is
+ *  `GlobalPrefs.language` on the host, which is why this is never read back as
+ *  a preference (see src/i18n/locale-store.ts). */
+export const ACTIVE_LOCALE_KEY = 'crw.locale.active'
+
 /** localStorage key prefix for the per-session terminal binding: the
  *  terminalId of the generation this tab last saw running. A remembered tab
  *  meeting a restored-idle snapshot after a server restart auto-creates the

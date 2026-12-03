@@ -8,6 +8,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { SDK_PERMISSION_MODES } from '../../shared/permission-modes'
 import { IconX } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
+import { FLAG_SETTINGS_CALL, PERMISSION_RULE_FORM } from './settings/settings-copy'
 
 interface Props {
   value: string
@@ -80,6 +82,7 @@ function syncFromObj(
 }
 
 export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
+  const t = useT('settings')
   const [tab, setTab] = useState<Tab>('permissions')
   // Per-instance prefix for label↔control id linkage. FlagSettingsEditor
   // renders inside each SettingsPanel (one per Chat panel, up to 3), so ids
@@ -200,14 +203,14 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
   }
 
   const tabs: { id: Tab; label: string }[] = [
-    { id: 'permissions', label: 'Permissions' },
-    { id: 'env', label: 'Env' },
-    { id: 'raw', label: 'Raw JSON' },
+    { id: 'permissions', label: t('flags.tabPermissions') },
+    { id: 'env', label: t('flags.tabEnv') },
+    { id: 'raw', label: t('flags.tabRaw') },
   ]
 
   return (
     <div className="settings-field">
-      <label>Flag settings</label>
+      <label>{t('flags.title')}</label>
       <div className="fse-tabs">
         {tabs.map((t) => (
           <button
@@ -225,7 +228,7 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
         {tab === 'permissions' && (
           <div className="fse-permissions">
             <div className="settings-field" style={{ marginBottom: 8 }}>
-              <label style={{ fontSize: 'var(--fs-sm)' }} htmlFor={uid + '-default-mode'}>Default mode</label>
+              <label style={{ fontSize: 'var(--fs-sm)' }} htmlFor={uid + '-default-mode'}>{t('flags.defaultMode')}</label>
               <select
                 className="select"
                 id={uid + '-default-mode'}
@@ -241,8 +244,8 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
             <div style={{ display: 'flex', gap: 10 }}>
               <div style={{ flex: 1 }}>
                 <label style={{ fontSize: 'var(--fs-sm)', display: 'block', marginBottom: 4 }} htmlFor={uid + '-allow'}>
-                  Allow rules
-                  <span className="hint" style={{ marginLeft: 6 }}>one per line</span>
+                  {t('flags.allowRules')}
+                  <span className="hint" style={{ marginLeft: 6 }}>{t('flags.onePerLine')}</span>
                 </label>
                 <textarea
                   className="textarea"
@@ -257,8 +260,8 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
               </div>
               <div style={{ flex: 1 }}>
                 <label style={{ fontSize: 'var(--fs-sm)', display: 'block', marginBottom: 4 }} htmlFor={uid + '-deny'}>
-                  Deny rules
-                  <span className="hint" style={{ marginLeft: 6 }}>one per line</span>
+                  {t('flags.denyRules')}
+                  <span className="hint" style={{ marginLeft: 6 }}>{t('flags.onePerLine')}</span>
                 </label>
                 <textarea
                   className="textarea"
@@ -273,7 +276,7 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
               </div>
             </div>
             <span className="hint" style={{ marginTop: 4 }}>
-              Rules use <code>Tool(pattern)</code> syntax. Leave empty to use the session&apos;s default permissions.
+              {t('flags.rulesHintPrefix')} <code>{PERMISSION_RULE_FORM}</code> {t('flags.rulesHintSuffix')}
             </span>
           </div>
         )}
@@ -285,8 +288,8 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
                   <input
                     className="input"
                     style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
-                    aria-label="Environment variable key"
-                    placeholder="key"
+                    aria-label={t('flags.envKeyAria')}
+                    placeholder={t('flags.envKeyPlaceholder')}
                     value={row.key}
                     onChange={(e) => updateEnvRow(row.id, 'key', e.target.value)}
                     disabled={disabled}
@@ -294,8 +297,8 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
                   <input
                     className="input"
                     style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
-                    aria-label="Environment variable value"
-                    placeholder="value"
+                    aria-label={t('flags.envValueAria')}
+                    placeholder={t('flags.envValuePlaceholder')}
                     value={row.value}
                     onChange={(e) => updateEnvRow(row.id, 'value', e.target.value)}
                     disabled={disabled}
@@ -306,8 +309,8 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
                     style={{ fontSize: 'var(--fs-xs)', padding: '2px 6px' }}
                     onClick={() => removeEnvRow(row.id)}
                     disabled={disabled}
-                    title="Remove row"
-                    aria-label="Remove row"
+                    title={t('flags.removeRow')}
+                    aria-label={t('flags.removeRow')}
                   >
                     <IconX size={12} />
                   </button>
@@ -321,10 +324,10 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
               onClick={addEnvRow}
               disabled={disabled}
             >
-              + Add variable
+              {t('flags.addVariable')}
             </button>
             <span className="hint" style={{ marginTop: 4 }}>
-              Environment variables passed to the SDK subprocess.
+              {t('flags.envHint')}
             </span>
           </div>
         )}
@@ -336,12 +339,12 @@ export function FlagSettingsEditor({ value, onChange, disabled }: Props) {
               value={value}
               onChange={(e) => onChange(e.target.value)}
               disabled={disabled}
-              aria-label="Flag settings JSON"
+              aria-label={t('flags.rawAria')}
               placeholder={'{"permissions": {...}, "env": {...}}'}
               style={{ fontFamily: 'var(--mono)', fontSize: 'var(--fs-sm)' }}
             />
             <span className="hint">
-              Calls <code>Query.applyFlagSettings()</code>. Top-level keys are shallow-merged across calls.
+              {t('flags.rawHintPrefix')} <code>{FLAG_SETTINGS_CALL}</code>{t('flags.rawHintSuffix')}
             </span>
           </div>
         )}

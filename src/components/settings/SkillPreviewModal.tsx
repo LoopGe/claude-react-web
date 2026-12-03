@@ -9,6 +9,7 @@ import { usePresenceValue } from '../../hooks/useExitPresence'
 import { Overlay } from '../Overlay'
 import { Markdown } from '../Markdown'
 import { IconX } from '../icons/ToolIcons'
+import { useT } from '../../i18n/useT'
 
 export function SkillPreviewModal({
   skill,
@@ -17,6 +18,7 @@ export function SkillPreviewModal({
   skill: SkillRecord | null
   onClose: () => void
 }) {
+  const t = useT('common')
   // Keep the record alive during the exit animation so the modal can render
   // its content while the CSS outro plays.
   const presence = usePresenceValue(skill)
@@ -34,7 +36,7 @@ export function SkillPreviewModal({
     <Overlay
       variant="modal"
       cardClassName="settings-skill-preview-modal"
-      ariaLabel={`Skill preview: ${ps.name}`}
+      ariaLabel={t('skill.previewAria', { name: ps.name })}
       open={skill !== null}
       onClose={onClose}
     >
@@ -42,9 +44,9 @@ export function SkillPreviewModal({
         <div className="settings-skill-preview-title">
           <span className="settings-card-name">{ps.name}</span>
           <span className="settings-card-badge">{ps.scope}</span>
-          {!ps.valid && <span className="settings-card-badge warn">invalid</span>}
+          {!ps.valid && <span className="settings-card-badge warn">{t('skill.invalid')}</span>}
         </div>
-        <button className="btn-icon" aria-label="Close" onClick={onClose}>
+        <button className="btn-icon" aria-label={t('action.close')} onClick={onClose}>
           <IconX size={14} />
         </button>
       </div>
@@ -54,7 +56,7 @@ export function SkillPreviewModal({
       )}
       {hasFields && (
         <div className="settings-skill-frontmatter">
-          <div className="settings-skill-frontmatter-title">Frontmatter</div>
+          <div className="settings-skill-frontmatter-title">{t('skill.frontmatter')}</div>
           <table className="settings-skill-frontmatter-table">
             <tbody>
               {Object.entries(parsed!.frontmatter).map(([key, value]) => (

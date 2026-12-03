@@ -8,13 +8,16 @@ import type { MemoryFileEntry, MemoryStoreResponse } from '../../../shared/memor
 import { api } from '../../hooks/useApi'
 import { formatBytes, formatRelativeFromMs } from '../../utils/format'
 import { MemoryFileDialog } from './MemoryFileDialog'
+import { useT } from '../../i18n/useT'
+import { CLAUDE_CODE_NAME, MEMORY_INDEX_NAME } from './settings-copy'
 
 function MemoryRow({ file, onOpen }: { file: MemoryFileEntry; onOpen: () => void }) {
+  const t = useT('settingsPanel')
   return (
     <button type="button" className="memory-row" onClick={onOpen}>
       <span className="memory-row-name">{file.filename}</span>
       {file.memoryType && <span className="memory-badge">{file.memoryType}</span>}
-      <span className="memory-badge muted">{file.source === 'own' ? 'This app' : 'Claude Code'}</span>
+      <span className="memory-badge muted">{file.source === 'own' ? t('memory.own') : CLAUDE_CODE_NAME}</span>
       {file.description && <span className="memory-row-desc">{file.description}</span>}
       <span className="memory-row-meta">
         {formatBytes(file.bytes)} · {formatRelativeFromMs(file.mtimeMs)}
@@ -37,6 +40,7 @@ export function MemoryStoreList({
   /** Provider without a host-managed memory store — no request at all. */
   locked: boolean
 }) {
+  const t = useT('settingsPanel')
   const [store, setStore] = useState<MemoryStoreResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<{ source: 'own' | 'claude'; name: string } | null>(null)
@@ -73,7 +77,7 @@ export function MemoryStoreList({
   if (!store) {
     return (
       <div className="memory-store">
-        <div className="memory-store-empty">Loading memory files…</div>
+        <div className="memory-store-empty">{t('memory.loading')}</div>
       </div>
     )
   }
@@ -82,9 +86,7 @@ export function MemoryStoreList({
     return (
       <div className="memory-store">
         <div className="memory-store-empty">
-          {store.reason === 'dormant'
-            ? 'No live session — resume this session to inspect its memory store.'
-            : 'This provider has no app-managed memory store.'}
+          {store.reason === 'dormant' ? t('memory.noLiveSession') : t('memory.noStore')}
         </div>
       </div>
     )
@@ -93,19 +95,19 @@ export function MemoryStoreList({
   return (
     <div className="memory-store">
       <div className="memory-store-head">
-        <span className="memory-store-title">Files in this memory store</span>
+        <span className="memory-store-title">{t('memory.filesTitle')}</span>
         {enabled === false && (
-          <span className="memory-store-off">Memory is off — existing files are still listed.</span>
+          <span className="memory-store-off">{t('memory.offNote')}</span>
         )}
       </div>
 
       <div className="memory-store-paths">
         <span>
-          <span className="memory-badge muted">This app</span> <code>{store.ownDir}</code>
+          <span className="memory-badge muted">{t('memory.own')}</span> <code>{store.ownDir}</code>
         </span>
         {store.claudeDir && (
           <span>
-            <span className="memory-badge muted">Claude Code · read-only</span>{' '}
+            <span className="memory-badge muted">{t('memory.claudeReadOnly')}</span>{' '}
             <code>{store.claudeDir}</code>
           </span>
         )}
@@ -113,16 +115,17 @@ export function MemoryStoreList({
 
       {store.index ? (
         <div className="memory-store-index">
-          <code>MEMORY.md</code> — {store.index.lines} lines · {formatBytes(store.index.bytes)}
-          {store.index.truncated && <span className="memory-badge">truncated</span>}
+          <code>{MEMORY_INDEX_NAME}</code> — {store.index.lines}{' '}
+          {t.plural('memory.linesSuffix', store.index.lines)} · {formatBytes(store.index.bytes)}
+          {store.index.truncated && <span className="memory-badge">{t('memory.indexTruncated')}</span>}
           <span className="memory-row-meta"> · {formatRelativeFromMs(store.index.mtimeMs)}</span>
         </div>
       ) : (
-        <div className="memory-store-index empty">No MEMORY.md index yet.</div>
+        <div className="memory-store-index empty">{t('memory.noIndex', { name: MEMORY_INDEX_NAME })}</div>
       )}
 
       {store.files.length === 0 ? (
-        <div className="memory-store-empty">No topic files yet.</div>
+        <div className="memory-store-empty">{t('memory.noTopics')}</div>
       ) : (
         <div className="memory-store-files">
           {store.files.map((file) => (

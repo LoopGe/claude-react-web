@@ -21,6 +21,8 @@ import { IconChevronDown, IconChevronRight, IconFileText, IconFolder, IconSearch
 import { DirectoryPicker } from '../DirectoryPicker'
 import { ProjectPicker } from '../session-list/ProjectPicker'
 import { isProjectSkillScope, isUserSkillScope, matchSearchHit, parseOwnerRepo } from '../../../shared/skills'
+import { useT } from '../../i18n/useT'
+import { SKILL_FILE_NAME } from './settings-copy'
 import type {
   DiscoveredSkill,
   RemoteInstallResponse,
@@ -123,6 +125,7 @@ export function AddSkillCard({
   /** Open the "Pick a project" directory picker for the footer target. */
   onBrowseTarget: () => void
 }) {
+  const t = useT('settings')
   const [tab, setTab] = useState<SourceTab>('search')
   const [replaceExisting, setReplaceExisting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -540,8 +543,8 @@ export function AddSkillCard({
   return (
     <section className="settings-group settings-skill-add-group">
       <div className="settings-group-head">
-        <h4>Add skill</h4>
-        <span className="settings-group-desc">Install from the public catalog, a GitHub repository, or a local / server-side folder.</span>
+        <h4>{t('skillAdd.title')}</h4>
+        <span className="settings-group-desc">{t('skillAdd.desc')}</span>
       </div>
       <div className="settings-group-body">
         <div className="settings-skill-source-tabs">
@@ -550,21 +553,21 @@ export function AddSkillCard({
             className={`settings-skill-source-btn${tab === 'search' ? ' active' : ''}`}
             onClick={() => setTab('search')}
           >
-            Search catalog
+            {t('skillAdd.tabSearch')}
           </button>
           <button
             type="button"
             className={`settings-skill-source-btn${tab === 'repository' ? ' active' : ''}`}
             onClick={() => setTab('repository')}
           >
-            Repository
+            {t('skillAdd.tabRepo')}
           </button>
           <button
             type="button"
             className={`settings-skill-source-btn${tab === 'folder' ? ' active' : ''}`}
             onClick={() => setTab('folder')}
           >
-            Folder
+            {t('skillAdd.tabFolder')}
           </button>
         </div>
 
@@ -573,8 +576,8 @@ export function AddSkillCard({
             <div className="settings-skill-remote-head">
               <input
                 className="input"
-                aria-label="Search skills"
-                placeholder="Search skills.sh or paste owner/repo"
+                aria-label={t('skillAdd.searchAria')}
+                placeholder={t('skillAdd.searchPlaceholder')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -591,9 +594,9 @@ export function AddSkillCard({
                 disabled={!searchQuery.trim()}
                 onClick={searchNow}
               >
-                Search
+                {t('skillAdd.search')}
               </button>
-              {searching && <span className="settings-note">Searching…</span>}
+              {searching && <span className="settings-note">{t('skillAdd.searching')}</span>}
             </div>
             {searchError && <div className="settings-error">{searchError}</div>}
             {parsedRepo && (
@@ -603,7 +606,7 @@ export function AddSkillCard({
                 disabled={busy}
                 onClick={() => openRepo(parsedRepo.owner + '/' + parsedRepo.repo)}
               >
-                Open repository
+                {t('skillAdd.openRepo')}
               </button>
             )}
             {searchResults.map((hit) => {
@@ -618,7 +621,7 @@ export function AddSkillCard({
                   <span className="settings-skill-result-source">{hit.source}</span>
                   <span className="settings-skill-result-installs">{hit.installs.toLocaleString()}</span>
                   {installed ? (
-                    <span className="settings-skill-installed-badge">✓ Installed</span>
+                    <span className="settings-skill-installed-badge">{t('skillAdd.installed')}</span>
                   ) : (
                     <button
                       type="button"
@@ -626,27 +629,27 @@ export function AddSkillCard({
                       disabled={installBlocked}
                       onClick={() => void installHit(hit)}
                     >
-                      {installingId === hit.id ? 'Installing…' : 'Install'}
+                      {installingId === hit.id ? t('skillAdd.installing') : t('skillAdd.install')}
                     </button>
                   )}
                   <button type="button" className="btn" disabled={busy} onClick={() => openRepo(hit.source)}>
-                    Open repo
+                    {t('skillAdd.openRepoShort')}
                   </button>
                   <button
                     type="button"
                     className="btn settings-skill-desc-toggle"
-                    aria-label={`Toggle description for ${hit.name}`}
+                    aria-label={t('skillAdd.toggleDescAria', { name: hit.name })}
                     aria-expanded={expanded}
                     onClick={() => toggleDescription(hit)}
                   >
                     {expanded ? <IconChevronDown size={13} aria-hidden /> : <IconChevronRight size={13} aria-hidden />}
                   </button>
                   {expanded && description?.status === 'loading' && (
-                    <div className="settings-skill-desc">Loading…</div>
+                    <div className="settings-skill-desc">{t('state.loading')}</div>
                   )}
                   {expanded && description?.status === 'ok' && (
                     <div className="settings-skill-desc">
-                      {description.text ? description.text : 'No description available'}
+                      {description.text ? description.text : t('skillAdd.noDescription')}
                     </div>
                   )}
                   {expanded && description?.status === 'error' && (
@@ -664,8 +667,8 @@ export function AddSkillCard({
             <div className="settings-skill-remote-head">
               <input
                 className="input"
-                aria-label="Repository source"
-                placeholder="owner/repo or GitHub URL"
+                aria-label={t('skillAdd.repoAria')}
+                placeholder={t('skillAdd.repoPlaceholder')}
                 value={repoInput}
                 onChange={(e) => setRepoInput(e.target.value)}
                 spellCheck={false}
@@ -676,20 +679,24 @@ export function AddSkillCard({
                 disabled={busy || !repoInput.trim()}
                 onClick={() => openRepo(repoInput)}
               >
-                Open repository
+                {t('skillAdd.openRepo')}
               </button>
             </div>
             {repoSource && (
               <>
-                <div className="settings-skill-picker-sub">{`${repoSource} · ${repoSkills.length} skills found`}</div>
+                <div className="settings-skill-picker-sub">
+                  {repoSkills.length === 1
+                    ? t('skillAdd.repoSummaryOne', { source: repoSource, count: repoSkills.length })
+                    : t('skillAdd.repoSummary', { source: repoSource, count: repoSkills.length })}
+                </div>
                 <div className="settings-skill-picker-toolbar">
                   <label className="settings-skill-picker-search">
                     <IconSearch size={13} aria-hidden />
                     <input
                       value={repoFilter}
                       onChange={(e) => setRepoFilter(e.target.value)}
-                      placeholder="Search skills…"
-                      aria-label="Filter skills"
+                      placeholder={t('skillAdd.filterPlaceholder')}
+                      aria-label={t('skillAdd.filterAria')}
                       spellCheck={false}
                       autoComplete="off"
                     />
@@ -701,11 +708,11 @@ export function AddSkillCard({
                       onChange={toggleAllVisible}
                       disabled={batchInstalling}
                     />
-                    <span>{`Select All (${repoSelected.size}/${repoSkills.length})`}</span>
+                    <span>{t('skillAdd.selectAll', { selected: repoSelected.size, total: repoSkills.length })}</span>
                   </label>
                 </div>
                 {repoError && <div className="settings-error">{repoError}</div>}
-                {repoLoading && <div className="settings-note">Loading…</div>}
+                {repoLoading && <div className="settings-note">{t('state.loading')}</div>}
                 <div className="settings-skill-picker-list">
                   {visibleRepoSkills.map((skill) => {
                     const status = batchStatus.get(skill.relativePath)
@@ -735,7 +742,12 @@ export function AddSkillCard({
                 </div>
                 {batchResults && (
                   <div className="settings-skill-picker-summary">
-                    {`${batchResults.installed.length} installed${batchResults.failed.length ? ` · ${batchResults.failed.length} failed` : ''}`}
+                    {t('skillAdd.batchSummary', {
+                      installed: batchResults.installed.length,
+                      failed: batchResults.failed.length
+                        ? ` ${t('skillAdd.batchFailed', { count: batchResults.failed.length })}`
+                        : '',
+                    })}
                   </div>
                 )}
               </>
@@ -753,7 +765,7 @@ export function AddSkillCard({
           >
             <div className="settings-skill-drop">
               <span>
-                Drop a folder containing <code>SKILL.md</code> here
+                {t('skillAdd.dropPrefix')} <code>{SKILL_FILE_NAME}</code> {t('skillAdd.dropSuffix')}
               </span>
               <button
                 type="button"
@@ -761,15 +773,15 @@ export function AddSkillCard({
                 disabled={installBlocked}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <IconFileText size={14} /> Choose local folder
+                <IconFileText size={14} /> {t('skillAdd.chooseLocal')}
               </button>
             </div>
-            <div className="settings-note">Or install from a server path:</div>
+            <div className="settings-note">{t('skillAdd.orServerPath')}</div>
             <div className="settings-skill-path-row">
               <input
                 className="input"
-                placeholder="Absolute server path to a skill folder"
-                aria-label="Server path to skill folder"
+                placeholder={t('skillAdd.serverPathPlaceholder')}
+                aria-label={t('skillAdd.serverPathAria')}
                 value={importPath}
                 onChange={(event) => setImportPath(event.target.value)}
                 spellCheck={false}
@@ -780,17 +792,17 @@ export function AddSkillCard({
                 onClick={() => setShowImportPicker(true)}
                 disabled={installBlocked}
               >
-                <IconFolder size={14} /> Choose folder
+                <IconFolder size={14} /> {t('skillAdd.chooseFolder')}
               </button>
             </div>
             <input
               className="input"
-              placeholder="Optional import name"
-              aria-label="Import name"
+              placeholder={t('skillAdd.importNamePlaceholder')}
+              aria-label={t('skillAdd.importNameAria')}
               value={importName}
               onChange={(event) => setImportName(event.target.value)}
             />
-            <span className="settings-note">Directory upload works in Chromium-based browsers; drag-and-drop uses the same importer.</span>
+            <span className="settings-note">{t('skillAdd.dirUploadNote')}</span>
             <input
               ref={fileInputRef}
               className="settings-skill-file-input"
@@ -812,7 +824,7 @@ export function AddSkillCard({
               disabled={busy}
               onClick={() => onScopeChange('agents-project')}
             >
-              Project
+              {t('skillAdd.scopeProject')}
             </button>
             <button
               type="button"
@@ -820,13 +832,13 @@ export function AddSkillCard({
               disabled={busy}
               onClick={() => onScopeChange('agents-user')}
             >
-              User
+              {t('skillAdd.scopeUser')}
             </button>
           </div>
           <div className="settings-skill-target">
             <ProjectPicker
               id="skills-target-project"
-              ariaLabel="Target project"
+              ariaLabel={t('skillAdd.targetAria')}
               disabled={isUserSkillScope(importScope) || busy}
               value={cwd}
               recents={recentCwds}
@@ -838,7 +850,7 @@ export function AddSkillCard({
           {isProjectSkillScope(importScope) && (
             <div className="settings-skill-target-hint">{`${cwd}/.agents/skills`}</div>
           )}
-          {targetMissing && <span className="settings-note warn">Target project directory does not exist</span>}
+          {targetMissing && <span className="settings-note warn">{t('skillAdd.targetMissing')}</span>}
           <label className="settings-skill-overwrite">
             <input
               type="checkbox"
@@ -846,7 +858,7 @@ export function AddSkillCard({
               disabled={busy}
               onChange={(e) => setReplaceExisting(e.target.checked)}
             />{' '}
-            Replace existing
+            {t('skillAdd.replaceExisting')}
           </label>
           {tab === 'repository' && (
             <button
@@ -855,7 +867,7 @@ export function AddSkillCard({
               disabled={installBlocked || repoSelected.size === 0}
               onClick={() => void installBatch()}
             >
-              {batchInstalling ? 'Installing…' : `Install selected (${repoSelected.size})`}
+              {batchInstalling ? t('skillAdd.installing') : t('skillAdd.installSelected', { count: repoSelected.size })}
             </button>
           )}
           {tab === 'folder' && (
@@ -865,7 +877,7 @@ export function AddSkillCard({
               disabled={installBlocked || !importPath.trim()}
               onClick={() => void importFromServerPath()}
             >
-              {importingSkill ? 'Installing…' : 'Install'}
+              {importingSkill ? t('skillAdd.installing') : t('skillAdd.install')}
             </button>
           )}
         </div>
@@ -873,9 +885,9 @@ export function AddSkillCard({
 
       {showImportPicker && (
         <DirectoryPicker
-          title="Pick a skill folder"
-          selectLabel="Install this folder"
-          footerHint="Select a folder that contains SKILL.md"
+          title={t('skillAdd.pickerTitle')}
+          selectLabel={t('skillAdd.pickerSelect')}
+          footerHint={t('skillAdd.pickerHint')}
           initialPath={importPath || cwd}
           onPick={(path) => {
             setImportPath(path)

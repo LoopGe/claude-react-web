@@ -7,6 +7,11 @@
 //
 // Actions are host-agnostic tags; each renderer maps them to its own
 // mechanism (Electron role / webContents method / renderer callback).
+//
+// Copy: every label carries a `labelKey` into the `common` namespace
+// (`menu.item.*` / `menu.group.*`). The literal `label` stays as the
+// renderer's fallback for a locale that has not translated the key yet, so a
+// missing entry shows English rather than `menu.item.about`.
 
 import type {
   DesktopEditAction,
@@ -17,6 +22,48 @@ import type {
 
 /** Platforms a menu entry can appear on. */
 export type DesktopMenuPlatform = 'macos' | 'windows' | 'linux'
+
+/**
+ * Menu label keys, spelled out here so `shared/` keeps no dependency on the
+ * dictionary tables. Each member must also exist in `common`; the
+ * `useT('common')` call site type-checks the union against the dictionary, so
+ * the two lists cannot drift silently.
+ */
+export type DesktopMenuLabelKey =
+  | 'menu.group.file'
+  | 'menu.group.edit'
+  | 'menu.group.view'
+  | 'menu.group.window'
+  | 'menu.group.help'
+  | 'menu.item.about'
+  | 'menu.item.settings'
+  | 'menu.item.services'
+  | 'menu.item.hide'
+  | 'menu.item.hideOthers'
+  | 'menu.item.showAll'
+  | 'menu.item.quit'
+  | 'menu.item.newSession'
+  | 'menu.item.closeWindow'
+  | 'menu.item.undo'
+  | 'menu.item.redo'
+  | 'menu.item.cut'
+  | 'menu.item.copy'
+  | 'menu.item.paste'
+  | 'menu.item.selectAll'
+  | 'menu.item.reload'
+  | 'menu.item.forceReload'
+  | 'menu.item.devtools'
+  | 'menu.item.actualSize'
+  | 'menu.item.zoomIn'
+  | 'menu.item.zoomOut'
+  | 'menu.item.fullscreen'
+  | 'menu.item.minimize'
+  | 'menu.item.zoom'
+  | 'menu.item.maximize'
+  | 'menu.item.restore'
+  | 'menu.item.close'
+  | 'menu.item.bringAllToFront'
+  | 'menu.item.projectHome'
 
 export type DesktopMenuAction =
   /** Electron built-in role (mac/linux native menu). */
@@ -36,6 +83,8 @@ export interface DesktopMenuItem {
   type?: 'item'
   id: string
   label: string
+  /** Dictionary key in `common`; `label` is the untranslated fallback. */
+  labelKey?: DesktopMenuLabelKey
   /** Canonical combo for display, e.g. `mod+n`, `f11`. */
   accelerator?: string
   /** Electron accelerator string for the native menu (mac/linux). */
@@ -63,6 +112,8 @@ export type DesktopMenuEntry = DesktopMenuItem | DesktopMenuSeparator
 export interface DesktopMenuGroup {
   id: string
   label: string
+  /** Dictionary key in `common`; `label` is the untranslated fallback. */
+  labelKey?: DesktopMenuLabelKey
   /**
    * `app` — the macOS application menu (under the app name). Not shown as a
    * top-level row on Windows ☰ (its items are folded into File/Help there).
@@ -102,26 +153,28 @@ export const DESKTOP_MENU: DesktopMenuGroup[] = [
     role: 'app',
     platforms: ['macos'],
     entries: [
-      { id: 'about', label: 'About', action: { kind: 'role', role: 'about' } },
+      { id: 'about', label: 'About', labelKey: 'menu.item.about', action: { kind: 'role', role: 'about' } },
       { type: 'separator', id: 'app-sep-1' },
-      { id: 'settings', label: 'Settings…', electronAccelerator: 'Cmd+,', action: { kind: 'command', command: 'crw:menu-open-settings' } },
+      { id: 'settings', label: 'Settings…', labelKey: 'menu.item.settings', electronAccelerator: 'Cmd+,', action: { kind: 'command', command: 'crw:menu-open-settings' } },
       { type: 'separator', id: 'app-sep-2' },
-      { id: 'services', label: 'Services', action: { kind: 'role', role: 'services' } },
+      { id: 'services', label: 'Services', labelKey: 'menu.item.services', action: { kind: 'role', role: 'services' } },
       { type: 'separator', id: 'app-sep-3' },
-      { id: 'hide', label: 'Hide', action: { kind: 'role', role: 'hide' } },
-      { id: 'hide-others', label: 'Hide Others', action: { kind: 'role', role: 'hideOthers' } },
-      { id: 'unhide', label: 'Show All', action: { kind: 'role', role: 'unhide' } },
+      { id: 'hide', label: 'Hide', labelKey: 'menu.item.hide', action: { kind: 'role', role: 'hide' } },
+      { id: 'hide-others', label: 'Hide Others', labelKey: 'menu.item.hideOthers', action: { kind: 'role', role: 'hideOthers' } },
+      { id: 'unhide', label: 'Show All', labelKey: 'menu.item.showAll', action: { kind: 'role', role: 'unhide' } },
       { type: 'separator', id: 'app-sep-4' },
-      { id: 'quit', label: 'Quit', electronAccelerator: 'Cmd+Q', action: { kind: 'role', role: 'quit' } },
+      { id: 'quit', label: 'Quit', labelKey: 'menu.item.quit', electronAccelerator: 'Cmd+Q', action: { kind: 'role', role: 'quit' } },
     ],
   },
   {
     id: 'file',
     label: 'File',
+    labelKey: 'menu.group.file',
     entries: [
       {
         id: 'new-session',
         label: 'New Session',
+        labelKey: 'menu.item.newSession',
         accelerator: 'mod+n',
         electronAccelerator: 'CmdOrCtrl+N',
         action: { kind: 'command', command: 'crw:menu-new-session' },
@@ -129,6 +182,7 @@ export const DESKTOP_MENU: DesktopMenuGroup[] = [
       {
         id: 'settings',
         label: 'Settings…',
+        labelKey: 'menu.item.settings',
         accelerator: 'mod+,',
         electronAccelerator: 'CmdOrCtrl+,',
         // macOS puts Settings in the app menu; Windows ☰ shows it under File.
@@ -139,6 +193,7 @@ export const DESKTOP_MENU: DesktopMenuGroup[] = [
       {
         id: 'close',
         label: 'Close Window',
+        labelKey: 'menu.item.closeWindow',
         electronAccelerator: 'CmdOrCtrl+W',
         // mac uses the Close role; Windows ☰ uses Window → Close instead
         // (a single-window app does not need both Quit and Close).
@@ -148,6 +203,7 @@ export const DESKTOP_MENU: DesktopMenuGroup[] = [
       {
         id: 'quit-linux',
         label: 'Quit',
+        labelKey: 'menu.item.quit',
         electronAccelerator: 'CmdOrCtrl+Q',
         // Linux has no app-name menu; Quit must live under File. Windows ☰
         // uses Window → Close (single-window app).
@@ -160,60 +216,65 @@ export const DESKTOP_MENU: DesktopMenuGroup[] = [
   {
     id: 'edit',
     label: 'Edit',
+    labelKey: 'menu.group.edit',
     entries: [
       // On mac/linux these are native roles; on Windows ☰ they forward to
       // webContents and must keepFocus so the composer keeps the caret.
-      { id: 'undo', label: 'Undo', accelerator: 'mod+z', electronAccelerator: 'CmdOrCtrl+Z', keepFocus: true, action: { kind: 'edit', action: 'undo' } },
+      { id: 'undo', label: 'Undo', labelKey: 'menu.item.undo', accelerator: 'mod+z', electronAccelerator: 'CmdOrCtrl+Z', keepFocus: true, action: { kind: 'edit', action: 'undo' } },
       // No electronAccelerator on Redo: the Electron 'redo' role already
       // carries the platform default (Cmd+Shift+Z on macOS, Ctrl+Y on Win).
       // Forcing CmdOrCtrl+Y would override the mac convention.
-      { id: 'redo', label: 'Redo', accelerator: 'mod+y', keepFocus: true, action: { kind: 'edit', action: 'redo' } },
+      { id: 'redo', label: 'Redo', labelKey: 'menu.item.redo', accelerator: 'mod+y', keepFocus: true, action: { kind: 'edit', action: 'redo' } },
       { type: 'separator', id: 'edit-sep-1' },
-      { id: 'cut', label: 'Cut', accelerator: 'mod+x', electronAccelerator: 'CmdOrCtrl+X', keepFocus: true, action: { kind: 'edit', action: 'cut' } },
-      { id: 'copy', label: 'Copy', accelerator: 'mod+c', electronAccelerator: 'CmdOrCtrl+C', keepFocus: true, action: { kind: 'edit', action: 'copy' } },
-      { id: 'paste', label: 'Paste', accelerator: 'mod+v', electronAccelerator: 'CmdOrCtrl+V', keepFocus: true, action: { kind: 'edit', action: 'paste' } },
+      { id: 'cut', label: 'Cut', labelKey: 'menu.item.cut', accelerator: 'mod+x', electronAccelerator: 'CmdOrCtrl+X', keepFocus: true, action: { kind: 'edit', action: 'cut' } },
+      { id: 'copy', label: 'Copy', labelKey: 'menu.item.copy', accelerator: 'mod+c', electronAccelerator: 'CmdOrCtrl+C', keepFocus: true, action: { kind: 'edit', action: 'copy' } },
+      { id: 'paste', label: 'Paste', labelKey: 'menu.item.paste', accelerator: 'mod+v', electronAccelerator: 'CmdOrCtrl+V', keepFocus: true, action: { kind: 'edit', action: 'paste' } },
       { type: 'separator', id: 'edit-sep-2' },
-      { id: 'select-all', label: 'Select All', accelerator: 'mod+a', electronAccelerator: 'CmdOrCtrl+A', keepFocus: true, action: { kind: 'edit', action: 'selectAll' } },
+      { id: 'select-all', label: 'Select All', labelKey: 'menu.item.selectAll', accelerator: 'mod+a', electronAccelerator: 'CmdOrCtrl+A', keepFocus: true, action: { kind: 'edit', action: 'selectAll' } },
     ],
   },
   {
     id: 'view',
     label: 'View',
+    labelKey: 'menu.group.view',
     entries: [
-      { id: 'reload', label: 'Reload', accelerator: 'mod+r', electronAccelerator: 'CmdOrCtrl+R', action: { kind: 'view', action: 'reload' } },
-      { id: 'force-reload', label: 'Force Reload', platforms: ['macos', 'linux'], action: { kind: 'role', role: 'forceReload' } },
-      { id: 'devtools', label: 'Toggle Developer Tools', accelerator: 'mod+shift+i', electronAccelerator: 'CmdOrCtrl+Shift+I', action: { kind: 'view', action: 'toggle-devtools' } },
+      { id: 'reload', label: 'Reload', labelKey: 'menu.item.reload', accelerator: 'mod+r', electronAccelerator: 'CmdOrCtrl+R', action: { kind: 'view', action: 'reload' } },
+      { id: 'force-reload', label: 'Force Reload', labelKey: 'menu.item.forceReload', platforms: ['macos', 'linux'], action: { kind: 'role', role: 'forceReload' } },
+      { id: 'devtools', label: 'Toggle Developer Tools', labelKey: 'menu.item.devtools', accelerator: 'mod+shift+i', electronAccelerator: 'CmdOrCtrl+Shift+I', action: { kind: 'view', action: 'toggle-devtools' } },
       { type: 'separator', id: 'view-sep-1' },
-      { id: 'zoom-reset', label: 'Actual Size', accelerator: 'mod+0', electronAccelerator: 'CmdOrCtrl+0', action: { kind: 'view', action: 'zoom-reset' } },
-      { id: 'zoom-in', label: 'Zoom In', accelerator: 'mod+=', electronAccelerator: 'CmdOrCtrl+=', action: { kind: 'view', action: 'zoom-in' } },
-      { id: 'zoom-out', label: 'Zoom Out', accelerator: 'mod+-', electronAccelerator: 'CmdOrCtrl+-', action: { kind: 'view', action: 'zoom-out' } },
+      { id: 'zoom-reset', label: 'Actual Size', labelKey: 'menu.item.actualSize', accelerator: 'mod+0', electronAccelerator: 'CmdOrCtrl+0', action: { kind: 'view', action: 'zoom-reset' } },
+      { id: 'zoom-in', label: 'Zoom In', labelKey: 'menu.item.zoomIn', accelerator: 'mod+=', electronAccelerator: 'CmdOrCtrl+=', action: { kind: 'view', action: 'zoom-in' } },
+      { id: 'zoom-out', label: 'Zoom Out', labelKey: 'menu.item.zoomOut', accelerator: 'mod+-', electronAccelerator: 'CmdOrCtrl+-', action: { kind: 'view', action: 'zoom-out' } },
       { type: 'separator', id: 'view-sep-2' },
-      { id: 'fullscreen', label: 'Toggle Full Screen', accelerator: 'f11', electronAccelerator: 'F11', action: { kind: 'view', action: 'toggle-fullscreen' } },
+      { id: 'fullscreen', label: 'Toggle Full Screen', labelKey: 'menu.item.fullscreen', accelerator: 'f11', electronAccelerator: 'F11', action: { kind: 'view', action: 'toggle-fullscreen' } },
     ],
   },
   {
     id: 'window',
     label: 'Window',
+    labelKey: 'menu.group.window',
     role: 'window',
     entries: [
-      { id: 'minimize', label: 'Minimize', electronAccelerator: 'CmdOrCtrl+M', action: { kind: 'role', role: 'minimize' } },
-      { id: 'zoom', label: 'Zoom', platforms: ['macos', 'linux'], action: { kind: 'role', role: 'zoom' } },
+      { id: 'minimize', label: 'Minimize', labelKey: 'menu.item.minimize', electronAccelerator: 'CmdOrCtrl+M', action: { kind: 'role', role: 'minimize' } },
+      { id: 'zoom', label: 'Zoom', labelKey: 'menu.item.zoom', platforms: ['macos', 'linux'], action: { kind: 'role', role: 'zoom' } },
       // Windows ☰ uses the window-action bridge (label flips with maximize).
-      { id: 'minimize-win', label: 'Minimize', platforms: ['windows'], action: { kind: 'window', action: 'minimize' } },
-      { id: 'maximize-win', label: 'Maximize', platforms: ['windows'], action: { kind: 'window', action: 'toggle-maximize' } },
-      { id: 'close-win', label: 'Close', platforms: ['windows'], danger: true, action: { kind: 'window', action: 'close' } },
+      { id: 'minimize-win', label: 'Minimize', labelKey: 'menu.item.minimize', platforms: ['windows'], action: { kind: 'window', action: 'minimize' } },
+      { id: 'maximize-win', label: 'Maximize', labelKey: 'menu.item.maximize', platforms: ['windows'], action: { kind: 'window', action: 'toggle-maximize' } },
+      { id: 'close-win', label: 'Close', labelKey: 'menu.item.close', platforms: ['windows'], danger: true, action: { kind: 'window', action: 'close' } },
       { type: 'separator', id: 'win-sep-1', platforms: ['macos'] },
-      { id: 'front', label: 'Bring All to Front', platforms: ['macos'], action: { kind: 'role', role: 'front' } },
+      { id: 'front', label: 'Bring All to Front', labelKey: 'menu.item.bringAllToFront', platforms: ['macos'], action: { kind: 'role', role: 'front' } },
     ],
   },
   {
     id: 'help',
     label: 'Help',
+    labelKey: 'menu.group.help',
     role: 'help',
     entries: [
       {
         id: 'project-home',
         label: 'Project Home',
+        labelKey: 'menu.item.projectHome',
         // Native menu: shell.openExternal directly (no renderer round-trip).
         // Windows ☰: DesktopAppMenu maps href → preload openExternal.
         action: { kind: 'href', href: 'https://github.com/LoopGe/claude-react-web' },

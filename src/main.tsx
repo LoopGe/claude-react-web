@@ -2,6 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { RootMotionConfig } from './components/RootMotionConfig'
 import { App } from './App'
+import { LocaleProvider } from './i18n/LocaleProvider'
 import { ToastHost } from './components/ToastHost'
 import { ToastProvider } from './components/ToastProvider'
 import { WsHubProvider } from './hooks/useWsHub'
@@ -90,7 +91,14 @@ ReactDOM.createRoot(document.getElementById('root')!, rootCallbacks).render(
                   session's persisted layout, and so an LRU-evicted panel loses
                   its DOM (and stream pins) but restores tabs on remount. */}
               <ResourcePaneHost>
-                <App />
+                {/* Interface locale: reads GlobalPrefs.language from the
+                    shared config cache, writes <html lang>, and feeds the
+                    non-React i18n runtime. Above App so every consumer under
+                    it — including lazily mounted panels — inherits the
+                    locale without threading a prop through App. */}
+                <LocaleProvider>
+                  <App />
+                </LocaleProvider>
               </ResourcePaneHost>
               {/* Global renderer for plugin Popover/Dialog command results. */}
               <PluginCommandResultHost />

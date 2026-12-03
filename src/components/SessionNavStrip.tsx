@@ -25,6 +25,7 @@
 // the ARIA tab pattern promises arrow-key roving we don't implement.
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useT } from '../i18n/useT'
 import type { CSSProperties } from 'react'
 import { SortableContext, horizontalListSortingStrategy } from '@dnd-kit/sortable'
 import type { SessionInfo, SidebarSection } from '../types'
@@ -338,6 +339,7 @@ export const SessionNavStrip = memo(function SessionNavStrip({
   exiting,
   poppedIdsRef,
 }: Props) {
+  const t = useT('nav')
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [fade, setFade] = useState({ start: false, end: false })
@@ -476,11 +478,11 @@ export const SessionNavStrip = memo(function SessionNavStrip({
   )
 
   return (
-    <div ref={rootRef} className={`session-nav-strip${exiting ? ' exiting' : ''}`} inert={exiting} role="group" aria-label="All sessions" style={fadeStyle}>
+    <div ref={rootRef} className={`session-nav-strip${exiting ? ' exiting' : ''}`} inert={exiting} role="group" aria-label={t('strip.allSessions')} style={fadeStyle}>
       <CreateMenuButton
         className="session-nav-new btn btn-icon"
-        aria-label="Create"
-        title="New session, default session, or group"
+        aria-label={t('strip.create')}
+        title={t('newButton.title')}
         onNewSession={onNewSession}
         onNewDefaultSession={onNewDefaultSession}
         onCreateGroup={onCreateGroup}

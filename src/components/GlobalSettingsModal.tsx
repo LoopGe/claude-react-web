@@ -13,6 +13,8 @@ import { Skeleton } from './Skeleton'
 import { HoverHint } from './HoverHint'
 import { buildUpgradeCommand } from '../utils/upgrade-command'
 import { DEFAULT_MODAL_APPEARANCE, appearanceFromFullConfig, type ModalAppearancePrefs, type FullServerConfig } from '../types/config'
+import { AUTO_LOCALE_PREFERENCE, LOCALE_DEFINITIONS, isLocalePreference } from '../../shared/i18n/locales'
+import { useT } from '../i18n/useT'
 import { ProfilesSettingsTab } from './ProfilesSettingsTab'
 import { AddSkillCard, type SkillInstallScope } from './settings/AddSkillCard'
 import { SkillPreviewModal } from './settings/SkillPreviewModal'
@@ -40,6 +42,7 @@ import { formatError } from '../utils/format-error'
 import { formatRelativeFromMs } from '../utils/format'
 import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
+import { CLAUDE_REACT_WEB_NAME, CONFIG_FILE_NAME, LOG_LEVEL_ENV, LOG_SCOPES_ENV, NPM_REGISTRY_URL, PROJECT_SKILL_DIR, SENSITIVE_DIR_NAMES } from './settings/settings-copy'
 
 // MarketplaceTab pulls in catalog-rendering UI; McpInstaller is a heavy
 // modal-within-modal. Both are only opened on demand from inside the
@@ -122,6 +125,7 @@ export function GlobalSettingsModal({
   onFetchVersions,
   onOpenCurrentReleaseNotes,
 }: Props) {
+  const t = useT('settings')
   const [tab, setTab] = useState<Tab>('profiles')
   const settingsBodyRef = useRef<HTMLDivElement | null>(null)
   const setSettingsBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
@@ -275,8 +279,9 @@ export function GlobalSettingsModal({
         skillLoadMode,
         enabledSkills: enabledSkills.length > 0 ? enabledSkills : null,
         // The staged appearance slice — exhaustive by construction: its type
-        // (ModalAppearancePrefs) and loader only ever contain the five fields
-        // this modal owns. The four display presets live in the header Theme
+        // (ModalAppearancePrefs) and loader only ever contain the six fields
+        // this modal owns (four behaviour defaults + interface language).
+        // The four display presets live in the header Theme
         // popover and are deliberately absent, so echoing a mount-time copy
         // cannot undo a parallel change. Literal `false` is sent explicitly
         // (PUT /config treats null/'' as "delete key", so `false` must persist
@@ -325,35 +330,35 @@ export function GlobalSettingsModal({
   const tabGroups: SettingsNavGroup<Tab>[] = [
     {
       key: 'general',
-      label: 'General',
+      label: t('tab.general'),
       tabs: [
-        { key: 'profiles', label: 'Profiles' },
-        { key: 'server', label: 'Server' },
-        { key: 'appearance', label: 'Appearance' },
+        { key: 'profiles', label: t('tab.profiles') },
+        { key: 'server', label: t('tab.server') },
+        { key: 'appearance', label: t('tab.appearance') },
       ],
     },
     {
       key: 'extensions',
-      label: 'Extensions',
+      label: t('tab.extensions'),
       tabs: [
-        { key: 'skills', label: 'Skills' },
-        { key: 'mcp', label: 'MCP Servers' },
-        { key: 'marketplace', label: 'Marketplace' },
+        { key: 'skills', label: t('tab.skills') },
+        { key: 'mcp', label: t('tab.mcpServers') },
+        { key: 'marketplace', label: t('tab.marketplace') },
       ],
     },
     {
       key: 'system',
-      label: 'System',
+      label: t('tab.system'),
       tabs: [
         // Logs and About lead the group so a System pill click (the normal
         // path here) lands on a free render — "Open on phone" last, since
         // mounting ShareTab fires GET /access-info plus the lazy qrcode
         // chunk nobody asked for.
-        { key: 'logs', label: 'Logs' },
-        { key: 'about', label: 'About' },
+        { key: 'logs', label: t('tab.logs') },
+        { key: 'about', label: t('tab.about') },
         // "Open on phone" shares a LAN URL — meaningless on the desktop build,
         // which has no reachable HTTP origin.
-        ...(caps.lanSharing ? [{ key: 'share' as const, label: 'Open on phone' }] : []),
+        ...(caps.lanSharing ? [{ key: 'share' as const, label: t('tab.openOnPhone') }] : []),
       ],
     },
   ]
@@ -394,7 +399,7 @@ export function GlobalSettingsModal({
   return (
     <Overlay
       variant="globalSettings"
-      ariaLabel="Settings"
+      ariaLabel={t('global.title')}
       open={open}
       onClose={onClose}
       // The card carries `inert` while closed (it stays mounted through the
@@ -402,8 +407,8 @@ export function GlobalSettingsModal({
       inertOnExit
     >
         <div className="modal-header">
-          <h3>Settings</h3>
-          <button className="btn" onClick={onClose} style={{ padding: '2px 10px' }} aria-label="Close"><IconX size={14} /></button>
+          <h3>{t('global.title')}</h3>
+          <button className="btn" onClick={onClose} style={{ padding: '2px 10px' }} aria-label={t('action.close')}><IconX size={14} /></button>
         </div>
 
         {/* Tab bar — two-level nav (group pills over leaf tabs). */}
@@ -418,7 +423,7 @@ export function GlobalSettingsModal({
               per tab gives a clean retry on tab change. */}
           <ErrorBoundary resetKey={tab}>
           {loading ? (
-            <div style={{ padding: 40, textAlign: 'center', color: 'var(--fg-muted)' }}>Loading...</div>
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--fg-muted)' }}>{t('state.loading')}</div>
           ) : (
             <>
               {tab === 'profiles' && (
@@ -506,11 +511,11 @@ export function GlobalSettingsModal({
         </div>
 
         <div className="modal-footer">
-          <span className="hint">Changes are saved to config.json</span>
+          <span className="hint">{t('global.footer.saved', { file: CONFIG_FILE_NAME })}</span>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn" onClick={onClose}>Cancel</button>
+            <button className="btn" onClick={onClose}>{t('action.cancel')}</button>
             <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
-              {saving ? 'Saving...' : 'Save'}
+              {saving ? t('profiles.saving') : t('action.save')}
             </button>
           </div>
         </div>
@@ -597,20 +602,21 @@ function ServerTab({
 }) {
   const uploadMb = Math.round(maxUploadBytes / MB)
   const stuckMin = Math.round(workingStuckMs / MIN_MS)
+  const t = useT('settings')
 
   return (
     <div className="settings-stack">
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Limits</h4>
-          <span className="settings-group-desc">Server-wide caps applied to every session.</span>
+          <h4>{t('global.server.limits')}</h4>
+          <span className="settings-group-desc">{t('global.server.limitsDesc')}</span>
         </div>
         <SettingsRow
-          title="Max upload size"
-          hint="Largest uploaded file accepted (backgrounds, session files). Pasted images are capped separately. 0 = no override (server default 500 MB)."
+          title={t('global.server.maxUploadTitle')}
+          hint={t('global.server.maxUploadHint')}
         >
           <Stepper
-            ariaLabel="Max upload size, in megabytes"
+            ariaLabel={t('global.server.maxUploadAria')}
             value={uploadMb}
             min={0}
             step={1}
@@ -619,11 +625,11 @@ function ServerTab({
           />
         </SettingsRow>
         <SettingsRow
-          title="History cap"
-          hint="Messages kept in memory per session. Server default 500."
+          title={t('global.server.historyTitle')}
+          hint={t('global.server.historyHint')}
         >
           <Stepper
-            ariaLabel="History cap"
+            ariaLabel={t('global.server.historyTitle')}
             value={historyCap}
             min={1}
             step={100}
@@ -631,13 +637,13 @@ function ServerTab({
           />
         </SettingsRow>
         <SettingsRow
-          title="Working-stuck timeout"
+          title={t('global.server.stuckTitle')}
           hint={workingStuckMs > 0
-            ? `Auto-interrupt a session that stays mid-turn without output for ~${stuckMin} min. 0 = disabled.`
-            : 'Auto-interrupt is off (0).'}
+            ? t('global.server.stuckHintOn', { min: stuckMin })
+            : t('global.server.stuckHintOff')}
         >
           <Stepper
-            ariaLabel="Working-stuck timeout, in minutes"
+            ariaLabel={t('global.server.stuckAria')}
             value={stuckMin}
             min={0}
             step={5}
@@ -646,11 +652,11 @@ function ServerTab({
           />
         </SettingsRow>
         <SettingsRow
-          title="Max group panels"
-          hint="Max sessions per group. Opening a group fans out that many side-by-side panels."
+          title={t('global.server.panelsTitle')}
+          hint={t('global.server.panelsHint')}
         >
           <Segmented
-            ariaLabel="Max group panels"
+            ariaLabel={t('global.server.panelsAria')}
             value={maxGroupPanels}
             options={[2, 3, 4, 5]}
             onChange={onMaxGroupPanelsChange}
@@ -660,23 +666,24 @@ function ServerTab({
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Permissions</h4>
+          <h4>{t('global.server.permissions')}</h4>
           <span className="settings-group-desc">
-            Relaxes the sensitive-path safety check that still prompts in
-            acceptEdits and auto modes.
+            {t('global.server.permissionsDesc')}
           </span>
         </div>
         <SettingsRow
-          title="Allow editing sensitive paths in auto-approve modes"
-          hint={<>When on, acceptEdits and auto also auto-approve edits
-            and commands targeting <code>.git/</code>, <code>.claude/</code>,{' '}
-            <code>.vscode/</code>, <code>.idea/</code>, and shell/git config
-            files instead of prompting. Off (default) keeps the safe behavior.
-            Bypass already allows everything. Plan review (ExitPlanMode) and
-            questions (AskUserQuestion) still prompt regardless.</>}
+          title={t('global.server.sensitiveTitle')}
+          hint={<>{t('global.server.sensitiveHintPrefix')}{' '}
+            {SENSITIVE_DIR_NAMES.map((dir, i) => (
+              <span key={dir}>
+                <code>{dir}</code>
+                {i < SENSITIVE_DIR_NAMES.length - 1 ? ', ' : ''}
+              </span>
+            ))}
+            {t('global.server.sensitiveHintSuffix')}</>}
         >
           <Switch
-            label="Allow editing sensitive paths in auto-approve modes"
+            label={t('global.server.sensitiveTitle')}
             checked={allowSensitivePathEdits}
             onChange={onAllowSensitivePathEditsChange}
           />
@@ -685,21 +692,17 @@ function ServerTab({
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Steering</h4>
+          <h4>{t('global.server.steering')}</h4>
           <span className="settings-group-desc">
-            Mid-run message injection while an agent is working.
+            {t('global.server.steeringDesc')}
           </span>
         </div>
         <SettingsRow
-          title="Inject into the running turn (mid-run steering)"
-          hint={<>On (default): plain-text messages sent while the agent is
-            working are injected into the current turn at the next tool
-            boundary (injecting → injected chips), instead of queueing for
-            the next turn. Images and other multimodal content always queue —
-            injection is text-only. Off restores pure queueing.</>}
+          title={t('global.server.steeringTitle')}
+          hint={t('global.server.steeringHint')}
         >
           <Switch
-            label="Inject into the running turn"
+            label={t('global.server.steeringSwitch')}
             checked={steering}
             onChange={onSteeringChange}
           />
@@ -725,45 +728,74 @@ export function AppearanceTab({
   values: ModalAppearancePrefs
   onPatch: (patch: Partial<ModalAppearancePrefs>) => void
 }) {
+  // The whole tab is translated through the `settings` namespace, so every
+  // literal below is keyed — the one exception is the Accept-Language-style
+  // language *names*, which are self-naming by design (LOCALE_DEFINITIONS).
+  const t = useT('settings')
   return (
     <div className="settings-stack">
+      {/* Language leads: it changes how every other label on this page reads,
+          so it belongs above the rows it applies to. */}
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Display defaults</h4>
+          <h4>{t('language.group')}</h4>
+          <span className="settings-group-desc">{t('language.groupHint')}</span>
+        </div>
+        <SettingsRow title={t('language.title')} hint={t('language.hint')}>
+          <select
+            className="select"
+            aria-label={t('language.title')}
+            value={values.language}
+            onChange={(e) => {
+              // Narrow the raw DOM string instead of casting: only a value the
+              // catalog serves may reach PUT /config, where it would otherwise
+              // persist as a preference no dictionary can answer.
+              const next = e.target.value
+              if (isLocalePreference(next)) onPatch({ language: next })
+            }}
+          >
+            <option value={AUTO_LOCALE_PREFERENCE}>{t('language.auto')}</option>
+            {LOCALE_DEFINITIONS.map((definition) => (
+              <option key={definition.id} value={definition.id}>
+                {definition.label}
+              </option>
+            ))}
+          </select>
+        </SettingsRow>
+      </section>
+      <section className="settings-group">
+        <div className="settings-group-head">
+          <h4>{t('global.display.title')}</h4>
           <span className="settings-group-desc">
-            Defaults for every session. The pinned header / recap / tool-group /
-            message-header rows are overridable per session (session Settings →
-            Appearance); streaming preview is a global-only personal preference.
-            Transcript spacing, message text density, font size and animation
-            speed now live in the header's Theme menu.
+            {t('global.display.desc')}
           </span>
         </div>
         <SettingsRow
-          title="Show pinned “current question” header"
-          hint="Pins the user message of the turn in view at the top of the chat when it scrolls out of sight."
+          title={t('display.pinnedTitle')}
+          hint={t('display.pinnedHint')}
         >
           <Switch
-            label="Show pinned “current question” header"
+            label={t('display.pinnedTitle')}
             checked={values.showPinnedUserMessage}
             onChange={(on) => onPatch({ showPinnedUserMessage: on })}
           />
         </SettingsRow>
         <SettingsRow
-          title="Auto-generate session recap"
-          hint="Automatically produces a session summary after the conversation has been idle. Manual recap (Alt+R) still works when this is off."
+          title={t('display.recapTitle')}
+          hint={t('display.recapHint')}
         >
           <Switch
-            label="Auto-generate session recap"
+            label={t('display.recapTitle')}
             checked={values.autoRecap}
             onChange={(on) => onPatch({ autoRecap: on })}
           />
         </SettingsRow>
         <SettingsRow
-          title="Use collapsible transcript cards"
-          hint="Folds consecutive tool calls in the transcript into collapsible group cards. When off, every row renders on its own."
+          title={t('display.cardsTitle')}
+          hint={t('display.cardsHint')}
         >
           <Switch
-            label="Use collapsible transcript cards"
+            label={t('display.cardsTitle')}
             checked={values.toolGroupCards}
             onChange={(on) => onPatch({ toolGroupCards: on })}
           />
@@ -773,11 +805,11 @@ export function AppearanceTab({
         {values.toolGroupCards && (
           <SettingsRow
             rowClassName="settings-row-sub"
-            title="Auto-expand running groups"
-            hint="A group holding a running tool or subagent opens automatically and stays open until the turn ends. When off, running groups stay folded — the header keeps its running badge, and clicking one still opens it. Plan/question groups still open for decisions."
+            title={t('display.expandTitle')}
+            hint={t('display.expandHint')}
           >
             <Switch
-              label="Auto-expand running groups"
+              label={t('display.expandTitle')}
               checked={values.autoExpandRunningGroups}
               onChange={(on) => onPatch({ autoExpandRunningGroups: on })}
             />
@@ -887,6 +919,7 @@ function SkillsTab({
   onSkillLoadModeChange: (mode: SkillLoadMode) => void
   onEnabledSkillsChange: (skills: string[]) => void
 }) {
+  const t = useT('settings')
   const [skills, setSkills] = useState<SkillRecord[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1023,27 +1056,27 @@ function SkillsTab({
   }
 
   const loadModeOptions: Array<{ mode: SkillLoadMode; title: string; desc: string }> = [
-    { mode: 'default', title: 'SDK default', desc: 'Leave skill discovery to the SDK.' },
-    { mode: 'all', title: 'Enable all discovered skills', desc: 'Load every filesystem skill the SDK can discover.' },
-    { mode: 'allowlist', title: 'Enable selected skills only', desc: 'Load only the checked skill names.' },
+    { mode: 'default', title: t('global.skills.modeDefault'), desc: t('global.skills.modeDefaultDesc') },
+    { mode: 'all', title: t('global.skills.modeAll'), desc: t('global.skills.modeAllDesc') },
+    { mode: 'allowlist', title: t('global.skills.modeAllowlist'), desc: t('global.skills.modeAllowlistDesc') },
   ]
 
   return (
     <div className="settings-stack">
       <div className="settings-tab-head">
-        <h4>Skills</h4>
+        <h4>{t('tab.skills')}</h4>
         <div className="settings-skill-stats">
-          <span><strong>{skills.length}</strong> total</span>
-          <span><strong>{projectSkills.length}</strong> project</span>
-          <span><strong>{userSkills.length}</strong> user</span>
-          {invalidCount > 0 && <span className="warn"><strong>{invalidCount}</strong> invalid</span>}
+          <span><strong>{skills.length}</strong> {t('global.skills.statTotal')}</span>
+          <span><strong>{projectSkills.length}</strong> {t('global.skills.statProject')}</span>
+          <span><strong>{userSkills.length}</strong> {t('global.skills.statUser')}</span>
+          {invalidCount > 0 && <span className="warn"><strong>{invalidCount}</strong> {t('skill.invalid')}</span>}
         </div>
       </div>
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Session Skill Loading</h4>
-          <span className="settings-group-desc">Applies when a session starts. File edits hot-reload active sessions when the SDK supports it.</span>
+          <h4>{t('global.skills.sessionLoading')}</h4>
+          <span className="settings-group-desc">{t('global.skills.sessionLoadingDesc')}</span>
         </div>
         <div className="settings-group-body">
           <div className="settings-skill-mode-grid">
@@ -1059,7 +1092,7 @@ function SkillsTab({
           </div>
           {skillLoadMode === 'allowlist' && (
             <div className="settings-skill-allowlist">
-              {skillNames.length === 0 && <EmptyState icon={<IconSparkles size={16} />} title="No skills discovered yet" />}
+              {skillNames.length === 0 && <EmptyState icon={<IconSparkles size={16} />} title={t('global.skills.noneYet')} />}
               {skillNames.map((name) => (
                 <label key={name} className={`settings-skill-check${enabledSkills.includes(name) ? ' active' : ''}`}>
                   <input type="checkbox" checked={enabledSkills.includes(name)} onChange={() => toggleEnabled(name)} />
@@ -1088,24 +1121,24 @@ function SkillsTab({
       <section className="settings-group">
         <div className="settings-group-head">
           <div className="settings-group-head-row">
-            <h4>Installed Skills</h4>
+            <h4>{t('global.skills.installed')}</h4>
             <div className="settings-skill-head-actions">
               <button className="btn" onClick={() => void checkUpdates()} disabled={checkingUpdates}>
-                {checkingUpdates ? 'Checking…' : 'Check for updates'}
+                {checkingUpdates ? t('global.skills.checkingUpdates') : t('global.skills.checkUpdates')}
               </button>
-              <button className="btn" onClick={() => void refresh()} disabled={loading}><IconRefresh size={14} /> {loading ? 'Refreshing…' : 'Refresh'}</button>
+              <button className="btn" onClick={() => void refresh()} disabled={loading}><IconRefresh size={14} /> {loading ? t('global.skills.refreshing') : t('global.skills.refresh')}</button>
             </div>
           </div>
           <span className="settings-group-desc">
-            {skills.length} filesystem skill{skills.length !== 1 ? 's' : ''}. User skills live in your
-            home profile; project skills live under this workspace and can be shared with the repo.
+            {skills.length} {t.plural('global.skills.fsSkillSuffix', skills.length)}
+            {t('global.skills.installedSuffix')}
           </span>
         </div>
         <div className="settings-group-body">
           {error && <div className="settings-error">{error}</div>}
           <div className="settings-skill-grid">
             <div className="settings-skill-list">
-              {skills.length === 0 && <EmptyState icon={<IconSparkles size={16} />} title="Create or import a project/user skill to get started" />}
+              {skills.length === 0 && <EmptyState icon={<IconSparkles size={16} />} title={t('global.skills.emptyInstalled')} />}
               {skills.map((skill) => {
                 const key = `${skill.scope}:${skill.name}`
                 const status = updateStatus[key]
@@ -1126,8 +1159,8 @@ function SkillsTab({
                           </span>
                         </HoverHint>
                       )}
-                      {!skill.valid && <span className="settings-card-badge warn">invalid</span>}
-                      <span className="settings-skill-desc">{skill.description || skill.errors[0] || 'No description'}</span>
+                      {!skill.valid && <span className="settings-card-badge warn">{t('skill.invalid')}</span>}
+                      <span className="settings-skill-desc">{skill.description || skill.errors[0] || t('global.skills.noDescription')}</span>
                       <span className="settings-skill-path-mini">{skill.relativePath || skill.path}</span>
                     </button>
                     {skill.source && (
@@ -1137,14 +1170,14 @@ function SkillsTab({
                         </HoverHint>
                         {status?.hasUpdate && (
                           <>
-                            <span className="settings-card-badge warn">Update available</span>
+                            <span className="settings-card-badge warn">{t('global.skills.updateAvailable')}</span>
                             <button
                               type="button"
                               className="btn"
                               disabled={updatingSkills.has(key)}
                               onClick={() => void updateSkill(skill)}
                             >
-                              {updatingSkills.has(key) ? 'Updating…' : 'Update'}
+                              {updatingSkills.has(key) ? t('global.skills.updating') : t('global.skills.update')}
                             </button>
                           </>
                         )}
@@ -1163,9 +1196,9 @@ function SkillsTab({
 
       {showTargetPicker && (
         <DirectoryPicker
-          title="Pick a project"
-          selectLabel="Install skills here"
-          footerHint="Project skills install into <project>/.agents/skills"
+          title={t('global.skills.pickProject')}
+          selectLabel={t('global.skills.installHere')}
+          footerHint={t('global.skills.installHereHint', { path: PROJECT_SKILL_DIR })}
           initialPath={cwd}
           onPick={(path) => {
             setCwdOverride(path)
@@ -1194,6 +1227,7 @@ function McpTab({
   onImport: () => void
   onExport: () => void
 }) {
+  const t = useT('settings')
   const firstPartyEntries = Object.entries(firstPartyTools)
   // Static registry listing (names/descriptions/tools) — the first-party
   // analog of the live listTools() probe the cards above use. One fetch per
@@ -1215,25 +1249,25 @@ function McpTab({
     <div className="settings-stack">
       <div className="settings-tab-head">
         <span className="settings-note settings-mcp-count">
-          {servers.length} server{servers.length !== 1 ? 's' : ''} configured
+          {t.plural('global.mcp.count', servers.length, { count: servers.length })}
         </span>
         <div className="settings-section-head-actions">
-          <button className="btn" onClick={onImport}>Import</button>
-          <button className="btn" onClick={onExport}>Export</button>
-          <button className="btn" onClick={onAdd}>+ Add Server</button>
+          <button className="btn" onClick={onImport}>{t('global.mcp.import')}</button>
+          <button className="btn" onClick={onExport}>{t('global.mcp.export')}</button>
+          <button className="btn" onClick={onAdd}>{t('global.mcp.addServer')}</button>
         </div>
       </div>
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Servers</h4>
-          <span className="settings-group-desc">MCP servers available to every session. Toggling here is the global default.</span>
+          <h4>{t('global.mcp.serversTitle')}</h4>
+          <span className="settings-group-desc">{t('global.mcp.serversDesc')}</span>
         </div>
         <div className="settings-group-body settings-carded-group-body">
           {servers.length === 0 && (
             <EmptyState
               icon={<IconTerminal size={16} />}
-              title="No MCP servers configured"
-              body='Click "Add Server" to get started.'
+              title={t('global.mcp.noServers')}
+              body={t('global.mcp.noServersBody')}
             />
           )}
           {servers.map((srv) => (
@@ -1244,15 +1278,13 @@ function McpTab({
       {firstPartyEntries.length > 0 && (
         <section className="settings-group">
           <div className="settings-group-head">
-            <h4>First-party tools</h4>
+            <h4>{t('global.mcp.firstPartyTitle')}</h4>
             <span className="settings-group-desc">
-              Global default for new sessions. Open sessions without a per-session
-              override keep their current state — use the panel toggle for instant
-              control.
+              {t('global.mcp.firstPartyDesc')}
             </span>
           </div>
           <div className="settings-group-body settings-carded-group-body">
-            {fpError && <div className="settings-mcp-tools-error">Tool listing unavailable: {fpError}</div>}
+            {fpError && <div className="settings-mcp-tools-error">{t('global.mcp.toolsUnavailable', { error: fpError })}</div>}
             {firstPartyEntries.map(([name, def]) => (
               <FirstPartyCard
                 key={name}
@@ -1278,6 +1310,7 @@ function FirstPartyCard({ info, enabled, onToggle }: {
   enabled: boolean
   onToggle: (name: string, enabled: boolean) => void
 }) {
+  const t = useT('settings')
   const [toolsOpen, setToolsOpen] = useState(false)
   return (
     <div className="settings-card settings-mcp-card settings-first-party-card">
@@ -1286,15 +1319,15 @@ function FirstPartyCard({ info, enabled, onToggle }: {
         <span className="settings-card-name">
           {info.name}
         </span>
-        <span className="settings-card-badge built-in">built-in</span>
+        <span className="settings-card-badge built-in">{t('global.mcp.builtIn')}</span>
         {info.tools.length > 0 && (
-          <span className="settings-card-meta">{info.tools.length} tool{info.tools.length !== 1 ? 's' : ''}</span>
+          <span className="settings-card-meta">{info.tools.length} {t.plural('global.mcp.toolSuffix', info.tools.length)}</span>
         )}
         <div className="settings-mcp-actions">
           <button className="btn" onClick={() => setToolsOpen(!toolsOpen)} disabled={info.tools.length === 0}>
-            List tools
+            {t('global.mcp.listTools')}
           </button>
-          <HoverHint label={enabled ? 'Disable' : 'Enable'} side="top">
+          <HoverHint label={enabled ? t('global.mcp.disable') : t('global.mcp.enable')} side="top">
             <button
               className="btn settings-first-party-toggle"
               onClick={() => onToggle(info.name, !enabled)}
@@ -1322,6 +1355,7 @@ function McpCard({
   onToggle: (name: string, enabled: boolean) => void
   onRefresh: () => void | Promise<void>
 }) {
+  const t = useT('settings')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [testing, setTesting] = useState(false)
   const [authBusy, setAuthBusy] = useState(false)
@@ -1396,7 +1430,7 @@ function McpCard({
         success: false,
         status: 'needs-auth',
         authRequired: true,
-        error: 'Authorization window opened. After finishing auth, this list refreshes automatically; click Test to verify.',
+        error: t('global.mcp.authWindowOpened'),
       })
     } catch (e) {
       setTestResult({ success: false, status: 'failed', error: (e as Error).message })
@@ -1428,28 +1462,28 @@ function McpCard({
         <span className="settings-card-badge">
           {server.type}
         </span>
-        {server.oauthAuthorized && <span className="settings-card-badge global">auth</span>}
+        {server.oauthAuthorized && <span className="settings-card-badge global">{t('global.mcp.authBadge')}</span>}
         {testResult?.toolCount != null && (
-          <span className="settings-card-meta">{testResult.toolCount} tool{testResult.toolCount !== 1 ? 's' : ''}</span>
+          <span className="settings-card-meta">{testResult.toolCount} {t.plural('global.mcp.toolSuffix', testResult.toolCount)}</span>
         )}
         <div className="settings-mcp-actions">
           <button className="btn" onClick={() => void runTest()} disabled={testing || authBusy}>
-            {testing ? 'Testing...' : 'Test'}
+            {testing ? t('global.mcp.testing') : t('global.mcp.test')}
           </button>
           <button className="btn" onClick={() => void listTools()} disabled={testing || authBusy}>
-            List tools
+            {t('global.mcp.listTools')}
           </button>
           {isRemote && (
             <button className="btn" onClick={() => void startAuth()} disabled={testing || authBusy}>
-              {authBusy ? 'Auth...' : server.oauthAuthorized ? 'Re-auth' : 'Auth'}
+              {authBusy ? t('global.mcp.authBusy') : server.oauthAuthorized ? t('global.mcp.reauth') : t('global.mcp.auth')}
             </button>
           )}
           {isRemote && server.oauthAuthorized && (
             <button className="btn btn-danger" onClick={() => void clearAuth()} disabled={testing || authBusy}>
-              Clear auth
+              {t('global.mcp.clearAuth')}
             </button>
           )}
-          <HoverHint label={server.enabled !== false ? 'Disable' : 'Enable'} side="top">
+          <HoverHint label={server.enabled !== false ? t('global.mcp.disable') : t('global.mcp.enable')} side="top">
             <button
               className="btn"
               onClick={() => onToggle(server.name, server.enabled === false)}
@@ -1458,11 +1492,11 @@ function McpCard({
             </button>
           </HoverHint>
           <button className="btn" onClick={() => onEdit(server)}>
-            Edit
+            {t('global.mcp.edit')}
           </button>
           {!confirmDelete ? (
             <button className="btn btn-danger" onClick={() => setConfirmDelete(true)}>
-              Del
+              {t('global.mcp.deleteShort')}
             </button>
           ) : (
             <div className="settings-mcp-confirm">
@@ -1470,9 +1504,9 @@ function McpCard({
                 className="btn btn-danger"
                 onClick={() => { onDelete(server.name); setConfirmDelete(false) }}
               >
-                Confirm
+                {t('profiles.confirm')}
               </button>
-              <button className="btn" onClick={() => setConfirmDelete(false)} aria-label="Cancel">
+              <button className="btn" onClick={() => setConfirmDelete(false)} aria-label={t('action.cancel')}>
                 <IconX size={12} />
               </button>
             </div>
@@ -1495,13 +1529,13 @@ function McpCard({
         <div className={`settings-mcp-result status-${testResult.status}`}>
           {testResult.success ? (
             <>
-              <span><IconCheck size={12} /> Connected</span>
+              <span><IconCheck size={12} /> {t('global.mcp.connected')}</span>
               {testResult.serverInfo?.name && <span>{testResult.serverInfo.name}</span>}
               {testResult.serverInfo?.version && <span>{testResult.serverInfo.version}</span>}
             </>
           ) : (
             <>
-              <span>{testResult.status === 'needs-auth' ? 'Auth required' : 'Connection failed'}</span>
+              <span>{testResult.status === 'needs-auth' ? t('global.mcp.authRequired') : t('global.mcp.connectionFailed')}</span>
               {testResult.error && <span className="settings-mcp-result-error">{testResult.error}</span>}
             </>
           )}
@@ -1520,6 +1554,7 @@ function McpCard({
  *  Level/scopes are in-memory only (reset on restart). File logging is
  *  persisted to config.json. */
 function LogsTab() {
+  const t = useT('settings')
   const [config, setConfig] = useState<LogConfig | null>(null)
   const [scopesInput, setScopesInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1584,7 +1619,7 @@ function LogsTab() {
   }, [fileLogEnabled])
 
   if (!config) {
-    return <div style={{ padding: 16, color: 'var(--fg-muted)' }}>Loading log config...</div>
+    return <div style={{ padding: 16, color: 'var(--fg-muted)' }}>{t('global.logs.loadingConfig')}</div>
   }
 
   const onScopesBlur = () => {
@@ -1602,17 +1637,16 @@ function LogsTab() {
     <div className="settings-stack">
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Logging</h4>
+          <h4>{t('global.logs.title')}</h4>
           <span className="settings-group-desc">
-            Level / scope changes apply immediately but are <strong>not
-            persisted</strong>. A restart reverts to the boot-time values
-            (LOG_LEVEL / LOG_SCOPES env vars, default <code>info</code> / all).
+            {t('global.logs.descPrefix')}{' '}<strong>{t('global.logs.descNotPersisted')}</strong>
+            {t('global.logs.descSuffix', { level: LOG_LEVEL_ENV, scopes: LOG_SCOPES_ENV })}
           </span>
         </div>
         <div className="settings-group-body">
           <Field
-            label="Level"
-            hint="Threshold — only messages at this level or higher get printed. Affects all scopes."
+            label={t('global.logs.fieldLevel')}
+            hint={t('global.logs.levelHint')}
           >
             <select
               className="input"
@@ -1627,15 +1661,15 @@ function LogsTab() {
           </Field>
 
           <Field
-            label="Scope filter"
-            hint='Comma-separated scope names (e.g. "broker,pump"). Leave empty to allow all scopes. Use "*" to be explicit. Only listed scopes log at all when set.'
+            label={t('global.logs.fieldScope')}
+            hint={t('global.logs.scopeHint')}
           >
             <input
               className="input"
               type="text"
               value={scopesInput}
               disabled={busy}
-              placeholder="(empty = all scopes)"
+              placeholder={t('global.logs.scopePlaceholder')}
               onChange={(e) => setScopesInput(e.target.value)}
               onBlur={onScopesBlur}
               onKeyDown={(e) => {
@@ -1652,15 +1686,15 @@ function LogsTab() {
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>File logging</h4>
+          <h4>{t('global.logs.fileTitle')}</h4>
           <span className="settings-group-desc">
             {fileLogEnabled && fileLogPath
-              ? `Writing to ${fileLogPath}`
-              : 'Write server logs to a daily-rotated file. Persisted across restarts.'}
+              ? t('global.logs.writingTo', { path: fileLogPath })
+              : t('global.logs.fileDesc')}
           </span>
         </div>
         <div className="settings-group-body">
-          <Field label="Log to file">
+          <Field label={t('global.logs.logToFile')}>
             <button
               className="btn"
               style={{ padding: '4px 16px', fontSize: 'var(--fs-sm)' }}
@@ -1679,7 +1713,7 @@ function LogsTab() {
       {err && <div className="modal-error">{err}</div>}
       {savedAt && !err && (
         <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--ok-text)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <IconCheck size={12} /> Updated
+          <IconCheck size={12} /> {t('global.logs.updated')}
         </div>
       )}
     </div>
@@ -1737,6 +1771,7 @@ function AboutTab({
    *  version-info rows above stay visible either way. */
   selfUpdate?: boolean
 }) {
+  const t = useT('settings')
   const toast = useToast()
   // Error from the most recent in-app update attempt (POST /api/update),
   // shown inline below the Update button. Separate from the registry probe
@@ -1745,7 +1780,7 @@ function AboutTab({
 
   // Formatted "last checked" — relative time tends to read as fresher
   // than an absolute date for a quick "did this just check?" glance.
-  const checkedAtLabel = info?.checkedAt ? formatRelativeFromMs(info.checkedAt) : 'never'
+  const checkedAtLabel = info?.checkedAt ? formatRelativeFromMs(info.checkedAt) : t('global.updates.never')
 
   // The probe error from the server (info.error) is the more useful
   // value for the user — it describes WHY the registry couldn't be
@@ -1829,8 +1864,11 @@ function AboutTab({
     if (
       isDowngrade &&
       !window.confirm(
-        `Install claude-react-web@${effectivePicked} over the current ${info?.current}? ` +
-          'This replaces the installed package - restart the server to apply.',
+        t('global.updates.downgradeConfirm', {
+          pkg: CLAUDE_REACT_WEB_NAME,
+          version: effectivePicked,
+          current: info?.current ?? '',
+        }),
       )
     ) {
       return
@@ -1841,19 +1879,21 @@ function AboutTab({
       if (res.performed) {
         if (res.versionChanged) {
           toast.success(
-            `Installed ${res.installedVersion ?? res.targetVersion ?? effectivePicked} on disk - restart the server to apply.`,
+            t('global.updates.installedToast', {
+              version: res.installedVersion ?? res.targetVersion ?? effectivePicked,
+            }),
           )
         } else {
           toast.info(
             res.installedVersion
-              ? `Already on ${res.installedVersion}.`
-              : 'Install completed, but the version could not be confirmed on disk.',
+              ? t('global.updates.alreadyOn', { version: res.installedVersion })
+              : t('global.updates.installUnconfirmed'),
           )
         }
         onFetchVersions?.(true)
         onRefresh?.()
       } else {
-        toast.info('In-app install is not available for this install - copy the command below.')
+        toast.info(t('global.updates.noInAppInstall'))
       }
     } catch (e) {
       setInstallVersionError(formatError(e))
@@ -1864,19 +1904,19 @@ function AboutTab({
     <div className="settings-stack">
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Version</h4>
-          <span className="settings-group-desc">Running build and detected tool versions.</span>
+          <h4>{t('global.about.versionTitle')}</h4>
+          <span className="settings-group-desc">{t('global.about.versionDesc')}</span>
         </div>
         <div className="settings-group-body">
-      <Field label="Project">
-        <div style={{ fontSize: 'var(--fs-base)' }}>claude-react-web</div>
+      <Field label={t('global.about.fieldProject')}>
+        <div style={{ fontSize: 'var(--fs-base)' }}>{CLAUDE_REACT_WEB_NAME}</div>
       </Field>
       {/* The URL is the server's — derived from package.json's `repository`, so it
           always names the repository the release notes beside it come from.
           A build-time constant here would be a second source of truth that
           diverges on a fork; the row waits for the first snapshot instead. */}
       {info?.repoUrl && (
-        <Field label="Source" hint="Source code, issues, and releases.">
+        <Field label={t('global.about.fieldSource')} hint={t('global.about.sourceHint')}>
           <a
             href={info.repoUrl}
             target="_blank"
@@ -1888,15 +1928,15 @@ function AboutTab({
         </Field>
       )}
       <Field
-        label="Running version"
+        label={t('global.about.fieldRunning')}
         hint={
           info?.deprecated
             ? typeof info.deprecated === 'string'
               ? info.deprecated
-              : 'This version has been deprecated by the maintainer.'
+              : t('global.about.deprecatedByMaintainer')
             : restartPending
               ? undefined
-              : 'The version of the currently running server process.'
+              : t('global.about.runningHint')
         }
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1913,7 +1953,7 @@ function AboutTab({
                 color: 'var(--bg)',
               }}
             >
-              deprecated
+              {t('global.about.deprecatedBadge')}
             </span>
           )}
         </div>
@@ -1936,18 +1976,18 @@ function AboutTab({
         isStableVersion(info.current) &&
         onOpenCurrentReleaseNotes && (
           <Field
-            label="Release notes"
-            hint="What this version changed, from its GitHub Release."
+            label={t('global.about.fieldReleaseNotes')}
+            hint={t('global.about.releaseNotesHint')}
           >
             <button className="btn" type="button" onClick={onOpenCurrentReleaseNotes}>
-              {`What's new in ${info.current}`}
+              {t('global.about.whatsNew', { version: info.current })}
             </button>
           </Field>
         )}
       {restartPending && (
         <Field
-          label="Installed on disk"
-          hint="A newer version was installed but the running server is still the old one."
+          label={t('global.about.fieldInstalled')}
+          hint={t('global.about.installedHint')}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ fontSize: 'var(--fs-base)', fontFamily: 'var(--mono)' }}>
@@ -1962,7 +2002,7 @@ function AboutTab({
                 color: 'var(--on-accent)',
               }}
             >
-              restart to apply
+              {t('global.about.restartToApply')}
             </span>
           </div>
         </Field>
@@ -1977,29 +2017,29 @@ function AboutTab({
       {selfUpdate && (
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Updates</h4>
-          <span className="settings-group-desc">Registry probe, in-app update and version pinning. Field changes take effect after Save.</span>
+          <h4>{t('global.updates.title')}</h4>
+          <span className="settings-group-desc">{t('global.updates.desc')}</span>
         </div>
         <div className="settings-group-body">
       <Field
-        label="Update registry"
-        hint="npm registry probed for the `latest` dist-tag. Leave empty to disable update checks. Changes take effect after Save."
+        label={t('global.updates.fieldRegistry')}
+        hint={t('global.updates.registryHint')}
       >
         <input
           className="input"
           type="url"
           value={registry}
           onChange={(e) => onRegistryChange(e.target.value)}
-          placeholder="https://registry.npmjs.org"
+          placeholder={NPM_REGISTRY_URL}
           spellCheck={false}
         />
       </Field>
-      <Field label="Latest version" hint={`Last checked: ${checkedAtLabel}`}>
+      <Field label={t('global.updates.fieldLatest')} hint={t('global.updates.lastChecked', { when: checkedAtLabel })}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 'var(--fs-base)', fontFamily: 'var(--mono)' }}>
             {disabled
               ? '—'
-              : info?.latest ?? (info?.checking ? 'checking...' : '?')}
+              : info?.latest ?? (info?.checking ? t('global.updates.checking') : '?')}
           </span>
           {hasUpdate && (
             <span
@@ -2011,23 +2051,23 @@ function AboutTab({
                 color: 'var(--on-accent)',
               }}
             >
-              update available
+              {t('global.updates.updateAvailable')}
             </span>
           )}
           {upToDate && (
-            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--ok-text)', display: 'inline-flex', alignItems: 'center', gap: 4 }}><IconCheck size={12} /> up to date</span>
+            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--ok-text)', display: 'inline-flex', alignItems: 'center', gap: 4 }}><IconCheck size={12} /> {t('global.updates.upToDate')}</span>
           )}
           {disabled && (
             <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>
-              update checks disabled
+              {t('global.updates.checksDisabled')}
             </span>
           )}
         </div>
       </Field>
       {hasUpdate && info && (
         <Field
-          label="Upgrade command"
-          hint={`If you installed globally, use \`${buildUpgradeCommand(info.packageName, info.registry, true)}\`.`}
+          label={t('global.updates.fieldUpgrade')}
+          hint={t('global.updates.upgradeHint', { command: buildUpgradeCommand(info.packageName, info.registry, true) })}
         >
           <div style={{ fontFamily: 'var(--mono)', fontSize: 'var(--fs-sm)' }}>
             {buildUpgradeCommand(info.packageName, info.registry)}
@@ -2036,17 +2076,17 @@ function AboutTab({
       )}
       {displayError && !disabled && (
         <div className="modal-error">
-          Could not reach the registry: {displayError}
+          {t('global.updates.registryUnreachable', { error: displayError })}
         </div>
       )}
       {updateError && (
         <div className="modal-error">
-          Update failed: {updateError}
+          {t('global.updates.updateFailed', { error: updateError })}
         </div>
       )}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <HoverHint
-          label="Enter a registry URL above first."
+          label={t('global.updates.registryFirst')}
           side="top"
           disabled={!!registry.trim()}
         >
@@ -2060,12 +2100,12 @@ function AboutTab({
             onClick={() => onRefresh?.(registry)}
             disabled={refreshing || !onRefresh || !registry.trim() || updating}
           >
-            {refreshing ? 'Checking...' : 'Check now'}
+            {refreshing ? t('global.updates.checkingNow') : t('global.updates.checkNow')}
           </button>
         </HoverHint>
         {canUpdateInApp && (
           <HoverHint
-            label="Run `npm i -g <package>@latest` on the server, then restart to apply."
+            label={t('global.updates.updateNowHint')}
             side="top"
           >
             <button
@@ -2073,7 +2113,7 @@ function AboutTab({
               onClick={() => void runUpdate()}
               disabled={updating || refreshing}
             >
-              {updating ? 'Updating...' : 'Update now'}
+              {updating ? t('global.updates.updatingNow') : t('global.updates.updateNow')}
             </button>
           </HoverHint>
         )}
@@ -2083,7 +2123,7 @@ function AboutTab({
             onClick={onOpenResetConfig}
             style={{ marginLeft: 'auto' }}
           >
-            Clear configuration &amp; data
+            {t('global.updates.clearConfig')}
           </button>
         )}
       </div>
@@ -2094,14 +2134,14 @@ function AboutTab({
           the copy-command is the recovery path that works from a terminal
           even when the app is bricked. */}
       <div>
-        <HoverHint label="Install or roll back to a specific published version." side="top">
+        <HoverHint label={t('global.updates.switchVersionHint')} side="top">
           <button
             className="btn"
             style={{ width: '100%', justifyContent: 'space-between' }}
             onClick={() => setSwitcherOpen((v) => !v)}
             aria-expanded={switcherOpen}
           >
-            <span>Switch version</span>
+            <span>{t('global.updates.switchVersion')}</span>
             <IconChevronDown
             size={14}
             style={{ transition: 'transform 0.15s', transform: switcherOpen ? 'rotate(180deg)' : 'none' }}
@@ -2115,16 +2155,16 @@ function AboutTab({
           <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
             {versionsDisabled ? (
               <div className="hint" style={{ marginTop: 0 }}>
-                Update checks are disabled - set an update registry above and Save to enable version switching.
+                {t('global.updates.versionsDisabledHint')}
               </div>
             ) : (
               <>
                 <Field
-                  label="Published versions"
+                  label={t('global.updates.fieldPublished')}
                   hint={
                     versions?.checkedAt
-                      ? `Last checked: ${formatRelativeFromMs(versions.checkedAt)}`
-                      : 'Stable releases, newest first.'
+                      ? t('global.updates.lastChecked', { when: formatRelativeFromMs(versions.checkedAt) })
+                      : t('global.updates.stableNewest')
                   }
                 >
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -2136,7 +2176,7 @@ function AboutTab({
                       style={{ flex: 1 }}
                     >
                       {versionsLoading && !versions?.versions.length && (
-                        <option value="">Loading...</option>
+                        <option value="">{t('state.loading')}</option>
                       )}
                       {versions?.versions.map((v) => {
                         const isCurrent = v === info?.current
@@ -2150,29 +2190,29 @@ function AboutTab({
                           versions?.deprecatedVersions?.includes(v) ||
                           !!(isCurrent && info?.deprecated)
                         const tag = isCurrent
-                          ? ' (current)'
+                          ? t('global.updates.tagCurrent')
                           : isInstalled
-                            ? ' (installed on disk)'
+                            ? t('global.updates.tagInstalled')
                             : isLatest
-                              ? ' (latest)'
+                              ? t('global.updates.tagLatest')
                               : ''
-                        const deprecatedTag = isDeprecated ? ' ⚠ deprecated' : ''
+                        const deprecatedTag = isDeprecated ? t('global.updates.tagDeprecated') : ''
                         return (
                           <option key={v} value={v}>
                             {v}
-                            {tag}
-                            {deprecatedTag}
+                            {tag ? ` ${tag}` : ''}
+                            {deprecatedTag ? ` ${deprecatedTag}` : ''}
                           </option>
                         )
                       })}
                     </select>
                     {onFetchVersions && (
-                      <HoverHint label="Force a fresh fetch of the published-versions list." side="top">
+                      <HoverHint label={t('global.updates.forceFetch')} side="top">
                         <button
                           className="btn"
                           onClick={() => onFetchVersions(true)}
                           disabled={versionsLoading}
-                          aria-label="Force a fresh fetch of the published-versions list"
+                          aria-label={t('global.updates.forceFetch')}
                         >
                           <IconRefresh size={14} />
                         </button>
@@ -2180,23 +2220,25 @@ function AboutTab({
                     )}
                   </div>
                 </Field>
-                <HoverHint label="Install the selected version, then restart to apply." side="top">
+                <HoverHint label={t('global.updates.installSelectedHint')} side="top">
                   <button
                     className="btn btn-primary"
                     onClick={() => void runInstallVersion()}
                     disabled={!canInstallVersion}
                   >
-                    {updating ? 'Installing...' : `Install ${effectivePicked || ''}`.trim()}
+                    {updating
+                      ? t('global.updates.installing')
+                      : t('global.updates.installVersion', { version: effectivePicked })}
                   </button>
                 </HoverHint>
                 {versionsError && (
                   <div className="modal-error">
-                    Could not load versions: {versionsError}
+                    {t('global.updates.versionsLoadFailed', { error: versionsError })}
                   </div>
                 )}
                 {installVersionError && (
                   <div className="modal-error">
-                    Install failed: {installVersionError}
+                    {t('global.updates.installFailed', { error: installVersionError })}
                   </div>
                 )}
               </>
@@ -2239,3 +2281,4 @@ function Field({ label, hint, controlId, children }: { label: string; hint?: str
     </div>
   )
 }
+

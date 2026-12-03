@@ -283,6 +283,7 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       textSpacing: serverConfig.textSpacing,
       fontSize: serverConfig.fontSize,
       animationSpeed: serverConfig.animationSpeed,
+      language: serverConfig.language,
       appToolsGit: serverConfig.appToolsGit,
       firstPartyTools: serverConfig.firstPartyTools,
       allowSensitivePathEdits: serverConfig.allowSensitivePathEdits,

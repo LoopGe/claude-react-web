@@ -12,27 +12,45 @@
 // former CLI-environment check is gone. Ids are kept stable (not renumbered)
 // so any persisted ?step=N reference keeps its meaning; the progress dots /
 // counters use array index, not id.
+//
+// `subtitle` holds a dictionary key, not copy: the step table is a pure data
+// module with no locale, so it can only name the string. `short` stays English
+// because it is only ever composed into the dots' aria-label ("Step 3 of 6:
+// MCP (current step)"), which a screen-reader test pins verbatim.
 
 import { isDesktopHost } from '../host-capabilities'
 
 export const STEPS = [
-  { id: 1, short: 'Auth Token', subtitle: 'Configure your Anthropic API credentials to get started.' },
-  { id: 2, short: 'Models', subtitle: 'Pick the models you want available in new sessions.' },
-  { id: 3, short: 'MCP', subtitle: 'Import MCP servers from your Claude CLI config.' },
-  { id: 4, short: 'Notifications', subtitle: 'Decide how you want to be notified when a turn completes.' },
-  { id: 5, short: 'Updates', subtitle: 'Choose the npm registry used to check for updates.' },
+  { id: 1, short: 'Auth Token', subtitle: 'step.subtitle.1' },
+  { id: 2, short: 'Models', subtitle: 'step.subtitle.2' },
+  { id: 3, short: 'MCP', subtitle: 'step.subtitle.3' },
+  { id: 4, short: 'Notifications', subtitle: 'step.subtitle.4' },
+  { id: 5, short: 'Updates', subtitle: 'step.subtitle.5' },
   // Web host only — the desktop app has no TCP server to auto-start (Electron
   // login items are a separate future feature).
   ...(isDesktopHost()
     ? []
-    : [{ id: 6, short: 'Autostart', subtitle: 'Run Claude Web automatically when you log in.' }]),
-  { id: 7, short: 'Finish', subtitle: "You're ready — let's open your first session." },
-] as const
+    : [{ id: 6, short: 'Autostart', subtitle: 'step.subtitle.6' } as const]),
+  { id: 7, short: 'Finish', subtitle: 'step.subtitle.7' },
+] as const satisfies readonly { id: number; short: string; subtitle: StepSubtitle }[]
 
 export type Step = (typeof STEPS)[number]['id']
 export const TOTAL_STEPS = STEPS.length
 export const FIRST_STEP: Step = STEPS[0].id
 export const LAST_STEP: Step = STEPS[STEPS.length - 1].id
+
+/** Keys the wizard's `setup` dictionary must define for each step subtitle.
+ *  Restated here rather than imported from shared/i18n/dictionaries: the copy
+ *  gate forbids a component module from importing the dictionary tables, and a
+ *  missing key surfaces immediately as the raw key rendered in the header. */
+export type StepSubtitle =
+  | 'step.subtitle.1'
+  | 'step.subtitle.2'
+  | 'step.subtitle.3'
+  | 'step.subtitle.4'
+  | 'step.subtitle.5'
+  | 'step.subtitle.6'
+  | 'step.subtitle.7'
 
 /** id→meta lookup by Map: ids no longer align with array positions now that
  *  a host-conditional step can be absent (desktop has no Autostart step). */

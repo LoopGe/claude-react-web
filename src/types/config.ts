@@ -4,6 +4,7 @@ import { DEFAULT_ROW_GAP, type RowGapPreset } from '../../shared/row-gap'
 import { DEFAULT_TEXT_SPACING, type TextSpacingPreset } from '../../shared/text-spacing'
 import { DEFAULT_FONT_SIZE, type FontSizePreset } from '../../shared/font-size'
 import { DEFAULT_ANIMATION_SPEED, type AnimationSpeedPreset } from '../../shared/animation-speed'
+import { DEFAULT_LOCALE_PREFERENCE, isLocalePreference, type LocalePreference } from '../../shared/i18n/locales'
 import type { SessionInfo } from '../types'
 
 // ---------------------------------------------------------------------------
@@ -31,6 +32,11 @@ export interface GlobalPrefs {
   textSpacing: TextSpacingPreset
   fontSize: FontSizePreset
   animationSpeed: AnimationSpeedPreset
+  /** Interface language: `'auto'` (follow the environment) or a locale id.
+   *  Global-only and host-stored, so every browser and device pointing at this
+   *  server renders the same language. Never per-session: a transcript half in
+   *  one language is worse than the wrong language everywhere. */
+  language: LocalePreference
   firstPartyTools?: Record<string, { enabled: boolean }>
 }
 
@@ -77,6 +83,7 @@ export const DEFAULT_GLOBAL_PREFS: AppearancePrefs = {
   textSpacing: DEFAULT_TEXT_SPACING,
   fontSize: DEFAULT_FONT_SIZE,
   animationSpeed: DEFAULT_ANIMATION_SPEED,
+  language: DEFAULT_LOCALE_PREFERENCE,
 }
 
 /** Resolve a full `GlobalPrefs` from a partial config body. Each field uses
@@ -94,6 +101,10 @@ export function globalPrefsFromConfig(config: Partial<GlobalPrefs>): GlobalPrefs
     textSpacing: config.textSpacing ?? DEFAULT_GLOBAL_PREFS.textSpacing,
     fontSize: config.fontSize ?? DEFAULT_GLOBAL_PREFS.fontSize,
     animationSpeed: config.animationSpeed ?? DEFAULT_GLOBAL_PREFS.animationSpeed,
+    // Wire/disk value is untrusted (hand-edited config.json, an older server
+    // that never sends the field), so narrow instead of trusting the cast:
+    // an unknown string must not become a locale id downstream.
+    language: isLocalePreference(config.language) ? config.language : DEFAULT_GLOBAL_PREFS.language,
     firstPartyTools: config.firstPartyTools,
   }
 }
@@ -109,15 +120,17 @@ export function appearanceFromFullConfig(config: FullServerConfig): ModalAppeara
     autoRecap: g.autoRecap,
     toolGroupCards: g.toolGroupCards,
     autoExpandRunningGroups: g.autoExpandRunningGroups,
+    language: g.language,
   }
 }
 
-/** Initial staged state for the settings modal — the four fields it owns. */
+/** Initial staged state for the settings modal — the five fields it owns. */
 export const DEFAULT_MODAL_APPEARANCE: ModalAppearancePrefs = {
   showPinnedUserMessage: DEFAULT_GLOBAL_PREFS.showPinnedUserMessage,
   autoRecap: DEFAULT_GLOBAL_PREFS.autoRecap,
   toolGroupCards: DEFAULT_GLOBAL_PREFS.toolGroupCards,
   autoExpandRunningGroups: DEFAULT_GLOBAL_PREFS.autoExpandRunningGroups,
+  language: DEFAULT_GLOBAL_PREFS.language,
 }
 
 /** Shallow scalar equality plus reference identity for `firstPartyTools`.
@@ -133,6 +146,7 @@ export function sameGlobalPrefs(a: GlobalPrefs, b: GlobalPrefs): boolean {
     a.textSpacing === b.textSpacing &&
     a.fontSize === b.fontSize &&
     a.animationSpeed === b.animationSpeed &&
+    a.language === b.language &&
     a.firstPartyTools === b.firstPartyTools
   )
 }

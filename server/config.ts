@@ -22,6 +22,8 @@ import type { FontSizePreset } from '../shared/font-size.js'
 import { isFontSizePreset, DEFAULT_FONT_SIZE } from '../shared/font-size.js'
 import type { AnimationSpeedPreset } from '../shared/animation-speed.js'
 import { isAnimationSpeedPreset, DEFAULT_ANIMATION_SPEED } from '../shared/animation-speed.js'
+import type { LocalePreference } from '../shared/i18n/locales.js'
+import { DEFAULT_LOCALE_PREFERENCE, isLocalePreference } from '../shared/i18n/locales.js'
 import {
   enableFileLogging, disableFileLogging, setLogConfig,
   LOG_LEVELS, LOG_LEVEL_FROM_ENV, LOG_SCOPES_FROM_ENV, type LogLevel,
@@ -189,6 +191,10 @@ interface ConfigFile {
   /** Global animation-speed preset. A personal UI preference — global only,
    *  never per-session. */
   animationSpeed?: string
+  /** Interface language preference: `'auto'` (follow the browser / OS) or a
+   *  locale id. A personal UI preference — global only, never per-session,
+   *  and never per-request: the host decides, every client follows. */
+  language?: string
   /** Global default for per-session CLI debug logging (Options.debug +
    *  debugFile). SessionMeta.cliDebug overrides when set. Default: false. */
   cliDebug?: boolean
@@ -344,6 +350,11 @@ export interface ServerConfig {
    *  Sibling of rowGap/textSpacing/fontSize but controls motion duration, not
    *  rhythm or size. Applied globally. */
   readonly animationSpeed: AnimationSpeedPreset
+  /** Interface language preference — `'auto'` or a shipped locale id. Read by
+   *  GET /config (both the light and the full surface); the client resolves
+   *  `'auto'` against its own environment. Never consumed server-side: the
+   *  server's own logs and errors stay English by design. */
+  readonly language: LocalePreference
   /** Global default for per-session CLI debug logging (spawn-time only). */
   readonly cliDebug: boolean
   /** Global default for the per-session `git-tools` git MCP server. Sessions
@@ -426,6 +437,7 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   textSpacing: DEFAULT_TEXT_SPACING,
   fontSize: DEFAULT_FONT_SIZE,
   animationSpeed: DEFAULT_ANIMATION_SPEED,
+  language: DEFAULT_LOCALE_PREFERENCE,
   cliDebug: false,
   appToolsGit: true,
   firstPartyTools: Object.freeze({ [GIT_TOOLS_SERVER_NAME]: Object.freeze({ enabled: true }) }),
@@ -864,6 +876,13 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     ;(merged as { animationSpeed: AnimationSpeedPreset }).animationSpeed = file_.animationSpeed
   }
 
+  // Whitelist, not a cast: a hand-edited `"language": "fr"` (or an old build
+  // that wrote something else) must fall back to `auto` instead of reaching the
+  // client as a preference no dictionary serves.
+  if (isLocalePreference(file_.language)) {
+    ;(merged as { language: LocalePreference }).language = file_.language
+  }
+
   if (typeof file_.cliDebug === 'boolean') {
     ;(merged as { cliDebug: boolean }).cliDebug = file_.cliDebug
     log.info(`cliDebug: ${file_.cliDebug}`)
@@ -1007,6 +1026,7 @@ export const WRITABLE_CONFIG_KEYS = [
   'textSpacing',
   'fontSize',
   'animationSpeed',
+  'language',
   'cliDebug',
   'appToolsGit',
   'firstPartyTools',

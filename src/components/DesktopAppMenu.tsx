@@ -24,6 +24,7 @@ import {
 } from '../../shared/desktop-menu'
 import type { DesktopEditAction, DesktopViewAction, DesktopWindowAction } from '../../shared/desktop-bridge'
 import { clamp } from '../utils/clamp'
+import { useT } from '../i18n/useT'
 
 interface Props {
   /** Renderer callbacks for command-tagged items (session.new, settings…). */
@@ -61,6 +62,10 @@ function runHostAction(action: DesktopMenuAction): void {
 }
 
 export function DesktopAppMenu({ onCommand }: Props) {
+  // Only the trigger is translated here. The 39 item labels still come from
+  // shared/desktop-menu.ts, because the same data builds the macOS native menu
+  // inside the main process, which has no locale until P4.
+  const t = useT('common')
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   /** Element focused before the menu opened — edit rows restore it so
@@ -148,8 +153,8 @@ export function DesktopAppMenu({ onCommand }: Props) {
       }
       // Skip pure Electron roles that have no Windows ☰ equivalent wired.
       if (entry.action?.kind === 'role') continue
-      let label = entry.label
-      if (entry.id === 'maximize-win') label = maximized ? 'Restore' : 'Maximize'
+      let label = entry.labelKey ? t(entry.labelKey) : entry.label
+      if (entry.id === 'maximize-win') label = maximized ? t('menu.item.restore') : t('menu.item.maximize')
       rows.push({ kind: 'item', item: entry, label })
     }
   }
@@ -210,10 +215,10 @@ export function DesktopAppMenu({ onCommand }: Props) {
         ref={triggerRef}
         type="button"
         className="btn btn-icon titlebar-app-menu-trigger"
-        aria-label="App menu"
+        aria-label={t('menu.appMenu')}
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Menu"
+        title={t('menu.title')}
         onClick={() => (open ? close() : openMenu())}
       >
         <IconMenu size={16} />
@@ -226,7 +231,7 @@ export function DesktopAppMenu({ onCommand }: Props) {
             className="ctx-menu titlebar-app-menu"
             style={{ left: pos.x, top: pos.y }}
             role="menu"
-            aria-label="App menu"
+            aria-label={t('menu.appMenu')}
             onMouseDown={(e) => e.stopPropagation()}
             onKeyDown={onMenuKeyDown}
           >

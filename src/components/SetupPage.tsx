@@ -10,6 +10,17 @@ import { SetupWebImport } from './SetupWebImport'
 import { HoverHint } from './HoverHint'
 import { IconBell, IconBellOff, IconX, IconCheck } from './icons/ToolIcons'
 import { Switch } from './Switch'
+import { useT } from '../i18n/useT'
+import {
+  ANTHROPIC_API_URL,
+  ANTHROPIC_CONSOLE_HOST,
+  ANTHROPIC_CONSOLE_URL,
+  ANTHROPIC_TOKEN_PLACEHOLDER,
+  KEY_ALT,
+  KEY_N,
+  LATEST_DIST_TAG,
+  NPM_REGISTRY_URL,
+} from './setup-copy'
 import {
   FIRST_STEP,
   LAST_STEP,
@@ -84,6 +95,7 @@ type McpImportStatus = 'idle' | 'importing' | 'imported' | 'exists' | 'failed'
 const ADVANCE_ON_ENTER_INPUT_IDS = new Set(['auth-token', 'base-url', 'update-registry'])
 
 export function SetupPage({ onConfigured }: Props) {
+  const t = useT('setup')
   const setPageOs = useOverlayScrollbar({ autoHide: 'leave' })
   // ── Wizard step ──
   const [step, setStep] = useState<Step>(FIRST_STEP)
@@ -207,9 +219,9 @@ export function SetupPage({ onConfigured }: Props) {
       })
       .catch((err) => {
         if (cancelled) return
-        setClaudeMcpError(err instanceof Error ? err.message : 'Failed to read the Claude CLI config')
+        setClaudeMcpError(err instanceof Error ? err.message : t('errors.cliReadFailed'))
       })
-  }, [])
+  }, [t])
 
   /** Lazy-probe the CLI's global config when the user first lands on step 3.
    *  Re-runs only while unsettled (claudeMcp undefined) so a completed probe is
@@ -401,7 +413,7 @@ export function SetupPage({ onConfigured }: Props) {
     const m = newModel.trim()
     if (!m) return
     if (modelList.includes(m)) {
-      flashDuplicateMsg(`Already added: ${m}`, 2500)
+      flashDuplicateMsg(t('models.duplicate', { model: m }), 2500)
       return
     }
     setModelList([...modelList, m])
@@ -423,16 +435,16 @@ export function SetupPage({ onConfigured }: Props) {
     if (recapModel === model) {
       setRecapModel('')
       setRecapModelTouched(true)
-      reset.push('Recap')
+      reset.push(t('models.field.recap'))
     }
     if (commitMessageModel === model) {
       setCommitMessageModel('')
       setCommitModelTouched(true)
-      reset.push('Commit-message')
+      reset.push(t('models.field.commit'))
     }
     if (reset.length > 0) {
       flashDuplicateMsg(
-        `${reset.join(' + ')} model reset to (default) — ${model} was removed from the list`,
+        t('models.resetNotice', { fields: reset.join(' + '), model }),
         3500,
       )
     }
@@ -446,7 +458,7 @@ export function SetupPage({ onConfigured }: Props) {
       // Allow proceeding if either the user entered a new token or the
       // server already has one (tokenPrefilled from the CLI's settings.json).
       if (!authToken.trim() && !tokenPrefilled) {
-        setError('Auth token is required — clear-and-retry: click step 1.')
+        setError(t('token.requiredFix'))
         return
       }
       setSubmitting(true)
@@ -496,10 +508,7 @@ export function SetupPage({ onConfigured }: Props) {
           // the field absent — reading that as failure would trap the user here
           // on a wrong diagnosis, while GET /config would have let them in.
           if (res.configured === false) {
-            throw new Error(
-              'Setup could not be finalized: the server still reports no active credential — ' +
-                'the token did not reach the active profile. Fix the active profile in your config file, then retry.',
-            )
+            throw new Error(t('errors.noActiveCredential'))
           }
           setSetupCompleted(true)
           // Optional enhancement step: OS auto-start. A failure here must NOT
@@ -510,8 +519,9 @@ export function SetupPage({ onConfigured }: Props) {
               await api.post('/daemon/enable', {})
             } catch (enableErr) {
               setDaemonWarning(
-                `Auto-start could not be enabled: ${enableErr instanceof Error ? enableErr.message : String(enableErr)}` +
-                  ' — you can enable it later from Settings → Server.',
+                t('autostart.warn', {
+                  error: enableErr instanceof Error ? enableErr.message : String(enableErr),
+                }),
               )
             }
           }
@@ -535,7 +545,7 @@ export function SetupPage({ onConfigured }: Props) {
         // (they can click the first progress dot to fix); we used to
         // batch setStep(1) + setError() but the step change unmounted
         // Step 4 before its {error && …} block ever rendered.
-        setError(err instanceof Error ? err.message : 'Failed to save config')
+        setError(err instanceof Error ? err.message : t('errors.saveFailed'))
         setSubmitting(false)
       }
       // No `finally`: on success SetupPage is about to unmount (parent
@@ -556,6 +566,10 @@ export function SetupPage({ onConfigured }: Props) {
       tokenPrefilled,
       daemonEnabled,
       daemonSupported,
+      // Locale-dependent: the two error strings below come from `t`, so a
+      // language switch must rebuild the callback rather than keep the old
+      // closure.
+      t,
     ],
   )
 
@@ -563,7 +577,7 @@ export function SetupPage({ onConfigured }: Props) {
   const tokenValid = authToken.trim().length > 0 || tokenPrefilled
   const goNext = useCallback(() => {
     if (step === 1 && !tokenValid) {
-      setError('Auth token is required')
+      setError(t('token.required'))
       tokenInputRef.current?.focus()
       return
     }
@@ -573,7 +587,7 @@ export function SetupPage({ onConfigured }: Props) {
       setStepDirection('forward')
       setStep(next)
     }
-  }, [step, tokenValid])
+  }, [step, tokenValid, t])
   const goBack = useCallback(() => {
     // Step 4's finalize() failure messages must persist across
     // back-navigation so the user can correlate them with whatever they
@@ -638,8 +652,8 @@ export function SetupPage({ onConfigured }: Props) {
   return (
     <div className="setup-page" ref={setPageOs}>
       <div className="setup-card">
-        <h1 className="setup-title">Welcome to Claude Web</h1>
-        <p className="setup-subtitle">{stepMeta(step).subtitle}</p>
+        <h1 className="setup-title">{t('welcome.title')}</h1>
+        <p className="setup-subtitle">{t(stepMeta(step).subtitle)}</p>
 
         {/* Progress dots — clickable for already-visited steps so the user
          *  can jump back without mashing the Back button.
@@ -650,11 +664,15 @@ export function SetupPage({ onConfigured }: Props) {
          *  be filtered out of NVDA/VO button lists, making the wizard's
          *  position-indicator inaccessible. Future-step dots are disabled
          *  because they really aren't reachable. */}
-        <ol className="setup-progress" aria-label="Setup progress">
+        <ol className="setup-progress" aria-label={t('progress.label')}>
           {STEPS.map(({ id: s, short }, idx) => {
             const isCurrent = s === step
             const isVisited = s < step
-            const stateLabel = isCurrent ? 'current step' : isVisited ? 'completed' : 'locked'
+            const stateLabel = isCurrent
+              ? t('progress.state.current')
+              : isVisited
+                ? t('progress.state.visited')
+                : t('progress.state.locked')
             // Display ordinal is 1-based (array index + 1) — the screen-reader
             // label and the "Step N of M" counter both use idx+1.
             const displayOrdinal = idx + 1
@@ -669,7 +687,12 @@ export function SetupPage({ onConfigured }: Props) {
                   }}
                   disabled={!isVisited && !isCurrent}
                   aria-current={isCurrent ? 'step' : undefined}
-                  aria-label={`Step ${displayOrdinal} of ${TOTAL_STEPS}: ${short} (${stateLabel})`}
+                  aria-label={t('progress.aria', {
+                    ordinal: displayOrdinal,
+                    total: TOTAL_STEPS,
+                    title: short,
+                    state: stateLabel,
+                  })}
                   className={cx(
                     'setup-progress-dot',
                     isCurrent ? 'current' : '',
@@ -682,7 +705,7 @@ export function SetupPage({ onConfigured }: Props) {
           })}
         </ol>
         <p className="setup-step-counter">
-          Step {stepIndex(step) + 1} of {TOTAL_STEPS}
+          {t('progress.counter', { ordinal: stepIndex(step) + 1, total: TOTAL_STEPS })}
         </p>
 
         <form onSubmit={(e) => e.preventDefault()} onKeyDown={handleKeyDown} className="setup-form">
@@ -691,20 +714,20 @@ export function SetupPage({ onConfigured }: Props) {
               <>
                 <div className="setup-field">
                   <label className="setup-label" htmlFor="auth-token">
-                    Auth Token{' '}
+                    {t('token.label')}{' '}
                     <span style={styles.required} aria-hidden="true">
                       *
                     </span>
                   </label>
                   <p id="auth-token-hint" className="setup-hint">
-                    Your Anthropic API key. You can find it at{' '}
+                    {t('token.hintPrefix')}{' '}
                     <a
-                      href="https://console.anthropic.com/settings/keys"
+                      href={ANTHROPIC_CONSOLE_URL}
                       target="_blank"
                       rel="noopener noreferrer"
                       style={styles.link}
                     >
-                      console.anthropic.com
+                      {ANTHROPIC_CONSOLE_HOST}
                     </a>
                   </p>
                   <div style={styles.tokenRow}>
@@ -718,7 +741,7 @@ export function SetupPage({ onConfigured }: Props) {
                         setTokenPrefilled(false)
                         if (error) setError(null)
                       }}
-                      placeholder="sk-ant-..."
+                      placeholder={ANTHROPIC_TOKEN_PLACEHOLDER}
                       style={styles.input}
                       autoFocus
                       aria-required="true"
@@ -729,14 +752,14 @@ export function SetupPage({ onConfigured }: Props) {
                       autoCorrect="off"
                       spellCheck={false}
                     />
-                    <HoverHint label={showToken ? 'Hide token' : 'Show token'} side="top">
+                    <HoverHint label={showToken ? t('token.hideHint') : t('token.showHint')} side="top">
                       <button
                         type="button"
                         onClick={() => setShowToken(!showToken)}
                         style={styles.toggleBtn}
                         aria-pressed={showToken}
                       >
-                        {showToken ? 'Hide' : 'Show'}
+                        {showToken ? t('token.hide') : t('token.show')}
                       </button>
                     </HoverHint>
                   </div>
@@ -744,15 +767,15 @@ export function SetupPage({ onConfigured }: Props) {
                     <p className="setup-prefilled-hint">
                       {authToken.trim() ? (
                         <>
-                          Pre-filled from{' '}
-                          <code style={styles.code}>{settingsPath ?? 'the CLI settings file'}</code>. Edit to
-                          override.
+                          {t('token.prefilledPrefix')}{' '}
+                          <code style={styles.code}>{settingsPath ?? t('shared.cliSettingsFile')}</code>
+                          {t('token.prefilledSuffix')}
                         </>
                       ) : (
                         <>
-                          Key already configured from{' '}
-                          <code style={styles.code}>{settingsPath ?? 'the CLI settings file'}</code>. Enter a
-                          new one to override.
+                          {t('token.alreadyPrefix')}{' '}
+                          <code style={styles.code}>{settingsPath ?? t('shared.cliSettingsFile')}</code>
+                          {t('token.alreadySuffix')}
                         </>
                       )}
                     </p>
@@ -766,11 +789,11 @@ export function SetupPage({ onConfigured }: Props) {
 
                 <div className="setup-field">
                   <label className="setup-label" htmlFor="base-url">
-                    Base URL <span style={styles.optional}>(optional)</span>
+                    {t('baseUrl.label')} <span style={styles.optional}>{t('wizard.optional')}</span>
                   </label>
                   <p id="base-url-hint" className="setup-hint">
-                    Override the API endpoint if using a proxy or relay. Defaults to{' '}
-                    <code style={styles.code}>https://api.anthropic.com</code>.
+                    {t('baseUrl.hintPrefix')}{' '}
+                    <code style={styles.code}>{ANTHROPIC_API_URL}</code>.
                   </p>
                   <input
                     id="base-url"
@@ -784,7 +807,7 @@ export function SetupPage({ onConfigured }: Props) {
                       // clear the lingering error like auth-token does.
                       if (error) setError(null)
                     }}
-                    placeholder="https://api.anthropic.com"
+                    placeholder={ANTHROPIC_API_URL}
                     style={styles.input}
                     aria-describedby="base-url-hint"
                     autoComplete="off"
@@ -794,9 +817,9 @@ export function SetupPage({ onConfigured }: Props) {
                   />
                   {baseUrlPrefilled && (
                     <p className="setup-prefilled-hint">
-                      Pre-filled from{' '}
-                      <code style={styles.code}>{settingsPath ?? 'the CLI settings file'}</code>. Edit to
-                      override.
+                      {t('token.prefilledPrefix')}{' '}
+                      <code style={styles.code}>{settingsPath ?? t('shared.cliSettingsFile')}</code>
+                      {t('token.prefilledSuffix')}
                     </p>
                   )}
                 </div>
@@ -806,13 +829,13 @@ export function SetupPage({ onConfigured }: Props) {
             {step === 2 && (
               <>
                 <div className="setup-field">
-                  <label className="setup-label">Available Models</label>
-                  <p className="setup-hint">First model is the default. Add model IDs one at a time.</p>
+                  <label className="setup-label">{t('models.label')}</label>
+                  <p className="setup-hint">{t('models.hint')}</p>
                   {modelsPrefilled && (
                     <p className="setup-prefilled-hint">
-                      Pre-filled from{' '}
-                      <code style={styles.code}>{settingsPath ?? 'the CLI settings file'}</code>{' '}
-                      (ANTHROPIC_DEFAULT_*_MODEL). Edit to override.
+                      {t('models.prefilledPrefix')}{' '}
+                      <code style={styles.code}>{settingsPath ?? t('shared.cliSettingsFile')}</code>{' '}
+                      {t('models.prefilledSuffix')}
                     </p>
                   )}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -844,13 +867,13 @@ export function SetupPage({ onConfigured }: Props) {
                         >
                           {m}
                         </code>
-                        <HoverHint label="Remove" side="top">
+                        <HoverHint label={t('models.remove')} side="top">
                           <button
                             type="button"
                             className="btn"
                             style={styles.smallIconBtn}
                             onClick={() => removeModel(m)}
-                            aria-label={`Remove ${m}`}
+                            aria-label={t('models.removeAria', { model: m })}
                           >
                             <IconX size={12} />
                           </button>
@@ -870,11 +893,11 @@ export function SetupPage({ onConfigured }: Props) {
                             addModel()
                           }
                         }}
-                        aria-label="New model ID"
-                        placeholder="model-id (e.g. claude-sonnet-4-20250514)"
+                        aria-label={t('models.newLabel')}
+                        placeholder={t('models.addPlaceholder')}
                       />
                       <button type="button" className="btn" style={styles.smallAddBtn} onClick={addModel}>
-                        Add
+                        {t('models.add')}
                       </button>
                     </div>
                     {duplicateMsg && (
@@ -887,10 +910,10 @@ export function SetupPage({ onConfigured }: Props) {
 
                 <div className="setup-field">
                   <label className="setup-label" htmlFor="setup-recap-model">
-                    Recap Model <span style={styles.optional}>(optional)</span>
+                    {t('models.recapLabel')} <span style={styles.optional}>{t('wizard.optional')}</span>
                   </label>
                   <p className="setup-hint">
-                    Model used for AI session summaries. (default) uses the session's own model.
+                    {t('models.recapHint')}
                   </p>
                   <select
                     className="input"
@@ -901,11 +924,11 @@ export function SetupPage({ onConfigured }: Props) {
                       setRecapModelTouched(true)
                     }}
                   >
-                    <option value="">(default)</option>
+                    <option value="">{t('models.defaultOption')}</option>
                     {/* Keep an explicit-but-unlisted model selectable, so the
                       select never renders blank while a model is stored. */}
                     {recapModel && !modelList.includes(recapModel) ? (
-                      <option value={recapModel}>{recapModel} (not in this list)</option>
+                      <option value={recapModel}>{recapModel} {t('models.notInList')}</option>
                     ) : null}
                     {modelList.map((m) => (
                       <option key={m} value={m}>
@@ -917,11 +940,10 @@ export function SetupPage({ onConfigured }: Props) {
 
                 <div className="setup-field">
                   <label className="setup-label" htmlFor="setup-commit-message-model">
-                    Commit Message Model <span style={styles.optional}>(optional)</span>
+                    {t('models.commitLabel')} <span style={styles.optional}>{t('wizard.optional')}</span>
                   </label>
                   <p className="setup-hint">
-                    Model used for AI-generated commit messages in the Git panel. (default) uses the
-                    session's own model.
+                    {t('models.commitHint')}
                   </p>
                   <select
                     className="input"
@@ -932,9 +954,9 @@ export function SetupPage({ onConfigured }: Props) {
                       setCommitModelTouched(true)
                     }}
                   >
-                    <option value="">(default)</option>
+                    <option value="">{t('models.defaultOption')}</option>
                     {commitMessageModel && !modelList.includes(commitMessageModel) ? (
-                      <option value={commitMessageModel}>{commitMessageModel} (not in this list)</option>
+                      <option value={commitMessageModel}>{commitMessageModel} {t('models.notInList')}</option>
                     ) : null}
                     {modelList.map((m) => (
                       <option key={m} value={m}>
@@ -945,30 +967,30 @@ export function SetupPage({ onConfigured }: Props) {
                 </div>
 
                 <p className="setup-hint">
-                  You can edit the model list later from the global settings panel.
+                  {t('models.laterHint')}
                 </p>
               </>
             )}
 
             {step === 3 && (
               <div className="setup-field">
-                <label className="setup-label">MCP Servers</label>
+                <label className="setup-label">{t('mcp.title')}</label>
                 <p className="setup-hint">
-                  Import MCP servers configured in your Claude CLI
+                  {t('mcp.importHintPrefix')}
                   {mcpConfigPath ? (
                     <>
                       {' '}
                       (<code style={styles.code}>{mcpConfigPath}</code>)
                     </>
                   ) : null}
-                  . Imported servers become global and are available to every new session.
+                  {t('mcp.importHintSuffix')}
                 </p>
 
                 {/* Probing */}
                 {claudeMcp === undefined && !claudeMcpError && (
                   <div className="setup-health-row setup-health-row-checking">
                     <span className="setup-spinner spinner" aria-hidden="true" />
-                    <span className="setup-hint">Reading your Claude CLI config…</span>
+                    <span className="setup-hint">{t('mcp.reading')}</span>
                   </div>
                 )}
 
@@ -981,7 +1003,7 @@ export function SetupPage({ onConfigured }: Props) {
                     </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <p style={{ ...styles.hint, color: 'var(--fg)' }}>
-                        Could not read your Claude CLI config.
+                        {t('mcp.readFailed')}
                       </p>
                       {/* The server's message names the file it actually tried,
                         which is not ~/.claude.json once the config dir has
@@ -989,7 +1011,7 @@ export function SetupPage({ onConfigured }: Props) {
                       <p className="setup-prefilled-hint">{claudeMcpError}</p>
                     </div>
                     <button type="button" onClick={retryClaudeMcp} style={styles.secondaryBtn}>
-                      Retry
+                      {t('shared.retry')}
                     </button>
                   </div>
                 )}
@@ -997,8 +1019,7 @@ export function SetupPage({ onConfigured }: Props) {
                 {/* Empty / no servers */}
                 {claudeMcp !== undefined && claudeMcp.length === 0 && (
                   <p className="setup-hint">
-                    No MCP servers found in your Claude CLI config. You can add servers later from the global
-                    settings panel.
+                    {t('mcp.empty')}
                   </p>
                 )}
 
@@ -1030,7 +1051,7 @@ export function SetupPage({ onConfigured }: Props) {
                             disabled={rowDisabled}
                             onChange={() => void importMcp(c.name)}
                             style={{ marginTop: 3, flexShrink: 0 }}
-                            aria-label={`Import ${c.name}`}
+                            aria-label={t('mcp.importAria', { name: c.name })}
                           />
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div
@@ -1045,7 +1066,7 @@ export function SetupPage({ onConfigured }: Props) {
                             </div>
                             {c.envKeys && c.envKeys.length > 0 && (
                               <p className="setup-hint" style={{ fontSize: 'var(--fs-xs)', marginTop: 2 }}>
-                                env: {c.envKeys.join(', ')}
+                                {t('mcp.env', { keys: c.envKeys.join(', ') })}
                               </p>
                             )}
                             {invalid && (
@@ -1065,7 +1086,7 @@ export function SetupPage({ onConfigured }: Props) {
                             className="setup-hint"
                             style={{ fontSize: 'var(--fs-xs)', flexShrink: 0, marginTop: 2 }}
                           >
-                            {status === 'importing' && 'Importing…'}
+                            {status === 'importing' && t('status.importing')}
                             {status === 'imported' && (
                               <span
                                 style={{
@@ -1075,12 +1096,12 @@ export function SetupPage({ onConfigured }: Props) {
                                   color: 'var(--accent)',
                                 }}
                               >
-                                <IconCheck size={12} /> Imported
+                                <IconCheck size={12} /> {t('status.imported')}
                               </span>
                             )}
-                            {status === 'exists' && 'Already exists'}
+                            {status === 'exists' && t('status.exists')}
                             {status === 'failed' && (
-                              <span style={{ color: 'var(--msg-error-fg)' }}>Failed</span>
+                              <span style={{ color: 'var(--msg-error-fg)' }}>{t('status.failed')}</span>
                             )}
                           </span>
                         </div>
@@ -1103,27 +1124,27 @@ export function SetupPage({ onConfigured }: Props) {
                         disabled={importingMcp}
                         style={{ ...styles.secondaryBtn, alignSelf: 'flex-start', marginTop: 4 }}
                       >
-                        {importingMcp ? 'Importing…' : 'Import all'}
+                        {importingMcp ? t('status.importing') : t('mcp.importAll')}
                       </button>
                     )}
                   </div>
                 )}
 
                 <p className="setup-hint">
-                  You can manage MCP servers anytime from the global settings panel.
+                  {t('mcp.laterHint')}
                 </p>
               </div>
             )}
 
             {step === 4 && (
               <div className="setup-field">
-                <label className="setup-label">Desktop Notifications</label>
+                <label className="setup-label">{t('notifications.label')}</label>
                 <p className="setup-hint">
-                  Get notified when Claude finishes a turn while this tab is in the background.
+                  {t('notifications.hint')}
                 </p>
                 {notifications.permission === 'denied' ? (
                   <p className="setup-hint">
-                    Notifications are blocked. Enable them in your browser's site settings, then reload.
+                    {t('notifications.blocked')}
                   </p>
                 ) : (
                   <HoverHint
@@ -1135,33 +1156,33 @@ export function SetupPage({ onConfigured }: Props) {
                       className={`btn btn-icon ${notifications.enabled ? 'active' : ''}`}
                       onClick={() => void notifications.toggle()}
                       disabled={notifications.permission === 'unsupported'}
-                      aria-label="Toggle desktop notifications"
+                      aria-label={t('notifications.toggleAria')}
                       style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                     >
                     {notifications.enabled ? (
                       <>
-                        <IconBell size={14} /> Enabled
+                        <IconBell size={14} /> {t('notifications.enabled')}
                       </>
                     ) : (
                       <>
-                        <IconBellOff size={14} /> Disabled
+                        <IconBellOff size={14} /> {t('notifications.disabled')}
                       </>
                     )}
                   </button>
                 </HoverHint>
                 )}
-                <p className="setup-hint">You can toggle this anytime from the bell icon in the header.</p>
+                <p className="setup-hint">{t('notifications.bellHint')}</p>
               </div>
             )}
 
             {step === 5 && (
               <div className="setup-field">
                 <label className="setup-label" htmlFor="update-registry">
-                  Update registry <span style={styles.optional}>(optional)</span>
+                  {t('updates.label')} <span style={styles.optional}>{t('wizard.optional')}</span>
                 </label>
                 <p id="update-registry-hint" className="setup-hint">
-                  The npm registry probed for the <code style={styles.code}>latest</code> dist-tag to tell you
-                  when a new version of Claude Web is available. Leave empty to disable update checks.
+                  {t('updates.hintPrefix')} <code style={styles.code}>{LATEST_DIST_TAG}</code>{' '}
+                  {t('updates.hintSuffix')}
                 </p>
                 <input
                   id="update-registry"
@@ -1174,7 +1195,7 @@ export function SetupPage({ onConfigured }: Props) {
                     // line doesn't appear to vouch for the newly-type value.
                     if (updateProbe.info) setProbedRegistry(null)
                   }}
-                  placeholder="https://registry.npmjs.org"
+                  placeholder={NPM_REGISTRY_URL}
                   style={styles.input}
                   aria-describedby="update-registry-hint"
                   autoComplete="off"
@@ -1184,7 +1205,7 @@ export function SetupPage({ onConfigured }: Props) {
                 />
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 2 }}>
                   <HoverHint
-                    label="Enter a registry URL first."
+                    label={t('updates.urlHint')}
                     side="top"
                     disabled={!!updateRegistry.trim()}
                   >
@@ -1197,7 +1218,7 @@ export function SetupPage({ onConfigured }: Props) {
                       disabled={updateProbe.refreshing || !updateRegistry.trim()}
                       style={styles.secondaryBtn}
                     >
-                      {updateProbe.refreshing ? 'Checking…' : 'Check now'}
+                      {updateProbe.refreshing ? t('updates.checking') : t('updates.checkNow')}
                     </button>
                   </HoverHint>
                   {/* Only show a result when it describes the value currently
@@ -1208,63 +1229,65 @@ export function SetupPage({ onConfigured }: Props) {
                       <span className="setup-hint" role="status">
                         {updateProbe.error || updateProbe.info?.error ? (
                           <span style={{ color: 'var(--msg-error-fg)' }}>
-                            Couldn’t reach registry: {updateProbe.error || updateProbe.info?.error}
+                            {t('updates.unreachable', {
+                              error: updateProbe.error || updateProbe.info?.error || '',
+                            })}
                           </span>
                         ) : updateProbe.info?.disabled ? (
-                          'Update checks disabled (empty registry).'
+                          t('updates.disabledMsg')
                         ) : updateProbe.info?.latest ? (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            <IconCheck size={12} /> Reachable — latest {updateProbe.info.latest}
+                            <IconCheck size={12} />{' '}
+                            {t('updates.reachable', { version: updateProbe.info.latest })}
                           </span>
                         ) : null}
                       </span>
                     )}
                 </div>
                 <p className="setup-hint">
-                  You can change this later from the About tab in the global settings panel.
+                  {t('updates.laterHint')}
                 </p>
               </div>
             )}
 
             {step === 6 && !isDesktopHost() && (
               <div className="setup-field">
-                <label className="setup-label">Auto-start (daemon)</label>
+                <label className="setup-label">{t('autostart.label')}</label>
                 <p className="setup-hint">
-                  Run Claude Web automatically when you log in, supervised in the background — no terminal
-                  window, and it restarts if it crashes. You can change this anytime from Settings → Server.
+                  {t('autostart.hint')}
                 </p>
                 <Switch
-                  label="Run automatically at login"
+                  label={t('autostart.switch')}
                   checked={daemonEnabled}
                   disabled={!daemonSupported}
                   onChange={setDaemonEnabled}
                 />
                 {!daemonSupported && (
-                  <p className="setup-hint">Auto-start is not supported on this platform.</p>
+                  <p className="setup-hint">{t('autostart.unsupported')}</p>
                 )}
               </div>
             )}
 
             {step === LAST_STEP && (
               <div className="setup-field">
-                <label className="setup-label">You're all set</label>
+                <label className="setup-label">{t('finish.label')}</label>
                 {daemonWarning && (
                   <p role="alert" className="setup-field-error">
                     {daemonWarning}
                   </p>
                 )}
                 <p className="setup-hint">
-                  Create your first session to start chatting with Claude. You can drop a folder onto the{' '}
-                  <code style={styles.code}>+ New session</code> button later to pre-fill the working
-                  directory, or press <kbd style={styles.kbd}>Alt</kbd>+<kbd style={styles.kbd}>N</kbd>{' '}
-                  anytime.
+                  {t('finish.hintPrefix')}{' '}
+                  <code style={styles.code}>{t('finish.newSessionRef')}</code> {t('finish.hintMiddle')}{' '}
+                  <kbd style={styles.kbd}>{KEY_ALT}</kbd>+<kbd style={styles.kbd}>{KEY_N}</kbd>{' '}
+                  {t('finish.hintSuffix')}
                 </p>
                 {/* If the user cleared the token on a different step, the
                  *  Skip / Create buttons go disabled and the user has no
                  *  context for why. This hint surfaces the cause. */}
                 {!tokenValid && (
                   <p role="alert" className="setup-field-error">
-                    Auth token is missing — click step 1 above to fix it.
+                    {t('finish.tokenMissing')}
                   </p>
                 )}
               </div>
@@ -1286,7 +1309,7 @@ export function SetupPage({ onConfigured }: Props) {
             <div style={styles.footerLeft}>
               {step > FIRST_STEP && (
                 <button type="button" onClick={goBack} disabled={submitting} style={styles.secondaryBtn}>
-                  Back
+                  {t('footer.back')}
                 </button>
               )}
             </div>
@@ -1307,7 +1330,7 @@ export function SetupPage({ onConfigured }: Props) {
                     ...(step === 1 && !tokenValid ? styles.submitBtnDisabled : null),
                   }}
                 >
-                  Next
+                  {t('footer.next')}
                 </button>
               )}
               {step === LAST_STEP && (
@@ -1325,7 +1348,7 @@ export function SetupPage({ onConfigured }: Props) {
                     aria-busy={submitting || undefined}
                     style={styles.secondaryBtn}
                   >
-                    {submitting ? 'Saving…' : 'Skip'}
+                    {submitting ? t('footer.saving') : t('footer.skip')}
                   </button>
                   <button
                     type="button"
@@ -1344,7 +1367,7 @@ export function SetupPage({ onConfigured }: Props) {
                         aria-hidden="true"
                       />
                     )}
-                    {submitting ? 'Saving…' : 'Create New Session'}
+                    {submitting ? t('footer.saving') : t('footer.create')}
                   </button>
                 </>
               )}

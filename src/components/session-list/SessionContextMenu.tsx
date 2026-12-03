@@ -1,5 +1,6 @@
 import { useContext } from 'react'
 import { ContextMenu, type ContextMenuItem } from '../ContextMenu'
+import { useT } from '../../i18n/useT'
 import { writeClipboard, COPY_FAILED_MESSAGE } from '../../hooks/useCopy'
 import { ToastShowContext } from '../../hooks/toastContext'
 import { useOpenPathCapability } from '../../hooks/useOpenPathCapability'
@@ -109,16 +110,17 @@ export function SessionContextMenu({
   const local = useOpenPathCapability()
   const apps = useOpenPathApps()
   const { open: openOnServer, pending: openPending } = useOpenPath()
+  const t = useT('nav')
   if (!session) return null
   const items: ContextMenuItem[] = [
     {
-      label: 'Rename',
+      label: t('menu.rename'),
       icon: <IconPencil size={14} />,
       onClick: () => onRename(session),
       disabled: !!session.parentId,
     },
     {
-      label: 'Fork from this point',
+      label: t('menu.fork'),
       icon: <IconGitFork size={14} />,
       // Disabled until the SDK has flushed at least one completed turn to
       // ~/.claude/projects/<cwd>/<id>.jsonl — the CLI otherwise errors with
@@ -134,7 +136,7 @@ export function SessionContextMenu({
       onClick: () => onFork(anchor.id),
     },
     {
-      label: 'New session like this',
+      label: t('menu.newLikeThis'),
       icon: <IconCopy size={14} />,
       onClick: () => {
         // If the source is in a group that's already full, the copy can't
@@ -147,14 +149,13 @@ export function SessionContextMenu({
           onAskConfirm
         ) {
           onAskConfirm({
-            title: 'Group is full',
+            title: t('menu.groupFull.title'),
             message: (
               <p>
-                Group &ldquo;{sessionGroup.name}&rdquo; is full ({maxGroupSize} sessions).
-                The new session will be created without a group. Continue?
+                {t('menu.groupFull.message', { name: sessionGroup.name, count: maxGroupSize })}
               </p>
             ),
-            confirmLabel: 'Create ungrouped',
+            confirmLabel: t('menu.groupFull.confirm'),
             onConfirm: () => onNewLikeThis(anchor.id),
           })
           return
@@ -163,16 +164,16 @@ export function SessionContextMenu({
       },
     },
     {
-      label: 'Restart',
+      label: t('menu.restart'),
       icon: <IconRefresh size={14} />,
       onClick: () => {
         if (session.messageCount > 0) {
           const title = sessionTitleOrFallback(session)
           if (onAskConfirm) {
             onAskConfirm({
-              title: 'Restart session?',
-              message: <p>Restart &ldquo;{title}&rdquo;? This will delete the current session and create a fresh one with the same settings.</p>,
-              confirmLabel: 'Restart',
+              title: t('menu.restart.title'),
+              message: <p>{t('menu.restart.message', { name: title })}</p>,
+              confirmLabel: t('menu.restart.confirm'),
               onConfirm: () => onRestart(anchor.id),
             })
             return
@@ -188,7 +189,7 @@ export function SessionContextMenu({
       // offered for idle live sessions — the server's idle guard rejects
       // anything mid-turn (working / pending permission / queued input),
       // and dormant / terminated sessions have nothing to release.
-      label: 'Sleep (release resources)',
+      label: t('menu.sleep'),
       icon: <IconMoon size={14} />,
       disabled: session.phase !== 'idle',
       onClick: () => onSleep(anchor.id),
@@ -199,13 +200,13 @@ export function SessionContextMenu({
       ? [
           { label: '' } as ContextMenuItem,
           {
-            label: 'Move up',
+            label: t('menu.moveUp'),
             icon: <IconArrowUp size={14} />,
             disabled: !canMoveUp,
             onClick: () => onMove(anchor.id, 'up'),
           } as ContextMenuItem,
           {
-            label: 'Move down',
+            label: t('menu.moveDown'),
             icon: <IconArrowDown size={14} />,
             disabled: !canMoveDown,
             onClick: () => onMove(anchor.id, 'down'),
@@ -224,7 +225,7 @@ export function SessionContextMenu({
       // "Remove from group" — only if session is currently in a group
       if (sessionGroup) {
         items.push({
-          label: 'Remove from group',
+          label: t('menu.removeFromGroup'),
           icon: <IconX size={14} />,
           onClick: () => onAddToGroup(anchor.id, ''),
         })
@@ -233,7 +234,7 @@ export function SessionContextMenu({
         // A real submenu (the flyout machinery in ContextMenu) — replaces the
         // old disabled header row + space-padded pseudo-children.
         items.push({
-          label: 'Move to group',
+          label: t('menu.moveToGroup'),
           icon: <IconLayers size={14} />,
           children: availableGroups.map((g) => ({
             label: `${g.name} (${g.sessionIds.length}/${maxGroupSize})`,
@@ -244,15 +245,15 @@ export function SessionContextMenu({
       return items
     })(),
     {
-      label: 'Copy session ID',
+      label: t('menu.copySessionId'),
       icon: <IconClipboard size={14} />,
       onClick: async () => {
-        if (await writeClipboard(session.id)) onShowSuccess?.('Session ID copied')
+        if (await writeClipboard(session.id)) onShowSuccess?.(t('menu.copySessionIdDone'))
         else showToast?.('error', COPY_FAILED_MESSAGE)
       },
     },
     {
-      label: 'Copy working directory',
+      label: t('menu.copyCwd'),
       icon: <IconFolder size={14} />,
       disabled: !session.cwd,
       onClick: async () => {
@@ -260,7 +261,7 @@ export function SessionContextMenu({
         // into the async continuation.
         const cwd = session.cwd
         if (!cwd) return
-        if (await writeClipboard(cwd)) onShowSuccess?.('Working directory copied')
+        if (await writeClipboard(cwd)) onShowSuccess?.(t('menu.copyCwdDone'))
         else showToast?.('error', COPY_FAILED_MESSAGE)
       },
     },
@@ -313,7 +314,7 @@ export function SessionContextMenu({
           disabled: openPending !== null,
           onClick: () => {
             void openOnServer(target, cwd).then((outcome) => {
-              if (!outcome.ok) showToast?.('error', outcome.message ?? `Failed to open ${cwd}`)
+              if (!outcome.ok) showToast?.('error', outcome.message ?? t('menu.openFailed', { path: cwd }))
             })
           },
         })
@@ -321,7 +322,7 @@ export function SessionContextMenu({
       // Nothing available (or only the gated-out brand targets): no group at
       // all, not an empty parent.
       if (items.length === 0) return []
-      return [{ label: '' } as ContextMenuItem, { label: 'Open in', icon: <IconExternalLink size={14} />, children: items }]
+      return [{ label: '' } as ContextMenuItem, { label: t('menu.openIn'), icon: <IconExternalLink size={14} />, children: items }]
     })(),
     { label: '' }, // separator
     // "Close panel" is only offered for ungrouped sessions. A grouped
@@ -331,7 +332,7 @@ export function SessionContextMenu({
     ...(isOpen && !groups.some((g) => g.sessionIds.includes(anchor.id))
       ? [
           {
-            label: 'Close panel',
+            label: t('menu.closePanel'),
             icon: <IconX size={14} />,
             onClick: () => onClosePanel(anchor.id),
           } as ContextMenuItem,
@@ -339,7 +340,7 @@ export function SessionContextMenu({
       : []),
     { label: '' }, // separator
     {
-      label: 'Delete session',
+      label: t('menu.delete'),
       icon: <IconTrash size={14} />,
       danger: true,
       onClick: async () => {
@@ -351,15 +352,15 @@ export function SessionContextMenu({
         const title = sessionTitleOrFallback(session)
         if (onAskConfirm) {
           onAskConfirm({
-            title: 'Delete session?',
+            title: t('menu.delete.title'),
             message: (
               <>
-                <p>Delete &ldquo;{title}&rdquo;?</p>
-                <p>This permanently removes the conversation from disk.</p>
+                <p>{t('menu.delete.message', { name: title })}</p>
+                <p>{t('menu.delete.hint')}</p>
                 {await worktreeDeleteWarning(session)}
               </>
             ),
-            confirmLabel: 'Delete',
+            confirmLabel: t('menu.delete.confirm'),
             destructive: true,
             onConfirm: () => onDelete(anchor.id),
           })

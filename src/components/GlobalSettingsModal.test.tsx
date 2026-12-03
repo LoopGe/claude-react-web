@@ -443,6 +443,29 @@ describe('GlobalSettingsModal Appearance tab', () => {
     }
   })
 
+  it('stages the interface language from /config/full into the picker', async () => {
+    await openAppearanceTab({ language: 'zh' })
+
+    const picker = screen.getByRole('combobox', { name: 'Interface language' }) as HTMLSelectElement
+    expect(picker.value).toBe('zh')
+    // Self-naming options: a user who cannot read the current UI must still
+    // recognise their language, so the label is never translated.
+    expect(screen.getByRole('option', { name: '中文' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'English' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Auto (follow the browser)' })).toBeTruthy()
+  })
+
+  it('persists the language picked in the Language row on Save', async () => {
+    await openAppearanceTab({ language: 'auto' })
+
+    const picker = screen.getByRole('combobox', { name: 'Interface language' })
+    fireEvent.change(picker, { target: { value: 'zh' } })
+
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalled())
+    expect(vi.mocked(api.put)).toHaveBeenCalledWith('/config', expect.objectContaining({ language: 'zh' }))
+  })
+
   describe('auto-expand-running-groups sub-setting', () => {
     const SUB = 'Auto-expand running groups'
 

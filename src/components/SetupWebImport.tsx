@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../hooks/useApi'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { IconCheck } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 import type { WebImportEnumeration, WebImportMarketplaceView, WebImportMcpView, WebImportResult } from '../../shared/web-import'
 
 type RowStatus = 'idle' | 'importing' | 'imported' | 'exists' | 'failed'
@@ -46,6 +47,7 @@ const mpRow = (id: string) => `mp:${id}`
 const WEB_IMPORT_TIMEOUT_MS = 180_000
 
 export function SetupWebImport({ onContinue, onConfigured }: Props) {
+  const t = useT('setup')
   const setPageOs = useOverlayScrollbar({ autoHide: 'leave' })
   const [data, setData] = useState<WebImportEnumeration | undefined>(undefined)
   const [probeError, setProbeError] = useState<string | null>(null)
@@ -86,9 +88,9 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
       })
       .catch((err) => {
         if (cancelled) return
-        setProbeError(err instanceof Error ? err.message : 'Failed to read the Claude Web config')
+        setProbeError(err instanceof Error ? err.message : t('errors.webReadFailed'))
       })
-  }, [])
+  }, [t])
 
   useEffect(() => {
     // probe() 在 await 之前同步 setProbeError(null)（Retry 复用同一条路径，
@@ -175,10 +177,10 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
     } catch (err) {
       // 请求本身抛了（超时 / 网络 / 5xx / 400）：整批落 Failed，行因此可重试。
       settleStatuses(sel, null)
-      setError(err instanceof Error ? err.message : 'Import failed')
+      setError(err instanceof Error ? err.message : t('web.importFailed'))
     }
     setSubmitting(false)
-  }, [submitting, settleStatuses])
+  }, [submitting, settleStatuses, t])
 
   /** 本屏唯一的交接口。服务端已 configured（上面那次带凭证的导入写成的）→ 走
    *  SetupPage 的既有收尾路径；否则照常进向导 step 0。
@@ -301,10 +303,10 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
 
   const statusLabel = (key: string) => {
     const s = statusOf(key)
-    if (s === 'importing') return 'Importing…'
-    if (s === 'imported') return <span style={styles.ok}><IconCheck size={12} /> Imported</span>
-    if (s === 'exists') return 'Already exists'
-    if (s === 'failed') return <span style={styles.fail}>Failed</span>
+    if (s === 'importing') return t('status.importing')
+    if (s === 'imported') return <span style={styles.ok}><IconCheck size={12} /> {t('status.imported')}</span>
+    if (s === 'exists') return t('status.exists')
+    if (s === 'failed') return <span style={styles.fail}>{t('status.failed')}</span>
     return null
   }
 
@@ -336,14 +338,14 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
   return (
     <div className="setup-page" ref={setPageOs}>
       <div className="setup-card">
-        <h1 className="setup-title">Welcome to Claude Web</h1>
-        <p className="setup-subtitle">Import your existing Claude Web configuration from the web version.</p>
+        <h1 className="setup-title">{t('welcome.title')}</h1>
+        <p className="setup-subtitle">{t('web.subtitle')}</p>
 
         {/* 探测中 —— 与 step 3 的 "Reading your Claude CLI config…" 同形。 */}
         {data === undefined && !probeError && (
           <div className="setup-health-row setup-health-row-checking">
             <span className="setup-spinner spinner" aria-hidden="true" />
-            <span className="setup-hint">Reading your Claude Web config…</span>
+            <span className="setup-hint">{t('web.reading')}</span>
           </div>
         )}
 
@@ -352,11 +354,11 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
           <div className="setup-health-row setup-health-row-fail">
             <span className="setup-health-icon" aria-hidden="true">!</span>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <p style={{ ...styles.hint, color: 'var(--fg)' }}>Could not read your Claude Web config.</p>
+              <p style={{ ...styles.hint, color: 'var(--fg)' }}>{t('web.readFailed')}</p>
               {/* 服务端报错里带的是它实际试过的文件路径，同样是任意长的无断点串。 */}
               <p className="setup-prefilled-hint" style={styles.wrap}>{probeError}</p>
             </div>
-            <button type="button" onClick={probe} style={styles.secondaryBtn}>Retry</button>
+            <button type="button" onClick={probe} style={styles.secondaryBtn}>{t('shared.retry')}</button>
           </div>
         )}
 
@@ -372,45 +374,45 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
             <div className="setup-health-row setup-health-row-fail">
               <span className="setup-health-icon" aria-hidden="true">!</span>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ ...styles.hint, color: 'var(--fg)' }}>Nothing importable from the web version.</p>
+                <p style={{ ...styles.hint, color: 'var(--fg)' }}>{t('web.nothing.title')}</p>
                 {/* `--state-dir` 是用户选的路径：Windows 反斜杠串没有断点，
                     不折行就会把卡片顶宽（与行上那些 URL 同一处置）。 */}
                 <p className="setup-prefilled-hint" style={styles.wrap}>{data.sourceDir}</p>
               </div>
             </div>
             <p className="setup-hint">
-              You can keep going and configure this app by hand — nothing to import here.
+              {t('web.nothing.hint')}
             </p>
           </>
         )}
 
         {data !== undefined && data.exists && (
           <div className="setup-field">
-            <label className="setup-label">From the web version</label>
+            <label className="setup-label">{t('web.fromLabel')}</label>
             {/* 这句每次渲染都在，而 `<code>` 里是服务端报的实际路径（用户选的
                 `--state-dir`，Windows 反斜杠串没有断点）——不折行就是"卡片比窗口
                 宽、整页横向滚动"最常见的那个入口。 */}
             <p className="setup-hint" style={styles.wrap}>
-              Read from <code style={{ ...styles.code, ...styles.wrap }}>{data.sourceDir}</code>. Everything you
-              import is copied into this app; the web version is left untouched.
+              {t('web.readFromPrefix')} <code style={{ ...styles.code, ...styles.wrap }}>{data.sourceDir}</code>
+              {t('web.readFromSuffix')}
             </p>
 
             {/* ① 凭证与模型 —— 有凭证才渲染这一行。`available` 是"源 active profile
                 里至少有一个可写字段"，不是常量：为 false 时这一行一个字段都写不出
                 来，按"不可用"渲染（压暗 + 禁用 + 一行原因），不进任何一次提交。 */}
             <div style={styles.section}>
-              <label className="setup-label">Credentials and models ({data.credentials ? 1 : 0})</label>
+              <label className="setup-label">{t('credentials.label', { count: data.credentials ? 1 : 0 })}</label>
               <p className="setup-hint">
-                The token and model list are copied into this app's active profile.
+                {t('credentials.hint')}
               </p>
               {data.credentials && (
                 <div style={{ ...styles.row, opacity: data.credentials.available ? 1 : 0.55 }}>
-                  {checkbox(CREDENTIALS_ROW, 'Import credentials', !data.credentials.available)}
+                  {checkbox(CREDENTIALS_ROW, t('web.importCredentials'), !data.credentials.available)}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={styles.metaRow}>
                       <code style={{ ...styles.code, fontSize: 'var(--fs-sm)', ...styles.wrap }}>{data.credentials.profileName}</code>
                       <span className="setup-hint" style={{ fontSize: 'var(--fs-xs)', ...styles.wrap }}>
-                        credentials + models
+                        {t('credentials.meta')}
                         {data.credentials.authTokenMasked ? ` · ${data.credentials.authTokenMasked}` : ''}
                         {/* 源里没有可用列表时服务端就不报条数（那时的列表是
                             fallback），这里跟着不显示——报默认值条数是谎报。 */}
@@ -419,7 +421,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                     </div>
                     {!data.credentials.available && (
                       <p className="setup-hint" style={styles.subLine}>
-                        No token or model list to copy from this profile.
+                        {t('credentials.emptyProfile')}
                       </p>
                     )}
                   </div>
@@ -429,15 +431,15 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                 </div>
               )}
               {data.credentialsError && (
-                <p className="setup-hint" style={styles.wrap}>Credentials unavailable: {data.credentialsError}</p>
+                <p className="setup-hint" style={styles.wrap}>{t('credentials.unavailable', { error: data.credentialsError })}</p>
               )}
             </div>
 
             {/* ② 全局 MCP */}
             <div style={styles.section}>
-              <label className="setup-label">MCP servers ({data.mcp.length})</label>
+              <label className="setup-label">{t('mcp.label', { count: data.mcp.length })}</label>
               <p className="setup-hint">
-                Imported servers become global and are available to every new session.
+                {t('mcp.hint')}
               </p>
               {data.mcp.map((s) => (
                 <div
@@ -445,7 +447,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                   // 校验不过的行整行压暗（step 3 对 invalid 行的同一处置）。
                   style={{ ...styles.row, opacity: s.importErrors.length > 0 ? 0.55 : 1 }}
                 >
-                  {checkbox(mcpRow(s.name), `Import ${s.name}`, s.importErrors.length > 0)}
+                  {checkbox(mcpRow(s.name), t('mcp.importAria', { name: s.name }), s.importErrors.length > 0)}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={styles.metaRow}>
                       <code style={{ ...styles.code, fontSize: 'var(--fs-sm)', ...styles.wrap }}>{s.name}</code>
@@ -457,7 +459,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                     </div>
                     {s.envKeys && s.envKeys.length > 0 && (
                       <p className="setup-hint" style={styles.subLine}>
-                        env: {s.envKeys.join(', ')}
+                        {t('mcp.env', { keys: s.envKeys.join(', ') })}
                       </p>
                     )}
                     {s.importErrors.length > 0 && (
@@ -472,15 +474,15 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                 </div>
               ))}
               {data.mcpError && (
-                <p className="setup-hint" style={styles.wrap}>MCP servers unavailable: {data.mcpError}</p>
+                <p className="setup-hint" style={styles.wrap}>{t('mcp.unavailable', { error: data.mcpError })}</p>
               )}
             </div>
 
             {/* ③ Marketplaces */}
             <div style={styles.section}>
-              <label className="setup-label">Marketplaces ({data.marketplaces.length})</label>
+              <label className="setup-label">{t('marketplaces.label', { count: data.marketplaces.length })}</label>
               <p className="setup-hint">
-                Imported marketplaces are copied into this app together with their enabled plugins.
+                {t('marketplaces.hint')}
               </p>
               {data.marketplaces.map((m) => (
                 <div
@@ -488,7 +490,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                   // 克隆目录不在的行整行压暗，与上面的 invalid MCP 行同一处置。
                   style={{ ...styles.row, opacity: !m.cloneExists ? 0.55 : 1 }}
                 >
-                  {checkbox(mpRow(m.id), `Import ${m.displayName}`, !m.cloneExists)}
+                  {checkbox(mpRow(m.id), t('mcp.importAria', { name: m.displayName }), !m.cloneExists)}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={styles.metaRow}>
                       {/* 展示名，不是内部 id：设置面板里的市场行也用 displayName
@@ -496,8 +498,8 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                           导入仍按 id 走后端（importSelected 发的就是 id）。 */}
                       <code style={{ ...styles.code, fontSize: 'var(--fs-sm)', ...styles.wrap }}>{m.displayName}</code>
                       <span className="setup-hint" style={{ fontSize: 'var(--fs-xs)', ...styles.wrap }}>
-                        {`${m.pluginCount} plugin(s)`}
-                        {m.cloneExists ? '' : ' · clone missing'}
+                        {t.plural('marketplaces.plugins', m.pluginCount)}
+                        {m.cloneExists ? null : <> · {t('marketplaces.cloneMissing')}</>}
                       </span>
                     </div>
                     <p className="setup-hint" style={styles.subLine}>{m.sourceUrl}</p>
@@ -508,7 +510,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                 </div>
               ))}
               {data.marketplacesError && (
-                <p className="setup-hint" style={styles.wrap}>Marketplaces unavailable: {data.marketplacesError}</p>
+                <p className="setup-hint" style={styles.wrap}>{t('marketplaces.unavailable', { error: data.marketplacesError })}</p>
               )}
             </div>
 
@@ -532,7 +534,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                 disabled={importing || selectedCount === 0}
                 style={styles.secondaryBtn}
               >
-                {importing ? 'Importing…' : `Import selected (${selectedCount})`}
+                {importing ? t('status.importing') : t('web.importSelected', { count: selectedCount })}
               </button>
               {/* 同一个按钮的两个方向：还能导入的行全勾上了 → 清空；否则 → 全勾。
                   能点 = 还有可勾的（anyImportable）**或**已经勾上了什么
@@ -543,7 +545,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                 disabled={importing || (!anyImportable && selectedCount === 0)}
                 style={styles.secondaryBtn}
               >
-                {allImportableSelected ? 'Clear selection' : 'Select all importable'}
+                {allImportableSelected ? t('web.clearSelection') : t('web.selectAll')}
               </button>
             </div>
           )}
@@ -567,7 +569,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
               // 模型不变：什么都不自动导航，导完凭证还能接着导市场。
               style={{ ...styles.submitBtn, ...(submitting ? styles.submitBtnDisabled : null) }}
             >
-              {configured ? 'Finish' : 'Skip'}
+              {configured ? t('footer.finish') : t('footer.skip')}
             </button>
           </div>
         </div>

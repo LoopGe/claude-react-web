@@ -5,6 +5,7 @@ import { useToast, apiErrorToastOpts } from '../hooks/useToast'
 import { useMcpStatusLite } from '../hooks/useMcpStatusLite'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import type { FirstPartyToolStatus } from '../../shared/first-party'
+import { useT } from '../i18n/useT'
 
 // Environment section of the default chat empty state: the MCP servers,
 // built-in tools and plugins associated with THIS session, as small muted
@@ -74,6 +75,7 @@ interface ChatEmptyStateEnvProps {
 }
 
 export function ChatEmptyStateEnv({ mcpServerNames, enabledPlugins, sessionId, running, firstPartyRevision }: ChatEmptyStateEnvProps) {
+  const t = useT('chat')
   const [globalPlugins, setGlobalPlugins] = useState<EnabledPluginEntry[] | null>(null)
   const [builtInResult, setBuiltInResult] = useState<{ sessionId: string; revision?: string; tools: BuiltInToolStatus[] } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; name: string } | null>(null)
@@ -173,14 +175,14 @@ export function ChatEmptyStateEnv({ mcpServerNames, enabledPlugins, sessionId, r
       // server the user most likely came to fix.
       ...(status !== undefined
         ? [{
-            label: status === 'disabled' ? 'Enable' : 'Disable',
+            label: status === 'disabled' ? t('env.enable') : t('env.disable'),
             onClick: () => void toggleMcp(name, status === 'disabled'),
           }]
         : [
-            { label: 'Enable', onClick: () => void toggleMcp(name, true) },
-            { label: 'Disable', onClick: () => void toggleMcp(name, false) },
+            { label: t('env.enable'), onClick: () => void toggleMcp(name, true) },
+            { label: t('env.disable'), onClick: () => void toggleMcp(name, false) },
           ]),
-      { label: 'Reconnect', onClick: () => void reconnectMcp(name) },
+      { label: t('env.reconnect'), onClick: () => void reconnectMcp(name) },
     ]
   }
 
@@ -255,7 +257,7 @@ export function ChatEmptyStateEnv({ mcpServerNames, enabledPlugins, sessionId, r
       {builtInTools.length > 0 && (
         <div className="chat-empty-env-row">
           <div className="chat-empty-env-row-inner">
-            <span className="chat-empty-env-label">Built-in</span>
+            <span className="chat-empty-env-label">{t('env.builtIn')}</span>
             <span className="chat-empty-env-chips">
               {builtInTools.map((tool) => (
                 <span key={tool.name} className="chat-empty-env-chip" title={tool.description}>
@@ -269,7 +271,7 @@ export function ChatEmptyStateEnv({ mcpServerNames, enabledPlugins, sessionId, r
       {pluginChips && (
         <div className="chat-empty-env-row">
           <div className="chat-empty-env-row-inner">
-            <span className="chat-empty-env-label">Plugins</span>
+            <span className="chat-empty-env-label">{t('env.plugins')}</span>
             <span className="chat-empty-env-chips">
               {pluginChips.map((c) => (
                 // title carries the compound key so ambiguous names stay

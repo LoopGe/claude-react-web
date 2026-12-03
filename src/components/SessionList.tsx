@@ -3,6 +3,7 @@
 // the sidebar can dedicate its vertical space to listing sessions.
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useT } from '../i18n/useT'
 import { useDndContext, useDroppable } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { dndData, dndPayloadOf } from '../dnd/payload'
@@ -286,6 +287,7 @@ export const SessionList = memo(function SessionList({
    *  it must not steal the editor back. */
   const renameOwnerRef = useRef<string | null>(null)
   /** Active right-click menu. `id` tells us which session it targets. */
+  const t = useT('nav')
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   /** Sidebar filter text. Case-insensitive substring match against title,
    *  cwd, and the first 8 chars of the id. Not persisted — a stale filter
@@ -624,7 +626,7 @@ export const SessionList = memo(function SessionList({
     <>
       <div className="session-list-top">
         <HoverHint
-          label="New session, default session, or group · drop a folder here to prefill cwd · Alt+N opens New session"
+          label={t('newButton.hint')}
           side="bottom"
           align="start"
         >
@@ -651,7 +653,7 @@ export const SessionList = memo(function SessionList({
             onDragLeave={() => setDropZoneActive(false)}
             onDrop={(e) => void handleFolderDrop(e)}
           >
-            + New
+            {t('newButton.label')}
           </CreateMenuButton>
         </HoverHint>
         {/* Filter input: visible only when there are at least a handful
@@ -664,19 +666,19 @@ export const SessionList = memo(function SessionList({
           <input
             className="input"
             type="text"
-            aria-label="Filter sessions"
-            placeholder="Filter by title / cwd / id..."
+            aria-label={t('filter.label')}
+            placeholder={t('filter.placeholder')}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             tabIndex={sessions.length > 3 || filter ? 0 : -1}
           />
           {filter && (
-            <HoverHint label="Clear" side="bottom" align="end">
+            <HoverHint label={t('filter.clearHint')} side="bottom" align="end">
               <button
                 type="button"
                 className="session-filter-clear"
                 onClick={() => setFilter('')}
-                aria-label="Clear filter"
+                aria-label={t('filter.clear')}
               >
                 <IconX size={12} />
               </button>
@@ -690,7 +692,7 @@ export const SessionList = memo(function SessionList({
               <Skeleton rows={5} className="sidebar-skeleton" />
             ) : (
               <div className="sidebar-empty-note">
-                No sessions yet.
+                {t('empty.none')}
               </div>
             )
           ) : filteredSections.length > 0 ? (
@@ -730,28 +732,32 @@ export const SessionList = memo(function SessionList({
                 <div className="hover-pop-stack">
                   <div>
                     {isMobile
-                      ? `${collapsed ? 'Expand' : 'Collapse'} ${sec.group.name}`
-                      : `Activate ${sec.group.name}`}
+                      ? t(collapsed ? 'group.hover.expand' : 'group.hover.collapse', { name: sec.group.name })
+                      : t('group.hover.activate', { name: sec.group.name })}
                   </div>
                   <div>
-                    <HoverValue>{sec.sessions.length}</HoverValue> session{sec.sessions.length === 1 ? '' : 's'}
+                    <HoverValue>{sec.sessions.length}</HoverValue>{' '}
+                    {t.plural('group.sessionsSuffix', sec.sessions.length)}
                   </div>
                   {!isMobile && (
-                    <div>Right-click for rename / delete / reorder</div>
+                    <div>{t('group.hover.contextHint')}</div>
                   )}
                   {groupPending > 0 && (
                     <div>
-                      <HoverValue>{groupPending}</HoverValue> pending permission{groupPending === 1 ? '' : 's'}
+                      <HoverValue>{groupPending}</HoverValue>{' '}
+                      {t.plural('group.pendingSuffix', groupPending)}
                     </div>
                   )}
                   {groupWaiting > 0 && (
                     <div>
-                      <HoverValue>{groupWaiting}</HoverValue> session{groupWaiting === 1 ? '' : 's'} waiting for background subagents
+                      <HoverValue>{groupWaiting}</HoverValue>{' '}
+                      {t.plural('group.waitingSuffix', groupWaiting)}
                     </div>
                   )}
                   {groupUnread > 0 && (
                     <div>
-                      <HoverValue>{groupUnread}</HoverValue> unread update{groupUnread === 1 ? '' : 's'}
+                      <HoverValue>{groupUnread}</HoverValue>{' '}
+                      {t.plural('group.unreadSuffix', groupUnread)}
                     </div>
                   )}
                 </div>
@@ -904,7 +910,7 @@ export const SessionList = memo(function SessionList({
                 <div key="ungrouped" className="session-section session-section-ungrouped">
                   <div className="session-section-header ungrouped-header">
                     <span className="ungrouped-header-icon"><IconSquare size={12} /></span>
-                    <span className="group-header-name">Ungrouped</span>
+                    <span className="group-header-name">{t('section.ungrouped')}</span>
                     <span className="group-header-count">{sec.sessions.length}</span>
                   </div>
                   <div className="group-sessions">
@@ -922,7 +928,7 @@ export const SessionList = memo(function SessionList({
           </SortableContext>
           ) : visibleSessions.length === 0 ? (
             <div className="sidebar-empty-note">
-              No sessions match "{filter}".
+              {t('empty.noMatch', { query: filter })}
             </div>
           ) : (
             // ── Flat view (no groups) — virtualized. SortableContext wraps

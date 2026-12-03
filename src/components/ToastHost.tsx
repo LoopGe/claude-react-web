@@ -32,6 +32,7 @@
 // Either way, clicking the action auto-dismisses the toast.
 
 import { useLayoutEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react'
+import { useT } from '../i18n/useT'
 import { type ToastKind } from '../hooks/toastContext'
 import { useToastDismiss, useToastHoverPause, useToastList } from '../hooks/useToast'
 import { IconX, IconAlertTriangle, IconCheckCircle, IconInfo } from './icons/ToolIcons'
@@ -55,6 +56,7 @@ const KIND_ICON: Record<ToastKind, ReactNode> = {
 export const STACK_PEEK = 10
 
 export function ToastHost() {
+  const t = useT('common')
   const toasts = useToastList()
   const dismiss = useToastDismiss()
   const { pause, resume } = useToastHoverPause()
@@ -86,7 +88,9 @@ export function ToastHost() {
   const topFor = (i: number) => (heights[0] ?? 0) + i * STACK_PEEK - (heights[i] ?? 0)
 
   return (
-    <div className="toast-host" role="region" aria-label="Notifications" ref={hostRef}>
+    <div className="toast-host" role="region" aria-label={t('toast.notifications')} ref={hostRef}>
+      {/* NB: the map item shadows the translator binding as `t` below — inside
+          the map only toast fields are read, never `t('…')`. */}
       {toasts.map((t, i) => {
         const interactive = !!t.onClick
         const inlineButton = interactive && !t.actionLabel

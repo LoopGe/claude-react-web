@@ -1,0 +1,56 @@
+// The shipped dictionary set — the only place that knows which namespaces exist
+// and which locales define them.
+//
+// Adding a namespace means: author `en/<ns>.ts`, mirror it in every other
+// locale, register it here, add the namespace to `NamespaceKeys` (that is what
+// gives `useT('<ns>')` its key autocomplete and compile-time typo check).
+//
+// Adding a locale means: add it to `LOCALE_IDS` in ../locales.ts, then add the
+// per-namespace table below. The parity test enumerates `LOCALE_IDS`, so an
+// unregistered locale fails instead of silently falling back to English for
+// every string.
+
+import type { LocaleDictionaries } from '../translate'
+import { en as chatEn, type ChatKey } from './en/chat'
+import { en as commonEn, type CommonKey } from './en/common'
+import { en as navEn, type NavKey } from './en/nav'
+import { en as settingsEn, type SettingsKey } from './en/settings'
+import { en as settingsPanelEn, type SettingsPanelKey } from './en/settingsPanel'
+import { en as setupEn, type SetupKey } from './en/setup'
+import { zh as chatZh } from './zh/chat'
+import { zh as commonZh } from './zh/common'
+import { zh as navZh } from './zh/nav'
+import { zh as settingsZh } from './zh/settings'
+import { zh as settingsPanelZh } from './zh/settingsPanel'
+import { zh as setupZh } from './zh/setup'
+
+/** namespace → its key union. The single source of typing for `useT`. */
+export interface NamespaceKeys {
+  common: CommonKey
+  settings: SettingsKey
+  settingsPanel: SettingsPanelKey
+  nav: NavKey
+  chat: ChatKey
+  setup: SetupKey
+}
+
+export type Namespace = keyof NamespaceKeys
+
+export const DICTIONARIES: LocaleDictionaries = {
+  en: {
+    common: commonEn,
+    settings: settingsEn,
+    settingsPanel: settingsPanelEn,
+    nav: navEn,
+    chat: chatEn,
+    setup: setupEn,
+  },
+  zh: {
+    common: commonZh,
+    settings: settingsZh,
+    settingsPanel: settingsPanelZh,
+    nav: navZh,
+    chat: chatZh,
+    setup: setupZh,
+  },
+}

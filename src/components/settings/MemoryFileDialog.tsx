@@ -8,6 +8,8 @@ import { api } from '../../hooks/useApi'
 import { formatBytes } from '../../utils/format'
 import { Overlay } from '../Overlay'
 import { IconX } from '../icons/ToolIcons'
+import { useT } from '../../i18n/useT'
+import { CLAUDE_CODE_NAME } from './settings-copy'
 
 export function MemoryFileDialog({
   sessionId,
@@ -20,6 +22,7 @@ export function MemoryFileDialog({
   name: string
   onClose: () => void
 }) {
+  const t = useT('settingsPanel')
   const [data, setData] = useState<MemoryFileResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -47,31 +50,30 @@ export function MemoryFileDialog({
     <Overlay
       variant="modal"
       cardClassName="memory-file-modal"
-      ariaLabel={`Memory file: ${name}`}
+      ariaLabel={t('memory.fileAria', { name })}
       onClose={onClose}
     >
       <div className="modal-header">
         <div className="memory-file-title">
           <span className="memory-file-name">{name}</span>
-          <span className="memory-badge">{source === 'own' ? 'This app' : 'Claude Code'}</span>
+          <span className="memory-badge">{source === 'own' ? t('memory.own') : CLAUDE_CODE_NAME}</span>
           {data && <span className="memory-file-size">{formatBytes(data.bytes)}</span>}
         </div>
-        <button className="btn-icon" aria-label="Close" onClick={onClose}>
+        <button className="btn-icon" aria-label={t('action.close')} onClick={onClose}>
           <IconX size={14} />
         </button>
       </div>
       {data?.truncated && (
         <div className="memory-file-note">
-          Preview truncated at 64 KB ({formatBytes(data.bytes)} total) — open the file directly
-          to read the rest.
+          {t('memory.truncated', { total: formatBytes(data.bytes) })}
         </div>
       )}
       {error ? (
         <div className="settings-error">{error}</div>
       ) : data ? (
-        <pre className="memory-file-body">{data.content || '(empty file)'}</pre>
+        <pre className="memory-file-body">{data.content || t('memory.empty')}</pre>
       ) : (
-        <div className="memory-file-loading">Loading…</div>
+        <div className="memory-file-loading">{t('state.loading')}</div>
       )}
     </Overlay>
   )

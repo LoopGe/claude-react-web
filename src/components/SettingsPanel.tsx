@@ -47,6 +47,9 @@ import { PerformancePanel } from './PerformancePanel'
 import { SessionProfileSelect } from './SessionProfileSelect'
 import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
+import { useT } from '../i18n/useT'
+import type { TFunction } from '../i18n/useT'
+import { BUILTIN_PLUGIN_NAME, CAN_USE_TOOL_CALLBACK, CLAUDE_REACT_WEB_NAME, MEMORY_DIR_PLACEHOLDER, TILDE_HOME_DIR } from './settings/settings-copy'
 import { Overlay } from './Overlay'
 import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
@@ -77,44 +80,9 @@ type SettingsTab = 'general' | 'appearance' | 'context' | 'skills' | 'hooks' | '
 // Two-level nav grouping (see SettingsTabNav). The tab state stays a flat
 // leaf key; grouping is purely presentational, so the tabRequest deep link
 // (`/mcp`) still lands on the exact leaf and its group is derived from it.
-const SESSION_TAB_GROUPS: SettingsNavGroup<SettingsTab>[] = [
-  {
-    key: 'general',
-    label: 'General',
-    tabs: [
-      { key: 'general', label: 'General' },
-      { key: 'appearance', label: 'Appearance' },
-    ],
-  },
-  {
-    key: 'behavior',
-    label: 'Behavior',
-    tabs: [
-      { key: 'skills', label: 'Skills' },
-      { key: 'agents', label: 'Agents' },
-      { key: 'tools', label: 'Tools' },
-      { key: 'hooks', label: 'Hooks' },
-    ],
-  },
-  {
-    key: 'integrations',
-    label: 'Integrations',
-    tabs: [
-      { key: 'mcp', label: 'MCP Servers' },
-      { key: 'plugins', label: 'Plugins' },
-    ],
-  },
-  {
-    key: 'diagnostics',
-    label: 'Diagnostics',
-    tabs: [
-      { key: 'context', label: 'Context' },
-      { key: 'usage', label: 'Usage' },
-      { key: 'performance', label: 'Performance' },
-      { key: 'diagnostics', label: 'Diagnostics' },
-    ],
-  },
-]
+// Built inside the component (below) so the labels come from the dictionary;
+// `useT` returns a locale-stable function, so the memoized nav does not
+// re-diff on WS-driven re-renders.
 
 interface Props {
   session: SessionInfo
@@ -249,6 +217,48 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // session panel reads as one long scroll no more — each concern is its
   // own tab (General controls, Context usage, Plugins, MCP servers).
   const [tab, setTab] = useState<SettingsTab>('general')
+  const t = useT('settingsPanel')
+  // Two-level nav (see SettingsTabNav). Built here so the group/label copy
+  // comes from the dictionary; `useT` hands back the same function until the
+  // locale changes, which keeps the memoized nav from re-diffing.
+  const sessionTabGroups = useMemo<SettingsNavGroup<SettingsTab>[]>(() => [
+    {
+      key: 'general',
+      label: t('tab.general'),
+      tabs: [
+        { key: 'general', label: t('tab.general') },
+        { key: 'appearance', label: t('tab.appearance') },
+      ],
+    },
+    {
+      key: 'behavior',
+      label: t('tab.behavior'),
+      tabs: [
+        { key: 'skills', label: t('tab.skills') },
+        { key: 'agents', label: t('tab.agents') },
+        { key: 'tools', label: t('tab.tools') },
+        { key: 'hooks', label: t('tab.hooks') },
+      ],
+    },
+    {
+      key: 'integrations',
+      label: t('tab.integrations'),
+      tabs: [
+        { key: 'mcp', label: t('tab.mcpServers') },
+        { key: 'plugins', label: t('tab.plugins') },
+      ],
+    },
+    {
+      key: 'diagnostics',
+      label: t('tab.diagnostics'),
+      tabs: [
+        { key: 'context', label: t('tab.context') },
+        { key: 'usage', label: t('tab.usage') },
+        { key: 'performance', label: t('tab.performance') },
+        { key: 'diagnostics', label: t('tab.diagnostics') },
+      ],
+    },
+  ], [t])
   // Locked-feature gates: each surface reads its own capability boolean
   // projected from the provider registry into SessionInfo. `!== false` keeps
   // legacy frames (booleans undefined) claude-compatible; explicit false
@@ -902,8 +912,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // leaving the raw loadingMeta untouched for its other consumers.
   const mcpStatusLoading = loadingMeta && session.running
   const mcpBoxes: Array<{ title: string; desc: string; servers: McpServerStatus[]; isGlobal: boolean }> = [
-    { title: 'Global config', desc: 'From your global MCP library.', servers: globalMcpServers, isGlobal: true },
-    { title: 'Session only', desc: 'Added inline to this session (or via agent definitions) — not persisted.', servers: sessionMcpServers, isGlobal: false },
+    { title: t('panel.mcp.globalBox'), desc: t('panel.mcp.globalBoxDesc'), servers: globalMcpServers, isGlobal: true },
+    { title: t('panel.mcp.sessionBox'), desc: t('panel.mcp.sessionBoxDesc'), servers: sessionMcpServers, isGlobal: false },
   ]
 
   const addMcpServer = async (name: string) => {
@@ -1063,11 +1073,11 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   }, [captureSettingsHeight, tab])
 
   return (
-    <aside className="settings-panel" aria-label="Session settings">
+    <aside className="settings-panel" aria-label={t('panel.title')}>
       <div className="settings-panel-header">
-        <h3>Session settings</h3>
+        <h3>{t('panel.title')}</h3>
         <button className="btn btn-sm" onClick={onClose}>
-          Close
+          {t('action.close')}
         </button>
       </div>
 
@@ -1077,7 +1087,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           identity keeps the memoized nav from re-diffing on WS-driven
           re-renders. Locked tabs (native plugins/hooks) stay selectable and
           render a LockedFeatureNotice panel — no leaf is hidden. */}
-      <SettingsTabNav groups={SESSION_TAB_GROUPS} active={tab} onSelect={switchTab} />
+      <SettingsTabNav groups={sessionTabGroups} active={tab} onSelect={switchTab} />
 
       {/* All settings feedback (success/error) flows through the global
           toast hub now (see ToastHost). The toast itself is the live
@@ -1095,23 +1105,23 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       <div className="settings-stack">
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Session</h4>
-          <span className="settings-group-desc">Read-only values fixed when the session was created.</span>
+          <h4>{t('panel.session.title')}</h4>
+          <span className="settings-group-desc">{t('panel.session.desc')}</span>
         </div>
-        <SettingsRow stack title="Session ID">
+        <SettingsRow stack title={t('panel.session.id')}>
           <HoverHint label={session.id} side="top">
             <div className="settings-readonly-value mono">{session.id}</div>
           </HoverHint>
         </SettingsRow>
-        <SettingsRow stack title="Provider" hint={providerDescription(session.provider)}>
+        <SettingsRow stack title={t('panel.session.provider')} hint={providerDescription(session.provider)}>
           <div className="settings-readonly-value">{providerLabel(session.provider)}</div>
         </SettingsRow>
-        <SettingsRow stack title="CWD">
+        <SettingsRow stack title={t('panel.session.cwd')}>
           <HoverHint label={session.cwd ?? '—'} side="top">
             <div className="settings-readonly-value mono">{session.cwd ?? '—'}</div>
           </HoverHint>
         </SettingsRow>
-        <SettingsRow stack title="Created">
+        <SettingsRow stack title={t('panel.session.created')}>
           <HoverHint label={new Date(session.createdAt).toLocaleString()} side="top">
             <div className="settings-readonly-value">{new Date(session.createdAt).toLocaleString()}</div>
           </HoverHint>
@@ -1120,16 +1130,16 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Live controls</h4>
-          <span className="settings-group-desc">Applied to this session. Some fields commit on blur.</span>
+          <h4>{t('panel.live.title')}</h4>
+          <span className="settings-group-desc">{t('panel.live.desc')}</span>
         </div>
-        <SettingsRow stack title={<label htmlFor={panelUid + '-title'}>Title</label>}>
+        <SettingsRow stack title={<label htmlFor={panelUid + '-title'}>{t('panel.live.titleField')}</label>}>
           <input
             id={panelUid + '-title'}
             ref={titleInputRef}
             className="input"
             value={titleDraft}
-            placeholder="(auto)"
+            placeholder={t('panel.live.autoPlaceholder')}
             onChange={(e) => setTitleDraft(e.target.value)}
             onBlur={() => void commitTitle()}
             onKeyDown={(e) => {
@@ -1154,8 +1164,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         <SessionProfileSelect session={session} onSessionUpdate={onSessionUpdate} />
         <SettingsRow
           stack
-          title={<label htmlFor={panelUid + '-model'}>Model</label>}
-          hint="Changes apply to the next assistant turn."
+          title={<label htmlFor={panelUid + '-model'}>{t('panel.live.model')}</label>}
+          hint={t('panel.live.modelHint')}
         >
           <select
             id={panelUid + '-model'}
@@ -1164,7 +1174,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             onChange={(e) => void changeModel(e.target.value)}
             disabled={busy || session.terminated}
           >
-            <option value="">(default)</option>
+            <option value="">{t('models.defaultOption')}</option>
             {modelOptions.models.map((m) => (
               <option key={m.id} value={m.id}>
                 {/* `||` not `??` — SDK has been observed to return
@@ -1179,10 +1189,9 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 
         <SettingsRow
           stack
-          title={<label htmlFor={panelUid + '-permission-mode'}>Permission mode</label>}
-          hint={<>Switches take effect on the very next tool call without needing to
-            restart the session. Every mode is enforced by the server's own{' '}
-            <code>canUseTool</code> callback.</>}
+          title={<label htmlFor={panelUid + '-permission-mode'}>{t('panel.live.permissionMode')}</label>}
+          hint={<>{t('panel.live.permissionHintPrefix')}{' '}
+            <code>{CAN_USE_TOOL_CALLBACK}</code> {t('panel.live.permissionHintSuffix')}</>}
         >
           <select
             id={panelUid + '-permission-mode'}
@@ -1201,8 +1210,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 
         <SettingsRow
           stack
-          title={<label htmlFor={panelUid + '-task-budget'}>Task budget (tokens)</label>}
-          hint="API-side budget the model paces itself against. Applies on the next spawn (auto-recovery resume / fork / clear) — the running session is not affected."
+          title={<label htmlFor={panelUid + '-task-budget'}>{t('panel.live.taskBudget')}</label>}
+          hint={t('panel.live.taskBudgetHint')}
         >
           <input
             id={panelUid + '-task-budget'}
@@ -1210,7 +1219,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             className="input"
             type="text"
             inputMode="numeric"
-            placeholder="(none)"
+            placeholder={t('panel.live.nonePlaceholder')}
             value={taskBudgetDraft}
             onChange={(e) => setTaskBudgetDraft(e.target.value)}
             onBlur={() => void commitTaskBudget()}
@@ -1230,32 +1239,31 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             disabled={busy || session.terminated}
           />
           <button className="btn btn-primary settings-apply-btn" onClick={applySettings} disabled={busy || session.terminated}>
-            Apply settings
+            {t('panel.live.apply')}
           </button>
         </div>
       </section>
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Memory</h4>
+          <h4>{t('panel.memory.title')}</h4>
           <span className="settings-group-desc">
             {/* A locked provider never unlocks on resume — the notice below
                 carries the explanation instead of the resume hint. */}
             {!memoryLocked && !session.running && !session.terminated
-              ? 'Resume the session to change memory settings.'
-              : 'Auto-memory directory and background consolidation for this session.'}
+              ? t('panel.memory.descResume')
+              : t('panel.memory.desc')}
           </span>
         </div>
         {memoryLocked && <LockedFeatureNotice />}
         <SettingsRow
-          title="Auto-memory"
-          hint={<>Lets Claude read from and write to this project's auto-memory directory; recalled
-            memories appear in the transcript.{' '}
+          title={t('panel.memory.autoTitle')}
+          hint={<>{t('panel.memory.autoHint')}{' '}
             {session.memory?.autoMemoryEnabled === undefined
-              ? 'Not set (following project default).'
+              ? t('panel.memory.notSetProject')
               : session.memory.autoMemoryEnabled
-                ? 'Enabled.'
-                : 'Disabled.'}
+                ? t('panel.memory.isEnabled')
+                : t('panel.memory.isDisabled')}
             {session.memory?.autoMemoryEnabled !== undefined && (
               <button
                 type="button"
@@ -1263,12 +1271,12 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                 disabled={memoryDisabled}
                 onClick={() => void changeMemory({ autoMemoryEnabled: null })}
               >
-                Reset (use default)
+                {t('panel.memory.resetDefault')}
               </button>
             )}</>}
         >
           <Switch
-            label="Auto-memory"
+            label={t('panel.memory.autoTitle')}
             checked={session.memory?.autoMemoryEnabled === true}
             disabled={memoryDisabled}
             onChange={(next) => void changeMemory({ autoMemoryEnabled: next })}
@@ -1277,9 +1285,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 
         <SettingsRow
           stack
-          title={<label htmlFor={panelUid + '-memory-dir'}>Memory directory</label>}
-          hint={<>Overrides the default memory directory (supports <code>~/</code>). Ignored when pinned
-            in project settings. Clearing the field restores the default.
+          title={<label htmlFor={panelUid + '-memory-dir'}>{t('panel.memory.dirTitle')}</label>}
+          hint={<>{t('panel.memory.dirHintPrefix')} <code>{TILDE_HOME_DIR}</code>{t('panel.memory.dirHintSuffix')}
             {session.memory?.autoMemoryDirectory !== undefined && (
               <button
                 type="button"
@@ -1287,7 +1294,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                 disabled={memoryDisabled}
                 onClick={() => void changeMemory({ autoMemoryDirectory: null })}
               >
-                Reset (use default)
+                {t('panel.memory.resetDefault')}
               </button>
             )}</>}
         >
@@ -1295,21 +1302,20 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             id={panelUid + '-memory-dir'}
             type="text"
             className="input"
-            placeholder="<projects dir>/<this project>/memory/ (default)"
+            placeholder={MEMORY_DIR_PLACEHOLDER}
             disabled={memoryDisabled}
             {...memoryDir.inputProps}
           />
         </SettingsRow>
 
         <SettingsRow
-          title="Background memory consolidation"
-          hint={<>Auto-dream: consolidates accumulated memories in the background so recall stays
-            relevant.{' '}
+          title={t('panel.memory.dreamTitle')}
+          hint={<>{t('panel.memory.dreamHint')}{' '}
             {session.memory?.autoDreamEnabled === undefined
-              ? 'Not set (following server default).'
+              ? t('panel.memory.notSetServer')
               : session.memory.autoDreamEnabled
-                ? 'Enabled.'
-                : 'Disabled.'}
+                ? t('panel.memory.isEnabled')
+                : t('panel.memory.isDisabled')}
             {session.memory?.autoDreamEnabled !== undefined && (
               <button
                 type="button"
@@ -1317,12 +1323,12 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                 disabled={memoryDisabled}
                 onClick={() => void changeMemory({ autoDreamEnabled: null })}
               >
-                Reset (use default)
+                {t('panel.memory.resetDefault')}
               </button>
             )}</>}
         >
           <Switch
-            label="Background memory consolidation"
+            label={t('panel.memory.dreamTitle')}
             checked={session.memory?.autoDreamEnabled === true}
             disabled={memoryDisabled}
             onChange={(next) => void changeMemory({ autoDreamEnabled: next })}
@@ -1344,22 +1350,22 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       <div className="settings-stack">
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Display</h4>
+          <h4>{t('panel.display.title')}</h4>
           <span className="settings-group-desc">
-            Per-session overrides of the global defaults. Reset restores inheritance.
+            {t('panel.display.desc')}
           </span>
         </div>
         {/* The switch reflects the EFFECTIVE value (session override ??
             global); toggling writes a per-session override. "Reset" clears
             the override so the session re-inherits the global default live. */}
         <SettingsRow
-          title="Show pinned “current question” header"
-          hint={<>Pins the user message of the turn in view at the top of the chat
-            when it scrolls out of sight, so you keep context while reading a
-            long reply.{' '}
+          title={t('display.pinnedTitle')}
+          hint={<> {t('display.pinnedHint')}{' '}
             {session.showPinnedUserMessage === undefined
-              ? `Inheriting global (${globalPrefs.showPinnedUserMessage ? 'ON' : 'OFF'}).`
-              : 'Session override.'}
+              ? t('panel.display.inheritingGlobal', {
+                state: globalPrefs.showPinnedUserMessage ? t('state.on') : t('state.off'),
+              })
+              : t('panel.display.override')}
             {session.showPinnedUserMessage !== undefined && (
               <button
                 type="button"
@@ -1367,12 +1373,12 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                 disabled={busy || session.terminated}
                 onClick={() => void changePref({ showPinnedUserMessage: null })}
               >
-                Reset (inherit global)
+                {t('panel.display.resetInherit')}
               </button>
             )}</>}
         >
           <Switch
-            label="Show pinned current question header"
+            label={t('panel.display.pinnedTitle')}
             checked={effShowPinned}
             disabled={busy || session.terminated}
             onChange={(next) => void changePref({ showPinnedUserMessage: next })}
@@ -1380,12 +1386,13 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         </SettingsRow>
 
         <SettingsRow
-          title="Auto-generate session recap"
-          hint={<>Automatically produces a session summary after the conversation has
-            been idle. Manual recap (Alt+R) still works when this is off.{' '}
+          title={t('display.recapTitle')}
+          hint={<> {t('display.recapHint')}{' '}
             {session.autoRecap === undefined
-              ? `Inheriting global (${globalPrefs.autoRecap ? 'ON' : 'OFF'}).`
-              : 'Session override.'}
+              ? t('panel.display.inheritingGlobal', {
+                state: globalPrefs.autoRecap ? t('state.on') : t('state.off'),
+              })
+              : t('panel.display.override')}
             {session.autoRecap !== undefined && (
               <button
                 type="button"
@@ -1393,12 +1400,12 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                 disabled={busy || session.terminated}
                 onClick={() => void changePref({ autoRecap: null })}
               >
-                Reset (inherit global)
+                {t('panel.display.resetInherit')}
               </button>
             )}</>}
         >
           <Switch
-            label="Auto-generate session recap"
+            label={t('display.recapTitle')}
             checked={effAutoRecap}
             disabled={busy || session.terminated}
             onChange={(next) => void changePref({ autoRecap: next })}
@@ -1406,13 +1413,13 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         </SettingsRow>
 
         <SettingsRow
-          title="Use collapsible transcript cards"
-          hint={<>Folds consecutive tool calls in this transcript into
-            collapsible group cards.
-            When off, every row renders on its own.{' '}
+          title={t('display.cardsTitle')}
+          hint={<> {t('display.cardsHint')}{' '}
             {session.toolGroupCards === undefined
-              ? `Inheriting global (${globalPrefs.toolGroupCards ? 'ON' : 'OFF'}).`
-              : 'Session override.'}
+              ? t('panel.display.inheritingGlobal', {
+                state: globalPrefs.toolGroupCards ? t('state.on') : t('state.off'),
+              })
+              : t('panel.display.override')}
             {session.toolGroupCards !== undefined && (
               <button
                 type="button"
@@ -1420,12 +1427,12 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                 disabled={busy || session.terminated}
                 onClick={() => void changePref({ toolGroupCards: null })}
               >
-                Reset (inherit global)
+                {t('panel.display.resetInherit')}
               </button>
             )}</>}
         >
           <Switch
-            label="Use collapsible transcript cards"
+            label={t('display.cardsTitle')}
             checked={effToolGroupCards}
             disabled={busy || session.terminated}
             onChange={(next) => void changePref({ toolGroupCards: next })}
@@ -1439,13 +1446,13 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         {effToolGroupCards && (
           <SettingsRow
             rowClassName="settings-row-sub"
-            title="Auto-expand running groups"
-            hint={<>A group holding a running tool or subagent opens automatically and
-              stays open until the turn ends. When off, running groups stay folded —
-              the header keeps its running badge, and clicking one still opens it.{' '}
+            title={t('display.expandTitle')}
+            hint={<> {t('display.expandHint')}{' '}
               {session.autoExpandRunningGroups === undefined
-                ? `Inheriting global (${globalPrefs.autoExpandRunningGroups ? 'ON' : 'OFF'}).`
-                : 'Session override.'}
+                ? t('panel.display.inheritingGlobal', {
+                  state: globalPrefs.autoExpandRunningGroups ? t('state.on') : t('state.off'),
+                })
+                : t('panel.display.override')}
               {session.autoExpandRunningGroups !== undefined && (
                 <button
                   type="button"
@@ -1453,12 +1460,12 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                   disabled={busy || session.terminated}
                   onClick={() => void changePref({ autoExpandRunningGroups: null })}
                 >
-                  Reset (inherit global)
+                  {t('panel.display.resetInherit')}
                 </button>
               )}</>}
           >
             <Switch
-              label="Auto-expand running groups"
+              label={t('display.expandTitle')}
               checked={effAutoExpandRunningGroups}
               disabled={busy || session.terminated}
               onChange={(next) => void changePref({ autoExpandRunningGroups: next })}
@@ -1474,8 +1481,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       <div className="settings-stack">
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Context usage</h4>
-          <span className="settings-group-desc">Live usage of this session's context window.</span>
+          <h4>{t('panel.context.title')}</h4>
+          <span className="settings-group-desc">{t('panel.context.desc')}</span>
         </div>
         <div className="settings-group-body">
           {/* ContextBar runs off the WS-pushed lite usage — paints instantly,
@@ -1485,25 +1492,20 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           <ContextBar usage={usage} />
           <span className="hint">
             {usage?.autoCompactEnabled === false
-              ? 'Auto-compact is off for this session (CLI-reported).'
-              : 'The marker shows when the conversation auto-compacts.'}
+              ? t('panel.context.autoCompactOff')
+              : t('panel.context.autoCompactMarker')}
           </span>
           <span className="hint">
-            Set the auto-compact window on the New session form, or mid-session
-            with the CLI's /autocompact command.
+            {t('panel.context.autoCompactWhere')}
           </span>
         </div>
       </section>
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Context composition</h4>
+          <h4>{t('panel.context.compositionTitle')}</h4>
           <span className="settings-group-desc">
-            Each turn sends the model the whole window: the system prompt
-            (CLAUDE.md, environment info, tool schemas for built-in and MCP
-            tools), discovered skills and agent definitions, memory files,
-            and the conversation so far. The SDK keeps a buffer at the top of
-            the window for auto-compact; whatever is left is free space.
+            {t('panel.context.compositionDesc')}
           </span>
         </div>
         <div className="settings-group-body">
@@ -1519,21 +1521,24 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             onRetry={loadDetailedUsage}
           />
           {!session.running && !session.terminated && (
-            <span className="hint">Resume the session to load the context breakdown.</span>
+            <span className="hint">{t('panel.context.resumeHint')}</span>
           )}
         </div>
       </section>
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Details</h4>
-          <span className="settings-group-desc">Per-agent token cost and the raw usage payload.</span>
+          <h4>{t('panel.context.detailsTitle')}</h4>
+          <span className="settings-group-desc">{t('panel.context.detailsDesc')}</span>
         </div>
         <div className="settings-group-body">
           {usage?.agents && (
             <AnimatedDetails
               className="settings-detail"
-              summary={`Agents: ${usage.agents.agents?.length ?? 0}, ${formatTokens(usage.agents.tokenCount)}`}
+              summary={t('panel.context.agentsSummary', {
+                count: usage.agents.agents?.length ?? 0,
+                tokens: formatTokens(usage.agents.tokenCount),
+              })}
             >
               <div className="settings-detail-body">
                 {usage.agents.agents?.map((a, i) => (
@@ -1552,13 +1557,15 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           <AnimatedDetails
             className="settings-detail"
             onOpenChange={(nextOpen) => { if (nextOpen) loadDetailedUsage() }}
-            summary={`Detailed breakdown${!detailedUsage && loadingUsage ? ' (loading...)' : ''}`}
+            summary={!detailedUsage && loadingUsage
+              ? t('panel.context.detailedLoading')
+              : t('panel.context.detailed')}
           >
             <pre className="tool-input settings-raw-pre">
               {detailedUsage
                 ? formatJson(detailedUsage)
                 : loadingUsage
-                  ? 'Loading...'
+                  ? t('state.loading')
                   : usage
                     ? formatJson(usage)
                     : '-'}
@@ -1573,11 +1580,9 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       <div className="settings-stack">
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Skill policy</h4>
+          <h4>{t('panel.skills.policyTitle')}</h4>
           <span className="settings-group-desc">
-            Override the global skill loading policy for just this session.
-            RAM-only — resets to inherit when the session is resumed or the
-            server restarts.
+            {t('panel.skills.policyDesc')}
           </span>
         </div>
         <div className="settings-group-body">
@@ -1591,15 +1596,19 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Loaded skills</h4>
-          <span className="settings-group-desc">Token cost of the skills loaded into this session.</span>
+          <h4>{t('panel.skills.loadedTitle')}</h4>
+          <span className="settings-group-desc">{t('panel.skills.loadedDesc')}</span>
         </div>
         <div className="settings-group-body">
           {usage?.skills && (
             <div className="settings-skill-reload-row">
               <AnimatedDetails
                 className="settings-detail"
-                summary={`Skills: ${usage.skills.includedSkills}/${usage.skills.totalSkills} loaded, ${formatTokens(usage.skills.tokenCount)}`}
+                summary={t('panel.skills.summary', {
+                  loaded: usage.skills.includedSkills,
+                  total: usage.skills.totalSkills,
+                  tokens: formatTokens(usage.skills.tokenCount),
+                })}
               >
                 <div className="settings-detail-body">
                   <LoadedSkillsRows
@@ -1613,7 +1622,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                   session id, not liveness), but the reload POST would 410 and
                   the follow-up refetch could never run. */}
               <button className="btn btn-sm" onClick={reloadSkills} disabled={busy || session.terminated || !session.running || reloadingSkills || loadingUsage}>
-                {reloadingSkills ? <IconLoader size={12} className="settings-card-spin" /> : 'Reload skills'}
+                {reloadingSkills ? <IconLoader size={12} className="settings-card-spin" /> : t('panel.skills.reload')}
               </button>
             </div>
           )}
@@ -1623,20 +1632,20 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
               failed refresh must stay visible even while stale rows render,
               but not double up with the loading hint during a retry. */}
           {!session.running && !session.terminated && (
-            <span className="hint">Resume the session to load the skill token breakdown.</span>
+            <span className="hint">{t('panel.skills.resumeHint')}</span>
           )}
           {/* Shown for BOTH the initial load and a reload-triggered refetch —
               gating it on !usage?.skills would leave a refresh spinning with
               stale rows and no visible reason for the disabled button. */}
           {session.running && loadingUsage && (
-            <span className="hint">Loading skill breakdown…</span>
+            <span className="hint">{t('panel.skills.loading')}</span>
           )}
           {session.running && usageError && !loadingUsage && (
             <span className="hint">
               {usage?.skills
-                ? "Couldn't refresh the skill token breakdown — showing last known numbers. "
-                : "Couldn't load the skill token breakdown — "}
-              <button type="button" className="settings-reset-link" onClick={loadDetailedUsage}>retry</button>
+                ? t('panel.skills.refreshFailed') + ' '
+                : t('panel.skills.loadFailed') + ' '}
+              <button type="button" className="settings-reset-link" onClick={loadDetailedUsage}>{t('panel.skills.retryLink')}</button>
             </span>
           )}
         </div>
@@ -1666,14 +1675,14 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       <section className="settings-group">
         <div className="settings-group-head">
           <div className="settings-group-head-row">
-            <h4>Plugins</h4>
+            <h4>{t('panel.plugins.title')}</h4>
             <div className="settings-section-head-actions">
               <button className="btn btn-sm" onClick={reloadPlugins} disabled={busy || session.terminated || reloadingPlugins}>
-                {reloadingPlugins ? <IconLoader size={12} className="settings-card-spin" /> : 'Reload plugins'}
+                {reloadingPlugins ? <IconLoader size={12} className="settings-card-spin" /> : t('panel.plugins.reload')}
               </button>
             </div>
           </div>
-          <span className="settings-group-desc">Skills and agents bundled by the plugins connected to this session.</span>
+          <span className="settings-group-desc">{t('panel.plugins.desc')}</span>
         </div>
         <div className="settings-group-body settings-carded-group-body">
           {/* Plugin load failures the CLI reported on this session's latest
@@ -1694,12 +1703,12 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             </div>
           )}
           {pluginGroups.length === 0 && !commands.length && (
-            <div className="settings-note">No plugins loaded</div>
+            <div className="settings-note">{t('panel.plugins.none')}</div>
           )}
           {pluginGroups.map(([key, group]) => (
             <PluginCard
               key={key}
-              name={key === '__builtin__' ? 'Built-in' : key}
+              name={key === '__builtin__' ? BUILTIN_PLUGIN_NAME : key}
               plugin={group.plugin}
               commands={group.commands}
               agents={group.agents}
@@ -1714,14 +1723,14 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       <section className="settings-group">
         <div className="settings-group-head">
           <div className="settings-group-head-row">
-            <h4>Marketplace</h4>
+            <h4>{t('panel.marketplaceTitle')}</h4>
             <div className="settings-section-head-actions">
               <button className="btn btn-sm" onClick={() => setShowMarketplace(true)}>
-                Browse plugins
+                {t('panel.browsePlugins')}
               </button>
             </div>
           </div>
-          <span className="settings-group-desc">Browse and install plugins from registered marketplaces.</span>
+          <span className="settings-group-desc">{t('panel.marketplaceDesc')}</span>
         </div>
       </section>
       </div>
@@ -1738,13 +1747,13 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       {tab === 'mcp' && (
       <div className="settings-stack">
         <div className="settings-tab-head">
-          <h4>MCP servers</h4>
+          <h4>{t('panel.mcp.title')}</h4>
           <div className="settings-section-head-actions">
             <button
               className="btn btn-sm"
               onClick={() => { setMcpInstallerEdit(undefined); setShowMcpInstaller(true) }}
             >
-              Manage
+              {t('panel.mcp.manage')}
             </button>
           </div>
         </div>
@@ -1759,9 +1768,9 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         {firstPartyTools.length > 0 && (
           <section className="settings-group">
             <div className="settings-group-head">
-              <h4>Built-in tools</h4>
+              <h4>{t('panel.mcp.builtinTitle')}</h4>
               <span className="settings-group-desc">
-                Ships with claude-react-web — runs in-process; toggles apply to this session.
+                {t('panel.mcp.builtinDesc', { product: CLAUDE_REACT_WEB_NAME })}
               </span>
             </div>
             <div className="settings-group-body settings-carded-group-body">
@@ -1790,7 +1799,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           </section>
         )}
         {(!globalNamesSettled || (mcpStatusLoading && effectiveMcpWithOverride.length === 0)) && <Skeleton rows={2} />}
-        {globalNamesSettled && !mcpStatusLoading && effectiveMcpWithOverride.length === 0 && <EmptyState icon={<IconTerminal size={16} />} title="No MCP servers" />}
+        {globalNamesSettled && !mcpStatusLoading && effectiveMcpWithOverride.length === 0 && <EmptyState icon={<IconTerminal size={16} />} title={t('panel.mcp.noServers')} />}
         {globalNamesSettled && !globalNamesError && mcpBoxes.filter((box) => box.servers.length > 0).map((box) => (
           <section className="settings-group" key={box.title}>
             <div className="settings-group-head">
@@ -1818,9 +1827,9 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         {globalNamesSettled && globalNamesError && effectiveMcpWithOverride.length > 0 && (
           <section className="settings-group">
             <div className="settings-group-head">
-              <h4>All servers</h4>
+              <h4>{t('panel.mcp.allServers')}</h4>
               <span className="settings-group-desc">
-                Global config store unavailable — provenance unknown.
+                {t('panel.mcp.storeUnavailable')}
               </span>
             </div>
             <div className="settings-group-body settings-carded-group-body">
@@ -1846,8 +1855,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         {session.running && availableMcpNames.length > 0 && (
           <section className="settings-group">
             <div className="settings-group-head">
-              <h4>Available from global config</h4>
-              <span className="settings-group-desc">Enabled global servers not connected to this session.</span>
+              <h4>{t('panel.mcp.available')}</h4>
+              <span className="settings-group-desc">{t('panel.mcp.availableDesc')}</span>
             </div>
             <div className="settings-group-body settings-carded-group-body">
               {availableMcpNames.map((name) => (
@@ -1858,7 +1867,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
                     onClick={() => void addMcpServer(name)}
                     disabled={busy || session.terminated}
                   >
-                    Add
+                    {t('panel.mcp.add')}
                   </button>
                 </div>
               ))}
@@ -1909,7 +1918,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       <Overlay
         variant="marketplace"
         portal
-        ariaLabel="Plugin Marketplace"
+        ariaLabel={t('panel.marketplaceAria')}
         open={showMarketplace}
         onClose={() => setShowMarketplace(false)}
         trapFocus
@@ -1918,8 +1927,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         exitDurationMs={0}
       >
         <div className="modal-header">
-          <h3>Plugin Marketplace</h3>
-          <button className="btn btn-sm" onClick={() => setShowMarketplace(false)}>Close</button>
+          <h3>{t('panel.marketplaceHeading')}</h3>
+          <button className="btn btn-sm" onClick={() => setShowMarketplace(false)}>{t('action.close')}</button>
         </div>
         <div style={{ overflowY: 'auto', padding: 16 }}>
           <Suspense fallback={<Skeleton className="lazy-tab-loading" />}>
@@ -1957,6 +1966,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 // is an SDK identifier like 'userSettings' / 'syncedSkills', not a scope.
 
 function LoadedSkillsRows({ rows, cwd }: { rows: SkillFrontmatter[]; cwd?: string }) {
+  const t = useT('settingsPanel')
   const { skills: fsSkills, error: listError } = useSkillList(cwd)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const { preview, open: openRecord, close } = useSkillPreview(cwd)
@@ -2008,7 +2018,7 @@ function LoadedSkillsRows({ rows, cwd }: { rows: SkillFrontmatter[]; cwd?: strin
         )
       })}
       {listError && (
-        <span className="hint">Couldn't load the skill list — previews unavailable: {listError}</span>
+        <span className="hint">{t('panel.skills.listError', { error: listError })}</span>
       )}
       {previewError && <span className="hint">{previewError}</span>}
       <SkillPreviewModal skill={preview} onClose={close} />
@@ -2035,13 +2045,7 @@ function LoadedSkillsRows({ rows, cwd }: { rows: SkillFrontmatter[]; cwd?: strin
 
 type SessionSkillKind = 'inherit' | 'default' | 'all' | 'allowlist' | 'disabled'
 
-const SESSION_SKILL_OPTIONS: { kind: SessionSkillKind; title: string; desc: string }[] = [
-  { kind: 'inherit', title: 'Inherit (use global)', desc: 'Follow the server-wide policy from Settings → Skills.' },
-  { kind: 'default', title: 'SDK default', desc: 'Leave skill discovery to the SDK (name-only surfacing).' },
-  { kind: 'all', title: 'Enable all discovered skills', desc: 'Load every filesystem skill the SDK can discover.' },
-  { kind: 'allowlist', title: 'Enable selected skills only', desc: 'Load only the checked skill names.' },
-  { kind: 'disabled', title: 'Disable all skills', desc: 'Force every skill off for this session.' },
-]
+const SESSION_SKILL_OPTION_KINDS: SessionSkillKind[] = ['inherit', 'default', 'all', 'allowlist', 'disabled']
 
 function overrideToKind(override: SessionSkillOverride | undefined): SessionSkillKind {
   if (!override || override.kind === 'inherit') return 'inherit'
@@ -2065,6 +2069,7 @@ function SessionSkillPolicyCard({
   disabled: boolean
   onApply: (override: SessionSkillOverride) => Promise<void>
 }) {
+  const t = useT('settingsPanel')
   // The skill set + current global policy, scoped to session.cwd so
   // project-only skills surface in the allowlist for the right workspace.
   // Shared read via useSkillList (re-runs when cwd changes).
@@ -2122,20 +2127,20 @@ function SessionSkillPolicyCard({
   // the resolveEffectiveSkillPolicy logic used on the server (inherit ⇒
   // follow global; everything else ⇒ this session's pin).
   const effectiveHint = useMemo(() => {
-    if (kind === 'disabled') return 'Effective: all skills disabled for this session.'
+    if (kind === 'disabled') return t('panel.effective.disabled')
     if (kind === 'inherit') {
-      if (!globalPolicy) return 'Effective: inherit (loading global policy…)'
+      if (!globalPolicy) return t('panel.effective.inheritLoading')
       const m = globalPolicy.mode
-      if (m === 'allowlist') return `Effective: inherit → allowlist (${globalPolicy.enabledSkills.length} pinned globally).`
-      if (m === 'all') return 'Effective: inherit → all skills enabled globally.'
-      return 'Effective: inherit → SDK default (name-only).'
+      if (m === 'allowlist') return t('panel.effective.inheritAllowlist', { count: globalPolicy.enabledSkills.length })
+      if (m === 'all') return t('panel.effective.inheritAll')
+      return t('panel.effective.inheritDefault')
     }
     if (kind === 'allowlist') {
-      return `Effective: allowlist (${currentAllowlist.length} of ${skillNames.length}).`
+      return t('panel.effective.allowlist', { count: currentAllowlist.length, total: skillNames.length })
     }
-    if (kind === 'all') return 'Effective: all skills enabled for this session.'
-    return 'Effective: SDK default (name-only) for this session.'
-  }, [kind, globalPolicy, currentAllowlist, skillNames])
+    if (kind === 'all') return t('panel.effective.all')
+    return t('panel.effective.default')
+  }, [kind, globalPolicy, currentAllowlist, skillNames, t])
 
   return (
     // Plain wrapper — the Skills tab's .settings-group provides the card
@@ -2144,21 +2149,21 @@ function SessionSkillPolicyCard({
     // the global settings modal's Skills tab converted to groups too.
     <div>
       <div className="settings-skill-mode-grid">
-        {SESSION_SKILL_OPTIONS.map((option) => (
+        {SESSION_SKILL_OPTION_KINDS.map((option) => (
           <label
-            key={option.kind}
-            className={`settings-skill-mode-card${kind === option.kind ? ' active' : ''}`}
+            key={option}
+            className={`settings-skill-mode-card${kind === option ? ' active' : ''}`}
           >
             <input
               type="radio"
               name={`session-skill-${session.id}`}
-              checked={kind === option.kind}
+              checked={kind === option}
               disabled={disabled}
-              onChange={() => onPickKind(option.kind)}
+              onChange={() => onPickKind(option)}
             />
             <span>
-              <strong>{option.title}</strong>
-              <small>{option.desc}</small>
+              <strong>{t(`panel.skillOpt.${option}`)}</strong>
+              <small>{t(`panel.skillOpt.${option}Desc`)}</small>
             </span>
           </label>
         ))}
@@ -2166,10 +2171,10 @@ function SessionSkillPolicyCard({
       <span className="hint" style={{ display: 'block', marginTop: 8 }}>{effectiveHint}</span>
       {kind === 'allowlist' && (
         <div className="settings-skill-allowlist">
-          {!loaded && <div className="settings-empty-note">Loading skills…</div>}
-          {loaded && error && <div className="settings-empty-note">Couldn't load skills: {error}</div>}
+          {!loaded && <div className="settings-empty-note">{t('panel.skillPolicy.loading')}</div>}
+          {loaded && error && <div className="settings-empty-note">{t('panel.skillPolicy.loadError', { error })}</div>}
           {loaded && !error && skillNames.length === 0 && (
-            <EmptyState icon={<IconSparkles size={16} />} title="No skills discovered for this workspace" />
+            <EmptyState icon={<IconSparkles size={16} />} title={t('panel.skillPolicy.noneForWorkspace')} />
           )}
           {skillNames.map((name) => (
             <label
@@ -2226,9 +2231,10 @@ function PluginCard({
   )
   const [toggling, setToggling] = useState(false)
   const toast = useToast()
+  const t = useT('settingsPanel')
 
   const toggle = async () => {
-    if (!sessionId || name === 'Built-in' || toggling) return
+    if (!sessionId || name === BUILTIN_PLUGIN_NAME || toggling) return
     const next = !enabled
     // Optimistically flip the dot + label so the user sees the change
     // instantly — the SDK doesn't expose authoritative state to reconcile
@@ -2239,13 +2245,13 @@ function PluginCard({
       await api.post(`/sessions/${sessionId}/plugins/${encodeURIComponent(name)}/toggle`, { enabled: next })
     } catch (e) {
       setEnabled(!next) // rollback
-      toast.error(`Couldn't toggle plugin: ${(e as Error).message}`)
+      toast.error(t('panel.plugins.toggleFailed', { error: (e as Error).message }))
     } finally {
       setToggling(false)
     }
   }
 
-  const isBuiltin = name === 'Built-in'
+  const isBuiltin = name === BUILTIN_PLUGIN_NAME
   // Undefined subset = the session follows the marketplace toggle (its live
   // state is NOT observable client-side — the global ripple applies live
   // without materializing). A filled dot would claim on/off either way, so
@@ -2257,7 +2263,7 @@ function PluginCard({
     <div className="settings-card">
       <div className="settings-card-head">
         <HoverHint
-          label="Follows the marketplace enable state"
+          label={t('panel.plugins.followsMarketplace')}
           side="top"
           disabled={!followGlobal}
         >
@@ -2272,12 +2278,12 @@ function PluginCard({
           <span className="settings-card-badge">{plugin.source}</span>
         )}
         <span className="settings-card-meta">
-          {commands.length} skill{commands.length !== 1 ? 's' : ''}
-          {agents.length > 0 && `, ${agents.length} agent${agents.length !== 1 ? 's' : ''}`}
+          {commands.length} {t.plural('panel.plugins.skillSuffix', commands.length)}
+          {agents.length > 0 && `, ${agents.length} ${t.plural('panel.plugins.agentSuffix', agents.length)}`}
         </span>
         {!isBuiltin && sessionId && (
           toggling ? (
-            <span className="settings-card-pending" aria-label="updating">
+            <span className="settings-card-pending" aria-label={t('panel.updating')}>
               <IconLoader size={12} className="settings-card-spin" />
             </span>
           ) : (
@@ -2286,12 +2292,12 @@ function PluginCard({
               onClick={toggle}
               disabled={disabled}
             >
-              {enabled ? 'Disable' : 'Enable'}
+              {enabled ? t('panel.mcp.disable') : t('panel.mcp.enable')}
             </button>
           )
         )}
         {(commands.length > 0 || agents.length > 0) && (
-          <button className="btn btn-xs" onClick={() => setExpanded(!expanded)} aria-label={expanded ? 'Collapse' : 'Expand'} aria-expanded={expanded}>
+          <button className="btn btn-xs" onClick={() => setExpanded(!expanded)} aria-label={expanded ? t('panel.collapse') : t('panel.expand')} aria-expanded={expanded}>
             {expanded ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
           </button>
         )}
@@ -2302,7 +2308,7 @@ function PluginCard({
       <AnimatedCollapse open={expanded}>
         <div className="settings-card-body">
           {commands.length > 0 && (
-            <div className="settings-card-grouplabel">Skills</div>
+            <div className="settings-card-grouplabel">{t('tab.skills')}</div>
           )}
           {commands.map((cmd) => (
             <div key={cmd.name} className="settings-card-item">
@@ -2311,7 +2317,7 @@ function PluginCard({
             </div>
           ))}
           {agents.length > 0 && (
-            <div className="settings-card-grouplabel spaced">Agents</div>
+            <div className="settings-card-grouplabel spaced">{t('tab.agents')}</div>
           )}
           {agents.map((agent) => (
             <div key={agent.name} className="settings-card-item">
@@ -2341,12 +2347,15 @@ const STATUS_COLORS: Record<string, string> = {
  *  host-registered in-process server (`source: 'sdk'` — the same family as the
  *  first-party cards, so it shares their green tone). Null for a spawned or
  *  remote server, which carries no source marker. */
-function sourceBadgeOf(server: McpServerStatus): { className: string; text: string; title: string } | null {
+function sourceBadgeOf(
+  server: McpServerStatus,
+  t: TFunction<'settingsPanel'>,
+): { className: string; text: string; title: string } | null {
   if (server.source !== 'sdk') return null
   return {
     className: 'settings-card-badge built-in',
-    text: 'in-process',
-    title: 'Host-registered in-process server (definition source: sdk)',
+    text: t('panel.mcp.inProcess'),
+    title: t('panel.mcp.inProcessTitle'),
   }
 }
 
@@ -2373,6 +2382,7 @@ function FirstPartyStatusCard({
   onToggle: (enabled: boolean) => void
   onReset: () => void
 }) {
+  const t = useT('settingsPanel')
   const [toolsOpen, setToolsOpen] = useState(false)
   const inert = disabled || pending
   return (
@@ -2380,22 +2390,22 @@ function FirstPartyStatusCard({
       <div className="settings-card-head">
         <span className="settings-card-dot" style={{ '--dot': enabled ? 'var(--plugin-active)' : 'var(--plugin-inactive)' } as CSSProperties} />
         <span className="settings-card-name">{tool.name}</span>
-        <span className="settings-card-badge built-in">built-in</span>
+        <span className="settings-card-badge built-in">{t('panel.mcp.builtIn')}</span>
         {tool.tools.length > 0 && (
-          <span className="settings-card-meta">{tool.tools.length} tool{tool.tools.length !== 1 ? 's' : ''}</span>
+          <span className="settings-card-meta">{tool.tools.length} {t.plural('panel.plugins.toolSuffix', tool.tools.length)}</span>
         )}
         {pending ? (
-          <span className="settings-card-pending" aria-label="updating">
+          <span className="settings-card-pending" aria-label={t('panel.updating')}>
             <IconLoader size={12} className="settings-card-spin" />
           </span>
         ) : (
-          <HoverHint label={enabled ? 'Disable' : 'Enable'} side="top">
+          <HoverHint label={enabled ? t('panel.mcp.disable') : t('panel.mcp.enable')} side="top">
             <button
               className="btn btn-xs"
               onClick={() => onToggle(!enabled)}
               disabled={inert}
             >
-              {enabled ? 'Disable' : 'Enable'}
+              {enabled ? t('panel.mcp.disable') : t('panel.mcp.enable')}
             </button>
           </HoverHint>
         )}
@@ -2403,7 +2413,7 @@ function FirstPartyStatusCard({
           <button
             className="btn btn-xs"
             onClick={() => setToolsOpen(!toolsOpen)}
-            aria-label={toolsOpen ? 'Collapse' : 'Expand'}
+            aria-label={toolsOpen ? t('panel.collapse') : t('panel.expand')}
             aria-expanded={toolsOpen}
           >
             {toolsOpen ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
@@ -2411,12 +2421,12 @@ function FirstPartyStatusCard({
         )}
       </div>
       {tool.description && <div className="settings-card-note">{tool.description}</div>}
-      {tool.error !== undefined && <div className="settings-first-party-error">{tool.error || 'Registration failed'}</div>}
-      {!tool.hasCwd && tool.requiresCwd && <div className="settings-card-note">No session working directory — not injected.</div>}
+      {tool.error !== undefined && <div className="settings-first-party-error">{tool.error || t('panel.mcp.registrationFailed')}</div>}
+      {!tool.hasCwd && tool.requiresCwd && <div className="settings-card-note">{t('panel.mcp.noCwd')}</div>}
       {hasOverride && (
         <div className="settings-card-note">
           <button type="button" className="settings-reset-link" disabled={inert} onClick={onReset}>
-            Reset (inherit global)
+            {t('panel.display.resetInherit')}
           </button>
         </div>
       )}
@@ -2441,6 +2451,7 @@ function FirstPartyStatusCard({
  *     endpoint URL (http/sse) — since running it in a terminal is how the
  *     real cause (npm E401, crash on boot, unreachable host …) shows. */
 function McpFailedPanel({ error, config }: { error: string; config?: unknown }) {
+  const t = useT('settingsPanel')
   const info = classifyControlError(error)
   const diag = mcpDiagnostic(config)
   return (
@@ -2452,12 +2463,12 @@ function McpFailedPanel({ error, config }: { error: string; config?: unknown }) 
         <>
           <div className="settings-mcp-diagnostic">
             <code>{diag.value}</code>
-            <CopyButton getValue={() => diag.value} label="Copy" />
+            <CopyButton getValue={() => diag.value} label={t('panel.mcp.copy')} />
           </div>
           <div className="settings-mcp-diagnostic-hint">
             {diag.kind === 'command'
-              ? 'Run it in a terminal to see the actual error.'
-              : 'Check that this endpoint is reachable and its token is valid.'}
+              ? t('panel.mcp.runInTerminal')
+              : t('panel.mcp.checkEndpoint')}
           </div>
         </>
       )}
@@ -2485,8 +2496,9 @@ export function McpServerCard({
   pending: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
+  const t = useT('settingsPanel')
   const color = STATUS_COLORS[server.status] ?? 'var(--fg-muted)'
-  const sourceBadge = sourceBadgeOf(server)
+  const sourceBadge = sourceBadgeOf(server, t)
   // Allow reconnecting any server that isn't disabled — even a healthy
   // `connected` one, since users sometimes need to force a refresh (e.g. the
   // upstream server changed its tool set). Disabled servers use Enable instead.
@@ -2502,8 +2514,8 @@ export function McpServerCard({
         <span className="settings-card-name">
           {server.name}
           {isGlobal && (
-            <HoverHint label="From the global MCP config library" side="top">
-              <span className="settings-card-badge global">global</span>
+            <HoverHint label={t('panel.mcp.globalBadgeHint')} side="top">
+              <span className="settings-card-badge global">{t('panel.mcp.globalBadge')}</span>
             </HoverHint>
           )}
           {sourceBadge && (
@@ -2516,17 +2528,17 @@ export function McpServerCard({
             // only come from a session-inline injection (dynamic set or an
             // agent definition's inline servers). By-elimination, but a
             // deterministic bucket — see the partition memo above.
-            <HoverHint label="Injected for this session only — not persisted" side="top">
-              <span className="settings-card-badge session">session</span>
+            <HoverHint label={t('panel.mcp.sessionBadgeHint')} side="top">
+              <span className="settings-card-badge session">{t('panel.mcp.sessionBadge')}</span>
             </HoverHint>
           )}
         </span>
         {server.tools && (
-          <span className="settings-card-meta">{server.tools.length} tool{server.tools.length !== 1 ? 's' : ''}</span>
+          <span className="settings-card-meta">{server.tools.length} {t.plural('panel.plugins.toolSuffix', server.tools.length)}</span>
         )}
         {canReconnect && (
           <button className="btn btn-xs" onClick={() => onReconnect(server.name)} disabled={inert}>
-            Reconnect
+            {t('panel.mcp.reconnect')}
           </button>
         )}
         {pending ? (
@@ -2534,25 +2546,25 @@ export function McpServerCard({
           // and show a spinner. Re-rendering the *other* button (status flips
           // optimistically) would be confusing — e.g. clicking Disable then
           // seeing a spinning Enable. A dedicated spinner avoids that ambiguity.
-          <span className="settings-card-pending" aria-label="updating">
+          <span className="settings-card-pending" aria-label={t('panel.updating')}>
             <IconLoader size={12} className="settings-card-spin" />
           </span>
         ) : (
           <>
             {canDisable && (
               <button className="btn btn-xs" onClick={() => onToggle(server.name, false)} disabled={inert}>
-                Disable
+                {t('panel.mcp.disable')}
               </button>
             )}
             {canEnable && (
               <button className="btn btn-xs" onClick={() => onToggle(server.name, true)} disabled={inert}>
-                Enable
+                {t('panel.mcp.enable')}
               </button>
             )}
           </>
         )}
         {server.tools && server.tools.length > 0 && (
-          <button className="btn btn-xs" onClick={() => setExpanded(!expanded)} aria-label={expanded ? 'Collapse' : 'Expand'} aria-expanded={expanded}>
+          <button className="btn btn-xs" onClick={() => setExpanded(!expanded)} aria-label={expanded ? t('panel.collapse') : t('panel.expand')} aria-expanded={expanded}>
             {expanded ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
           </button>
         )}
@@ -2564,7 +2576,7 @@ export function McpServerCard({
       )}
       {server.status === 'needs-auth' && (
         <div className="settings-card-desc">
-          Authorization required — clicking Reconnect opens an authorization prompt in the chat panel.
+          {t('panel.mcp.authorizationRequired')}
         </div>
       )}
       <AnimatedCollapse open={expanded && !!server.tools}>
