@@ -31,10 +31,23 @@ differ:
 - **Read failure** → `log.warn` and keep the previous snapshot; never throws into
   the user turn.
 
-Rejected alternatives: a durable message-tail carrier of the index (the 11-28
-spec's D2 sketch; it needs a new injection path and no message-tail segment
-exists in the native core), and a supplement delta (two sources of truth for the
-index, noisy in the transcript).
+## Alternatives considered
+
+- A durable message-tail carrier of the index (the 11-28 spec's D2 sketch) —
+  rejected: it needs a new injection path and no message-tail segment exists in
+  the native core.
+- A supplement delta alongside the full index — rejected: two sources of truth
+  for the index make the transcript noisy and drift-prone.
+
+## Consequences
+
+- One extra bounded `MEMORY.md` read per main user turn. The snapshot object is
+  reused when bytes are unchanged, so the rendered system prefix stays
+  byte-identical and prompt cache survives.
+- A changed index costs one prompt-cache miss on the next request; accepted
+  because a memory write is a low-frequency, user-visible learning moment.
+- A failed read leaves the previous snapshot active, so the turn degrades to the
+  last known index instead of failing or silently dropping memory context.
 
 ## Files
 
