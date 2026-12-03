@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import { getAppPluginRowStatus } from '../../utils/app-plugin-status'
 import { HoverHint } from '../HoverHint'
@@ -10,6 +11,7 @@ export function PluginCard({
   plugin,
   busy,
   applying,
+  highlighted = false,
   onOpen,
   onToggleEnabled,
   onRequestRemove,
@@ -17,6 +19,7 @@ export function PluginCard({
   plugin: AppPluginClientInfo
   busy: boolean
   applying: boolean
+  highlighted?: boolean
   onOpen: () => void
   onToggleEnabled: (enabled: boolean) => void
   onRequestRemove: () => void
@@ -24,10 +27,16 @@ export function PluginCard({
   const bundled = plugin.bundled === true
   const status = getAppPluginRowStatus(plugin)
   const toggleLabel = plugin.enabled ? `Disable ${plugin.name}` : `Enable ${plugin.name}`
+  const titleRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (highlighted) titleRef.current?.focus()
+  }, [highlighted])
 
   const title = (
     <button
       type="button"
+      ref={titleRef}
       className="app-plugins-row-toggle"
       onClick={onOpen}
       aria-label={`Open ${plugin.name}`}
@@ -42,7 +51,10 @@ export function PluginCard({
   )
 
   return (
-    <li className={`app-plugins-row${!plugin.compatible ? ' app-plugins-row-error' : ''}`}>
+    <li
+      className={`app-plugins-row${!plugin.compatible ? ' app-plugins-row-error' : ''}${highlighted ? ' app-plugins-row-highlight' : ''}`}
+      data-plugin-id={plugin.id}
+    >
       <div className="app-plugins-card">
         <span className="app-plugins-card-icon" aria-hidden="true"><IconLayers size={18} /></span>
         <div className="app-plugins-card-main">

@@ -53,7 +53,7 @@ function mockDefaults(updates: AppPluginMarketplaceUpdateStatus[] = [{ id: 'mp1'
     if (url === '/app-plugins/marketplaces/mp1/plugins') {
       return Promise.resolve({
         plugins: [
-          { name: 'plugA', dir: 'plugA', version: '2.0', installed: true, installedVersion: '1.0' },
+          { name: 'plugA', dir: 'plugA', version: '2.0', description: 'Demo plugin', installed: true, installedVersion: '1.0' },
         ],
       })
     }
@@ -553,5 +553,42 @@ describe('AppPluginMarketplaceSection add marketplace', () => {
       (c) => c[0] === '/app-plugins/marketplaces',
     )
     expect(listGets).toHaveLength(1)
+  })
+})
+
+describe('AppPluginMarketplaceSection Discover cards', () => {
+  beforeEach(() => { vi.clearAllMocks(); mockDefaults() })
+
+  it('renders catalog plugins with the shared plugin-card language', async () => {
+    const { container } = render(<AppPluginMarketplaceSection />)
+    await waitFor(() => expect(rowOf(container, 'MP mp1')).toBeDefined())
+    fireEvent.click(rowOf(container, 'MP mp1')!.querySelector('.app-plugins-row-toggle')!)
+
+    await waitFor(() => {
+      expect(container.querySelector('.app-plugins-mp-plugins .app-plugins-card-icon')).not.toBeNull()
+    })
+    const card = Array.from(container.querySelectorAll('.app-plugins-mp-plugins .app-plugins-row')).find(
+      (row) => row.querySelector('.app-plugins-name')?.textContent === 'plugA',
+    )
+    expect(card).toBeDefined()
+    expect(card?.querySelector('.app-plugins-desc')).not.toBeNull()
+    expect(card?.querySelectorAll('.status-badge').length).toBeGreaterThan(0)
+  })
+
+  it('surfaces an install failure inside the open marketplace row', async () => {
+    ;(api.post as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
+      if (url === '/app-plugins/marketplaces/check-updates') return { ok: true, updates: [] }
+      if (url.endsWith('/plugins/plugA/install')) throw new Error('permission denied')
+      return {}
+    })
+    const { container, findByRole } = render(<AppPluginMarketplaceSection />)
+    await waitFor(() => expect(rowOf(container, 'MP mp1')).toBeDefined())
+    fireEvent.click(rowOf(container, 'MP mp1')!.querySelector('.app-plugins-row-toggle')!)
+
+    const update = await findByRole('button', { name: 'Update plugA' })
+    fireEvent.click(update)
+    await waitFor(() =>
+      expect(container.textContent).toContain('Install failed: permission denied'),
+    )
   })
 })

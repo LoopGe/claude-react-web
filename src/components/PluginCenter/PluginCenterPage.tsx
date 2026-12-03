@@ -4,7 +4,7 @@
 // detail), Discover (marketplace catalog) and Tool servers. Mutations stay
 // here so the list and detail share one busy/error/uninstall flow; each detail
 // section saves itself, with no page-level save footer.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Overlay } from '../Overlay'
 import { IconPlus, IconRefresh, IconX } from '../icons/ToolIcons'
 import { AppPluginMarketplaceSection } from '../AppPluginMarketplaceSection'
@@ -20,6 +20,13 @@ import { useToolServerDiagnostics } from './tool-server-diagnostics'
 
 type Pane = 'installed' | 'discover' | 'toolServers'
 
+const PANE_ORDER: Pane[] = ['installed', 'discover', 'toolServers']
+const PANE_LABEL: Record<Pane, string> = {
+  installed: 'Installed',
+  discover: 'Discover',
+  toolServers: 'Tool servers',
+}
+
 export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   open: boolean
   onClose: () => void
@@ -34,9 +41,15 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   const [addOpen, setAddOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [pendingRemove, setPendingRemove] = useState<AppPluginClientInfo | null>(null)
+  const [highlightId, setHighlightId] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const listScrollTop = useRef(0)
   const restoreListScroll = useRef(false)
+  const tabRefs = useRef<Record<Pane, HTMLButtonElement | null>>({
+    installed: null,
+    discover: null,
+    toolServers: null,
+  })
 
   // The plugin can disappear from the WS snapshot while its detail is open
   // (uninstalled elsewhere / refresh). `selectedPlugin` then resolves to null
@@ -54,16 +67,42 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
     }
   }, [selectedPluginId])
 
+  useEffect(() => {
+    if (!highlightId) return
+    const timer = setTimeout(() => setHighlightId(null), 2800)
+    return () => clearTimeout(timer)
+  }, [highlightId])
+
   const selectPane = (next: Pane) => {
     setPane(next)
     setSelectedPluginId(null)
     setError(null)
+    setHighlightId(null)
     if (bodyRef.current) bodyRef.current.scrollTop = 0
+  }
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: Pane) => {
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (PANE_ORDER.indexOf(current) + 1) % PANE_ORDER.length
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (PANE_ORDER.indexOf(current) - 1 + PANE_ORDER.length) % PANE_ORDER.length
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = PANE_ORDER.length - 1
+    }
+    if (nextIndex === null) return
+    event.preventDefault()
+    const next = PANE_ORDER[nextIndex]
+    selectPane(next)
+    tabRefs.current[next]?.focus()
   }
 
   const openPlugin = (id: string) => {
     listScrollTop.current = bodyRef.current?.scrollTop ?? 0
     setSelectedPluginId(id)
+    setHighlightId(null)
     setError(null)
   }
 
@@ -82,6 +121,21 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
       setError((e as Error).message)
     } finally {
       setRefreshing(false)
+    }
+  }
+
+  const installCompleted = async (result: { id: string; version: string }) => {
+    // The install dialog has already shown the log; send the user straight to
+    // the card they just created instead of making them dismiss a second "Done".
+    selectPane('installed')
+    setAddOpen(false)
+    try {
+      await refresh()
+      await reloadToolServers(true)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setHighlightId(result.id)
     }
   }
 
@@ -143,7 +197,13 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
           >
             <IconRefresh size={14} /> {refreshing ? 'Refreshing…' : 'Refresh'}
           </button>
-          <button className="btn" onClick={() => setAddOpen(true)} aria-label="Add plugin">
+          <button
+            className="btn"
+            onClick={() => setAddOpen(true)}
+            aria-label="Add plugin"
+            aria-haspopup="dialog"
+            aria-expanded={addOpen}
+          >
             <IconPlus size={14} /> Add plugin
           </button>
           <button
@@ -157,34 +217,32 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
       </div>
 
       <div className="global-settings-tabs" role="tablist" aria-label="Plugin sections">
-        <button
-          role="tab"
-          aria-selected={pane === 'installed'}
-          className={`global-settings-tab${pane === 'installed' ? ' active' : ''}`}
-          onClick={() => selectPane('installed')}
-        >
-          Installed
-        </button>
-        <button
-          role="tab"
-          aria-selected={pane === 'discover'}
-          className={`global-settings-tab${pane === 'discover' ? ' active' : ''}`}
-          onClick={() => selectPane('discover')}
-        >
-          Discover
-        </button>
-        <button
-          role="tab"
-          aria-selected={pane === 'toolServers'}
-          className={`global-settings-tab${pane === 'toolServers' ? ' active' : ''}`}
-          onClick={() => selectPane('toolServers')}
-        >
-          Tool servers
-        </button>
+        {PANE_ORDER.map((item) => (
+          <button
+            key={item}
+            id={`plugin-center-tab-${item}`}
+            role="tab"
+            aria-selected={pane === item}
+            aria-controls="plugin-center-panel"
+            tabIndex={pane === item ? 0 : -1}
+            ref={(node) => { tabRefs.current[item] = node }}
+            className={`global-settings-tab${pane === item ? ' active' : ''}`}
+            onClick={() => selectPane(item)}
+            onKeyDown={(event) => onTabKeyDown(event, item)}
+          >
+            {PANE_LABEL[item]}
+          </button>
+        ))}
       </div>
 
       <div className="global-settings-body" ref={bodyRef}>
-        <div className="global-settings-body-content">
+        <div
+          className="global-settings-body-content"
+          id="plugin-center-panel"
+          role="tabpanel"
+          aria-labelledby={`plugin-center-tab-${pane}`}
+          tabIndex={-1}
+        >
           {error && <div className="modal-error">{error}</div>}
 
           {pane === 'installed' && selectedPlugin
@@ -204,6 +262,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
                   <PluginCenterInstalledPane
                     plugins={plugins}
                     busyId={busyId}
+                    highlightId={highlightId}
                     onOpen={openPlugin}
                     onToggleEnabled={(plugin, enabled) => void setEnabled(plugin, enabled)}
                     onRequestRemove={setPendingRemove}
@@ -242,10 +301,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
       <PluginInstallDialog
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onInstalled={async () => {
-          await refresh()
-          await reloadToolServers(true)
-        }}
+        onInstalled={installCompleted}
       />
     </Overlay>
   )

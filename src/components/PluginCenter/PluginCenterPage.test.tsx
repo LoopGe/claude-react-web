@@ -73,6 +73,60 @@ describe('PluginCenterPage', () => {
     expect(screen.getByText('marketplace-catalogs')).toBeTruthy()
   })
 
+  it('moves between tabs with arrow keys and focuses the new tab', () => {
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    const installed = screen.getByRole('tab', { name: 'Installed' })
+    const discover = screen.getByRole('tab', { name: 'Discover' })
+    fireEvent.keyDown(installed, { key: 'ArrowRight' })
+
+    expect(discover.getAttribute('aria-selected')).toBe('true')
+    expect(discover.getAttribute('tabindex')).toBe('0')
+    expect(installed.getAttribute('tabindex')).toBe('-1')
+    expect(document.activeElement).toBe(discover)
+  })
+
+  it('closes Add plugin after install, returns to Installed and highlights the new card', async () => {
+    ;(api.post as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
+      if (url === '/app-plugins/inspect') {
+        return {
+          inspection: {
+            ok: true,
+            errors: [],
+            warnings: [],
+            permissions: [],
+            manifest: {
+              id: 'new.plugin',
+              name: 'New Plugin',
+              version: '1.0.0',
+              description: 'Just installed',
+            },
+          },
+        }
+      }
+      if (url === '/app-plugins/install') {
+        return { result: { id: 'new.plugin', version: '1.0.0' } }
+      }
+      return {}
+    })
+    mockRegistry.refresh.mockImplementation(async () => {
+      mockRegistry.plugins = [makePlugin({ id: 'new.plugin', name: 'New Plugin' })]
+    })
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }))
+    fireEvent.change(screen.getByLabelText('Plugin source path'), { target: { value: 'D:\\plugins\\new' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect' }))
+    const install = await screen.findByRole('button', { name: 'Install plugin' })
+    await waitFor(() => expect((install as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(install)
+
+    const card = await screen.findByRole('button', { name: 'Open New Plugin' })
+    expect(screen.getByRole('tab', { name: 'Installed' }).getAttribute('aria-selected')).toBe('true')
+    expect(card.closest('li')?.className).toContain('app-plugins-row-highlight')
+    await waitFor(() => expect(document.activeElement).toBe(card))
+  })
+
   it('opens a plugin detail and returns to the list', () => {
     mockRegistry.plugins = [makePlugin()]
     render(<PluginCenterPage open onClose={() => {}} />)

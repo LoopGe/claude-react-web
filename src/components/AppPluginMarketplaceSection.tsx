@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, apiRequest } from '../hooks/useApi'
-import { IconAlertTriangle } from './icons/ToolIcons'
+import { IconAlertTriangle, IconLayers } from './icons/ToolIcons'
 import { HoverHint } from './HoverHint'
 import type {
   AppPluginMarketplaceInfo,
@@ -25,6 +25,7 @@ import { CHECK_UPDATES_TIMEOUT_MS, MARKETPLACE_PULL_TIMEOUT_MS } from '../market
 
 export function AppPluginMarketplaceSection() {
   const [marketplaces, setMarketplaces] = useState<AppPluginMarketplaceInfo[]>([])
+  const [loading, setLoading] = useState(true)
   const [addUrl, setAddUrl] = useState('')
   const [addSubdir, setAddSubdir] = useState('')
   const [busy, setBusy] = useState(false)
@@ -78,8 +79,11 @@ export function AppPluginMarketplaceSection() {
     try {
       const res = await api.get<{ marketplaces: AppPluginMarketplaceInfo[] }>('/app-plugins/marketplaces')
       setMarketplaces(res.marketplaces ?? [])
-    } catch {
+    } catch (e) {
       setMarketplaces([])
+      setError(`Couldn't load marketplaces: ${(e as Error).message}`)
+    } finally {
+      setLoading(false)
     }
   }, [])
 
@@ -460,7 +464,8 @@ export function AppPluginMarketplaceSection() {
       )}
 
       <ul className="app-plugins-list">
-        {marketplaces.length === 0 && <li className="app-plugins-empty">No marketplaces added.</li>}
+        {loading && <li className="app-plugins-empty" role="status">Loading marketplaces…</li>}
+        {!loading && marketplaces.length === 0 && <li className="app-plugins-empty">No marketplaces added.</li>}
         {marketplaces.map((mp) => (
           <MarketplaceRow
             key={mp.id}
@@ -498,14 +503,12 @@ function MarketplaceRow(props: {
   const { mp, expanded } = props
   const [plugins, setPlugins] = useState<AppPluginMarketplacePlugin[] | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
+  const [installError, setInstallError] = useState<string | null>(null)
+  const [pluginsError, setPluginsError] = useState<string | null>(null)
 
-  const fetchPlugins = useCallback(async (): Promise<AppPluginMarketplacePlugin[] | null> => {
-    try {
-      const res = await api.get<{ plugins: AppPluginMarketplacePlugin[] }>(`/app-plugins/marketplaces/${encodeURIComponent(mp.id)}/plugins`)
-      return res.plugins ?? []
-    } catch {
-      return null
-    }
+  const fetchPlugins = useCallback(async (): Promise<AppPluginMarketplacePlugin[]> => {
+    const res = await api.get<{ plugins: AppPluginMarketplacePlugin[] }>(`/app-plugins/marketplaces/${encodeURIComponent(mp.id)}/plugins`)
+    return res.plugins ?? []
   }, [mp.id])
 
   useEffect(() => {
@@ -518,11 +521,14 @@ function MarketplaceRow(props: {
     // setState happens inside the promise callback — outside the synchronous
     // effect body — so react-hooks/set-state-in-effect does not fire here.
     void fetchPlugins().then((res) => {
-      if (!alive) return
-      if (res !== null) {
+      if (alive) {
         setPlugins(res)
-      } else {
+        setPluginsError(null)
+      }
+    }).catch((e) => {
+      if (alive) {
         setPlugins([])
+        setPluginsError((e as Error).message)
       }
     })
     return () => { alive = false }
@@ -534,15 +540,22 @@ function MarketplaceRow(props: {
 
   const install = async (name: string) => {
     setInstalling(name)
+    setInstallError(null)
     try {
       await api.post(`/app-plugins/marketplaces/${encodeURIComponent(mp.id)}/plugins/${encodeURIComponent(name)}/install`)
       // The WS state-changed frame from manager.install refreshes the
       // installed list in PluginCenterInstalledPane. This row's cached plugin
       // list also needs a refresh so the freshly-installed plugin flips from
-      // "Install" to "Installed" without a collapse/expand.
-      const fresh = await fetchPlugins()
+      // "Install" to "Installed" without a collapse/expand. A failed refresh
+      // is not an install failure — leave the stale row and let the next
+      // expand pick up the catalog.
+      const fresh = await fetchPlugins().catch(() => null)
       if (fresh !== null) setPlugins(fresh)
-    } catch { /* surfaced via the installed list / next expand */ } finally {
+    } catch (e) {
+      // Keep the row open and say why: the Install button looks identical on
+      // a permission failure and a network failure.
+      setInstallError((e as Error).message)
+    } finally {
       setInstalling(null)
     }
   }
@@ -550,7 +563,7 @@ function MarketplaceRow(props: {
   return (
     <li className="app-plugins-row">
       <div className="app-plugins-row-head">
-        <button className="app-plugins-row-toggle" onClick={props.onToggle} aria-expanded={expanded}>
+        <button className="app-plugins-row-toggle" onClick={() => { setInstallError(null); setPluginsError(null); props.onToggle() }} aria-expanded={expanded}>
           <span className="app-plugins-name">{mp.displayName}</span>
           {mp.sourceType === 'local' && <StatusBadge tone="muted">Bundled</StatusBadge>}
           <StatusBadge tone="muted">{mp.pluginCount} plugins</StatusBadge>
@@ -580,40 +593,79 @@ function MarketplaceRow(props: {
         {mp.sourceType !== 'local' && mp.ref && <span>@ {mp.ref}</span>}
       </div>
       {expanded && (
-        <ul className="app-plugins-mp-plugins">
-          {plugins === null && <li>Loading…</li>}
-          {plugins !== null && plugins.length === 0 && <li>No plugins in this marketplace.</li>}
-          {plugins?.map((p) => {
-            const installed = p.installed === true
-            // A catalog version that differs from what's installed means an
-            // update is available; otherwise the installed plugin is current.
-            const updateAvailable =
-              installed && p.version !== undefined && p.installedVersion !== undefined && p.installedVersion !== p.version
-            return (
-              <li key={p.name} className="app-plugins-mp-plugin">
-                <div>
-                  <strong>{p.name}</strong>
-                  {p.version && <span className="app-plugins-meta"> v{p.version}</span>}
-                  {p.description && <div className="app-plugins-meta">{p.description}</div>}
-                  {installed && p.installedVersion && (
-                    <div className="app-plugins-meta">Installed v{p.installedVersion}</div>
-                  )}
-                </div>
-                {installed ? (
-                  updateAvailable ? (
-                    <button className="btn" disabled={installing === p.name || pluginActionsBlocked} onClick={() => install(p.name)}>Update</button>
-                  ) : (
-                    <button className="btn" disabled>Installed</button>
-                  )
-                ) : (
-                  <button className="btn btn-primary" disabled={installing === p.name || pluginActionsBlocked} onClick={() => install(p.name)}>
-                    {installing === p.name ? 'Installing…' : 'Install'}
-                  </button>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+        <>
+          {pluginsError && (
+            <div className="modal-error" role="alert">
+              Couldn’t read this marketplace’s plugins: {pluginsError}
+            </div>
+          )}
+          {installError && (
+            <div className="modal-error" role="alert">
+              Install failed: {installError}
+            </div>
+          )}
+          <ul className="app-plugins-mp-plugins">
+            {plugins === null && <li className="app-plugins-empty" role="status">Loading plugins…</li>}
+            {plugins !== null && plugins.length === 0 && !pluginsError && (
+              <li className="app-plugins-empty">No plugins in this marketplace.</li>
+            )}
+            {plugins?.map((p) => {
+              const installed = p.installed === true
+              // A catalog version that differs from what's installed means an
+              // update is available; otherwise the installed plugin is current.
+              const updateAvailable =
+                installed && p.version !== undefined && p.installedVersion !== undefined && p.installedVersion !== p.version
+              return (
+                <li key={p.name} className="app-plugins-row">
+                  <div className="app-plugins-card">
+                    <span className="app-plugins-card-icon" aria-hidden="true"><IconLayers size={18} /></span>
+                    <div className="app-plugins-card-main">
+                      <div className="app-plugins-row-head">
+                        <div className="app-plugins-row-toggle">
+                          <span className="app-plugins-name">{p.name}</span>
+                          {p.version && <StatusBadge tone="muted">v{p.version}</StatusBadge>}
+                          {installed && <StatusBadge tone="accent">Installed</StatusBadge>}
+                          {updateAvailable && <StatusBadge tone="warn">Update available</StatusBadge>}
+                          {installing === p.name && <StatusBadge tone="warn">Installing…</StatusBadge>}
+                        </div>
+                        <div className="app-plugins-row-actions">
+                          {installed && updateAvailable && (
+                            <button
+                              className="btn"
+                              disabled={installing === p.name || pluginActionsBlocked}
+                              onClick={() => install(p.name)}
+                              aria-label={`Update ${p.name}`}
+                            >
+                              Update
+                            </button>
+                          )}
+                          {!installed && (
+                            <button
+                              className="btn btn-primary"
+                              disabled={installing === p.name || pluginActionsBlocked}
+                              onClick={() => install(p.name)}
+                              aria-label={`Install ${p.name}`}
+                            >
+                              {installing === p.name ? 'Installing…' : 'Install'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {p.description && <p className="app-plugins-desc">{p.description}</p>}
+
+                      <div className="app-plugins-meta">
+                        <span><code>{p.dir}</code></span>
+                        {installed && p.installedVersion && <span>Installed v{p.installedVersion}</span>}
+                        {installed && !updateAvailable && <span>Up to date</span>}
+                      </div>
+                    </div>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </>
       )}
     </li>
   )

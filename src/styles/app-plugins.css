@@ -13,6 +13,9 @@
 .plugin-center-page {
   width: min(960px, 94vw);
   max-height: 88vh;
+  /* Keep the surface from collapsing when a tab has only an empty state; the
+     page should feel like one place, not a dialog that resizes per tab. */
+  min-height: min(640px, 88vh);
 }
 .plugin-center-header {
   align-items: flex-start;
@@ -57,6 +60,18 @@
   color: var(--fg-muted);
   font-size: var(--fs-xs);
 }
+@media (max-width: 720px) {
+  .app-plugins-install {
+    flex-wrap: wrap;
+  }
+  .app-plugins-install .input,
+  .app-plugins-install .input.app-plugins-subdir-input {
+    flex: 1 1 100%;
+  }
+  .app-plugins-install .btn {
+    flex: 1 1 auto;
+  }
+}
 .app-plugins-list {
   list-style: none;
   margin: 0;
@@ -78,6 +93,28 @@
 }
 .app-plugins-row-error {
   border-color: var(--danger-text);
+}
+/* A freshly installed plugin gets focus + a short accent wash so the user can
+   see where the Add dialog's result landed in the sorted list. */
+.app-plugins-row-highlight {
+  border-color: var(--accent);
+  animation: plugin-row-highlight 2.8s ease-out;
+}
+@keyframes plugin-row-highlight {
+  0% {
+    background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+  100% {
+    background: var(--bg-elev);
+    box-shadow: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-plugins-row-highlight {
+    animation: none;
+    background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+  }
 }
 .app-plugins-card {
   display: flex;
@@ -345,18 +382,8 @@
   flex-direction: column;
   gap: var(--space-2);
 }
-.app-plugins-mp-plugin {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+.app-plugins-mp-plugins .app-plugins-row {
   background: var(--bg);
-}
-.app-plugins-mp-plugin strong {
-  font-size: var(--fs-sm);
 }
 
 /* ── Command result popover ─────────────────────────────────────── */

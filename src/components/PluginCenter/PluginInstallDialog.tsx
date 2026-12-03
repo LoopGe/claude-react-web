@@ -59,7 +59,7 @@ function contributionCounts(m?: PluginManifest): string[] {
 export function PluginInstallDialog({ open, onClose, onInstalled }: {
   open: boolean
   onClose: () => void
-  onInstalled?: () => void | Promise<void>
+  onInstalled?: (result: { id: string; version: string }) => void | Promise<void>
 }) {
   const [path, setPath] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
@@ -129,7 +129,7 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
           setLog((prev) => [...prev, `Enable failed: ${(e as Error).message}`])
         }
       }
-      await onInstalled?.()
+      await onInstalled?.(res.result)
       setPhase('done')
     } catch (e) {
       setError((e as Error).message)

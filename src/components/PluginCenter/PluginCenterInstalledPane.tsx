@@ -4,12 +4,14 @@ import { PluginCard } from './PluginCard'
 export function PluginCenterInstalledPane({
   plugins,
   busyId,
+  highlightId,
   onOpen,
   onToggleEnabled,
   onRequestRemove,
 }: {
   plugins: AppPluginClientInfo[]
   busyId: string | null
+  highlightId?: string | null
   onOpen: (id: string) => void
   onToggleEnabled: (plugin: AppPluginClientInfo, enabled: boolean) => void
   onRequestRemove: (plugin: AppPluginClientInfo) => void
@@ -37,6 +39,7 @@ export function PluginCenterInstalledPane({
                   plugin={plugin}
                   busy={busy}
                   applying={busyId === plugin.id}
+                  highlighted={highlightId === plugin.id}
                   onOpen={() => onOpen(plugin.id)}
                   onToggleEnabled={(enabled) => onToggleEnabled(plugin, enabled)}
                   onRequestRemove={() => {}}
@@ -68,6 +71,7 @@ export function PluginCenterInstalledPane({
                 plugin={plugin}
                 busy={busy}
                 applying={busyId === plugin.id}
+                highlighted={highlightId === plugin.id}
                 onOpen={() => onOpen(plugin.id)}
                 onToggleEnabled={(enabled) => onToggleEnabled(plugin, enabled)}
                 onRequestRemove={() => onRequestRemove(plugin)}

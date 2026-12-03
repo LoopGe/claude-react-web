@@ -410,5 +410,17 @@ npx vitest run src/components/GlobalSettingsModal.test.tsx \
   `build:client` 通过。i18n baseline 的 P3 条目已随并行 i18n 提交进入 HEAD；
   另用独立提交吸收已提交的 `CommandPalette.tsx` 漂移（11 → 17），否则全局
   `verify:i18n-copy` 仍会红。
-- 待办：P4 做 Discover/Add 卡片语言统一、安装成功回列表并高亮，以及键盘、
-  焦点、窄屏、空态/加载态打磨。
+- P4：Discover 的 catalog 插件项改为与详情/Installed 相同的卡片语言
+  （图标、名称、版本、Installed/Update available、描述、目录元信息）；插件
+  列表的 loading/empty 与 install 失败都在当前展开行内反馈。
+- P4：Add plugin 安装成功后直接关闭对话框、回到 Installed，按新插件 id
+  高亮并在 2.8s 内把焦点落到其标题按钮；不再要求用户二次点 Done。
+- P4：tabs 改为 roving tabindex，支持左右/上下方向键与 Home/End；页面内容
+  统一包在 `role="tabpanel"`，Add 按钮补 `aria-haspopup/expanded`。
+- P4：窄屏安装表单换行占满、页面设 `min-height: min(640px, 88vh)` 避免空
+  tab 面板塌缩；高亮动画遵守 `prefers-reduced-motion`。
+- P4 验证：Discover、Install dialog、PluginCenterPage 及 P3 tool-server 共
+  6 个文件 56 tests 通过；`tsc`、P4 ESLint、`build:client` 与
+  `verify:i18n-copy` 通过；1200px 与 600px 浏览器实测 Discover/空 tab 布局。
+- 后续：P4 已收口，插件中心 UI 重构主线完成；只保留按需的浏览器回归与
+  后续真实安装路径验收。
