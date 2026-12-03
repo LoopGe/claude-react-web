@@ -23,6 +23,7 @@ import type {
   SourceQuery,
 } from '../../../shared/session-contributions/types.js'
 import type { HistoryPage, RawLine } from '../../../shared/transcript-format.js'
+import type { MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 
 /** Getter-backed LIVE view of the host config plus resolved-profile methods.
@@ -185,6 +186,8 @@ export interface MemoryCandidate {
   dir: string
   filename: string
   path: string
+  /** File size in bytes (audit display; the recall path ignores it). */
+  bytes: number
   mtimeMs: number
   description: string | null
   memoryType: 'user' | 'feedback' | 'project' | 'reference' | null
@@ -211,7 +214,20 @@ export interface NativeAutoMemoryPort {
   resolve(cwd: string, override?: string): Promise<{ ownDir: string; claudeDir: string | null }>
   listCandidates(dirs: readonly string[]): Promise<MemoryCandidate[]>
   readIndex(dir: string): Promise<string | null>
-  readMemoryFile(path: string): Promise<{ content: string; truncated: boolean }>
+  /** Bounded read for model injection (default 4 KiB / 200 lines) and for the
+   *  read-only audit (caller passes its own byte cap and, for the audit, an
+   *  unbounded line cap so 64 KiB is the only bound). `bytes` is the file's
+   *  REAL size, so a truncated audit read can still report "N B (first
+   *  64 KiB shown)". Rejects when the file's realpath escapes its directory
+   *  root (symlink/junction aliases) or the file is absent. */
+  readMemoryFile(
+    path: string,
+    limit?: number,
+    maxLines?: number,
+  ): Promise<{ content: string; truncated: boolean; bytes: number }>
+  /** Read-only audit snapshot: MEMORY.md stats for the writable own root plus
+   *  one entry per topic file under both roots. Never creates, never writes. */
+  readStore(roots: { ownDir: string; claudeDir: string | null }): Promise<MemoryStoreSnapshot>
   listSessionsTouchedSince(cwd: string, sinceMs: number): Promise<Array<{ id: string; logPath: string }>>
   readDreamState(): Promise<Record<string, { lastDreamAt: number }>>
   claimDream(cwdKey: string): Promise<boolean>

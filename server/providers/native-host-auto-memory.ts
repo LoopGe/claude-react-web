@@ -25,6 +25,7 @@ import { createLogger } from '../log.js'
 import { listNativeResumableRows } from './native-resumable-listing.js'
 import { nativeSessionLogPath, nativeSessionsDir } from './native/session-log/paths.js'
 import type { MemoryCandidate, NativeAutoMemoryPort } from './native/ports.js'
+import type { MemoryFileEntry, MemoryStoreIndex, MemoryStoreSnapshot } from '../../shared/memory-store.js'
 
 const log = createLogger('native-auto-memory')
 
@@ -248,12 +249,87 @@ async function collectCandidates(root: string, current: string, out: MemoryCandi
         dir: root,
         filename: rel.split(sep).join('/'),
         path: full,
+        bytes: st.size,
         mtimeMs: st.mtimeMs,
         description: fm.description,
         memoryType: fm.memoryType,
       })
     } catch (err) {
       log.debug(`candidate read skipped: ${full}: ${errMessage(err)}`)
+    }
+  }
+}
+
+/** Resolve `file` and refuse when its realpath leaves `root` (symlink/junction
+ *  aliases included). Returns the resolved path; the caller reads the ORIGINAL
+ *  path so the bounded read still goes through the same bytes the guard
+ *  validated. */
+async function assertInsideRoot(root: string, file: string): Promise<string> {
+  const realRoot = await realpath(root)
+  const realFile = await realpath(file)
+  if (!isAtOrBelow(realFile, realRoot)) {
+    throw new HttpError(400, 'memory file resolves outside its memory directory')
+  }
+  return realFile
+}
+
+/** MEMORY.md stats for the audit list: bytes/lines come from ONE bounded read
+ *  (the same 25 KB / 200-line index budget the prompt uses), so "lines" is
+ *  what the model would see, `truncated` says whether the file is bigger. */
+async function readIndexEntry(dir: string): Promise<MemoryStoreIndex | null> {
+  const path = join(dir, INDEX_FILE)
+  try {
+    const [st, read] = await Promise.all([
+      stat(path),
+      readBounded(path, INDEX_MAX_BYTES, INDEX_MAX_LINES),
+    ])
+    const lines = read.content === ''
+      ? 0
+      : read.content.split('\n').length - (read.content.endsWith('\n') ? 1 : 0)
+    return { path, bytes: st.size, lines, truncated: read.truncated, mtimeMs: st.mtimeMs }
+  } catch (err) {
+    // An absent index is a normal store state (never created / deleted); an
+    // unreadable one degrades the same way (the audit list is informational).
+    if (!isAbsent(err)) log.debug(`index stats skipped dir=${dir}: ${errMessage(err)}`)
+    return null
+  }
+}
+
+/** Enumerate ONE level of topic files under `root` (the audit read resolves by
+ *  bare filename, so nested files are out of scope and stay unlisted rather
+ *  than rendering rows that cannot open). Symlinked entries are skipped: a
+ *  link whose target sits outside the root is exactly the escape the read
+ *  guard refuses, so the list must not advertise it. */
+async function collectStoreEntries(
+  root: string,
+  source: MemoryFileEntry['source'],
+  out: MemoryFileEntry[],
+): Promise<void> {
+  let entries
+  try {
+    entries = await readdir(root, { withFileTypes: true })
+  } catch (err) {
+    if (!isAbsent(err)) log.debug(`store list skipped root=${root}: ${errMessage(err)}`)
+    return
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md') || entry.name === INDEX_FILE) continue
+    const full = join(root, entry.name)
+    try {
+      await assertInsideRoot(root, full)
+      const [st, head] = await Promise.all([stat(full), readBounded(full, FRONTMATTER_MAX_BYTES, Infinity)])
+      const fm = parseMemoryFrontmatter(head.content)
+      out.push({
+        filename: entry.name,
+        path: full,
+        source,
+        bytes: st.size,
+        mtimeMs: st.mtimeMs,
+        description: fm?.description ?? null,
+        memoryType: fm?.memoryType ?? null,
+      })
+    } catch (err) {
+      log.debug(`store entry skipped: ${full}: ${errMessage(err)}`)
     }
   }
 }
@@ -371,8 +447,34 @@ export function createAutoMemoryPort(deps: { stateDir: string; configDir?: strin
       }
     },
 
-    readMemoryFile(path: string): Promise<{ content: string; truncated: boolean }> {
-      return readBounded(path, MEMORY_MAX_BYTES, MEMORY_MAX_LINES)
+    readMemoryFile(
+      path: string,
+      limit = MEMORY_MAX_BYTES,
+      maxLines = MEMORY_MAX_LINES,
+    ): Promise<{ content: string; truncated: boolean; bytes: number }> {
+      // The port never receives a root argument: every caller hands a path
+      // already joined under one, so the file's own directory IS the root. The
+      // guard therefore refuses a symlinked file whose target escapes the
+      // memory directory, while an absent file still rejects through stat().
+      return (async () => {
+        await assertInsideRoot(dirname(path), path)
+        const [st, read] = await Promise.all([stat(path), readBounded(path, limit, maxLines)])
+        return { ...read, bytes: st.size }
+      })()
+    },
+
+    async readStore(roots: { ownDir: string; claudeDir: string | null }): Promise<MemoryStoreSnapshot> {
+      const index = await readIndexEntry(roots.ownDir)
+      const files: MemoryFileEntry[] = []
+      await collectStoreEntries(roots.ownDir, 'own', files)
+      if (roots.claudeDir) await collectStoreEntries(roots.claudeDir, 'claude', files)
+      // Own files first (the writable store), then filename — a stable order
+      // for a list that refreshes after every settings change.
+      files.sort((a, b) => {
+        if (a.source !== b.source) return a.source === 'own' ? -1 : 1
+        return a.filename < b.filename ? -1 : a.filename > b.filename ? 1 : 0
+      })
+      return { ownDir: roots.ownDir, claudeDir: roots.claudeDir, index, files }
     },
 
     async listSessionsTouchedSince(cwd: string, sinceMs: number): Promise<Array<{ id: string; logPath: string }>> {

@@ -27,6 +27,7 @@
 import { createPushable, type Pushable } from '../../pushable.js'
 import { createLogger } from '../../log.js'
 import type { ProviderProfile } from '../../../shared/profile.js'
+import type { MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../../shared/task-output.js'
 import type { TaskOutputStore } from '../../task-output-store.js'
 import { resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
@@ -60,6 +61,7 @@ import { buildForkSeed } from './session-log/fork.js'
 import { contextSnapshot, historyFromEvents, repairInterruptedTurn } from './session-log/replay.js'
 import { neutralEventsOf, neutralFileOccurrences } from './session-log/neutral-read.js'
 import { NativeSessionStorageError } from './session-log/errors.js'
+import { HttpError } from '../../errors.js'
 import { nativeSessionLogPath } from './session-log/paths.js'
 import type { NativeFileAttachment, NativeTurnEndReason } from './session-log/format.js'
 import { mcpToolDefs } from './mcp/tools.js'
@@ -284,6 +286,16 @@ export function packAssistantStream(
  *  compiled from the shared canonical source so the slash parser and the name
  *  validator never drift. */
 const SKILL_COMMAND_RE = new RegExp('^/(' + CANONICAL_SKILL_NAME_SOURCE + ')(?:\\s+([\\s\\S]*))?$', CANONICAL_SKILL_NAME_FLAGS)
+
+/** One bare topic filename for the read-only audit surface: no separators,
+ *  no absolute path, no control bytes, and `.md` only. The read itself then
+ *  realpath-checks the joined path inside its memory root (the port guard). */
+const MEMORY_FILE_NAME_RE = /^[^/\\\0]+\.md$/
+
+/** Audit reads go through the caller's own byte cap (the model-injection read
+ *  stays at the 4 KiB store budget): 64 KiB is enough to judge a topic file
+ *  while keeping a pathological file out of the response. */
+const MEMORY_AUDIT_MAX_BYTES = 65536
 
 /** The skills one prompt named, with the byte ceiling that prompt may spend on
  *  their bodies. The host derives the ceiling from the model window (it is the
@@ -1915,6 +1927,37 @@ export class NativeSession implements NativeSessionCore {
   private autoMemorySection(): string {
     if (this.memorySettings.autoMemoryEnabled === false) return ''
     return this.autoMemorySnapshot ? renderAutoMemorySection(this.autoMemorySnapshot) : ''
+  }
+
+  /** Read-only audit snapshot of the store (session Settings → Memory list).
+   *  Null before the roots seed settles — the caller reads that as "not
+   *  available yet", never as an empty store. */
+  async getMemoryStore(): Promise<MemoryStoreSnapshot | null> {
+    const roots = this.resolvedMemoryRoots
+    if (!roots) return null
+    return this.opts.ports.autoMemory.readStore(roots)
+  }
+
+  /** Bounded read of ONE topic file by bare filename (the audit preview).
+   *  A malformed name is a 400 (never a path probe), an absent file / missing
+   *  claude root is null, and a realpath escape is the port's 400. */
+  async readMemoryFileAudit(
+    source: 'own' | 'claude',
+    filename: string,
+  ): Promise<{ content: string; truncated: boolean; bytes: number } | null> {
+    const roots = this.resolvedMemoryRoots
+    if (!roots) return null
+    if (!MEMORY_FILE_NAME_RE.test(filename)) {
+      throw new HttpError(400, 'memory file name must be a single .md filename')
+    }
+    const root = source === 'own' ? roots.ownDir : roots.claudeDir
+    if (!root) return null
+    try {
+      return await this.opts.ports.autoMemory.readMemoryFile(join(root, filename), MEMORY_AUDIT_MAX_BYTES, Infinity)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw err
+    }
   }
 
   private requestPermission = async (

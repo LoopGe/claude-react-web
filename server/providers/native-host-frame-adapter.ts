@@ -1012,6 +1012,10 @@ export function wrapNativeCore(
   }
   if (core.getContextUsage) handle.getContextUsage = (opts) => core.getContextUsage!(opts)
   if (core.autoMemoryRoots !== undefined) handle.getAutoMemoryRoots = () => core.autoMemoryRoots ?? null
+  if (core.getMemoryStore) handle.getMemoryStore = () => core.getMemoryStore!()
+  if (core.readMemoryFileAudit) {
+    handle.readMemoryFileAudit = (source, filename) => core.readMemoryFileAudit!(source, filename)
+  }
   if (core.getEffectiveSettings) {
     handle.getEffectiveSettings = (): { model: string; permissionMode?: string; effortLevel?: string; agent: string | null } => {
       const settings: NativeEffectiveSettings = core.getEffectiveSettings!()

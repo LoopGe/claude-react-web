@@ -52,6 +52,7 @@ import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
 import { AgentDefinitionsSection } from './agent-definitions/AgentDefinitionsSection'
 import { SkillPreviewModal } from './settings/SkillPreviewModal'
+import { MemoryStoreList } from './settings/MemoryStoreList'
 import { useSkillPreview } from '../hooks/useSkillPreview'
 import { useSkillList } from '../hooks/useSkillList'
 import ToolsTab from './tools/ToolsTab'
@@ -632,11 +633,19 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // section stays visible with a LockedFeatureNotice.
   const memoryLocked = session.memorySupported === false
   const memoryDisabled = busy || session.terminated || !session.running || memoryLocked
+  // Bumped after every successful memory write so the read-only file list
+  // below re-reads the store (a model-written file needs a manual refresh —
+  // the panel cannot know about writes that never crossed this route).
+  const [memoryRefreshToken, setMemoryRefreshToken] = useState(0)
 
   const changeMemory = (
     partial: { autoMemoryEnabled?: boolean | null; autoMemoryDirectory?: string | null; autoDreamEnabled?: boolean | null },
   ) =>
-    runAndRefresh(() => api.post<{ session: SessionInfo }>(`/sessions/${session.id}/memory`, partial))
+    runAndRefresh(async () => {
+      const res = await api.post<{ session: SessionInfo }>(`/sessions/${session.id}/memory`, partial)
+      setMemoryRefreshToken((n) => n + 1)
+      return res
+    })
 
   // Editable memory directory — seeded from the server value and synced while
   // unfocused by the shared draft hook. Clearing commits null (the default).
@@ -649,9 +658,11 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       memoryDir.reset()
       return
     }
-    await runAndRefresh(() =>
-      api.post<{ session: SessionInfo }>(`/sessions/${session.id}/memory`, { autoMemoryDirectory: dir || null }),
-    )
+    await runAndRefresh(async () => {
+      const res = await api.post<{ session: SessionInfo }>(`/sessions/${session.id}/memory`, { autoMemoryDirectory: dir || null })
+      setMemoryRefreshToken((n) => n + 1)
+      return res
+    })
   }
 
   const refreshMcp = async (timeoutMs?: number): Promise<McpServerStatus[] | undefined> => {
@@ -1317,6 +1328,13 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             onChange={(next) => void changeMemory({ autoDreamEnabled: next })}
           />
         </SettingsRow>
+
+        <MemoryStoreList
+          sessionId={session.id}
+          enabled={session.memory?.autoMemoryEnabled}
+          refreshToken={memoryRefreshToken}
+          locked={memoryLocked}
+        />
       </section>
 
       </div>

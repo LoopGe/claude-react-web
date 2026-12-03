@@ -1349,6 +1349,40 @@ export function buildSessionRouter(
     return c.json({ session: info })
   })
 
+  // Read-only memory audit (session Settings → Memory list). GETs never mirror
+  // settings or mutate state: the store is described as it is on disk.
+  app.get('/sessions/:id/memory', async (c) => {
+    const store = await sm.getMemoryStore(c.req.param('id'))
+    return c.json(store)
+  })
+
+  // One topic file by BARE filename. The route validates the name before it
+  // reaches the handle (the same grammar the core re-checks), so a separator,
+  // absolute path or non-.md suffix is a 400 and an absent file a 404.
+  app.get('/sessions/:id/memory/file', async (c) => {
+    const source = c.req.query('source')
+    const rawName = c.req.query('name')
+    if (source !== 'own' && source !== 'claude') {
+      return c.json({ error: 'source must be "own" or "claude"' }, 400)
+    }
+    if (!rawName) return c.json({ error: 'name is required' }, 400)
+    // Decode ONCE before validating: `%2F` must not slip an encoded separator
+    // past the filename grammar and reach the store. A malformed escape is a
+    // 400 like any other bad name.
+    let name: string
+    try {
+      name = decodeURIComponent(rawName)
+    } catch {
+      return c.json({ error: 'name is not valid percent-encoding' }, 400)
+    }
+    if (!/^[^/\\\0]+\.md$/.test(name)) {
+      return c.json({ error: 'name must be a single .md filename' }, 400)
+    }
+    const file = await sm.readMemoryFile(c.req.param('id'), source, name)
+    if (!file) return c.json({ error: 'memory file not found' }, 404)
+    return c.json(file)
+  })
+
 
   // Session usage — cost/token totals + claude.ai plan rate-limit windows
   // (the structured data behind the CLI's /usage command).

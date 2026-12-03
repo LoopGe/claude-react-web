@@ -613,3 +613,35 @@ describe('native auto-memory full chain', () => {
     expect(await dirSnapshot(fx.configDir)).toEqual(before)
   }, 30000)
 })
+describe('read-only memory audit through the real manager', () => {
+  it('lists the store and reads one file by bare name, refusing path shapes', async () => {
+    const fx = await makeFixture()
+    const id = await createSession(fx)
+    // The seed creates the own root asynchronously after create resolves; make
+    // sure it exists before the audit fixture lands (the seed may still be in
+    // flight). mkdir is recursive, so either order is safe.
+    await mkdir(fx.ownDir, { recursive: true })
+    await writeFile(join(fx.ownDir, 'MEMORY.md'), '# Memory\n- fact\n')
+    await writeFile(
+      join(fx.ownDir, 'fact.md'),
+      '---\ndescription: A durable fact\nmetadata:\n  type: user\n---\nBody\n',
+    )
+
+    const store = await fx.sm.getMemoryStore(id)
+    expect(store.available).toBe(true)
+    if (!store.available) throw new Error('expected an available store')
+    expect(store.ownDir).toBe(fx.ownDir)
+    // MEMORY.md is read FRESH by the audit (not the turn-head snapshot): the
+    // file written after the seed is already visible.
+    expect(store.index).toMatchObject({ lines: 2, bytes: Buffer.byteLength('# Memory\n- fact\n') })
+    expect(store.files.map((f) => f.filename)).toEqual(['fact.md'])
+    expect(store.files[0]).toMatchObject({ source: 'own', description: 'A durable fact', memoryType: 'user' })
+
+    const file = await fx.sm.readMemoryFile(id, 'own', 'fact.md')
+    expect(file).toMatchObject({ source: 'own', name: 'fact.md', bytes: expect.any(Number) })
+
+    // The handle re-checks the name even though the route already did: a path
+    // shape reaching the core is a 400, never a probe outside the root.
+    await expect(fx.sm.readMemoryFile(id, 'own', '../escape.md')).rejects.toBeInstanceOf(HttpError)
+  }, 20000)
+})

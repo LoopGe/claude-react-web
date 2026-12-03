@@ -22,6 +22,7 @@ import { splitMentionContext } from '../shared/session-mention.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
 import { COMPACT_SUMMARY_TIMEOUT_MS } from '../shared/compact-deadline.js'
 import type { FileAttachmentRef } from '../shared/attachments.js'
+import type { MemoryFileResponse, MemoryStoreResponse } from '../shared/memory-store.js'
 import { fileHandleText } from '../shared/upload-handle.js'
 import { imageHandleText } from '../shared/image-handle.js'
 import { isImageRefBlock, type ImageRefBlock } from '../shared/image-attachment.js'
@@ -7052,6 +7053,32 @@ export class SessionManager {
     const flags = this.memoryFlagsOf(partial)
     if (Object.keys(flags).length === 0) return this.info(this.requireLive(id))
     return this.applyFlagSettingAndPersist(id, flags, 'memory settings', (s) => this.mirrorMemorySettings(s, partial))
+  }
+
+  /** Read-only memory audit for the session Settings panel: the MEMORY.md
+   *  stats plus one entry per topic file under the writable own root and the
+   *  read-only claude compat root. Unknown ids 404 through `require`; a
+   *  dormant session (no live handle) or a provider without a host-managed
+   *  store answers `available:false` — this NEVER creates or writes a store. */
+  async getMemoryStore(id: string): Promise<MemoryStoreResponse> {
+    const s = this.require(id)
+    const handle = s.handle as ProviderSessionHandle | undefined
+    if (!handle) return { available: false, reason: 'dormant' }
+    if (!handle.getMemoryStore) return { available: false, reason: 'unsupported' }
+    const store = await handle.getMemoryStore()
+    // Roots never settled (a rejected seed) — the live session has no store to
+    // describe yet; the panel shows the resume/unsupported hint, not a list.
+    if (!store) return { available: false, reason: 'dormant' }
+    return { available: true, ...store }
+  }
+
+  /** Read-only ONE-file audit read. Null = absent file or no audit surface. */
+  async readMemoryFile(id: string, source: 'own' | 'claude', name: string): Promise<MemoryFileResponse | null> {
+    const s = this.require(id)
+    const handle = s.handle as ProviderSessionHandle | undefined
+    const file = await handle?.readMemoryFileAudit?.(source, name)
+    if (!file) return null
+    return { source, name, ...file }
   }
 
   /** Normalise the memory keys for the flag layer: only present keys ride,

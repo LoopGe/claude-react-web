@@ -119,7 +119,7 @@ npx vitest run server/providers/native/native-session.test.ts
 - Add: `src/components/settings/MemoryStoreList.tsx`
 - Add: `src/components/settings/MemoryFileDialog.tsx`
 - Modify: `src/components/SettingsPanel.tsx`（记忆区块末尾挂列表）
-- Test: `server/providers/native-host-auto-memory.test.ts`、`server/providers/native/native-session.test.ts`、`server/routes/sessions-memory.test.ts`、`src/components/settings/MemoryStoreList.test.tsx`
+- Test: `server/providers/native-host-auto-memory.test.ts`、`server/providers/native/e2e-memory.test.ts`、`server/routes/sessions-memory.test.ts`、`src/components/settings/MemoryStoreList.test.tsx`
 
 **Interfaces:**
 
@@ -224,7 +224,7 @@ it('shows the dormant reason instead of a list', ...)
 - [ ] **Step 7: 运行**
 
 ```bash
-npx vitest run server/providers/native-host-auto-memory.test.ts server/providers/native/native-session.test.ts server/routes/sessions-memory.test.ts src/components/settings/MemoryStoreList.test.tsx
+npx vitest run server/providers/native-host-auto-memory.test.ts server/providers/native/e2e-memory.test.ts server/routes/sessions-memory.test.ts src/components/settings/MemoryStoreList.test.tsx
 ```
 
 **Acceptance:**

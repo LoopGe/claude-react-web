@@ -329,7 +329,7 @@ describe('createAutoMemoryPort.readMemoryFile', () => {
     const path = join(dir, 'm.md')
     await writeFile(path, 'a\r\nb\r\n')
     const port = createAutoMemoryPort({ stateDir: dir })
-    expect(await port.readMemoryFile(path)).toEqual({ content: 'a\r\nb\r\n', truncated: false })
+    expect(await port.readMemoryFile(path)).toEqual({ content: 'a\r\nb\r\n', truncated: false, bytes: 6 })
   })
 
   it('4096 bytes exactly is not truncated; one byte more is', async () => {
@@ -337,10 +337,10 @@ describe('createAutoMemoryPort.readMemoryFile', () => {
     const port = createAutoMemoryPort({ stateDir: dir })
     const exact = join(dir, 'exact.md')
     await writeFile(exact, 'a'.repeat(4096))
-    expect(await port.readMemoryFile(exact)).toEqual({ content: 'a'.repeat(4096), truncated: false })
+    expect(await port.readMemoryFile(exact)).toEqual({ content: 'a'.repeat(4096), truncated: false, bytes: 4096 })
     const over = join(dir, 'over.md')
     await writeFile(over, 'a'.repeat(4097))
-    expect(await port.readMemoryFile(over)).toEqual({ content: 'a'.repeat(4096), truncated: true })
+    expect(await port.readMemoryFile(over)).toEqual({ content: 'a'.repeat(4096), truncated: true, bytes: 4097 })
   })
 
   it('200 lines with a trailing newline is not truncated; 201 lines is', async () => {
@@ -349,11 +349,19 @@ describe('createAutoMemoryPort.readMemoryFile', () => {
     const exact = join(dir, 'exact.md')
     const lines200 = Array.from({ length: 200 }, (_, i) => `line ${i}`)
     await writeFile(exact, lines200.join('\n') + '\n')
-    expect(await port.readMemoryFile(exact)).toEqual({ content: lines200.join('\n') + '\n', truncated: false })
+    expect(await port.readMemoryFile(exact)).toEqual({
+      content: lines200.join('\n') + '\n',
+      truncated: false,
+      bytes: Buffer.byteLength(lines200.join('\n') + '\n'),
+    })
     const over = join(dir, 'over.md')
     const lines201 = Array.from({ length: 201 }, (_, i) => `line ${i}`)
     await writeFile(over, lines201.join('\n') + '\n')
-    expect(await port.readMemoryFile(over)).toEqual({ content: lines200.join('\n'), truncated: true })
+    expect(await port.readMemoryFile(over)).toEqual({
+      content: lines200.join('\n'),
+      truncated: true,
+      bytes: Buffer.byteLength(lines201.join('\n') + '\n'),
+    })
   })
 
   it('a byte cut through a multi-byte CJK character drops the partial character', async () => {
@@ -371,6 +379,87 @@ describe('createAutoMemoryPort.readMemoryFile', () => {
     const dir = await tempDir()
     const port = createAutoMemoryPort({ stateDir: dir })
     await expect(port.readMemoryFile(join(dir, 'absent.md'))).rejects.toThrow()
+  })
+
+  it('the caller limit caps bytes but not lines (the audit read path)', async () => {
+    const dir = await tempDir()
+    const path = join(dir, 'audit.md')
+    await writeFile(path, 'x'.repeat(70_000))
+    const port = createAutoMemoryPort({ stateDir: dir })
+    const res = await port.readMemoryFile(path, 65_536, Infinity)
+    expect(res).toEqual({ content: 'x'.repeat(65_536), truncated: true, bytes: 70_000 })
+  })
+
+  it('a symlinked file whose target leaves its directory is refused', async () => {
+    const dir = await tempDir()
+    const root = join(dir, 'root')
+    await mkdir(root, { recursive: true })
+    const outside = join(dir, 'outside.md')
+    await writeFile(outside, 'secret\n')
+    try {
+      await symlink(outside, join(root, 'link.md'), 'file')
+    } catch (err) {
+      // Windows file symlinks need Developer Mode / elevation; the junction
+      // coverage above already exercises the realpath guard on this machine.
+      if ((err as NodeJS.ErrnoException).code === 'EPERM') return
+      throw err
+    }
+    const port = createAutoMemoryPort({ stateDir: dir })
+    await expectHttp400Async(() => port.readMemoryFile(join(root, 'link.md')))
+  })
+})
+
+describe('createAutoMemoryPort.readStore', () => {
+  it('lists the own index stats and both roots, own files first', async () => {
+    const dir = await tempDir('memory-store-')
+    const ownDir = join(dir, 'own')
+    const claudeDir = join(dir, 'claude')
+    await mkdir(ownDir, { recursive: true })
+    await mkdir(claudeDir, { recursive: true })
+    const index = '# Memory\n- alpha\n'
+    await writeFile(join(ownDir, 'MEMORY.md'), index)
+    await writeFile(join(ownDir, 'alpha.md'), '---\ndescription: Alpha fact\nmetadata:\n  type: user\n---\nBody A\n')
+    // Nested files are out of scope for the audit read (bare filename only)
+    await mkdir(join(ownDir, 'nested'))
+    await writeFile(join(ownDir, 'nested', 'gamma.md'), '---\ndescription: Nested\n---\n')
+    await writeFile(join(claudeDir, 'beta.md'), '---\ndescription: Beta fact\nmetadata:\n  type: project\n---\n')
+
+    const port = createAutoMemoryPort({ stateDir: dir })
+    const store = await port.readStore({ ownDir, claudeDir })
+
+    expect(store.ownDir).toBe(ownDir)
+    expect(store.claudeDir).toBe(claudeDir)
+    expect(store.index).toEqual({
+      path: join(ownDir, 'MEMORY.md'),
+      bytes: Buffer.byteLength(index),
+      lines: 2,
+      truncated: false,
+      mtimeMs: expect.any(Number),
+    })
+    expect(store.files.map((f) => `${f.source}:${f.filename}`)).toEqual(['own:alpha.md', 'claude:beta.md'])
+    expect(store.files[0]).toMatchObject({ description: 'Alpha fact', memoryType: 'user' })
+    expect(store.files[1]).toMatchObject({ source: 'claude', description: 'Beta fact', memoryType: 'project' })
+    // Real sizes, not the bounded read length
+    expect(store.files[0].bytes).toBeGreaterThan(0)
+  })
+
+  it('an absent root contributes nothing and a missing index is null', async () => {
+    const dir = await tempDir('memory-store-absent-')
+    const ownDir = join(dir, 'own')
+    const port = createAutoMemoryPort({ stateDir: dir })
+    const store = await port.readStore({ ownDir, claudeDir: null })
+    expect(store).toEqual({ ownDir, claudeDir: null, index: null, files: [] })
+  })
+
+  it('flags an oversized index as truncated while reporting the real size', async () => {
+    const dir = await tempDir('memory-store-index-')
+    const ownDir = join(dir, 'own')
+    await mkdir(ownDir, { recursive: true })
+    await writeFile(join(ownDir, 'MEMORY.md'), 'x'.repeat(30_000))
+    const port = createAutoMemoryPort({ stateDir: dir })
+    const store = await port.readStore({ ownDir, claudeDir: null })
+    expect(store.index).toMatchObject({ bytes: 30_000, truncated: true })
+    expect(store.index!.lines).toBe(1)
   })
 })
 

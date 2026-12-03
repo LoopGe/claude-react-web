@@ -249,7 +249,7 @@ describe('host adapters aggregate', () => {
     const ports = makeNativePorts({ stateDir: dir })
     expect(await ports.autoMemory.listCandidates([dir])).toEqual([])
     expect(await ports.autoMemory.readIndex(dir)).toBeNull()
-    expect(await ports.autoMemory.readMemoryFile(join(dir, 'm.md'))).toEqual({ content: '', truncated: false })
+    expect(await ports.autoMemory.readMemoryFile(join(dir, 'm.md'))).toEqual({ content: '', truncated: false, bytes: 0 })
     expect(await ports.autoMemory.listSessionsTouchedSince(dir, 0)).toEqual([])
     expect(await ports.autoMemory.readDreamState()).toEqual({})
     expect(await ports.autoMemory.claimDream('key')).toBe(false)

@@ -225,6 +225,30 @@ requires the first:
 - This is distinct from the `# Memory` prompt section (C), which carries the
   write FORMAT contract (prefix-stable), not the index content.
 
+### D3. Memory audit surface (read-only, added 2026-12-03)
+
+The store is model-owned, so the user needs a way to see what it actually
+contains. This is a READ-ONLY projection; it never creates, writes or mirrors
+settings:
+
+- `GET /sessions/:id/memory` → `MemoryStoreResponse` (`shared/memory-store.ts`):
+  MEMORY.md stats (size, lines, truncated, mtime — from one bounded 25 KB / 200
+  line read) plus one entry per topic file with source (`own` writable vs
+  `claude` read-only compat), frontmatter type/description, real size and mtime.
+  Unknown id → 404; no live handle or no host-managed store →
+  `available:false` with `reason:'dormant'|'unsupported'`.
+- `GET /sessions/:id/memory/file?source=own|claude&name=<bare .md filename>` →
+  bounded content (64 KiB, no line cap), `truncated`, real `bytes`. The route
+  decodes once then enforces the bare-filename grammar; the handle re-checks it
+  (400) and the host read realpath-checks the file inside its memory root, so a
+  symlink escaping the store is refused before any bytes return. Absent file /
+  absent claude root → 404.
+- The audit list is one level deep (nested files are not listed, because the
+  read resolves by bare filename), and symlinked entries are never advertised.
+- UI: Session Settings → Memory renders the list under the memory controls;
+  rows open a read-only preview modal. The list re-reads after every settings
+  write; model-written files appear on the next manual open/refresh.
+
 ### E. Dream orchestrator (SERVER-LEVEL background, §4.3-4)
 
 User decision: server-level background orchestration (project-level, CLI-like).

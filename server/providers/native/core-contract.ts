@@ -23,6 +23,7 @@ import type { HookEvent } from '../../../shared/hooks.js'
 import type { HookDecision } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
 import type { TaskOutputDelta as NativeTaskOutputDelta } from '../../../shared/task-output.js'
+import type { MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 
 /** The durable raw-user persistence outcome the core reports per prompt.
  *  `appended` converts an attachment deletion lease to a log reference;
@@ -179,6 +180,13 @@ export interface NativeSessionCore {
    *  the write-isolation guard actually validated, never a lexical alias the
    *  core refused (a cwd-internal junction into the claude config dir included). */
   readonly autoMemoryRoots?: { ownDir: string; claudeDir: string | null } | null
+  /** Read-only audit snapshot of the auto-memory store (session Settings →
+   *  Memory). Null before the roots seed settles; never creates or writes. */
+  getMemoryStore?(): Promise<MemoryStoreSnapshot | null>
+  /** Bounded read of ONE topic file by bare filename. Null = absent file /
+   *  no claude root; a malformed name is a 400, a realpath escape is refused
+   *  by the port's guard. */
+  readMemoryFileAudit?(source: 'own' | 'claude', filename: string): Promise<{ content: string; truncated: boolean; bytes: number } | null>
   getEffectiveSettings?(): NativeEffectiveSettings
   getResetBaseSettings?(): NativeResetBaseSettings
   getUsage?(): Promise<unknown>
