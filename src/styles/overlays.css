@@ -11,6 +11,10 @@
   -webkit-backdrop-filter: var(--glass-blur);
   display: flex;
   justify-content: center;
+  /* Content-sized card: without this the default `stretch` pulls an
+     almost-empty palette (e.g. the Messages filter before a query) to its
+     max-height cap, leaving a tall hollow sheet. */
+  align-items: flex-start;
   padding-top: min(20vh, 160px);
 }
 .palette-backdrop[data-state="open"] { animation: fade-in var(--motion-duration-base) var(--motion-ease-standard) both; }
@@ -20,10 +24,10 @@
 }
 
 .palette {
-  width: min(560px, calc(100vw - 40px));
+  width: min(640px, calc(100vw - 40px));
   /* 100vh fallback for Safari < 15.4 (which doesn't resolve dvh in calc). */
-  max-height: min(480px, calc(100vh - 240px));
-  max-height: min(480px, calc(100dvh - 240px));
+  max-height: min(620px, calc(100vh - 200px));
+  max-height: min(620px, calc(100dvh - 200px));
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -34,6 +38,88 @@
 }
 .palette-backdrop[data-state="open"] > .palette { animation: overlay-panel-in var(--motion-duration-base) var(--motion-ease-enter) both; }
 .palette-backdrop[data-state="closing"] > .palette { animation: overlay-panel-out var(--motion-duration-base) var(--motion-ease-exit) both; }
+
+/* Search row: magnifier + input in one rounded field, close X beside it.
+   The .palette-input base stays shared with InputHistoryPanel / the resume
+   picker; only this wrapper tweaks it into the field. */
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-3);
+}
+.palette-search-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 38px;
+  padding: 0 var(--space-3);
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.palette-search-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.palette-search-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--fg-muted);
+}
+.palette-search .palette-input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  padding: 0;
+  border: none;
+  border-bottom: none;
+  background: transparent;
+}
+/* The field above IS the focus affordance (accent border + halo): a second
+   ring hugging the bare input inside it reads as duplicated chrome. Scoped to
+   the search composition — InputHistoryPanel / the resume picker keep the
+   global ring on their standalone .palette-input. */
+.palette-search .palette-input:focus-visible {
+  outline: none;
+}
+
+/* Category chips: All / Commands / Conversations / Messages. */
+.palette-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-3) var(--space-2);
+}
+.palette-filter {
+  padding: 2px var(--space-2-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elev-2);
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.palette-filter:hover {
+  background: var(--bg-elev-3);
+  color: var(--fg);
+}
+.palette-filter.active {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev-2));
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  /* --accent-text misses AA (≈4.2:1) on this tint in the dark theme; the
+     accent border + tint already carry the selection, so the label keeps the
+     full-contrast fg ink. */
+  color: var(--fg);
+}
 
 .palette-input {
   width: 100%;
@@ -73,8 +159,7 @@
   padding: var(--space-2) var(--space-3-5) var(--space-1);
   font-size: var(--fs-xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.01em;
   color: var(--fg-muted);
 }
 
@@ -82,9 +167,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
   width: 100%;
-  padding: 9px 12px;
+  padding: 7px 10px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -97,6 +182,27 @@
 .palette-item.selected,
 .palette-item:hover {
   background: var(--bg-elev-2);
+}
+
+/* Row leading glyph. Commands render bare (like the reference dialog's action
+   icons); conversations and message hits ride a tinted bubble. */
+.palette-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-26px);
+  height: var(--size-26px);
+  color: var(--fg-muted);
+}
+.palette-item-icon-bubble {
+  border-radius: var(--radius-circle);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent-text);
+}
+.palette-item-icon-neutral {
+  border-radius: var(--radius-circle);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
 }
 
 .palette-item-label {
@@ -113,6 +219,29 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Clock metadata on conversation / message rows: tabular digits keep the
+   right edge calm across the list. */
+.palette-item-time {
+  font-variant-numeric: tabular-nums;
+  max-width: none;
+}
+
+/* The Enter affordance occupies a reserved slot on every row so the
+   metadata columns never shift when the selection moves; only the active
+   row reveals it (the reference dialog's ↵). */
+.palette-item-enter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  width: 16px;
+  color: var(--fg-muted);
+  opacity: 0;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.palette-item-enter.visible {
+  opacity: 1;
 }
 
 /* ── Resume-session picker badges ──────────────────────────────────
@@ -155,8 +284,8 @@
    have to be re-applied (and re-reviewed) per file. The mobile bottom-sheet
    override in utilities.css covers git (not tasks).
    `.panel-overlay` is NOT part of this group: its consumers are palette-style
-   pickers (InputHistoryPanel, ResumeSessionDialog), which keep the narrow
-   560px CommandPalette width instead of a reading column. */
+   pickers (InputHistoryPanel, ResumeSessionDialog), which keep their own
+   compact 560px picker width instead of a reading column. */
 .git-overlay, .tasks-overlay, .search-overlay, .terminal-overlay {
   padding-block: var(--space-4);
   padding-inline: var(--chat-reading-inset);
@@ -198,10 +327,10 @@
 .panel-overlay[data-state="open"] > .panel-overlay-card { animation: overlay-panel-in var(--motion-duration-base) var(--motion-ease-enter) both; }
 .panel-overlay[data-state="closing"] > .panel-overlay-card { animation: overlay-panel-out var(--motion-duration-base) var(--motion-ease-exit) both; }
 
-/* Input-history palette: cap the card height so it stays compact (mirrors
-   the old .palette max-height) and use the palette's rounded modal shadow.
-   The .palette-input / .palette-list / .palette-item content classes are
-   shared with CommandPalette and styled below. */
+/* Input-history palette: cap the card height so it stays compact and use the
+   palette's rounded modal shadow. The .palette-input / .palette-list /
+   .palette-item content classes are shared with CommandPalette and styled
+   below. */
 .panel-overlay > .panel-overlay-card.input-history-card {
   max-height: min(480px, 100%);
   box-shadow: var(--modal-shadow);
@@ -1173,10 +1302,6 @@ mark.search-hl.search-hl-active {
   color: var(--fg-muted);
   font-size: var(--fs-sm);
   /* truncation comes from the `.truncate` utility */
-}
-
-.palette-item-message {
-  align-items: flex-start;
 }
 
 /* ── Reset Config Dialog ───────────────────────────────────────── */

@@ -884,6 +884,9 @@ describe('terminal shortcut capability gating', () => {
   async function openPalette() {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     await waitFor(() => expect(document.querySelector('.palette-input')).not.toBeNull())
+    // The idle palette lists only curated quick actions; capability-gated
+    // commands surface through search.
+    fireEvent.change(document.querySelector('.palette-input')!, { target: { value: 'terminal' } })
   }
 
   async function findTerminalRow() {
@@ -907,8 +910,7 @@ describe('terminal shortcut capability gating', () => {
     fireEvent.keyDown(window, { key: '`', ctrlKey: true })
     expect(await screen.findByText('Terminal is unavailable on this host')).toBeTruthy()
 
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
-    await waitFor(() => expect(document.querySelector('.palette-input')).not.toBeNull())
+    await openPalette()
     expect(paletteRows().some((row) => row.textContent?.includes('Toggle terminal'))).toBe(false)
   })
 
@@ -917,10 +919,8 @@ describe('terminal shortcut capability gating', () => {
     emitSnapshot([{ ...session('s-pty', { provider: 'claude' }), terminalSupported: true }])
     await focusSession('s-pty')
 
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
-    await waitFor(() => {
-      expect(paletteRows().some((row) => row.textContent?.includes('Toggle terminal'))).toBe(true)
-    })
+    await openPalette()
+    await findTerminalRow()
   })
 
   // Regression for the Critical: the palette row must ACTUALLY open the

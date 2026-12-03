@@ -13,7 +13,7 @@
 // Deliberate exceptions: SettingsPanel + the permission/question dialogs keep
 // their narrower semantic widths, and the palette-chrome pickers
 // (InputHistoryPanel, ResumeSessionDialog's panel variant, via
-// `.panel-overlay`) stay at 560px so they match CommandPalette.
+// `.panel-overlay`) keep their own compact 560px picker width.
 //
 // parseBlocks/standaloneRuleBodies both come from contrast-test-utils; the
 // latter (regex) is needed for the no-redeclaration guard because parseBlocks

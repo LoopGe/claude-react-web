@@ -39,6 +39,11 @@ export interface Shortcut {
    *  (e.g. the terminal toggle where node-pty is unavailable). The shortcut
    *  itself stays registered so a keypress can still surface a notice. */
   paletteHidden?: boolean
+  /** When true, the command is one of the idle palette's few "Quick actions"
+   *  (new session, resume, shortcuts help, …) instead of appearing only in
+   *  the full searchable Commands list. Palettes are navigation-first: the
+   *  idle surface stays short so recent conversations remain visible. */
+  palettePrimary?: boolean
   /** Optional unguarded action the command palette invokes INSTEAD of
    *  `handler`. The keydown `handler` may carry invocation-context gates (e.g.
    *  modal suppression) that must not apply to an explicit palette activation —

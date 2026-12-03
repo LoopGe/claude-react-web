@@ -1,6 +1,9 @@
-// Command palette - fuzzy-searchable list of actions, sessions, and message hits.
+// Command palette — a navigation-first palette: a few quick actions, the
+// recent conversations (recency-sorted), and full-text message search behind
+// a category filter row.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import type { MessageSearchHit, MessageSearchResponse } from '../../shared/search-results.js'
 import type { Shortcut } from '../hooks/useKeyboardShortcuts'
 import { api } from '../hooks/useApi'
@@ -10,8 +13,17 @@ import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { useMergedRef } from '../utils/mergedRef'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
+import { formatCompactTimestamp } from '../utils/format'
 import type { SessionInfo } from '../types'
 import { formatCombo } from '../utils/format-combo'
+import {
+  IconCommand,
+  IconCornerDownLeft,
+  IconMessageCircle,
+  IconQuote,
+  IconSearch,
+  IconX,
+} from './icons/ToolIcons'
 import { Overlay } from './Overlay'
 
 interface Props {
@@ -28,12 +40,30 @@ interface Props {
 
 type PaletteSection = 'Commands' | 'Sessions' | 'Messages'
 
+type PaletteFilter = 'all' | 'commands' | 'sessions' | 'messages'
+
+const FILTERS: Array<{ id: PaletteFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'commands', label: 'Commands' },
+  { id: 'sessions', label: 'Conversations' },
+  { id: 'messages', label: 'Messages' },
+]
+
 export interface PaletteItem {
   id: string
   section: PaletteSection
   label: string
+  /** Right-aligned metadata: a shortcut combo, a plugin name, a match count. */
   hint?: string
+  /** Second muted line under the label (cwd, message snippet). */
   detail?: string
+  /** Epoch ms rendered at the row's right edge (conversation / message rows). */
+  timestamp?: number
+  /** Extra search text the visible columns don't carry — the shortcut's raw
+   *  combo ("mod+b") whose rendered hint is the formatted form ("Ctrl+B"). */
+  search?: string
+  /** True for the idle palette's curated quick actions (see Shortcut). */
+  primary?: boolean
   action: () => void
 }
 
@@ -41,8 +71,49 @@ function messageLabel(hit: MessageSearchHit): string {
   return hit.sessionTitle || hit.sessionId.slice(0, 12)
 }
 
+function matchesQuery(item: PaletteItem, q: string): boolean {
+  return (
+    item.label.toLowerCase().includes(q) ||
+    (item.hint?.toLowerCase().includes(q) ?? false) ||
+    (item.detail?.toLowerCase().includes(q) ?? false) ||
+    (item.search?.toLowerCase().includes(q) ?? false)
+  )
+}
+
+/** Per-section chrome and labels. The label flips when the section is a
+ *  search result ("Quick actions" only names the curated idle set). */
+const SECTION_META: Record<
+  PaletteSection,
+  { idleLabel: string; resultLabel: string; bubble: string; icon: () => ReactNode }
+> = {
+  Commands: {
+    idleLabel: 'Quick actions',
+    resultLabel: 'Commands',
+    bubble: '',
+    icon: () => <IconCommand size={14} />,
+  },
+  Sessions: {
+    idleLabel: 'Recent conversations',
+    resultLabel: 'Conversations',
+    bubble: ' palette-item-icon-bubble',
+    icon: () => <IconMessageCircle size={14} />,
+  },
+  Messages: {
+    idleLabel: 'Messages',
+    resultLabel: 'Messages',
+    bubble: ' palette-item-icon-neutral',
+    icon: () => <IconQuote size={14} />,
+  },
+}
+
+/** Last-activity epoch for recency ordering / display. */
+function activityOf(session: SessionInfo): number {
+  return session.lastActivityAt ?? session.createdAt
+}
+
 export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSession, onSelectMessage, pluginCommands }: Props) {
   const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<PaletteFilter>('all')
   const [messageHits, setMessageHits] = useState<MessageSearchHit[]>([])
   const [messageSearchLoading, setMessageSearchLoading] = useState(false)
   const [messageSearchError, setMessageSearchError] = useState(false)
@@ -58,7 +129,9 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
   const presence = useExitPresence(open)
   const trimmedQuery = query.trim()
 
-  const localItems: PaletteItem[] = useMemo(() => {
+  // Actions: every described shortcut (the idle view narrows to palettePrimary
+  // ones), then plugin-contributed commands.
+  const commandItems: PaletteItem[] = useMemo(() => {
     const result: PaletteItem[] = []
     for (const shortcut of shortcuts) {
       if (!shortcut.description || shortcut.paletteHidden) continue
@@ -67,6 +140,10 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
         section: 'Commands',
         label: shortcut.description,
         hint: formatCombo(shortcut.combo),
+        // The raw combo so typing "mod+b" finds Toggle sidebar even though the
+        // row prints the formatted "Ctrl+B".
+        search: shortcut.combo,
+        primary: shortcut.palettePrimary === true,
         // Prefer the unguarded palette action: the keydown handler may carry
         // modal-suppression gates that would no-op here (the palette is itself
         // a modal). Falls back to the handler for ordinary shortcuts.
@@ -75,26 +152,39 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
           : () => shortcut.handler(new KeyboardEvent('keydown')),
       })
     }
-    for (const session of sessions) {
-      const label = session.title || session.id.slice(0, 12)
+    // Plugin commands stay visible in the idle quick actions — installing a
+    // plugin is an explicit opt-in, so its global commands belong on the root
+    // surface rather than only behind a search.
+    for (const cmd of pluginCommands ?? []) {
       result.push({
-        id: `session:${session.id}`,
-        section: 'Sessions',
-        label,
-        hint: session.cwd,
-        action: () => onSelectSession(session.id),
+        ...cmd,
+        id: cmd.id.startsWith('plugin:') ? cmd.id : `plugin:${cmd.id}`,
+        primary: true,
       })
     }
-    // Plugin-contributed commands (global, palette-visible). Each carries a
-    // stable id prefixed `plugin:` so they never collide with shortcuts.
-    for (const cmd of pluginCommands ?? []) {
-      result.push({ ...cmd, id: cmd.id.startsWith('plugin:') ? cmd.id : `plugin:${cmd.id}` })
-    }
     return result
-  }, [shortcuts, sessions, onSelectSession, pluginCommands])
+  }, [shortcuts, pluginCommands])
 
+  // Conversations: recency-sorted. Side chats are included — the pre-refactor
+  // palette listed every session, and dropping them would remove a jump path.
+  const sessionItems: PaletteItem[] = useMemo(
+    () =>
+      [...sessions]
+        .sort((a, b) => activityOf(b) - activityOf(a))
+        .map((session) => ({
+          id: `session:${session.id}`,
+          section: 'Sessions',
+          label: session.title || session.id.slice(0, 12),
+          detail: session.cwd,
+          timestamp: activityOf(session),
+          action: () => onSelectSession(session.id),
+        })),
+    [sessions, onSelectSession],
+  )
+
+  const messageSearchable = filter === 'all' || filter === 'messages'
   useEffect(() => {
-    if (!open || trimmedQuery.length < 2) {
+    if (!open || trimmedQuery.length < 2 || !messageSearchable) {
       return
     }
 
@@ -125,34 +215,44 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [open, trimmedQuery])
+  }, [open, trimmedQuery, messageSearchable])
+
+  const idleView = filter === 'all' && trimmedQuery.length === 0
+  const q = trimmedQuery.toLowerCase()
 
   const filtered = useMemo(() => {
-    const local = (() => {
-      if (!trimmedQuery) return localItems
-      const q = trimmedQuery.toLowerCase()
-      return localItems.filter(
-        (item) => item.label.toLowerCase().includes(q) || item.hint?.toLowerCase().includes(q),
+    const rows: PaletteItem[] = []
+    if (filter === 'all' || filter === 'commands') {
+      let commands = commandItems
+      if (q) commands = commands.filter((item) => matchesQuery(item, q))
+      // The idle palette stays navigation-first: only the curated quick
+      // actions; the Commands filter (or a query) reveals the full list.
+      else if (filter === 'all') commands = commands.filter((item) => item.primary === true)
+      rows.push(...commands)
+    }
+    if (filter === 'all' || filter === 'sessions') {
+      rows.push(...(q ? sessionItems.filter((item) => matchesQuery(item, q)) : sessionItems))
+    }
+    if ((filter === 'all' || filter === 'messages') && trimmedQuery.length >= 2) {
+      rows.push(
+        ...messageHits.map((hit): PaletteItem => ({
+          id: `message:${hit.id}`,
+          section: 'Messages',
+          label: messageLabel(hit),
+          hint: hit.matchCount > 1 ? `${hit.matchCount} matches` : '1 match',
+          detail: hit.snippet,
+          timestamp: hit.lastModified,
+          action: () => onSelectMessage(hit, trimmedQuery),
+        })),
       )
-    })()
-
-    if (trimmedQuery.length < 2) return local
-
-    return [
-      ...local,
-      ...messageHits.map((hit): PaletteItem => ({
-        id: `message:${hit.id}`,
-        section: 'Messages',
-        label: messageLabel(hit),
-        hint: hit.matchCount > 1 ? `${hit.matchCount} matches` : '1 match',
-        detail: hit.snippet,
-        action: () => onSelectMessage(hit, trimmedQuery),
-      })),
-    ]
-  }, [localItems, messageHits, onSelectMessage, trimmedQuery])
+    }
+    return rows
+  }, [filter, commandItems, sessionItems, messageHits, onSelectMessage, trimmedQuery, q])
 
   // Hover only moves the highlight; arrow keys and the open/query resets also
-  // scroll the selected row into view (see useListSelection).
+  // scroll the selected row into view (see useListSelection). Tab is left to
+  // the Overlay's focus trap: option rows are tabIndex -1, so Tab reaches the
+  // close button and the filter chips before wrapping back to the input.
   const { activeIndex, hover, reset, handleKeyDown } = useListSelection({
     count: filtered.length,
     getRow: (i) => listRef.current?.querySelectorAll<HTMLElement>('[data-palette-option]')[i],
@@ -160,7 +260,6 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
       filtered[i]?.action()
       onClose()
     },
-    tabFocusRef: inputRef,
   })
 
   // The list grows/shrinks as the query filters and the async message search
@@ -175,7 +274,7 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
     if (!list || !content || !card) return null
     return measureCappedContentHeight(list, content, card)
   }, [])
-  useAutoHeightTransition(listRef, `${trimmedQuery}|${filtered.length}|${messageSearchLoading}|${messageSearchError}`, {
+  useAutoHeightTransition(listRef, `${trimmedQuery}|${filter}|${filtered.length}|${messageSearchLoading}|${messageSearchError}`, {
     measureTargetHeight: measureListHeight,
     observe: listContentRef,
   })
@@ -184,6 +283,7 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
   useLayoutEffect(() => {
     if (open) {
       setQuery('')
+      setFilter('all')
       reset()
       setMessageHits([])
       setMessageSearchLoading(false)
@@ -199,8 +299,12 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
   if (!presence.shouldRender) return null
 
   let lastSection: PaletteSection | null = null
-  const showSearching = trimmedQuery.length >= 2 && messageSearchLoading && messageHits.length === 0
-  const showSearchError = trimmedQuery.length >= 2 && messageSearchError && messageHits.length === 0
+  const showSearching = messageSearchable && trimmedQuery.length >= 2 && messageSearchLoading && messageHits.length === 0
+  const showSearchError = messageSearchable && trimmedQuery.length >= 2 && messageSearchError && messageHits.length === 0
+  const emptyHint =
+    filter === 'messages' && trimmedQuery.length < 2
+      ? 'Type at least 2 characters to search messages'
+      : 'No matches'
 
   return (
     <Overlay
@@ -212,43 +316,83 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
       trapFocus
       restoreFocus
     >
-        <input
-          ref={inputRef}
-          className="palette-input"
-          type="text"
-          placeholder="Search commands, sessions, and messages..."
-          value={query}
-          onChange={(e) => { setQuery(e.target.value); reset() }}
-          aria-label="Search"
-          aria-autocomplete="list"
-          aria-controls="palette-list"
-          aria-activedescendant={filtered[activeIndex] ? `palette-item-${activeIndex}` : undefined}
-        />
+        <div className="palette-search">
+          <div className="palette-search-field">
+            <span className="palette-search-icon" aria-hidden>
+              <IconSearch size={16} />
+            </span>
+            <input
+              ref={inputRef}
+              className="palette-input"
+              type="text"
+              placeholder="Search commands, conversations, and messages..."
+              value={query}
+              onChange={(e) => { setQuery(e.target.value); reset() }}
+              aria-label="Search"
+              aria-autocomplete="list"
+              aria-controls="palette-list"
+              aria-activedescendant={filtered[activeIndex] ? `palette-item-${activeIndex}` : undefined}
+            />
+          </div>
+          <button className="icon-btn" type="button" aria-label="Close" onClick={onClose}>
+            <IconX size={16} />
+          </button>
+        </div>
+        <div className="palette-filters" role="group" aria-label="Filter results">
+          {FILTERS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={filter === id}
+              className={`palette-filter${filter === id ? ' active' : ''}`}
+              onClick={() => { setFilter(id); reset() }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="palette-list" ref={listRefMerged} id="palette-list" role="listbox">
           <div className="palette-list-content" ref={listContentRef} role="presentation">
           {filtered.length === 0 && !showSearching && !showSearchError && (
-            <div className="palette-empty">No matches</div>
+            <div className="palette-empty">{emptyHint}</div>
           )}
           {filtered.map((item, index) => {
             const showSection = item.section !== lastSection
             lastSection = item.section
+            const meta = SECTION_META[item.section]
             return (
               <div key={item.id}>
-                {showSection && <div className="palette-section-label">{item.section}</div>}
+                {showSection && (
+                  <div className="palette-section-label">
+                    {idleView ? meta.idleLabel : meta.resultLabel}
+                  </div>
+                )}
                 <button
                   id={`palette-item-${index}`}
-                  className={`palette-item${index === activeIndex ? ' selected' : ''}${item.detail ? ' palette-item-message' : ''}`}
+                  className={`palette-item${index === activeIndex ? ' selected' : ''}`}
                   role="option"
                   aria-selected={index === activeIndex}
                   data-palette-option="true"
+                  tabIndex={-1}
                   onMouseEnter={() => hover(index)}
                   onClick={() => { item.action(); onClose() }}
                 >
+                  <span className={`palette-item-icon${meta.bubble}`} aria-hidden>
+                    {meta.icon()}
+                  </span>
                   <span className="palette-item-main">
                     <span className="palette-item-label truncate">{item.label}</span>
                     {item.detail && <span className="palette-item-detail truncate">{item.detail}</span>}
                   </span>
                   {item.hint && <span className="palette-item-hint">{item.hint}</span>}
+                  {item.timestamp != null && (
+                    <span className="palette-item-hint palette-item-time">
+                      {formatCompactTimestamp(item.timestamp)}
+                    </span>
+                  )}
+                  <span className={`palette-item-enter${index === activeIndex ? ' visible' : ''}`} aria-hidden>
+                    <IconCornerDownLeft size={13} />
+                  </span>
                 </button>
               </div>
             )

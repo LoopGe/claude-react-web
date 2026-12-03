@@ -63,7 +63,9 @@ import {
   Clipboard,
   ClipboardList,
   Clock,
+  Command,
   Copy,
+  CornerDownLeft,
   Download,
   ExternalLink,
   Eye,
@@ -156,6 +158,8 @@ function L(Lucide: LucideIcon) {
 // Checkbox→Square, CheckboxDot→SquareDot.
 
 export const IconSearch = L(Search)
+export const IconCommand = L(Command)
+export const IconCornerDownLeft = L(CornerDownLeft)
 export const IconSettings = L(Settings)
 export const IconGlobe = L(Globe)
 export const IconFolderSearch = L(FolderSearch)

@@ -198,7 +198,7 @@ describe('focus indicator contract for text-entry controls', () => {
     { cls: 'field-picker-search' },
     { cls: 'model-picker-input' },
     { cls: 'git-panel-filter-input' },
-    { cls: 'palette-input' },
+    { cls: 'palette-input', allowNonOutlineCompanion: true, note: 'CommandPalette wraps it in .palette-search-field (accent border+halo); standalone palettes keep the global ring' },
     { cls: 'git-commit-textarea', allowNonOutlineCompanion: true, note: 'border+shadow glow' },
     { cls: 'git-new-branch-input', allowNonOutlineCompanion: true, note: 'border-color' },
     { cls: 'perm-feedback-input', allowNonOutlineCompanion: true, note: 'border-color' },

@@ -3320,6 +3320,7 @@ export function App() {
                 combo: 'alt+n',
                 handler: () => setNewSessionDialogOpen(true),
                 description: 'New session',
+                palettePrimary: true,
               } satisfies Shortcut,
             ]),
         // Desktop Windows has no native menu (custom titlebar + ☰), so the
@@ -3334,6 +3335,7 @@ export function App() {
                 handler: () => setNewSessionDialogOpen(true),
                 allowInInput: true,
                 description: 'New session',
+                palettePrimary: true,
               } satisfies Shortcut,
               {
                 combo: 'mod+,',
@@ -3408,6 +3410,7 @@ export function App() {
             setResumeDialogOpen(true)
           },
           description: 'Resume session into focused panel...',
+          palettePrimary: true,
         },
         {
           combo: 'mod+k',
@@ -3438,6 +3441,7 @@ export function App() {
           handler: () => toggleShortcutHelp(helpOpenRef.current),
           allowInInput: true,
           description: 'Keyboard shortcuts',
+          palettePrimary: true,
         },
         {
           combo: 'shift+tab',

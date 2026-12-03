@@ -98,6 +98,39 @@ export function formatRelativeFromMs(ms: number | undefined | null, now: number 
   }
 }
 
+/** Compact absolute timestamp for recent-item lists (command palette
+ *  conversations): time-only for today, month/day + time earlier this year,
+ *  full date + time beyond. Locale-aware, so a zh-CN UI reads "12月1日 23:46"
+ *  and an en-US one "Dec 1, 11:46 PM". Relative wording ("5m ago") is
+ *  deliberately not used — a scan-list of long-lived conversations reads
+ *  better with stable clock times. */
+export function formatCompactTimestamp(ms: number | undefined | null, now: number = Date.now()): string {
+  if (ms == null || !Number.isFinite(ms)) return ''
+  const d = new Date(ms)
+  const today = new Date(now)
+  const sameDay =
+    d.getFullYear() === today.getFullYear() &&
+    d.getMonth() === today.getMonth() &&
+    d.getDate() === today.getDate()
+  try {
+    if (sameDay) {
+      return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    }
+    if (d.getFullYear() === today.getFullYear()) {
+      return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    }
+    return d.toLocaleString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return ''
+  }
+}
+
 /** Format an ISO timestamp as a compact relative-time string:
  *  "just now", "5m ago", "3h ago", "yesterday", "5d ago", "3w ago",
  *  or a localized date for anything older than a month. Falsy /

@@ -1,5 +1,36 @@
 import { describe, it, expect } from 'vitest'
-import { formatRelativeTime } from './format'
+import { formatCompactTimestamp, formatRelativeTime } from './format'
+
+describe('formatCompactTimestamp', () => {
+  // Local-time construction so same-day comparisons never depend on the
+  // machine's timezone.
+  const now = new Date(2026, 5, 15, 18, 30, 0).getTime()
+
+  it('shows time only for today', () => {
+    const ms = new Date(2026, 5, 15, 9, 5, 0).getTime()
+    expect(formatCompactTimestamp(ms, now)).toBe(
+      new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
+    )
+  })
+
+  it('shows month/day + time for earlier this year', () => {
+    const ms = new Date(2026, 0, 3, 14, 0, 0).getTime()
+    const out = formatCompactTimestamp(ms, now)
+    expect(out).toContain(new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))
+    expect(out).not.toContain('2026')
+  })
+
+  it('shows the full date for previous years', () => {
+    const ms = new Date(2024, 10, 30, 8, 0, 0).getTime()
+    expect(formatCompactTimestamp(ms, now)).toContain('2024')
+  })
+
+  it('returns empty string for invalid input', () => {
+    expect(formatCompactTimestamp(undefined, now)).toBe('')
+    expect(formatCompactTimestamp(null, now)).toBe('')
+    expect(formatCompactTimestamp(Number.NaN, now)).toBe('')
+  })
+})
 
 describe('formatRelativeTime', () => {
   // Pin "now" so tests are deterministic regardless of when they run.

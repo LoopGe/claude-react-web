@@ -4,6 +4,7 @@ import { CommandPalette } from './CommandPalette'
 import type { Shortcut } from '../hooks/useKeyboardShortcuts'
 import { createMessageJumpTarget } from '../../shared/message-jump'
 import type { MessageSearchHit } from '../../shared/search-results'
+import type { SessionInfo } from '../types'
 import { clearResizeObserverStub, fireResize, stubResizeObserver } from '../test/resize-observer-stub'
 
 // The height-animation wiring (last describe) mocks the cap measure to controlled
@@ -27,13 +28,20 @@ const shortcut = (description: string, combo: string): Shortcut => ({
   description,
 })
 
+// The idle palette ("All" + no query) lists only curated quick actions, so
+// navigation tests mark their fixtures primary to keep every row visible.
+const primaryShortcut = (description: string, combo: string): Shortcut => ({
+  ...shortcut(description, combo),
+  palettePrimary: true,
+})
+
 function setup() {
   const scrollIntoView = vi.fn()
   ;(Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = scrollIntoView
   const shortcuts = [
-    shortcut('one', 'mod+1'),
-    shortcut('two', 'mod+2'),
-    shortcut('three', 'mod+3'),
+    primaryShortcut('one', 'mod+1'),
+    primaryShortcut('two', 'mod+2'),
+    primaryShortcut('three', 'mod+3'),
   ]
   const onClose = vi.fn()
   render(
@@ -111,7 +119,7 @@ describe('CommandPalette', () => {
     const platformDescriptor = Object.getOwnPropertyDescriptor(navigator, 'platform')
     Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true })
     try {
-      const toggle = shortcut('Toggle terminal', 'ctrl+`')
+      const toggle = primaryShortcut('Toggle terminal', 'ctrl+`')
       render(
         <CommandPalette
           open
@@ -139,7 +147,7 @@ describe('CommandPalette', () => {
     // Capability-gated actions (e.g. the terminal toggle on an unsupported
     // host) stay registered but must not surface in the palette.
     const hidden = { ...shortcut('Toggle terminal', 'ctrl+`'), paletteHidden: true }
-    const visible = shortcut('Command palette', 'mod+k')
+    const visible = primaryShortcut('Command palette', 'mod+k')
     render(
       <CommandPalette
         open
@@ -163,7 +171,7 @@ describe('CommandPalette', () => {
     // invoke the unguarded paletteAction override so the row is not dead.
     const handler = vi.fn()
     const paletteAction = vi.fn()
-    const toggle: Shortcut = { ...shortcut('Toggle terminal', 'ctrl+`'), handler, paletteAction }
+    const toggle: Shortcut = { ...primaryShortcut('Toggle terminal', 'ctrl+`'), handler, paletteAction }
     render(
       <CommandPalette
         open
@@ -178,6 +186,76 @@ describe('CommandPalette', () => {
     fireEvent.click(document.querySelector('[data-palette-option]')!)
     expect(paletteAction).toHaveBeenCalledOnce()
     expect(handler).not.toHaveBeenCalled()
+  })
+})
+
+describe('CommandPalette idle layout', () => {
+  // The reference layout: a short Quick-actions list, then recency-sorted
+  // recent conversations. Non-primary commands stay behind the Commands chip
+  // or a query.
+  const sessions = [
+    { id: 's1', title: 'Older chat', lastActivityAt: 1_000, createdAt: 1_000 },
+    { id: 's2', title: 'Newest chat', lastActivityAt: 2_000, createdAt: 2_000 },
+    { id: 's3', title: 'Side chat', lastActivityAt: 3_000, createdAt: 3_000, parentId: 's1' },
+  ] as unknown as SessionInfo[]
+
+  function renderPalette(shortcuts: Shortcut[]) {
+    render(
+      <CommandPalette
+        open
+        onClose={vi.fn()}
+        shortcuts={shortcuts}
+        sessions={sessions}
+        onSelectSession={vi.fn()}
+        onSelectMessage={vi.fn()}
+      />,
+    )
+  }
+
+  const rowLabels = () =>
+    Array.from(document.querySelectorAll('[data-palette-option] .palette-item-label')).map(
+      (el) => el.textContent,
+    )
+
+  it('shows quick actions then recency-sorted conversations (side chats included)', async () => {
+    renderPalette([primaryShortcut('Quick action', 'mod+1'), shortcut('Deep command', 'mod+2')])
+    await waitFor(() => expect(rowLabels()).toHaveLength(4))
+    // Side chats stay listable (the pre-refactor palette listed every
+    // session); recency wins regardless of kind.
+    expect(rowLabels()).toEqual(['Quick action', 'Side chat', 'Newest chat', 'Older chat'])
+    expect(
+      Array.from(document.querySelectorAll('.palette-section-label')).map((el) => el.textContent),
+    ).toEqual(['Quick actions', 'Recent conversations'])
+    // Conversation rows carry a clock timestamp on the right.
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-palette-option]'))
+    expect(rows[1]!.querySelector('.palette-item-time')?.textContent?.length).toBeGreaterThan(0)
+  })
+
+  it('typing searches the full command set, not just the quick actions', async () => {
+    renderPalette([primaryShortcut('Quick action', 'mod+1'), shortcut('Deep command', 'mod+2')])
+    await waitFor(() => expect(rowLabels()).toHaveLength(4))
+    fireEvent.change(document.querySelector('.palette-input')!, { target: { value: 'deep' } })
+    await waitFor(() => expect(rowLabels()).toEqual(['Deep command']))
+    // Searching relabels the section honestly.
+    expect(document.querySelector('.palette-section-label')?.textContent).toBe('Commands')
+  })
+
+  it('the Commands chip reveals the full command list', async () => {
+    renderPalette([primaryShortcut('Quick action', 'mod+1'), shortcut('Deep command', 'mod+2')])
+    await waitFor(() => expect(rowLabels()).toHaveLength(4))
+    fireEvent.click(document.querySelectorAll<HTMLButtonElement>('.palette-filter')[1]!)
+    await waitFor(() => expect(rowLabels()).toEqual(['Quick action', 'Deep command']))
+    expect(document.querySelector('.palette-section-label')?.textContent).toBe('Commands')
+  })
+
+  it('the Messages chip explains the minimum query length', async () => {
+    renderPalette([primaryShortcut('Quick action', 'mod+1')])
+    fireEvent.click(document.querySelectorAll<HTMLButtonElement>('.palette-filter')[3]!)
+    await waitFor(() =>
+      expect(document.querySelector('.palette-empty')?.textContent).toContain(
+        'Type at least 2 characters',
+      ),
+    )
   })
 })
 

@@ -59,6 +59,12 @@ export function useFocusTrap(
         if (n.hasAttribute('hidden') || n.matches('input[type="hidden"]') || n.matches(':disabled')) {
           return false
         }
+        // tabindex="-1" matches the `button` part of the selector but can
+        // never hold focus via Tab — e.g. the command palette's option rows
+        // (selection lives on the input's aria-activedescendant). If such a
+        // row were taken as the boundary, Tab past the real last control
+        // would leave the dialog instead of wrapping.
+        if (n.tabIndex < 0) return false
         const check = (
           n as HTMLElement & { checkVisibility?: (opts?: { visibilityProperty?: boolean }) => boolean }
         ).checkVisibility

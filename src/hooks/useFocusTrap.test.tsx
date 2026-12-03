@@ -78,4 +78,29 @@ describe('useFocusTrap boundary calculation', () => {
     fireEvent.keyDown(trap, { key: 'Tab', shiftKey: true })
     expect(document.activeElement).toBe(last)
   })
+
+  it('wraps past trailing tabindex="-1" buttons (palette option rows)', () => {
+    // The command palette renders its options as buttons with tabIndex -1
+    // (roving selection lives on the input). They match the trap's `button`
+    // selector but can never be Tab targets, so they must not define the
+    // wrap boundary — otherwise Tab past the last chip leaves the dialog.
+    render(
+      <Trap>
+        <button>First</button>
+        <button>Last</button>
+        <button tabIndex={-1}>Row</button>
+      </Trap>,
+    )
+    const trap = screen.getByTestId('trap')
+    const first = screen.getByText('First')
+    const last = screen.getByText('Last')
+
+    last.focus()
+    fireEvent.keyDown(trap, { key: 'Tab' })
+    expect(document.activeElement).toBe(first)
+
+    first.focus()
+    fireEvent.keyDown(trap, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(last)
+  })
 })
