@@ -42,8 +42,7 @@ describe('ResumeSessionDialog — importable plugin rows', () => {
 
   it('lists plugin rows and confirms before importing', async () => {
     const onResume = setup()
-    expect(await screen.findByText('Import from plugins')).toBeTruthy()
-    expect(screen.getByText('External session')).toBeTruthy()
+    expect(await screen.findByText('External session')).toBeTruthy()
     expect(screen.getByText('Claude Code')).toBeTruthy()
 
     fireEvent.click(screen.getByText('External session').closest('button')!)
@@ -67,6 +66,77 @@ describe('ResumeSessionDialog — importable plugin rows', () => {
       }),
     )
     await waitFor(() => expect(onResume).toHaveBeenCalledWith('external-session-1'))
+  })
+
+  it('interleaves native sessions and plugin imports by activity time', async () => {
+    const importTime = IMPORTABLE[0].updatedAt
+    vi.mocked(api.get).mockImplementation(async (path: string) => {
+      if (path.startsWith('/sessions/importable')) {
+        return { sessions: IMPORTABLE, diagnostics: [] } as never
+      }
+      return {
+        sessions: [
+          {
+            sessionId: 'native-old',
+            title: 'Older native session',
+            lastModified: importTime - 1_000,
+            known: true,
+            running: false,
+            terminated: false,
+            provider: 'native',
+          },
+          {
+            sessionId: 'native-new',
+            title: 'Newer native session',
+            lastModified: importTime + 1_000,
+            known: true,
+            running: false,
+            terminated: false,
+            provider: 'native',
+          },
+        ],
+      } as never
+    })
+    setup()
+
+    await screen.findByText('Older native session')
+    await screen.findByText('External session')
+    const order = Array.from(document.querySelectorAll<HTMLElement>('.palette-item')).map(
+      (row) => row.textContent ?? '',
+    )
+    expect(order[0]).toContain('Newer native session')
+    expect(order[1]).toContain('External session')
+    expect(order[2]).toContain('Older native session')
+  })
+
+  it('navigates from a native row into a plugin import with the keyboard', async () => {
+    const importTime = IMPORTABLE[0].updatedAt
+    vi.mocked(api.get).mockImplementation(async (path: string) => {
+      if (path.startsWith('/sessions/importable')) {
+        return { sessions: IMPORTABLE, diagnostics: [] } as never
+      }
+      return {
+        sessions: [
+          {
+            sessionId: 'native-new',
+            title: 'Newer native session',
+            lastModified: importTime + 1_000,
+            known: true,
+            running: false,
+            terminated: false,
+            provider: 'native',
+          },
+        ],
+      } as never
+    })
+    setup()
+
+    await screen.findByText('External session')
+    const input = screen.getByLabelText('Search resumable sessions')
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(screen.getByRole('alertdialog', { name: 'Confirm transcript import' })).toBeTruthy()
   })
 
   it('keeps the confirmation open and shows a typed refusal', async () => {

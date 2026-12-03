@@ -69,6 +69,12 @@ function importRefusalReason(error: unknown): string | null {
   return refusal.ok === false && typeof refusal.reason === 'string' ? refusal.reason : null
 }
 
+/** One row in the merged picker. Native sessions and importable plugin
+ *  transcripts share a single timeline; `timestamp` is the sort key. */
+type ResumeRow =
+  | { kind: 'native'; session: ResumableSession; timestamp: number }
+  | { kind: 'import'; transcript: ImportableTranscript; timestamp: number }
+
 export interface ResumeSessionDialogProps {
   open?: boolean
   /** Default working directory — used to scope the initial "this project"
@@ -134,17 +140,24 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
     )
   }, [importable, query])
 
-  // Group rows by importer so a future second source doesn't read as one
-  // mixed list. Server order is already newest-first inside each group.
-  const importGroups = useMemo(() => {
-    const groups = new Map<string, { importerId: string; importerTitle: string; rows: ImportableTranscript[] }>()
-    for (const row of filteredImports) {
-      const group = groups.get(row.importerId)
-      if (group) group.rows.push(row)
-      else groups.set(row.importerId, { importerId: row.importerId, importerTitle: row.importerTitle, rows: [row] })
-    }
-    return [...groups.values()]
-  }, [filteredImports])
+  // Native history and plugin transcripts are the same product surface here:
+  // one timeline, newest activity first. Timestamps come from different fields
+  // per source, so normalize them before sorting.
+  const visibleRows = useMemo<ResumeRow[]>(() => {
+    const rows: ResumeRow[] = [
+      ...filtered.map((session) => ({
+        kind: 'native' as const,
+        session,
+        timestamp: session.lastModified,
+      })),
+      ...filteredImports.map((transcript) => ({
+        kind: 'import' as const,
+        transcript,
+        timestamp: transcript.updatedAt,
+      })),
+    ]
+    return rows.sort((a, b) => b.timestamp - a.timestamp)
+  }, [filtered, filteredImports])
 
   const importTranscript = async (row: ImportableTranscript) => {
     setImporting(true)
@@ -184,7 +197,14 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
     if (!list || !content || !card) return null
     return measureCappedContentHeight(list, content, card)
   }, [])
-  const listAnimationKey = `${loading}|${error ?? ''}|${filtered.length}|${importLoading}|${filteredImports.length}`
+  const listAnimationKey = [
+    loading,
+    error ?? '',
+    visibleRows.length,
+    importLoading,
+    importLoadError ?? '',
+    importDiagnostics.length,
+  ].join('|')
   useAutoHeightTransition(listRef, listAnimationKey, {
     measureTargetHeight: measureListHeight,
     observe: listContentRef,
@@ -197,14 +217,24 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
     onResume(s.sessionId)
   }
 
+  const activateRow = (row: ResumeRow | undefined) => {
+    if (!open || !row) return
+    if (row.kind === 'native') {
+      choose(row.session)
+      return
+    }
+    setPendingImport(row.transcript)
+    setImportError(null)
+  }
+
   // Hover only moves the highlight; arrow keys and the row-0 resets also
   // scroll the selected row into view (see useListSelection).
   const { activeIndex, hover, reset, handleKeyDown } = useListSelection({
-    count: filtered.length,
+    count: visibleRows.length,
     // Address rows by attribute, not child index: the list also renders
     // loading/empty placeholders, so `children[i]` is not the i-th row.
-    getRow: (i) => listRef.current?.querySelector<HTMLElement>(`[data-session-index="${i}"]`),
-    onActivate: (i) => choose(filtered[i]),
+    getRow: (i) => listRef.current?.querySelector<HTMLElement>(`[data-resume-index="${i}"]`),
+    onActivate: (i) => activateRow(visibleRows[i]),
   })
 
   // While a plugin-row confirmation is open, it owns Enter/arrows so they
@@ -419,165 +449,156 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
           style={{ marginTop: 10, overflowY: 'auto' }}
         >
           <div className="resume-list-content" ref={listContentRef} role="presentation">
-          {(importLoading || importLoadError || importGroups.length > 0 || importDiagnostics.length > 0) && (
-            <div className="palette-section-label">Import from plugins</div>
+          {loading && <div className="palette-empty">Loading...</div>}
+          {!loading && error && (
+            <div className="palette-empty">Couldn't load sessions: {error}</div>
           )}
-          {importLoading && <div className="palette-empty">Loading plugin transcripts...</div>}
           {!importLoading && importLoadError && (
             <div className="palette-empty">Couldn't load plugin transcripts: {importLoadError}</div>
           )}
-          {!importLoading &&
-            !importLoadError &&
-            importGroups.map((group) => (
-              <div key={group.importerId}>
-                {importGroups.length > 1 && (
-                  <div className="palette-section-label">{group.importerTitle}</div>
+          {visibleRows.map((row, i) => {
+            if (row.kind === 'import') {
+              const s = row.transcript
+              const label = s.title || s.preview || s.sourceId.slice(0, 12)
+              return (
+                <button
+                  key={`import:${s.importerId}:${s.ref}`}
+                  data-resume-index={i}
+                  className={`palette-item${i === activeIndex ? ' selected' : ''}`}
+                  role="option"
+                  aria-selected={i === activeIndex}
+                  onMouseEnter={() => hover(i)}
+                  onClick={() => {
+                    hover(i)
+                    activateRow(row)
+                  }}
+                  title={`Import from ${s.importerTitle}`}
+                  style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2, width: '100%' }}
+                >
+                  <span
+                    className="palette-item-label truncate"
+                    style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                  >
+                    <span className="truncate" style={{ flex: 1, minWidth: 0 }}>
+                      {label}
+                    </span>
+                    <span className="resume-badge">{s.importerTitle}</span>
+                  </span>
+                  {s.preview && (
+                    <span className="palette-item-hint truncate" style={PROMPT_PREVIEW_STYLE} title={s.preview}>
+                      {s.preview}
+                    </span>
+                  )}
+                  <span
+                    className="palette-item-hint"
+                    style={{ display: 'flex', gap: 8, fontSize: 'var(--fs-xs)', maxWidth: '100%' }}
+                  >
+                    <span className="truncate" style={{ minWidth: 0 }} title={s.cwd}>
+                      {shortenPath(s.cwd)}
+                    </span>
+                    <span style={{ flexShrink: 0 }}>· {formatRelativeFromMs(row.timestamp)}</span>
+                  </span>
+                </button>
+              )
+            }
+
+            const s = row.session
+            const label = s.title || s.firstPrompt || s.sessionId.slice(0, 12)
+            return (
+              <button
+                key={`native:${s.sessionId}`}
+                data-resume-index={i}
+                className={`palette-item${i === activeIndex ? ' selected' : ''}`}
+                role="option"
+                aria-selected={i === activeIndex}
+                disabled={s.terminated && !s.canRetryResume}
+                onMouseEnter={() => hover(i)}
+                onClick={() => choose(s)}
+                style={{
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  gap: 2,
+                  opacity: s.terminated && !s.canRetryResume ? 0.5 : 1,
+                }}
+              >
+                <span
+                  className="palette-item-label truncate"
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}
+                >
+                  <span
+                    style={{
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      flex: 1,
+                    }}
+                  >
+                    {label}
+                  </span>
+                  {s.running && <span className="resume-badge resume-badge-running">running</span>}
+                  {s.terminated && !s.canRetryResume && <span className="resume-badge">ended</span>}
+                  {s.terminated && s.canRetryResume && <span className="resume-badge">retry</span>}
+                  {!s.known && !s.terminated && (
+                    <span className="resume-badge">{s.provider === 'native' ? 'native' : 'CLI'}</span>
+                  )}
+                </span>
+                {/* First / last user prompt previews (display-only). The
+                    server condenses both sides and already suppresses
+                    lastPrompt when it equals firstPrompt, so the client
+                    renders verbatim. The FIRST line is skipped on untitled
+                    rows — the label fallback already IS the first prompt.
+                    display:block + maxWidth:100% override the hint class's
+                    inline default (max-width: 200px) so each preview spans
+                    the full row and truncates via .truncate. */}
+                {s.title && s.firstPrompt && (
+                  <span
+                    className="palette-item-hint truncate"
+                    style={PROMPT_PREVIEW_STYLE}
+                    title={s.firstPrompt}
+                  >
+                    {s.firstPrompt}
+                  </span>
                 )}
-                {group.rows.map((s) => {
-                  const label = s.title || s.preview || s.sourceId.slice(0, 12)
-                  return (
-                    <button
-                      key={`${s.importerId}:${s.ref}`}
-                      className="palette-item"
-                      role="option"
-                      aria-selected={pendingImport?.importerId === s.importerId && pendingImport.ref === s.ref}
-                      onClick={() => {
-                        setPendingImport(s)
-                        setImportError(null)
-                      }}
-                      title={`Import from ${s.importerTitle}`}
-                      style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2, width: '100%' }}
-                    >
-                      <span
-                        className="palette-item-label truncate"
-                        style={{ display: 'flex', alignItems: 'center', gap: 8 }}
-                      >
-                        <span className="truncate" style={{ flex: 1, minWidth: 0 }}>
-                          {label}
-                        </span>
-                        <span className="resume-badge">{s.importerTitle}</span>
-                      </span>
-                      {s.preview && (
-                        <span className="palette-item-hint truncate" style={PROMPT_PREVIEW_STYLE} title={s.preview}>
-                          {s.preview}
-                        </span>
-                      )}
-                      <span
-                        className="palette-item-hint"
-                        style={{ display: 'flex', gap: 8, fontSize: 'var(--fs-xs)', maxWidth: '100%' }}
-                      >
-                        <span className="truncate" style={{ minWidth: 0 }} title={s.cwd}>
-                          {shortenPath(s.cwd)}
-                        </span>
-                        <span style={{ flexShrink: 0 }}>· {formatRelativeFromMs(s.updatedAt)}</span>
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            ))}
+                {s.lastPrompt && (
+                  <span
+                    className="palette-item-hint truncate"
+                    style={PROMPT_PREVIEW_STYLE}
+                    title={s.lastPrompt}
+                  >
+                    → {s.lastPrompt}
+                  </span>
+                )}
+                {/* cwd · time · branch meta row. maxWidth:100% overrides
+                    the hint class's 200px cap (same reason as the prompt
+                    previews above): as a flex container its overflow is
+                    hard-clipped, not ellipsized, so the cap used to slice
+                    the branch name mid-glyph. The path shrinks with an
+                    ellipsis (minWidth:0 lets it go below content width);
+                    time/branch never shrink. */}
+                <span
+                  className="palette-item-hint"
+                  style={{ display: 'flex', gap: 8, fontSize: 'var(--fs-xs)', maxWidth: '100%' }}
+                >
+                  {s.cwd && (
+                    <span className="truncate" style={{ minWidth: 0 }} title={s.cwd}>
+                      {shortenPath(s.cwd)}
+                    </span>
+                  )}
+                  <span style={{ flexShrink: 0 }}>· {formatRelativeFromMs(row.timestamp)}</span>
+                  {s.gitBranch && <span style={{ flexShrink: 0 }}>· {s.gitBranch}</span>}
+                </span>
+              </button>
+            )
+          })}
+          {!loading && !importLoading && !error && !importLoadError && visibleRows.length === 0 && (
+            <div className="palette-empty">No resumable sessions found</div>
+          )}
+          {importLoading && <div className="palette-empty">Loading plugin transcripts...</div>}
           {importDiagnostics.map((d) => (
             <div key={`${d.importerId}:${d.message}`} className="palette-item-hint" style={{ padding: '2px 12px' }}>
               {d.importerId}: {d.message}
             </div>
           ))}
-          {loading && <div className="palette-empty">Loading...</div>}
-          {!loading && error && (
-            <div className="palette-empty">Couldn't load sessions: {error}</div>
-          )}
-          {!loading && !error && filtered.length === 0 && filteredImports.length === 0 && !importLoading && (
-            <div className="palette-empty">No resumable sessions found</div>
-          )}
-          {!loading &&
-            !error &&
-            filtered.map((s, i) => {
-              const label = s.title || s.firstPrompt || s.sessionId.slice(0, 12)
-              return (
-                <button
-                  key={s.sessionId}
-                  data-session-index={i}
-                  className={`palette-item${i === activeIndex ? ' selected' : ''}`}
-                  role="option"
-                  aria-selected={i === activeIndex}
-                  disabled={s.terminated && !s.canRetryResume}
-                  onMouseEnter={() => hover(i)}
-                  onClick={() => choose(s)}
-                  style={{
-                    flexDirection: 'column',
-                    alignItems: 'flex-start',
-                    gap: 2,
-                    opacity: s.terminated && !s.canRetryResume ? 0.5 : 1,
-                  }}
-                >
-                  <span
-                    className="palette-item-label truncate"
-                    style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}
-                  >
-                    <span
-                      style={{
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        flex: 1,
-                      }}
-                    >
-                      {label}
-                    </span>
-                    {s.running && <span className="resume-badge resume-badge-running">running</span>}
-                    {s.terminated && !s.canRetryResume && <span className="resume-badge">ended</span>}
-                    {s.terminated && s.canRetryResume && <span className="resume-badge">retry</span>}
-                    {!s.known && !s.terminated && (
-                      <span className="resume-badge">{s.provider === 'native' ? 'native' : 'CLI'}</span>
-                    )}
-                  </span>
-                  {/* First / last user prompt previews (display-only). The
-                      server condenses both sides and already suppresses
-                      lastPrompt when it equals firstPrompt, so the client
-                      renders verbatim. The FIRST line is skipped on untitled
-                      rows — the label fallback already IS the first prompt.
-                      display:block + maxWidth:100% override the hint class's
-                      inline default (max-width: 200px) so each preview spans
-                      the full row and truncates via .truncate. */}
-                  {s.title && s.firstPrompt && (
-                    <span
-                      className="palette-item-hint truncate"
-                      style={PROMPT_PREVIEW_STYLE}
-                      title={s.firstPrompt}
-                    >
-                      {s.firstPrompt}
-                    </span>
-                  )}
-                  {s.lastPrompt && (
-                    <span
-                      className="palette-item-hint truncate"
-                      style={PROMPT_PREVIEW_STYLE}
-                      title={s.lastPrompt}
-                    >
-                      → {s.lastPrompt}
-                    </span>
-                  )}
-                  {/* cwd · time · branch meta row. maxWidth:100% overrides
-                      the hint class's 200px cap (same reason as the prompt
-                      previews above): as a flex container its overflow is
-                      hard-clipped, not ellipsized, so the cap used to slice
-                      the branch name mid-glyph. The path shrinks with an
-                      ellipsis (minWidth:0 lets it go below content width);
-                      time/branch never shrink. */}
-                  <span
-                    className="palette-item-hint"
-                    style={{ display: 'flex', gap: 8, fontSize: 'var(--fs-xs)', maxWidth: '100%' }}
-                  >
-                    {s.cwd && (
-                      <span className="truncate" style={{ minWidth: 0 }} title={s.cwd}>
-                        {shortenPath(s.cwd)}
-                      </span>
-                    )}
-                    <span style={{ flexShrink: 0 }}>· {formatRelativeFromMs(s.lastModified)}</span>
-                    {s.gitBranch && <span style={{ flexShrink: 0 }}>· {s.gitBranch}</span>}
-                  </span>
-                </button>
-              )
-            })}
           </div>
         </div>
       </div>

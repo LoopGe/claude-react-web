@@ -13,7 +13,7 @@ vi.mock('../../utils/capped-height-measure', () => ({ measureCappedContentHeight
 const SESSIONS: ResumableSession[] = Array.from({ length: 5 }, (_, i) => ({
   sessionId: `session-${i}`,
   title: `Session ${i}`,
-  lastModified: 1_700_000_000_000 + i,
+  lastModified: 1_700_000_000_000 + (5 - i),
   known: true,
   running: false,
   terminated: false,
