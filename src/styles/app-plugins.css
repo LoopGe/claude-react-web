@@ -504,3 +504,22 @@
 .stat-row[data-tone='ok'] .stat-bar-fill { background: var(--ok); }
 .stat-row[data-tone='warn'] .stat-bar-fill { background: var(--warn); }
 .stat-row[data-tone='danger'] .stat-bar-fill { background: var(--danger); }
+
+/* Plugin Center → Tool servers: a read-only diagnostic list. Reuses the
+   plugin card language; tools are monospace because the model sees the FQN. */
+.app-tool-server-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+.app-tool-server-tools li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}

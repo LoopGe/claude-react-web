@@ -11,8 +11,9 @@ import { AppPluginsTab } from '../AppPluginsTab'
 import { AppPluginMarketplaceSection } from '../AppPluginMarketplaceSection'
 import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
 import { PluginInstallDialog } from './PluginInstallDialog'
+import { ToolServersPane } from './ToolServersPane'
 
-type Pane = 'installed' | 'discover'
+type Pane = 'installed' | 'discover' | 'toolServers'
 
 export function PluginCenterModal({ open, onClose, initialPane = 'installed' }: {
   open: boolean
@@ -63,13 +64,23 @@ export function PluginCenterModal({ open, onClose, initialPane = 'installed' }: 
         >
           Discover
         </button>
+        <button
+          role="tab"
+          aria-selected={pane === 'toolServers'}
+          className={`global-settings-tab${pane === 'toolServers' ? ' active' : ''}`}
+          onClick={() => setPane('toolServers')}
+        >
+          Tool servers
+        </button>
       </div>
 
       <div className="global-settings-body">
         <div className="global-settings-body-content">
           {pane === 'installed'
             ? <AppPluginsTab saveAllRef={saveAllRef} showMarketplace={false} />
-            : <AppPluginMarketplaceSection />}
+            : pane === 'discover'
+              ? <AppPluginMarketplaceSection />
+              : <ToolServersPane />}
         </div>
       </div>
 

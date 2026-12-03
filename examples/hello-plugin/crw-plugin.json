@@ -1,0 +1,19 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "com.example.hello",
+  "name": "Hello Plugin",
+  "description": "Minimal Tool Provider example: one read-only tool.",
+  "version": "1.0.0",
+  "publisher": "example",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": [],
+  "contributes": {
+    "toolServers": [
+      { "id": "hello-tools", "title": "Hello tools", "defaultEnabled": true, "requiresCwd": false }
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@claude-react-web/plugin-testkit",
+  "version": "2.0.0",
+  "description": "Test harness for Claude React Web App Plugins: fake session-bound host context and tool invocation.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "peerDependencies": {
+    "@claude-react-web/plugin-api": "^2.0.0"
+  }
+}

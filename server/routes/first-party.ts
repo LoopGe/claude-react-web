@@ -10,6 +10,10 @@ import { toolServerRegistry } from '../tool-servers/registry.js'
 
 export function buildFirstPartyRouter() {
   const app = new Hono()
+  // Runtime Tool Provider diagnostics: every registered server, its owning
+  // plugin, lease state and tool list. The Plugin Center's Tool servers pane
+  // reads this; `/first-party-tools` remains the merged Settings listing.
+  app.get('/tool-servers', (c) => c.json({ servers: toolServerRegistry.listToolDefs() }))
   app.get('/first-party-tools', (c) =>
     c.json({
       servers: [

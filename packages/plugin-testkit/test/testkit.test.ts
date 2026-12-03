@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest'
+import { defineTool, ok, z } from '../../plugin-api/src/index.js'
+import { createTestPluginContext, createTestToolContext, invokeTool } from '../src/index.js'
+
+function ping() {
+  return defineTool({
+    name: 'ping',
+    description: 'Ping',
+    input: { message: z.string().optional() },
+    handler: async ({ message }, ctx) => ok({ sessionId: ctx.sessionId, message: message ?? 'ping' }),
+  })
+}
+
+describe('plugin-testkit', () => {
+  it('invokes a tool with a session-bound fake context', async () => {
+    const result = await invokeTool(ping(), { message: 'hi' }, createTestToolContext({ sessionId: 's-1' }))
+    expect(result.content[0]!.text).toContain('"sessionId": "s-1"')
+    expect(result.content[0]!.text).toContain('"message": "hi"')
+  })
+
+  it('never gives the handler a cwd-scoped git escape hatch', () => {
+    const ctx = createTestToolContext({ sessionId: 's-2' })
+    expect((ctx.git as { sessionId: string }).sessionId).toBe('s-2')
+  })
+
+  it('records tool servers registered from activate(ctx)', () => {
+    const ctx = createTestPluginContext()
+    ctx.tools.register('acme-tools', { tools: [ping()] })
+    expect(ctx.registeredToolServers).toEqual([
+      { id: 'acme-tools', tools: [expect.objectContaining({ name: 'ping' })] },
+    ])
+  })
+})

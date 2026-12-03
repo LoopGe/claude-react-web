@@ -1,25 +1,43 @@
-// Public type surface for @claude-react-web/plugin-api.
+// Public type surface for @claude-react-web/plugin-api (manifest v2).
 //
-// These mirror the host's `shared/app-plugins/` contract (the wire shapes a
-// plugin sends/receives). They are curated + self-contained so the published
-// package has no cross-repo type imports. Keep in sync with
-// `shared/app-plugins/` when the wire protocol changes.
+// Curated and self-contained: the published package must not import internal
+// host paths. Keep these shapes in sync with `shared/app-plugins/*` and
+// `server/app-plugins/runtime-v2/types.ts`.
 
-// ── Manifest (for authoring crw-plugin.json — optional, authors may write
-//    the JSON directly; importing these types gives type-checking if they
-//    generate the manifest from TS) ────────────────────────────────────
+export const PLUGIN_API_VERSION = '2.0.0'
+export const MANIFEST_VERSION = 2
+export const MANIFEST_FILE = 'crw-plugin.json'
 
 export type AppPluginPermission =
-  | 'storage' | 'network.fetch' | 'ai.request'
-  | 'sessions.read' | 'sessions.send' | 'sessions.interrupt'
-  | 'messages.selectedText' | 'git.read' | 'git.write'
-  | 'workspace.read' | 'workspace.write' | 'secrets.read' | 'secrets.write'
-  | 'ui.notifications' | 'ui.popovers' | 'ui.dialogs'
-  | 'ui.clipboard' | 'ui.openExternal' | 'process.execute'
+  | 'storage'
+  | 'network.fetch'
+  | 'ai.request'
+  | 'sessions.read'
+  | 'sessions.send'
+  | 'sessions.interrupt'
+  | 'sessions.compact'
+  | 'sessions.transcript.read'
+  | 'sessions.transcript.import'
+  | 'messages.selectedText'
+  | 'git.read'
+  | 'git.write'
+  | 'git.sync'
+  | 'workspace.read'
+  | 'workspace.write'
+  | 'secrets.read'
+  | 'secrets.write'
+  | 'ui.notifications'
+  | 'ui.popovers'
+  | 'ui.dialogs'
+  | 'ui.clipboard'
+  | 'ui.openExternal'
+  | 'process.execute'
 
 export interface PermissionParams {
-  /** For network.fetch: declared hosts (`api.example.com`, `*.example.com`). */
+  /** network.fetch: bare hosts or leading `*.` wildcards. */
   hosts?: string[]
+  /** git.write / git.sync: exact operations; omitted means the whole tier. */
+  operations?: string[]
   purpose?: string
 }
 
@@ -27,27 +45,137 @@ export type PermissionSpec =
   | AppPluginPermission
   | { permission: AppPluginPermission; params?: PermissionParams }
 
-export interface PluginManifest {
-  manifestVersion: 1
+export type PluginHostIconId = string
+export type PluginPanelLocation = 'chat.overlay'
+export type PluginActionLocation = 'chat.header' | 'chat.composer' | 'sidebar.footer'
+export type PluginContextMenuLocation =
+  | 'message.contextMenu'
+  | 'message.selectionContextMenu'
+  | 'message.codeBlockContextMenu'
+  | 'session.contextMenu'
+  | 'git.fileContextMenu'
+
+export interface PluginCommandContribution {
+  id: string
+  title: string
+  description?: string
+  icon?: PluginHostIconId
+  category?: 'global' | 'session' | 'message' | 'message.selection' | 'git.file'
+  showInPalette?: boolean
+  when?: string
+  order?: number
+}
+
+export interface PluginContextMenuContribution {
+  id: string
+  location: PluginContextMenuLocation
+  commandId: string
+  title: string
+  icon?: PluginHostIconId
+  when?: string
+  order?: number
+}
+
+export interface PluginActionContribution {
+  id: string
+  location: PluginActionLocation
+  commandId: string
+  title: string
+  icon?: PluginHostIconId
+  when?: string
+  order?: number
+}
+
+export interface PluginPanelContribution {
+  /** Local id (`git`), qualified by the host to `<pluginId>.git`. */
+  id: string
+  title: string
+  icon?: PluginHostIconId
+  location?: PluginPanelLocation
+  when?: string
+  order?: number
+}
+
+export interface PluginHeaderChipContribution {
+  id: string
+  title: string
+  panelId: string
+  icon?: PluginHostIconId
+  when?: string
+  order?: number
+}
+
+export interface PluginToolServerContribution {
+  /** Global MCP server name: bundled plugins may use a short name; third-party
+   *  plugins must prefix it (`acme-tools`). */
+  id: string
+  title: string
+  description?: string
+  defaultEnabled: boolean
+  requiresCwd: boolean
+}
+
+export interface PluginSettingsPageContribution {
+  id: string
+  title: string
+  description?: string
+  icon?: PluginHostIconId
+  order?: number
+}
+
+export interface PluginWidgetContribution {
+  id: string
+  location: 'global.bottomLeft'
+  kind: 'stat-grid'
+  title?: string
+  when?: string
+  order?: number
+}
+
+export interface PluginContributions {
+  commands?: PluginCommandContribution[]
+  contextMenus?: PluginContextMenuContribution[]
+  actions?: PluginActionContribution[]
+  panels?: PluginPanelContribution[]
+  headerChips?: PluginHeaderChipContribution[]
+  toolServers?: PluginToolServerContribution[]
+  settingsPages?: PluginSettingsPageContribution[]
+  widgets?: PluginWidgetContribution[]
+  configuration?: { properties: Array<Record<string, unknown>> }
+  [key: string]: unknown
+}
+
+export interface PluginManifestV2 {
+  $schema?: string
+  manifestVersion: 2
   id: string
   name: string
   description?: string
   version: string
   publisher?: string
   license?: string
-  engines: { claudeReactWeb: string; pluginApi?: string; node: string }
-  runtime: { service: string }
+  engines: {
+    claudeReactWeb: string
+    /** Required for manifest v2 plugins: the SDK contract they were built for. */
+    pluginApi: string
+    node: string
+  }
+  runtime: {
+    /** In-process server entry, pre-built ESM `.mjs`. */
+    service?: string
+    /** Client ESM entry, pre-built `.mjs`; default-exports `activate(hostApi)`. */
+    client?: string
+  }
   activationEvents?: string[]
   permissions: PermissionSpec[]
-  contributes: {
-    commands?: unknown[]
-    contextMenus?: unknown[]
-    actions?: unknown[]
-    configuration?: { properties: unknown[] }
-  }
+  contributes: PluginContributions
 }
 
-// ── Command context (what executeCommand receives) ───────────────────
+/** v1 manifests are retired by the host; this alias keeps manifest authoring
+ *  on the only accepted shape. */
+export type PluginManifest = PluginManifestV2
+
+// ── Commands ─────────────────────────────────────────────────────────
 
 export interface BaseCommandContext {
   invocationId: string
@@ -55,7 +183,9 @@ export interface BaseCommandContext {
   invokedAt: number
 }
 
-export interface GlobalCommandContext extends BaseCommandContext { source: 'global' }
+export interface GlobalCommandContext extends BaseCommandContext {
+  source: 'global'
+}
 export interface SessionCommandContext extends BaseCommandContext {
   source: 'session'
   sessionId: string
@@ -88,8 +218,6 @@ export type PluginCommandContext =
   | MessageSelectionCommandContext
   | GitFileCommandContext
 
-// ── Command result (what executeCommand returns) ─────────────────────
-
 export type PluginResultContent =
   | { kind: 'text'; text: string }
   | { kind: 'markdown'; markdown: string }
@@ -101,109 +229,152 @@ export type PluginCommandResult =
   | { type: 'popover'; invocationId: string; title?: string; content: PluginResultContent; dismissible?: boolean }
   | { type: 'dialog'; invocationId: string; title?: string; content: PluginResultContent; actions?: Array<{ id: string; label: string; style?: 'default' | 'primary' | 'danger' }> }
 
-// ── Host API method types ────────────────────────────────────────────
+export type PluginCommandHandler = (
+  context: PluginCommandContext,
+  api: { signal: AbortSignal },
+) => PluginCommandResult | Promise<PluginCommandResult>
 
-export type StorageScope = 'global' | 'workspace' | 'cache'
+// ── Tool Providers ────────────────────────────────────────────────────
 
-export interface NetworkFetchOptions {
-  url: string
-  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD'
-  headers?: Record<string, string>
-  body?: string
-  maxBytes?: number
-  timeoutMs?: number
-}
-export interface NetworkFetchResult {
-  status: number
-  headers: Record<string, string>
-  body: string
-  truncated: boolean
+export interface ToolAnnotations {
+  readOnlyHint?: boolean
+  destructiveHint?: boolean
+  idempotentHint?: boolean
+  openWorldHint?: boolean
 }
 
-export interface AiRequestOptions {
-  purpose: string
-  system?: string
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>
-  model?: string
-  maxTokens?: number
-}
-export interface AiRequestResult {
-  content: string
-  model: string
-  usage?: { inputTokens: number; outputTokens: number }
+export interface CallToolResult {
+  content: Array<{ type: 'text'; text: string }>
+  isError?: boolean
 }
 
-export interface SessionMetadata {
-  provider: string
-  cwd: string
-  model?: string
+/** Structural view of the host's session-bound Git API. The host exports the
+ *  complete `SessionGitApi`; this package keeps it open so a new operation does
+ *  not break the SDK's published types. The host context always supplies a
+ *  fully bound implementation. */
+export interface PluginGitApi {
+  readonly sessionId: string
+  [operation: string]: unknown
 }
 
-export interface GitReadOptions {
-  op: 'status' | 'diff' | 'log'
-  path?: string
-  limit?: number
-}
-
-// ── Lifecycle ────────────────────────────────────────────────────────
-
-export interface ActivateContext {
+export interface PluginToolContext {
   pluginId: string
-  version: string
-  dataDir: string
-  permissions: string[]
-  configuration: Record<string, unknown>
-}
-
-export type DeactivateReason = 'disable' | 'uninstall' | 'shutdown' | 'reload'
-
-export interface ExecuteCommandRequest {
-  invocationId: string
-  commandId: string
-  context: PluginCommandContext
-  host: Host
-}
-
-// The Host API surface (passed to executeCommand). Each method is a typed
-// wrapper around the JSON-RPC call into the host; the host enforces
-// permissions + schema per call.
-export interface Host {
+  sessionId: string
+  cwd: string | null
+  toolCallId: string
+  signal: AbortSignal
+  log: { info(message: string): void; warn(message: string): void; error(message: string): void; debug(message: string): void }
+  /** Already bound to `sessionId`; handlers must not construct their own cwd. */
+  git: PluginGitApi
+  ai: { request(params: unknown): Promise<unknown> }
   storage: {
-    get(scope: StorageScope, key: string): Promise<{ value: unknown } | { found: false }>
-    set(scope: StorageScope, key: string, value: unknown): Promise<{ ok: true } | { ok: false; error: string; quota?: boolean }>
-    delete(scope: StorageScope, key: string): Promise<{ ok: true } | { ok: false; error: string }>
+    get(scope: string, key: string): Promise<unknown>
+    set(scope: string, key: string, value: unknown): Promise<unknown>
+    delete(scope: string, key: string): Promise<unknown>
   }
-  network: {
-    fetch(opts: NetworkFetchOptions): Promise<NetworkFetchResult>
+  secrets: { get(key: string): Promise<unknown>; set(key: string, value: string): Promise<unknown> }
+  config: { get(): Promise<Record<string, unknown>> }
+  workspace: { read(path: string): Promise<unknown>; write(path: string, body: string): Promise<unknown> }
+  session: {
+    read(): Promise<unknown>
+    send(text: string): Promise<unknown>
+    interrupt(): Promise<unknown>
+    list(): Promise<unknown>
+    contextUsage(): Promise<unknown>
+    compact(): Promise<unknown>
   }
-  ai: {
-    request(opts: AiRequestOptions): Promise<AiRequestResult>
-  }
-  sessions: {
-    read(sessionId: string): Promise<SessionMetadata | null>
-    send(sessionId: string, text: string): Promise<void>
-    interrupt(sessionId: string): Promise<void>
-  }
-  git: {
-    read(sessionId: string, opts: GitReadOptions): Promise<unknown>
-  }
-  workspace: {
-    read(sessionId: string, path: string): Promise<string>
-    write(sessionId: string, path: string, content: string): Promise<void>
+  network: { fetch(params: unknown): Promise<unknown> }
+}
+
+export interface PluginToolDefinition<Input extends Record<string, unknown> = Record<string, unknown>> {
+  name: string
+  description: string
+  /** Zod raw shape, the same contract as the host's in-process MCP server. */
+  input: Input
+  annotations?: ToolAnnotations
+  handler: (args: any, ctx: PluginToolContext) => Promise<CallToolResult> | CallToolResult
+}
+
+export interface PluginToolServerProvider {
+  tools: PluginToolDefinition<any>[]
+}
+
+export interface PluginToolServerLease {
+  readonly serverId: string
+  readonly leaseId: string
+  readonly active: boolean
+  dispose(): void
+}
+
+// ── Server runtime `ctx` ──────────────────────────────────────────────
+
+export interface PluginLogger {
+  info(message: string): void
+  warn(message: string): void
+  error(message: string): void
+  debug(message: string): void
+}
+
+export interface PluginCtx {
+  readonly pluginId: string
+  readonly dataDir: string
+  log: PluginLogger
+  ai: { request(params: unknown): Promise<unknown> }
+  storage: {
+    get(scope: 'global' | 'workspace' | 'cache', key: string): Promise<{ value: unknown } | { found: false }>
+    set(scope: 'global' | 'workspace' | 'cache', key: string, value: unknown): Promise<{ ok: true } | { ok: false; error: string; quota?: boolean }>
+    delete(scope: 'global' | 'workspace' | 'cache', key: string): Promise<{ ok: true } | { ok: false; error: string }>
   }
   secrets: {
     get(key: string): Promise<{ value: string } | { found: false }>
     set(key: string, value: string): Promise<void>
   }
-  ui: {
-    clipboard(text: string): Promise<void>
-    openExternal(url: string): Promise<{ ok: true }>
+  config: { get(): Promise<Record<string, unknown>> }
+  session: {
+    read(sessionId: string): Promise<{ provider: string; cwd: string; model?: string } | null>
+    send(sessionId: string, text: string): Promise<void>
+    interrupt(sessionId: string): Promise<void>
+    list(): Promise<unknown[]>
+    contextUsage(sessionId: string): Promise<unknown>
+    compact(sessionId: string): Promise<{ ok: true; sessionId: string }>
   }
-  log: {
-    error(message: string): Promise<void>
-    warn(message: string): Promise<void>
-    info(message: string): Promise<void>
-    debug(message: string): Promise<void>
-    trace(message: string): Promise<void>
+  workspace: {
+    read(sessionId: string, path: string): Promise<string>
+    write(sessionId: string, path: string, content: string): Promise<void>
   }
+  git: {
+    forSession(sessionId: string, opts?: { signal?: AbortSignal }): PluginGitApi
+  }
+  tools: {
+    /** Host-provided zod so a bundled plugin needs no node_modules. */
+    z: typeof import('zod')
+    defineTool<Input extends Record<string, unknown>>(def: PluginToolDefinition<Input>): PluginToolDefinition<Input>
+    /** Only ids declared in `contributes.toolServers` are accepted. */
+    register(serverId: string, provider: PluginToolServerProvider): PluginToolServerLease
+  }
+  network: { fetch(params: unknown): Promise<unknown> }
+  commands: { register(commandId: string, handler: PluginCommandHandler): void }
+  mentions: { register(sourceId: string, handlers: unknown): void }
+  transcripts: { register(localId: string, handler: unknown): { dispose(): void } }
+  widgets: { update(widgetId: string, payload: unknown): void }
+}
+
+export interface PluginServiceModule {
+  activate(ctx: PluginCtx): void | Promise<void>
+  deactivate?(): void | Promise<void>
+}
+
+// ── Client runtime host API ───────────────────────────────────────────
+
+export interface PluginPanelMount {
+  element: HTMLElement
+  dispose(): void
+}
+
+export interface PluginClientHostApi {
+  readonly pluginId: string
+  readonly version: string
+  executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
+  log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
+  registerPanel(panelId: string, mount: PluginPanelMount): () => void
 }

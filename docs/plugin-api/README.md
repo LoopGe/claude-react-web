@@ -1,0 +1,59 @@
+# Plugin authoring guide (manifest v2)
+
+This directory is the public authoring contract for Claude React Web App
+Plugins. It documents the **only** shapes the host accepts; the implementation
+lives in `shared/app-plugins/`, `server/app-plugins/runtime-v2/`, and
+`server/tool-servers/`.
+
+| Document | Covers |
+| --- | --- |
+| [manifest.md](manifest.md) | `crw-plugin.json`, ids, engines, permissions, contribution points |
+| [tool-provider.md](tool-provider.md) | `contributes.toolServers` + `ctx.tools.register`, lease semantics, diagnostics |
+| [client-ui.md](client-ui.md) | `runtime.client`, `activate(hostApi)`, panels/header chips, React shared scope |
+| [testing.md](testing.md) | `@claude-react-web/plugin-testkit` and a local install loop |
+
+## The shape of a plugin
+
+```
+my-plugin/
+  crw-plugin.json      # manifest v2
+  dist/service.mjs     # optional in-process server half
+  dist/client.mjs      # optional client half, default-exports activate(hostApi)
+  README.md
+```
+
+Rules that are enforced, not advisory:
+
+- `runtime.service` / `runtime.client` must be **pre-built `.mjs`** and
+  relative. The host never runs `npm install` or a build script for a plugin.
+- `engines.pluginApi` is required in v2. The current contract is `^2.0.0`.
+- `contributes` is the complete declarative surface. A `ctx.tools.register`
+  for an id not declared in `contributes.toolServers` is rejected.
+- Permissions are checked per call; `git.write` / `git.sync` accept an
+  optional exact `operations` allowlist. An explicit empty list is
+  **fail-closed** (no operations), not "all".
+- Bundled plugins are selected by launcher code, never by a manifest claim.
+  A third-party manifest cannot make itself bundled.
+
+## Trust model
+
+v2 server halves run **in the host process**. This is trust model B: the code
+shares memory, filesystem access, and credentials with the host. Permissions
+are consent + host-API feature flags, not a sandbox. The install/enable gates
+(inspect first, explicit trust notice, prebuilt-only, rollback) are the
+boundary. See `docs/superpowers/specs/2026-12-01-plugin-center-design.md`.
+
+## Reference implementations
+
+- `plugins/git-tools` — server-only Tool Provider (26 tools, session-bound Git).
+- `plugins/git-panel` — client-only panel/header chip, no server half.
+- `examples/hello-plugin` — minimal server-only example used by the scaffold.
+
+## Scaffold
+
+```bash
+node packages/create-plugin/index.mjs my-plugin
+```
+
+It writes a `crw-plugin.json`, a `src/service.ts`, a build script, and a
+README. It does not install dependencies.

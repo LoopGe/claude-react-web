@@ -1,0 +1,91 @@
+# `crw-plugin.json` (manifest v2)
+
+The JSON Schema is [`schemas/app-plugin-v2.json`](../../schemas/app-plugin-v2.json).
+Set `"$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json"` in
+the manifest for editor completion; the host never fetches it.
+
+## Minimal manifest
+
+```json
+{
+  "manifestVersion": 2,
+  "id": "com.example.acme",
+  "name": "Acme Tools",
+  "version": "1.0.0",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs" },
+  "permissions": [],
+  "contributes": {}
+}
+```
+
+## Fields
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `manifestVersion` | yes | Must be `2`. v1 is retired and reported as `incompatible`. |
+| `id` | yes | Lowercase reverse-DNS, immutable after install, max 128 chars. |
+| `name` / `version` | yes | Version must be SemVer (`1.0.0`, pre-release suffixes allowed). |
+| `engines.claudeReactWeb` | yes | SemVer range checked against the host package version. |
+| `engines.pluginApi` | yes | SemVer range checked against `@claude-react-web/plugin-api`. Current: `^2.0.0`. |
+| `engines.node` | yes | SemVer range checked against the running Node major. |
+| `runtime.service` | one of service/client | Pre-built ESM `.mjs`, relative to the plugin root. Runs in-process. |
+| `runtime.client` | one of service/client | Pre-built ESM `.mjs`, default-exports `activate(hostApi)`. |
+| `permissions` | yes | Array of permission specs. Use `{ "permission": "...", "params": {...} }` for scoped grants. |
+| `contributes` | yes | Declarative contribution points; see below. |
+
+## Contribution points
+
+| Key | Shape | Consumer |
+| --- | --- | --- |
+| `commands` | `{ id, title, category?, when? }` | Command palette and plugin commands |
+| `contextMenus` | `{ id, location, commandId, title }` | Message/session/git context menus |
+| `actions` | `{ id, location, commandId, title }` | `chat.header`, `chat.composer`, `sidebar.footer` |
+| `panels` | `{ id, title, location? }` | `chat.overlay` session panel (v2 client runtime) |
+| `headerChips` | `{ id, title, panelId }` | Always-visible chip that opens a panel |
+| `toolServers` | `{ id, title, defaultEnabled, requiresCwd }` | In-process MCP Tool Provider |
+| `settingsPages` | `{ id, title, description? }` | Per-plugin page inside Plugin Center |
+| `widgets` | `{ id, location, kind }` | `global.bottomLeft` / `stat-grid` |
+| `configuration` | `{ properties: [...] }` | Declarative settings form |
+| `statusIndicators` | see `shared/app-plugins/contributions.ts` | Working-indicator replacement |
+| `mentionSources` | see `shared/app-plugins/contributions.ts` | `@prefix` mention family |
+| `transcriptImporters` | `{ id, title, format, roots }` | Resume-source provider |
+
+`panels`, `headerChips`, `transcriptImporters`, and `settingsPages` are
+**v2-only**. A v2 manifest without a `runtime.client` may not declare
+`panels` / `headerChips` / `settingsPages`; the host rejects them as dead
+weight.
+
+Ids for `panels`, `headerChips`, `settingsPages`, and `transcriptImporters` are
+**plugin-local** (`git`); the host qualifies them to `<pluginId>.git`. Command
+ids and `toolServers[].id` remain global.
+
+## Permissions
+
+```json
+{
+  "permission": "git.write",
+  "params": { "operations": ["stage", "unstage", "commit"], "purpose": "Expose git writes to the agent" }
+}
+```
+
+- `network.fetch` takes `hosts` (bare host or `*.example.com`).
+- `git.write` / `git.sync` take `operations`. Omitted = the whole tier;
+  an explicit empty array = **no operations**.
+- `git.sync` is separate from `git.write`: pull/push need their own grant.
+- Unknown permission names are dropped with a warning; they never silently
+  enable a capability.
+
+## Validation diagnostics
+
+The host returns `errors` (block registration) and `warnings` (shown but do
+not block). Common errors:
+
+- `manifestVersion 1 is no longer supported`
+- `engines.claudeReactWeb … not satisfied by host …`
+- `runtime.service must be a pre-built .mjs module`
+- `runtime.client requires manifestVersion 2`
+- `contributes.panels requires runtime.client`
+
+The Plugin Center shows the same diagnostics on the plugin's card, plus the
+live runtime state (`incompatible`, `corrupted`, `quarantined`, …).
