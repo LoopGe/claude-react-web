@@ -1201,3 +1201,61 @@ POST /worktree-prune
 - 修正 `PluginPanelHost` 生命周期：父组件 `onClose` identity 变化不再拆装插件 DOM，避免丢失滚动、焦点和进行中的表单状态。
 - 补测试：panel registry、host lifecycle、flag fail-safe、client bundle 对 canonical HTTP 的挂载与渲染。
 
+## 16. 实现记录（2026-12-03，Phase G / H 收口）
+
+**Phase G（开发者 SDK / schema / 文档 / 诊断）**
+
+- `packages/plugin-api` 从已退役的 v1 子进程 JSON-RPC SDK 重写为 manifest v2
+  公共类型与 authoring helper；删除 `runtime.ts` / `host.ts`；测试改为 v2
+  形状校验（manifest 版本、runtime、activate、tool server 去重、MCP result）。
+- 新增 `packages/plugin-testkit`：`createTestToolContext`、`invokeTool`、
+  `createTestPluginContext`；不启动完整 app 即可测 tool handler。
+- 新增 `packages/create-plugin/index.mjs`：生成 `crw-plugin.json`、
+  `src/service.ts`、`build.mjs`、`README.md`；已存在文件时拒绝覆盖且不改动。
+- 新增 `schemas/app-plugin-v2.json`、`docs/plugin-api/*`、
+  `examples/hello-plugin/`。
+- 修正 `docs/plugin-api/tool-provider.md`：`ctx.tools` 只由 host 提供
+  `z` / `defineTool` / `register`；`defineToolServer` 是 SDK 导出，不由
+  `ctx.tools` 提供。
+- Plugin Center 新增 `GET /tool-servers` 与 `ToolServersPane`，按 `pluginId`
+  展示 registry 的 live server、active 状态、`requiresCwd`、工具 FQN 与
+  read-only/destructive 元数据。
+
+**Phase H（核心 Git 清理）**
+
+- `src/hooks/useGitStatus.ts` 的读 hook 全部迁移到
+  `/api/sessions/:id/git/*`；`sessionId` 进入 query key；`cwd` 只保留为
+  workspace gate 与 snapshot repoRoot 守卫。
+- `GitPanel.tsx` / `GitCommitRows.tsx` / `WorktreeChanges.tsx` /
+  `src/resources/providers/diff.ts` 全链路透传 `sessionId`。
+- 删除旧 `/api/git` mount 与 `server/git-routes.ts`；旧 route 测试段删除，
+  `server/git.test.ts` 的 `write operations` 恢复独立 `tempDir` /
+  `beforeEach` / `afterEach` 作用域，并移除不再使用的 `MAX_DIFF_*` import。
+- 删除 `ctx.git.read`：runtime-v2 `types.ts` / `host-services.ts` /
+  `runner.test.ts` 与 SDK / testkit 的 fake ctx 同步收窄为 `forSession`。
+- `server/sdk-tools/app-tools.ts` 的 26 个旧 first-party Git 工具退役为
+  `GIT_TOOLS_SERVER_NAME` / `APP_TOOLS_SERVER_NAME` 常量 alias；删除
+  `app-tools.test.ts`；相关测试改用内联 `FirstPartyToolServer` fixture。
+- 保留 `appToolsGit` 与会话 `firstPartyTools['git-tools']` 的 legacy 迁移/
+  开关逻辑，用于兼容已存会话与旧配置；`FirstPartyToolRegistry` 仍承载
+  config/mcp/history 等非 Git 工具服务器。
+
+验证：
+
+- `server/git.test.ts` 72 tests 通过；
+- `npx vitest run` 定向回归通过（含 git-broadcast、permission-broker、
+  first-party routes、runtime-v2 runner、Git hooks、GitPanel、
+  WorktreeChanges、diff provider、plugin SDK、testkit）；
+- `npm run typecheck` 五套 tsconfig 全部通过。
+
+**仍未完成**
+
+- `@claude-react-web/plugin-client` 包尚未建立；`git-panel` 仍自带 HTTP
+  类型与 fetch 封装。
+- `FirstPartyToolRegistry` 整体未删除；`McpTab` 的 first-party tools 开关
+  迁到插件详情尚未做。
+- GitPanel 插件与核心面板的完整 parity、默认入口切换仍未收口。
+- Plugin Center 全页 UI 重构见
+  `docs/superpowers/plans/2026-12-03-plugin-center-ui-refactor.md`，尚未实施。
+
+
