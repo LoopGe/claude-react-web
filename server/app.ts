@@ -285,10 +285,6 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
       textSpacing: serverConfig.textSpacing,
       fontSize: serverConfig.fontSize,
       animationSpeed: serverConfig.animationSpeed,
-      // Global-only interface language: `'auto'` or a locale id. The client
-      // resolves `'auto'` against its own environment, so the host stores the
-      // intent and each client decides what it means.
-      language: serverConfig.language,
       activeProfileId: serverConfig.activeProfileId,
       activeProfileName: serverConfig.profiles.find((p) => p.id === serverConfig.activeProfileId)?.name ?? 'Default',
     }),
