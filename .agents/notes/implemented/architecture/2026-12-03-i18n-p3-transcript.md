@@ -90,3 +90,39 @@ What made it harder than P0–P2:
   mapping from the research report §7. P3 shipped the *rendering* copy; toasts
   that surface `e.message` verbatim still show server prose, and the tests that
   assert on that prose were not touched.
+
+
+## Addendum: the structured-error channel
+
+Closing P3 meant shipping the one thing the report called out as "the channel
+already exists, only coverage is missing": server prose stays English, the
+client localizes from the machine-readable `code`.
+
+- New `errors` namespace (`shared/i18n/dictionaries/{en,zh}/errors.ts`), keys
+  `control.{connectionClosed,timeout,spawnFailure}.{title,hint}`. The English
+  values are **byte-identical** to `shared/control-errors.ts`, which is what
+  keeps every pre-existing `en` assertion green and makes a locale switch the
+  only thing that changes.
+- `src/i18n/errorText.ts` is the resolver: `CONTROL_ERROR_KEYS` is typed as a
+  full `Record<ControlErrorCode, …>` so a new classifier code fails to compile
+  instead of silently staying English; `useControlErrorText` returns `null` for
+  unmatched messages (callers keep showing raw text only), and unknown codes
+  fall back to the classifier's own strings.
+- `McpFailedPanel` now renders `text.title` / `text.hint` from the hook. The
+  raw `error` line in the middle stays untouched — it is transport prose, not
+  copy.
+- `useApiErrorDetail()` exposes the same lookup for `ApiError.hint` (the
+  server-attached hint on `{ error: { code, message, hint } }` bodies). It is
+  **not yet wired into toasts on purpose**: the toast *templates* around it
+  (`Couldn't reconnect MCP server "${name}": …`) are still English literals the
+  gate cannot see, so localizing only the detail line would produce mixed-
+  language toasts — worse than today. Those templates are P4 work.
+- The classifier's English `title`/`hint` fields stay on `ControlErrorInfo`:
+  the server writes them into the response body and the CLI prints them, and
+  those surfaces are not localized.
+
+Verification: `npm run typecheck` (5 configs), `npx eslint`, new
+`src/i18n/errorText.test.tsx` (5 cases: code coverage, en parity, zh switch,
+unknown-message null, toast-detail fallback), plus `SettingsPanel.test.tsx`
+and `shared/i18n` (dictionary parity now covers 6 more keys). Baseline absorbs
+foreign `App.tsx` drift (65 → 67) in the same worktree.

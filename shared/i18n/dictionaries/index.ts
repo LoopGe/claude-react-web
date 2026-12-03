@@ -12,6 +12,7 @@
 
 import type { LocaleDictionaries } from '../translate'
 import { en as chatEn, type ChatKey } from './en/chat'
+import { en as errorsEn, type ErrorsKey } from './en/errors'
 import { en as commonEn, type CommonKey } from './en/common'
 import { en as navEn, type NavKey } from './en/nav'
 import { en as settingsEn, type SettingsKey } from './en/settings'
@@ -19,6 +20,7 @@ import { en as settingsPanelEn, type SettingsPanelKey } from './en/settingsPanel
 import { en as setupEn, type SetupKey } from './en/setup'
 import { en as transcriptEn, type TranscriptKey } from './en/transcript'
 import { zh as chatZh } from './zh/chat'
+import { zh as errorsZh } from './zh/errors'
 import { zh as commonZh } from './zh/common'
 import { zh as navZh } from './zh/nav'
 import { zh as settingsZh } from './zh/settings'
@@ -35,6 +37,7 @@ export interface NamespaceKeys {
   chat: ChatKey
   setup: SetupKey
   transcript: TranscriptKey
+  errors: ErrorsKey
 }
 
 export type Namespace = keyof NamespaceKeys
@@ -48,6 +51,7 @@ export const DICTIONARIES: LocaleDictionaries = {
     chat: chatEn,
     setup: setupEn,
     transcript: transcriptEn,
+    errors: errorsEn,
   },
   zh: {
     common: commonZh,
@@ -57,5 +61,6 @@ export const DICTIONARIES: LocaleDictionaries = {
     chat: chatZh,
     setup: setupZh,
     transcript: transcriptZh,
+    errors: errorsZh,
   },
 }

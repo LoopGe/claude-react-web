@@ -27,6 +27,7 @@ import { skillScopePrecedence, type SkillRecord } from '../../shared/skills'
 import type { FirstPartyToolStatus } from '../../shared/first-party'
 import { GIT_TOOLS_SERVER_NAME } from '../../shared/first-party'
 import { classifyControlError } from '../../shared/control-errors'
+import { useControlErrorText } from '../i18n/errorText'
 import { mcpDiagnostic } from '../../shared/mcp-types'
 import { McpToolRow, firstPartyToolDefsAsMcpTools } from './McpToolsList'
 import { CopyButton } from './ToolCard'
@@ -2453,12 +2454,13 @@ function FirstPartyStatusCard({
 function McpFailedPanel({ error, config }: { error: string; config?: unknown }) {
   const t = useT('settingsPanel')
   const info = classifyControlError(error)
+  const text = useControlErrorText(info)
   const diag = mcpDiagnostic(config)
   return (
     <>
-      {info && <div className="settings-card-error-title">{info.title}</div>}
+      {text && <div className="settings-card-error-title">{text.title}</div>}
       <div className="settings-card-error">{error}</div>
-      {info && <div className="settings-card-error-hint">{info.hint}</div>}
+      {text && <div className="settings-card-error-hint">{text.hint}</div>}
       {diag && (
         <>
           <div className="settings-mcp-diagnostic">
