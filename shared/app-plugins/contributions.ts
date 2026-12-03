@@ -7,6 +7,7 @@
 // React nodes. Everything dynamic comes back through the command result
 // contract (command-result.ts) which the host renders.
 
+import type { LocalizedText } from './localized-text.js'
 import type { WhenLiteral } from './when.js'
 import type { TranscriptRootId } from '../transcript-importers.js'
 import type { PluginMentionSourceContribution } from './mention-sources.js'
@@ -44,9 +45,9 @@ export type PluginHostIconId = string
 export interface PluginCommandContribution {
   /** `<pluginId>.<name>` — must be prefixed by the plugin id. */
   id: string
-  title: string
+  title: LocalizedText
   /** Short tooltip / aria description. */
-  description?: string
+  description?: LocalizedText
   /** Host icon id shown in palettes / menus. */
   icon?: PluginHostIconId
   /** Where this command is reachable. If omitted, the command is only
@@ -65,7 +66,7 @@ export interface PluginContextMenuContribution {
   id: string
   location: PluginContextMenuLocation
   commandId: string
-  title: string
+  title: LocalizedText
   icon?: PluginHostIconId
   when?: string
   order?: number
@@ -78,7 +79,7 @@ export interface PluginActionContribution {
   id: string
   location: PluginActionLocation
   commandId: string
-  title: string
+  title: LocalizedText
   icon?: PluginHostIconId
   when?: string
   order?: number
@@ -94,8 +95,8 @@ export interface PluginConfigurationProperty {
   /** `<pluginId>.<key>` — must be prefixed by the plugin id. */
   key: string
   type: 'string' | 'number' | 'boolean' | 'enum' | 'array'
-  title: string
-  description?: string
+  title: LocalizedText
+  description?: LocalizedText
   default?: unknown
   /** For `enum`: the selectable values. */
   enum?: Array<string | number>
@@ -145,7 +146,7 @@ export interface PluginWidgetContribution {
   location: PluginWidgetLocation
   /** Host renderer key. v1 ships 'stat-grid'. */
   kind: PluginWidgetKind
-  title?: string
+  title?: LocalizedText
   when?: string
   order?: number
 }
@@ -165,7 +166,7 @@ export type PluginPanelLocation = 'chat.overlay'
 export interface PluginPanelContribution {
   /** Local id, e.g. `git` → registered as `<pluginId>.git`. */
   id: string
-  title: string
+  title: LocalizedText
   icon?: PluginHostIconId
   /** Default `chat.overlay` (the only v2 location). */
   location?: PluginPanelLocation
@@ -177,7 +178,7 @@ export interface PluginPanelContribution {
 export interface PluginHeaderChipContribution {
   /** Local id, e.g. `git` → registered as `<pluginId>.git`. */
   id: string
-  title: string
+  title: LocalizedText
   /** Local id of a panel declared by THIS plugin. */
   panelId: string
   icon?: PluginHostIconId
@@ -191,8 +192,8 @@ export interface PluginTranscriptImporterContribution {
   /** Local id, e.g. `claude-cli` → registered as `<pluginId>.claude-cli`. */
   id: string
   /** Row label in the resume picker, e.g. "Claude CLI". */
-  title: string
-  description?: string
+  title: LocalizedText
+  description?: LocalizedText
   icon?: PluginHostIconId
   when?: string
   order?: number
@@ -209,8 +210,8 @@ export interface PluginTranscriptImporterContribution {
 export interface PluginSettingsPageContribution {
   /** Local id, e.g. `settings` → registered as `<pluginId>.settings`. */
   id: string
-  title: string
-  description?: string
+  title: LocalizedText
+  description?: LocalizedText
   icon?: PluginHostIconId
   order?: number
 }
@@ -221,8 +222,8 @@ export interface PluginSettingsPageContribution {
  *  with their publisher/plugin scope. */
 export interface PluginToolServerContribution {
   id: string
-  title: string
-  description?: string
+  title: LocalizedText
+  description?: LocalizedText
   defaultEnabled: boolean
   requiresCwd: boolean
 }

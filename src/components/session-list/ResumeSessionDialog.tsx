@@ -17,6 +17,8 @@ import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
 import { useMergedRef } from '../../utils/mergedRef'
 import { measureCappedContentHeight } from '../../utils/capped-height-measure'
 import { shortenPath } from '../../utils/paths'
+import { useLocalizedText } from '../../i18n/localizedText'
+import type { LocalizedText } from '../../../shared/app-plugins/localized-text'
 import type { ResumableSession } from '../../types'
 import type {
   ImportableTranscript,
@@ -105,6 +107,11 @@ export interface ResumeSessionDialogProps {
 }
 
 export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCancel, variant = 'modal' }: ResumeSessionDialogProps) {
+  const text = useLocalizedText()
+  const importerLabel = useCallback(
+    (row: { importerTitle: LocalizedText; importerId: string }) => text(row.importerTitle) ?? row.importerId,
+    [text],
+  )
   const [query, setQuery] = useState('')
   const [allProjects, setAllProjects] = useState(!defaultCwd)
   const [sessions, setSessions] = useState<ResumableSession[]>([])
@@ -145,9 +152,9 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
         s.preview?.toLowerCase().includes(q) ||
         s.cwd.toLowerCase().includes(q) ||
         s.sourceId.toLowerCase().includes(q) ||
-        s.importerTitle.toLowerCase().includes(q),
+        importerLabel(s).toLowerCase().includes(q),
     )
-  }, [importable, query])
+  }, [importable, query, importerLabel])
 
   // Native history and plugin transcripts are the same product surface here:
   // one timeline, newest activity first. Timestamps come from different fields
@@ -409,7 +416,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
               {pendingImport.title || pendingImport.preview || pendingImport.sourceId}
             </div>
             <div className="palette-item-hint truncate" style={{ display: 'block', marginTop: 4 }}>
-              {pendingImport.importerTitle} · {pendingImport.format} · {pendingImport.sourceId}
+              {importerLabel(pendingImport)} · {pendingImport.format} · {pendingImport.sourceId}
             </div>
             <div className="palette-item-hint" style={{ display: 'block', marginTop: 2 }}>
               {shortenPath(pendingImport.cwd)} · {formatRelativeFromMs(pendingImport.updatedAt)} ·{' '}
@@ -491,7 +498,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                     <span className="truncate" style={{ flex: 1, minWidth: 0 }}>
                       {label}
                     </span>
-                    <span className="resume-badge">{s.importerTitle}</span>
+                    <span className="resume-badge">{importerLabel(s)}</span>
                   </span>
                   {s.preview && (
                     <span className="palette-item-hint truncate" style={PROMPT_PREVIEW_STYLE} title={s.preview}>

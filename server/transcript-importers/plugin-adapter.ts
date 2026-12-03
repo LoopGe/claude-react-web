@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute, normalize } from 'node:path'
 import type { AppPluginPermission } from '../../shared/app-plugins/permissions.js'
 import type { TranscriptRootId } from '../../shared/transcript-importers.js'
+import type { LocalizedText } from '../../shared/app-plugins/localized-text.js'
 import type {
   PluginTranscriptImporterHandler,
   TranscriptCandidate,
@@ -40,7 +41,7 @@ function matchesCwd(candidateCwd: string, queryCwd: string | undefined, isWindow
 
 export function createPluginTranscriptAdapter(opts: {
   id: string
-  title: string
+  title: LocalizedText
   format: string
   pluginId: string
   roots: TranscriptRootId[]

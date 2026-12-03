@@ -9,6 +9,7 @@
 
 import type { NormalisedPermission } from './permissions.js'
 import type { ResolvedPluginContributions } from './contributions.js'
+import type { LocalizedText } from './localized-text.js'
 
 // ── State machine ────────────────────────────────────────────────────
 
@@ -132,8 +133,10 @@ export type PluginSourceBase =
 
 export interface AppPluginClientInfo {
   id: string
-  name: string
-  description?: string
+  /** Name/description travel unresolved: the host does not know the window's
+   *  language, and a desktop window can switch it while the host runs. */
+  name: LocalizedText
+  description?: LocalizedText
   version: string
   publisher?: string
   license?: string

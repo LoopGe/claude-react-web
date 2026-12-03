@@ -1,16 +1,18 @@
 // Plugin Center — the single entry for app plugins.
 //
-// Full-page surface: Installed (ownership-grouped inventory and per-plugin
-// detail), Discover (marketplace catalog) and Tool servers. Mutations stay
-// here so the list and detail share one busy/error/uninstall flow; each detail
-// section saves itself, with no page-level save footer.
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+// Full-page surface: Installed (one plugin grid and per-plugin detail),
+// Discover (marketplace catalog) and Tool servers. Mutations stay here so the
+// list and detail share one busy/error/uninstall flow; each detail section
+// saves itself, with no page-level save footer.
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Overlay } from '../Overlay'
 import { IconPlus, IconRefresh, IconX } from '../icons/ToolIcons'
 import { AppPluginMarketplaceSection } from '../AppPluginMarketplaceSection'
 import { ConfirmDialog } from '../ConfirmDialog'
+import { useLocalizedText } from '../../i18n/localizedText'
 import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
 import { api, apiRequest } from '../../hooks/useApi'
+import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import { PluginCenterInstalledPane } from './PluginCenterInstalledPane'
 import { PluginDetail } from './PluginDetail'
@@ -33,6 +35,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   initialPane?: Pane
 }) {
   const { plugins, refresh } = usePluginRegistry()
+  const text = useLocalizedText()
   const { state: toolServers, reload: reloadToolServers } = useToolServerDiagnostics(open)
   const [pane, setPane] = useState<Pane>(initialPane)
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null)
@@ -43,12 +46,44 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   const [pendingRemove, setPendingRemove] = useState<AppPluginClientInfo | null>(null)
   const [highlightId, setHighlightId] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
+  const bodyContentRef = useRef<HTMLDivElement>(null)
   const listScrollTop = useRef(0)
   const restoreListScroll = useRef(false)
   const tabRefs = useRef<Record<Pane, HTMLButtonElement | null>>({
     installed: null,
     discover: null,
     toolServers: null,
+  })
+
+  const heightAnimationKey = `${pane}|${selectedPluginId ?? ''}|${plugins.length}|${error ? 'error' : ''}`
+  const measureBodyHeight = useCallback(() => {
+    const body = bodyRef.current
+    const content = bodyContentRef.current
+    if (!body || !content) return null
+    // The page has a viewport cap and a min-height. Target the content height,
+    // but never below the space the page's own min-height gives the body and
+    // never above the visible cap.
+    const page = body.closest('.plugin-center-page') as HTMLElement | null
+    const viewportCap = page?.parentElement?.clientHeight
+      ? page.parentElement.clientHeight * 0.88
+      : Number.POSITIVE_INFINITY
+    const pageMinHeight = page
+      // Some engines serialize the CSS `min(640px, 88vh)` instead of resolving
+      // it; mirror that expression so a short pane never tweens below the page.
+      ? (parseFloat(window.getComputedStyle(page).minHeight) || Math.min(640, window.innerHeight * 0.88))
+      : 0
+    const availablePageHeight = Math.max(viewportCap, pageMinHeight)
+    const availableBodyHeight = Math.max(0, availablePageHeight - body.offsetTop)
+    const minBodyHeight = Math.max(0, pageMinHeight - body.offsetTop)
+    const bodyStyle = window.getComputedStyle(body)
+    const bodyVerticalPadding = parseFloat(bodyStyle.paddingTop) + parseFloat(bodyStyle.paddingBottom)
+    const contentHeight = content.scrollHeight + (bodyVerticalPadding || 0)
+    if (!Number.isFinite(availableBodyHeight) || availableBodyHeight <= 0) return contentHeight
+    return Math.min(Math.max(contentHeight, minBodyHeight), availableBodyHeight)
+  }, [])
+  const { captureHeight } = useAutoHeightTransition(bodyRef, heightAnimationKey, {
+    measureTargetHeight: measureBodyHeight,
+    observe: bodyContentRef,
   })
 
   // The plugin can disappear from the WS snapshot while its detail is open
@@ -74,6 +109,14 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   }, [highlightId])
 
   const selectPane = (next: Pane) => {
+    // Clicking the active tab while the list already owns the tab only clears
+    // the transient highlight. Capturing there would pin the body with no
+    // layout change (and no key change) to release it.
+    if (next === pane && selectedPluginId === null && error === null) {
+      setHighlightId(null)
+      return
+    }
+    captureHeight()
     setPane(next)
     setSelectedPluginId(null)
     setError(null)
@@ -100,6 +143,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   }
 
   const openPlugin = (id: string) => {
+    captureHeight()
     listScrollTop.current = bodyRef.current?.scrollTop ?? 0
     setSelectedPluginId(id)
     setHighlightId(null)
@@ -107,6 +151,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   }
 
   const backToList = () => {
+    captureHeight()
     restoreListScroll.current = true
     setSelectedPluginId(null)
   }
@@ -162,6 +207,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
         body: JSON.stringify({ confirm: true, deleteData }),
       })
       if (selectedPluginId === plugin.id) {
+        captureHeight()
         restoreListScroll.current = true
         setSelectedPluginId(null)
       }
@@ -237,11 +283,13 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
 
       <div className="global-settings-body" ref={bodyRef}>
         <div
+          ref={bodyContentRef}
           className="global-settings-body-content"
           id="plugin-center-panel"
           role="tabpanel"
           aria-labelledby={`plugin-center-tab-${pane}`}
           tabIndex={-1}
+          data-animate={heightAnimationKey}
         >
           {error && <div className="modal-error">{error}</div>}
 
@@ -280,7 +328,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
           message={(
             <>
               <p>
-                <strong>{pendingRemove.name}</strong> will be uninstalled and disabled.
+                <strong>{text(pendingRemove.name) ?? pendingRemove.id}</strong> will be uninstalled and disabled.
                 Plugin data is kept unless you check the box below.
               </p>
             </>

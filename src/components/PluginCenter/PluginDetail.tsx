@@ -9,6 +9,7 @@ import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
 import { IconChevronLeft, IconLayers } from '../icons/ToolIcons'
 import { sourceLabel } from './plugin-labels'
+import { useLocalizedText } from '../../i18n/localizedText'
 import type { ToolServersState } from './tool-server-diagnostics'
 import { ToolServersSection } from './ToolServersSection'
 
@@ -29,9 +30,11 @@ export function PluginDetail({
   onToggleEnabled: (enabled: boolean) => void
   onRequestRemove: () => void
 }) {
+  const text = useLocalizedText()
+  const name = text(plugin.name) ?? plugin.id
   const bundled = plugin.bundled === true
   const status = getAppPluginRowStatus(plugin)
-  const toggleLabel = plugin.enabled ? `Disable ${plugin.name}` : `Enable ${plugin.name}`
+  const toggleLabel = plugin.enabled ? `Disable ${name}` : `Enable ${name}`
   const [modelList, setModelList] = useState<string[]>([])
 
   useEffect(() => {
@@ -49,21 +52,20 @@ export function PluginDetail({
           <IconChevronLeft size={14} /> Plugins
         </button>
         <span aria-hidden="true">/</span>
-        <span>{plugin.name}</span>
+        <span>{name}</span>
       </nav>
 
       <header className={`plugin-detail-head${!plugin.compatible ? ' app-plugins-row-error' : ''}`}>
         <span className="app-plugins-card-icon" aria-hidden="true"><IconLayers size={20} /></span>
         <div className="plugin-detail-head-main">
           <div className="plugin-detail-title-row">
-            <h3>{plugin.name}</h3>
-            {bundled && <StatusBadge tone="muted">Bundled</StatusBadge>}
+            <h3>{name}</h3>
             {busy && <StatusBadge tone="warn">Applying…</StatusBadge>}
             <span role="status" aria-live="polite">
               <StatusBadge tone={status.runtime.tone}>{status.runtime.label}</StatusBadge>
             </span>
           </div>
-          {plugin.description && <p className="plugin-detail-desc">{plugin.description}</p>}
+          {text(plugin.description) && <p className="plugin-detail-desc">{text(plugin.description)}</p>}
         </div>
         <div className="plugin-detail-actions">
           <Switch
@@ -136,6 +138,7 @@ function Section({
 }
 
 function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
+  const text = useLocalizedText()
   const c = plugin.contributions
   const empty = c.commands.length === 0 && c.contextMenus.length === 0 && c.actions.length === 0
     && c.panels.length === 0 && c.headerChips.length === 0 && c.statusIndicators.length === 0
@@ -149,14 +152,14 @@ function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
         <p className="app-plugins-empty">No components declared.</p>
       ) : (
         <ul className="plugin-detail-components">
-          {c.commands.map((cmd) => <li key={cmd.id}>command: <code>{cmd.id}</code> — {cmd.title}</li>)}
+          {c.commands.map((cmd) => <li key={cmd.id}>command: <code>{cmd.id}</code> — {text(cmd.title)}</li>)}
           {c.contextMenus.map((m) => <li key={m.id}>menu: <code>{m.id}</code> @ {m.location}</li>)}
           {c.actions.map((a) => <li key={a.id}>action: <code>{a.id}</code> @ {a.location}</li>)}
-          {c.panels.map((p) => <li key={p.id}>panel: <code>{p.id}</code> — {p.title}</li>)}
-          {c.headerChips.map((h) => <li key={h.id}>header chip: <code>{h.id}</code> — {h.title}</li>)}
+          {c.panels.map((p) => <li key={p.id}>panel: <code>{p.id}</code> — {text(p.title)}</li>)}
+          {c.headerChips.map((h) => <li key={h.id}>header chip: <code>{h.id}</code> — {text(h.title)}</li>)}
           {c.statusIndicators.map((s) => <li key={s.id}>status indicator: <code>{s.id}</code> — {s.asset}</li>)}
           {c.widgets.map((w) => <li key={w.id}>widget: <code>{w.id}</code> @ {w.location}</li>)}
-          {c.settingsPages.map((s) => <li key={s.id}>settings page: <code>{s.id}</code> — {s.title}</li>)}
+          {c.settingsPages.map((s) => <li key={s.id}>settings page: <code>{s.id}</code> — {text(s.title)}</li>)}
         </ul>
       )}
       {c.diagnostics.length > 0 && (
@@ -250,6 +253,7 @@ function SettingsSection({ plugin, modelList }: { plugin: AppPluginClientInfo; m
 }
 
 function ConfigurationEditor({ plugin, modelList }: { plugin: AppPluginClientInfo; modelList: string[] }) {
+  const text = useLocalizedText()
   const properties = plugin.contributions.configuration.properties
   const [values, setValues] = useState<Record<string, unknown>>({})
   const [loading, setLoading] = useState(true)
@@ -298,7 +302,7 @@ function ConfigurationEditor({ plugin, modelList }: { plugin: AppPluginClientInf
         {properties.map((property) => (
           <li key={property.key}>
             <label>
-              <span className="app-plugins-config-label">{property.title}</span>
+              <span className="app-plugins-config-label">{text(property.title)}</span>
               <ConfigInput
                 prop={property}
                 value={values[property.key]}
@@ -307,7 +311,7 @@ function ConfigurationEditor({ plugin, modelList }: { plugin: AppPluginClientInf
               />
             </label>
             {property.description && (
-              <span className="app-plugins-config-desc">{property.description}</span>
+              <span className="app-plugins-config-desc">{text(property.description)}</span>
             )}
           </li>
         ))}

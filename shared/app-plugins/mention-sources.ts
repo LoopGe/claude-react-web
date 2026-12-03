@@ -8,6 +8,8 @@
 // token the composer inserts. All IO (candidate fetch, resolution) lives
 // server-side behind the plugin RPC boundary.
 
+import type { LocalizedText } from './localized-text.js'
+
 /** Per-source budgets. The host enforces these regardless of what a plugin
  *  returns; a plugin may return less, never more. */
 export const MENTION_SOURCE_LIMITS = {
@@ -44,7 +46,7 @@ export interface PluginMentionSourceContribution {
   /** `@` + prefix + id is the token shape. */
   prefix: string
   /** Menu group header / envelope section heading. */
-  title: string
+  title: LocalizedText
   icon?: string
   when?: string
   order?: number

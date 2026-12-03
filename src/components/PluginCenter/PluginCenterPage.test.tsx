@@ -6,9 +6,13 @@ const mockRegistry = vi.hoisted(() => ({
   plugins: [] as AppPluginClientInfo[],
   refresh: vi.fn(),
 }))
+const heightMock = vi.hoisted(() => ({ captureHeight: vi.fn() }))
 
 vi.mock('../../app-plugins/usePluginRegistry', () => ({
   usePluginRegistry: () => mockRegistry,
+}))
+vi.mock('../../hooks/useAutoHeightTransition', () => ({
+  useAutoHeightTransition: () => heightMock,
 }))
 vi.mock('../../hooks/useApi', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
@@ -84,6 +88,28 @@ describe('PluginCenterPage', () => {
     expect(discover.getAttribute('tabindex')).toBe('0')
     expect(installed.getAttribute('tabindex')).toBe('-1')
     expect(document.activeElement).toBe(discover)
+  })
+
+  it('captures the body height before tab and list/detail swaps', () => {
+    mockRegistry.plugins = [makePlugin()]
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Discover' }))
+    expect(heightMock.captureHeight).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Installed' }))
+    expect(heightMock.captureHeight).toHaveBeenCalledTimes(2)
+
+    // Re-clicking the active tab with the list already showing must not pin a
+    // height that has no following layout change to release it.
+    fireEvent.click(screen.getByRole('tab', { name: 'Installed' }))
+    expect(heightMock.captureHeight).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
+    expect(heightMock.captureHeight).toHaveBeenCalledTimes(3)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Plugins' }))
+    expect(heightMock.captureHeight).toHaveBeenCalledTimes(4)
   })
 
   it('closes Add plugin after install, returns to Installed and highlights the new card', async () => {

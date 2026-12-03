@@ -8,6 +8,7 @@
 // contributes — so unused slots are zero-cost.
 
 import { memo, useEffect, useMemo, useState } from 'react'
+import { useLocalizedText } from '../i18n/localizedText'
 import { useAllContributions } from './usePluginRegistry'
 import { usePluginCommands } from './usePluginCommands'
 import { buildWhenContext, filterContributions } from './when'
@@ -57,6 +58,7 @@ export const PluginContributionSlot = memo(function PluginContributionSlot({ loc
     if (busyKey && !actions.some((a) => `${a.pluginId}:${a.id}` === busyKey)) setBusyKey(null)
   }, [actions, busyKey])
 
+  const text = useLocalizedText()
   if (actions.length === 0) return null
 
   const onAction = async (a: PluginActionContribution & { pluginId: string }) => {
@@ -94,12 +96,12 @@ export const PluginContributionSlot = memo(function PluginContributionSlot({ loc
         key={key}
         type="button"
         className="btn plugin-slot-action"
-        title={a.title}
+        title={text(a.title)}
         aria-busy={busyKey === key}
         disabled={busyKey !== null}
         onClick={() => void onAction(a)}
       >
-        {a.title}
+        {text(a.title)}
       </button>
     )
   })

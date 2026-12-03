@@ -57,6 +57,7 @@ import { useBackground } from './hooks/useBackground'
 import { useToast } from './hooks/useToast'
 import { useWsHub } from './hooks/useWsHub'
 import { useT } from './i18n/useT'
+import { useLocalizedText } from './i18n/localizedText'
 import { useResourcePaneStore } from './resources/context'
 import { ResourcePreviewButton } from './resources/ResourcePreviewButton'
 import { usePluginRegistry } from './app-plugins/usePluginRegistry'
@@ -3627,6 +3628,7 @@ export function App() {
   // (active session + theme); non-matching commands are hidden.
   const { plugins: appPlugins } = usePluginRegistry()
   const { execute: executePluginCommand } = usePluginCommands()
+  const text = useLocalizedText()
   const pluginPaletteCommands: PaletteItem[] = useMemo(() => {
     const whenCtx = buildWhenContext({ sessionActive: orderedSessions.length > 0 })
     const items: PaletteItem[] = []
@@ -3640,8 +3642,8 @@ export function App() {
         items.push({
           id: `plugin:${p.id}:${cmd.id}`,
           section: 'Commands',
-          label: cmd.title,
-          hint: p.name,
+          label: text(cmd.title) ?? cmd.id,
+          hint: text(p.name),
           action: () => {
             void executePluginCommand({
               pluginId: p.id,
@@ -3653,7 +3655,7 @@ export function App() {
       }
     }
     return items
-  }, [appPlugins, orderedSessions.length, executePluginCommand])
+  }, [appPlugins, orderedSessions.length, executePluginCommand, text])
 
   /** Retry group inheritance after UI state hydration or a later group change.
    * A clear/fork frame may beat the async groups load; keep the relationship

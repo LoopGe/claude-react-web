@@ -8,6 +8,7 @@
 // command with the supplied context + invocation anchor.
 
 import { useCallback, useMemo } from 'react'
+import { useLocalizedText } from '../i18n/localizedText'
 import { useAllContributions } from './usePluginRegistry'
 import { usePluginCommands, type InvocationAnchor } from './usePluginCommands'
 import { buildWhenContext, filterContributions } from './when'
@@ -31,6 +32,7 @@ export interface MenuContext {
 export function usePluginContextMenu(location: PluginContextMenuContribution['location']) {
   const all = useAllContributions()
   const { execute } = usePluginCommands()
+  const text = useLocalizedText()
 
   const menus = useMemo(() => {
     const items: Array<PluginContextMenuContribution & { pluginId: string }> = []
@@ -49,14 +51,14 @@ export function usePluginContextMenu(location: PluginContextMenuContribution['lo
     const whenCtx = buildWhenContext(ctx.when)
     const filtered = filterContributions(menus, whenCtx)
     return filtered.map((m) => ({
-      label: m.title,
+      label: text(m.title) ?? m.id,
       onClick: () => {
         const commandId = m.commandId
         const context = { ...ctx.base, commandId } as PluginCommandContext
         void execute({ pluginId: m.pluginId, commandId, context: context as never, anchor: ctx.anchor })
       },
     }))
-  }, [menus, execute])
+  }, [menus, execute, text])
 
   return { buildItems, hasAny: menus.length > 0 }
 }

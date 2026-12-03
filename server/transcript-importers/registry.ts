@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { isSafeSessionId } from '../../shared/transcript-format.js'
+import type { LocalizedText } from '../../shared/app-plugins/localized-text.js'
 import type {
   ImportableTranscript,
   ImportableTranscriptsResponse,
@@ -96,7 +97,7 @@ export class TranscriptImporterRegistry {
     }
   }
 
-  list(): Array<{ id: string; title: string; format: string; active: boolean }> {
+  list(): Array<{ id: string; title: LocalizedText; format: string; active: boolean }> {
     return Array.from(this.adapters.values(), ({ adapter }) => ({
       id: adapter.id,
       title: adapter.title,

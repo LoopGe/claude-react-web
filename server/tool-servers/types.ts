@@ -8,6 +8,7 @@
 import type { z } from 'zod'
 import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 import type { SessionGitApi } from '../../shared/git-api.js'
+import type { LocalizedText } from '../../shared/app-plugins/localized-text.js'
 import type { StatGridPayload } from '../../shared/app-plugins/widget.js'
 import type { PluginCommandHandler } from '../app-plugins/runtime-v2/types.js'
 
@@ -72,8 +73,8 @@ export interface ToolServerRegistration {
   serverId: string
   pluginId: string
   source: 'bundled' | 'installed'
-  title: string
-  description?: string
+  title: LocalizedText
+  description?: LocalizedText
   defaultEnabled: boolean
   requiresCwd: boolean
   tools: PluginToolDefinition<any>[]
@@ -90,8 +91,8 @@ export interface ToolServerInfo {
   id: string
   pluginId: string
   source: 'bundled' | 'installed'
-  title: string
-  description?: string
+  title: LocalizedText
+  description?: LocalizedText
   defaultEnabled: boolean
   requiresCwd: boolean
   active: boolean

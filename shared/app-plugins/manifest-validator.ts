@@ -31,6 +31,7 @@ import { validateRelativePath } from './path-security.js'
 import { normalisePermissions, hasPermission, type NormalisedPermission } from './permissions.js'
 import { compileWhen } from './when.js'
 import { validateConfigValue } from './configuration.js'
+import { isLocalizedText, localizedTextStrings, type LocalizedText } from './localized-text.js'
 import { TRANSCRIPT_ROOT_IDS } from '../transcript-importers.js'
 import {
   isValidMentionPrefix,
@@ -111,7 +112,7 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
   const idErr = validatePluginId(typeof m.id === 'string' ? m.id : '')
   if (idErr) errors.push(`id: ${idErr}`)
 
-  if (typeof m.name !== 'string' || m.name.trim() === '') errors.push('name is required')
+  if (!isLocalizedText(m.name)) errors.push('name is required')
   if (typeof m.version !== 'string' || !/^\d+\.\d+\.\d+/.test(m.version)) {
     errors.push('version must be a semver string (e.g. 1.0.0)')
   }
@@ -340,6 +341,32 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     seenIds.add(id)
     return true
   }
+  // A user-visible label may be a plain string or a language map. Both shapes
+  // pass through the same predicate, and every language variant is measured
+  // against the field's budget independently — a plugin cannot hide oversized
+  // text in a language the host happens to skip today.
+  const checkLabel = (value: unknown, requiredMessage: string, max?: number): boolean => {
+    if (!isLocalizedText(value)) {
+      diagnostics.push(requiredMessage)
+      return false
+    }
+    if (max != null) {
+      for (const s of localizedTextStrings(value)) {
+        if (s.length > max) {
+          diagnostics.push(`${requiredMessage.replace(/ is required$/, '')} exceeds ${max} characters`)
+          return false
+        }
+      }
+    }
+    return true
+  }
+
+  /** Clamp every language variant to the field budget, keeping the shape. */
+  const clampLabel = (value: LocalizedText, max: number): LocalizedText =>
+    typeof value === 'string'
+      ? value.slice(0, max)
+      : Object.fromEntries(Object.entries(value).map(([tag, v]) => [tag, v?.slice(0, max)]))
+
   const checkWhen = (when: string | undefined, kind: string): boolean => {
     if (when == null || when.trim() === '') return true
     const compiled = compileWhen(when)
@@ -352,10 +379,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
 
   for (const cmd of c.commands ?? []) {
     if (!requirePrefix(cmd.id, 'command')) continue
-    if (typeof cmd.title !== 'string' || cmd.title.trim() === '') {
-      diagnostics.push(`command '${cmd.id}' title is required`)
-      continue
-    }
+    if (!checkLabel(cmd.title, `command '${cmd.id}' title is required`)) continue
     if (!checkWhen(cmd.when, `command '${cmd.id}'`)) continue
     commands.push(cmd)
   }
@@ -401,6 +425,16 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
         return false
       }
       seenKeys.add(prop.key)
+      // Labels are optional on a property, but a present one must be well
+      // formed in every language it declares.
+      if (prop.title !== undefined && !isLocalizedText(prop.title)) {
+        diagnostics.push(`configuration '${prop.key}' title must be a string or language map`)
+        return false
+      }
+      if (prop.description !== undefined && !isLocalizedText(prop.description)) {
+        diagnostics.push(`configuration '${prop.key}' description must be a string or language map`)
+        return false
+      }
       if (prop.default !== undefined) {
         const verr = validateConfigValue(prop, prop.default)
         if (verr) diagnostics.push(`configuration default for '${prop.key}' invalid: ${verr.message}`)
@@ -456,13 +490,10 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
       diagnostics.push(`mentionSource prefix '${src.prefix}' is declared twice`)
       continue
     }
-    if (typeof src.title !== 'string' || src.title.trim() === '') {
-      diagnostics.push(`mentionSource '${src.id}' title is required`)
-      continue
-    }
+    if (!checkLabel(src.title, `mentionSource '${src.id}' title is required`)) continue
     if (!checkWhen(src.when, `mentionSource '${src.id}'`)) continue
     seenPrefixes.add(src.prefix)
-    mentionSources.push({ ...src, title: src.title.slice(0, MENTION_SOURCE_LIMITS.sourceTitleMax) })
+    mentionSources.push({ ...src, title: clampLabel(src.title, MENTION_SOURCE_LIMITS.sourceTitleMax) })
   }
 
   // v2 points. Ids are local (`git`) and qualified here so the host registry
@@ -483,10 +514,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
       diagnostics.push(`panel id '${panel.id}' is duplicated`)
       continue
     }
-    if (typeof panel.title !== 'string' || panel.title.trim() === '') {
-      diagnostics.push(`panel '${panel.id}' title is required`)
-      continue
-    }
+    if (!checkLabel(panel.title, `panel '${panel.id}' title is required`)) continue
     if (panel.location != null && !PANEL_LOCATIONS.has(panel.location)) {
       diagnostics.push(`panel '${panel.id}' has unknown location '${panel.location}'`)
       continue
@@ -506,10 +534,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
       diagnostics.push(`headerChip id '${chip.id}' is duplicated`)
       continue
     }
-    if (typeof chip.title !== 'string' || chip.title.trim() === '') {
-      diagnostics.push(`headerChip '${chip.id}' title is required`)
-      continue
-    }
+    if (!checkLabel(chip.title, `headerChip '${chip.id}' title is required`)) continue
     if (typeof chip.panelId !== 'string' || !panelLocalIds.has(chip.panelId)) {
       diagnostics.push(`headerChip '${chip.id}' panelId must reference a panel declared by this plugin`)
       continue
@@ -528,10 +553,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
       diagnostics.push(`transcriptImporter id '${imp.id}' is duplicated`)
       continue
     }
-    if (typeof imp.title !== 'string' || imp.title.trim() === '') {
-      diagnostics.push(`transcriptImporter '${imp.id}' title is required`)
-      continue
-    }
+    if (!checkLabel(imp.title, `transcriptImporter '${imp.id}' title is required`)) continue
     const format = typeof imp.format === 'string' ? imp.format : ''
     if (!/^[a-z0-9][a-z0-9._-]*$/.test(format)) {
       diagnostics.push(`transcriptImporter '${imp.id}' format must be a lowercase slug`)
@@ -565,10 +587,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
       diagnostics.push(`settingsPage id '${page.id}' is duplicated`)
       continue
     }
-    if (typeof page.title !== 'string' || page.title.trim() === '') {
-      diagnostics.push(`settingsPage '${page.id}' title is required`)
-      continue
-    }
+    if (!checkLabel(page.title, `settingsPage '${page.id}' title is required`)) continue
     seenPageIds.add(page.id)
     settingsPages.push({ ...page, id: qualify(page.id) })
   }
@@ -582,10 +601,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
       diagnostics.push(`toolServer id '${server.id}' is duplicated`)
       continue
     }
-    if (typeof server.title !== 'string' || server.title.trim() === '') {
-      diagnostics.push(`toolServer '${server.id}' title is required`)
-      continue
-    }
+    if (!checkLabel(server.title, `toolServer '${server.id}' title is required`)) continue
     if (typeof server.defaultEnabled !== 'boolean' || typeof server.requiresCwd !== 'boolean') {
       diagnostics.push(`toolServer '${server.id}' must declare boolean defaultEnabled and requiresCwd`)
       continue

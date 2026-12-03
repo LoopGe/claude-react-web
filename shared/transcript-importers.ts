@@ -4,11 +4,13 @@
 // scoped to one importer's most recent scan — clients must never receive a
 // filesystem path.
 
+import type { LocalizedText } from './app-plugins/localized-text.js'
+
 export interface ImportableTranscript {
   /** Qualified importer id, e.g. `claude-cli`. */
   importerId: string
-  /** Human label shown beside rows from this importer. */
-  importerTitle: string
+  /** Human label shown beside rows from this importer (resolved client-side). */
+  importerTitle: LocalizedText
   /** Diagnostic format identity, e.g. `claude-cli`. */
   format: string
   /** Host-issued opaque handle; the only value accepted by POST /sessions/import. */

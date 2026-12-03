@@ -27,6 +27,7 @@ import { planAttachGlobalMcpServer, planDetachGlobalMcpServer, type AttachPlan, 
 import { APP_TOOLS_SERVER_NAME } from './sdk-tools/app-tools.js'
 import { LEGACY_GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from '../shared/first-party.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
+import { resolveHostText } from '../shared/app-plugins/localized-text.js'
 import { firstPartyRegistry } from './sdk-tools/registry.js'
 import { config as defaultConfig } from './config.js'
 import type { McpConfigStore } from './mcp-config.js'
@@ -371,7 +372,7 @@ export class SessionMcpManager {
       const injected = enabled && (!server.requiresCwd || hasCwd)
       out.push({
         name: server.serverId,
-        description: server.description ?? server.title,
+        description: resolveHostText(server.description ?? server.title),
         enabled,
         injected,
         requiresCwd: server.requiresCwd,

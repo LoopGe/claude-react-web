@@ -156,18 +156,18 @@ describe('PluginCenterPage status projection', () => {
     expect(screen.queryByText('stale failure')).toBeNull()
   })
 
-  it('splits bundled from installed plugins and hides removal for bundled', () => {
+  it('merges bundled and installed plugins into one list and hides removal for bundled', () => {
     mockRegistry.plugins = [
       makePlugin({ id: 'app.bundled', name: 'Bundled One', bundled: true }),
       makePlugin({ id: 'user.third', name: 'Third Party' }),
     ]
     render(<PluginCenterPage open onClose={() => {}} />)
-    expect(screen.getByText('Bundled', { selector: 'h4' })).toBeTruthy()
+    expect(screen.queryByText('Bundled', { selector: 'h4' })).toBeNull()
     expect(screen.getByText('Installed', { selector: 'h4' })).toBeTruthy()
-    expect(screen.getAllByText('Bundled').length).toBeGreaterThan(1)
+    expect(document.querySelectorAll('.app-plugins-list .app-plugins-row')).toHaveLength(2)
     expect(screen.queryByRole('button', { name: /Remove Bundled One/ })).toBeNull()
     expect(screen.getByRole('button', { name: /Remove Third Party/ })).toBeTruthy()
-    expect(screen.getByText('Ships with the app — disable to turn it off.')).toBeTruthy()
+    expect(screen.queryByText('Ships with the app — disable to turn it off.')).toBeNull()
   })
 
   it('wires the shared switch to enable and disable the plugin', async () => {

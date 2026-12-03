@@ -2,8 +2,11 @@
   "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
   "manifestVersion": 2,
   "id": "translator.claude-react-web",
-  "name": "Translate",
-  "description": "Select text in a message, right-click → Translate. Uses the host's LLM (ai.request) to translate into a configurable target language and shows the result in a popover. Caches translations per target language.",
+  "name": { "en": "Translate", "zh": "翻译" },
+  "description": {
+    "en": "Select text in a message, right-click → Translate. Uses the host's LLM (ai.request) to translate into a configurable target language and shows the result in a popover. Caches translations per target language.",
+    "zh": "在消息中选中文本，右键选择“翻译”。通过宿主的 LLM（ai.request）翻译成设定的目标语言，并在浮层里显示结果。按目标语言缓存译文。"
+  },
   "version": "2.0.0",
   "publisher": "claude-react-web",
   "license": "MIT",
@@ -13,10 +16,10 @@
   "permissions": ["messages.selectedText", "ai.request", "storage"],
   "contributes": {
     "commands": [
-      { "id": "translator.claude-react-web.translate", "title": "Translate", "category": "message.selection", "icon": "translate" }
+      { "id": "translator.claude-react-web.translate", "title": { "en": "Translate", "zh": "翻译" }, "category": "message.selection", "icon": "translate" }
     ],
     "contextMenus": [
-      { "id": "translator.claude-react-web.menu", "location": "message.selectionContextMenu", "commandId": "translator.claude-react-web.translate", "title": "Translate", "when": "message.hasSelection == true" }
+      { "id": "translator.claude-react-web.menu", "location": "message.selectionContextMenu", "commandId": "translator.claude-react-web.translate", "title": { "en": "Translate", "zh": "翻译" }, "when": "message.hasSelection == true" }
     ],
     "actions": [],
     "configuration": {
@@ -24,23 +27,29 @@
         {
           "key": "translator.claude-react-web.target",
           "type": "enum",
-          "title": "Target language",
-          "description": "Translate selected text into this language.",
+          "title": { "en": "Target language", "zh": "目标语言" },
+          "description": { "en": "Translate selected text into this language.", "zh": "把选中的文本翻译成这种语言。" },
           "enum": ["zh-CN", "en", "ja", "ko", "fr", "de", "es", "ru", "ar", "pt"],
           "default": "zh-CN"
         },
         {
           "key": "translator.claude-react-web.model",
           "type": "string",
-          "title": "Model",
-          "description": "Model for translation. Leave empty to use the invoking session's own model (its model group's haiku slot when it has one) — the right default for most setups. Set it only to a model the session's provider actually serves.",
+          "title": { "en": "Model", "zh": "模型" },
+          "description": {
+            "en": "Model for translation. Leave empty to use the invoking session's own model (its model group's haiku slot when it has one) — the right default for most setups. Set it only to a model the session's provider actually serves.",
+            "zh": "翻译所用的模型。留空则沿用调用该命令的会话自身模型（若有模型组，用组里的 haiku 档位）——多数情况下就该这样。只有当会话的 provider 确实提供某个模型时，才填它。"
+          },
           "default": ""
         },
         {
           "key": "translator.claude-react-web.cache",
           "type": "boolean",
-          "title": "Cache translations",
-          "description": "Cache translations per text + target language to avoid repeat API calls.",
+          "title": { "en": "Cache translations", "zh": "缓存译文" },
+          "description": {
+            "en": "Cache translations per text + target language to avoid repeat API calls.",
+            "zh": "按「原文 + 目标语言」缓存译文，避免重复调用 API。"
+          },
           "default": true
         }
       ]

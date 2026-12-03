@@ -55,6 +55,8 @@ import { SessionSearchPreview } from './SessionSearchPreview'
 import { PinnedMessageStore } from '../utils/pinned-message-store'
 import { mergeOutlineRows, type LoadedUserRow, type PinnedMessageRow } from '../utils/outline-merge'
 import { api } from '../hooks/useApi'
+import { useLocalizedText } from '../i18n/localizedText'
+import type { LocalizedText } from '../../shared/app-plugins/localized-text'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { useSessionStreamError } from '../session-sync/useSessionStreamError'
 import { useSessionCommands } from '../hooks/useSessionCommands'
@@ -1316,6 +1318,7 @@ export const Chat = memo(function Chat({
   // Plugin selection-menu commands (e.g. Translate). Injected into the
   // existing right-click menu when the user has a text selection.
   const allContribs = useAllContributions()
+  const text = useLocalizedText()
   const { execute: executePluginCommand } = usePluginCommands()
 
   /** True when `uuid` is a recorded turn anchor — a successfully-completed
@@ -1427,7 +1430,7 @@ export const Chat = memo(function Chat({
    *  `message.selectionContextMenu` command whose `when` holds. */
   const buildPluginMenuItems = useCallback((selection: string): ContextMenuItem[] => {
     if (!selection.trim()) return []
-    const items: Array<{ id: string; title: string; commandId: string; when?: string; order?: number; pluginId: string }> = []
+    const items: Array<{ id: string; title: LocalizedText; commandId: string; when?: string; order?: number; pluginId: string }> = []
     for (const c of allContribs) {
       for (const m of c.contextMenus) {
         if (m.location === 'message.selectionContextMenu') {
@@ -1438,7 +1441,7 @@ export const Chat = memo(function Chat({
     const ctx = buildWhenContext({ sessionWorking: !!session.working, messageHasSelection: true, messageSelectionLength: selection.length })
     const filtered = filterContributions(items, ctx)
     return filtered.map((m) => ({
-      label: m.title,
+      label: text(m.title) ?? m.id,
       icon: <IconGlobe size={14} />,
       onClick: () => {
         // Capture the selection's screen rect at click time so the popover
@@ -1465,7 +1468,7 @@ export const Chat = memo(function Chat({
         })
       },
     }))
-  }, [allContribs, executePluginCommand, session.id, session.working])
+  }, [allContribs, executePluginCommand, session.id, session.working, text])
   // Export-success feedback now goes through the global toast hub.
   const toast = useToast()
   // One image intake path for paste, drag and the paperclip: attach the batch,

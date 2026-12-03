@@ -5,6 +5,7 @@ import { HoverHint } from '../HoverHint'
 import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
 import { IconLayers } from '../icons/ToolIcons'
+import { useLocalizedText } from '../../i18n/localizedText'
 import { sourceLabel } from './plugin-labels'
 
 export function PluginCard({
@@ -24,9 +25,11 @@ export function PluginCard({
   onToggleEnabled: (enabled: boolean) => void
   onRequestRemove: () => void
 }) {
+  const text = useLocalizedText()
+  const name = text(plugin.name) ?? plugin.id
   const bundled = plugin.bundled === true
   const status = getAppPluginRowStatus(plugin)
-  const toggleLabel = plugin.enabled ? `Disable ${plugin.name}` : `Enable ${plugin.name}`
+  const toggleLabel = plugin.enabled ? `Disable ${name}` : `Enable ${name}`
   const titleRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -39,10 +42,9 @@ export function PluginCard({
       ref={titleRef}
       className="app-plugins-row-toggle"
       onClick={onOpen}
-      aria-label={`Open ${plugin.name}`}
+      aria-label={`Open ${name}`}
     >
-      <span className="app-plugins-name">{plugin.name}</span>
-      {bundled && <StatusBadge tone="muted">Bundled</StatusBadge>}
+      <span className="app-plugins-name">{text(plugin.name) ?? plugin.id}</span>
       {applying && <StatusBadge tone="warn">Applying…</StatusBadge>}
       <span role="status" aria-live="polite">
         <StatusBadge tone={status.runtime.tone}>{status.runtime.label}</StatusBadge>
@@ -62,27 +64,9 @@ export function PluginCard({
             {status.runtime.hint
               ? <HoverHint label={status.runtime.hint}>{title}</HoverHint>
               : title}
-            <div className="app-plugins-row-actions">
-              <Switch
-                checked={plugin.enabled}
-                label={toggleLabel}
-                disabled={busy || (!plugin.enabled && !plugin.compatible)}
-                onChange={onToggleEnabled}
-              />
-              {!bundled && (
-                <button
-                  className="btn"
-                  disabled={busy}
-                  onClick={onRequestRemove}
-                  aria-label={`Remove ${plugin.name}`}
-                >
-                  Remove
-                </button>
-              )}
-            </div>
           </div>
 
-          {plugin.description && <p className="app-plugins-desc">{plugin.description}</p>}
+          {text(plugin.description) && <p className="app-plugins-desc">{text(plugin.description)}</p>}
 
           <div className="app-plugins-meta">
             <span><code>{plugin.id}</code></span>
@@ -106,9 +90,24 @@ export function PluginCard({
               {status.reason.detail && <span className="app-plugins-reason-detail">{status.reason.detail}</span>}
             </div>
           )}
+        </div>
 
-          {bundled && (
-            <p className="app-plugins-bundled-note">Ships with the app — disable to turn it off.</p>
+        <div className="app-plugins-row-actions">
+          <Switch
+            checked={plugin.enabled}
+            label={toggleLabel}
+            disabled={busy || (!plugin.enabled && !plugin.compatible)}
+            onChange={onToggleEnabled}
+          />
+          {!bundled && (
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={onRequestRemove}
+              aria-label={`Remove ${plugin.name}`}
+            >
+              Remove
+            </button>
           )}
         </div>
       </div>

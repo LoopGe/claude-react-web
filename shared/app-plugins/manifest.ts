@@ -7,6 +7,7 @@
 // ends import so the server (validate) and client (display) can't drift.
 
 import type { PluginContributions } from './contributions.js'
+import type { LocalizedText } from './localized-text.js'
 import type { PermissionSpec } from './permissions.js'
 
 export const MANIFEST_VERSION = 2
@@ -47,8 +48,8 @@ export interface PluginManifest {
   manifestVersion: 1 | 2
   /** Stable reverse-DNS id, lowercase, immutable after install. */
   id: string
-  name: string
-  description?: string
+  name: LocalizedText
+  description?: LocalizedText
   version: string
   publisher?: string
   license?: string

@@ -18,6 +18,7 @@ import {
 } from '../shared/app-plugins/mention-sources.js'
 import type { MentionsCandidatesParams, MentionsResolveParams } from '../shared/app-plugins/rpc-protocol.js'
 import { escapeUntrusted, fitLines, utf8Bytes, type ContextGroup } from './mention-context.js'
+import { resolveHostText } from '../shared/app-plugins/localized-text.js'
 import type { FamilyBuild, MentionPipelineContext, PayloadFamily } from './mention-pipeline.js'
 
 /** Per-ref and per-message excerpt caps for plugin text (contract §2). */
@@ -94,7 +95,7 @@ async function buildPluginGroup(
   let trimmed = false
 
   for (const ref of ranked) {
-    const base = { label: ref.id, detail: `plugin ${escapeUntrusted(source.title)}`, lines: [] as string[], note: null as string | null, unavailable: null as string | null }
+    const base = { label: ref.id, detail: `plugin ${escapeUntrusted(resolveHostText(source.title))}`, lines: [] as string[], note: null as string | null, unavailable: null as string | null }
     if (signal.aborted) {
       snapshots.push({ ...base, unavailable: 'request aborted' })
       continue
@@ -142,7 +143,7 @@ async function buildPluginGroup(
   }
 
   return {
-    group: { heading: source.title, refs: snapshots },
+    group: { heading: resolveHostText(source.title), refs: snapshots },
     refCount: ranked.length,
     bytes: total,
     trimmed,

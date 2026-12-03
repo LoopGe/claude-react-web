@@ -11,6 +11,7 @@ import { IconX, IconFolder } from '../icons/ToolIcons'
 import { HoverHint } from '../HoverHint'
 import { DirectoryPicker } from '../DirectoryPicker'
 import { api } from '../../hooks/useApi'
+import { useLocalizedText } from '../../i18n/localizedText'
 import type { PluginManifest } from '../../../shared/app-plugins/manifest.js'
 import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
 
@@ -61,6 +62,7 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
   onClose: () => void
   onInstalled?: (result: { id: string; version: string }) => void | Promise<void>
 }) {
+  const text = useLocalizedText()
   const [path, setPath] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
   const [inspection, setInspection] = useState<Inspection | null>(null)
@@ -183,7 +185,7 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
         {inspection && (
           <div className="settings-card" data-testid="plugin-inspection">
             <div className="settings-group-head">
-              <h4>{inspection.manifest?.name ?? 'Unknown plugin'}</h4>
+              <h4>{text(inspection.manifest?.name) ?? 'Unknown plugin'}</h4>
               <span className="settings-group-desc">
                 {inspection.manifest?.id} · v{inspection.manifest?.version}
                 {inspection.manifest?.publisher ? ` · ${inspection.manifest.publisher}` : ''}
@@ -191,7 +193,7 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
             </div>
 
             {inspection.manifest?.description && (
-              <p className="settings-note">{inspection.manifest.description}</p>
+              <p className="settings-note">{text(inspection.manifest.description)}</p>
             )}
 
             {!inspection.ok && (

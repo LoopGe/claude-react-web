@@ -25,10 +25,13 @@ export type TranscriptProposal =
   | { ok: true; events: NativeSessionEvent[]; warnings?: string[] }
   | { ok: false; reason: string; index?: number }
 
+import type { LocalizedText } from '../../shared/app-plugins/localized-text.js'
+
 export interface TranscriptImporterAdapter {
   /** Qualified id; one adapter per id. */
   id: string
-  title: string
+  /** Manifest label; the client resolves it for its own locale. */
+  title: LocalizedText
   /** Diagnostic/format identity, e.g. `claude-cli`. */
   format: string
   /** Plugin that registered this adapter, if any. */

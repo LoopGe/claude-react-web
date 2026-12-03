@@ -5,6 +5,7 @@
 // The host owns placement and styling; the plugin owns only title/icon/when.
 
 import { memo, useMemo } from 'react'
+import { useLocalizedText } from '../i18n/localizedText'
 import { useAllContributions } from './usePluginRegistry'
 import { buildWhenContext, filterContributions } from './when'
 import type { PluginHeaderChipContribution } from '../../shared/app-plugins/contributions.js'
@@ -39,6 +40,7 @@ export const PluginHeaderChipSlot = memo(function PluginHeaderChipSlot({ session
     )
   }, [all, panelId, session, theme])
 
+  const text = useLocalizedText()
   if (chips.length === 0) return null
   return (
     <>
@@ -47,7 +49,7 @@ export const PluginHeaderChipSlot = memo(function PluginHeaderChipSlot({ session
           key={`${chip.pluginId}:${chip.id}`}
           type="button"
           className="chat-panel-git-badge plugin-header-chip"
-          title={chip.title}
+          title={text(chip.title)}
           onClick={(e) => {
             e.stopPropagation()
             onOpen(chip.pluginId, chip.panelId)
@@ -56,7 +58,7 @@ export const PluginHeaderChipSlot = memo(function PluginHeaderChipSlot({ session
           {chip.panelId === 'git' ? (
             <IconGitBranch size={12} className="chat-panel-git-badge-icon" aria-hidden />
           ) : null}
-          <span className="chat-panel-git-badge-value">{chip.title}</span>
+          <span className="chat-panel-git-badge-value">{text(chip.title)}</span>
         </button>
       ))}
     </>
