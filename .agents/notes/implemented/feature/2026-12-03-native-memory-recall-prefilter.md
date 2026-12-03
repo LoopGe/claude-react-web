@@ -35,6 +35,32 @@ aux call, no new setting:
   changes shape. One `log.debug` line (`recall prefilter kept N/M`) is the
   tuning signal; the pool stays a constant.
 
+## Alternatives considered
+
+- **Truncate by recency (newest 20 files):** cheapest to code, but drops old
+  files that still match the query, and makes recall depend on write time rather
+  than relevance.
+- **Embedding / rerank pass:** better semantic recall, but adds a model call,
+  index storage, cold-start work and another network dependency inside the 2 s
+  recall deadline; the selector already provides the semantic layer.
+- **No prefilter, raise the selector's context budget:** unbounded cost growth
+  and worse selector focus on large stores; this is the status quo the change
+  fixes.
+- **Silently dropping zero-score candidates:** would create invisible recall
+  holes; rejected in favor of fail-open to the full list.
+
+## Consequences
+
+- Stores above 20 candidates pay a bounded selector prompt (≤20 lines); small
+  stores are byte-identical to before.
+- A semantically relevant file with no shared lexical term can miss the pool
+  when the store is large — accepted, because the alternative was unchecked
+  cost; the `kept=N/M` log is the signal for raising `PREFILTER_POOL`.
+- Excerpts are capped at 1024 chars from the existing head read, so scoring
+  never adds I/O, but very long bodies only contribute their opening prose.
+- No new settings key or persisted field; rollback is deleting the
+  `prefilterCandidates` call.
+
 ## Files
 
 - `server/providers/native/memory-prefilter.ts` (new), `memory-prefilter.test.ts` (new)

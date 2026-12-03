@@ -41,6 +41,31 @@ path, no new event, no settings mirroring:
   a bounded `<pre>` preview; an explicit "memory is off, existing files are
   still listed" state.
 
+## Alternatives considered
+
+- **Expose only a CLI command:** keeps the server surface small but the desktop
+  user cannot inspect the store without a terminal, which is where trust broke
+  down.
+- **A full file editor:** would make the UI a second writer next to the model's
+  Write tool and dream, creating ownership conflicts; a read-only preview plus
+  the existing model path keeps one writer.
+- **Mirroring the store into a database for querying:** adds persistence,
+  migration and staleness for data that is small and already on disk.
+- **Listing nested files recursively:** the read contract resolves by bare
+  filename, so advertising paths the read cannot open would be a dead end.
+
+## Consequences
+
+- The user can see index stats, both roots and topic files, and read a bounded
+  preview; correction still happens through the model, not the panel.
+- The list is one level deep and skips symlinks, so exotic layouts stay
+  invisible until the read contract changes.
+- Every settings write triggers a re-read, but model-written files only appear
+  on the next manual open/refresh — an accepted freshness limit, unlike the
+  index snapshot used by the prompt.
+- Purely additive route/port/UI surface: rollback is deleting the routes and
+  components; no write path or persisted shape changed.
+
 ## Files
 
 - `shared/memory-store.ts` (new)
