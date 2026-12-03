@@ -1,5 +1,5 @@
 {
-  "total": 1430,
+  "total": 1436,
   "files": {
     "app-plugins/PluginCommandResultHost.tsx": 4,
     "app-plugins/PluginPanelHost.tsx": 4,
@@ -17,7 +17,7 @@
     "components/ChatPanel.tsx": 15,
     "components/ChatPanelGitChip.tsx": 7,
     "components/ChatPanelWorktreeChip.tsx": 6,
-    "components/CommandPalette.tsx": 11,
+    "components/CommandPalette.tsx": 17,
     "components/CommandPicker.tsx": 1,
     "components/Composer.tsx": 30,
     "components/ComposerFilePreviews.tsx": 1,
