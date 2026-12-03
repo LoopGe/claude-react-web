@@ -25,6 +25,16 @@
 .new-session-btn.drop-target {
   outline-color: var(--accent);
 }
+/* Plugin Center entry sits directly under the New button, before the session
+   filter. It is a full-width secondary action so it stays in the sidebar's
+   primary control stack instead of competing with the accent New button. */
+.plugin-center-entry {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-1-5);
+}
 .session-filter {
   position: relative;
   display: flex;

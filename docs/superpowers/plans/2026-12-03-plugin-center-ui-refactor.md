@@ -393,6 +393,9 @@ npx vitest run src/components/GlobalSettingsModal.test.tsx \
 - P2：列表拆为 `PluginCenterInstalledPane` / `PluginCard` / `PluginDetail`；
   行内展开、`AppPluginsTab` 与全局保存退役；详情页分区保存权限/设置，返回
   恢复列表滚动位置。
+- 2026-12-03 follow-up：按产品要求把入口从标题栏移到会话侧栏 `+ 新建`
+  下方；`SessionList` 新增 `onOpenPluginCenter`，标题栏 Plugins 按钮删除。
+  该决定覆盖 §11 “不新增 sidebar”的早期判断。
 - 测试落点：详情进入/返回、滚动恢复、配置/权限保存、详情移除并入
   `PluginCenterPage.test.tsx`；原 `AppPluginsTab.status.test.tsx` 迁移为
   `PluginCenterPage.status.test.tsx`。未单建 `PluginDetail.test.tsx`，避免

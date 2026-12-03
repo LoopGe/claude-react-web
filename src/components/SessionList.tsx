@@ -23,7 +23,7 @@ import { HoverValue } from './HoverPopover'
 import type { ConfirmRequest, PromptRequest } from '../hooks/useDialogHosts'
 import { ContextMenu } from './ContextMenu'
 import type { SessionDeleteHandler } from './session-delete-menu'
-import { IconX, IconChevronRight, IconChevronDown, IconSquare, IconSearch } from './icons/ToolIcons'
+import { IconX, IconChevronRight, IconChevronDown, IconSquare, IconSearch, IconLayers } from './icons/ToolIcons'
 import { Skeleton } from './Skeleton'
 import { Virtuoso } from 'react-virtuoso'
 import { useExitPresence } from '../hooks/useExitPresence'
@@ -109,6 +109,9 @@ interface Props {
   deletingIds?: Set<string>
   onSelect: (id: string) => void
   onCreate: (form: NewSessionForm) => void
+  /** Opens the global Plugin Center. Rendered as a sidebar action directly
+   *  below the New button. Omitted in embedders that do not host it. */
+  onOpenPluginCenter?: () => void
   /** Immediately create from server defaults, without opening the dialog. */
   onNewDefaultSession?: () => void
   /** Global first-party tool defaults (server config map) — forwarded to
@@ -226,6 +229,7 @@ export const SessionList = memo(function SessionList({
   onToggleGroupCollapse,
   onSelect,
   onCreate,
+  onOpenPluginCenter,
   onNewDefaultSession,
   firstPartyTools,
   onDelete,
@@ -656,6 +660,18 @@ export const SessionList = memo(function SessionList({
             {t('newButton.label')}
           </CreateMenuButton>
         </HoverHint>
+        {onOpenPluginCenter && (
+          <HoverHint label={t('plugins.hint')} side="bottom" align="start">
+            <button
+              type="button"
+              className="btn plugin-center-entry"
+              onClick={onOpenPluginCenter}
+            >
+              <IconLayers size={16} />
+              {t('plugins.open')}
+            </button>
+          </HoverHint>
+        )}
         {/* Filter input: visible only when there are at least a handful
             of sessions. Keep it mounted so threshold changes animate instead
             of snapping in/out. */}

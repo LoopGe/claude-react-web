@@ -14,6 +14,9 @@ export const zh = {
   'newButton.hint': '新建会话、默认会话或分组 · 把文件夹拖到这里可预填工作目录 · Alt+N 打开新建会话',
   'newButton.title': '新建会话、默认会话或分组',
 
+  'plugins.open': '插件中心',
+  'plugins.hint': '安装、启用和配置应用插件',
+
   'filter.label': '筛选会话',
   'filter.placeholder': '按标题 / 工作目录 / ID 筛选...',
   'filter.clear': '清除筛选',

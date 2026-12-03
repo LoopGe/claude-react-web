@@ -76,7 +76,7 @@ import { DevTraceButton } from './components/DevTraceButton'
 import { ProfileSwitcher } from './components/ProfileSwitcher'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { BackgroundVideo } from './components/BackgroundVideo'
-import { IconSettings, IconBell, IconBellOff, IconMenu, IconSidebar, IconFolderSearch, IconChevronDown, IconChevronRight, IconLayers } from './components/icons/ToolIcons'
+import { IconSettings, IconBell, IconBellOff, IconMenu, IconSidebar, IconFolderSearch, IconChevronDown, IconChevronRight } from './components/icons/ToolIcons'
 import { useUpdateInfo } from './hooks/useUpdateInfo'
 import { useUpdateNag, nagDismissValueFor, writeNagDismiss } from './hooks/useUpdateNag'
 import type { UpdateDialogMode } from './components/UpdateDialog'
@@ -479,6 +479,7 @@ export function App() {
   const [messageJumpTarget, setMessageJumpTarget] = useState<MessageJumpTarget | null>(null)
   const [globalSettingsOpen, setGlobalSettingsOpen] = useState(false)
   const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
+  const openPluginCenter = useCallback(() => setPluginCenterOpen(true), [])
   const [uploadsDialogOpen, setUploadsDialogOpen] = useState(false)
   // Operational errors and one-shot notifications go through the global
   // toast hub (mounted in main.tsx). Connection state (Reconnecting /
@@ -5264,6 +5265,7 @@ export function App() {
           deletingIds={deletingSessionIds}
           onSelect={handleSelectFromSidebar}
           onCreate={handleCreate}
+          onOpenPluginCenter={openPluginCenter}
           onNewDefaultSession={handleCreateDefaultSession}
           firstPartyTools={globalPrefs.firstPartyTools}
           onDelete={handleDelete}
@@ -5533,15 +5535,6 @@ export function App() {
                 no-op. Falls back to the first open panel when focus was
                 dropped (e.g. the focused session was deleted). */}
             <ResourcePreviewButton sessionId={focusedId ?? openIds[0] ?? null} />
-            <HoverHint label="Plugins" side="bottom" align="end">
-              <button
-                className="btn btn-icon"
-                onClick={() => setPluginCenterOpen(true)}
-                aria-label="Plugins"
-              >
-                <IconLayers size={16} />
-              </button>
-            </HoverHint>
             <HoverHint label="Global Settings" side="bottom" align="end">
               <button
                 className="btn btn-icon"

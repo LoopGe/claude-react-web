@@ -51,7 +51,7 @@ const groups = [
   { id: 'b', name: 'Beta', sessionIds: [] },
 ]
 
-function listElement(open: boolean, initialGroupId?: string) {
+function listElement(open: boolean, initialGroupId?: string, onOpenPluginCenter?: () => void) {
   return (
     <ToastProvider>
       <SessionList
@@ -72,6 +72,7 @@ function listElement(open: boolean, initialGroupId?: string) {
         onNewSessionDialogChange={() => {}}
         onSelect={() => {}}
         onCreate={() => {}}
+        onOpenPluginCenter={onOpenPluginCenter}
         onDelete={() => {}}
         onSleep={() => {}}
         onActivateGroup={() => {}}
@@ -92,6 +93,20 @@ const groupTrigger = () => screen.getByLabelText('Group') as HTMLButtonElement
 describe('SessionList new-session dialog per-open remount', () => {
   beforeEach(() => stubResizeObserver())
   afterEach(() => clearResizeObserverStub())
+
+  it('renders the Plugin Center action directly below New and opens it', () => {
+    const onOpenPluginCenter = vi.fn()
+    const { container } = render(listElement(false, undefined, onOpenPluginCenter))
+
+    const pluginButton = screen.getByRole('button', { name: 'Plugins' })
+    const newButton = container.querySelector('.new-session-btn') as HTMLElement
+    expect(
+      newButton.compareDocumentPosition(pluginButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    fireEvent.click(pluginButton)
+    expect(onOpenPluginCenter).toHaveBeenCalledTimes(1)
+  })
 
   it('re-seeds the group pre-target on a rapid reopen inside the exit-presence window', async () => {
     const { rerender } = render(listElement(true, 'b'))

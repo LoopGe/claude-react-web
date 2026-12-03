@@ -15,6 +15,9 @@ export const en = {
     'New session, default session, or group · drop a folder here to prefill cwd · Alt+N opens New session',
   'newButton.title': 'New session, default session, or group',
 
+  'plugins.open': 'Plugins',
+  'plugins.hint': 'Install, enable and configure app plugins',
+
   'filter.label': 'Filter sessions',
   'filter.placeholder': 'Filter by title / cwd / id...',
   'filter.clear': 'Clear filter',
