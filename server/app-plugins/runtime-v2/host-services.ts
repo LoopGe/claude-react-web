@@ -153,7 +153,6 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
     },
     git: {
       forSession: (sessionId, _opts) => git.forSession(sessionId),
-      read: async (sessionId, op, opts) => git.read(op, sessionId, opts),
     },
     network: {
       fetch: async (params) => {

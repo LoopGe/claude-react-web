@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
+import { HttpError } from './errors.js'
 import { execFileSync } from 'node:child_process'
 import {
   writeFileSync,
@@ -12,7 +13,6 @@ import {
 import { rm, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { buildGitRouter } from './git-routes.js'
 import {
   validateRepoRelativePath,
   stageFiles,
@@ -44,9 +44,6 @@ import {
   runGit,
   probeRepo,
 } from './git.js'
-import { Hono } from 'hono'
-import { HttpError, createErrorHandler } from './errors.js'
-import { MAX_DIFF_BYTES, MAX_DIFF_LINE_CHARS } from './constants.js'
 import { tempDir, rmRf } from './__test-utils__/index.js'
 
 // Git process startup is noticeably slower on Windows under the full Vitest
@@ -229,480 +226,6 @@ afterAll(() => {
   if (templateDir) rmRf(templateDir)
 })
 
-/** Build a Hono app wrapping the git router with the same onError hook
- *  the production app uses, so HttpError → JSON conversion is exercised. */
-function buildApp(): Hono {
-  const app = new Hono()
-  app.onError(createErrorHandler('[test]'))
-  app.route('/api/git', buildGitRouter())
-  return app
-}
-
-async function json<T = Record<string, unknown>>(res: Response): Promise<T> {
-  return (await res.json()) as T
-}
-
-describe('git-routes', () => {
-  let dir: string
-
-  beforeEach(() => {
-    dir = tempDir('git')
-  })
-  afterEach(() => {
-    // On Windows, git briefly holds handles on .git/index or pack files
-    // after the command returns, so a synchronous rmSync hits EPERM and
-    // its retry/backoff would block the test thread for up to 2s PER test
-    // — across the whole suite that added tens of seconds of pure waiting.
-    //
-    // Each test uses a fresh mkdtemp dir, so a lingering tmpdir never
-    // affects another test's correctness. Fire the removal off
-    // asynchronously and don't await it: the cleanup still happens (with
-    // retries for the EPERM window) but never stalls the run. Any final
-    // failure is swallowed — the OS reaps the temp dir eventually.
-    const target = dir
-    void rm(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(
-      () => {},
-    )
-  })
-
-  describe('GET /api/git/status', () => {
-    it.skipIf(!gitOk)('400 when cwd is missing', async () => {
-      const app = buildApp()
-      const res = await app.request('/api/git/status')
-      expect(res.status).toBe(400)
-      expect((await json(res)).error).toContain('cwd')
-    })
-
-    it.skipIf(!gitOk)('400 for relative cwd', async () => {
-      const app = buildApp()
-      const res = await app.request('/api/git/status?cwd=relative/path')
-      expect(res.status).toBe(400)
-      expect((await json(res)).error).toContain('absolute')
-    })
-
-    it.skipIf(!gitOk)('returns isRepo:false for a non-git directory', async () => {
-      const app = buildApp()
-      const res = await app.request(`/api/git/status?cwd=${encodeURIComponent(dir)}`)
-      expect(res.status).toBe(200)
-      const body = await json<{ isRepo: boolean }>(res)
-      expect(body.isRepo).toBe(false)
-    })
-
-    it.skipIf(!gitOk)('reports a clean repo correctly', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(`/api/git/status?cwd=${encodeURIComponent(dir)}`)
-      expect(res.status).toBe(200)
-      const body = await json<Record<string, unknown>>(res)
-      expect(body.isRepo).toBe(true)
-      expect(body.branch).toBe('main')
-      expect(body.detached).toBe(false)
-      expect(body.state).toBe('clean')
-      expect(body.staged).toEqual([])
-      expect(body.unstaged).toEqual([])
-      expect(body.untracked).toEqual([])
-    })
-
-    it.skipIf(!gitOk)('buckets staged / unstaged / untracked files separately', async () => {
-      // a.txt and b.txt arrive tracked and unmodified from the template, so
-      // the three buckets below hold exactly the files this test touches.
-      seedRepo(dir)
-
-      // a.txt: staged modification (committed, modified, then `git add`)
-      writeFileSync(join(dir, 'a.txt'), 'a-changed\n')
-      execFileSync('git', ['add', 'a.txt'], { cwd: dir })
-
-      // b.txt: unstaged modification only
-      writeFileSync(join(dir, 'b.txt'), 'b-changed\n')
-
-      // c.txt: untracked
-      writeFileSync(join(dir, 'c.txt'), 'c-new\n')
-
-      const app = buildApp()
-      const res = await app.request(`/api/git/status?cwd=${encodeURIComponent(dir)}`)
-      const body = await json<Record<string, Array<{ path: string; status: string }>>>(res)
-      expect(body.staged.map((f) => f.path)).toEqual(['a.txt'])
-      expect(body.unstaged.map((f) => f.path)).toEqual(['b.txt'])
-      expect(body.untracked.map((f) => f.path)).toEqual(['c.txt'])
-      expect(body.staged[0].status).toBe('M')
-      expect(body.unstaged[0].status).toBe('M')
-      expect(body.untracked[0].status).toBe('?')
-    })
-
-    it.skipIf(!gitOk)('reports state=dirty when there are uncommitted changes', async () => {
-      seedRepo(dir)
-      writeFileSync(join(dir, 'a.txt'), 'a-changed\n')
-      const app = buildApp()
-      const res = await app.request(`/api/git/status?cwd=${encodeURIComponent(dir)}`)
-      const body = await json<{ state: string }>(res)
-      expect(body.state).toBe('dirty')
-    })
-
-    it.skipIf(!gitOk)('reports repoRoot even when queried from a subdirectory', async () => {
-      seedRepo(dir) // ships a tracked sub/a.txt
-      writeFileSync(join(dir, 'sub', 'a.txt'), 'a-changed\n')
-      // Query status from the repo's subdirectory. Porcelain paths stay
-      // relative to the work-tree root, and repoRoot must be that root —
-      // callers building an absolute path (FileViewer readFile) anchor on it.
-      const app = buildApp()
-      const res = await app.request(`/api/git/status?cwd=${encodeURIComponent(join(dir, 'sub'))}`)
-      const body = await json<{ repoRoot: string; unstaged: Array<{ path: string }> }>(res)
-      // Canonicalize BOTH sides with the native realpath: it resolves
-      // symlinked components (macOS /var → /private/var) AND, on Windows,
-      // expands 8.3 short names (C:\Users\GEZELI~1\… → C:\Users\Ge Zelin\…).
-      // The JS realpathSync keeps short names as-is on Windows, so `dir`
-      // (short, from os.tmpdir) and git's --show-toplevel (long) would
-      // otherwise compare unequal despite being the same directory.
-      expect(realpathSync.native(body.repoRoot)).toBe(realpathSync.native(dir))
-      expect(body.unstaged.map((f) => f.path)).toEqual(['sub/a.txt'])
-    })
-
-    it.skipIf(!gitOk)('handles paths with spaces and unicode via -z parsing', async () => {
-      seedRepo(dir)
-      const weird = 'has spaces and 中文 $.txt'
-      writeFileSync(join(dir, weird), 'hi')
-      const app = buildApp()
-      const res = await app.request(`/api/git/status?cwd=${encodeURIComponent(dir)}`)
-      const body = await json<{ untracked: Array<{ path: string }> }>(res)
-      expect(body.untracked).toHaveLength(1)
-      expect(body.untracked[0].path).toBe(weird)
-    })
-
-    it.skipIf(!gitOk)('detects renames and exposes renamedFrom', async () => {
-      seedRepo(dir) // ships a tracked old.txt
-      // Rename + stage. `git mv` updates the index in one step.
-      execFileSync('git', ['mv', 'old.txt', 'new.txt'], { cwd: dir })
-      const app = buildApp()
-      const res = await app.request(`/api/git/status?cwd=${encodeURIComponent(dir)}`)
-      const body = await json<{ staged: Array<{ path: string; status: string; renamedFrom?: string }> }>(res)
-      expect(body.staged).toHaveLength(1)
-      expect(body.staged[0].path).toBe('new.txt')
-      expect(body.staged[0].status).toBe('R')
-      expect(body.staged[0].renamedFrom).toBe('old.txt')
-    })
-
-    it.skipIf(!gitOk)('reports detached HEAD with branch=null', async () => {
-      seedRepo(dir)
-      // Detach onto the template's root commit — the SHA is identical in
-      // every copy, so no commits of our own are needed.
-      execFileSync('git', ['checkout', '--quiet', seedShas()[0]], { cwd: dir })
-      const app = buildApp()
-      const res = await app.request(`/api/git/status?cwd=${encodeURIComponent(dir)}`)
-      const body = await json<{ branch: string | null; detached: boolean }>(res)
-      expect(body.branch).toBeNull()
-      expect(body.detached).toBe(true)
-    })
-
-    it.skipIf(!gitOk)('reports rebasing state via .git marker file', async () => {
-      seedRepo(dir)
-      // Manually drop a rebase-merge dir ?simulating an in-progress rebase
-      // without having to actually trigger conflict resolution.
-      mkdirSync(join(dir, '.git', 'rebase-merge'), { recursive: true })
-      const app = buildApp()
-      const res = await app.request(`/api/git/status?cwd=${encodeURIComponent(dir)}`)
-      const body = await json<{ state: string }>(res)
-      expect(body.state).toBe('rebasing')
-    })
-
-    it.skipIf(!gitOk)('ignores a stale REBASE_HEAD left behind by an aborted rebase', async () => {
-      seedRepo(dir)
-      const sha = seedShas().at(-1)!
-      // REBASE_HEAD can linger after a rebase is aborted / the process is
-      // killed. git itself does not report a rebase in progress from a lone
-      // REBASE_HEAD (only rebase-apply/ or rebase-merge/ count), so neither
-      // should we.
-      writeFileSync(join(dir, '.git', 'REBASE_HEAD'), `${sha}\n`)
-      const app = buildApp()
-      const res = await app.request(`/api/git/status?cwd=${encodeURIComponent(dir)}`)
-      const body = await json<{ state: string }>(res)
-      expect(body.state).toBe('clean')
-    })
-  })
-
-  describe('GET /api/git/diff', () => {
-    it.skipIf(!gitOk)('400 when path is missing', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}`)
-      expect(res.status).toBe(400)
-    })
-
-    it.skipIf(!gitOk)('400 when path tries to escape the repo', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}&path=${encodeURIComponent('../etc/passwd')}`)
-      expect(res.status).toBe(400)
-      expect((await json(res)).error).toMatch(/\.\./)
-    })
-
-    it.skipIf(!gitOk)('400 when path is absolute', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}&path=${encodeURIComponent('/etc/passwd')}`)
-      expect(res.status).toBe(400)
-    })
-
-    it.skipIf(!gitOk)('returns a unified diff for a worktree change', async () => {
-      seedRepo(dir) // multi.txt is committed as SEED.multi ('one\ntwo\nthree\n')
-      writeFileSync(join(dir, 'multi.txt'), 'one\nTWO\nthree\n')
-      const app = buildApp()
-      const res = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}&path=multi.txt`)
-      expect(res.status).toBe(200)
-      const body = await json<{ text: string; truncated: boolean; isBinary: boolean }>(res)
-      expect(body.text).toContain('-two')
-      expect(body.text).toContain('+TWO')
-      expect(body.truncated).toBe(false)
-      expect(body.isBinary).toBe(false)
-    })
-
-    it.skipIf(!gitOk)('returns a staged diff when staged=1', async () => {
-      seedRepo(dir) // a.txt is committed as SEED.a ('alpha\n')
-      writeFileSync(join(dir, 'a.txt'), 'two\n')
-      execFileSync('git', ['add', 'a.txt'], { cwd: dir })
-      writeFileSync(join(dir, 'a.txt'), 'three\n')
-      const app = buildApp()
-      const staged = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}&path=a.txt&staged=1`)
-      const stagedBody = await json<{ text: string }>(staged)
-      const worktree = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}&path=a.txt&staged=0`)
-      const worktreeBody = await json<{ text: string }>(worktree)
-      // staged: HEAD ?index   (alpha ?two)
-      expect(stagedBody.text).toContain('-alpha')
-      expect(stagedBody.text).toContain('+two')
-      // worktree: index ?working tree   (two ?three)
-      expect(worktreeBody.text).toContain('-two')
-      expect(worktreeBody.text).toContain('+three')
-    })
-
-    it.skipIf(!gitOk)('truncates diffs longer than the line cap', async () => {
-      seedRepo(dir) // big.txt is committed as SEED.big (700 `orig-N` lines)
-      const lines2: string[] = []
-      for (let i = 0; i < 700; i++) lines2.push(`new-${i}`)
-      writeFileSync(join(dir, 'big.txt'), lines2.join('\n') + '\n')
-      const app = buildApp()
-      const res = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}&path=big.txt`)
-      const body = await json<{ truncated: boolean; totalLines: number; text: string }>(res)
-      expect(body.truncated).toBe(true)
-      expect(body.totalLines).toBeGreaterThan(500)
-      expect(body.text.split('\n').length).toBeLessThanOrEqual(500)
-    })
-
-    it.skipIf(!gitOk)('caps a single very long line at MAX_DIFF_LINE_CHARS', async () => {
-      seedRepo(dir)
-      // a.txt is committed as SEED.a ('alpha\n') — a worktree rewrite with one
-      // 50 KB line is the minified-bundle/lockfile shape that made the diff
-      // grid 14 million px wide and froze the tab.
-      writeFileSync(join(dir, 'a.txt'), 'x'.repeat(50_000) + '\n')
-      const app = buildApp()
-      const res = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}&path=a.txt`)
-      const body = await json<{ truncated: boolean; text: string }>(res)
-      expect(body.truncated).toBe(true)
-      const widths = body.text.split('\n').map((l) => l.length)
-      expect(Math.max(...widths)).toBeLessThanOrEqual(MAX_DIFF_LINE_CHARS)
-    })
-
-    it.skipIf(!gitOk)('caps the preview body at MAX_DIFF_BYTES', async () => {
-      seedRepo(dir)
-      // Rewrite the single-line a.txt ('alpha\n') into 200 × 1900-char lines
-      // ≈ 380 KB across only ~202 diff lines. Both caps must be respected and
-      // neither may be masked by the other: the LINE count stays under
-      // MAX_DIFF_LINES, and the LINE width stays under MAX_DIFF_LINE_CHARS, so
-      // the BYTE budget is the only cap that can bind here. (An earlier
-      // fixture wrote long lines on top of the 700-line big.txt — its 700
-      // short `-orig-N` deletion lines filled the line cap first and the test
-      // passed by accident without the byte budget ever participating.)
-      const line = 'y'.repeat(1900)
-      writeFileSync(join(dir, 'a.txt'), Array.from({ length: 200 }, () => line).join('\n') + '\n')
-      const app = buildApp()
-      const res = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}&path=a.txt`)
-      const body = await json<{ truncated: boolean; totalLines: number; text: string }>(res)
-      expect(body.truncated).toBe(true)
-      expect(Buffer.byteLength(body.text, 'utf8')).toBeLessThanOrEqual(MAX_DIFF_BYTES)
-      expect(body.totalLines).toBeGreaterThan(body.text.split('\n').length)
-    })
-
-    it.skipIf(!gitOk)('full=1 returns the complete body that the preview truncates', async () => {
-      seedRepo(dir) // big.txt = 700 `orig-N` lines
-      const lines2: string[] = []
-      for (let i = 0; i < 700; i++) lines2.push(`new-${i}`)
-      writeFileSync(join(dir, 'big.txt'), lines2.join('\n') + '\n')
-      const app = buildApp()
-      const base = `/api/git/diff?cwd=${encodeURIComponent(dir)}&path=big.txt`
-
-      const preview = await json<{ truncated: boolean; text: string }>(await app.request(base))
-      expect(preview.truncated).toBe(true)
-      expect(preview.text).not.toContain('new-699')
-
-      const full = await json<{ truncated: boolean; totalLines: number; text: string }>(
-        await app.request(`${base}&full=1`),
-      )
-      expect(full.truncated).toBe(false)
-      expect(full.text).toContain('new-699')
-      expect(full.text.split('\n').length).toBe(full.totalLines)
-    })
-
-    it.skipIf(!gitOk)('full=1 keeps a very long line intact', async () => {
-      seedRepo(dir)
-      const long = 'x'.repeat(50_000)
-      writeFileSync(join(dir, 'a.txt'), long + '\n')
-      const app = buildApp()
-      const res = await app.request(
-        `/api/git/diff?cwd=${encodeURIComponent(dir)}&path=a.txt&full=1`,
-      )
-      const body = await json<{ truncated: boolean; text: string }>(res)
-      expect(body.truncated).toBe(false)
-      expect(body.text).toContain(long)
-    })
-
-    it.skipIf(!gitOk)('marks binary files with isBinary=true and empty text', async () => {
-      seedRepo(dir) // blob.bin is committed as SEED.bin (contains NUL bytes)
-      writeFileSync(join(dir, 'blob.bin'), Buffer.from([0, 9, 9, 0, 9, 9]))
-      const app = buildApp()
-      const res = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}&path=blob.bin`)
-      const body = await json<{ isBinary: boolean; text: string }>(res)
-      expect(body.isBinary).toBe(true)
-      expect(body.text).toBe('')
-    })
-
-    it.skipIf(!gitOk)('404 when cwd is not a git repo', async () => {
-      const app = buildApp()
-      const res = await app.request(`/api/git/diff?cwd=${encodeURIComponent(dir)}&path=a.txt`)
-      expect(res.status).toBe(404)
-    })
-  })
-
-  describe('GET /api/git/log', () => {
-    it.skipIf(!gitOk)('returns commits in reverse chronological order', async () => {
-      seedRepo(dir) // SEED_SUBJECTS committed oldest → newest
-      const app = buildApp()
-      const res = await app.request(`/api/git/log?cwd=${encodeURIComponent(dir)}&limit=10`)
-      expect(res.status).toBe(200)
-      const body = await json<{ commits: Array<{ subject: string; hash: string; shortHash: string; author: string; date: number }> }>(res)
-      expect(body.commits).toHaveLength(SEED_SUBJECTS.length)
-      expect(body.commits.map((c) => c.subject)).toEqual([...SEED_SUBJECTS].reverse())
-      // Each commit has a 40-char hash and a 7-char short hash.
-      for (const c of body.commits) {
-        expect(c.hash).toHaveLength(40)
-        expect(c.shortHash.length).toBeGreaterThanOrEqual(7)
-        expect(c.author).toBe('Tester')
-        expect(c.date).toBeGreaterThan(0)
-      }
-    })
-
-    it.skipIf(!gitOk)('respects the limit parameter', async () => {
-      seedRepo(dir) // 3 commits; ask for fewer
-      const app = buildApp()
-      const res = await app.request(`/api/git/log?cwd=${encodeURIComponent(dir)}&limit=2`)
-      const body = await json<{ commits: unknown[] }>(res)
-      expect(body.commits).toHaveLength(2)
-    })
-
-    it.skipIf(!gitOk)('clamps unreasonable limits server-side', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(`/api/git/log?cwd=${encodeURIComponent(dir)}&limit=99999`)
-      const body = await json<{ commits: unknown[] }>(res)
-      // Clamping shouldn't change the result count when the repo has fewer
-      // commits than the limit, but the call must succeed (i.e. didn't try to
-      // ask git for 99999 commits literally).
-      expect(body.commits).toHaveLength(SEED_SUBJECTS.length)
-    })
-
-    it.skipIf(!gitOk)('400 for limit=0 or negative', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(`/api/git/log?cwd=${encodeURIComponent(dir)}&limit=0`)
-      expect(res.status).toBe(400)
-    })
-
-    it.skipIf(!gitOk)('404 when cwd is not a git repo', async () => {
-      const app = buildApp()
-      const res = await app.request(`/api/git/log?cwd=${encodeURIComponent(dir)}`)
-      expect(res.status).toBe(404)
-    })
-  })
-
-  describe('GET /api/git/commit', () => {
-    it.skipIf(!gitOk)('400 when hash is missing', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(`/api/git/commit?cwd=${encodeURIComponent(dir)}`)
-      expect(res.status).toBe(400)
-    })
-
-    it.skipIf(!gitOk)('400 when hash is non-hex', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(`/api/git/commit?cwd=${encodeURIComponent(dir)}&hash=HEAD`)
-      expect(res.status).toBe(400)
-    })
-
-    it.skipIf(!gitOk)('404 when the commit does not exist', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(`/api/git/commit?cwd=${encodeURIComponent(dir)}&hash=deadbeef`)
-      expect(res.status).toBe(404)
-    })
-
-    it.skipIf(!gitOk)('404 when cwd is not a git repo', async () => {
-      const app = buildApp()
-      const res = await app.request(
-        `/api/git/commit?cwd=${encodeURIComponent(dir)}&hash=${seedShas()[0]}`,
-      )
-      expect(res.status).toBe(404)
-    })
-
-    it.skipIf(!gitOk)('returns commit + files', async () => {
-      seedRepo(dir) // seedShas()[1] = 'second', which introduced log.txt
-      const app = buildApp()
-      const res = await app.request(
-        `/api/git/commit?cwd=${encodeURIComponent(dir)}&hash=${seedShas()[1]}`,
-      )
-      expect(res.status).toBe(200)
-      const body = await json<{ commit: { subject: string }; files: Array<{ path: string }> }>(res)
-      expect(body.commit.subject).toBe('second')
-      expect(body.files[0].path).toBe('log.txt')
-    })
-  })
-
-  describe('GET /api/git/commit-file', () => {
-    it.skipIf(!gitOk)('400 when path is missing', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(
-        `/api/git/commit-file?cwd=${encodeURIComponent(dir)}&hash=${seedShas()[0]}`,
-      )
-      expect(res.status).toBe(400)
-    })
-
-    it.skipIf(!gitOk)('400 when path is absolute', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(
-        `/api/git/commit-file?cwd=${encodeURIComponent(dir)}&hash=${seedShas()[0]}&path=${encodeURIComponent('/etc/passwd')}`,
-      )
-      expect(res.status).toBe(400)
-    })
-
-    it.skipIf(!gitOk)('400 when path escapes the repo', async () => {
-      seedRepo(dir)
-      const app = buildApp()
-      const res = await app.request(
-        `/api/git/commit-file?cwd=${encodeURIComponent(dir)}&hash=${seedShas()[0]}&path=${encodeURIComponent('../x')}`,
-      )
-      expect(res.status).toBe(400)
-    })
-
-    it.skipIf(!gitOk)('returns a unified diff', async () => {
-      seedRepo(dir) // root commit introduced a.txt as SEED.a ('alpha\n')
-      const app = buildApp()
-      const res = await app.request(
-        `/api/git/commit-file?cwd=${encodeURIComponent(dir)}&hash=${seedShas()[0]}&path=a.txt`,
-      )
-      expect(res.status).toBe(200)
-      const body = await json<{ text: string }>(res)
-      expect(body.text).toContain('+alpha')
-    })
-  })
 
   // ── Path validation unit tests (no git invocation) ───────────────
   describe('validateRepoRelativePath', () => {
@@ -735,6 +258,14 @@ describe('git-routes', () => {
   // tokens) are simple enough to spot-check separately.
   // ─────────────────────────────────────────────────────────────────────
   describe('write operations', () => {
+    let dir: string
+    beforeEach(() => {
+      dir = tempDir('git-write')
+    })
+    afterEach(async () => {
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {})
+    })
+
     describe('stageFiles / unstageFiles', () => {
       it.skipIf(!gitOk)('moves a file from unstaged to staged and back', async () => {
         seedRepo(dir)
@@ -1058,7 +589,6 @@ describe('git-routes', () => {
       })
     })
   })
-})
 
 describe('listWorktrees', () => {
   let dir: string
@@ -1323,18 +853,12 @@ describe('getCommitDiff', () => {
   it.skipIf(!gitOk)('unknown-but-hex hash yields 404', async () => {
     seedRepo(dir)
     await expect(getCommitFiles(dir, 'deadbeef')).rejects.toThrow(HttpError)
-    // and the route:
-    const app = buildApp()
-    const res = await app.request(`/api/git/commit?cwd=${encodeURIComponent(dir)}&hash=deadbeef`)
-    expect(res.status).toBe(404)
   })
 
   it.skipIf(!gitOk)('non-hex hash is rejected with 400', async () => {
     seedRepo(dir)
-    const app = buildApp()
     for (const bad of ['HEAD', 'HEAD~1', 'abc^', '--foo', '']) {
-      const res = await app.request(`/api/git/commit?cwd=${encodeURIComponent(dir)}&hash=${encodeURIComponent(bad)}`)
-      expect(res.status).toBe(400)
+      await expect(getCommitFiles(dir, bad)).rejects.toThrow(HttpError)
     }
   })
 

@@ -27,7 +27,7 @@ function baseCtx(
     config: { get: async () => ({}) },
     session: { read: deny, send: deny, interrupt: deny, list: deny, contextUsage: deny, compact: deny },
     workspace: { read: deny, write: deny },
-    git: { forSession: deny, read: deny },
+    git: { forSession: deny },
     network: { fetch: deny },
     commands: { register: register as PluginCtx['commands']['register'] },
     mentions: { register: registerMention as PluginCtx['mentions']['register'] },

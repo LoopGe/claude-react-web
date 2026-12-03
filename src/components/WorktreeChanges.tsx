@@ -141,8 +141,8 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
   const status = useGitStatus(cwd ?? undefined, sessionId, { enabled: !!cwd && tab === 'uncommitted' })
   // Branch tabs use the range diff. `...` (mergeBase) for the branch's own
   // work; `..` (tip) for the head-to-head diff vs base.
-  const branchRange = useGitRangeDiff(cwd ?? undefined, baseRef ?? undefined, branchName ?? undefined, true, !!cwd && tab === 'branch')
-  const baseRange = useGitRangeDiff(cwd ?? undefined, baseRef ?? undefined, branchName ?? undefined, false, !!cwd && tab === 'base')
+  const branchRange = useGitRangeDiff(cwd ?? undefined, sessionId, baseRef ?? undefined, branchName ?? undefined, true, !!cwd && tab === 'branch')
+  const baseRange = useGitRangeDiff(cwd ?? undefined, sessionId, baseRef ?? undefined, branchName ?? undefined, false, !!cwd && tab === 'base')
 
   const uncommitted = status.data?.isRepo === true ? status.data : null
   const uncommittedFiles = uncommitted ? [...uncommitted.staged, ...uncommitted.unstaged, ...uncommitted.untracked] : []
@@ -258,6 +258,7 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
               <div className="git-panel-empty">No uncommitted changes in the worktree.</div>
             ) : (
               <UncommittedList
+                sessionId={sessionId}
                 cwd={cwd}
                 status={uncommitted}
                 expanded={expanded}
@@ -270,6 +271,7 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
             <div className="git-panel-empty">No file changes in this range.</div>
           ) : (
             <RangeList
+              sessionId={sessionId}
               cwd={cwd}
               baseRef={baseRef!}
               branchName={branchName}
@@ -292,6 +294,7 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
 // ── Uncommitted list ──────────────────────────────────────────────────
 
 function UncommittedList(props: {
+  sessionId: string
   cwd: string
   status: GitStatus | null
   expanded: string | null
@@ -299,7 +302,7 @@ function UncommittedList(props: {
   onOpen: (path: string) => void
   onOpenDiff: (path: string, staged: boolean) => void
 }) {
-  const { cwd, status, expanded, onExpanded, onOpen, onOpenDiff } = props
+  const { sessionId, cwd, status, expanded, onExpanded, onOpen, onOpenDiff } = props
   if (!status) return null
   const staged = status.staged.map((f) => ({ ...f, staged: true } as const))
   const unstaged = status.unstaged.map((f) => ({ ...f, staged: false } as const))
@@ -308,6 +311,7 @@ function UncommittedList(props: {
 
   return (
     <FileRowGroup
+      sessionId={sessionId}
       cwd={cwd}
       rows={rows}
       mergeBase={false}
@@ -322,6 +326,7 @@ function UncommittedList(props: {
 // ── Range list ────────────────────────────────────────────────────────
 
 function RangeList(props: {
+  sessionId: string
   cwd: string
   baseRef: string
   branchName: string
@@ -332,9 +337,9 @@ function RangeList(props: {
   onOpen: (path: string) => void
   onOpenDiff: (path: string, staged: boolean) => void
 }) {
-  const { cwd, files, expanded, onExpanded, onOpen, onOpenDiff } = props
+  const { sessionId, cwd, files, expanded, onExpanded, onOpen, onOpenDiff } = props
   const rows = files.map((f) => ({ path: f.path, status: f.status as string, insertions: f.insertions, deletions: f.deletions, staged: false as const }))
-  return <FileRowGroup cwd={cwd} rows={rows} mergeBase={props.mergeBase} rangeProps={props} expanded={expanded} onExpanded={onExpanded} onOpen={onOpen} onOpenDiff={onOpenDiff} />
+  return <FileRowGroup sessionId={sessionId} cwd={cwd} rows={rows} mergeBase={props.mergeBase} rangeProps={props} expanded={expanded} onExpanded={onExpanded} onOpen={onOpen} onOpenDiff={onOpenDiff} />
 }
 
 interface RowLike {
@@ -349,6 +354,7 @@ interface RowLike {
  *  (staged/unstaged) and range (branch/base) tabs. The diff body is
  *  fetched lazily per row on expand via the appropriate endpoint. */
 function FileRowGroup(props: {
+  sessionId: string
   cwd: string
   rows: RowLike[]
   mergeBase: boolean
@@ -358,13 +364,14 @@ function FileRowGroup(props: {
   onOpen: (path: string) => void
   onOpenDiff: (path: string, staged: boolean) => void
 }) {
-  const { cwd, rows, mergeBase, rangeProps, expanded, onExpanded, onOpen, onOpenDiff } = props
+  const { sessionId, cwd, rows, mergeBase, rangeProps, expanded, onExpanded, onOpen, onOpenDiff } = props
 
   return (
     <>
       {rows.map((row) => (
         <FileRow
           key={`${row.path}:${row.staged}`}
+          sessionId={sessionId}
           cwd={cwd}
           row={row}
           mergeBase={mergeBase}
@@ -383,6 +390,7 @@ function FileRowGroup(props: {
  *  (staged/unstaged) vs range (branch/base) variants — each is a separate
  *  component so it can call its own diff hook unconditionally. */
 function FileRow(props: {
+  sessionId: string
   cwd: string
   row: RowLike
   mergeBase: boolean
@@ -524,6 +532,7 @@ function RowShell(props: {
 }
 
 function UncommittedFileRow(props: {
+  sessionId: string
   cwd: string
   row: RowLike
   open: boolean
@@ -531,12 +540,12 @@ function UncommittedFileRow(props: {
   onOpen: (path: string) => void
   onOpenDiff: (path: string, staged: boolean) => void
 }) {
-  const { cwd, row, open, onToggle, onOpen, onOpenDiff } = props
-  const { data, loading, error } = useGitDiff(cwd, open ? row.path : undefined, row.staged, open)
+  const { sessionId, cwd, row, open, onToggle, onOpen, onOpenDiff } = props
+  const { data, loading, error } = useGitDiff(cwd, sessionId, open ? row.path : undefined, row.staged, open)
   const fetchFullText = useCallback(
     (signal?: AbortSignal): Promise<string> =>
-      api.get<GitDiff>(gitDiffQuery(cwd, row.path, row.staged, { full: true }), { signal }).then((d) => d.text),
-    [cwd, row.path, row.staged],
+      api.get<GitDiff>(gitDiffQuery(sessionId, row.path, row.staged, { full: true }), { signal }).then((d) => d.text),
+    [sessionId, row.path, row.staged],
   )
   return (
     <RowShell
@@ -552,6 +561,7 @@ function UncommittedFileRow(props: {
 }
 
 function RangeFileRow(props: {
+  sessionId: string
   cwd: string
   row: RowLike
   mergeBase: boolean
@@ -561,9 +571,10 @@ function RangeFileRow(props: {
   onOpen: (path: string) => void
   onOpenDiff: (path: string, staged: boolean) => void
 }) {
-  const { cwd, row, mergeBase, rangeProps, open, onToggle, onOpen, onOpenDiff } = props
+  const { sessionId, cwd, row, mergeBase, rangeProps, open, onToggle, onOpen, onOpenDiff } = props
   const { data, loading, error } = useGitRangeDiffFile(
     cwd,
+    sessionId,
     rangeProps.baseRef,
     rangeProps.branchName,
     mergeBase,

@@ -6,12 +6,24 @@ import {
 } from './git-broadcast.js'
 import type { SessionBroadcaster } from './session-types.js'
 import { firstPartyRegistry } from './sdk-tools/registry.js'
-import { gitAppTools } from './sdk-tools/app-tools.js'
 import { GIT_BROADCAST_MAX_WAIT_MS } from './constants.js'
 
 // Fixture: git tools are a bundled Tool Provider plugin in production; these
-// FQN tests exercise the registry seam with the legacy definitions.
-firstPartyRegistry.register(gitAppTools)
+// FQN tests exercise the registry seam with the tool names the plugin exposes.
+// The production static server was retired in Phase H.
+firstPartyRegistry.register({
+  name: 'git-tools',
+  description: 'test fixture',
+  defaultEnabled: true,
+  requiresCwd: true,
+  buildTools: () => [],
+  readOnlyToolNames: new Set(['git_status', 'git_branches', 'git_stashes', 'git_log']),
+  mutatingToolNames: new Set([
+    'git_stage', 'git_unstage', 'git_discard', 'git_commit',
+    'git_stash', 'git_stash_pop', 'git_stash_drop',
+    'git_create_branch', 'git_checkout_branch', 'git_abort_merge', 'git_abort_rebase',
+  ]),
+})
 
 // ── Pure detection helper ────────────────────────────────────────────
 

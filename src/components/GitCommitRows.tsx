@@ -24,6 +24,7 @@ import { formatRelativeFromMs } from '../utils/format'
 import type { GitCommitResponse, GitDiff, GitRangeFile } from '../../shared/git-types'
 
 export interface CommitRowProps {
+  sessionId: string
   cwd: string
   hash: string
   subject: string
@@ -48,6 +49,7 @@ export interface CommitRowProps {
 }
 
 export function CommitRow({
+  sessionId,
   cwd,
   hash,
   subject,
@@ -65,7 +67,7 @@ export function CommitRow({
   // the same commit, so switching commits never leaves two details mounted.
   // The cache is what makes collapse → re-expand free: the fetch is
   // skipped entirely on a hit and the file rows paint immediately.
-  const { data, loading, error } = useCachedCommitFiles(cwd, hash, expanded, cache)
+  const { data, loading, error } = useCachedCommitFiles(cwd, sessionId, hash, expanded, cache)
 
   // Prefer an explicit body (parent already has one); otherwise take it
   // from the fetched commit detail — /log omits the body, so the detail is
@@ -129,6 +131,7 @@ export function CommitRow({
           {data && data.files.map((f) => (
             <CommitFileRow
               key={f.path}
+              sessionId={sessionId}
               cwd={cwd}
               hash={hash}
               file={f}
@@ -143,6 +146,7 @@ export function CommitRow({
 }
 
 export interface CommitFileRowProps {
+  sessionId: string
   cwd: string
   hash: string
   file: GitRangeFile
@@ -151,12 +155,12 @@ export interface CommitFileRowProps {
   onSelect: () => void
 }
 
-export function CommitFileRow({ cwd, hash, file, selected, onSelect }: CommitFileRowProps) {
+export function CommitFileRow({ sessionId, cwd, hash, file, selected, onSelect }: CommitFileRowProps) {
   // Same deferred-open fetch latch as the worktree FileRow: the diff is
   // one git invocation per file, so it is only spent when the user opens
   // the row. Reset on collapse exit so a later reopen re-fetches.
   const [fetchStarted, setFetchStarted] = useState(false)
-  const { data, loading, error } = useGitCommitDiffFile(cwd, hash, file.path, fetchStarted)
+  const { data, loading, error } = useGitCommitDiffFile(cwd, sessionId, hash, file.path, fetchStarted)
   const handleFetchStart = useCallback(() => setFetchStarted(true), [])
   const handleFetchReset = useCallback(() => setFetchStarted(false), [])
 
@@ -165,9 +169,9 @@ export function CommitFileRow({ cwd, hash, file, selected, onSelect }: CommitFil
   const fetchFullText = useCallback(
     (signal?: AbortSignal): Promise<string> =>
       api
-        .get<GitDiff>(gitCommitDiffFileQuery(cwd, hash, file.path, { full: true }), { signal })
+        .get<GitDiff>(gitCommitDiffFileQuery(sessionId, hash, file.path, { full: true }), { signal })
         .then((d) => d.text),
-    [cwd, hash, file.path],
+    [sessionId, hash, file.path],
   )
 
   return (

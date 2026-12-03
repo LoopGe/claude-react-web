@@ -47,8 +47,8 @@ function commitResponse(files: GitRangeFile[], body = ''): GitCommitResponse {
 /** Route api.get by path: /git/commit → the commit detail, /git/commit-file → a diff. */
 function mockCommitApis(files: GitRangeFile[], body = '') {
   mockGet.mockImplementation((url: string) => {
-    if (url.startsWith('/git/commit?')) return Promise.resolve(commitResponse(files, body))
-    if (url.startsWith('/git/commit-file?')) return Promise.resolve(diffFixture)
+    if (url.startsWith('/sessions/s1/git/commit?')) return Promise.resolve(commitResponse(files, body))
+    if (url.startsWith('/sessions/s1/git/commit-file?')) return Promise.resolve(diffFixture)
     return Promise.reject(new Error(`unexpected url ${url}`))
   })
 }
@@ -56,7 +56,7 @@ function mockCommitApis(files: GitRangeFile[], body = '') {
 /** How many commit-detail (file-list) fetches have run. The `/git/commit?`
  *  prefix does not match `/git/commit-file?` (the `?` disambiguates). */
 function commitListFetches(): number {
-  return mockGet.mock.calls.filter(([url]) => String(url).startsWith('/git/commit?')).length
+  return mockGet.mock.calls.filter(([url]) => String(url).startsWith('/sessions/s1/git/commit?')).length
 }
 
 /** Stateful harness: CommitRow is fully controlled — `expanded` IS the open
@@ -66,6 +66,7 @@ function Harness({ cache, body }: { cache: Map<string, GitCommitResponse>; body?
   const [expanded, setExpanded] = useState(false)
   return (
     <CommitRow
+      sessionId="s1"
       cwd="/repo"
       hash={HASH}
       subject="second"

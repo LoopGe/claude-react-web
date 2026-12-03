@@ -606,6 +606,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
             <FileRow
               key={'u:' + f.path}
               file={f}
+              sessionId={sessionId}
               cwd={diffBase}
               staged={false}
               selected={selected?.kind === 'unstaged' && selected.file.path === f.path}
@@ -643,6 +644,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
             <FileRow
               key={'s:' + f.path}
               file={f}
+              sessionId={sessionId}
               cwd={diffBase}
               staged
               selected={selected?.kind === 'staged' && selected.file.path === f.path}
@@ -710,6 +712,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
 
       <Section title="Recent commits" count={null} defaultOpen={false}>
         <CommitList
+          sessionId={sessionId}
           cwd={cwd}
           expandedCommit={expandedCommit}
           onToggleCommit={toggleCommit}
@@ -820,6 +823,7 @@ function EmptyHint({ children }: { children: React.ReactNode }) {
 
 interface FileRowProps {
   file: GitFileEntry
+  sessionId: string
   cwd: string | undefined
   staged: boolean
   /** Whether this row is the current keyboard-selection target. */
@@ -837,13 +841,13 @@ interface FileRowProps {
   onOpenDiff: (path: string, staged: boolean) => void
 }
 
-const FileRow = memo(function FileRow({ file, cwd, staged, selected, selectIndex, onSelect, writeOps, onError, askConfirm, onOpenFile, onOpenDiff }: FileRowProps) {
+const FileRow = memo(function FileRow({ file, sessionId, cwd, staged, selected, selectIndex, onSelect, writeOps, onError, askConfirm, onOpenFile, onOpenDiff }: FileRowProps) {
   // The diff fetch is armed on the first open attempt — GitFileRow calls
   // onFetchStart from its deferred-open toggle. The diff endpoint is one
   // git invocation per file, so we don't spend the request until the user
   // has actually asked for the row.
   const [fetchStarted, setFetchStarted] = useState(false)
-  const { data: diff, loading, error } = useGitDiff(cwd, file.path, staged, fetchStarted)
+  const { data: diff, loading, error } = useGitDiff(cwd, sessionId, file.path, staged, fetchStarted)
   const handleFetchStart = useCallback(() => setFetchStarted(true), [])
   // Collapse exit completes → drop the latch so a later reopen re-fetches
   // instead of showing a stale worktree diff (the pre-refactor
@@ -863,8 +867,8 @@ const FileRow = memo(function FileRow({ file, cwd, staged, selected, selectIndex
     // diff loaded, and useGitDiff never loads one without a cwd — so a
     // missing cwd here is a real invariant break that must surface.
     if (!cwd) throw new Error('viewing a full diff requires a cwd')
-    return api.get<GitDiff>(gitDiffQuery(cwd, file.path, staged, { full: true }), { signal }).then((d) => d.text)
-  }, [cwd, file.path, staged])
+    return api.get<GitDiff>(gitDiffQuery(sessionId, file.path, staged, { full: true }), { signal }).then((d) => d.text)
+  }, [cwd, sessionId, file.path, staged])
 
   return (
     <GitFileRow
@@ -1438,6 +1442,7 @@ function StashesSection({ cwd, sessionId, writeOps, onError, askConfirm }: Stash
 // ── Recent commits ────────────────────────────────────────────────────
 
 interface CommitListProps {
+  sessionId: string
   cwd: string | undefined
   /** Hash of the one commit whose accordion is open, or null. */
   expandedCommit: string | null
@@ -1450,6 +1455,7 @@ interface CommitListProps {
 }
 
 function CommitList({
+  sessionId,
   cwd,
   expandedCommit,
   onToggleCommit,
@@ -1457,7 +1463,7 @@ function CommitList({
   selectedPath,
   onSelectFile,
 }: CommitListProps) {
-  const { data: commits, loading, error } = useGitLog(cwd, 30, true)
+  const { data: commits, loading, error } = useGitLog(cwd, sessionId, 30, true)
   if (loading) return <div className="git-commits-empty">Loading commits…</div>
   if (error) return <div className="git-commits-empty git-commits-error">{error}</div>
   // Without a cwd nothing can have loaded, so the same empty state covers it.
@@ -1467,6 +1473,7 @@ function CommitList({
       {commits.map((c) => (
         <CommitRow
           key={c.hash}
+          sessionId={sessionId}
           cwd={cwd}
           hash={c.hash}
           subject={c.subject}

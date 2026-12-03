@@ -72,7 +72,7 @@ describe('useGitStatus', () => {
     const { result } = renderHook(() => useGitStatus('/repo', 's1'))
     await waitFor(() => expect(result.current.data?.isRepo).toBe(true))
     expect(mockGet).toHaveBeenCalledTimes(1)
-    expect(mockGet).toHaveBeenCalledWith('/git/status?cwd=%2Frepo', expect.anything())
+    expect(mockGet).toHaveBeenCalledWith('/sessions/s1/git/status', expect.anything())
 
     const next = makeFrame()
     ;(next.status as { branch: string }).branch = 'dev'
@@ -226,7 +226,7 @@ describe('useGitBranches / useGitStashes', () => {
     mockGet.mockResolvedValueOnce({ branches: [] })
     const { result } = renderHook(() => useGitBranches('/repo', 's1', true))
     await waitFor(() => expect(result.current.data).toEqual([]))
-    expect(mockGet).toHaveBeenCalledWith('/git/branches?cwd=%2Frepo', expect.anything())
+    expect(mockGet).toHaveBeenCalledWith('/sessions/s1/git/branches', expect.anything())
     act(() => { sessionListener?.(makeFrame('/elsewhere')) }) // no guard: direct replace
     await waitFor(() => expect(result.current.data).toHaveLength(1))
   })
@@ -235,7 +235,7 @@ describe('useGitBranches / useGitStashes', () => {
     mockGet.mockResolvedValueOnce({ stashes: [] })
     const { result } = renderHook(() => useGitStashes('/repo', 's1', true))
     await waitFor(() => expect(result.current.data).toEqual([]))
-    expect(mockGet).toHaveBeenCalledWith('/git/stashes?cwd=%2Frepo', expect.anything())
+    expect(mockGet).toHaveBeenCalledWith('/sessions/s1/git/stashes', expect.anything())
   })
 
   it('branches: disabled -> no fetch', async () => {
@@ -401,23 +401,23 @@ describe('useGitDiff', () => {
 
   it('fetches /git/diff with cwd/path/staged=0', async () => {
     mockGet.mockResolvedValue(diffPayload)
-    const { result } = renderHook(() => useGitDiff('/repo', 'src/x.ts', false, true))
+    const { result } = renderHook(() => useGitDiff('/repo', 's1', 'src/x.ts', false, true))
     await waitFor(() => expect(result.current.data).toEqual(diffPayload))
     expect(mockGet).toHaveBeenCalledWith(
-      '/git/diff?cwd=%2Frepo&path=src%2Fx.ts&staged=0', expect.anything(),
+      '/sessions/s1/git/diff?path=src%2Fx.ts&staged=0', expect.anything(),
     )
   })
 
   it('staged=true sends staged=1', async () => {
     mockGet.mockResolvedValue({ ...diffPayload, staged: true })
-    renderHook(() => useGitDiff('/repo', 'src/x.ts', true, true))
+    renderHook(() => useGitDiff('/repo', 's1', 'src/x.ts', true, true))
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith(
-      '/git/diff?cwd=%2Frepo&path=src%2Fx.ts&staged=1', expect.anything(),
+      '/sessions/s1/git/diff?path=src%2Fx.ts&staged=1', expect.anything(),
     ))
   })
 
   it('disabled from start: no fetch, {data:null, loading:false, error:null}', () => {
-    const { result } = renderHook(() => useGitDiff('/repo', 'src/x.ts', false, false))
+    const { result } = renderHook(() => useGitDiff('/repo', 's1', 'src/x.ts', false, false))
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(false)
     expect(result.current.error).toBeNull()
@@ -431,7 +431,7 @@ describe('useGitDiff', () => {
     let resolveGet!: (v: GitDiff) => void
     mockGet.mockReturnValue(new Promise<GitDiff>((r) => { resolveGet = r }))
     const { result, rerender } = renderHook(
-      ({ e }) => useGitDiff('/repo', 'src/x.ts', false, e),
+      ({ e }) => useGitDiff('/repo', 's1', 'src/x.ts', false, e),
       { initialProps: { e: true } },
     )
     await waitFor(() => expect(result.current.loading).toBe(true))
@@ -447,7 +447,7 @@ describe('useGitDiff', () => {
   it('path change retains old data while the new path loads', async () => {
     mockGet.mockResolvedValue(diffPayload)
     const { result, rerender } = renderHook(
-      ({ p }) => useGitDiff('/repo', p, false, true),
+      ({ p }) => useGitDiff('/repo', 's1', p, false, true),
       { initialProps: { p: 'src/x.ts' } },
     )
     await waitFor(() => expect(result.current.data).toEqual(diffPayload))
@@ -461,7 +461,7 @@ describe('useGitDiff', () => {
 
   it('refresh retains old data and bumps request count', async () => {
     mockGet.mockResolvedValue(diffPayload)
-    const { result } = renderHook(() => useGitDiff('/repo', 'src/x.ts', false, true))
+    const { result } = renderHook(() => useGitDiff('/repo', 's1', 'src/x.ts', false, true))
     await waitFor(() => expect(result.current.data).toEqual(diffPayload))
     act(() => result.current.refresh())
     expect(result.current.data).toEqual(diffPayload)
@@ -470,14 +470,14 @@ describe('useGitDiff', () => {
 
   it('failure sets error, clears data and loading', async () => {
     mockGet.mockRejectedValue(new Error('diff boom'))
-    const { result } = renderHook(() => useGitDiff('/repo', 'src/x.ts', false, true))
+    const { result } = renderHook(() => useGitDiff('/repo', 's1', 'src/x.ts', false, true))
     await waitFor(() => expect(result.current.error).toBe('diff boom'))
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(false)
   })
 
   it('does not expose applyExternal', () => {
-    const { result } = renderHook(() => useGitDiff('/repo', 'src/x.ts', false, false))
+    const { result } = renderHook(() => useGitDiff('/repo', 's1', 'src/x.ts', false, false))
     expect('applyExternal' in result.current).toBe(false)
   })
 })
@@ -489,23 +489,23 @@ describe('useGitRangeDiff', () => {
 
   it('fetches /git/diff-range with cwd/from/to', async () => {
     mockGet.mockResolvedValue(rangePayload)
-    const { result } = renderHook(() => useGitRangeDiff('/repo', 'main', 'feature', false, true))
+    const { result } = renderHook(() => useGitRangeDiff('/repo', 's1', 'main', 'feature', false, true))
     await waitFor(() => expect(result.current.data).toEqual(rangePayload))
     expect(mockGet).toHaveBeenCalledWith(
-      '/git/diff-range?cwd=%2Frepo&from=main&to=feature', expect.anything(),
+      '/sessions/s1/git/diff-range?from=main&to=feature', expect.anything(),
     )
   })
 
   it('mergeBase=true adds mode=mergeBase', async () => {
     mockGet.mockResolvedValue(rangePayload)
-    renderHook(() => useGitRangeDiff('/repo', 'main', 'feature', true, true))
+    renderHook(() => useGitRangeDiff('/repo', 's1', 'main', 'feature', true, true))
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith(
-      '/git/diff-range?cwd=%2Frepo&from=main&to=feature&mode=mergeBase', expect.anything(),
+      '/sessions/s1/git/diff-range?from=main&to=feature&mode=mergeBase', expect.anything(),
     ))
   })
 
   it('disabled from start: no fetch, all null/false', () => {
-    const { result } = renderHook(() => useGitRangeDiff('/repo', 'main', 'feature', false, false))
+    const { result } = renderHook(() => useGitRangeDiff('/repo', 's1', 'main', 'feature', false, false))
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(false)
     expect(result.current.error).toBeNull()
@@ -516,7 +516,7 @@ describe('useGitRangeDiff', () => {
     let resolveGet!: (v: GitRangeDiffResponse) => void
     mockGet.mockReturnValue(new Promise<GitRangeDiffResponse>((r) => { resolveGet = r }))
     const { result, rerender } = renderHook(
-      ({ e }) => useGitRangeDiff('/repo', 'main', 'feature', false, e),
+      ({ e }) => useGitRangeDiff('/repo', 's1', 'main', 'feature', false, e),
       { initialProps: { e: true } },
     )
     await waitFor(() => expect(result.current.loading).toBe(true))
@@ -531,7 +531,7 @@ describe('useGitRangeDiff', () => {
   it('from/to change retains old data while the new range loads', async () => {
     mockGet.mockResolvedValue(rangePayload)
     const { result, rerender } = renderHook(
-      ({ f }) => useGitRangeDiff('/repo', f, 'feature', false, true),
+      ({ f }) => useGitRangeDiff('/repo', 's1', f, 'feature', false, true),
       { initialProps: { f: 'main' } },
     )
     await waitFor(() => expect(result.current.data).toEqual(rangePayload))
@@ -545,7 +545,7 @@ describe('useGitRangeDiff', () => {
 
   it('refresh retains old data and bumps request count', async () => {
     mockGet.mockResolvedValue(rangePayload)
-    const { result } = renderHook(() => useGitRangeDiff('/repo', 'main', 'feature', false, true))
+    const { result } = renderHook(() => useGitRangeDiff('/repo', 's1', 'main', 'feature', false, true))
     await waitFor(() => expect(result.current.data).toEqual(rangePayload))
     act(() => result.current.refresh())
     expect(result.current.data).toEqual(rangePayload)
@@ -554,14 +554,14 @@ describe('useGitRangeDiff', () => {
 
   it('failure sets error, clears data and loading', async () => {
     mockGet.mockRejectedValue(new Error('range boom'))
-    const { result } = renderHook(() => useGitRangeDiff('/repo', 'main', 'feature', false, true))
+    const { result } = renderHook(() => useGitRangeDiff('/repo', 's1', 'main', 'feature', false, true))
     await waitFor(() => expect(result.current.error).toBe('range boom'))
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(false)
   })
 
   it('does not expose applyExternal', () => {
-    const { result } = renderHook(() => useGitRangeDiff('/repo', 'main', 'feature', false, false))
+    const { result } = renderHook(() => useGitRangeDiff('/repo', 's1', 'main', 'feature', false, false))
     expect('applyExternal' in result.current).toBe(false)
   })
 })
@@ -575,26 +575,26 @@ describe('useGitRangeDiffFile', () => {
   it('fetches /git/diff-range-file with cwd/from/to/path', async () => {
     mockGet.mockResolvedValue(diffPayload)
     const { result } = renderHook(() =>
-      useGitRangeDiffFile('/repo', 'main', 'feature', false, 'src/x.ts', true),
+      useGitRangeDiffFile('/repo', 's1', 'main', 'feature', false, 'src/x.ts', true),
     )
     await waitFor(() => expect(result.current.data).toEqual(diffPayload))
     expect(mockGet).toHaveBeenCalledWith(
-      '/git/diff-range-file?cwd=%2Frepo&from=main&to=feature&path=src%2Fx.ts', expect.anything(),
+      '/sessions/s1/git/diff-range-file?from=main&to=feature&path=src%2Fx.ts', expect.anything(),
     )
   })
 
   it('mergeBase=true adds mode=mergeBase', async () => {
     mockGet.mockResolvedValue(diffPayload)
-    renderHook(() => useGitRangeDiffFile('/repo', 'main', 'feature', true, 'src/x.ts', true))
+    renderHook(() => useGitRangeDiffFile('/repo', 's1', 'main', 'feature', true, 'src/x.ts', true))
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith(
-      '/git/diff-range-file?cwd=%2Frepo&from=main&to=feature&path=src%2Fx.ts&mode=mergeBase',
+      '/sessions/s1/git/diff-range-file?from=main&to=feature&path=src%2Fx.ts&mode=mergeBase',
       expect.anything(),
     ))
   })
 
   it('disabled from start: no fetch, all null/false', () => {
     const { result } = renderHook(() =>
-      useGitRangeDiffFile('/repo', 'main', 'feature', false, 'src/x.ts', false),
+      useGitRangeDiffFile('/repo', 's1', 'main', 'feature', false, 'src/x.ts', false),
     )
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(false)
@@ -606,7 +606,7 @@ describe('useGitRangeDiffFile', () => {
     let resolveGet!: (v: GitDiff) => void
     mockGet.mockReturnValue(new Promise<GitDiff>((r) => { resolveGet = r }))
     const { result, rerender } = renderHook(
-      ({ e }) => useGitRangeDiffFile('/repo', 'main', 'feature', false, 'src/x.ts', e),
+      ({ e }) => useGitRangeDiffFile('/repo', 's1', 'main', 'feature', false, 'src/x.ts', e),
       { initialProps: { e: true } },
     )
     await waitFor(() => expect(result.current.loading).toBe(true))
@@ -621,7 +621,7 @@ describe('useGitRangeDiffFile', () => {
   it('path change retains old data while the new file loads', async () => {
     mockGet.mockResolvedValue(diffPayload)
     const { result, rerender } = renderHook(
-      ({ p }) => useGitRangeDiffFile('/repo', 'main', 'feature', false, p, true),
+      ({ p }) => useGitRangeDiffFile('/repo', 's1', 'main', 'feature', false, p, true),
       { initialProps: { p: 'src/x.ts' } },
     )
     await waitFor(() => expect(result.current.data).toEqual(diffPayload))
@@ -636,7 +636,7 @@ describe('useGitRangeDiffFile', () => {
   it('refresh retains old data and bumps request count', async () => {
     mockGet.mockResolvedValue(diffPayload)
     const { result } = renderHook(() =>
-      useGitRangeDiffFile('/repo', 'main', 'feature', false, 'src/x.ts', true),
+      useGitRangeDiffFile('/repo', 's1', 'main', 'feature', false, 'src/x.ts', true),
     )
     await waitFor(() => expect(result.current.data).toEqual(diffPayload))
     act(() => result.current.refresh())
@@ -647,7 +647,7 @@ describe('useGitRangeDiffFile', () => {
   it('failure sets error, clears data and loading', async () => {
     mockGet.mockRejectedValue(new Error('range-file boom'))
     const { result } = renderHook(() =>
-      useGitRangeDiffFile('/repo', 'main', 'feature', false, 'src/x.ts', true),
+      useGitRangeDiffFile('/repo', 's1', 'main', 'feature', false, 'src/x.ts', true),
     )
     await waitFor(() => expect(result.current.error).toBe('range-file boom'))
     expect(result.current.data).toBeNull()
@@ -656,7 +656,7 @@ describe('useGitRangeDiffFile', () => {
 
   it('does not expose applyExternal', () => {
     const { result } = renderHook(() =>
-      useGitRangeDiffFile('/repo', 'main', 'feature', false, 'src/x.ts', false),
+      useGitRangeDiffFile('/repo', 's1', 'main', 'feature', false, 'src/x.ts', false),
     )
     expect('applyExternal' in result.current).toBe(false)
   })
@@ -669,15 +669,15 @@ describe('useGitLog', () => {
 
   it('fetches /git/log with cwd/limit and unwraps res.commits', async () => {
     mockGet.mockResolvedValue({ commits: commitsPayload })
-    const { result } = renderHook(() => useGitLog('/repo', 10, true))
+    const { result } = renderHook(() => useGitLog('/repo', 's1', 10, true))
     await waitFor(() => expect(result.current.data).toEqual(commitsPayload))
     expect(mockGet).toHaveBeenCalledWith(
-      '/git/log?cwd=%2Frepo&limit=10', expect.anything(),
+      '/sessions/s1/git/log?limit=10', expect.anything(),
     )
   })
 
   it('disabled from start: no fetch, all null/false', () => {
-    const { result } = renderHook(() => useGitLog('/repo', 10, false))
+    const { result } = renderHook(() => useGitLog('/repo', 's1', 10, false))
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(false)
     expect(result.current.error).toBeNull()
@@ -691,7 +691,7 @@ describe('useGitLog', () => {
     let resolveGet!: (v: { commits: GitCommit[] }) => void
     mockGet.mockReturnValue(new Promise<{ commits: GitCommit[] }>((r) => { resolveGet = r }))
     const { result, rerender } = renderHook(
-      ({ e }) => useGitLog('/repo', 10, e),
+      ({ e }) => useGitLog('/repo', 's1', 10, e),
       { initialProps: { e: true } },
     )
     await waitFor(() => expect(result.current.loading).toBe(true))
@@ -707,7 +707,7 @@ describe('useGitLog', () => {
   it('limit change retains old data while the new limit loads', async () => {
     mockGet.mockResolvedValue({ commits: commitsPayload })
     const { result, rerender } = renderHook(
-      ({ n }) => useGitLog('/repo', n, true),
+      ({ n }) => useGitLog('/repo', 's1', n, true),
       { initialProps: { n: 10 } },
     )
     await waitFor(() => expect(result.current.data).toEqual(commitsPayload))
@@ -724,7 +724,7 @@ describe('useGitLog', () => {
 
   it('refresh retains old data and bumps request count', async () => {
     mockGet.mockResolvedValue({ commits: commitsPayload })
-    const { result } = renderHook(() => useGitLog('/repo', 10, true))
+    const { result } = renderHook(() => useGitLog('/repo', 's1', 10, true))
     await waitFor(() => expect(result.current.data).toEqual(commitsPayload))
     act(() => result.current.refresh())
     expect(result.current.data).toEqual(commitsPayload)
@@ -733,14 +733,14 @@ describe('useGitLog', () => {
 
   it('failure sets error, clears data and loading', async () => {
     mockGet.mockRejectedValue(new Error('log boom'))
-    const { result } = renderHook(() => useGitLog('/repo', 10, true))
+    const { result } = renderHook(() => useGitLog('/repo', 's1', 10, true))
     await waitFor(() => expect(result.current.error).toBe('log boom'))
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(false)
   })
 
   it('does not expose applyExternal', () => {
-    const { result } = renderHook(() => useGitLog('/repo', 10, false))
+    const { result } = renderHook(() => useGitLog('/repo', 's1', 10, false))
     expect('applyExternal' in result.current).toBe(false)
   })
 })
@@ -749,7 +749,7 @@ describe('useGitCommitFiles', () => {
   it('fetches when enabled, resets when disabled', async () => {
     const payload = { commit: { hash: 'a'.repeat(40), shortHash: 'aaaaaaa', author: 'T', date: 1, subject: 's', body: '' }, files: [] }
     mockGet.mockResolvedValue(payload)
-    const { result, rerender } = renderHook(({ e }) => useGitCommitFiles('/repo', 'a'.repeat(40), e), { initialProps: { e: true } })
+    const { result, rerender } = renderHook(({ e }) => useGitCommitFiles('/repo', 's1', 'a'.repeat(40), e), { initialProps: { e: true } })
     await waitFor(() => expect(result.current.data).toEqual(payload))
     rerender({ e: false })
     expect(result.current.data).toBeNull()
@@ -759,7 +759,7 @@ describe('useGitCommitFiles', () => {
   })
 
   it('does not fetch when disabled', () => {
-    const { result } = renderHook(() => useGitCommitFiles('/repo', 'a'.repeat(40), false))
+    const { result } = renderHook(() => useGitCommitFiles('/repo', 's1', 'a'.repeat(40), false))
     expect(result.current.data).toBeNull()
     expect(mockGet).not.toHaveBeenCalled()
   })
@@ -768,7 +768,7 @@ describe('useGitCommitFiles', () => {
     let resolveGet!: (v: GitCommitResponse) => void
     mockGet.mockReturnValue(new Promise<GitCommitResponse>((r) => { resolveGet = r }))
     const { result, rerender } = renderHook(
-      ({ e }) => useGitCommitFiles('/repo', 'a'.repeat(40), e),
+      ({ e }) => useGitCommitFiles('/repo', 's1', 'a'.repeat(40), e),
       { initialProps: { e: true } },
     )
     await waitFor(() => expect(result.current.loading).toBe(true))
@@ -786,7 +786,7 @@ describe('useGitCommitFiles', () => {
     const payloadB = { commit: { hash: 'b'.repeat(40), shortHash: 'bbbbbbb', author: 'T', date: 2, subject: 'B', body: '' }, files: [] }
     mockGet.mockResolvedValue(payloadA)
     const { result, rerender } = renderHook(
-      ({ h }) => useGitCommitFiles('/repo', h, true),
+      ({ h }) => useGitCommitFiles('/repo', 's1', h, true),
       { initialProps: { h: 'a'.repeat(40) } },
     )
     await waitFor(() => expect(result.current.data).toEqual(payloadA))
@@ -800,7 +800,7 @@ describe('useGitCommitFiles', () => {
   it('refresh retains old data and bumps request count', async () => {
     const payload = { commit: { hash: 'a'.repeat(40), shortHash: 'aaaaaaa', author: 'T', date: 1, subject: 's', body: '' }, files: [] }
     mockGet.mockResolvedValue(payload)
-    const { result } = renderHook(() => useGitCommitFiles('/repo', 'a'.repeat(40), true))
+    const { result } = renderHook(() => useGitCommitFiles('/repo', 's1', 'a'.repeat(40), true))
     await waitFor(() => expect(result.current.data).toEqual(payload))
     act(() => result.current.refresh())
     expect(result.current.data).toEqual(payload)
@@ -809,14 +809,14 @@ describe('useGitCommitFiles', () => {
 
   it('failure sets error, clears data and loading', async () => {
     mockGet.mockRejectedValue(new Error('commit boom'))
-    const { result } = renderHook(() => useGitCommitFiles('/repo', 'a'.repeat(40), true))
+    const { result } = renderHook(() => useGitCommitFiles('/repo', 's1', 'a'.repeat(40), true))
     await waitFor(() => expect(result.current.error).toBe('commit boom'))
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(false)
   })
 
   it('does not expose applyExternal', () => {
-    const { result } = renderHook(() => useGitCommitFiles('/repo', 'a'.repeat(40), false))
+    const { result } = renderHook(() => useGitCommitFiles('/repo', 's1', 'a'.repeat(40), false))
     expect('applyExternal' in result.current).toBe(false)
   })
 })
@@ -826,12 +826,12 @@ describe('useGitCommitDiffFile', () => {
     const payload = { path: 'src/x.ts', staged: true, truncated: false, totalLines: 1, text: 'diff', isBinary: false }
     mockGet.mockResolvedValue(payload)
     const { result, rerender } = renderHook(
-      ({ e }) => useGitCommitDiffFile('/repo', 'a'.repeat(40), 'src/x.ts', e),
+      ({ e }) => useGitCommitDiffFile('/repo', 's1', 'a'.repeat(40), 'src/x.ts', e),
       { initialProps: { e: true } },
     )
     await waitFor(() => expect(result.current.data).toEqual(payload))
     expect(mockGet).toHaveBeenCalledWith(
-      `/git/commit-file?cwd=%2Frepo&hash=${'a'.repeat(40)}&path=src%2Fx.ts`,
+      `/sessions/s1/git/commit-file?hash=${'a'.repeat(40)}&path=src%2Fx.ts`,
       expect.anything(),
     )
     rerender({ e: false })
@@ -839,7 +839,7 @@ describe('useGitCommitDiffFile', () => {
   })
 
   it('does not fetch when disabled', () => {
-    const { result } = renderHook(() => useGitCommitDiffFile('/repo', 'a'.repeat(40), 'src/x.ts', false))
+    const { result } = renderHook(() => useGitCommitDiffFile('/repo', 's1', 'a'.repeat(40), 'src/x.ts', false))
     expect(result.current.data).toBeNull()
     expect(mockGet).not.toHaveBeenCalled()
   })
@@ -848,7 +848,7 @@ describe('useGitCommitDiffFile', () => {
     let resolveGet!: (v: GitDiff) => void
     mockGet.mockReturnValue(new Promise<GitDiff>((r) => { resolveGet = r }))
     const { result, rerender } = renderHook(
-      ({ e }) => useGitCommitDiffFile('/repo', 'a'.repeat(40), 'src/x.ts', e),
+      ({ e }) => useGitCommitDiffFile('/repo', 's1', 'a'.repeat(40), 'src/x.ts', e),
       { initialProps: { e: true } },
     )
     await waitFor(() => expect(result.current.loading).toBe(true))
@@ -866,7 +866,7 @@ describe('useGitCommitDiffFile', () => {
     const payloadB = { path: 'src/y.ts', staged: true, truncated: false, totalLines: 1, text: 'diff-b', isBinary: false }
     mockGet.mockResolvedValue(payloadA)
     const { result, rerender } = renderHook(
-      ({ p }) => useGitCommitDiffFile('/repo', 'a'.repeat(40), p, true),
+      ({ p }) => useGitCommitDiffFile('/repo', 's1', 'a'.repeat(40), p, true),
       { initialProps: { p: 'src/x.ts' } },
     )
     await waitFor(() => expect(result.current.data).toEqual(payloadA))
@@ -880,7 +880,7 @@ describe('useGitCommitDiffFile', () => {
   it('refresh retains old data and bumps request count', async () => {
     const payload = { path: 'src/x.ts', staged: true, truncated: false, totalLines: 1, text: 'diff', isBinary: false }
     mockGet.mockResolvedValue(payload)
-    const { result } = renderHook(() => useGitCommitDiffFile('/repo', 'a'.repeat(40), 'src/x.ts', true))
+    const { result } = renderHook(() => useGitCommitDiffFile('/repo', 's1', 'a'.repeat(40), 'src/x.ts', true))
     await waitFor(() => expect(result.current.data).toEqual(payload))
     act(() => result.current.refresh())
     expect(result.current.data).toEqual(payload)
@@ -889,14 +889,14 @@ describe('useGitCommitDiffFile', () => {
 
   it('failure sets error, clears data and loading', async () => {
     mockGet.mockRejectedValue(new Error('commit-file boom'))
-    const { result } = renderHook(() => useGitCommitDiffFile('/repo', 'a'.repeat(40), 'src/x.ts', true))
+    const { result } = renderHook(() => useGitCommitDiffFile('/repo', 's1', 'a'.repeat(40), 'src/x.ts', true))
     await waitFor(() => expect(result.current.error).toBe('commit-file boom'))
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(false)
   })
 
   it('does not expose applyExternal', () => {
-    const { result } = renderHook(() => useGitCommitDiffFile('/repo', 'a'.repeat(40), 'src/x.ts', false))
+    const { result } = renderHook(() => useGitCommitDiffFile('/repo', 's1', 'a'.repeat(40), 'src/x.ts', false))
     expect('applyExternal' in result.current).toBe(false)
   })
 })
@@ -906,7 +906,7 @@ describe('useCachedCommitFiles', () => {
     const cache = new Map()
     const payload = { commit: { hash: 'a'.repeat(40), shortHash: 'aaaaaaa', author: 'T', date: 1, subject: 's', body: '' }, files: [] }
     mockGet.mockResolvedValue(payload)
-    const { result, rerender } = renderHook(({ e }) => useCachedCommitFiles('/repo', 'a'.repeat(40), e, cache), { initialProps: { e: true } })
+    const { result, rerender } = renderHook(({ e }) => useCachedCommitFiles('/repo', 's1', 'a'.repeat(40), e, cache), { initialProps: { e: true } })
     await waitFor(() => expect(result.current.data).toEqual(payload))
     expect(cache.size).toBe(1)
     rerender({ e: false })   // collapse
@@ -918,7 +918,7 @@ describe('useCachedCommitFiles', () => {
 
   it('hash undefined -> all-null, no fetch', () => {
     const cache = new Map()
-    const { result } = renderHook(() => useCachedCommitFiles('/repo', undefined, true, cache))
+    const { result } = renderHook(() => useCachedCommitFiles('/repo', 's1', undefined, true, cache))
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(false)
     expect(result.current.error).toBeNull()
@@ -942,7 +942,7 @@ describe('useCachedCommitFiles', () => {
     })
     const cache = new Map()
     const { result, rerender } = renderHook(
-      ({ h }) => useCachedCommitFiles('/repo', h, true, cache),
+      ({ h }) => useCachedCommitFiles('/repo', 's1', h, true, cache),
       { initialProps: { h: hashA } },
     )
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1))
@@ -958,24 +958,24 @@ describe('useCachedCommitFiles', () => {
 
 describe('gitDiffQuery', () => {
   it('builds the query string, including full=1', () => {
-    expect(gitDiffQuery('/repo', 'src/x.ts', false))
-      .toBe('/git/diff?cwd=%2Frepo&path=src%2Fx.ts&staged=0')
-    expect(gitDiffQuery('/repo', 'src/x.ts', true, { full: true })).toContain('full=1')
+    expect(gitDiffQuery('s1', 'src/x.ts', false))
+      .toBe('/sessions/s1/git/diff?path=src%2Fx.ts&staged=0')
+    expect(gitDiffQuery('s1', 'src/x.ts', true, { full: true })).toContain('full=1')
   })
 })
 
 describe('gitRangeDiffFileQuery', () => {
   it('builds the query string, including full=1', () => {
-    expect(gitRangeDiffFileQuery('/repo', 'main', 'feature', false, 'src/x.ts'))
-      .toBe('/git/diff-range-file?cwd=%2Frepo&from=main&to=feature&path=src%2Fx.ts')
-    expect(gitRangeDiffFileQuery('/repo', 'main', 'feature', true, 'src/x.ts', { full: true })).toContain('full=1')
+    expect(gitRangeDiffFileQuery('s1', 'main', 'feature', false, 'src/x.ts'))
+      .toBe('/sessions/s1/git/diff-range-file?from=main&to=feature&path=src%2Fx.ts')
+    expect(gitRangeDiffFileQuery('s1', 'main', 'feature', true, 'src/x.ts', { full: true })).toContain('full=1')
   })
 })
 
 describe('gitCommitDiffFileQuery', () => {
   it('builds the query string, including full=1', () => {
-    expect(gitCommitDiffFileQuery('/repo', 'a'.repeat(40), 'src/x.ts'))
-      .toBe(`/git/commit-file?cwd=%2Frepo&hash=${'a'.repeat(40)}&path=src%2Fx.ts`)
-    expect(gitCommitDiffFileQuery('/repo', 'a'.repeat(40), 'src/x.ts', { full: true })).toContain('full=1')
+    expect(gitCommitDiffFileQuery('s1', 'a'.repeat(40), 'src/x.ts'))
+      .toBe(`/sessions/s1/git/commit-file?hash=${'a'.repeat(40)}&path=src%2Fx.ts`)
+    expect(gitCommitDiffFileQuery('s1', 'a'.repeat(40), 'src/x.ts', { full: true })).toContain('full=1')
   })
 })

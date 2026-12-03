@@ -15,7 +15,6 @@ import { isLoopbackHost, lanIPv4Addresses } from './net.js'
 import { createErrorHandler } from './errors.js'
 import { buildApiRouter } from './routes/index.js'
 import { buildFsRouter } from './fs-routes.js'
-import { buildGitRouter } from './git-routes.js'
 import { buildEditLocateRouter } from './edit-locate-routes.js'
 import { buildBackgroundRouter } from './background-routes.js'
 import { buildMcpConfigRouter } from './mcp-routes.js'
@@ -286,6 +285,10 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
       textSpacing: serverConfig.textSpacing,
       fontSize: serverConfig.fontSize,
       animationSpeed: serverConfig.animationSpeed,
+      // Global-only interface language: `'auto'` or a locale id. The client
+      // resolves `'auto'` against its own environment, so the host stores the
+      // intent and each client decides what it means.
+      language: serverConfig.language,
       activeProfileId: serverConfig.activeProfileId,
       activeProfileName: serverConfig.profiles.find((p) => p.id === serverConfig.activeProfileId)?.name ?? 'Default',
     }),
@@ -310,7 +313,6 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
 
   app.route('/api', apiRouter)
   app.route('/api/fs', buildFsRouter())
-  app.route('/api/git', buildGitRouter())
   app.route('/api/edit-locate', buildEditLocateRouter())
   if (opts.configDir) {
     app.route('/api/background', buildBackgroundRouter({ dir: join(opts.configDir, 'backgrounds') }))

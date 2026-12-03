@@ -1,4 +1,8 @@
-// React hooks for the read-only /api/git/* surface.
+// React hooks for the session-scoped `/api/sessions/:id/git/*` surface.
+//
+// Reads are bound to a session, never to an arbitrary cwd. `cwd` remains a
+// caller-side gate (no workspace → no request) and a repo-root guard for
+// pushed snapshots; it is never sent to the server.
 //
 // Three families of hooks cover status, branches/stashes, and diff/log.
 //
@@ -35,6 +39,12 @@ interface BaseFetchState<T> {
   data: T | null
   loading: boolean
   error: string | null
+}
+
+/** Session-scoped Git base path. Every read below uses this; there is no cwd
+ *  query parameter on the wire. */
+function sessionGitBase(sessionId: string): string {
+  return `/sessions/${encodeURIComponent(sessionId)}/git`
 }
 
 // ── WS git-snapshot listener ────────────────────────────────────────
@@ -85,11 +95,11 @@ export interface UseGitStatusReturn extends BaseFetchState<GitStatusResponse> {
   refresh: () => void
 }
 
-/** Fetch /api/git/status for the given cwd. The hook is a no-op when
- *  `cwd` is undefined (no session cwd configured) or when `enabled` is
- *  false (e.g. session not yet running). The returned `refresh()` is
- *  stable and bumps an internal counter so callers can imperatively
- *  re-fetch (e.g. from a "⟳" button).
+/** Fetch the session's Git status. The hook is a no-op when `cwd` is
+ *  undefined (no session cwd configured), `sessionId` is missing, or
+ *  `enabled` is false (e.g. session not yet running). The returned
+ *  `refresh()` is stable and bumps an internal counter so callers can
+ *  imperatively re-fetch (e.g. from a "⟳" button).
  *
  *  The hook is a git-snapshot sink: it fetches once on mount for
  *  ground truth, then applies `git-snapshot` WS frames directly —
@@ -102,14 +112,14 @@ export function useGitStatus(
   opts?: { enabled?: boolean },
 ): UseGitStatusReturn {
   const enabled = opts?.enabled !== false
-  const queryKey = cwd ?? ''
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}`
   const load = useCallback(
     (signal: AbortSignal) =>
-      api.get<GitStatusResponse>(`/git/status?cwd=${encodeURIComponent(cwd!)}`, { signal }),
-    [cwd],
+      api.get<GitStatusResponse>(`${sessionGitBase(sessionId!)}/status`, { signal }),
+    [sessionId],
   )
   const q = useGitQuery<GitStatusResponse>({
-    enabled: enabled && !!cwd,
+    enabled: enabled && !!cwd && !!sessionId,
     queryKey,
     load,
     // Skip a setData when the HTTP response is structurally identical to
@@ -150,18 +160,18 @@ export interface UseGitDiffReturn extends BaseFetchState<GitDiff> {
   refresh: () => void
 }
 
-/** Query string for `/git/diff`. The one spelling of the diff-fetch
+/** URL for a session-scoped file diff. The one spelling of the diff-fetch
  *  contract, shared by the preview hook and the FullDiffViewer escape
  *  hatch (`full: true` → untruncated body). */
 export function gitDiffQuery(
-  cwd: string,
+  sessionId: string,
   path: string,
   staged: boolean,
   opts?: { full?: boolean },
 ): string {
-  const qs = new URLSearchParams({ cwd, path, staged: staged ? '1' : '0' })
+  const qs = new URLSearchParams({ path, staged: staged ? '1' : '0' })
   if (opts?.full) qs.set('full', '1')
-  return `/git/diff?${qs.toString()}`
+  return `${sessionGitBase(sessionId)}/diff?${qs.toString()}`
 }
 
 /** Fetch a single file's diff. Pass `enabled: false` to keep the hook
@@ -171,18 +181,19 @@ export function gitDiffQuery(
  *  row. */
 export function useGitDiff(
   cwd: string | undefined,
+  sessionId: string | undefined,
   path: string | undefined,
   staged: boolean,
   enabled: boolean,
 ): UseGitDiffReturn {
-  const queryKey = `${cwd ?? ''}|${path ?? ''}|${staged}`
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}|${path ?? ''}|${staged}`
   const load = useCallback(
     (signal: AbortSignal) =>
-      api.get<GitDiff>(gitDiffQuery(cwd!, path!, staged), { signal }),
-    [cwd, path, staged],
+      api.get<GitDiff>(gitDiffQuery(sessionId!, path!, staged), { signal }),
+    [sessionId, path, staged],
   )
   const q = useGitQuery<GitDiff>({
-    enabled: enabled && !!cwd && !!path,
+    enabled: enabled && !!cwd && !!sessionId && !!path,
     queryKey,
     load,
   })
@@ -201,24 +212,25 @@ export interface UseGitRangeDiffReturn extends BaseFetchState<GitRangeDiffRespon
  *  the branch-range tab is actually opened. */
 export function useGitRangeDiff(
   cwd: string | undefined,
+  sessionId: string | undefined,
   from: string | undefined,
   to: string | undefined,
   mergeBase: boolean,
   enabled: boolean,
 ): UseGitRangeDiffReturn {
-  const queryKey = `${cwd ?? ''}|${from ?? ''}|${to ?? ''}|${mergeBase}`
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}|${from ?? ''}|${to ?? ''}|${mergeBase}`
   const load = useCallback(
     (signal: AbortSignal) => {
       const qs = new URLSearchParams({
-        cwd: cwd!, from: from!, to: to!,
+        from: from!, to: to!,
         ...(mergeBase ? { mode: 'mergeBase' } : {}),
       })
-      return api.get<GitRangeDiffResponse>(`/git/diff-range?${qs.toString()}`, { signal })
+      return api.get<GitRangeDiffResponse>(`${sessionGitBase(sessionId!)}/diff-range?${qs.toString()}`, { signal })
     },
-    [cwd, from, to, mergeBase],
+    [sessionId, from, to, mergeBase],
   )
   const q = useGitQuery<GitRangeDiffResponse>({
-    enabled: enabled && !!cwd && !!from && !!to,
+    enabled: enabled && !!cwd && !!sessionId && !!from && !!to,
     queryKey,
     load,
   })
@@ -229,39 +241,40 @@ export interface UseGitRangeDiffFileReturn extends BaseFetchState<GitDiff> {
   refresh: () => void
 }
 
-/** Query string for `/git/diff-range-file`. Same contract as
+/** URL for `/sessions/:id/git/diff-range-file`. Same contract as
  *  `gitDiffQuery`, for the Worktree-changes rows. */
 export function gitRangeDiffFileQuery(
-  cwd: string,
+  sessionId: string,
   from: string,
   to: string,
   mergeBase: boolean,
   path: string,
   opts?: { full?: boolean },
 ): string {
-  const qs = new URLSearchParams({ cwd, from, to, path, ...(mergeBase ? { mode: 'mergeBase' } : {}) })
+  const qs = new URLSearchParams({ from, to, path, ...(mergeBase ? { mode: 'mergeBase' } : {}) })
   if (opts?.full) qs.set('full', '1')
-  return `/git/diff-range-file?${qs.toString()}`
+  return `${sessionGitBase(sessionId)}/diff-range-file?${qs.toString()}`
 }
 
 /** Fetch ONE file's unified diff across a ref range, lazily on row expand.
  *  Mirrors useGitDiff but with `from`/`to` refs instead of staged/unstaged. */
 export function useGitRangeDiffFile(
   cwd: string | undefined,
+  sessionId: string | undefined,
   from: string | undefined,
   to: string | undefined,
   mergeBase: boolean,
   path: string | undefined,
   enabled: boolean,
 ): UseGitRangeDiffFileReturn {
-  const queryKey = `${cwd ?? ''}|${from ?? ''}|${to ?? ''}|${mergeBase}|${path ?? ''}`
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}|${from ?? ''}|${to ?? ''}|${mergeBase}|${path ?? ''}`
   const load = useCallback(
     (signal: AbortSignal) =>
-      api.get<GitDiff>(gitRangeDiffFileQuery(cwd!, from!, to!, mergeBase, path!), { signal }),
-    [cwd, from, to, mergeBase, path],
+      api.get<GitDiff>(gitRangeDiffFileQuery(sessionId!, from!, to!, mergeBase, path!), { signal }),
+    [sessionId, from, to, mergeBase, path],
   )
   const q = useGitQuery<GitDiff>({
-    enabled: enabled && !!cwd && !!from && !!to && !!path,
+    enabled: enabled && !!cwd && !!sessionId && !!from && !!to && !!path,
     queryKey,
     load,
   })
@@ -279,22 +292,23 @@ export interface UseGitLogReturn extends BaseFetchState<GitCommit[]> {
  *  the Recent commits section open. */
 export function useGitLog(
   cwd: string | undefined,
+  sessionId: string | undefined,
   limit: number,
   enabled: boolean,
 ): UseGitLogReturn {
-  const queryKey = `${cwd ?? ''}|${limit}`
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}|${limit}`
   const load = useCallback(
     (signal: AbortSignal) =>
       api
         .get<{ commits: GitCommit[] }>(
-          `/git/log?cwd=${encodeURIComponent(cwd!)}&limit=${limit}`,
+          `${sessionGitBase(sessionId!)}/log?limit=${limit}`,
           { signal },
         )
         .then((res) => res.commits),
-    [cwd, limit],
+    [sessionId, limit],
   )
   const q = useGitQuery<GitCommit[]>({
-    enabled: enabled && !!cwd,
+    enabled: enabled && !!cwd && !!sessionId,
     queryKey,
     load,
   })
@@ -312,19 +326,20 @@ export interface UseGitCommitFilesReturn extends BaseFetchState<GitCommitRespons
  *  wants the commit's detail (e.g. a log row is expanded). */
 export function useGitCommitFiles(
   cwd: string | undefined,
+  sessionId: string | undefined,
   hash: string | undefined,
   enabled: boolean,
 ): UseGitCommitFilesReturn {
-  const queryKey = `${cwd ?? ''}|${hash ?? ''}`
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}|${hash ?? ''}`
   const load = useCallback(
     (signal: AbortSignal) => {
-      const qs = new URLSearchParams({ cwd: cwd!, hash: hash! })
-      return api.get<GitCommitResponse>(`/git/commit?${qs.toString()}`, { signal })
+      const qs = new URLSearchParams({ hash: hash! })
+      return api.get<GitCommitResponse>(`${sessionGitBase(sessionId!)}/commit?${qs.toString()}`, { signal })
     },
-    [cwd, hash],
+    [sessionId, hash],
   )
   const q = useGitQuery<GitCommitResponse>({
-    enabled: enabled && !!cwd && !!hash,
+    enabled: enabled && !!cwd && !!sessionId && !!hash,
     queryKey,
     load,
   })
@@ -335,36 +350,37 @@ export interface UseGitCommitDiffFileReturn extends BaseFetchState<GitDiff> {
   refresh: () => void
 }
 
-/** Query string for `/git/commit-file`. Same contract as `gitDiffQuery`,
- *  for a commit's file rows (plus the FullDiffViewer escape hatch via
- *  `full: true`). */
+/** URL for `/sessions/:id/git/commit-file`. Same contract as
+ *  `gitDiffQuery`, for a commit's file rows (plus the FullDiffViewer
+ *  escape hatch via `full: true`). */
 export function gitCommitDiffFileQuery(
-  cwd: string,
+  sessionId: string,
   hash: string,
   path: string,
   opts?: { full?: boolean },
 ): string {
-  const qs = new URLSearchParams({ cwd, hash, path })
+  const qs = new URLSearchParams({ hash, path })
   if (opts?.full) qs.set('full', '1')
-  return `/git/commit-file?${qs.toString()}`
+  return `${sessionGitBase(sessionId)}/commit-file?${qs.toString()}`
 }
 
 /** Fetch ONE file's unified diff for a commit, lazily on row expand.
  *  Mirrors useGitRangeDiffFile but with `hash` instead of a from/to range. */
 export function useGitCommitDiffFile(
   cwd: string | undefined,
+  sessionId: string | undefined,
   hash: string | undefined,
   path: string | undefined,
   enabled: boolean,
 ): UseGitCommitDiffFileReturn {
-  const queryKey = `${cwd ?? ''}|${hash ?? ''}|${path ?? ''}`
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}|${hash ?? ''}|${path ?? ''}`
   const load = useCallback(
     (signal: AbortSignal) =>
-      api.get<GitDiff>(gitCommitDiffFileQuery(cwd!, hash!, path!), { signal }),
-    [cwd, hash, path],
+      api.get<GitDiff>(gitCommitDiffFileQuery(sessionId!, hash!, path!), { signal }),
+    [sessionId, hash, path],
   )
   const q = useGitQuery<GitDiff>({
-    enabled: enabled && !!cwd && !!hash && !!path,
+    enabled: enabled && !!cwd && !!sessionId && !!hash && !!path,
     queryKey,
     load,
   })
@@ -380,12 +396,13 @@ export function useGitCommitDiffFile(
  *  fetched and all fields are null. */
 export function useCachedCommitFiles(
   cwd: string | undefined,
+  sessionId: string | undefined,
   hash: string | undefined,
   expanded: boolean,
   cache: Map<string, GitCommitResponse>,
 ): BaseFetchState<GitCommitResponse> {
   const enabled = expanded && hash !== undefined && !cache.has(hash)
-  const inner = useGitCommitFiles(cwd, hash, enabled)
+  const inner = useGitCommitFiles(cwd, sessionId, hash, enabled)
   // Write-through, attributed by content: cache `hash` only when the
   // response's own commit.hash is that hash or an abbreviation of it (git
   // abbreviations are prefixes of the full SHA). Attribution must not
@@ -428,16 +445,16 @@ export function useGitBranches(
   sessionId: string | undefined,
   enabled: boolean,
 ): UseGitBranchesReturn {
-  const queryKey = cwd ?? ''
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}`
   const load = useCallback(
     (signal: AbortSignal) =>
       api
-        .get<{ branches: GitBranch[] }>(`/git/branches?cwd=${encodeURIComponent(cwd!)}`, { signal })
+        .get<{ branches: GitBranch[] }>(`${sessionGitBase(sessionId!)}/branches`, { signal })
         .then((res) => res.branches),
-    [cwd],
+    [sessionId],
   )
   const q = useGitQuery<GitBranch[]>({
-    enabled: enabled && !!cwd,
+    enabled: enabled && !!cwd && !!sessionId,
     queryKey,
     load,
   })
@@ -465,16 +482,16 @@ export function useGitStashes(
   sessionId: string | undefined,
   enabled: boolean,
 ): UseGitStashesReturn {
-  const queryKey = cwd ?? ''
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}`
   const load = useCallback(
     (signal: AbortSignal) =>
       api
-        .get<{ stashes: GitStashEntry[] }>(`/git/stashes?cwd=${encodeURIComponent(cwd!)}`, { signal })
+        .get<{ stashes: GitStashEntry[] }>(`${sessionGitBase(sessionId!)}/stashes`, { signal })
         .then((res) => res.stashes),
-    [cwd],
+    [sessionId],
   )
   const q = useGitQuery<GitStashEntry[]>({
-    enabled: enabled && !!cwd,
+    enabled: enabled && !!cwd && !!sessionId,
     queryKey,
     load,
   })

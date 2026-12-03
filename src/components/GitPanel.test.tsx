@@ -30,7 +30,7 @@ const diffState: { data: GitDiff | null; loading: boolean; error: string | null 
 const enabledLog: boolean[] = []
 
 vi.mock('../hooks/useGitStatus', () => ({
-  useGitDiff: (_cwd: string | undefined, _path: string | undefined, _staged: boolean, enabled: boolean) => {
+  useGitDiff: (_cwd: string | undefined, _sessionId: string | undefined, _path: string | undefined, _staged: boolean, enabled: boolean) => {
     enabledLog.push(enabled)
     return { ...diffState, refresh: () => {} }
   },
@@ -38,8 +38,8 @@ vi.mock('../hooks/useGitStatus', () => ({
   useGitBranches: () => ({ data: [], loading: false, error: null, refresh: () => {} }),
   useGitStashes: () => ({ data: [], loading: false, error: null, refresh: () => {} }),
   // GitPanel's FullDiffViewer path calls the shared query builder.
-  gitDiffQuery: (cwd: string, path: string, staged: boolean) =>
-    `/git/diff?cwd=${cwd}&path=${path}&staged=${staged ? '1' : '0'}&full=1`,
+  gitDiffQuery: (_sessionId: string, path: string, staged: boolean) =>
+    `/sessions/s1/git/diff?path=${path}&staged=${staged ? '1' : '0'}&full=1`,
 }))
 
 /** Distinct `enabled` values in order — the fetch latch's state machine,

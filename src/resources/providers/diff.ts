@@ -26,16 +26,16 @@ type Request = (path: string, init: { signal: AbortSignal }) => Promise<GitDiff>
 /** The git route for a diff resource — the single spelling shared by the
  *  provider and the body's full-diff escape hatch. */
 export function diffQueryFor(resource: DiffResource, opts?: { full?: boolean }): string {
-  const { cwd, path, basis } = resource
+  const { sessionId, path, basis } = resource
   switch (basis.type) {
     case 'worktree':
-      return gitDiffQuery(cwd, path, false, opts)
+      return gitDiffQuery(sessionId, path, false, opts)
     case 'staged':
-      return gitDiffQuery(cwd, path, true, opts)
+      return gitDiffQuery(sessionId, path, true, opts)
     case 'commit':
-      return gitCommitDiffFileQuery(cwd, basis.sha, path, opts)
+      return gitCommitDiffFileQuery(sessionId, basis.sha, path, opts)
     case 'range':
-      return gitRangeDiffFileQuery(cwd, basis.from, basis.to, basis.mergeBase, path, opts)
+      return gitRangeDiffFileQuery(sessionId, basis.from, basis.to, basis.mergeBase, path, opts)
   }
 }
 

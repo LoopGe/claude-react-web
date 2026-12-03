@@ -47,20 +47,20 @@ const DIFF: GitDiff = {
 describe('diffQueryFor', () => {
   it('maps each basis to the existing git query builder', () => {
     expect(diffQueryFor(parsed({ type: 'worktree' }))).toBe(
-      '/git/diff?cwd=%2Frepo&path=src%2Fa.ts&staged=0',
+      '/sessions/s1/git/diff?path=src%2Fa.ts&staged=0',
     )
     expect(diffQueryFor(parsed({ type: 'staged' }))).toBe(
-      '/git/diff?cwd=%2Frepo&path=src%2Fa.ts&staged=1',
+      '/sessions/s1/git/diff?path=src%2Fa.ts&staged=1',
     )
     expect(diffQueryFor(parsed({ type: 'commit', sha: 'abc123' }))).toBe(
-      '/git/commit-file?cwd=%2Frepo&hash=abc123&path=src%2Fa.ts',
+      '/sessions/s1/git/commit-file?hash=abc123&path=src%2Fa.ts',
     )
     expect(
       diffQueryFor(
         parsed({ type: 'range', from: 'main', to: 'origin/feat', mergeBase: true }),
       ),
     ).toBe(
-      '/git/diff-range-file?cwd=%2Frepo&from=main&to=origin%2Ffeat&path=src%2Fa.ts&mode=mergeBase',
+      '/sessions/s1/git/diff-range-file?from=main&to=origin%2Ffeat&path=src%2Fa.ts&mode=mergeBase',
     )
     expect(
       diffQueryFor(parsed({ type: 'range', from: 'main', to: 'dev', mergeBase: false })),
@@ -69,7 +69,7 @@ describe('diffQueryFor', () => {
 
   it('appends the full-body flag for the escape hatch', () => {
     expect(diffQueryFor(parsed({ type: 'worktree' }), { full: true })).toBe(
-      '/git/diff?cwd=%2Frepo&path=src%2Fa.ts&staged=0&full=1',
+      '/sessions/s1/git/diff?path=src%2Fa.ts&staged=0&full=1',
     )
   })
 })

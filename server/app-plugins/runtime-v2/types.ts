@@ -89,8 +89,6 @@ export interface PluginCtx {
   git: {
     /** New full Git API, bound to one session. */
     forSession(sessionId: string, opts?: GitCallOptions): SessionGitApi
-    /** @deprecated compatibility shim; use forSession(sessionId). */
-    read(sessionId: string, op: 'status' | 'diff' | 'log', opts?: { path?: string; limit?: number }): Promise<unknown>
   }
   tools: {
     /** Host-provided zod so a bundled plugin does not need its own node_modules. */
