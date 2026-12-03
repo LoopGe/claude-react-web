@@ -1,12 +1,13 @@
 // Plugin Center — the single entry for app plugins.
 //
-// Replaces the App Plugins tab that used to live in Global Settings. Two
-// panes: Installed (registry + per-plugin settings, unchanged content) and
-// Discover (marketplace catalogs). The Claude plugin marketplace (mp-ops) is
-// intentionally NOT here yet — Phase 2d folds it into the same card language.
-import { useCallback, useRef, useState } from 'react'
+// Full-page surface (not a settings sub-tab): Installed, Discover and Tool
+// servers. Installed is the ownership-grouped inventory; Discover is the
+// marketplace catalog. The page owns navigation only — enabling, configuration
+// and removal stay on each plugin card/detail so nothing depends on a global
+// "Save changes" footer.
+import { useState } from 'react'
 import { Overlay } from '../Overlay'
-import { IconPlus, IconX } from '../icons/ToolIcons'
+import { IconPlus, IconRefresh, IconX } from '../icons/ToolIcons'
 import { AppPluginsTab } from '../AppPluginsTab'
 import { AppPluginMarketplaceSection } from '../AppPluginMarketplaceSection'
 import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
@@ -15,39 +16,62 @@ import { ToolServersPane } from './ToolServersPane'
 
 type Pane = 'installed' | 'discover' | 'toolServers'
 
-export function PluginCenterModal({ open, onClose, initialPane = 'installed' }: {
+export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   open: boolean
   onClose: () => void
   initialPane?: Pane
 }) {
   const [pane, setPane] = useState<Pane>(initialPane)
-  const saveAllRef = useRef<(() => Promise<void>) | null>(null)
-  const [saving, setSaving] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const { refresh } = usePluginRegistry()
 
-  const save = useCallback(async () => {
-    setSaving(true)
+  const refreshRegistry = async () => {
+    setRefreshing(true)
     try {
-      await saveAllRef.current?.()
+      await refresh()
     } finally {
-      setSaving(false)
+      setRefreshing(false)
     }
-  }, [])
+  }
 
   return (
-    <Overlay variant="globalSettings" ariaLabel="Plugin Center" open={open} onClose={onClose} inertOnExit>
-      <div className="modal-header">
-        <h3>Plugin Center</h3>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+    <Overlay
+      variant="globalSettings"
+      cardClassName="plugin-center-page"
+      ariaLabel="Plugins"
+      open={open}
+      onClose={onClose}
+      inertOnExit
+    >
+      <div className="modal-header plugin-center-header">
+        <div className="plugin-center-heading">
+          <h3>Plugins</h3>
+          <p>Install, enable and configure the plugins available to this workspace.</p>
+        </div>
+        <div className="plugin-center-header-actions">
+          <button
+            className="btn"
+            onClick={() => void refreshRegistry()}
+            disabled={refreshing}
+            aria-label="Refresh plugins"
+          >
+            <IconRefresh size={14} /> {refreshing ? 'Refreshing…' : 'Refresh'}
+          </button>
           <button className="btn" onClick={() => setAddOpen(true)} aria-label="Add plugin">
             <IconPlus size={14} /> Add plugin
           </button>
-          <button className="btn" onClick={() => { setAddOpen(false); onClose() }} style={{ padding: '2px 10px' }} aria-label="Close"><IconX size={14} /></button>
+          <button
+            className="btn plugin-center-close"
+            onClick={() => { setAddOpen(false); onClose() }}
+            aria-label="Close"
+          >
+            <IconX size={14} />
+          </button>
         </div>
       </div>
 
-      <div className="global-settings-tabs" role="tablist" aria-label="Plugin Center sections">
+      <div className="global-settings-tabs" role="tablist" aria-label="Plugin sections">
         <button
           role="tab"
           aria-selected={pane === 'installed'}
@@ -77,21 +101,12 @@ export function PluginCenterModal({ open, onClose, initialPane = 'installed' }: 
       <div className="global-settings-body">
         <div className="global-settings-body-content">
           {pane === 'installed'
-            ? <AppPluginsTab saveAllRef={saveAllRef} showMarketplace={false} />
+            ? <AppPluginsTab />
             : pane === 'discover'
               ? <AppPluginMarketplaceSection />
               : <ToolServersPane />}
         </div>
       </div>
-
-      {pane === 'installed' && (
-        <div className="modal-footer">
-          <button className="btn" onClick={onClose}>Close</button>
-          <button className="btn btn-primary" onClick={() => void save()} disabled={saving}>
-            {saving ? 'Saving…' : 'Save changes'}
-          </button>
-        </div>
-      )}
 
       <PluginInstallDialog
         open={addOpen}

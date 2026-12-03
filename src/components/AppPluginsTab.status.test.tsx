@@ -61,10 +61,11 @@ describe('AppPluginsTab status projection', () => {
 
   it('separates enabled intent from an inactive runtime', () => {
     renderPlugin()
-    expect(screen.getByText('Enabled')).toBeTruthy()
     expect(screen.getByText('Not running')).toBeTruthy()
     expect(screen.getByText('No recorded file error')).toBeTruthy()
-    expect(screen.getByRole('switch', { name: 'Disable Example Plugin' })).toBeTruthy()
+    const toggle = screen.getByRole('switch', { name: 'Disable Example Plugin' })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByText('Enabled')).toBeNull()
     expect(screen.queryByText('inactive')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Revalidate' })).toBeNull()
   })
@@ -73,9 +74,8 @@ describe('AppPluginsTab status projection', () => {
     renderPlugin({ runtimeState: 'active' })
     expect(screen.getByText('Running').className).toContain('status-badge-accent')
     expect(screen.getByText('Running').parentElement?.getAttribute('role')).toBe('status')
-    expect(screen.getByText('Enabled').className).toContain('status-badge-muted')
 
-    const toggle = screen.getByRole('button', { name: /Example Plugin Enabled Running/ })
+    const toggle = screen.getByRole('button', { name: /Example Plugin Running/ })
     fireEvent.focus(toggle)
     await waitFor(() => expect(toggle.getAttribute('aria-describedby')).toBeTruthy())
     expect(
@@ -83,11 +83,12 @@ describe('AppPluginsTab status projection', () => {
     ).toBeTruthy()
   })
 
-  it('shows a disabled intent independently of runtime state', () => {
+  it('shows a disabled switch independently of runtime state', () => {
     renderPlugin({ enabled: false, runtimeState: 'disabled' })
-    expect(screen.getByText('Disabled')).toBeTruthy()
+    const toggle = screen.getByRole('switch', { name: 'Enable Example Plugin' })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(screen.getByText('Not running')).toBeTruthy()
-    expect(screen.getByRole('switch', { name: 'Enable Example Plugin' })).toBeTruthy()
+    expect(screen.queryByText('Disabled')).toBeNull()
   })
 
   it('distinguishes an incompatible manifest from unavailable files', async () => {
@@ -96,7 +97,6 @@ describe('AppPluginsTab status projection', () => {
       compatible: false,
       lastError: 'engines.claudeReactWeb ^0.7.0 not satisfied by host 0.8.0',
     })
-    expect(screen.getByText('Enabled')).toBeTruthy()
     expect(screen.getByText('Blocked · incompatible')).toBeTruthy()
     expect(screen.getByText('Manifest readable')).toBeTruthy()
     const files = screen.getByText('Manifest readable')
@@ -132,7 +132,7 @@ describe('AppPluginsTab status projection', () => {
 
   it('keeps permission consent separate from enabled intent', () => {
     renderPlugin({ runtimeState: 'permission-required', permissionRequired: true })
-    expect(screen.getByText('Enabled')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Disable Example Plugin' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.queryByText('Disabled')).toBeNull()
     expect(screen.getByText('Blocked · permissions')).toBeTruthy()
     expect(screen.getByText('This version requires permission consent before activation.')).toBeTruthy()
@@ -156,16 +156,25 @@ describe('AppPluginsTab status projection', () => {
     expect(screen.queryByText('stale failure')).toBeNull()
   })
 
-  it('splits bundled from third-party plugins and hides removal for bundled', () => {
+  it('splits bundled from installed plugins and hides removal for bundled', () => {
     mockRegistry.plugins = [
       makePlugin({ id: 'app.bundled', name: 'Bundled One', bundled: true }),
       makePlugin({ id: 'user.third', name: 'Third Party' }),
     ]
     render(<AppPluginsTab />)
-    expect(screen.getAllByText('Bundled').length).toBeGreaterThan(0)
-    expect(screen.getByText('Third-party')).toBeTruthy()
+    expect(screen.getByText('Bundled', { selector: 'h4' })).toBeTruthy()
+    expect(screen.getByText('Installed', { selector: 'h4' })).toBeTruthy()
+    expect(screen.getAllByText('Bundled').length).toBeGreaterThan(1)
     expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1)
     expect(screen.getByText('Ships with the app — disable to turn it off.')).toBeTruthy()
+  })
+
+  it('wires the shared switch to enable and disable the plugin', async () => {
+    renderPlugin({ enabled: false, runtimeState: 'disabled' })
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable Example Plugin' }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/app-plugins/example.plugin/enable'),
+    )
   })
 
   it('confirms removal and passes the delete-data choice', async () => {

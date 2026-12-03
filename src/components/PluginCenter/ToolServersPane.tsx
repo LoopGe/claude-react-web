@@ -89,11 +89,13 @@ export function ToolServersPane() {
                     <div className="app-plugins-card-main">
                       <div className="app-plugins-row-head">
                         <span className="app-plugins-name">{server.title}</span>
-                        <span className="app-plugins-badge">{server.source === 'bundled' ? 'Bundled' : 'Installed'}</span>
+                        <StatusBadge tone="muted">
+                          {server.source === 'bundled' ? 'Bundled' : 'Installed'}
+                        </StatusBadge>
                         <StatusBadge tone={server.active ? 'accent' : 'warn'}>
                           {server.active ? 'Active' : 'Inactive'}
                         </StatusBadge>
-                        {server.requiresCwd && <span className="app-plugins-badge">Requires cwd</span>}
+                        {server.requiresCwd && <StatusBadge tone="warn">Requires cwd</StatusBadge>}
                       </div>
                       <div className="app-plugins-meta">
                         <code>{server.id}</code>
@@ -103,8 +105,8 @@ export function ToolServersPane() {
                         {server.tools.map((tool) => (
                           <li key={tool.name}>
                             <code>mcp__{server.id}__{tool.name}</code>
-                            {tool.readOnly && <span className="app-plugins-badge">read-only</span>}
-                            {tool.destructive && <span className="app-plugins-badge">destructive</span>}
+                            {tool.readOnly && <StatusBadge tone="accent">read-only</StatusBadge>}
+                            {tool.destructive && <StatusBadge tone="danger">destructive</StatusBadge>}
                           </li>
                         ))}
                       </ul>

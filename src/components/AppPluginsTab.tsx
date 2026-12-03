@@ -11,12 +11,12 @@
 // All mutations go through REST; the WS snapshot in PluginRegistryProvider
 // keeps the list in sync across tabs without a manual refetch.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, apiRequest } from '../hooks/useApi'
 import { usePluginRegistry } from '../app-plugins/usePluginRegistry'
 import { StatusBadge } from './StatusBadge'
+import { Switch } from './Switch'
 import { getAppPluginRowStatus } from '../utils/app-plugin-status'
-import { AppPluginMarketplaceSection } from './AppPluginMarketplaceSection'
 import { HoverHint } from './HoverHint'
 import { ConfirmDialog } from './ConfirmDialog'
 import { IconLayers } from './icons/ToolIcons'
@@ -25,33 +25,15 @@ import type { NormalisedPermission, AppPluginPermission, PermissionSpec } from '
 import { ALL_PERMISSIONS } from '../../shared/app-plugins/permissions.js'
 import type { PluginConfigurationProperty } from '../../shared/app-plugins/contributions.js'
 
-/** `showMarketplace` stays true for the legacy settings tab; the Plugin
- *  Center renders discovery as its own tab and turns it off here. */
-export function AppPluginsTab({ saveAllRef, showMarketplace = true }: { saveAllRef?: MutableRefObject<(() => Promise<void>) | null>; showMarketplace?: boolean } = {}) {
+/** Installed plugin inventory rendered inside Plugin Center. Each card owns
+ *  its enable switch and settings; there is no page-level save footer. */
+export function AppPluginsTab() {
   const { plugins, refresh } = usePluginRegistry()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [modelList, setModelList] = useState<string[]>([])
   const [pendingRemove, setPendingRemove] = useState<{ id: string; name: string } | null>(null)
-
-  // Registry of dirty-editor save callbacks, keyed by `${pluginId}:${section}`.
-  // The parent modal calls saveAllRef.current() on its unified Save to flush these.
-  const dirtySavesRef = useRef(new Map<string, () => Promise<void>>())
-
-  const registerDirtySave = useCallback((key: string, save: (() => Promise<void>) | null) => {
-    if (save) dirtySavesRef.current.set(key, save)
-    else dirtySavesRef.current.delete(key)
-  }, [])
-
-  useEffect(() => {
-    if (!saveAllRef) return
-    saveAllRef.current = async () => {
-      const saves = [...dirtySavesRef.current.values()]
-      await Promise.all(saves.map((s) => s()))
-    }
-    return () => { saveAllRef.current = null }
-  }, [saveAllRef])
 
   // Fetch the server's model list once for the config editor (model field
   // uses a <datalist> so users can pick or type freely).
@@ -87,12 +69,10 @@ export function AppPluginsTab({ saveAllRef, showMarketplace = true }: { saveAllR
   }, [refresh])
 
   const bundled = plugins.filter((p) => p.bundled).sort((a, b) => a.name.localeCompare(b.name))
-  const thirdParty = plugins.filter((p) => !p.bundled).sort((a, b) => a.name.localeCompare(b.name))
+  const installed = plugins.filter((p) => !p.bundled).sort((a, b) => a.name.localeCompare(b.name))
 
   return (
     <div className="settings-stack">
-      {showMarketplace && <AppPluginMarketplaceSection />}
-
       {error && <div className="modal-error">{error}</div>}
 
       {bundled.length > 0 && (
@@ -118,7 +98,6 @@ export function AppPluginsTab({ saveAllRef, showMarketplace = true }: { saveAllR
                   onDisable={() => disable(p.id)}
                   onUninstall={() => {}}
                   busy={busy}
-                  onRegisterDirtySave={registerDirtySave}
                 />
               ))}
             </ul>
@@ -128,18 +107,18 @@ export function AppPluginsTab({ saveAllRef, showMarketplace = true }: { saveAllR
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Third-party</h4>
+          <h4>Installed</h4>
           <span className="settings-group-desc">
-            Installed by you from a folder or marketplace. File status reflects the last
+            Added by you from a folder or marketplace. File status reflects the last
             validation. Running means activation was confirmed by the host, not a live process heartbeat.
           </span>
         </div>
         <div className="settings-group-body">
           <ul className="app-plugins-list">
-            {thirdParty.length === 0 && (
-              <li className="app-plugins-empty">No third-party app plugins installed.</li>
+            {installed.length === 0 && (
+              <li className="app-plugins-empty">No installed app plugins.</li>
             )}
-            {thirdParty.map((p) => (
+            {installed.map((p) => (
               <PluginRow
                 key={p.id}
                 plugin={p}
@@ -150,7 +129,6 @@ export function AppPluginsTab({ saveAllRef, showMarketplace = true }: { saveAllR
                 onDisable={() => disable(p.id)}
                 onUninstall={() => setPendingRemove({ id: p.id, name: p.name })}
                 busy={busy}
-                onRegisterDirtySave={registerDirtySave}
               />
             ))}
           </ul>
@@ -200,7 +178,6 @@ function PluginRow(props: {
   onDisable: () => void
   onUninstall: () => void
   busy: boolean
-  onRegisterDirtySave: (key: string, save: (() => Promise<void>) | null) => void
 }) {
   const { plugin: p, expanded } = props
   const bundled = props.bundled ?? p.bundled === true
@@ -209,8 +186,7 @@ function PluginRow(props: {
   const toggle = (
     <button className="app-plugins-row-toggle" onClick={props.onToggleExpand} aria-expanded={expanded}>
       <span className="app-plugins-name">{p.name}</span>
-      {bundled && <span className="app-plugins-badge">Bundled</span>}
-      <StatusBadge tone={status.intent.tone}>{status.intent.label}</StatusBadge>
+      {bundled && <StatusBadge tone="muted">Bundled</StatusBadge>}
       <span role="status" aria-live="polite">
         <StatusBadge tone={status.runtime.tone}>{status.runtime.label}</StatusBadge>
       </span>
@@ -224,16 +200,12 @@ function PluginRow(props: {
           <div className="app-plugins-row-head">
             {status.runtime.hint ? <HoverHint label={status.runtime.hint}>{toggle}</HoverHint> : toggle}
             <div className="app-plugins-row-actions">
-              <button
-                role="switch"
-                aria-checked={p.enabled}
-                aria-label={toggleLabel}
-                className={`app-plugins-switch${p.enabled ? ' app-plugins-switch-on' : ''}`}
+              <Switch
+                checked={p.enabled}
+                label={toggleLabel}
                 disabled={props.busy || (!p.enabled && !p.compatible)}
-                onClick={p.enabled ? props.onDisable : props.onEnable}
-              >
-                <span className="app-plugins-switch-knob" />
-              </button>
+                onChange={(next) => (next ? props.onEnable() : props.onDisable())}
+              />
               <button className="btn" onClick={props.onToggleExpand} aria-expanded={expanded}>
                 {expanded ? 'Hide settings' : 'Configure'}
               </button>
@@ -272,14 +244,14 @@ function PluginRow(props: {
             <p className="app-plugins-bundled-note">Ships with the app — disable to turn it off.</p>
           )}
 
-          {expanded && <PluginDetails plugin={p} modelList={props.modelList} onRegisterDirtySave={props.onRegisterDirtySave} />}
+          {expanded && <PluginDetails plugin={p} modelList={props.modelList} />}
         </div>
       </div>
     </li>
   )
 }
 
-function PluginDetails({ plugin, modelList, onRegisterDirtySave }: { plugin: AppPluginClientInfo; modelList: string[]; onRegisterDirtySave: (key: string, save: (() => Promise<void>) | null) => void }) {
+function PluginDetails({ plugin, modelList }: { plugin: AppPluginClientInfo; modelList: string[] }) {
   return (
     <div className="app-plugins-details">
       {/* key remounts PermissionsSection when the granted set changes, so its
@@ -287,23 +259,21 @@ function PluginDetails({ plugin, modelList, onRegisterDirtySave }: { plugin: App
       <PermissionsSection
         key={`${plugin.id}:${plugin.grantedPermissions.map((g) => g.permission).join(',')}`}
         plugin={plugin}
-        onRegisterDirtySave={onRegisterDirtySave}
       />
       {plugin.contributions.configuration.properties.length > 0 && (
-        <ConfigurationEditor key={`cfg:${plugin.id}`} plugin={plugin} modelList={modelList} onRegisterDirtySave={onRegisterDirtySave} />
+        <ConfigurationEditor key={`cfg:${plugin.id}`} plugin={plugin} modelList={modelList} />
       )}
       <ContributionsSection plugin={plugin} />
     </div>
   )
 }
 
-function ConfigurationEditor({ plugin, modelList, onRegisterDirtySave }: { plugin: AppPluginClientInfo; modelList: string[]; onRegisterDirtySave: (key: string, save: (() => Promise<void>) | null) => void }) {
+function ConfigurationEditor({ plugin, modelList }: { plugin: AppPluginClientInfo; modelList: string[] }) {
   const props = plugin.contributions.configuration.properties
   const [values, setValues] = useState<Record<string, unknown>>({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [dirty, setDirty] = useState(false)
 
   // Load current config (with defaults applied server-side) on mount.
   useEffect(() => {
@@ -321,37 +291,16 @@ function ConfigurationEditor({ plugin, modelList, onRegisterDirtySave }: { plugi
     return () => { alive = false }
   }, [plugin.id])
 
-  const set = (key: string, v: unknown) => { setValues((prev) => ({ ...prev, [key]: v })); setDirty(true) }
+  const set = (key: string, v: unknown) => { setValues((prev) => ({ ...prev, [key]: v })) }
 
   const save = async () => {
     setSaving(true); setError(null)
     try {
       await api.put(`/app-plugins/${encodeURIComponent(plugin.id)}/configuration`, { values })
-      setDirty(false)
     } catch (e) {
       setError((e as Error).message)
     } finally { setSaving(false) }
   }
-
-  // Stable ref so the registration effect doesn't re-run on every keystroke.
-  // Written in a layout effect, not during render: a render that never commits
-  // (concurrent rendering discards it) would otherwise leave the ref pointing
-  // at a closure from that dead render. Layout effects all run before passive
-  // effects in the same commit, so the registration useEffect below still sees
-  // the latest `save`. Mirrors the connectRef pattern in useWsHub.
-  const saveRef = useRef<(() => Promise<void>) | null>(null)
-  useLayoutEffect(() => {
-    saveRef.current = save
-  })
-
-  const regKey = `cfg:${plugin.id}`
-  useEffect(() => {
-    if (dirty && saveRef.current) {
-      onRegisterDirtySave(regKey, () => saveRef.current!())
-      return () => onRegisterDirtySave(regKey, null)
-    }
-    onRegisterDirtySave(regKey, null)
-  }, [dirty, regKey, onRegisterDirtySave])
 
   if (loading) return <div className="app-plugins-config"><h4>Settings</h4><p>Loading…</p></div>
   return (
@@ -420,10 +369,9 @@ function ConfigInput({ prop, value, onChange, modelList }: {
   }
 }
 
-function PermissionsSection({ plugin, onRegisterDirtySave }: { plugin: AppPluginClientInfo; onRegisterDirtySave: (key: string, save: (() => Promise<void>) | null) => void }) {
+function PermissionsSection({ plugin }: { plugin: AppPluginClientInfo }) {
   const [granted, setGranted] = useState<NormalisedPermission[]>(plugin.grantedPermissions)
   const [saving, setSaving] = useState(false)
-  const [dirty, setDirty] = useState(false)
 
   const declared = plugin.declaredPermissions
   const grantedSet = new Set(granted.map((g) => g.permission))
@@ -438,7 +386,6 @@ function PermissionsSection({ plugin, onRegisterDirtySave }: { plugin: AppPlugin
       const declared = plugin.declaredPermissions.find((d) => d.permission === perm)
       setGranted([...granted, { permission: perm, params: declared?.params ?? {} }])
     }
-    setDirty(true)
   }
 
   const save = async () => {
@@ -450,26 +397,8 @@ function PermissionsSection({ plugin, onRegisterDirtySave }: { plugin: AppPlugin
           : g.permission,
       )
       await api.put(`/app-plugins/${encodeURIComponent(plugin.id)}/permissions`, { granted: specs })
-      setDirty(false)
     } finally { setSaving(false) }
   }
-
-  // Stable ref so the registration effect doesn't re-run on every keystroke.
-  // Layout-effect assignment rather than a render-time write — see the
-  // ConfigEditor above for why.
-  const saveRef = useRef<(() => Promise<void>) | null>(null)
-  useLayoutEffect(() => {
-    saveRef.current = save
-  })
-
-  const regKey = `perms:${plugin.id}`
-  useEffect(() => {
-    if (dirty && saveRef.current) {
-      onRegisterDirtySave(regKey, () => saveRef.current!())
-      return () => onRegisterDirtySave(regKey, null)
-    }
-    onRegisterDirtySave(regKey, null)
-  }, [dirty, regKey, onRegisterDirtySave])
 
   return (
     <div className="app-plugins-perms">

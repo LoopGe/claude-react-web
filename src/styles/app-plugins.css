@@ -7,6 +7,40 @@
 /* The tab itself renders as settings-groups (AppPluginsTab), so only the
    install rows / plugin rows / details keep rules here. */
 
+/* Plugin Center is the app's plugin page, not a settings-sized dialog: a
+   960px surface with the same chrome/animation as the global modal. */
+.plugin-center-page {
+  width: min(960px, 94vw);
+  max-height: 88vh;
+}
+.plugin-center-header {
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+.plugin-center-heading h3 {
+  margin: 0;
+}
+.plugin-center-heading p {
+  margin: var(--space-1) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.plugin-center-header-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+.plugin-center-close {
+  padding: 2px 10px;
+}
+@media (max-width: 720px) {
+  .plugin-center-header {
+    flex-wrap: wrap;
+  }
+}
+
 .app-plugins-install {
   display: flex;
   gap: var(--space-2);
@@ -70,50 +104,10 @@
   font-size: var(--fs-sm);
   line-height: 1.5;
 }
-.app-plugins-badge {
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev-2);
-  color: var(--fg-muted);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-}
 .app-plugins-bundled-note {
   margin: var(--space-1-5) 0 0;
   color: var(--fg-muted);
   font-size: var(--fs-xs);
-}
-.app-plugins-switch {
-  position: relative;
-  width: 36px;
-  height: 20px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--bg-elev-2);
-  cursor: pointer;
-  transition: background 120ms ease;
-}
-.app-plugins-switch:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-.app-plugins-switch-on {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.app-plugins-switch-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: var(--radius-circle);
-  background: var(--fg);
-  transition: left 120ms ease;
-}
-.app-plugins-switch-on .app-plugins-switch-knob {
-  left: 18px;
 }
 .app-plugins-row-head {
   display: flex;

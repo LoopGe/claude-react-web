@@ -117,7 +117,7 @@ const CommandPalette = lazy(() => import('./components/CommandPalette').then((m)
 const ResumeSessionDialog = lazy(() => import('./components/session-list/ResumeSessionDialog').then((m) => ({ default: m.ResumeSessionDialog })))
 const ShortcutHelp = lazy(() => import('./components/ShortcutHelp').then((m) => ({ default: m.ShortcutHelp })))
 const GlobalSettingsModal = lazy(() => import('./components/GlobalSettingsModal').then((m) => ({ default: m.GlobalSettingsModal })))
-const PluginCenterModal = lazy(() => import('./components/PluginCenter/PluginCenterModal').then((m) => ({ default: m.PluginCenterModal })))
+const PluginCenterPage = lazy(() => import('./components/PluginCenter/PluginCenterPage').then((m) => ({ default: m.PluginCenterPage })))
 const UpdateDialog = lazy(() => import('./components/UpdateDialog').then((m) => ({ default: m.UpdateDialog })))
 const SetupPage = lazy(() => import('./components/SetupPage').then((m) => ({ default: m.SetupPage })))
 const SnippetsManagerDialog = lazy(() => import('./components/SnippetsManagerDialog').then((m) => ({ default: m.SnippetsManagerDialog })))
@@ -5846,7 +5846,7 @@ export function App() {
 
       {pluginCenterPresence.shouldRender && (
         <Suspense fallback={null}>
-          <PluginCenterModal
+          <PluginCenterPage
             open={pluginCenterOpen}
             onClose={() => setPluginCenterOpen(false)}
           />
