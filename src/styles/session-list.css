@@ -14,26 +14,41 @@
   flex-direction: column;
   gap: var(--space-2);
 }
+/* Sidebar top actions (New / Plugins) are quiet navigation rows — icon +
+   label, left aligned, no fill and no border. Only a hover wash marks them
+   as interactive, so they read as list entries rather than competing
+   buttons. */
+.sidebar-action-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    outline-color var(--motion-duration-fast) var(--motion-ease-standard),
+    transform var(--motion-duration-instant) var(--motion-ease-standard);
+}
+.sidebar-action-btn:hover:not(:disabled) { background: var(--btn-hover-bg); }
+.sidebar-action-btn:active:not(:disabled) { transform: scale(var(--motion-scale-press)); }
+.sidebar-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.sidebar-action-btn > svg { flex: none; }
 /* The "New session" button doubles as a drop target for folders dragged
-   from the OS file manager. Dashed outline + slight scale makes the
-   affordance obvious while the drag is in progress. */
+   from the OS file manager. Dashed outline makes the affordance obvious
+   while the drag is in progress. */
 .new-session-btn {
-  transition: outline-color var(--motion-duration-fast) var(--motion-ease-standard), background-color var(--motion-duration-fast) var(--motion-ease-standard);
   outline: 2px dashed transparent;
   outline-offset: 2px;
 }
 .new-session-btn.drop-target {
   outline-color: var(--accent);
-}
-/* Plugin Center entry sits directly under the New button. It is a full-width
-   secondary action so it stays in the sidebar's primary control stack instead
-   of competing with the accent New button. */
-.plugin-center-entry {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-1-5);
 }
 
 /* ── Session section (grouped sidebar view) ── */

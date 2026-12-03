@@ -108,6 +108,7 @@ import {
   Square,
   SquareCheck,
   SquareDot,
+  SquarePen,
   SquareTerminal,
   Sun,
   Trash2,
@@ -203,6 +204,7 @@ export const IconZap = L(Zap)
 export const IconGauge = L(Gauge)
 export const IconLayers = L(Layers)
 export const IconPencil = L(Pencil)
+export const IconSquarePen = L(SquarePen)
 export const IconBot = L(Bot)
 export const IconClipboard = L(Clipboard)
 export const IconWorkflow = L(Workflow)

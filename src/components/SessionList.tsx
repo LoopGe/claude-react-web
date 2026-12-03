@@ -1,4 +1,4 @@
-// Left sidebar: "+ New" create-menu button on top, full-height session list
+// Left sidebar: "New" create-menu button on top, full-height session list
 // below. The new-session form lives inside a modal (<NewSessionDialog />) so
 // the sidebar can dedicate its vertical space to listing sessions.
 
@@ -23,7 +23,7 @@ import { HoverValue } from './HoverPopover'
 import type { ConfirmRequest, PromptRequest } from '../hooks/useDialogHosts'
 import { ContextMenu } from './ContextMenu'
 import type { SessionDeleteHandler } from './session-delete-menu'
-import { IconChevronRight, IconChevronDown, IconSquare, IconLayers } from './icons/ToolIcons'
+import { IconChevronRight, IconChevronDown, IconSquare, IconLayers, IconSquarePen } from './icons/ToolIcons'
 import { Skeleton } from './Skeleton'
 import { Virtuoso } from 'react-virtuoso'
 import { useExitPresence } from '../hooks/useExitPresence'
@@ -284,7 +284,7 @@ export const SessionList = memo(function SessionList({
   /** Active right-click menu. `id` tells us which session it targets. */
   const t = useT('nav')
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
-  /** When the user drags a folder onto the "+ New" button we
+  /** When the user drags a folder onto the "New" button we
    *  pre-fill the dialog's cwd here and open it. `undefined` means
    *  "use defaults" (the dialog behaves as before). */
   const [prefilledCwd, setPrefilledCwd] = useState<string | undefined>(undefined)
@@ -590,8 +590,7 @@ export const SessionList = memo(function SessionList({
               default item creates immediately, and New group… opens the name
               prompt. Folder drops always open the pre-filled dialog. */}
           <CreateMenuButton
-            className={`btn btn-primary new-session-btn ${dropZoneActive ? 'drop-target' : ''}`}
-            style={{ width: '100%' }}
+            className={`sidebar-action-btn new-session-btn ${dropZoneActive ? 'drop-target' : ''}`}
             onNewSession={() => setShowDialog(true)}
             onNewDefaultSession={onNewDefaultSession}
             onCreateGroup={onCreateGroup}
@@ -609,6 +608,7 @@ export const SessionList = memo(function SessionList({
             onDragLeave={() => setDropZoneActive(false)}
             onDrop={(e) => void handleFolderDrop(e)}
           >
+            <IconSquarePen size={16} />
             {t('newButton.label')}
           </CreateMenuButton>
         </HoverHint>
@@ -616,7 +616,7 @@ export const SessionList = memo(function SessionList({
           <HoverHint label={t('plugins.hint')} side="bottom" align="start">
             <button
               type="button"
-              className="btn plugin-center-entry"
+              className="sidebar-action-btn"
               onClick={onOpenPluginCenter}
             >
               <IconLayers size={16} />
@@ -777,7 +777,7 @@ export const SessionList = memo(function SessionList({
                     // Group management (rename / delete / reorder) lives in
                     // this right-click menu — it used to be reachable from the
                     // group pills too, but the pills are gone (creating a group
-                    // is the "+ New" menu; activating is this header).
+                    // is the "New" menu; activating is this header).
                     onContextMenu={(e) => {
                       e.preventDefault()
                       setGroupMenuTarget(sec.group.id)

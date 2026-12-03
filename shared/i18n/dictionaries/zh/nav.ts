@@ -10,7 +10,7 @@ export const zh = {
   'strip.allSessions': '全部会话',
   'strip.create': '新建',
 
-  'newButton.label': '+ 新建',
+  'newButton.label': '新建',
   'newButton.hint': '新建会话、默认会话或分组 · 把文件夹拖到这里可预填工作目录 · Alt+N 打开新建会话',
   'newButton.title': '新建会话、默认会话或分组',
 

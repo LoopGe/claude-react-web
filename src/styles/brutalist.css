@@ -33,6 +33,7 @@
 
 /* ── 2. Display type (chrome labels; prose untouched) ────────────── */
 [data-skin="brutalist"] .btn,
+[data-skin="brutalist"] .sidebar-action-btn,
 [data-skin="brutalist"] .chat-panel-mode-badge,
 [data-skin="brutalist"] .chat-panel-model-badge,
 [data-skin="brutalist"] .chat-panel-fast-badge,

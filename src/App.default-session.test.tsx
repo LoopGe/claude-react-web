@@ -293,7 +293,7 @@ describe('effective default provider on non-dialog create paths', () => {
     renderApp()
     emitSnapshot([])
 
-    fireEvent.click(await screen.findByRole('button', { name: '+ New' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New' }))
     fireEvent.click(await screen.findByText('New Session (Default)'))
 
     await waitFor(() => expect(h.create).toHaveBeenCalledOnce())
@@ -303,7 +303,7 @@ describe('effective default provider on non-dialog create paths', () => {
 
 describe('default session creation from the sidebar', () => {
   async function clickDefaultCreate() {
-    fireEvent.click(await screen.findByRole('button', { name: '+ New' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New' }))
     fireEvent.click(await screen.findByText('New Session (Default)'))
   }
 
@@ -342,7 +342,7 @@ describe('default session creation from the sidebar', () => {
   it('waits for the in-flight config refresh before using sidebar defaults', async () => {
     renderApp()
     emitSnapshot([])
-    await screen.findByRole('button', { name: '+ New' })
+    await screen.findByRole('button', { name: 'New' })
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     h.fetchConfig.mockImplementation(async () => {
@@ -483,7 +483,7 @@ describe('default session creation from the sidebar', () => {
     ])
     await clickSessionCard('ungrouped-existing')
     await screen.findByTestId('chat-panel')
-    fireEvent.click(screen.getByRole('button', { name: '+ New' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New' }))
     fireEvent.click(screen.getByText('New session…', { exact: true }))
 
     fireEvent.click(await screen.findByRole('button', { name: 'Submit grouped session' }))
@@ -498,7 +498,7 @@ describe('default session creation from the sidebar', () => {
     emitSnapshot([session('ungrouped-existing', { provider: 'claude' })])
     await clickSessionCard('ungrouped-existing')
     await screen.findByTestId('chat-panel')
-    fireEvent.click(screen.getByRole('button', { name: '+ New' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New' }))
     fireEvent.click(screen.getByText('New session…', { exact: true }))
 
     fireEvent.click(await screen.findByRole('button', { name: 'Submit new-group session' }))
@@ -782,7 +782,7 @@ describe('new session in group from the group context menu', () => {
 
     // A plain open falls back to the ACTIVE group (Alpha) — the cancelled
     // menu pick must not leak into the next dialog.
-    fireEvent.click(screen.getByRole('button', { name: '+ New' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New' }))
     fireEvent.click(screen.getByText('New session…', { exact: true }))
     const dialog = await screen.findByRole('dialog', { name: 'New session dialog' })
     expect(dialog.getAttribute('data-initial-group-id')).toBe('a')

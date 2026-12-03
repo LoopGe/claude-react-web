@@ -10,7 +10,7 @@ export const en = {
   'strip.allSessions': 'All sessions',
   'strip.create': 'Create',
 
-  'newButton.label': '+ New',
+  'newButton.label': 'New',
   'newButton.hint':
     'New session, default session, or group · drop a folder here to prefill cwd · Alt+N opens New session',
   'newButton.title': 'New session, default session, or group',
