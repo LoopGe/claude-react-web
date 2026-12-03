@@ -37,6 +37,18 @@ const MEMORY_MAX_LINES = 200
 const INDEX_MAX_BYTES = 25000
 const INDEX_MAX_LINES = 200
 
+/** Body-only excerpt from the head read (frontmatter stripped, ≤1024 chars).
+ *  The recall prefilter scores this; nothing injects it into the model. */
+function bodyExcerpt(content: string): string {
+  let body = content
+  if (body.startsWith('---')) {
+    const afterOpen = body.indexOf('\n')
+    const close = afterOpen === -1 ? -1 : body.indexOf('\n---', afterOpen)
+    if (close !== -1) body = body.slice(close + 4)
+  }
+  return body.trim().slice(0, 1024)
+}
+
 /** Candidate enumeration reads only a head of each file: the frontmatter sits
  *  at the top, and the scan runs on every main turn — a multi-MB body must not
  *  be read just to parse description/type. 8 KiB is far above any realistic
@@ -253,6 +265,7 @@ async function collectCandidates(root: string, current: string, out: MemoryCandi
         mtimeMs: st.mtimeMs,
         description: fm.description,
         memoryType: fm.memoryType,
+        excerpt: bodyExcerpt(head.content),
       })
     } catch (err) {
       log.debug(`candidate read skipped: ${full}: ${errMessage(err)}`)

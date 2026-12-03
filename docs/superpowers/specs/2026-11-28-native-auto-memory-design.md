@@ -249,6 +249,28 @@ settings:
   rows open a read-only preview modal. The list re-reads after every settings
   write; model-written files appear on the next manual open/refresh.
 
+### D4. Deterministic recall prefilter (added 2026-12-03)
+
+The aux selector is an LLM call whose input grows linearly with the store. Above
+the pool size, a deterministic lexical pass narrows the candidate list BEFORE the
+selector, so cost and selector confusion stay bounded without giving up exact
+matches:
+
+- `memory-prefilter.ts`: `tokenizeMemoryQuery` (NFKC + lowercase; latin/digit runs
+  ≥2 chars; CJK runs → character bigrams, single char → unigram; dedup, cap 32
+  terms) and `prefilterCandidates` (idf-weighted lexical score over
+  filename ×3 / description ×2 / excerpt ×1, per-term count capped at 3;
+  score desc → filename asc → original order; top `PREFILTER_POOL = 20`).
+- At or below 20 candidates the SAME array is returned, so small stores (and their
+  aux request bytes) are unchanged. With >20, all-zero scores fail open to the
+  full list — no new recall blind spot.
+- `MemoryCandidate.excerpt` comes from the already-read 8 KiB frontmatter head
+  (`bodyExcerpt`: strip frontmatter, trim, ≤1024 chars) — no extra I/O.
+- Wiring: `runMemoryRecall` applies it after `excludeCandidates` and before
+  `selectMemories`; the filename→candidate map and the `memory/recall` frame are
+  unchanged. Log line `recall prefilter kept N/M` is the tuning signal; the pool is
+  a constant, not a settings key.
+
 ### E. Dream orchestrator (SERVER-LEVEL background, §4.3-4)
 
 User decision: server-level background orchestration (project-level, CLI-like).

@@ -30,9 +30,11 @@ function candidate(filename: string, overrides: Partial<MemoryCandidate> = {}): 
     dir: '/mem',
     filename,
     path: `/mem/${filename}`,
+    bytes: 0,
     mtimeMs: 1000,
     description: null,
     memoryType: null,
+    excerpt: '',
     ...overrides,
   }
 }

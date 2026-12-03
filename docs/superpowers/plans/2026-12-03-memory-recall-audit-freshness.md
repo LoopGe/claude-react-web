@@ -271,7 +271,7 @@ export function prefilterCandidates(query: string, candidates: MemoryCandidate[]
 - `idf = log(1 + N / df)`（N = 候选数，df = 含该 term 的候选数），无 df=0 项。
 - `score = Σ idf(term) × weight × min(count, 3)`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**（8 条，见 `memory-prefilter.test.ts`）
 
 ```ts
 it('passes candidates through untouched at or below the pool size', ...)
@@ -282,12 +282,12 @@ it('is deterministic: same input, same order', ...)
 it('caps the aux selector input at PREFILTER_POOL', ...)
 ```
 
-- [ ] **Step 2: 实现预筛模块**
+- [x] **Step 2: 实现预筛模块**
 
 - 不引入依赖；不读 fs；不调用 aux。
 - 空 query / 全空白 → 原样返回（不要因为分词为空把候选清零）。
 
-- [ ] **Step 3: 接线**
+- [x] **Step 3: 接线**（`native-session.ts` 在 `excludeCandidates` 后取 `pool`）
 
 ```ts
 const eligible = excludeCandidates(candidates, this.recallState, this.opts.readState.readPaths())
@@ -298,17 +298,17 @@ if (eligible.length > PREFILTER_POOL) {
 const selected = await selectMemories({...}, queryText, pool, AbortSignal.timeout(RECALL_DEADLINE_MS))
 ```
 
-- [ ] **Step 4: 观测与调参**
+- [x] **Step 4: 观测与调参**
 
 - 日志字段固定为 `kept=N/M`，供后续统计；不改 `memory/recall` 帧。
 - `PREFILTER_POOL = 20` 是先验常量；若线上出现"应召回未召回"，先看日志 `kept=0/M`（fail-open 路径）与 `M` 的分布，再决定是否提到 30，不引入新配置键。
 
-- [ ] **Step 5: e2e 保真**
+- [x] **Step 5: e2e 保真**（新增 `recall lexical prefilter`，25 泛化 + `needle.md`）
 
 - `e2e-memory.test.ts` 追加一条：造 25 个记忆文件，query 精确命中其中一个 → aux 请求体里只出现 ≤20 条且包含该文件；最终 supplement 含该文件内容。
 - 既有 7 条 e2e 不改语义（小库路径）。
 
-- [ ] **Step 6: 运行**
+- [x] **Step 6: 运行**（`memory-prefilter` 8 passed；`memory.test` + e2e-memory 40 passed；`native-session` + e2e-memory 307 passed）
 
 ```bash
 npx vitest run server/providers/native/memory-prefilter.test.ts server/providers/native/memory.test.ts server/providers/native/e2e-memory.test.ts

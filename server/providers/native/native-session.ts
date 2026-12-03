@@ -132,6 +132,7 @@ import {
   RECALL_DEADLINE_MS,
   type RecallState,
 } from './memory.js'
+import { prefilterCandidates, PREFILTER_POOL } from './memory-prefilter.js'
 import { startDreamRun as startDreamRunCore, runDreamTrigger, type DreamRunHandle } from './dream.js'
 import { isQuestionResult } from '../../../shared/question-result.js'
 import { isBypassImmuneInteractiveTool } from '../../../shared/interactive-tools.js'
@@ -4153,6 +4154,13 @@ export class NativeSession implements NativeSessionCore {
       const candidates = await this.opts.ports.autoMemory.listCandidates(dirs)
       const eligible = excludeCandidates(candidates, this.recallState, this.opts.readState.readPaths())
       if (eligible.length === 0) return
+      // Deterministic lexical narrowing BEFORE the aux selector: a large store
+      // would otherwise bury an exact-match file in a long list. The selector
+      // still ranks the survivors; the prefilter never picks the recall set.
+      const pool = prefilterCandidates(queryText, eligible)
+      if (eligible.length > PREFILTER_POOL) {
+        log.debug(`[${this.opts.id}] recall prefilter kept ${pool.length}/${eligible.length}`)
+      }
       const selected = await selectMemories(
         {
           auxLlm: this.opts.ports.auxLlm,
@@ -4164,7 +4172,7 @@ export class NativeSession implements NativeSessionCore {
           credentials: this.opts.credentials,
         },
         queryText,
-        eligible,
+        pool,
         AbortSignal.timeout(RECALL_DEADLINE_MS),
       )
       if (selected.length === 0) return

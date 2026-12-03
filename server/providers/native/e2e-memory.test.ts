@@ -22,6 +22,7 @@ import { ProviderRegistry } from '../registry.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
 import { createAutoMemoryPort, claudeProjectSlug } from '../native-host-auto-memory.js'
+import { PREFILTER_POOL } from './memory-prefilter.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
 import { nativeSessionLogPath } from './session-log/paths.js'
 import { neutralEventsOf } from './session-log/neutral-read.js'
@@ -96,6 +97,8 @@ interface Fixture {
   dreamScripts: CanonicalEvent[][]
   dreamFailures: number
   recallSelection: string[]
+  /** userContent of every recall-selector call (prefilter observability). */
+  recallQueries: string[]
   requests: Array<{ system: string; messages: Array<{ role: string; content: unknown }> }>
 }
 
@@ -151,7 +154,7 @@ async function makeFixture(): Promise<Fixture> {
     sm: null as unknown as SessionManager,
     provider: null as unknown as NativeProvider,
     project, stateDir, configDir, ownDir, claudeDir,
-    scripts: [], dreamScripts: [], dreamFailures: 0, recallSelection: [],
+    scripts: [], dreamScripts: [], dreamFailures: 0, recallSelection: [], recallQueries: [],
     requests: [],
   }
   // Only the network edge is mocked. The recall selector returns the test's
@@ -160,6 +163,8 @@ async function makeFixture(): Promise<Fixture> {
   const auxLlm: NativeAuxLlmPort = {
     call: async (req) => {
       if (req.caller === 'memory_recall_select') {
+        const content = req.userContent
+        fx.recallQueries.push(typeof content === 'string' ? content : JSON.stringify(content ?? ''))
         return JSON.stringify({ selected_memories: fx.recallSelection })
       }
       if (req.caller === 'session-title') return 'Memory E2E Title'
@@ -644,4 +649,36 @@ describe('read-only memory audit through the real manager', () => {
     // shape reaching the core is a 400, never a probe outside the root.
     await expect(fx.sm.readMemoryFile(id, 'own', '../escape.md')).rejects.toBeInstanceOf(HttpError)
   }, 20000)
+})
+
+describe('recall lexical prefilter', () => {
+  it('narrows a 25-file store to the pool and still recalls the exact match', async () => {
+    const fx = await makeFixture()
+    const id = await createSession(fx)
+    await mkdir(fx.ownDir, { recursive: true })
+    for (let i = 0; i < 25; i++) {
+      await writeFile(
+        join(fx.ownDir, `topic-${String(i).padStart(2, '0')}.md`),
+        `---\ndescription: Generic note ${i}\nmetadata:\n  type: reference\n---\nGeneric body ${i}\n`,
+      )
+    }
+    await writeFile(
+      join(fx.ownDir, 'needle.md'),
+      '---\ndescription: Rate limit policy\nmetadata:\n  type: user\n---\n' +
+        'When the rate limit hit fails, back off before retrying.\n',
+    )
+    fx.recallSelection = ['needle.md']
+    const ch = channel(fx.sm, id)
+    fx.scripts.push(textTurn('handled'))
+    await sendTurn(fx, id, ch.frames, 'why did the rate limit hit fail')
+
+    // The selector saw at most the pool, and the exact-match file survived the
+    // lexical narrowing (it must reach the selector, then be recalled).
+    const query = fx.recallQueries.at(-1)!
+    const listed = query.split('\n').filter((line) => line.startsWith('- '))
+    expect(listed.length).toBeLessThanOrEqual(PREFILTER_POOL)
+    expect(query).toContain('- needle.md')
+    expect(supplementTexts(coreOf(fx.sm, id)).some((t) => t.includes('back off before retrying'))).toBe(true)
+    ch.unsubscribe()
+  }, 30000)
 })

@@ -191,6 +191,10 @@ export interface MemoryCandidate {
   mtimeMs: number
   description: string | null
   memoryType: 'user' | 'feedback' | 'project' | 'reference' | null
+  /** Bounded body excerpt (≤1024 chars, frontmatter stripped) sliced from the
+   *  head read the scan already performs — the lexical recall prefilter's body
+   *  signal. Recall itself never injects this; it reads the file. */
+  excerpt: string
 }
 
 /** Host-side auto-memory store access: directory resolution, candidate
