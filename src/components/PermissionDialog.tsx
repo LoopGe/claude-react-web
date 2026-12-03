@@ -81,7 +81,7 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
   // swallows while busy (click also re-guards).
   const handleEscape = () => click({ behavior: 'deny' })
 
-  const headline = request.title ?? `Claude wants to use ${request.toolName}`
+  const headline = request.title ?? `The assistant wants to use ${request.toolName}`
 
   const measureSectionHeight = useCallback(() => {
     const section = sectionRef.current

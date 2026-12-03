@@ -5573,7 +5573,7 @@ export function App() {
               <p>
                 {sessions.length > 0
                   ? 'Pick a session from the sidebar, resume one from history, or start fresh.'
-                  : `Start a conversation with Claude in this workspace. You can keep up to ${maxOpen} session${maxOpen === 1 ? '' : 's'} open at once.`}
+                  : `Start a conversation in this workspace. You can keep up to ${maxOpen} session${maxOpen === 1 ? '' : 's'} open at once.`}
               </p>
               <div className="app-empty-state-actions">
                 <button

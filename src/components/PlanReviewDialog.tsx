@@ -152,11 +152,11 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
           </>
         ) : (
           <>
-            <div className="perm-feedback-title">What should Claude change?</div>
+            <div className="perm-feedback-title">What should the assistant change?</div>
             <textarea
               ref={feedbackRef}
               className="perm-feedback-input"
-              placeholder="Tell Claude what to change (optional)"
+              placeholder="Tell the assistant what to change (optional)"
               value={feedback}
               onChange={(e) => setFeedback(e.target.value)}
               disabled={busy}
@@ -165,7 +165,7 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
             />
             <div style={{ display: 'flex', gap: 8 }}>
               <HoverHint
-                label="Send this feedback — Claude keeps planning in this turn"
+                label="Send this feedback — the assistant keeps planning in this turn"
                 side="top"
               >
                 <button

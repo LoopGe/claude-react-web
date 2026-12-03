@@ -88,7 +88,7 @@ export const en = {
   // ── Step 4: notifications ──
   'notifications.label': 'Desktop Notifications',
   'notifications.hint':
-    'Get notified when Claude finishes a turn while this tab is in the background.',
+    'Get notified when the assistant finishes a turn while this tab is in the background.',
   'notifications.blocked':
     "Notifications are blocked. Enable them in your browser's site settings, then reload.",
   'notifications.toggleAria': 'Toggle desktop notifications',
@@ -121,7 +121,7 @@ export const en = {
   // ── Last step ──
   'finish.label': "You're all set",
   'finish.hintPrefix':
-    'Create your first session to start chatting with Claude. You can drop a folder onto the',
+    'Create your first session to start chatting. You can drop a folder onto the',
   'finish.newSessionRef': '+ New session',
   'finish.hintMiddle': 'button later to pre-fill the working directory, or press',
   'finish.hintSuffix': 'anytime.',

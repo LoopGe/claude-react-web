@@ -46,7 +46,7 @@ export const zh = {
   'panel.memory.desc': '本会话的自动记忆目录与后台整合设置。',
   'panel.memory.autoTitle': '自动记忆',
   'panel.memory.autoHint':
-    '允许 Claude 读写本项目的自动记忆目录；被回忆起来的记忆会出现在转录中。',
+    '允许助手读写本项目的自动记忆目录；被回忆起来的记忆会出现在转录中。',
   'panel.memory.notSetProject': '未设置（跟随项目默认）。',
   'panel.memory.notSetServer': '未设置（跟随服务端默认）。',
   'panel.memory.isEnabled': '已启用。',

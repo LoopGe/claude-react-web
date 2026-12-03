@@ -70,7 +70,7 @@ export const zh = {
 
   // ── 第 4 步：通知 ──
   'notifications.label': '桌面通知',
-  'notifications.hint': '当本标签页处于后台、Claude 完成一轮对话时通知你。',
+  'notifications.hint': '当本标签页处于后台、助手完成一轮回复时通知你。',
   'notifications.blocked': '通知已被阻止。请在浏览器的站点设置中允许通知，然后重新加载。',
   'notifications.toggleAria': '开关桌面通知',
   'notifications.enabled': '已开启',
@@ -99,7 +99,7 @@ export const zh = {
 
   // ── 最后一步 ──
   'finish.label': '一切就绪',
-  'finish.hintPrefix': '创建第一个会话即可开始与 Claude 对话。之后可以把文件夹拖到',
+  'finish.hintPrefix': '创建第一个会话即可开始对话。之后可以把文件夹拖到',
   'finish.newSessionRef': '+ 新建会话',
   'finish.hintMiddle': '按钮上预填工作目录，或随时按',
   'finish.hintSuffix': '。',

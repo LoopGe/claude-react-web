@@ -56,7 +56,7 @@ export const en = {
   'panel.memory.desc': 'Auto-memory directory and background consolidation for this session.',
   'panel.memory.autoTitle': 'Auto-memory',
   'panel.memory.autoHint':
-    "Lets Claude read from and write to this project's auto-memory directory; recalled memories appear in the transcript.",
+    "Lets the assistant read from and write to this project's auto-memory directory; recalled memories appear in the transcript.",
   'panel.memory.notSetProject': 'Not set (following project default).',
   'panel.memory.notSetServer': 'Not set (following server default).',
   'panel.memory.isEnabled': 'Enabled.',
