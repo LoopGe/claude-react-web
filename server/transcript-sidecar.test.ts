@@ -70,6 +70,21 @@ function assistantMsg(uuid: string): Record<string, unknown> {
   return { type: 'assistant', uuid, session_id: 'sid-1', message: { role: 'assistant', content: [] } }
 }
 
+function toolResultMsg(
+  uuid: string,
+  toolUseId: string,
+  content: unknown,
+  parentToolUseId: string | null = null,
+): Record<string, unknown> {
+  return {
+    type: 'user',
+    uuid,
+    session_id: 'sid-1',
+    parent_tool_use_id: parentToolUseId,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content, is_error: false }] },
+  }
+}
+
 const MULTI_BLOCK_MSG_ID = 'msg_d7f04e09-b02a-97de-a134-bf4a2267a72c'
 const DERIVED_UUID_PREFIX = '00bf9e30-3506-44fd-b02c-'
 /** The CLI splits an assistant message with more than one content block into
@@ -248,6 +263,28 @@ describe('foldSidecarRows', () => {
     })))
     expect(folded.map((r) => r.evicted)).toEqual([undefined, undefined, undefined])
   })
+  it('tombstones a tool_result twin appended under the `<uuid>:<tool_use_id>` shape', () => {
+    // The legacy JSONL names a tool result by its SDK uuid; the native log
+    // appends the call id (`u:call_x`, the live frame identity). The uuid-only
+    // back-fill re-appended the native copy at the tail — 380 duplicates in
+    // the reported session, filling the newest page with orphan tool results.
+    const base = "5136b5ac-5f58-4449-8d0c-d3e2ebd0c60e"
+    const folded = foldSidecarRows([
+      { seq: 4, uuid: base, type: 'user', msg: toolResultMsg(base, 'call_x', 'Agreements\nDoNotStarveTogether', 'call_x') },
+      { seq: 1402, uuid: `${base}:call_x`, type: 'user', msg: toolResultMsg(`${base}:call_x`, 'call_x', [{ type: 'text', text: 'Agreements\nDoNotStarveTogether' }]) },
+    ])
+    expect(folded.map((r) => r.evicted)).toEqual([undefined, true])
+    // The tombstoned twin's uuid must resolve to the surviving row.
+    expect(folded[1]?.aliasToSeq).toBe(4)
+  })
+  it('keeps a tool_result twin whose content differs (never drop a real update)', () => {
+    const base = 'u-base'
+    const folded = foldSidecarRows([
+      { seq: 4, uuid: base, type: 'user', msg: toolResultMsg(base, 'call_x', 'partial', 'call_x') },
+      { seq: 9, uuid: `${base}:call_x`, type: 'user', msg: toolResultMsg(`${base}:call_x`, 'call_x', 'complete output') },
+    ])
+    expect(folded.map((r) => r.evicted)).toEqual([undefined, undefined])
+  })
   it('removes a retracted message’s whole-message copy along with its tombstoned frames', () => {
     // The retraction tombstoned the three derived-uuid frames; the old
     // reconcile then appended the whole-message line. The copy must go too, or
@@ -373,6 +410,29 @@ describe('backfillFromEntries (sidecar catch-up)', () => {
     // Settle the fire-and-forget sidecar writes before afterEach's rm (see the
     // drain note above).
     await drain(t.sidecar)
+  })
+  it('skips a disk tool_result whose `<uuid>:<tool_use_id>` twin is already recorded', () => {
+    const t = stubHolder()
+    const base = 'u-base'
+    // Disk copy: base uuid (the legacy JSONL identity), parent = call id.
+    expect(backfillFromEntries(t, [toolResultMsg(base, 'call_x', 'ok', 'call_x')])).toBe(1)
+    // Provider-log copy: the same result under the live-frame identity.
+    const appended = backfillFromEntries(t, [
+      toolResultMsg(`${base}:call_x`, 'call_x', [{ type: 'text', text: 'ok' }]),
+    ])
+    expect(appended).toBe(0)
+    expect(t.store.headSeq).toBe(1)
+    // The skipped uuid still resolves for uuid-anchored reads.
+    expect(t.store.seqOf(`${base}:call_x`)).toBe(0)
+  })
+  it('skips a disk tool_result whose base-uuid twin is already recorded under the suffix shape', () => {
+    const t = stubHolder()
+    const base = 'u-base'
+    expect(backfillFromEntries(t, [
+      toolResultMsg(`${base}:call_x`, 'call_x', [{ type: 'text', text: 'ok' }]),
+    ])).toBe(1)
+    expect(backfillFromEntries(t, [toolResultMsg(base, 'call_x', 'ok', 'call_x')])).toBe(0)
+    expect(t.store.seqOf(base)).toBe(0)
   })
   it('skips a disk row for a multi-block assistant message already recorded per frame', () => {
     const t = stubHolder()
@@ -564,6 +624,23 @@ describe('sidecar v2 batch commits / fold / crash recovery (spec §8.2/§9)', ()
     expect(folded.hasCommittedGeneration).toBe(true)
     const wholeEntry = folded.entries.find((e) => e.seq === 3)
     expect(wholeEntry?.evicted).toBe(true)
+  })
+
+  it('heals a tool_result twin appended after the latest committed generation', () => {
+    const base = 'u-base'
+    const g0 = [{
+      v: 2, batchId: 'g0', seq: 0, occurrenceId: `uuid:${base}:user`, source: 'provider', aliases: [],
+      uuid: base, type: 'user', msg: toolResultMsg(base, 'call_x', 'ok', 'call_x'),
+    }]
+    const twin = {
+      seq: 1, uuid: `${base}:call_x`, type: 'user',
+      msg: toolResultMsg(`${base}:call_x`, 'call_x', [{ type: 'text', text: 'ok' }]),
+    }
+    const folded = foldSidecarRowsV2([...g0, genCommit('g0', 0, g0), twin])
+    expect(folded.hasCommittedGeneration).toBe(true)
+    const entry = folded.entries.find((e) => e.seq === 1)
+    expect(entry?.evicted).toBe(true)
+    expect(entry?.aliasToSeq).toBe(0)
   })
 
   it('T7b: input-only v2 batches (no message rows) still fall back to v1', () => {
