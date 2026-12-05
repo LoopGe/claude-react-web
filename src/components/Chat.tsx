@@ -127,6 +127,7 @@ import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
 import { ErrorBoundary } from './ErrorBoundary'
 import { PluginPanelHost } from '../app-plugins/PluginPanelHost'
+import { usePluginPanelServices } from '../app-plugins/usePluginPanelServices'
 import { PluginSurfaceBoundary } from '../app-plugins/PluginSurfaceBoundary'
 import { useSessionCatalog } from '../hooks/useSessionCatalog'
 import { useExitPresence, usePresenceValue } from '../hooks/useExitPresence'
@@ -553,6 +554,9 @@ export const Chat = memo(function Chat({
     : undefined
   const [settingsEverOpened, setSettingsEverOpened] = useState(false)
   if (settingsOpen && !settingsEverOpened) setSettingsEverOpened(true)
+  // Host services for runtime-v2 client panels (app toasts + pushed Git
+  // snapshots). Stable per session; a panel that never opens costs nothing.
+  const pluginPanelServices = usePluginPanelServices(session.id)
   // Terminal keep-alive latch (same pattern as settings): the overlay chrome +
   // xterm body mount once on first open and stay mounted for this Chat's life,
   // hidden via the union when closed. The channel subscription is gated on the
@@ -2947,6 +2951,7 @@ export const Chat = memo(function Chat({
               sessionId={session.id}
               cwd={session.cwd}
               onClose={() => onClosePluginPanel?.()}
+              services={pluginPanelServices}
             />
           </PluginSurfaceBoundary>
         )}

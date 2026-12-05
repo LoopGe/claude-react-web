@@ -9,6 +9,21 @@
 // the plugin forgot to clean up.
 
 import { useSyncExternalStore } from 'react'
+import type { WsGitSnapshot } from '../../shared/ws-protocol.js'
+
+export type PluginNotifyLevel = 'info' | 'success' | 'error'
+
+/** Host services a client panel can use without reaching into app internals.
+ *  Optional: a panel still mounts (and degrades to its own fallbacks) when the
+ *  host build predates a service. */
+export interface PluginPanelServices {
+  /** Show a toast in the app's single toast surface. The toast outlives the
+   *  panel, so a write failure stays visible after the overlay closes. */
+  notify?(level: PluginNotifyLevel, message: string): void
+  /** Subscribe to the session's pushed `git-snapshot` frames. Returns an
+   *  unsubscribe fn. Absent when the host has no live frame channel. */
+  watchGitSnapshot?(listener: (frame: WsGitSnapshot) => void): () => void
+}
 
 /** Context handed to a plugin panel's mount function. */
 export interface PluginPanelContext {
@@ -18,6 +33,8 @@ export interface PluginPanelContext {
   cwd?: string
   /** Close the host overlay that owns this panel. */
   close: () => void
+  /** Host-owned services (toasts, pushed Git snapshots). */
+  services?: PluginPanelServices
 }
 
 /** Mount a panel into `container`. Return a cleanup function (optionally

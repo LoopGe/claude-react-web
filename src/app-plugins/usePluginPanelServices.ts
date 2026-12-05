@@ -1,0 +1,49 @@
+// Host services handed to a runtime-v2 client panel.
+//
+// A plugin bundle is self-contained DOM: it cannot import the app's toast hub
+// or WebSocket hub. This hook is the small, explicit bridge — the host owns the
+// real providers and passes stable callbacks through PluginPanelHost, which
+// puts them on the panel context.
+
+import { useCallback, useMemo } from 'react'
+import { useToast } from '../hooks/useToast'
+import { useOptionalWsHub } from '../hooks/useWsHub'
+import type { WsGitSnapshot } from '../../shared/ws-protocol.js'
+import type { PluginPanelServices } from './panel-registry'
+
+export function usePluginPanelServices(sessionId: string): PluginPanelServices {
+  // optional hub: a panel rendered by a test harness (or any shell without a
+  // live connection) still gets toasts; it simply has no push channel and the
+  // plugin falls back to its poll loop.
+  const hub = useOptionalWsHub()
+  const toast = useToast()
+
+  const notify = useCallback(
+    (level: 'info' | 'success' | 'error', message: string) => {
+      if (level === 'error') toast.error(message)
+      else if (level === 'success') toast.success(message)
+      else toast.info(message)
+    },
+    [toast],
+  )
+
+  const watchGitSnapshot = useCallback(
+    (listener: (frame: WsGitSnapshot) => void) => {
+      if (!hub) return () => {}
+      const offSub = hub.subscribe(sessionId)
+      const offListener = hub.addSessionListener(sessionId, (frame) => {
+        if (frame.kind === 'git-snapshot') listener(frame)
+      })
+      return () => {
+        offSub()
+        offListener()
+      }
+    },
+    [hub, sessionId],
+  )
+
+  return useMemo(
+    () => (hub ? { notify, watchGitSnapshot } : { notify }),
+    [hub, notify, watchGitSnapshot],
+  )
+}

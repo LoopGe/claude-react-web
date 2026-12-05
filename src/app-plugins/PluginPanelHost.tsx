@@ -3,7 +3,11 @@
 // session changes) and keeps a missing/failed panel from crashing the app.
 
 import { useEffect, useRef } from 'react'
-import { usePluginPanelMount, type PluginPanelContext } from './panel-registry'
+import {
+  usePluginPanelMount,
+  type PluginPanelContext,
+  type PluginPanelServices,
+} from './panel-registry'
 
 interface Props {
   pluginId: string
@@ -11,13 +15,15 @@ interface Props {
   sessionId: string
   cwd?: string
   onClose: () => void
+  /** Host services (toasts, pushed Git snapshots) the panel may use. */
+  services?: PluginPanelServices
 }
 
 /** Render a plugin-contributed panel. Returns null (plus a visible hint) when
  *  the plugin is enabled but its client bundle never registered the surface —
  *  e.g. a failed download or a version that declares the panel but not the
  *  matching client module. */
-export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose }: Props) {
+export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose, services }: Props) {
   const mount = usePluginPanelMount(pluginId, panelId)
   const hostRef = useRef<HTMLDivElement>(null)
   // Parent render closures change on nearly every Chat update. Keep the latest
@@ -39,6 +45,7 @@ export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose }: 
       sessionId,
       cwd,
       close: () => closeRef.current(),
+      services,
     }
     container.replaceChildren()
     try {
@@ -63,7 +70,7 @@ export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose }: 
       cleanup?.()
       container.replaceChildren()
     }
-  }, [mount, pluginId, panelId, sessionId, cwd])
+  }, [mount, pluginId, panelId, sessionId, cwd, services])
 
   if (!mount) {
     return (

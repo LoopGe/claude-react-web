@@ -116,4 +116,26 @@ describe('bundled git-tools provider', () => {
     expect(commit.input).toHaveProperty('message')
     expect(commit.input).not.toHaveProperty('confirm')
   })
+
+  it('works with the git-panel client plugin disabled (host exposes no panel surface)', async () => {
+    // Phase F independence: activate() is handed ONLY the tool registry.
+    // There is no panel registry, client runtime, or React surface in this
+    // host, which is exactly the state after the GitPanel app plugin is
+    // disabled or uninstalled. The tools must still register and run.
+    let tools: PluginToolDefinition[] = []
+    await activate({
+      tools: {
+        z: zod,
+        defineTool: (def: PluginToolDefinition) => def,
+        register: (_id: string, provider: { tools: PluginToolDefinition[] }) => {
+          tools = provider.tools
+          return { serverId: 'git-tools', leaseId: 'l', active: true, dispose: vi.fn() }
+        },
+      },
+    })
+    const status = tools.find((t) => t.name === 'git_status')!
+    const result = await status.handler({}, ctx(fakeGit()))
+    expect(result.isError).not.toBe(true)
+    expect(result.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('main') })
+  })
 })

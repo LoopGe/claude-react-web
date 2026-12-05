@@ -1091,13 +1091,27 @@ POST /worktree-prune
 
 默认入口仍是核心 `GitPanel`；`localStorage['crw.gitPanelSurface'] === 'plugin'` 时隐藏核心 Git chip、显示插件 header chip。保留双跑是为了先验证插件 surface 的真实浏览器行为，再删除核心内嵌面板。
 
-尚未达到 F.2 parity：键盘行选择/快捷键、commit 展开缓存、session-anchored “This session” diff、宿主 toast 集成、`git-snapshot` 推送刷新、worktree create。Phase H 的旧任意 cwd `/api/git/*` 删除也必须等这些项完成并切换默认入口后再做。
+尚未达到 F.2 parity：键盘行选择/快捷键、commit 展开缓存、session-anchored “This session” diff、宿主 toast 集成、`git-snapshot` 推送刷新、worktree create。Phase H 的旧任意 cwd `/api/git/*` 删除也必须等这些项完成并切换默认入口后再做。（以上为 F.1 时的缺口，F.2 已收口，见下。）
 
 验证：
 
 - `panel-registry`、`plugin-api`、`client-loader`、`PluginHeaderChipSlot`、`PluginPanelHost`、`git-panel` manifest/bundle、端到端挂载共 21 tests；
 - `tsc -p tsconfig.json --noEmit`、`tsc -p tsconfig.node.json --noEmit` 通过；
 - 定向 eslint 无 error。
+
+### Phase F.2 实现记录（2026-12-05）
+
+F.1 列出的 parity 缺口已收口；默认入口仍保留核心面板（待真实浏览器 burn-in 后再切换）：
+
+- 宿主服务桥：`PluginPanelContext.services`（`PluginPanelServices`：`notify(level, message)`、`watchGitSnapshot(listener)`）；`usePluginPanelServices(sessionId)` 组合 `useToast` 与 `useOptionalWsHub`；`PluginPanelHost` 透传 `services`，`Chat` 注入。宿主没有服务时插件仍可用（本地 toast + 5s 轮询兜底），因此宿主/插件可独立升级。
+- `plugins/git-panel`：键盘行选择（↑↓）与 `s`/`u`/`x`/`Enter` 快捷键，commit-file 行对写键 inert；commit 详情与逐文件 diff 按不可变 git 对象缓存，折叠/推送刷新不重取；worktree create（sibling 路径 + `worktree-<name>` 新分支）；写操作反馈走宿主 toast；`git-snapshot` 推送直接刷新（无推送时保留 5s 轮询兜底）。
+- “This session” diff：当前核心 `GitPanel` 并不渲染该 section（其文件头注释为历史遗留），故不作为 parity 目标；F.1 缺口列表中的该项作废。
+- 独立启停测试：`server/app-plugins/git-plugins-independence.test.ts`（两个插件无交叉 import，面板只走 canonical session HTTP）、`server/routes/git-write.test.ts`（git-tools 禁用时 GitPanel 数据路径仍可读可写）、`server/tool-servers/git-tools-plugin.test.ts`（GitPanel 插件禁用时 tool provider 仍注册并可运行）。
+- `src/app-plugins/git-panel-plugin-client.test.tsx` 覆盖键盘选择与快捷键、commit 展开缓存、`git-snapshot` 推送刷新、worktree create、宿主 toast 路由。
+
+验证：定向 vitest 全绿；`tsc -p tsconfig.json --noEmit` / `tsc -p tsconfig.node.json --noEmit` 通过；`node plugins/git-panel/build.mjs` 重建 `dist/client.mjs`。
+
+默认入口切换（`crw.gitPanelSurface` 默认 `plugin`）与核心面板删除仍待真实浏览器验证后执行；本条不改变 `shouldUsePluginGitPanel` 的 fail-safe。
 
 ## 11. 验收清单
 
@@ -1121,10 +1135,10 @@ POST /worktree-prune
 
 ### 11.3 独立性
 
-- [ ] 禁用 `git-tools`：GitPanel 全部功能可用，session 无 `mcp__git-tools__*`；
-- [ ] 禁用 GitPanel：`git-tools` 全部工具可用；
+- [x] 禁用 `git-tools`：GitPanel 全部功能可用（`server/routes/git-write.test.ts` 的独立性用例走 canonical session HTTP，manager 不含 tool-server registry）；session 无 `mcp__git-tools__*` 由禁用即注销 tool server 的既有 lease 机制保证；
+- [x] 禁用 GitPanel：`git-tools` 全部工具可用（`server/tool-servers/git-tools-plugin.test.ts` 的独立性用例只注入 tool registry 即可注册并运行）；
 - [ ] 卸载任一插件不破坏另一个；
-- [ ] GitPanel 不 import `server/git`、不 import `git-tools` 插件代码。
+- [x] GitPanel 不 import `server/git`、不 import `git-tools` 插件代码（`server/app-plugins/git-plugins-independence.test.ts`）。
 
 ### 11.4 开发者体验
 
@@ -1254,7 +1268,7 @@ POST /worktree-prune
   类型与 fetch 封装。
 - `FirstPartyToolRegistry` 整体未删除；`McpTab` 的 first-party tools 开关
   迁到插件详情尚未做。
-- GitPanel 插件与核心面板的完整 parity、默认入口切换仍未收口。
+- GitPanel 插件与核心面板的完整 parity 已收口（见 Phase F.2 实现记录）；默认入口切换与核心面板删除仍待真实浏览器验证。
 - Plugin Center 全页 UI 重构见
   `docs/superpowers/plans/2026-12-03-plugin-center-ui-refactor.md`，尚未实施。
 

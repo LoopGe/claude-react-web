@@ -6,6 +6,16 @@
 // `server/git`, `git-tools`, or any React/app module: the plugin is
 // self-contained, so disabling it (or disabling git-tools) cannot break the
 // other surface.
+//
+// Host services are optional. When the host provides them, writes toast in the
+// app's single toast surface and `git-snapshot` frames replace polling; a host
+// that predates the services still works through the plugin's local toast and
+// 5s poll fallback.
+
+interface PanelServices {
+  notify?(level: 'info' | 'success' | 'error', message: string): void
+  watchGitSnapshot?(listener: (frame: GitSnapshotFrame) => void): () => void
+}
 
 interface PanelContext {
   pluginId: string
@@ -13,6 +23,7 @@ interface PanelContext {
   sessionId: string
   cwd?: string
   close: () => void
+  services?: PanelServices
 }
 
 interface GitFileEntry {
@@ -85,6 +96,22 @@ interface GitDiff {
 
 type StatusResponse = GitStatus | { isRepo: false }
 
+/** The slice of a pushed `git-snapshot` frame this panel consumes. */
+interface GitSnapshotFrame {
+  kind: 'git-snapshot'
+  cwd: string
+  repoRoot: string
+  status: StatusResponse
+  branches: GitBranch[]
+  stashes: GitStash[]
+}
+
+type SelectableKind = 'unstaged' | 'staged' | 'untracked' | 'commit-file'
+
+type Selectable =
+  | { kind: Exclude<SelectableKind, 'commit-file'>; file: GitFileEntry }
+  | { kind: 'commit-file'; file: GitCommitFile; commitHash: string }
+
 const STYLE_ID = 'git-panel-plugin-styles'
 
 function injectStyles(): void {
@@ -92,35 +119,38 @@ function injectStyles(): void {
   const style = document.createElement('style')
   style.id = STYLE_ID
   style.textContent = `
-.gitp-root{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--bg-panel,var(--bg));color:var(--fg);font:inherit}
+.gitp-root{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--bg-panel,var(--bg));color:var(--fg);font:inherit;outline:none}
 .gitp-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);flex:0 0 auto}
 .gitp-title{font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px}
-.gitp-branch{font-family:var(--font-mono,monospace);font-size:12px;padding:2px 6px;border:1px solid var(--border);border-radius:6px}
+.gitp-branch{font-family:var(--mono,monospace);font-size:12px;padding:2px 6px;border:1px solid var(--border);border-radius:var(--radius-sm)}
 .gitp-muted{color:var(--fg-muted);font-size:11px}
 .gitp-spacer{flex:1}
-.gitp-btn{border:1px solid var(--border);background:var(--bg-elevated,transparent);color:var(--fg);border-radius:6px;padding:4px 8px;font:inherit;font-size:12px;cursor:pointer}
+.gitp-btn{border:1px solid var(--border);background:var(--bg-elevated,transparent);color:var(--fg);border-radius:var(--radius-sm);padding:4px 8px;font:inherit;font-size:12px;cursor:pointer}
 .gitp-btn:hover:not(:disabled){background:var(--bg-hover)}
 .gitp-btn:disabled{opacity:.45;cursor:default}
 .gitp-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg,#fff)}
-.gitp-btn.danger{color:var(--danger,#e5484d)}
+.gitp-btn.danger{color:var(--danger-text,var(--danger))}
 .gitp-body{flex:1;min-height:0;overflow:auto;padding:12px 14px 24px}
 .gitp-sec{margin-bottom:16px}
 .gitp-sec h3{margin:0 0 8px;font-size:12px;font-weight:600;display:flex;align-items:center;gap:8px}
 .gitp-count{color:var(--fg-muted);font-weight:400}
 .gitp-row{display:flex;align-items:center;gap:8px;padding:5px 4px;border-bottom:1px solid var(--border-subtle,var(--border));font-size:12px}
 .gitp-row:hover{background:var(--bg-hover)}
-.gitp-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono,monospace);cursor:pointer;text-align:left;background:none;border:0;color:inherit;padding:0}
-.gitp-stat{font-family:var(--font-mono,monospace);font-size:11px;color:var(--fg-muted)}
-.gitp-status{width:16px;text-align:center;font-family:var(--font-mono,monospace);font-weight:600}
-.gitp-status.modified{color:#d29922}.gitp-status.added{color:#3fb950}.gitp-status.deleted{color:#e5484d}.gitp-status.untracked{color:#8b949e}
-.gitp-diff{margin:4px 0 8px 18px;max-height:320px;overflow:auto;background:var(--bg-code,#111);border:1px solid var(--border);border-radius:6px;padding:8px;white-space:pre;font-family:var(--font-mono,monospace);font-size:11px;line-height:1.45}
+.gitp-row.selected{background:var(--bg-hover);box-shadow:inset 2px 0 0 var(--accent)}
+.gitp-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono,monospace);cursor:pointer;text-align:left;background:none;border:0;color:inherit;padding:0}
+.gitp-stat{font-family:var(--mono,monospace);font-size:11px;color:var(--fg-muted)}
+.gitp-status{width:16px;text-align:center;font-family:var(--mono,monospace);font-weight:600}
+.gitp-status.modified{color:var(--warn-text,var(--warn))}.gitp-status.added{color:var(--ok-text,var(--ok))}.gitp-status.deleted{color:var(--danger-text,var(--danger))}.gitp-status.untracked{color:var(--fg-muted)}
+.gitp-diff{margin:4px 0 8px 18px;max-height:320px;overflow:auto;background:var(--bg-code,var(--bg-elev-2));border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;white-space:pre;font-family:var(--mono,monospace);font-size:11px;line-height:1.45}
 .gitp-empty{color:var(--fg-muted);font-size:12px;padding:6px 4px}
-.gitp-banner{display:flex;align-items:center;gap:8px;padding:8px 10px;margin-bottom:10px;border:1px solid var(--warning,#d29922);border-radius:6px;font-size:12px}
-.gitp-textarea{width:100%;box-sizing:border-box;min-height:64px;resize:vertical;background:var(--bg-input,var(--bg));color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:8px;font:inherit;font-size:12px}
-.gitp-input{background:var(--bg-input,var(--bg));color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font:inherit;font-size:12px;min-width:0}
+.gitp-banner{display:flex;align-items:center;gap:8px;padding:8px 10px;margin-bottom:10px;border:1px solid var(--warning,var(--warn));border-radius:var(--radius-sm);font-size:12px}
+.gitp-textarea{width:100%;box-sizing:border-box;min-height:64px;resize:vertical;background:var(--bg-input,var(--bg-elev-2));color:var(--fg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;font:inherit;font-size:12px}
+.gitp-input{background:var(--bg-input,var(--bg-elev-2));color:var(--fg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:4px 8px;font:inherit;font-size:12px;min-width:0}
 .gitp-inline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.gitp-toast{position:fixed;right:18px;bottom:18px;z-index:10000;max-width:420px;padding:8px 12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elevated,#222);font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
-.gitp-toast.error{border-color:var(--danger,#e5484d)}
+.gitp-sub{color:var(--fg-muted);font-size:11px;margin:2px 0 6px}
+.gitp-hint{color:var(--fg-muted);font-size:11px;margin-left:auto}
+.gitp-toast{position:fixed;right:18px;bottom:18px;z-index:10000;max-width:420px;padding:8px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg-elev,#222);font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+.gitp-toast.error{border-color:var(--danger)}
 `
   document.head.appendChild(style)
 }
@@ -143,15 +173,40 @@ function button(label: string, onClick: () => void, className = 'gitp-btn'): HTM
   return b
 }
 
-function statusLetter(entry: GitFileEntry): string {
+function statusLetter(entry: GitFileEntry | GitCommitFile): string {
   return entry.status || 'M'
 }
 
-function statusClass(entry: GitFileEntry): string {
+function statusClass(entry: GitFileEntry | GitCommitFile): string {
   if (entry.status === 'A') return 'added'
   if (entry.status === 'D') return 'deleted'
   if (entry.status === '?' || entry.status === '!') return 'untracked'
   return 'modified'
+}
+
+/** Keyboard-selection identity — one row per (section, path). */
+function selectionKey(row: Selectable): string {
+  return `${row.kind}\u0000${row.file.path}`
+}
+
+function isWriteKeyInert(kind: SelectableKind): boolean {
+  return kind === 'commit-file'
+}
+
+function parentOf(path: string): string {
+  const idx = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  if (idx > 0) return path.slice(0, idx)
+  return idx === 0 ? '/' : path
+}
+
+function baseNameOf(path: string): string {
+  const idx = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return idx >= 0 ? path.slice(idx + 1) : path
+}
+
+function joinPath(dir: string, name: string): string {
+  const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/'
+  return `${dir.replace(/[\\/]+$/, '')}${sep}${name}`
 }
 
 export default {
@@ -167,6 +222,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
   let stashes: GitStash[] = []
   let commits: GitCommit[] = []
   let loading = true
+  let refreshing = false
   let busy = false
   let error: string | null = null
   let filter = ''
@@ -180,10 +236,24 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
   let commitFiles: GitCommitFile[] = []
   let commitDiffText = ''
   let commitDiffPath = ''
+  let selectedIdx = 0
+  let selectable: Selectable[] = []
+  let worktreeFormOpen = false
+  let worktreeName = ''
+  let worktreeBranch = ''
+  let worktreeBranchDirty = false
+  let pendingScroll = false
+  // Commit detail / per-file diff are keyed by immutable git objects, so the
+  // cache survives collapse → re-expand (and a status push re-render) without
+  // refetching.
+  const commitCache = new Map<string, GitCommitDetail>()
+  const commitDiffCache = new Map<string, string>()
   let disposed = false
   let pollTimer: ReturnType<typeof setInterval> | undefined
+  let stopSnapshots: (() => void) | undefined
 
   const root = el('div', 'git-panel gitp-root')
+  root.tabIndex = -1
   const head = el('div', 'gitp-head')
   const title = el('div', 'gitp-title')
   title.append(el('span', '', 'Git'))
@@ -223,7 +293,20 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     }, isError ? 6000 : 3000)
   }
 
+  /** Route user-visible feedback through the host toast when available; the
+   *  local toast is the standalone-host fallback (the panel is published to a
+   *  separate marketplace, so it can run against an older host build). */
+  function notify(level: 'info' | 'success' | 'error', message: string): void {
+    if (ctx.services?.notify) {
+      ctx.services.notify(level, message)
+      return
+    }
+    showToast(message, level === 'error')
+  }
+
   async function refresh(): Promise<void> {
+    if (refreshing) return
+    refreshing = true
     try {
       const [s, b, st, log] = await Promise.all([
         request<StatusResponse>('/status'),
@@ -238,11 +321,29 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       commits = log.commits
       error = null
     } catch (err) {
+      if (disposed) return
       error = (err as Error).message
     } finally {
+      refreshing = false
       loading = false
       render()
     }
+  }
+
+  /** Apply a pushed snapshot directly — zero refetch, mirroring the core
+   *  panel's `useGitStatus` sink. A frame from a different work tree (a linked
+   *  worktree shares the repo group) is dropped once this panel's repo is
+   *  authoritative. */
+  function applySnapshot(frame: GitSnapshotFrame): void {
+    if (disposed) return
+    const next = frame.status.isRepo ? frame.status : null
+    if (status?.isRepo && next?.isRepo && status.repoRoot !== next.repoRoot) return
+    status = next
+    branches = frame.branches
+    stashes = frame.stashes
+    loading = false
+    error = null
+    render()
   }
 
   async function mutate(label: string, fn: () => Promise<unknown>): Promise<void> {
@@ -252,11 +353,11 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     render()
     try {
       await fn()
-      showToast(label)
+      notify('success', label)
       await refresh()
     } catch (err) {
       error = (err as Error).message
-      showToast(error, true)
+      notify('error', error)
     } finally {
       busy = false
       render()
@@ -285,34 +386,69 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     render()
   }
 
-  function filesSection(label: string, files: GitFileEntry[], staged: boolean): HTMLElement {
+  function filesSection(
+    label: string,
+    files: GitFileEntry[],
+    staged: boolean,
+    visible: GitFileEntry[],
+    kind: Exclude<SelectableKind, 'commit-file'>,
+    indexByKey: Map<string, number>,
+  ): HTMLElement {
     const sec = el('section', 'gitp-sec')
     const h = el('h3')
     h.append(el('span', '', label), el('span', 'gitp-count', String(files.length)))
     if (files.length > 0) {
-      h.append(
-        el('span', 'gitp-spacer'),
-        button(
-          staged ? 'Unstage all' : 'Stage all',
-          () =>
-            void mutate(staged ? 'Unstaged all' : 'Staged all', () =>
-              request(staged ? '/unstage' : '/stage', {
-                method: 'POST',
-                body: JSON.stringify({ paths: files.map((f) => f.path) }),
-              }),
-            ),
+      const actions = el('span', 'gitp-inline')
+      actions.append(
+        button(staged ? 'Unstage all' : 'Stage all', () =>
+          void mutate(staged ? 'Unstaged all' : 'Staged all', () =>
+            request(staged ? '/unstage' : '/stage', {
+              method: 'POST',
+              body: JSON.stringify({ paths: files.map((f) => f.path) }),
+            }),
+          ),
         ),
       )
+      // Core-panel parity: only the unstaged section offers a destructive
+      // bulk action (stage-all is enough for untracked files).
+      if (kind === 'unstaged') {
+        actions.append(
+          button(
+            'Discard all',
+            () => {
+              if (!window.confirm(`Discard all changes in ${files.length} file(s)? This cannot be undone.`)) return
+              void mutate('Discarded all', () =>
+                request('/discard', {
+                  method: 'POST',
+                  body: JSON.stringify({ paths: files.map((f) => f.path), confirm: true }),
+                }),
+              )
+            },
+            'gitp-btn danger',
+          ),
+        )
+      }
+      h.append(el('span', 'gitp-spacer'), actions)
     }
     sec.append(h)
     if (files.length === 0) {
-      sec.append(el('div', 'gitp-empty', 'Nothing here.'))
+      sec.append(el('div', 'gitp-empty', staged ? 'Nothing staged.' : 'Nothing here.'))
       return sec
     }
-    for (const entry of files) {
-      const row = el('div', 'gitp-row')
+    if (visible.length === 0) {
+      sec.append(el('div', 'gitp-empty', 'No matching files.'))
+      return sec
+    }
+    for (const entry of visible) {
+      const rowIdx = indexByKey.get(selectionKey({ kind, file: entry }))
+      const row = el('div', `gitp-row${rowIdx === selectedIdx ? ' selected' : ''}`)
+      row.dataset.rowKind = kind
+      row.dataset.rowPath = entry.path
       const statusEl = el('span', `gitp-status ${statusClass(entry)}`, statusLetter(entry))
-      const pathBtn = button(entry.renamedFrom ? `${entry.renamedFrom} → ${entry.path}` : entry.path, () => void loadDiff(entry, staged), 'gitp-path')
+      const pathBtn = button(entry.renamedFrom ? `${entry.renamedFrom} → ${entry.path}` : entry.path, () => {
+        if (rowIdx != null) selectedIdx = rowIdx
+        void loadDiff(entry, staged)
+      }, 'gitp-path')
       pathBtn.title = 'Show diff'
       const stat = el('span', 'gitp-stat')
       if (entry.insertions || entry.deletions) stat.textContent = `+${entry.insertions ?? 0} −${entry.deletions ?? 0}`
@@ -386,12 +522,13 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
         body: '{}',
       })
       commitMessage = result.message
-      showToast(result.fallback
-        ? 'Used a local fallback message — edit before committing.'
-        : 'Generated a commit message from the staged diff.',
-        Boolean(result.fallback))
+      if (result.fallback) {
+        notify('error', 'Used a local fallback message — edit before committing.')
+      } else {
+        notify('success', 'Generated a commit message from the staged diff.')
+      }
     } catch (err) {
-      showToast((err as Error).message, true)
+      notify('error', (err as Error).message)
     } finally {
       busy = false
       render()
@@ -402,26 +539,23 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     const sec = el('section', 'gitp-sec')
     sec.append(el('h3', '', 'Commit'))
     const ta = el('textarea', 'gitp-textarea')
-    ta.placeholder = 'Commit message'
+    ta.dataset.focus = 'commit-message'
+    ta.placeholder = 'Commit message… (Ctrl/Cmd+Enter)'
     ta.value = commitMessage
     ta.addEventListener('input', () => {
       commitMessage = ta.value
+    })
+    ta.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy && commitMessage.trim()) {
+        e.preventDefault()
+        void doCommit(s, false)
+      }
     })
     const actions = el('div', 'gitp-inline')
     actions.style.marginTop = '8px'
     const commit = button(
       `Commit ${s.staged.length} file${s.staged.length === 1 ? '' : 's'}`,
-      () => {
-        if (!commitMessage.trim()) return
-        void mutate('Committed', () =>
-          request('/commit', {
-            method: 'POST',
-            body: JSON.stringify({ message: commitMessage }),
-          }).then(() => {
-            commitMessage = ''
-          }),
-        )
-      },
+      () => void doCommit(s, false),
       'gitp-btn primary',
     )
     commit.disabled = busy || !commitMessage.trim() || s.staged.length === 0
@@ -430,14 +564,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       () => {
         if (!window.confirm('Amend the previous commit? This rewrites its hash.')) return
         if (!commitMessage.trim()) return
-        void mutate('Amended', () =>
-          request('/commit', {
-            method: 'POST',
-            body: JSON.stringify({ message: commitMessage, amend: true, confirm: true }),
-          }).then(() => {
-            commitMessage = ''
-          }),
-        )
+        void doCommit(s, true)
       },
       'gitp-btn',
     )
@@ -450,6 +577,19 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     actions.append(commit, amend, generate)
     sec.append(ta, actions)
     return sec
+  }
+
+  async function doCommit(s: GitStatus, amend: boolean): Promise<void> {
+    if (busy || !commitMessage.trim()) return
+    if (s.staged.length === 0) return
+    await mutate(amend ? 'Amended' : 'Committed', () =>
+      request('/commit', {
+        method: 'POST',
+        body: JSON.stringify({ message: commitMessage, ...(amend ? { amend: true, confirm: true } : {}) }),
+      }).then(() => {
+        commitMessage = ''
+      }),
+    )
   }
 
   function branchesSection(): HTMLElement {
@@ -493,6 +633,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       )
     })
     const input = el('input', 'gitp-input') as HTMLInputElement
+    input.dataset.focus = 'new-branch'
     input.placeholder = 'new-branch-name'
     input.value = newBranch
     input.addEventListener('input', () => {
@@ -602,35 +743,51 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       return
     }
     expandedCommit = hash
-    commitFiles = []
     commitDiffText = ''
     commitDiffPath = ''
+    const cached = commitCache.get(hash)
+    if (cached) {
+      commitFiles = cached.files
+      render()
+      return
+    }
+    commitFiles = []
     render()
     try {
       const detail = await request<GitCommitDetail>(`/commit?hash=${encodeURIComponent(hash)}`)
+      commitCache.set(hash, detail)
       if (expandedCommit !== hash || disposed) return
       commitFiles = detail.files
     } catch (err) {
-      if (expandedCommit === hash) showToast((err as Error).message, true)
+      if (expandedCommit === hash) notify('error', (err as Error).message)
     }
     render()
   }
 
   async function showCommitDiff(hash: string, path: string): Promise<void> {
+    const key = `${hash}\u0000${path}`
+    const cached = commitDiffCache.get(key)
+    if (cached != null) {
+      commitDiffPath = path
+      commitDiffText = cached
+      render()
+      return
+    }
     try {
       const diff = await request<GitDiff>(
         `/commit-file?hash=${encodeURIComponent(hash)}&path=${encodeURIComponent(path)}&full=1`,
       )
       if (expandedCommit !== hash || disposed) return
+      commitDiffCache.set(key, diff.text)
       commitDiffPath = path
       commitDiffText = diff.text
       render()
     } catch (err) {
-      showToast((err as Error).message, true)
+      notify('error', (err as Error).message)
     }
   }
 
-  function commitsSection(): HTMLElement | null {
+  function commitsSection(indexByKey: Map<string, number>): HTMLElement | null {
     if (commits.length === 0) return null
     const sec = el('section', 'gitp-sec')
     const h = el('h3')
@@ -645,13 +802,21 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       row.append(toggle, subject, el('span', 'gitp-muted', commit.author))
       sec.append(row)
       if (expandedCommit === commit.hash) {
+        if (commitFiles.length === 0) {
+          sec.append(el('div', 'gitp-empty', 'Loading commit files…'))
+        }
         for (const file of commitFiles) {
-          const fileRow = el('div', 'gitp-row')
+          const rowIdx = indexByKey.get(selectionKey({ kind: 'commit-file', file, commitHash: commit.hash }))
+          const fileRow = el('div', `gitp-row${rowIdx === selectedIdx ? ' selected' : ''}`)
           fileRow.style.paddingLeft = '26px'
-          const fileBtn = button(file.renamedFrom ? `${file.renamedFrom} → ${file.path}` : file.path, () =>
-            void showCommitDiff(commit.hash, file.path), 'gitp-path')
+          fileRow.dataset.rowKind = 'commit-file'
+          fileRow.dataset.rowPath = file.path
+          const fileBtn = button(file.renamedFrom ? `${file.renamedFrom} → ${file.path}` : file.path, () => {
+            if (rowIdx != null) selectedIdx = rowIdx
+            void showCommitDiff(commit.hash, file.path)
+          }, 'gitp-path')
           fileRow.append(
-            el('span', `gitp-status ${statusClass(file as GitFileEntry)}`, file.status || 'M'),
+            el('span', `gitp-status ${statusClass(file)}`, file.status || 'M'),
             fileBtn,
             el('span', 'gitp-stat', `${file.insertions ?? 0}+ ${file.deletions ?? 0}-`),
           )
@@ -660,7 +825,6 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
             sec.append(el('pre', 'gitp-diff', commitDiffText))
           }
         }
-        if (commitFiles.length === 0) sec.append(el('div', 'gitp-empty', 'Loading commit files…'))
       }
     }
     return sec
@@ -672,6 +836,10 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     h.append(el('span', '', 'Worktrees'), el('span', 'gitp-count', String(s.linkedWorktrees.length)))
     h.append(
       el('span', 'gitp-spacer'),
+      button('+ new', () => {
+        worktreeFormOpen = !worktreeFormOpen
+        render()
+      }),
       button('Prune stale', () => {
         if (!window.confirm('Prune stale worktree records?')) return
         void mutate('Pruned worktrees', () =>
@@ -704,8 +872,164 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       }
       sec.append(row)
     }
+    if (worktreeFormOpen) {
+      const baseDir = ctx.cwd || s.repoRoot
+      const form = el('div', 'gitp-inline gitp-wt-form')
+      form.style.marginTop = '8px'
+      const nameInput = el('input', 'gitp-input') as HTMLInputElement
+      nameInput.dataset.focus = 'worktree-name'
+      nameInput.placeholder = 'worktree-name'
+      nameInput.value = worktreeName
+      const branchInput = el('input', 'gitp-input') as HTMLInputElement
+      branchInput.dataset.focus = 'worktree-branch'
+      branchInput.placeholder = 'worktree-branch'
+      branchInput.value = worktreeBranchDirty
+        ? worktreeBranch
+        : `worktree-${worktreeName.trim() || 'name'}`
+      nameInput.addEventListener('input', () => {
+        worktreeName = nameInput.value
+        if (!worktreeBranchDirty) worktreeBranch = `worktree-${worktreeName.trim() || 'name'}`
+        render()
+      })
+      branchInput.addEventListener('input', () => {
+        worktreeBranchDirty = true
+        worktreeBranch = branchInput.value
+      })
+      const create = button('Create worktree', () => {
+        const name = worktreeName.trim()
+        if (!name) return
+        const branch = worktreeBranch.trim() || `worktree-${name}`
+        const path = joinPath(parentOf(baseDir), `${baseNameOf(baseDir)}-${name}`)
+        void mutate(`Created worktree ${name}`, () =>
+          request('/worktree', {
+            method: 'POST',
+            body: JSON.stringify({ path, branch, baseRef: s.branch ?? 'HEAD', newBranch: true }),
+          }).then(() => {
+            worktreeFormOpen = false
+            worktreeName = ''
+            worktreeBranch = ''
+            worktreeBranchDirty = false
+          }),
+        )
+      }, 'gitp-btn primary')
+      form.append(nameInput, branchInput, create)
+      sec.append(form)
+      const target = el('div', 'gitp-sub')
+      target.textContent = worktreeName.trim()
+        ? `path ${joinPath(parentOf(baseDir), `${baseNameOf(baseDir)}-${worktreeName.trim()}`)} · base ${s.branch ?? 'HEAD'}`
+        : `Creates a sibling worktree of the session directory on a new worktree-<name> branch.`
+      sec.append(target)
+    }
     return sec
   }
+
+  interface FocusSnapshot {
+    key: string
+    start: number | null
+    end: number | null
+  }
+
+  function captureFocus(): FocusSnapshot | null {
+    const active = document.activeElement as HTMLElement | null
+    const key = active?.dataset?.focus
+    if (!key) return null
+    const field = active as HTMLInputElement | HTMLTextAreaElement
+    const start = typeof field.selectionStart === 'number' ? field.selectionStart : null
+    const end = typeof field.selectionEnd === 'number' ? field.selectionEnd : null
+    return { key, start, end }
+  }
+
+  function restoreFocus(snapshot: FocusSnapshot | null): void {
+    if (!snapshot) return
+    const next = body.querySelector<HTMLElement>(`[data-focus="${snapshot.key}"]`)
+    if (!next) return
+    next.focus()
+    const field = next as HTMLInputElement | HTMLTextAreaElement
+    if (snapshot.start != null && typeof field.setSelectionRange === 'function') {
+      field.setSelectionRange(snapshot.start, snapshot.end ?? snapshot.start)
+    }
+  }
+
+  function buildSelectable(
+    unstaged: GitFileEntry[],
+    staged: GitFileEntry[],
+    untracked: GitFileEntry[],
+  ): Selectable[] {
+    const rows: Selectable[] = [
+      ...unstaged.map((file) => ({ kind: 'unstaged' as const, file })),
+      ...staged.map((file) => ({ kind: 'staged' as const, file })),
+      ...untracked.map((file) => ({ kind: 'untracked' as const, file })),
+    ]
+    if (expandedCommit) {
+      for (const file of commitFiles) {
+        rows.push({ kind: 'commit-file', file, commitHash: expandedCommit })
+      }
+    }
+    return rows
+  }
+
+  function handleKeyDown(e: KeyboardEvent): void {
+    const target = e.target as HTMLElement | null
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+      return
+    }
+    if (selectable.length === 0) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      selectedIdx = Math.min(selectedIdx + 1, selectable.length - 1)
+      pendingScroll = true
+      render()
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      selectedIdx = Math.max(selectedIdx - 1, 0)
+      pendingScroll = true
+      render()
+      return
+    }
+    const row = selectable[Math.min(selectedIdx, Math.max(selectable.length - 1, 0))]
+    if (!row) return
+    if ((e.key === 's' || e.key === 'u' || e.key === 'x') && isWriteKeyInert(row.kind)) return
+    if (e.key === 's') {
+      e.preventDefault()
+      if (busy || row.kind === 'staged') return
+      void mutate('Staged', () =>
+        request('/stage', { method: 'POST', body: JSON.stringify({ paths: [row.file.path] }) }),
+      )
+      return
+    }
+    if (e.key === 'u') {
+      e.preventDefault()
+      if (busy || row.kind !== 'staged') return
+      void mutate('Unstaged', () =>
+        request('/unstage', { method: 'POST', body: JSON.stringify({ paths: [row.file.path] }) }),
+      )
+      return
+    }
+    if (e.key === 'x') {
+      e.preventDefault()
+      if (busy) return
+      const untracked = row.kind === 'untracked'
+      if (!window.confirm(untracked
+        ? `Delete untracked file ${row.file.path}? It cannot be recovered.`
+        : `Discard changes in ${row.file.path}? This cannot be undone.`)) return
+      void mutate(untracked ? 'Deleted untracked file' : 'Discarded', () =>
+        request('/discard', {
+          method: 'POST',
+          body: JSON.stringify({ paths: [row.file.path], untracked, confirm: true }),
+        }),
+      )
+      return
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      if (row.kind === 'commit-file') void showCommitDiff(row.commitHash, row.file.path)
+      else void loadDiff(row.file, row.kind === 'staged')
+    }
+  }
+
+  root.addEventListener('keydown', handleKeyDown)
 
   function render(): void {
     if (disposed) return
@@ -721,10 +1045,14 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     }
     refreshBtn.disabled = loading || busy
     closeBtn.disabled = false
+
+    const focusSnapshot = captureFocus()
     body.replaceChildren()
+    selectable = []
 
     if (loading) {
       body.append(el('div', 'gitp-empty', 'Loading Git status…'))
+      restoreFocus(focusSnapshot)
       return
     }
     if (error) {
@@ -732,6 +1060,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     }
     if (!status) {
       body.append(el('div', 'gitp-empty', 'This session working directory is not a Git repository.'))
+      restoreFocus(focusSnapshot)
       return
     }
     const banner = renderBanner(status)
@@ -739,51 +1068,74 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
 
     const filterRow = el('div', 'gitp-inline')
     const filterInput = el('input', 'gitp-input') as HTMLInputElement
+    filterInput.dataset.focus = 'filter'
     filterInput.placeholder = 'Filter files…'
     filterInput.value = filter
     filterInput.style.flex = '1'
     filterInput.addEventListener('input', () => {
       filter = filterInput.value
-      const cursor = filterInput.selectionStart
+      selectedIdx = 0
       render()
-      const next = body.querySelector<HTMLInputElement>('input.gitp-input')
-      next?.focus()
-      if (cursor != null) next?.setSelectionRange(cursor, cursor)
     })
-    filterRow.append(filterInput)
+    filterRow.append(filterInput, el('span', 'gitp-hint', '↑↓ select · s stage · u unstage · x discard · Enter diff'))
     body.append(filterRow)
 
     const matches = (entry: GitFileEntry) => !filter || entry.path.toLowerCase().includes(filter.toLowerCase())
     const staged = status.staged.filter(matches)
     const unstaged = status.unstaged.filter(matches)
     const untracked = status.untracked.filter(matches)
+    selectable = buildSelectable(unstaged, staged, untracked)
+    selectedIdx = Math.min(selectedIdx, Math.max(selectable.length - 1, 0))
+    const indexByKey = new Map(selectable.map((row, i) => [selectionKey(row), i]))
 
-    if (staged.length) body.append(filesSection('Staged', staged, true))
-    body.append(filesSection('Changes', unstaged, false))
-    if (untracked.length) body.append(filesSection('Untracked', untracked, false))
-    if (!staged.length && !unstaged.length && !untracked.length) {
+    // Visual order MUST match buildSelectable()/the keyboard walk (unstaged,
+    // staged, untracked) — the same order the core panel uses.
+    body.append(filesSection('Changes', status.unstaged, false, unstaged, 'unstaged', indexByKey))
+    if (status.staged.length > 0) {
+      body.append(filesSection('Staged', status.staged, true, staged, 'staged', indexByKey))
+    }
+    if (status.untracked.length > 0) {
+      body.append(filesSection('Untracked', status.untracked, false, untracked, 'untracked', indexByKey))
+    }
+    if (status.staged.length === 0 && status.unstaged.length === 0 && status.untracked.length === 0) {
       body.append(el('div', 'gitp-empty', 'Working tree clean.'))
     }
     if (status.staged.length > 0 || status.state === 'clean' || status.state === 'dirty') {
       body.append(commitSection(status))
     }
-    const logSection = commitsSection()
+    const logSection = commitsSection(indexByKey)
     if (logSection) body.append(logSection)
-    body.append(branchesSection(), stashSection(), remoteSection(), worktreeSection(status))
+    body.append(branchesSection(), stashSection(), remoteSection())
+
+    body.append(worktreeSection(status))
+
+    restoreFocus(focusSnapshot)
+    if (pendingScroll) {
+      pendingScroll = false
+      body.querySelector('.gitp-row.selected')?.scrollIntoView?.({ block: 'nearest' })
+    }
   }
 
   container.replaceChildren(root)
   filter = ''
+  root.focus()
   render()
   void refresh()
-  pollTimer = setInterval(() => {
-    if (disposed || document.hidden || busy) return
-    void refresh()
-  }, 5000)
+  if (ctx.services?.watchGitSnapshot) {
+    stopSnapshots = ctx.services.watchGitSnapshot(applySnapshot)
+  } else {
+    // Standalone-host fallback: no pushed frames, keep a bounded poll.
+    pollTimer = setInterval(() => {
+      if (disposed || document.hidden || busy) return
+      void refresh()
+    }, 5000)
+  }
 
   return () => {
     disposed = true
     if (pollTimer) clearInterval(pollTimer)
+    stopSnapshots?.()
+    root.removeEventListener('keydown', handleKeyDown)
     root.remove()
   }
 }
