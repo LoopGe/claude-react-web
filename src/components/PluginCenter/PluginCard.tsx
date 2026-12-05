@@ -6,6 +6,7 @@ import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
 import { IconLayers } from '../icons/ToolIcons'
 import { useLocalizedText } from '../../i18n/localizedText'
+import { useT } from '../../i18n/useT'
 import { sourceLabel } from './plugin-labels'
 
 export function PluginCard({
@@ -26,9 +27,10 @@ export function PluginCard({
   onRequestRemove: () => void
 }) {
   const text = useLocalizedText()
+  const tStatus = useT('status')
   const name = text(plugin.name) ?? plugin.id
   const bundled = plugin.bundled === true
-  const status = getAppPluginRowStatus(plugin)
+  const status = getAppPluginRowStatus(plugin, tStatus)
   const toggleLabel = plugin.enabled ? `Disable ${name}` : `Enable ${name}`
   const titleRef = useRef<HTMLButtonElement>(null)
 
@@ -71,7 +73,7 @@ export function PluginCard({
           <div className="app-plugins-meta">
             <span><code>{plugin.id}</code></span>
             <span>v{plugin.version}</span>
-            <span>{sourceLabel(plugin.sourceMode)}</span>
+            <span>{sourceLabel(plugin.sourceMode, tStatus)}</span>
             {plugin.publisher && <span>{plugin.publisher}</span>}
             <HoverHint label={status.files.hint}>
               <span tabIndex={0} className={status.files.tone === 'danger' ? 'app-plugins-err' : undefined}>

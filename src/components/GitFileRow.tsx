@@ -19,6 +19,7 @@ import { DiffView } from './DiffView'
 import { HoverPopover } from './HoverPopover'
 import { IconChevronDown, IconChevronRight } from './icons/ToolIcons'
 import { gitStatusTitle } from '../utils/git-status'
+import { useT } from '../i18n/useT'
 import type { GitDiff } from '../../shared/git-types'
 
 export interface GitFileRowProps {
@@ -64,6 +65,7 @@ export const GitFileRow: React.MemoExoticComponent<(props: GitFileRowProps) => R
   staged,
   actions,
 }: GitFileRowProps) {
+  const tStatus = useT('status')
   const [open, setOpen] = useState(false)
   // Full path on hover: the row clips long paths. Short status glyph hints
   // stay native `title`s — only the identifier moves to HoverPopover.
@@ -153,7 +155,7 @@ export const GitFileRow: React.MemoExoticComponent<(props: GitFileRowProps) => R
           aria-expanded={open}
           onClick={handleToggle}
         >
-          <span className={`git-file-status status-${status}`} title={gitStatusTitle(status)}>{status}</span>
+          <span className={`git-file-status status-${status}`} title={gitStatusTitle(status, tStatus)}>{status}</span>
           <span className="git-file-path">
             {renamedFrom && (
               <span className="git-file-renamed-from">{renamedFrom} → </span>

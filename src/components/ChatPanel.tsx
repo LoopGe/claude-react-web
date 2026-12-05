@@ -19,6 +19,7 @@ import { ChatPanelGitChip } from './ChatPanelGitChip'
 import { ChatPanelWorktreeChip } from './ChatPanelWorktreeChip'
 import { api } from '../hooks/useApi'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
 import { useSessionActiveWorktree } from '../session-store/selectors'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { dndData, panelDropHint, pointerOnlyListeners } from '../dnd/payload'
@@ -434,7 +435,7 @@ export const ChatPanel = memo(function ChatPanel({
       .patch(`/sessions/${session.id}`, { cwd: path })
       .then(() => rememberCwd(path))
       .catch((e) => {
-        toast.error(`Couldn't change the workspace: ${(e as Error).message}`)
+        toast.error(tRuntime('chatPanel.workspaceFailed', { message: (e as Error).message }))
       })
   }
   // dnd-kit wiring: the header is the drag handle for panel swaps; the whole
@@ -524,6 +525,8 @@ export const ChatPanel = memo(function ChatPanel({
   /** Global toast hub. Model/permission failures used to render an
    *  inline panel banner; they now surface as right-bottom toasts. */
   const toast = useToast()
+  const tRuntime = useT('runtime')
+  const tStatus = useT('status')
   // Options for the model picker. We only start fetching when the user
   // opens the picker — no need to ping /sessions/:id/models + /config for
   // every panel that happens to be open. The hook keeps recents from
@@ -629,13 +632,13 @@ export const ChatPanel = memo(function ChatPanel({
     // label when IT settles, dropping the indicator while the first is still
     // in flight.
     if (modelSwitchLabel !== null) return
-    setModelSwitchLabel(shortenModel(value))
+    setModelSwitchLabel(shortenModel(value, tStatus))
     void commitWithRollback(
       session,
       `/sessions/${session.id}/model`,
       { model: value || undefined },
       { model: session.model },
-      `Couldn't change model`,
+      tRuntime('chatPanel.modelFailed'),
       onSessionUpdate,
       toast.error,
     ).finally(() => setModelSwitchLabel(null))
@@ -651,7 +654,7 @@ export const ChatPanel = memo(function ChatPanel({
       `/sessions/${session.id}/permission-mode`,
       { mode },
       { permissionMode: session.permissionMode },
-      `Couldn't change permission mode`,
+      tRuntime('chatPanel.permissionModeFailed'),
       onSessionUpdate,
       toast.error,
     )
@@ -664,11 +667,11 @@ export const ChatPanel = memo(function ChatPanel({
       `/sessions/${session.id}/plan-mode`,
       { active },
       { planMode: session.planMode },
-      `Couldn't change plan mode`,
+      tRuntime('chatPanel.planModeFailed'),
       onSessionUpdate,
       toast.error,
     )
-  }, [session, onSessionUpdate, toast.error])
+  }, [session, onSessionUpdate, toast.error, tRuntime])
 
   const commitFastMode = useCallback(() => {
     const next = !(session.fastMode ?? false)
@@ -677,11 +680,11 @@ export const ChatPanel = memo(function ChatPanel({
       `/sessions/${session.id}/fast-mode`,
       { enabled: next },
       { fastMode: session.fastMode },
-      `Couldn't toggle fast mode`,
+      tRuntime('chatPanel.fastModeFailed'),
       onSessionUpdate,
       toast.error,
     )
-  }, [session, onSessionUpdate, toast.error])
+  }, [session, onSessionUpdate, toast.error, tRuntime])
 
   const commitEffortLevel = (level: EffortLevel) => {
     // Don't close the popover here — the slider stays open so the user can
@@ -697,7 +700,7 @@ export const ChatPanel = memo(function ChatPanel({
       `/sessions/${session.id}/effort-level`,
       { level },
       { effortLevel: session.effortLevel },
-      `Couldn't change effort level`,
+      tRuntime('chatPanel.effortFailed'),
       onSessionUpdate,
       toast.error,
     )
@@ -716,7 +719,7 @@ export const ChatPanel = memo(function ChatPanel({
       `/sessions/${session.id}/agent`,
       { agent: name },
       { agent: session.agent },
-      `Couldn't change agent`,
+      tRuntime('chatPanel.agentFailed'),
       onSessionUpdate,
       toast.error,
     )
@@ -763,7 +766,7 @@ export const ChatPanel = memo(function ChatPanel({
       `/sessions/${session.id}/thinking`,
       { thinking: setting, clearDisplay: opts?.clearDisplay === true },
       { thinking: session.thinking },
-      `Couldn't change thinking config`,
+      tRuntime('chatPanel.thinkingFailed'),
       onSessionUpdate,
       toast.error,
     )
@@ -1159,7 +1162,7 @@ export const ChatPanel = memo(function ChatPanel({
               {modelSwitching
                 ? <IconLoader size={13} className="glyph-spin" aria-hidden />
                 : <IconSparkles size={13} aria-hidden />}
-              <span className="chat-panel-model-badge-value">{shortenModel(session.model)}</span>
+              <span className="chat-panel-model-badge-value">{shortenModel(session.model, tStatus)}</span>
             </button>
           </HoverHint>
           {/* Side Chat collapsed badge — removed from header;

@@ -19,7 +19,8 @@
 import { useEffect, useMemo } from 'react'
 import { useWsHubStatus } from '../hooks/useWsHub'
 import { useSessionField } from '../session-store/selectors'
-import { isSetupRequiredError, notifySetupRequired, SETUP_REQUIRED_MESSAGE } from '../setup-required'
+import { useT } from '../i18n/useT'
+import { isSetupRequiredError, notifySetupRequired } from '../setup-required'
 
 /** The placeholder string the projection writes during a WS reconnect. Kept
  *  in a shared constant so the online-suppression and reconnecting-promotion
@@ -29,6 +30,7 @@ export const STREAM_RECONNECTING_MESSAGE = 'Stream reconnecting…'
 export function useSessionStreamError(sessionId: string): string | null {
   const error = useSessionField(sessionId, 'error')
   const hubStatus = useWsHubStatus()
+  const tRuntime = useT('runtime')
 
   // Phase 3c: a turn-time setup refusal (the native credential boundary)
   // surfaces through the store error field. Signal the app gate once so the
@@ -44,7 +46,7 @@ export function useSessionStreamError(sessionId: string): string | null {
       // — the user already knows the channel is down, the real error tells
       // them WHY this panel is broken.
       return error == null || error === STREAM_RECONNECTING_MESSAGE
-        ? STREAM_RECONNECTING_MESSAGE
+        ? tRuntime('connection.streamReconnecting')
         : error
     }
     if (hubStatus === 'online') {
@@ -55,8 +57,10 @@ export function useSessionStreamError(sessionId: string): string | null {
     }
     // 'connecting' (the only remaining state) — pass through unchanged.
     return error
-  }, [hubStatus, error])
+  }, [hubStatus, error, tRuntime])
 
   // The raw setup-required sentence is internal; show the actionable line.
-  return projected != null && isSetupRequiredError(projected) ? SETUP_REQUIRED_MESSAGE : projected
+  return projected != null && isSetupRequiredError(projected)
+    ? tRuntime('setup.apiKeyRequired')
+    : projected
 }

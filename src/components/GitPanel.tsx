@@ -35,6 +35,7 @@ import { HoverHint } from './HoverHint'
 import { IconX, IconSparkles, IconChevronRight, IconCheck, IconAlertTriangle, IconRefresh, IconLoader, IconGitBranch, IconArrowUp, IconArrowDown, IconRotateCcw, IconSearch } from './icons/ToolIcons'
 import { Skeleton } from './Skeleton'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
@@ -97,6 +98,7 @@ interface ConfirmState {
 }
 
 export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading, error, onRefresh, onClose }: Props) {
+  const tRuntime = useT('runtime')
   const writeOps = useGitWrite(sessionId)
   const openResource = useOpenResource()
   const setPanelOs = useOverlayScrollbar({ autoHide: 'leave' })
@@ -214,7 +216,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
       await fn()
     } catch (err) {
       const msg = formatError(err)
-      toast.error(`${label}: ${msg}`)
+      toast.error(tRuntime('git.actionFailed', { action: label, message: msg }))
     }
   }
 
@@ -230,7 +232,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
           await fn()
         } catch (err) {
           const msg = formatError(err)
-          toast.error(`${errLabel}: ${msg}`)
+          toast.error(tRuntime('git.actionFailed', { action: errLabel, message: msg }))
         } finally {
           setConfirmBusy(false)
           setConfirm(null)
@@ -370,10 +372,10 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
     if ((e.key === 's' || e.key === 'u' || e.key === 'x') && isWriteKeyInert(selected.kind)) return
     if (e.key === 's') {
       e.preventDefault()
-      if (selected.kind !== 'staged') void runOp('Stage', () => writeOps.stage([selected.file.path]))
+      if (selected.kind !== 'staged') void runOp(tRuntime('git.action.stage'), () => writeOps.stage([selected.file.path]))
     } else if (e.key === 'u') {
       e.preventDefault()
-      if (selected.kind === 'staged') void runOp('Unstage', () => writeOps.unstage([selected.file.path]))
+      if (selected.kind === 'staged') void runOp(tRuntime('git.action.unstage'), () => writeOps.unstage([selected.file.path]))
     } else if (e.key === 'x') {
       e.preventDefault()
       const untracked = selected.kind === 'untracked'
@@ -392,7 +394,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
           destructive: true,
         },
         () => writeOps.discard([selected.file.path], untracked),
-        untracked ? 'Delete' : 'Discard',
+        untracked ? tRuntime('git.action.delete') : tRuntime('git.action.discard'),
       )
     } else if (e.key === 'Enter') {
       e.preventDefault()
@@ -404,11 +406,11 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
   // the toast or, for destructive ones, to a ConfirmDialog.
   function stageAll(files: GitFileEntry[]) {
     if (files.length === 0) return
-    void runOp('Stage all', () => writeOps.stage(files.map((f) => f.path)))
+    void runOp(tRuntime('git.action.stageAll'), () => writeOps.stage(files.map((f) => f.path)))
   }
   function unstageAll(files: GitFileEntry[]) {
     if (files.length === 0) return
-    void runOp('Unstage all', () => writeOps.unstage(files.map((f) => f.path)))
+    void runOp(tRuntime('git.action.unstageAll'), () => writeOps.unstage(files.map((f) => f.path)))
   }
   function discardAllUnstaged(files: GitFileEntry[]) {
     if (files.length === 0) return
@@ -425,7 +427,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
         destructive: true,
       },
       () => writeOps.discard(files.map((f) => f.path), false),
-      'Discard',
+      tRuntime('git.action.discard'),
     )
   }
 
@@ -456,9 +458,9 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
                       disabled={writeOps.busyOps.has('pull') || writeOps.busyOps.has('push')}
                       onClick={(e) => {
                         e.preventDefault()
-                        void runOp('Pull', async () => {
+                        void runOp(tRuntime('git.action.pull'), async () => {
                           const result = await writeOps.pull()
-                          if (!result.updated) toast.success('Already up to date')
+                          if (!result.updated) toast.success(tRuntime('git.alreadyUpToDate'))
                         })
                       }}
                       aria-label="Pull from remote"
@@ -474,7 +476,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
                       disabled={writeOps.busyOps.has('pull') || writeOps.busyOps.has('push')}
                       onClick={(e) => {
                         e.preventDefault()
-                        void runOp('Push', () => writeOps.push())
+                        void runOp(tRuntime('git.action.push'), () => writeOps.push())
                       }}
                       aria-label="Push to remote"
                     >
@@ -546,7 +548,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
                     destructive: true,
                   },
                   () => writeOps.abortMerge(),
-                  'Abort merge',
+                  tRuntime('git.action.abortMerge'),
                 )
               }
             >Abort merge</button>
@@ -563,7 +565,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
                     destructive: true,
                   },
                   () => writeOps.abortRebase(),
-                  'Abort rebase',
+                  tRuntime('git.action.abortRebase'),
                 )
               }
             >Abort rebase</button>
@@ -739,7 +741,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
         message={commitMessage}
         setMessage={setCommitMessage}
         readOnlySelection={selected?.kind === 'commit-file'}
-        onError={(err) => toast.error(`Commit: ${err}`)}
+        onError={(err) => toast.error(tRuntime('git.commitFailed', { message: String(err) }))}
         askConfirm={askThenRun}
       />
 

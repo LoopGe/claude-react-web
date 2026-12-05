@@ -21,6 +21,7 @@ import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useCopy } from '../hooks/useCopy'
 import { useReleaseNotes } from '../hooks/useReleaseNotes'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
 import { reportUpdateResult } from '../utils/update-action'
 import { buildUpgradeCommand } from '../utils/upgrade-command'
 import { isVersionNewer, type UpdateActionResult, type UpdateInfo } from '../../shared/update-info'
@@ -52,6 +53,7 @@ function dateShort(iso: string): string {
 
 export function UpdateDialog({ open, mode, info, updating, onUpdate, onClose, onSkip }: Props) {
   const toast = useToast()
+  const tRuntime = useT('runtime')
   const isCurrent = mode === 'current'
   // The version the notes are FOR. `current` mode asks for the running
   // version's OWN release (from === to, lower bound made inclusive); the other
@@ -86,7 +88,7 @@ export function UpdateDialog({ open, mode, info, updating, onUpdate, onClose, on
     setUpdateError(null)
     try {
       const res = await onUpdate()
-      reportUpdateResult(toast, res)
+      reportUpdateResult(toast, res, tRuntime)
       if (res.performed && res.updateApplied) {
         onClose()
         return

@@ -1,0 +1,99 @@
+# Agent Note: i18n runtime batch — toasts, notifications and status labels
+
+Status: implemented
+
+## Problem
+
+After the shell/settings/transcript phases, the remaining English was
+concentrated in surfaces that do not belong to a single React screen:
+
+1. **Toast templates.** `App`, `Chat`, `ChatPanel`, `SettingsPanel`,
+   `Composer`, `ProfileSwitcher`, `UploadsManagerDialog`,
+   `ResetConfigDialog` and `GitPanel` passed English templates to the toast
+   hub. Some files read 0 in the static copy gate because the toast text lived
+   in call arguments the gate used to skip. The P3 addendum had already
+   recorded that `useApiErrorDetail()` could not be wired into toasts while
+   those templates stayed English.
+2. **Browser/desktop notifications.** `useNotifications`,
+   `useSessionNotifications`, `utils/notifications`, `useReconnectToasts`,
+   `connection.streamReconnecting` and the update nag all built titles,
+   bodies, action labels and tooltips inline.
+3. **Status vocabulary.** `session-status`, `app-plugin-status`,
+   `git-status`, `git-chip`, `provider-display`, `plugin-labels`, the tool
+   badge, todo detail, working bubble, git/worktree chips and tool-server
+   badges carried hardcoded status words.
+4. **Pure helpers.** The status helpers are `.ts` modules used by several
+   components and tests. They had no React context, so their copy could not
+   be switched with the UI locale even after the components were translated.
+
+## Decision
+
+Two new namespaces, and one binding rule:
+
+- **`runtime`** owns toast templates, notification copy, update-nag copy,
+  connection/setup singletons, clipboard failure and the reset-item labels
+  that appear inside the reset toast detail. Keys are grouped by surface
+  (`app.*`, `settings.*`, `chat.*`, `chatPanel.*`, `chatEnv.*`, `profile.*`,
+  `uploads.*`, `reset.*`, `git.action*`, `update.*`, `notify.*`,
+  `connection.*`, `copy.*`, `openPath.*`).
+- **`status`** owns liveness, plugin runtime, git state, provider labels,
+  tool/todo badges, working-bubble phases, tool-server and worktree chips.
+  `plugin.source.*` also moved here because the source chip is a status label.
+- **Components and hooks bind with `useT('runtime')` / `useT('status')`.**
+  Pure helpers take a `TFunction` parameter:
+  `statusLabel(s, t)`, `sessionHoverModel(s, t, …)`, `sessionAtRow(s, id, t)`,
+  `getAppPluginRowStatus(plugin, t)`, `gitStatusTitle(letter, t)`,
+  `gitChipText(s, t)`, `providerLabel/Description(provider, t)`,
+  `sourceLabel(mode, t)`, `notificationTooltip(permission, enabled, t)` and
+  `reportUpdateResult(toast, res, t)`. This keeps a hook consumer subscribed
+  to the locale instead of reading the ambient translator from a `.ts` file.
+- **English values reproduce the previous literals exactly**, including
+  straight quotes, so existing English tests and screenshots do not change.
+  The one deliberate fix is `App`'s hardcoded Chinese sleep-busy toast,
+  replaced by a proper `app.sleepBusy` key.
+- Tests for the pure helpers pass an English-bound translator from
+  `src/test-utils/i18n.ts`; the production default remains the app's active
+  locale.
+
+## Alternatives considered
+
+- **Put runtime copy in `common`/`errors`.** Rejected: `errors` is the
+  structured control-error channel, and `common` is for words shared by
+  multiple feature namespaces. Toast templates are cross-feature runtime
+  surfaces, so they get their own table and translator context.
+- **Use `tt()` inside the pure helpers.** Rejected: it reads the ambient
+  locale, but a helper invoked from a memoized component that does not
+  subscribe to `LocaleContext` would not re-render on a language switch. A
+  `t` parameter makes the subscription explicit.
+- **Keep the English action verbs in Git toasts.** The main GitPanel operations
+  pass localized `git.action.*` labels; the child sections still pass English
+  `Discard`/`Delete`/`Checkout …` labels, which remain for the Git-panel copy
+  batch. The toast template itself is localized.
+- **Translate upload/snippet/permission inline errors in the same pass.**
+  Deferred: those render in composer/dialog error slots rather than toasts,
+  notifications or status badges. They stay in the copy baseline for the next
+  runtime-error batch.
+
+## Consequences
+
+- The copy gate dropped from **2402 strings / 198 files** to
+  **2142 / 177**: 68 runtime-heavy files no longer need a per-file allowance
+  for the strings migrated here, and the baseline was regenerated to lock the
+  reduction in.
+- Language switches now update toasts, OS notification bodies/tooltips,
+  session/plugin/git status labels, tool badges, the working bubble and the
+  update nag. Existing sticky toasts are not retroactively rewritten when the
+  locale changes mid-toast; the next toast is in the new language.
+- `notificationTooltip` and `reportUpdateResult` gained a translator argument;
+  all callers were updated (`App`, `SetupPage`, `GlobalSettingsModal`,
+  `UpdateDialog`).
+- Still open for later batches: inline runtime errors (`useComposerSnippets`,
+  `usePastedImages`, `usePermissionChannel`, `useElicitationChannel`,
+  upload/file errors, session-synchronizer error bar, crash screen),
+  GitPanel's child-section action labels, permission-mode preset labels,
+  `SubagentCard` status descriptions, and the desktop updater's native
+  dialogs.
+- Verification: 599 targeted component/hook/util tests, dictionary parity
+  (15 cases), `npm run typecheck` (5 configs), `eslint` on all changed files
+  (only the two pre-existing warning families remain), and
+  `verify:i18n-copy` at the new baseline.

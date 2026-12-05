@@ -7,30 +7,34 @@
 import { useRef } from 'react'
 import { cx } from '../utils/cx'
 import { gitChipText } from '../utils/git-chip'
+import { useT, type TFunction } from '../i18n/useT'
 import { IconGitBranch } from './icons/ToolIcons'
 import { HoverPopover, HoverValue } from './HoverPopover'
 import type { GitStatus } from '../../shared/git-types'
 
 /** One <div> per line. Values use the shared HoverValue pill. */
-function gitChipTitle(s: GitStatus) {
+function gitChipTitle(s: GitStatus, t: TFunction<'status'>) {
   const hl = (text: string) => <HoverValue>{text}</HoverValue>
   const lines = [
-    <>Branch: {hl(s.detached ? 'detached HEAD' : (s.branch ?? 'unknown'))}</>,
-    s.upstream ? <>Upstream: {hl(s.upstream)}</> : 'No upstream configured',
+    <>{t('git.chip.branch')}: {hl(s.detached ? t('chatPanel.git.detachedHead') : (s.branch ?? t('git.chip.unknownBranch')))}</>,
+    s.upstream ? <>{t('git.chip.upstream')}: {hl(s.upstream)}</> : t('chatPanel.git.noUpstream'),
   ]
-  if (s.ahead > 0 || s.behind > 0) lines.push(<>Sync: {hl(`${s.ahead} ahead, ${s.behind} behind`)}</>)
-  lines.push(<>State: {hl(s.state)}</>)
+  if (s.ahead > 0 || s.behind > 0) {
+    lines.push(<>{t('git.chip.sync')}: {hl(t('git.chip.aheadBehind', { ahead: s.ahead, behind: s.behind }))}</>)
+  }
+  lines.push(<>{t('git.chip.state')}: {hl(s.state)}</>)
   lines.push(
     <>
-      Staged: {hl(String(s.staged.length))} · Unstaged: {hl(String(s.unstaged.length))} · Untracked:{' '}
+      {t('git.chip.staged')}: {hl(String(s.staged.length))} · {t('git.chip.unstaged')}: {hl(String(s.unstaged.length))} · {t('git.chip.untracked')}:{' '}
       {hl(String(s.untracked.length))}
     </>,
   )
-  lines.push('Click to open Git panel')
+  lines.push(t('git.chip.openPanel'))
   return lines.map((line, i) => <div key={i}>{line}</div>)
 }
 
 export function ChatPanelGitChip({ status, onOpen }: { status: GitStatus; onOpen: () => void }) {
+  const tStatus = useT('status')
   const ref = useRef<HTMLButtonElement>(null)
   return (
     <>
@@ -49,10 +53,10 @@ export function ChatPanelGitChip({ status, onOpen }: { status: GitStatus; onOpen
         }}
       >
         <IconGitBranch size={12} className="chat-panel-git-badge-icon" aria-hidden />
-        <span className="chat-panel-git-badge-value">{gitChipText(status)}</span>
+        <span className="chat-panel-git-badge-value">{gitChipText(status, tStatus)}</span>
       </button>
       <HoverPopover triggerRef={ref} side="bottom" align="end">
-        <div className="hover-pop-stack">{gitChipTitle(status)}</div>
+        <div className="hover-pop-stack">{gitChipTitle(status, tStatus)}</div>
       </HoverPopover>
     </>
   )

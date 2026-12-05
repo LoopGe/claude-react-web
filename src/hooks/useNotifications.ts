@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
+import { useT } from '../i18n/useT'
 import { useLocalStorage } from './useLocalStorage'
 
 const ENABLED_KEY = 'claude-react-web:notifications-enabled'
@@ -93,6 +94,7 @@ export interface UseNotificationsOptions {
 }
 
 export function useNotifications(options?: UseNotificationsOptions): UseNotifications {
+  const tRuntime = useT('runtime')
   const [enabled, setEnabled] = useLocalStorage<boolean>(ENABLED_KEY, false)
   const [permission, setPermission] = useState<NotificationPermission>(() => currentPermission())
 
@@ -194,14 +196,14 @@ export function useNotifications(options?: UseNotificationsOptions): UseNotifica
       // Fire a test notification so the user immediately sees that it works
       // (and can verify OS-level settings like sound / Action Center).
       try {
-        new Notification('Notifications enabled', {
-          body: 'You will be notified when turns complete and permissions are requested.',
+        new Notification(tRuntime('notify.testTitle'), {
+          body: tRuntime('notify.testBody'),
           tag: 'crw-test-notification',
           silent: false,
         })
       } catch { /* constructor failure is non-fatal — the flag is already set */ }
     },
-    [enabled, setEnabled],
+    [enabled, setEnabled, tRuntime],
   )
 
   const notify = useCallback(

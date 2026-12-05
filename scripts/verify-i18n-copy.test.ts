@@ -119,6 +119,127 @@ describe('verify-i18n-copy', () => {
     expect(run(['--root', root, '--baseline', baseline]).status).toBe(0)
   })
 
+  it('ignores code-shaped placeholders, keycaps and keyboard chords', () => {
+    const { root, baseline } = fixture(
+      {
+        'components/Technical.tsx': `export const T = () => (
+  <div>
+    <input placeholder={'{"field": "value"}'} />
+    <input placeholder={'Bash(npm test)'} />
+    <span aria-label="Ctrl+K">K</span>
+    <span title="https://example.com">MCP</span>
+  </div>
+)
+`,
+      },
+      { total: 0, files: {} },
+    )
+    expect(run(['--root', root, '--baseline', baseline]).status).toBe(0)
+  })
+
+  it('counts .ts copy tables, returns and runtime call arguments', () => {
+    const { root, baseline } = fixture(
+      {
+        'components/menu.ts': `export const MENU = { label: 'Restart session', description: 'Restart the session' }
+export const KIND_LABEL = { error: 'Error', success: 'Success' }
+export function statusLabel() {
+  return 'Session ended'
+}
+export function internalReason() {
+  return 'diagnostic detail'
+}
+export function notify(toast: { show: (kind: string, message: string) => void; error: (message: string) => void }) {
+  toast.show('info', 'New version available')
+  toast.error("Couldn't load settings")
+}
+`,
+      },
+      { total: 0, files: {} },
+    )
+    const result = run(['--root', root, '--baseline', baseline])
+    expect(result.status).toBe(1)
+    expect(result.out).toContain('components/menu.ts: 7 hard-coded strings (baseline 0)')
+    expect(result.out).toContain('[prop:label] Restart session')
+    expect(result.out).toContain('[var:KIND_LABEL.error] Error')
+    expect(result.out).toContain('[return:statusLabel] Session ended')
+    expect(result.out).toContain("[arg:toast.error] Couldn't load settings")
+    expect(result.out).not.toContain('diagnostic detail')
+  })
+
+  it('counts rendered template/conditional copy but not class names', () => {
+    const { root, baseline } = fixture(
+      {
+        'components/Expr.tsx': `export function Expr({ on }: { on: boolean }) {
+  const statusText = on ? 'Resuming…' : 'Live'
+  return (
+    <div className={\`row \${on ? 'active' : ''}\`}>
+      <span title={\`Permission mode: \${on ? 'on' : 'off'} · click\`}>{statusText}</span>
+      <button aria-label={on ? 'Turn off' : 'Turn on'}>{'Nothing here'}</button>
+      <input placeholder={'{"field": "value"}'} />
+    </div>
+  )
+}
+`,
+      },
+      { total: 0, files: {} },
+    )
+    const result = run(['--root', root, '--baseline', baseline])
+    expect(result.status).toBe(1)
+    expect(result.out).toContain('components/Expr.tsx: 6 hard-coded strings (baseline 0)')
+    expect(result.out).toContain('[var:statusText] Resuming…')
+    expect(result.out).toContain('[attr:title] Permission mode:')
+    expect(result.out).toContain('[attr:aria-label] Turn off')
+    expect(result.out).toContain('[child] Nothing here')
+    expect(result.out).not.toContain('active')
+  })
+
+  it('counts default props and lower-case message/body/text properties', () => {
+    const { root, baseline } = fixture(
+      {
+        'components/Dialog.tsx': `export function Dialog({ cancelLabel = 'Cancel', side = 'top' }: { cancelLabel?: string; side?: string }) {
+  return <div />
+}
+export const empty = { message: 'No results', body: 'Try another search', text: 'Details' }
+`,
+      },
+      { total: 0, files: {} },
+    )
+    const result = run(['--root', root, '--baseline', baseline])
+    expect(result.status).toBe(1)
+    expect(result.out).toContain('[default:cancelLabel] Cancel')
+    expect(result.out).toContain('[prop:message] No results')
+    expect(result.out).toContain('[prop:body] Try another search')
+    expect(result.out).toContain('[prop:text] Details')
+    expect(result.out).not.toContain('top')
+  })
+
+  it('does not count label maps that hold dictionary keys', () => {
+    const { root, baseline } = fixture(
+      {
+        'components/keys.ts': `export const TRANSCRIPT_LABELS: Record<string, string> = {
+  ready: 'transcript.ready',
+  failed: 'transcript.failed',
+}
+`,
+      },
+      { total: 0, files: {} },
+    )
+    expect(run(['--root', root, '--baseline', baseline]).status).toBe(0)
+  })
+
+  it('ignores .ts tests, declarations and test utilities', () => {
+    const { root, baseline } = fixture(
+      {
+        'components/Row.test.ts': `export const row = { label: 'Test copy' }`,
+        'components/types.d.ts': `export declare const label: 'Declared copy'`,
+        'test-utils/fixture.ts': `export const label = 'Fixture copy'`,
+        'test/data.ts': `export const label = 'Fixture copy'`,
+      },
+      { total: 0, files: {} },
+    )
+    expect(run(['--root', root, '--baseline', baseline]).status).toBe(0)
+  })
+
   it('ignores test files and the i18n runtime directory', () => {
     const { root, baseline } = fixture(
       {
@@ -134,6 +255,18 @@ describe('verify-i18n-copy', () => {
     const { root, baseline } = fixture(
       {
         'components/Cheat.tsx': `import { DICTIONARIES } from '../../shared/i18n/dictionaries'\nexport const C = () => <p>{DICTIONARIES.en.settings['language.title']}</p>\n`,
+      },
+      { total: 0, files: {} },
+    )
+    const result = run(['--root', root, '--baseline', baseline])
+    expect(result.status).toBe(1)
+    expect(result.out).toContain('components must use useT')
+  })
+
+  it('applies the dictionary-import rule to .ts modules too', () => {
+    const { root, baseline } = fixture(
+      {
+        'utils/cheat.ts': `import { DICTIONARIES } from '../shared/i18n/dictionaries'\nexport const text = DICTIONARIES.en.common['x']\n`,
       },
       { total: 0, files: {} },
     )

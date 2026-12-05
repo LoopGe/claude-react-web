@@ -25,16 +25,10 @@
 
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { ToastShowContext } from './toastContext'
+import { useT } from '../i18n/useT'
 
 /** How long `copied` stays true after a successful write. */
 const COPIED_MS = 2000
-
-/** Default failure wording for the surfaces that have no home for a manual
- *  fallback (a collapsed tool card, a code block the user never expanded, a
- *  context menu that has already closed) — so it must not tell the user to
- *  select text that is no longer on screen. Exported for the plain-function
- *  callers that report the failure themselves. */
-export const COPY_FAILED_MESSAGE = 'Copy failed — the browser blocked clipboard access.'
 
 /** Hidden-textarea + `execCommand` fallback, for origins where
  *  `navigator.clipboard` is unavailable — Safari without HTTPS, an iframe
@@ -188,6 +182,7 @@ export function useCopy(): {
   // "nowhere to report" is not an error. The rationale lives on the context
   // itself; see ToastShowContext.
   const showToast = useContext(ToastShowContext)
+  const tRuntime = useT('runtime')
   // A token rather than a boolean: a plain `setCopied(true)` while it is
   // already true is a React bail-out, so the effect below would never re-run
   // and a second copy inside the first one's window would inherit its
@@ -216,7 +211,7 @@ export function useCopy(): {
        *  one, which is the stale-success lie this layer exists to prevent. */
       const fail = () => {
         setCopiedToken(0)
-        showToast?.('error', COPY_FAILED_MESSAGE)
+        showToast?.('error', tRuntime('copy.failed'))
         return false
       }
 
@@ -248,7 +243,7 @@ export function useCopy(): {
       setCopiedToken((token) => token + 1)
       return true
     },
-    [showToast],
+    [showToast, tRuntime],
   )
 
   return { copied: copiedToken !== 0, copy }

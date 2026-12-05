@@ -35,6 +35,7 @@ import { countMatches } from '../../shared/search/match'
 import { MsgImage } from './MsgImage'
 import { AnsiText } from './AnsiText'
 import { PreviewOpenButton } from './tool-views/shared'
+import { useT } from '../i18n/useT'
 import type { ResourceParams } from '../resources/tab-store'
 
 // ---------------------------------------------------------------------------
@@ -53,7 +54,7 @@ import type { ResourceParams } from '../resources/tab-store'
  *  props on every render. */
 export function CopyButton({
   getValue,
-  label = 'Copy',
+  label,
   className = '',
   size = 14,
 }: {
@@ -62,15 +63,17 @@ export function CopyButton({
   className?: string
   size?: number
 }) {
+  const t = useT('common')
   const { copied, copy } = useCopy()
+  const displayLabel = label ?? t('action.copy')
 
   return (
-    <HoverHint label={copied ? 'Copied!' : label} side="top">
+    <HoverHint label={copied ? t('action.copiedConfirmation') : displayLabel} side="top">
       <button
         type="button"
         className={`icon-btn tool-copy-btn${copied ? ' copied' : ''} ${className}`.trim()}
         onClick={() => { void copy(getValue) }}
-        aria-label={copied ? 'Copied' : label}
+        aria-label={copied ? t('action.copied') : displayLabel}
       >
         {copied ? <IconCheck size={size} /> : <IconCopy size={size} />}
       </button>
@@ -82,17 +85,17 @@ export function CopyButton({
 // ToolStatusBadge
 // ---------------------------------------------------------------------------
 
-const STATUS_TITLE: Record<ToolStatus, string> = {
-  running: 'Tool is still running — Claude has not yet received the result.',
-  success: 'Tool completed successfully.',
-  error: 'Tool failed — Claude received an error result and may retry or abort the turn.',
-}
+const STATUS_TITLE = {
+  running: 'tool.status.running.title',
+  success: 'tool.status.success.title',
+  error: 'tool.status.error.title',
+} as const
 
-const STATUS_LABEL: Record<ToolStatus, string> = {
-  running: 'running',
-  success: 'done',
-  error: 'failed',
-}
+const STATUS_LABEL = {
+  running: 'tool.status.running.label',
+  success: 'tool.status.success.label',
+  error: 'tool.status.error.label',
+} as const
 
 /** Presentational status dot for a concrete status — no context access.
  *  The caller has already resolved the value (ToolCard computes it for the
@@ -110,10 +113,12 @@ const ToolStatusBadgeResolved = memo(function ToolStatusBadgeResolved({
 }: {
   status: ToolStatus
 }) {
+  const tStatus = useT('status')
   const Icon =
     status === 'success' ? IconCheck : status === 'error' ? IconAlertCircle : IconLoader
+  const label = tStatus(STATUS_LABEL[status])
   return (
-    <HoverHint label={STATUS_TITLE[status]} side="top">
+    <HoverHint label={tStatus(STATUS_TITLE[status])} side="top">
       {/* The slot is the LAYOUT box (26px, matching .icon-btn siblings so
           the cluster's uniform --gap-actions lands as uniform VISUAL
           spacing); the painted circle stays 18px inside it. */}
@@ -121,7 +126,7 @@ const ToolStatusBadgeResolved = memo(function ToolStatusBadgeResolved({
         <span
           className={`tool-status tool-status-${status}`}
           aria-live="polite"
-          aria-label={`Tool status: ${STATUS_LABEL[status]}`}
+          aria-label={tStatus('tool.status.aria', { status: label })}
         >
           <Icon size={12} />
         </span>

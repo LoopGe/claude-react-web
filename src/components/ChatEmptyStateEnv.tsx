@@ -76,6 +76,7 @@ interface ChatEmptyStateEnvProps {
 
 export function ChatEmptyStateEnv({ mcpServerNames, enabledPlugins, sessionId, running, firstPartyRevision }: ChatEmptyStateEnvProps) {
   const t = useT('chat')
+  const tRuntime = useT('runtime')
   const [globalPlugins, setGlobalPlugins] = useState<EnabledPluginEntry[] | null>(null)
   const [builtInResult, setBuiltInResult] = useState<{ sessionId: string; revision?: string; tools: BuiltInToolStatus[] } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; name: string } | null>(null)
@@ -112,13 +113,13 @@ export function ChatEmptyStateEnv({ mcpServerNames, enabledPlugins, sessionId, r
       .catch((err) => {
         if (cancelled) return
         const e = err as ApiError
-        toast.error(`Couldn't load built-in tools: ${e.message}`, apiErrorToastOpts(e))
+        toast.error(tRuntime('chatEnv.loadToolsFailed', { message: e.message }), apiErrorToastOpts(e))
       })
     return () => {
       cancelled = true
       ac.abort()
     }
-  }, [sessionId, firstPartyRevision, toast])
+  }, [sessionId, firstPartyRevision, toast, tRuntime])
 
   // An explicit [] hides the plugins row regardless, so the global lookup
   // has nothing to add and is skipped. Boolean (not array identity) so the
@@ -149,7 +150,14 @@ export function ChatEmptyStateEnv({ mcpServerNames, enabledPlugins, sessionId, r
       refresh()
     } catch (err) {
       const e = err as ApiError
-      toast.error(`Couldn't ${enabled ? 'enable' : 'disable'} MCP server "${name}": ${e.message}`, apiErrorToastOpts(e))
+      toast.error(
+        tRuntime('chatEnv.toggleMcpFailed', {
+          action: enabled ? t('env.disable') : t('env.enable'),
+          name,
+          message: e.message,
+        }),
+        apiErrorToastOpts(e),
+      )
     }
   }
 
@@ -159,7 +167,10 @@ export function ChatEmptyStateEnv({ mcpServerNames, enabledPlugins, sessionId, r
       refresh()
     } catch (err) {
       const e = err as ApiError
-      toast.error(`Couldn't reconnect MCP server "${name}": ${e.message}`, apiErrorToastOpts(e))
+      toast.error(
+        tRuntime('chatEnv.reconnectMcpFailed', { name, message: e.message }),
+        apiErrorToastOpts(e),
+      )
     }
   }
 

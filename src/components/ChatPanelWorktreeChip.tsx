@@ -8,31 +8,35 @@
 
 import { useRef } from 'react'
 import { cx } from '../utils/cx'
+import { useT, type TFunction } from '../i18n/useT'
 import { IconGitFork } from './icons/ToolIcons'
 import { HoverPopover, HoverValue } from './HoverPopover'
 import type { GitStatus } from '../../shared/git-types'
 
-function worktreeChipTitle(match: GitStatus['linkedWorktrees'][number] | null) {
+function worktreeChipTitle(
+  match: GitStatus['linkedWorktrees'][number] | null,
+  t: TFunction<'status'>,
+) {
   return [
-    <div key="title">Agent isolated in worktree</div>,
+    <div key="title">{t('worktree.title')}</div>,
     ...(match
       ? [
           <div key="path">
-            Worktree: <span className="hover-pop-path">{match.path}</span>
+            {t('worktree.path')}: <span className="hover-pop-path">{match.path}</span>
           </div>,
           <div key="branch">
-            Branch: <HoverValue>{match.branch ?? 'detached'}</HoverValue>
+            {t('worktree.branch')}: <HoverValue>{match.branch ?? t('git.detached')}</HoverValue>
           </div>,
         ]
-      : [<div key="unconfirmed">Git worktree not yet confirmed</div>]),
+      : [<div key="unconfirmed">{t('worktree.unconfirmed')}</div>]),
     ...(match?.locked
       ? [
           <div key="locked">
-            Locked: <HoverValue>{match.lockMessage ?? 'yes'}</HoverValue>
+            {t('worktree.locked')}: <HoverValue>{match.lockMessage ?? t('worktree.yes')}</HoverValue>
           </div>,
         ]
       : []),
-    <div key="hint">Click to view worktree changes</div>,
+    <div key="hint">{t('worktree.hint')}</div>,
   ]
 }
 
@@ -45,6 +49,7 @@ export function ChatPanelWorktreeChip({
   match: GitStatus['linkedWorktrees'][number] | null
   onOpen: () => void
 }) {
+  const tStatus = useT('status')
   const ref = useRef<HTMLButtonElement>(null)
   return (
     <>
@@ -66,7 +71,7 @@ export function ChatPanelWorktreeChip({
         <span className="chat-panel-worktree-badge-value">{name}</span>
       </button>
       <HoverPopover triggerRef={ref} side="bottom" align="end">
-        <div className="hover-pop-stack">{worktreeChipTitle(match)}</div>
+        <div className="hover-pop-stack">{worktreeChipTitle(match, tStatus)}</div>
       </HoverPopover>
     </>
   )

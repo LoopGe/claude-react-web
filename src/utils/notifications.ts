@@ -3,9 +3,12 @@
  *  same "informational toast" cadence. Callers can override per-toast. */
 export const DEFAULT_TOAST_DURATION_MS = 8000
 
+import type { TFunction } from '../i18n/useT'
+
 export function notificationTooltip(
   permission: 'granted' | 'denied' | 'default' | 'unsupported',
   enabled: boolean,
+  t: TFunction<'runtime'>,
 ): string {
   if (permission === 'unsupported') {
     // The Notification API is gated to secure contexts. When the page is
@@ -15,11 +18,11 @@ export function notificationTooltip(
     // not "ancient browser". Surface the actionable reason instead of a
     // dead-end "not supported" message.
     if (typeof window !== 'undefined' && window.isSecureContext === false) {
-      return 'Notifications need a secure context — open via HTTPS or localhost (e.g. SSH-forward the port)'
+      return t('notify.tooltip.secureContext')
     }
-    return 'Browser does not support desktop notifications'
+    return t('notify.tooltip.unsupported')
   }
-  if (permission === 'denied') return 'Notifications blocked in browser settings'
-  if (enabled) return 'Desktop notifications: on · click to disable'
-  return 'Desktop notifications: off · click to enable'
+  if (permission === 'denied') return t('notify.tooltip.blocked')
+  if (enabled) return t('notify.tooltip.on')
+  return t('notify.tooltip.off')
 }

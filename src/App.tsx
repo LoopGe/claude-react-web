@@ -17,7 +17,7 @@ import { useDialogHosts } from './hooks/useDialogHosts'
 import { sidebarMoveTarget } from './utils/sidebar-move'
 import { PANEL_CACHE_EXTRA, evictFromCache, ghostableIds, mergeOpenIntoCache, renderedPanelIds, scrollerSnapshot, type PanelScrollSnapshot } from './utils/panel-cache'
 import { SessionDeleteQueue } from './utils/session-delete-queue'
-import { isSetupRequiredError, notifySetupRequired, SETUP_REQUIRED_EVENT, SETUP_REQUIRED_MESSAGE } from './setup-required'
+import { isSetupRequiredError, notifySetupRequired, SETUP_REQUIRED_EVENT } from './setup-required'
 import { shouldRunBackgroundShortcut } from './utils/task-actions'
 import { ChatPanel } from './components/ChatPanel'
 import { PanelSlot } from './components/PanelSlot'
@@ -489,6 +489,7 @@ export function App() {
   // offline — so every user-facing notice has one outlet.
   const toast = useToast()
   const tNav = useT('nav')
+  const tRuntime = useT('runtime')
   // Theme + accent. Lives in its own hook so App.tsx isn't on the hook for
   // the OS-theme subscription and the accent CSS-var sync.
   const {
@@ -2117,11 +2118,11 @@ export function App() {
         setOpenIds([res.session.id])
         return finish(true)
       } catch (e) {
-        toast.error(`Couldn't create session: ${(e as Error).message}`)
+        toast.error(tRuntime('app.createSessionFailed', { message: (e as Error).message }))
         return false
       }
     },
-    [openSession, setLastSeenTurn, toast],
+    [openSession, setLastSeenTurn, toast, tRuntime],
   )
 
   const defaultSessionCreating = useRef(false)
@@ -2171,7 +2172,7 @@ export function App() {
         // become an explicit empty selection that silently disables MCP.
         enabledMcpServers = mcp.servers.filter((s) => s.enabled !== false).map((s) => s.name)
       } catch (err) {
-        toast.error(`Couldn't load MCP servers: ${(err as Error).message}`)
+        toast.error(tRuntime('app.loadMcpFailed', { message: (err as Error).message }))
         return
       }
       // No `provider` field: native is the only provider, so the server's
@@ -2190,7 +2191,7 @@ export function App() {
     } finally {
       defaultSessionCreating.current = false
     }
-  }, [handleCreate, toast])
+  }, [handleCreate, toast, tRuntime])
 
   const handleFork = useCallback(
     async (id: string, resumeSessionAt?: string) => {
@@ -2226,10 +2227,10 @@ export function App() {
           })
         }
       } catch (e) {
-        toast.error(`Couldn't fork session: ${(e as Error).message}`)
+        toast.error(tRuntime('app.forkSessionFailed', { message: (e as Error).message }))
       }
     },
-    [openSessionInGrid, groups, handleAddToGroup, toast],
+    [openSessionInGrid, groups, handleAddToGroup, toast, tRuntime],
   )
 
   /** Crash-recovery fork: fork a terminated session from its last completed
@@ -2262,10 +2263,10 @@ export function App() {
         setFocusedId((prev) => (prev === id ? res.session.id : prev))
         setLastSeenTurn((prev) => ({ ...prev, [res.session.id]: res.session.lastTurnAt ?? Date.now() }))
       } catch (e) {
-        toast.error(`Couldn't fork session: ${(e as Error).message}`)
+        toast.error(tRuntime('app.forkSessionFailed', { message: (e as Error).message }))
       }
     },
-    [setLastSeenTurn, toast],
+    [setLastSeenTurn, toast, tRuntime],
   )
 
   /** Close the Side Chat drawer and delete the ephemeral session.
@@ -2309,12 +2310,12 @@ export function App() {
         const res = await api.post<{ session: SessionInfo }>(`/sessions/${id}/side-chat`, {})
         setSideChat({ parentId: id, session: res.session, collapsed: false })
       } catch (e) {
-        toast.error(`Couldn't create Side Chat: ${(e as Error).message}`)
+        toast.error(tRuntime('app.createSideChatFailed', { message: (e as Error).message }))
       } finally {
         sideChatCreating.current = false
       }
     },
-    [toast],
+    [toast, tRuntime],
   )
 
   /** Create a brand-new empty session that reuses the source session's
@@ -2366,11 +2367,11 @@ export function App() {
         // re-prunes session state — no need to GET /sessions here.
         return true
       } catch (e) {
-        toast.error(`Couldn't delete session: ${(e as Error).message}`)
+        toast.error(tRuntime('app.deleteSessionFailed', { message: (e as Error).message }))
         return false
       }
     },
-    [closeSession, setGroups, toast],
+    [closeSession, setGroups, toast, tRuntime],
   )
 
   /** Delete the session immediately. User-facing deletes confirm first via a
@@ -2465,13 +2466,13 @@ export function App() {
           }
           return changed ? next : prev
         })
-        toast.error(`Couldn't restart session: ${(e as Error).message}`)
+        toast.error(tRuntime('app.restartSessionFailed', { message: (e as Error).message }))
       } finally {
         clearingIdsRef.current.delete(id)
         clearingServerRemovedRef.current.delete(id)
       }
     },
-    [sessions, performDelete, toast, swapSession],
+    [sessions, performDelete, toast, swapSession, tRuntime],
   )
 
   /** Activate a group: replace main-area panels with the group's sessions. */
@@ -2541,7 +2542,7 @@ export function App() {
         // configuring restores the session. Never a dead-session wall.
         if (isSetupRequiredError(msg)) {
           notifySetupRequired()
-          toast.error(SETUP_REQUIRED_MESSAGE)
+          toast.error(tRuntime('setup.apiKeyRequired'))
         } else if (!/transcript file is missing/i.test(msg)) {
           // The 410 "transcript file is missing" path also flips the
           // session to terminated server-side and broadcasts a session-
@@ -2551,8 +2552,8 @@ export function App() {
           // Add an "Open" action so the user can jump to the session
           // even though the resume failed (the panel still mounts as
           // a dormant card, useful for retry / delete).
-          toast.error(`Couldn't resume session: ${msg}`, {
-            actionLabel: 'Open',
+          toast.error(tRuntime('app.resumeSessionFailed', { message: msg }), {
+            actionLabel: tRuntime('action.open'),
             onClick: () => { void handleSelectRef.current(id) },
           })
         }
@@ -2564,7 +2565,7 @@ export function App() {
         })
       }
     },
-    [toast],
+    [toast, tRuntime],
   )
 
   /** Put a live, idle session into dormant state (release the SDK subprocess
@@ -2597,11 +2598,11 @@ export function App() {
         // Revert to the pre-sleep state.
         if (prev) setSessions((cur) => cur.map((s) => (s.id === id ? prev : s)))
         const msg = (e as Error).message
-        if (/working/i.test(msg)) toast.info('等当前回合结束再休眠')
-        else toast.error(`Couldn't sleep session: ${msg}`)
+        if (/working/i.test(msg)) toast.info(tRuntime('app.sleepBusy'))
+        else toast.error(tRuntime('app.sleepSessionFailed', { message: msg }))
       }
     },
-    [toast],
+    [toast, tRuntime],
   )
 
   /** Select a session. Dormant (not running, not terminated) sessions are
@@ -3223,8 +3224,8 @@ export function App() {
   // Unsupported-host notice for the terminal toggle (design spec: the shortcut
   // no-ops WITH a toast). Stable handle — useToast memoises, safe in deps.
   const notifyTerminalUnsupported = useCallback(
-    () => toast.info('Terminal is unavailable on this host'),
-    [toast],
+    () => toast.info(tRuntime('app.terminalUnavailable')),
+    [toast, tRuntime],
   )
 
   const shortcuts = useMemo(
@@ -3918,13 +3919,16 @@ export function App() {
         for (const id of victims) handleDeleteRef.current(id)
         toast.success(
           victims.length > 0
-            ? `Deleted group "${group.name}" and ${victims.length} session${victims.length === 1 ? '' : 's'}`
-            : `Deleted group "${group.name}"`,
+            ? tRuntime.plural('app.groupDeleted', victims.length, {
+                count: victims.length,
+                name: group.name,
+              })
+            : tRuntime('app.groupDeletedOnly', { name: group.name }),
         )
         return
       }
-      toast.success(`Deleted group "${group.name}"`, {
-        actionLabel: 'Undo',
+      toast.success(tRuntime('app.groupDeletedOnly', { name: group.name }), {
+        actionLabel: tRuntime('action.undo'),
         durationMs: 6000,
         onClick: () => {
           setGroups((prev) => {
@@ -3937,7 +3941,7 @@ export function App() {
         },
       })
     },
-    [setGroups, setCollapsedGroups, collapsedGroups, toast],
+    [setGroups, setCollapsedGroups, collapsedGroups, toast, tRuntime],
   )
 
   const handleRenameGroup = useCallback(
@@ -4122,11 +4126,11 @@ export function App() {
         try {
           await api.patch<{ session: SessionInfo }>(`/sessions/${s.id}`, { title })
         } catch (err) {
-          toast.error(`Couldn't rename session: ${(err as Error).message}`)
+          toast.error(tRuntime('app.renameSessionFailed', { message: (err as Error).message }))
         }
       },
     })
-  }, [stripDialogs, toast])
+  }, [stripDialogs, toast, tRuntime])
 
   /** Swap two open panels' slots. If both panels belong to the same group,
    *  the group's `sessionIds` order is synced to match. NOTE: this is a true
@@ -4243,12 +4247,12 @@ export function App() {
         const msg = (err as Error).message
         if (isSetupRequiredError(msg)) {
           notifySetupRequired()
-          toast.error(SETUP_REQUIRED_MESSAGE)
+          toast.error(tRuntime('setup.apiKeyRequired'))
         } else if (!/transcript file is missing/i.test(msg)) {
         // Same rationale as `resumeSession`: transcript-missing already
         // surfaces in the panel via the terminated banner.
-          toast.error(`Couldn't resume session: ${msg}`, {
-            actionLabel: 'Open',
+          toast.error(tRuntime('app.resumeSessionFailed', { message: msg }), {
+            actionLabel: tRuntime('action.open'),
             onClick: () => { void handleSelectRef.current(sidebarId) },
           })
         }
@@ -4256,7 +4260,7 @@ export function App() {
       }
     }
     openAtSlot(sidebarId, targetSlotId, live?.lastTurnAt)
-  }, [updateSession, openAtSlot, toast])
+  }, [updateSession, openAtSlot, toast, tRuntime])
 
   // ── In-app drag orchestration (dnd-kit) ─────────────────────────────
   // One DndContext spans the sidebar and the main grid so a session card can
@@ -4926,7 +4930,11 @@ export function App() {
         // feedback. Keyed on the error identity, so a genuine failure racing
         // the cancel POST still surfaces its toast.
         if (!isDeliberateHandoffCancel(kind, e)) {
-          toast.error(`Couldn't ${kind} session: ${(e as Error).message}`)
+          toast.error(
+            tRuntime(kind === 'handoff' ? 'app.handoffSessionFailed' : 'app.clearSessionFailed', {
+              message: (e as Error).message,
+            }),
+          )
         }
       } finally {
         // Release the guard + blur only when this is the last in-flight clear
@@ -4945,7 +4953,7 @@ export function App() {
         }
       }
     },
-    [toast, cleanupSideChat, swapSession, teardownRemovedSession, pruneSession, setGroups, setSidebarOrder],
+    [toast, cleanupSideChat, swapSession, teardownRemovedSession, pruneSession, setGroups, setSidebarOrder, tRuntime],
   )
 
   const handleClear = useCallback((id: string, opts?: ClearSessionOptions) => resetSession(id, 'clear', opts), [resetSession])
@@ -5010,7 +5018,7 @@ export function App() {
             return changed ? next : prev
           })
         }
-        toast.error(`Couldn't discard: ${(e as Error).message}`)
+        toast.error(tRuntime('app.discardFailed', { message: (e as Error).message }))
         // Re-throw so the caller's confirm dialog (Chat.discardConfirm)
         // can catch it and reopen (busy=false) for retry. On success the
         // Chat unmounts via the id swap, so the resolution is a no-op.
@@ -5026,7 +5034,7 @@ export function App() {
         })
       }
     },
-    [toast, cleanupSideChat, swapSession, teardownRemovedSession, pruneSession],
+    [toast, cleanupSideChat, swapSession, teardownRemovedSession, pruneSession, tRuntime],
   )
 
   const refreshConfigResponse = useCallback(async () => {
@@ -5141,7 +5149,7 @@ export function App() {
         applyDisplayPrefPatch(patch)
         patchConfigCache(patch)
       },
-      onError: (err) => toast.error(`Couldn't save display preference: ${err.message}`),
+      onError: (err) => toast.error(tRuntime('app.saveDisplayPreferenceFailed', { message: err.message })),
       onSavedError: (err) => {
         console.error('Display-pref save success hook failed:', err)
       },
@@ -5510,7 +5518,7 @@ export function App() {
           <div className="main-toolbar" role="group" aria-label="App actions">
             {import.meta.env.DEV && <DevTraceButton />}
             <HoverHint
-              label={notificationTooltip(notifications.permission, notifications.enabled)}
+              label={notificationTooltip(notifications.permission, notifications.enabled, tRuntime)}
               side="bottom"
               align="end"
             >

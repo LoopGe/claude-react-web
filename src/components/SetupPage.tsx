@@ -96,6 +96,7 @@ const ADVANCE_ON_ENTER_INPUT_IDS = new Set(['auth-token', 'base-url', 'update-re
 
 export function SetupPage({ onConfigured }: Props) {
   const t = useT('setup')
+  const tRuntime = useT('runtime')
   const setPageOs = useOverlayScrollbar({ autoHide: 'leave' })
   // ── Wizard step ──
   const [step, setStep] = useState<Step>(FIRST_STEP)
@@ -1148,7 +1149,7 @@ export function SetupPage({ onConfigured }: Props) {
                   </p>
                 ) : (
                   <HoverHint
-                    label={notificationTooltip(notifications.permission, notifications.enabled)}
+                    label={notificationTooltip(notifications.permission, notifications.enabled, tRuntime)}
                     side="top"
                   >
                     <button

@@ -17,6 +17,7 @@ import { useCallback, useContext } from 'react'
 import { api } from '../hooks/useApi'
 import { randomId } from '../utils/uuid'
 import { ToastShowContext } from '../hooks/toastContext'
+import { useT } from '../i18n/useT'
 import { commandResults, type ActiveResult } from './result-store'
 import { invocationAnchors } from './invocation-anchor-store'
 import type { PluginCommandContext } from '../../shared/app-plugins/command-context.js'
@@ -52,6 +53,7 @@ export function usePluginCommands() {
   // identity-stable `show` alone, so these surfaces also stay out of the
   // re-render cascade a toast list subscription would cause. Null → no toast.
   const toast = useContext(ToastShowContext)
+  const tRuntime = useT('runtime')
 
   const execute = useCallback(
     async (opts: ExecuteOptions): Promise<PluginCommandResult | null> => {
@@ -124,11 +126,11 @@ export function usePluginCommands() {
           invocationAnchors.clear(loadingId)
         }
         const e = err as { status?: number; message?: string; code?: string }
-        toast?.('error', e.message ?? 'Command failed')
+        toast?.('error', e.message ?? tRuntime('plugin.commandFailed'))
         return null
       }
     },
-    [toast],
+    [toast, tRuntime],
   )
 
   return { execute }

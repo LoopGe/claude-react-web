@@ -60,7 +60,7 @@ import type { LocalizedText } from '../../shared/app-plugins/localized-text'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { useSessionStreamError } from '../session-sync/useSessionStreamError'
 import { useSessionCommands } from '../hooks/useSessionCommands'
-import { writeClipboard, COPY_FAILED_MESSAGE } from '../hooks/useCopy'
+import { writeClipboard } from '../hooks/useCopy'
 import { usePastedImages } from '../hooks/usePastedImages'
 import { useFileDrafts } from '../hooks/useFileDrafts'
 import { useDraftImages } from '../hooks/useDraftImages'
@@ -123,6 +123,7 @@ import { usePluginCommands } from '../app-plugins/usePluginCommands'
 import { buildWhenContext, filterContributions } from '../app-plugins/when'
 import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, IconArrowUp, IconArrowDown, IconArrowDownToLine, IconMessageCircle, IconArrowLeft, IconTrash, IconGlobe, IconScissors, IconRotateCcw } from './icons/ToolIcons'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
 import { ErrorBoundary } from './ErrorBoundary'
 import { PluginPanelHost } from '../app-plugins/PluginPanelHost'
@@ -1471,6 +1472,7 @@ export const Chat = memo(function Chat({
   }, [allContribs, executePluginCommand, session.id, session.working, text])
   // Export-success feedback now goes through the global toast hub.
   const toast = useToast()
+  const tRuntime = useT('runtime')
   // One image intake path for paste, drag and the paperclip: attach the batch,
   // then surface the hook's first refusal. Toast the RETURNED message (not the
   // state value) so dropping the same oversized file twice still reports.
@@ -1712,11 +1714,11 @@ export const Chat = memo(function Chat({
     // leaves `!cmd` and local `/commands` above working — those never carry
     // images — while a normal send cannot race past the in-flight batch.
     if (pastedImages.pending || fileDrafts.pending) {
-      toast.info('Attachments are still processing')
+      toast.info(tRuntime('chat.attachmentsProcessing'))
       return
     }
     if (fileDrafts.failed) {
-      toast.info('Some attachments failed to upload. Retry or remove them before sending.')
+      toast.info(tRuntime('chat.attachmentsFailedSend'))
       return
     }
     if (!text && pastedImages.images.length === 0 && fileDrafts.ready.length === 0) return
@@ -1811,7 +1813,7 @@ export const Chat = memo(function Chat({
       sendingRef.current = false
       setSending(false)
     }
-  }, [input, session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, mergedCommands, onRequestResumeForPanel, onOpenSettingsTab, onShowHelp, requestClearSession, requestHandoffSession, runBashCommand, toast])
+  }, [input, session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, mergedCommands, onRequestResumeForPanel, onOpenSettingsTab, onShowHelp, requestClearSession, requestHandoffSession, runBashCommand, toast, tRuntime])
 
   // The Overlay primitive owns the focus traps and presence for the settings
   // + git overlays; its `mounted && open` active gate reproduces the old
@@ -1839,12 +1841,14 @@ export const Chat = memo(function Chat({
         { cancelQueued: true },
       )
       if (res.cancelled && res.cancelled > 0) {
-        toast.success(`Interrupted — ${res.cancelled} queued message${res.cancelled === 1 ? '' : 's'} removed`)
+        toast.success(
+          tRuntime.plural('chat.interrupted', res.cancelled, { count: res.cancelled }),
+        )
       }
     } catch (e) {
       setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
-  }, [session.id, onInterruptFired, toast])
+  }, [session.id, onInterruptFired, toast, tRuntime])
 
   /** Background in-flight foreground tasks (Ctrl+B semantics) — the turn
    *  continues while the running command/subagent detaches to the background
@@ -1877,15 +1881,15 @@ export const Chat = memo(function Chat({
     if (!backgroundDedupGuard.tryAcquire(key)) return
     try {
       const res = await api.post<{ backgrounded?: boolean }>(`/sessions/${session.id}/tasks/background`, toolUseId ? { toolUseId } : {})
-      if (res.backgrounded) toast.success('Backgrounded — the turn continues')
-      else if (toolUseId) toast.info('This task is no longer running — its result may have landed just now')
-      else toast.info('No running task to background')
+      if (res.backgrounded) toast.success(tRuntime('chat.backgrounded'))
+      else if (toolUseId) toast.info(tRuntime('chat.taskNoLongerRunning'))
+      else toast.info(tRuntime('chat.noRunningTask'))
       backgroundDedupGuard.releaseAfter(key)
     } catch (e) {
       setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
       backgroundDedupGuard.releaseNow(key)
     }
-  }, [session.id, toast, backgroundDedupGuard])
+  }, [session.id, toast, backgroundDedupGuard, tRuntime])
 
   /** Force-stop the current in-flight `!`/`!!` command (SIGKILL the child),
    *  like Ctrl+C. The server then completes execInSession with
@@ -2068,15 +2072,15 @@ export const Chat = memo(function Chat({
    *  construction; on success clears the composer exactly like a send. */
   const handleSendScheduled = useCallback(async (fireAtMs: number) => {
     if (pastedImages.pending || fileDrafts.pending) {
-      toast.info('Attachments are still processing')
+      toast.info(tRuntime('chat.attachmentsProcessing'))
       return
     }
     if (fileDrafts.ready.length > 0) {
-      toast.info('File attachments cannot be scheduled yet')
+      toast.info(tRuntime('chat.filesCannotSchedule'))
       return
     }
     if (fileDrafts.failed) {
-      toast.info('Some attachments failed to upload. Retry or remove them before scheduling.')
+      toast.info(tRuntime('chat.attachmentsFailedSchedule'))
       return
     }
     const built = buildScheduledBody(input, pastedImages.images, expandPastedText)
@@ -2093,7 +2097,7 @@ export const Chat = memo(function Chat({
     } catch (e) {
       setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
-  }, [input, scheduled, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, setComposerFocusSignal, setLocalError, session.id, toast])
+  }, [input, scheduled, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, setComposerFocusSignal, setLocalError, session.id, toast, tRuntime])
   /** Snippets are persisted server-side and re-inserted in later sessions, so
    *  a `[Pasted text #N]` reference saved as-is would outlive the body backing
    *  it and resolve to nothing (or to a different paste). Store the text — via
@@ -2241,7 +2245,7 @@ export const Chat = memo(function Chat({
                       // affordance to flip: failure toasts, success stays
                       // silent like the native Ctrl+C this mirrors.
                       void writeClipboard(exportMenuPos.selection).then((ok) => {
-                        if (!ok) toast.error(COPY_FAILED_MESSAGE)
+                        if (!ok) toast.error(tRuntime('copy.failed'))
                       })
                     },
                   },
@@ -2325,7 +2329,7 @@ export const Chat = memo(function Chat({
               icon: <IconFileText size={14} />,
               onClick: () => {
                 exportConversation(fullMessages, sessionTitleOrFallback(session))
-                toast.success('Exported as Markdown')
+                toast.success(tRuntime('chat.exportedMarkdown'))
               },
             },
             {
@@ -2333,7 +2337,7 @@ export const Chat = memo(function Chat({
               icon: <IconFileCode size={14} />,
               onClick: () => {
                 exportConversationJson(fullMessages, sessionTitleOrFallback(session))
-                toast.success('Exported as JSON')
+                toast.success(tRuntime('chat.exportedJson'))
               },
             },
             { label: '' },
@@ -2613,18 +2617,24 @@ export const Chat = memo(function Chat({
                   // hard link sat at the tracked path. Never set on the
                   // dry-run preview, so it can only appear here.
                   const skipped = res.rewind.skippedLinks ?? 0
-                  toast.success(skipped > 0
-                    ? `Files rewound — ${skipped} link${skipped === 1 ? '' : 's'} skipped for safety`
-                    : 'Files rewound')
+                  toast.success(
+                    skipped > 0
+                      ? tRuntime.plural('chat.filesRewound', skipped, { count: skipped })
+                      : tRuntime('chat.filesRewoundPlain'),
+                  )
                   setRewindConfirm(null)
                 } else {
                   // canRewind:false came back on the REAL run — surface the
                   // reason and refresh the preview so the dialog reflects it.
-                  toast.error(`Rewind failed: ${res.rewind.error ?? 'unknown reason'}`)
+                  toast.error(
+                    tRuntime('chat.rewindFailed', {
+                      reason: res.rewind.error ?? tRuntime('chat.rewindFailedUnknown'),
+                    }),
+                  )
                   setRewindConfirm((prev) => (prev ? { ...prev, busy: false, dry: res.rewind } : prev))
                 }
               } catch (err) {
-                toast.error(err instanceof Error ? err.message : 'Rewind failed')
+                toast.error(err instanceof Error ? err.message : tRuntime('chat.rewindFailedUnknown'))
                 setRewindConfirm((prev) => prev && { ...prev, busy: false })
               }
             }}
