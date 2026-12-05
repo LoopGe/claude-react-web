@@ -14,6 +14,7 @@
 //   other  → the no-preview notice (download lives in the modal header).
 
 import { useState } from 'react'
+import { useT } from '../i18n/useT'
 import { parseUploadResource } from '../../shared/resource-address'
 import { FilePreviewBody } from '../components/file-preview/FilePreviewBody'
 import { MsgImage } from '../components/MsgImage'
@@ -27,16 +28,17 @@ function uploadContentUrl(id: string): string {
 }
 
 export function ResourceUploadBody({ address }: { address: string }) {
+  const tRuntime = useT('runtime')
   const snapshot = useResource<UploadResourceValue>(address)
   const resource = parseUploadResource(address)
-  if (!resource) return <div className="hint">This address does not name an upload.</div>
+  if (!resource) return <div className="hint">{tRuntime('resource.invalidAddress')}</div>
 
   const value = snapshot.value ?? null
   if (!value) {
-    if (snapshot.status === 'loading') return <div className="hint">Reading…</div>
+    if (snapshot.status === 'loading') return <div className="hint">{tRuntime('resource.reading')}</div>
     return (
       <div className="field-error">
-        {snapshot.failure?.message ?? 'Failed to load this upload.'}
+        {snapshot.failure?.message ?? tRuntime('resource.loadFailed')}
       </div>
     )
   }
@@ -59,9 +61,7 @@ export function ResourceUploadBody({ address }: { address: string }) {
       )
     default:
       return (
-        <div className="hint">
-          No preview available for this file type. Use the download button to save it.
-        </div>
+        <div className="hint">{tRuntime('resource.noPreview')}</div>
       )
   }
 }
@@ -70,9 +70,10 @@ export function ResourceUploadBody({ address }: { address: string }) {
  *  vanish (delete, GC) between opening the tab and the <img> resolving, so the
  *  direct-URL render keeps the old modal's explicit failure hint. */
 function UploadImage({ src, name }: { src: string; name: string }) {
+  const tRuntime = useT('runtime')
   const [failed, setFailed] = useState(false)
   if (failed) {
-    return <div className="hint">Failed to load image — the file may have been deleted.</div>
+    return <div className="hint">{tRuntime('resource.imageFailed')}</div>
   }
   return <MsgImage src={src} alt={name} decoding="async" onError={() => setFailed(true)} />
 }

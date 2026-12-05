@@ -4,6 +4,7 @@
 // one place instead of drifting per caller.
 
 import { useLayoutEffect, useState } from 'react'
+import { useT } from '../i18n/useT'
 import { api } from './useApi'
 import type { SkillLoadMode, SkillRecord } from '../../shared/skills'
 
@@ -44,6 +45,7 @@ function fetchSkillList(cwd?: string): Promise<SkillListResponse> {
 }
 
 export function useSkillList(cwd?: string): SkillListState {
+  const tRuntime = useT('runtime')
   const [skills, setSkills] = useState<SkillRecord[]>([])
   const [policy, setPolicy] = useState<SkillListState['policy']>(null)
   const [loaded, setLoaded] = useState(false)
@@ -74,13 +76,13 @@ export function useSkillList(cwd?: string): SkillListState {
       })
       .catch((e: unknown) => {
         if (!active) return
-        setError((e as Error).message || 'Failed to load skills')
+        setError((e as Error).message || tRuntime('skill.loadFailed'))
         setLoaded(true)
       })
     return () => {
       active = false
     }
-  }, [cwd])
+  }, [cwd, tRuntime])
   /* eslint-enable react-hooks/set-state-in-effect */
 
   return { skills, policy, loaded, error }

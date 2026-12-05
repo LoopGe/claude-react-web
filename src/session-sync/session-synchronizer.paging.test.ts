@@ -12,6 +12,10 @@ import { getSessionStore } from '../session-store/selectors'
 import type { WsServerFrame } from '../ws-types'
 import { SessionSynchronizer } from './session-synchronizer'
 import type { SessionSyncHandlers, SessionSyncHub } from './session-synchronizer'
+import { runtimeT } from '../test-utils/i18n'
+
+type SyncOptions = Omit<ConstructorParameters<typeof SessionSynchronizer>[0], 't'>
+const newSync = (options: SyncOptions) => new SessionSynchronizer({ ...options, t: runtimeT })
 
 // ── Fake hub ───────────────────────────────────────────────────────
 
@@ -182,7 +186,7 @@ describe('SessionSynchronizer paging core', () => {
     for (let i = 0; i < 5; i++) t.msgs.push({ seq: i, msg: fakeMsg(sid, i) })
     t.headSeq = 5
 
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -214,7 +218,7 @@ describe('SessionSynchronizer paging core', () => {
     // Empty transcript — tail page comes back empty, oldestSeq is null.
     transcript(sid)
 
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -238,7 +242,7 @@ describe('SessionSynchronizer paging core', () => {
     for (let i = 0; i < 250; i++) t.msgs.push({ seq: i, msg: fakeMsg(sid, i) })
     t.headSeq = 250
 
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -278,7 +282,7 @@ describe('SessionSynchronizer paging core', () => {
     for (let i = 0; i < 250; i++) t.msgs.push({ seq: i, msg: fakeMsg(sid, i) })
     t.headSeq = 250
 
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -305,7 +309,7 @@ describe('SessionSynchronizer paging core', () => {
     for (let i = 0; i < 250; i++) t.msgs.push({ seq: i, msg: fakeMsg(sid, i) })
     t.headSeq = 250
 
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -344,7 +348,7 @@ describe('SessionSynchronizer paging core', () => {
     for (let i = 0; i < 250; i++) t.msgs.push({ seq: i, msg: fakeMsg(sid, i) })
     t.headSeq = 250
 
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -407,7 +411,7 @@ describe('SessionSynchronizer paging core', () => {
     for (let i = 0; i < 250; i++) t.msgs.push({ seq: i, msg: fakeMsg(sid, i) })
     t.headSeq = 250
 
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -481,7 +485,7 @@ describe('SessionSynchronizer paging core', () => {
     for (let i = 0; i < 250; i++) t.msgs.push({ seq: i, msg: fakeMsg(sid, i) })
     t.headSeq = 250
 
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -523,7 +527,7 @@ describe('SessionSynchronizer paging core', () => {
     for (let i = 0; i < 250; i++) t.msgs.push({ seq: i, msg: fakeMsg(sid, i) })
     t.headSeq = 250
 
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,

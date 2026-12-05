@@ -87,13 +87,42 @@ Two new namespaces, and one binding rule:
 - `notificationTooltip` and `reportUpdateResult` gained a translator argument;
   all callers were updated (`App`, `SetupPage`, `GlobalSettingsModal`,
   `UpdateDialog`).
-- Still open for later batches: inline runtime errors (`useComposerSnippets`,
-  `usePastedImages`, `usePermissionChannel`, `useElicitationChannel`,
-  upload/file errors, session-synchronizer error bar, crash screen),
-  GitPanel's child-section action labels, permission-mode preset labels,
-  `SubagentCard` status descriptions, and the desktop updater's native
-  dialogs.
+- Still open for later batches: GitPanel's child-section action labels,
+  permission-mode preset labels, `SubagentCard` status descriptions, the
+  crash screen, and the desktop updater's native dialogs.
 - Verification: 599 targeted component/hook/util tests, dictionary parity
   (15 cases), `npm run typecheck` (5 configs), `eslint` on all changed files
   (only the two pre-existing warning families remain), and
   `verify:i18n-copy` at the new baseline.
+
+## Addendum: inline runtime errors
+
+The inline-error list deferred above is implemented. `runtime` now also
+carries `snippets.*`, `image.*`, `upload.*`, `permission.*`, `task.*`,
+`skill.*`, `group.*`, `connection.*` (transcript paging/recovery), and
+`resource.*` keys.
+
+- React hooks bind `useT('runtime')` (`useComposerSnippets`,
+  `usePastedImages`, `usePermissionChannel`, `useElicitationChannel`,
+  `useSkillList`, `useTaskResult`, `useTaskOutputStore`, `useFileDrafts`).
+- Pure transfer helpers take a required translator: `uploadFile`,
+  `uploadImage`, `preparePastedImage`, `startUploads`, and
+  `groupNameIssue`. `image-normalize` threads it through its decode/encode
+  seams, so every `ImageNormalizeError` is already localized at throw time.
+- `SessionSynchronizer` takes `t` from `useSessionSynchronizer`; its paging
+  and recovery messages are localized at dispatch. The synchronizer tests
+  construct it through a small `newSync` helper bound to the English
+  translator.
+- `ResourceUploadBody` localizes its invalid-address/loading/failure/preview
+  copy.
+
+Baseline moves **2142 / 177 → 2114 / 169**. The gate sees fewer literals
+than the batch touched because several of these strings lived in `throw`/setter
+positions the gate intentionally leaves out; the user-visible result is still
+fully dictionary-backed.
+
+Verification: 319 targeted tests across the affected hooks/utils/components,
+dictionary parity, `npm run typecheck`, `eslint`, and `verify:i18n-copy` at the
+new baseline. Still open: crash-screen copy, GitPanel child-section action
+labels, permission-mode preset labels, `SubagentCard` descriptions and the
+desktop updater dialogs.

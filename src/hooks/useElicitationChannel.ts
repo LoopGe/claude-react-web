@@ -19,6 +19,7 @@
 
 import { useCallback, useMemo } from 'react'
 
+import { useT } from '../i18n/useT'
 import { usePendingRequestChannel } from './usePendingRequestChannel'
 import type { ElicitationDecision, ElicitationRequestUi, ElicitationResolved } from '../types'
 
@@ -35,6 +36,7 @@ export interface UseElicitationChannel {
 }
 
 export function useElicitationChannel(sessionId: string): UseElicitationChannel {
+  const tRuntime = useT('runtime')
   const channel = usePendingRequestChannel<ElicitationRequestUi, ElicitationResolved>(
     sessionId,
     'elicitations',
@@ -47,8 +49,8 @@ export function useElicitationChannel(sessionId: string): UseElicitationChannel 
 
   const decide = useCallback(
     (eid: string, decision: ElicitationDecision) =>
-      submit(eid, 'decide', decision, 'Elicitation decision failed'),
-    [submit],
+      submit(eid, 'decide', decision, tRuntime('permission.elicitationFailed')),
+    [submit, tRuntime],
   )
 
   return useMemo(

@@ -25,6 +25,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
+import { useT } from '../i18n/useT'
 import { getSessionStore } from '../session-store/selectors'
 import { sessionStoreRegistry } from '../session-store/registry'
 import {
@@ -54,6 +55,7 @@ export function useSessionSynchronizer(
   terminated: boolean,
 ): TranscriptPaging {
   const hub = useWsHub()
+  const tRuntime = useT('runtime')
 
   // One synchronizer per session. `sessionId`/`hub` changes re-create it;
   // `handlers` is deliberately NOT in the deps — `setHandlers` swaps the
@@ -68,10 +70,11 @@ export function useSessionSynchronizer(
         get: api.get,
         post: api.post,
         handlers,
+        t: tRuntime,
       }),
     // handlers intentionally omitted — see setHandlers below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessionId, hub],
+    [sessionId, hub, tRuntime],
   )
 
   // Keep handlers current without resubscribing. The synchronizer's

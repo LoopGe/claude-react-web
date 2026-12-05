@@ -1,5 +1,5 @@
 {
-  "total": 2142,
+  "total": 2114,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -24,7 +24,7 @@
     "components/CommandPalette.tsx": 21,
     "components/CommandPicker.tsx": 1,
     "components/Composer.tsx": 67,
-    "components/ComposerFilePreviews.tsx": 4,
+    "components/ComposerFilePreviews.tsx": 3,
     "components/ComposerImagePreviews.tsx": 6,
     "components/ConfirmDialog.tsx": 2,
     "components/ContextBar.tsx": 5,
@@ -77,7 +77,7 @@
     "components/message-list/views/structured-reports.tsx": 3,
     "components/message-list/WorkingBubble.tsx": 1,
     "components/model-capabilities-apply.ts": 5,
-    "components/ModelCapabilitiesSection.tsx": 68,
+    "components/ModelCapabilitiesSection.tsx": 65,
     "components/ModelPicker.tsx": 7,
     "components/MonitorBar.tsx": 8,
     "components/MonitorDetailPopover.tsx": 3,
@@ -160,11 +160,7 @@
     "dnd/payload.ts": 3,
     "error-capture-boundary.tsx": 9,
     "error-capture.ts": 2,
-    "hooks/useComposerSnippets.ts": 5,
-    "hooks/usePastedImages.ts": 5,
     "hooks/useSearchablePicker.ts": 1,
-    "hooks/useSkillList.ts": 1,
-    "hooks/useTaskResult.ts": 2,
     "local-commands.ts": 6,
     "resources/ResourceDiffBody.tsx": 3,
     "resources/ResourceModal.tsx": 10,
@@ -172,11 +168,7 @@
     "resources/ResourceSnapshotDiffBody.tsx": 8,
     "resources/ResourceSubagentBody.tsx": 5,
     "resources/ResourceTaskBody.tsx": 9,
-    "resources/ResourceUploadBody.tsx": 5,
-    "session-sync/session-synchronizer.ts": 4,
     "session-sync/useSessionStreamError.ts": 1,
-    "setup-required.ts": 1,
-    "utils/upload-file.ts": 1,
-    "utils/upload-image.ts": 1
+    "setup-required.ts": 1
   }
 }

@@ -14,6 +14,7 @@
 
 import { useCallback, useMemo } from 'react'
 
+import { useT } from '../i18n/useT'
 import { usePendingRequestChannel } from './usePendingRequestChannel'
 import type { PermissionRequest, PermissionResolved } from '../types'
 
@@ -51,6 +52,7 @@ export interface UsePermissionChannel {
 }
 
 export function usePermissionChannel(sessionId: string): UsePermissionChannel {
+  const tRuntime = useT('runtime')
   const channel = usePendingRequestChannel<PermissionRequest, PermissionResolved>(
     sessionId,
     'permissions',
@@ -63,26 +65,26 @@ export function usePermissionChannel(sessionId: string): UsePermissionChannel {
 
   const decide = useCallback(
     (pid: string, decision: PermissionDecision) =>
-      submit(pid, 'decide', decision, 'Permission decision failed'),
-    [submit],
+      submit(pid, 'decide', decision, tRuntime('permission.decisionFailed')),
+    [submit, tRuntime],
   )
 
   const answerQuestion = useCallback(
     (pid: string, answers: QuestionAnswer[]) =>
-      submit(pid, 'answer-question', { answers }, 'Answer submission failed'),
-    [submit],
+      submit(pid, 'answer-question', { answers }, tRuntime('permission.answerFailed')),
+    [submit, tRuntime],
   )
 
   const clarifyQuestion = useCallback(
     (pid: string, feedback: string) =>
-      submit(pid, 'clarify-question', { feedback }, 'Clarification submission failed'),
-    [submit],
+      submit(pid, 'clarify-question', { feedback }, tRuntime('permission.clarifyFailed')),
+    [submit, tRuntime],
   )
 
   const reviewPlan = useCallback(
     (pid: string, decision: PlanReviewDecision) =>
-      submit(pid, 'plan-review', decision, 'Plan review failed'),
-    [submit],
+      submit(pid, 'plan-review', decision, tRuntime('permission.planReviewFailed')),
+    [submit, tRuntime],
   )
 
   return useMemo(

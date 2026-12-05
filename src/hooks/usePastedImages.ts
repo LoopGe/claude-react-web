@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useT } from '../i18n/useT'
 import { formatBytes } from '../utils/format'
 import { ImageNormalizeError, preparePastedImage, type NormalizedImage } from '../utils/image-normalize'
 import { uploadImage } from '../utils/upload-image'
@@ -68,6 +69,7 @@ export interface ImageMutations {
 export function usePastedImages(sessionId?: string): UsePastedImages {
   const [images, setImages] = useState<PastedImage[]>([])
   const [error, setError] = useState<string | null>(null)
+  const tRuntime = useT('runtime')
   // Counts intake batches still decoding/uploading, so overlapping batches
   // cannot clear the pending state early.
   const [pendingBatches, setPendingBatches] = useState(0)
@@ -182,19 +184,22 @@ export function usePastedImages(sessionId?: string): UsePastedImages {
     }
     for (const file of files) {
       if (!isSupportedImageMediaType(file.type)) {
-        refuse(`Unsupported image type: ${file.type || 'unknown'}. Use JPEG, PNG, GIF, or WebP.`)
+        refuse(tRuntime('image.unsupportedType', { type: file.type || 'unknown' }))
         continue
       }
       if (totalCount >= MAX_IMAGES_PER_MESSAGE) {
-        refuse(`Too many images. Max ${MAX_IMAGES_PER_MESSAGE} per message.`)
+        refuse(tRuntime('image.tooMany', { max: MAX_IMAGES_PER_MESSAGE }))
         continue
       }
       if (file.size > MAX_IMAGE_BYTES) {
-        refuse(`Image too large (${formatBytes(file.size)}). Max ${formatBytes(MAX_IMAGE_BYTES)} per image.`)
+        refuse(tRuntime('image.tooLarge', {
+          size: formatBytes(file.size),
+          max: formatBytes(MAX_IMAGE_BYTES),
+        }))
         continue
       }
       if (total + file.size > maxTotal) {
-        refuse(`Total image size too large. Max ${formatBytes(maxTotal)} across all images.`)
+        refuse(tRuntime('image.totalTooLarge', { max: formatBytes(maxTotal) }))
         continue
       }
       total += file.size
@@ -238,7 +243,7 @@ export function usePastedImages(sessionId?: string): UsePastedImages {
         activeUploads += 1
         const controller = new AbortController()
         uploadControllersRef.current.add(controller)
-        void uploadImage(task.normalized.blob, { sessionId, signal: controller.signal })
+        void uploadImage(task.normalized.blob, { sessionId, signal: controller.signal, t: tRuntime })
           .then((attachment) => {
             if (clearGenerationRef.current !== generation) {
               revokeUrl(task.url)
@@ -270,7 +275,9 @@ export function usePastedImages(sessionId?: string): UsePastedImages {
             revokeUrl(task.url)
             if (err instanceof DOMException && err.name === 'AbortError') return
             if (clearGenerationRef.current === generation) {
-              refuse(`Could not upload image: ${err instanceof Error ? err.message : String(err)}`)
+              refuse(tRuntime('image.uploadFailed', {
+                message: err instanceof Error ? err.message : String(err),
+              }))
             }
           })
           .finally(() => {
@@ -297,7 +304,7 @@ export function usePastedImages(sessionId?: string): UsePastedImages {
             const url = URL.createObjectURL(file)
             previewUrl = url
             allUrlsRef.current.add(url)
-            const normalized = await preparePastedImage(file)
+            const normalized = await preparePastedImage(file, { t: tRuntime })
             return { file, url, normalized }
           } catch (err) {
             if (previewUrl !== undefined) revokeUrl(previewUrl)
@@ -305,7 +312,9 @@ export function usePastedImages(sessionId?: string): UsePastedImages {
               file,
               error: err instanceof ImageNormalizeError
                 ? err.message
-                : `Could not process image: ${err instanceof Error ? err.message : String(err)}`,
+                : tRuntime('image.processFailed', {
+                    message: err instanceof Error ? err.message : String(err),
+                  }),
             }
           }
         }))
@@ -336,7 +345,7 @@ export function usePastedImages(sessionId?: string): UsePastedImages {
       setPendingBatches((count) => count - 1)
     }
     return failure
-  }, [sessionId, revokeUrl, bumpMutations])
+  }, [sessionId, revokeUrl, bumpMutations, tRuntime])
 
   // Cleanup on unmount: abort in-flight uploads and revoke every URL we
   // created, including any that are still mid-decode/mid-upload (not yet in

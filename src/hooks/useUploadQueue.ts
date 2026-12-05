@@ -5,6 +5,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { writeClipboard } from './useCopy'
+import type { TFunction } from '../i18n/useT'
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -80,7 +81,7 @@ export function consumeCompletion(): void {
 
 export function startUploads(
   files: File[],
-  opts?: { sessionId?: string; autoClose?: boolean },
+  opts: { sessionId?: string; autoClose?: boolean; t: TFunction<'runtime'> },
 ): Promise<void> {
   // Capture the batch counter so stale XHR callbacks from a previous batch
   // are ignored. Old XHRs may complete server-side — we don't abort them,
@@ -175,7 +176,13 @@ export function startUploads(
             markTerminal(i, { ...item, status: 'done', path: first?.path, loaded: item.total, total: item.total })
           } catch {
             allSucceeded = false
-            markTerminal(i, { ...item, status: 'error', error: 'Invalid response', loaded: 0, total: item.size })
+            markTerminal(i, {
+              ...item,
+              status: 'error',
+              error: opts.t('upload.invalidResponse'),
+              loaded: 0,
+              total: item.size,
+            })
           }
         } else {
           // Parse error from response body.
@@ -194,7 +201,13 @@ export function startUploads(
       xhr.onerror = () => {
         if (myBatch !== batchCounter) { resolve(); return }
         allSucceeded = false
-        markTerminal(i, { ...item, status: 'error', error: 'Upload failed', loaded: 0, total: item.size })
+        markTerminal(i, {
+          ...item,
+          status: 'error',
+          error: opts.t('upload.failed'),
+          loaded: 0,
+          total: item.size,
+        })
       }
 
       const form = new FormData()

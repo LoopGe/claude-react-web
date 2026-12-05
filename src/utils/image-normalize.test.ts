@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { runtimeT } from '../test-utils/i18n'
 import { ImageNormalizeError, preparePastedImage, type ImageNormalizeDeps } from './image-normalize'
 
 function sourcePng(width: number, height: number): ArrayBuffer {
@@ -10,6 +11,9 @@ function sourcePng(width: number, height: number): ArrayBuffer {
   new DataView(buffer).setUint32(20, height)
   return buffer
 }
+
+const prepare = (file: Blob, options: { maxBytes?: number; deps?: ImageNormalizeDeps }) =>
+  preparePastedImage(file, { t: runtimeT, ...options })
 
 function jpegHeader(width: number, height: number): Uint8Array {
   return Uint8Array.from([
@@ -139,7 +143,7 @@ describe('preparePastedImage', () => {
       alpha: 255,
       outputs: [{ type: 'image/jpeg', size: 1000 }],
     })
-    const out = await preparePastedImage(new Blob(['source']), { maxBytes: 10_000, deps })
+    const out = await prepare(new Blob(['source']), { maxBytes: 10_000, deps })
     expect(out.width).toBe(2364)
     expect(out.height).toBe(1773)
     expect(out.mediaType).toBe('image/jpeg')
@@ -163,7 +167,7 @@ describe('preparePastedImage', () => {
       draw,
       outputs: [{ type: 'image/jpeg', size: 1000 }],
     })
-    const out = await preparePastedImage(new Blob(['source']), { maxBytes: 10_000, deps })
+    const out = await prepare(new Blob(['source']), { maxBytes: 10_000, deps })
     expect(out.original.width).toBe(3000)
     expect(out.original.height).toBe(4000)
     expect(draw).toHaveBeenCalledWith(expect.anything(), 0, 0, 1773, 2364)
@@ -177,7 +181,7 @@ describe('preparePastedImage', () => {
       alpha: 0,
       outputs: [{ type: 'image/jpeg', size: 100 }],
     })
-    const out = await preparePastedImage(new Blob(['source']), { maxBytes: 10_000, deps })
+    const out = await prepare(new Blob(['source']), { maxBytes: 10_000, deps })
     expect(out.mediaType).toBe('image/jpeg')
     expect(qualities[0]?.type).toBe('image/jpeg')
   })
@@ -193,7 +197,7 @@ describe('preparePastedImage', () => {
       alpha: 0,
       outputs: [{ type: 'image/webp', size: 100 }],
     })
-    const out = await preparePastedImage(new Blob(['source']), { maxBytes: 10_000, deps })
+    const out = await prepare(new Blob(['source']), { maxBytes: 10_000, deps })
     expect(out.mediaType).toBe('image/webp')
     expect(qualities[0]?.type).toBe('image/webp')
   })
@@ -207,7 +211,7 @@ describe('preparePastedImage', () => {
       outputs: [{ type: 'image/webp', size: 120 }],
       outputBytes: () => outputBlob('image/png', 10, 10, 120),
     })
-    const out = await preparePastedImage(new Blob(['source']), { maxBytes: 100, deps })
+    const out = await prepare(new Blob(['source']), { maxBytes: 100, deps })
     expect(out.mediaType).toBe('image/png')
     expect(out.size).toBe(120)
     expect(qualities).toHaveLength(1)
@@ -222,7 +226,7 @@ describe('preparePastedImage', () => {
       outputs: [{ type: 'image/webp', size: 10 * 1024 * 1024 + 1 }],
       outputBytes: () => outputBlob('image/png', 10, 10, 10 * 1024 * 1024 + 1),
     })
-    await expect(preparePastedImage(new Blob(['source']), { maxBytes: 100, deps }))
+    await expect(prepare(new Blob(['source']), { maxBytes: 100, deps }))
       .rejects.toThrow(/too large/i)
   })
 
@@ -234,7 +238,7 @@ describe('preparePastedImage', () => {
       alpha: 255,
       outputs: [{ type: 'image/jpeg', size: 100 }],
     })
-    await preparePastedImage(new Blob(['source']), { maxBytes: 10_000, deps })
+    await prepare(new Blob(['source']), { maxBytes: 10_000, deps })
     expect(contexts[0]?.imageSmoothingQuality).toBe('high')
   })
 
@@ -246,7 +250,7 @@ describe('preparePastedImage', () => {
       alpha: 0,
       outputs: [{ type: 'image/webp', size: 100 }],
     })
-    const webp = await preparePastedImage(new Blob(['source']), { maxBytes: 10_000, deps: alpha.deps })
+    const webp = await prepare(new Blob(['source']), { maxBytes: 10_000, deps: alpha.deps })
     expect(webp.mediaType).toBe('image/webp')
     expect(alpha.qualities[0]?.type).toBe('image/webp')
 
@@ -257,7 +261,7 @@ describe('preparePastedImage', () => {
       alpha: 255,
       outputs: [{ type: 'image/jpeg', size: 100 }],
     })
-    const jpeg = await preparePastedImage(new Blob(['source']), { maxBytes: 10_000, deps: opaque.deps })
+    const jpeg = await prepare(new Blob(['source']), { maxBytes: 10_000, deps: opaque.deps })
     expect(jpeg.mediaType).toBe('image/jpeg')
     expect(opaque.qualities[0]?.type).toBe('image/jpeg')
   })
@@ -274,7 +278,7 @@ describe('preparePastedImage', () => {
         { type: 'image/jpeg', size: 50 },
       ],
     })
-    const out = await preparePastedImage(new Blob(['source']), { maxBytes: 100, deps })
+    const out = await prepare(new Blob(['source']), { maxBytes: 100, deps })
     expect(out.size).toBe(80)
     expect(qualities.map((q) => q.quality)).toEqual([0.85, 0.75])
   })
@@ -291,21 +295,21 @@ describe('preparePastedImage', () => {
         { type: 'image/jpeg', size: 90 },
       ],
     })
-    const out = await preparePastedImage(new Blob(['source']), { maxBytes: 100, deps })
+    const out = await prepare(new Blob(['source']), { maxBytes: 100, deps })
     expect(out.size).toBe(90)
     expect(qualities).toHaveLength(3)
   })
 
   it('refuses malformed source bytes and source pixel/side caps', async () => {
-    await expect(preparePastedImage(new Blob(['source']), {
+    await expect(prepare(new Blob(['source']), {
       deps: { readFile: async () => new TextEncoder().encode('not an image').buffer as ArrayBuffer },
     })).rejects.toBeInstanceOf(ImageNormalizeError)
 
-    await expect(preparePastedImage(new Blob(['source']), {
+    await expect(prepare(new Blob(['source']), {
       deps: { readFile: async () => sourcePng(10_000, 10_000) },
     })).rejects.toThrow(/pixels/)
 
-    await expect(preparePastedImage(new Blob(['source']), {
+    await expect(prepare(new Blob(['source']), {
       deps: { readFile: async () => sourcePng(70_000, 1) },
     })).rejects.toThrow(/per side/)
   })
@@ -319,7 +323,7 @@ describe('preparePastedImage', () => {
       outputs: [{ type: 'image/jpeg', size: 4 }],
       outputBytes: () => new Blob(['AAAA'], { type: 'image/jpeg' }),
     })
-    await expect(preparePastedImage(new Blob(['source']), { maxBytes: 10_000, deps }))
+    await expect(prepare(new Blob(['source']), { maxBytes: 10_000, deps }))
       .rejects.toBeInstanceOf(ImageNormalizeError)
   })
 })

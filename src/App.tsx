@@ -1992,15 +1992,15 @@ export function App() {
    *  checking duplicates so rename-to-same-name is a no-op, not an error. */
   const validateGroupName = useCallback(
     (raw: string, ignoreId?: string): { ok: true; name: string } | { ok: false; error: string } => {
-      const issue = groupNameIssue(raw)
+      const issue = groupNameIssue(raw, tRuntime)
       if (issue) return { ok: false, error: issue }
       const name = raw.trim()
       const lower = name.toLowerCase()
       const dup = groups.some((g) => g.id !== ignoreId && g.name.trim().toLowerCase() === lower)
-      if (dup) return { ok: false, error: `A group named "${name}" already exists.` }
+      if (dup) return { ok: false, error: tRuntime('group.duplicate', { name }) }
       return { ok: true, name }
     },
-    [groups],
+    [groups, tRuntime],
   )
 
   /** `initialSessionId` slots a session straight into the fresh group — the

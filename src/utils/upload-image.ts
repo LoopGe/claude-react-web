@@ -5,16 +5,18 @@
 // response ref is the only thing the composer keeps.
 
 import { isImageRefBlock, type ImageAttachmentRef } from '../../shared/image-attachment'
+import type { TFunction } from '../i18n/useT'
 
 export interface UploadImageOptions {
   readonly sessionId?: string
   readonly signal?: AbortSignal
+  readonly t: TFunction<'runtime'>
 }
 
 /** Upload one already-normalized image blob; resolve its store reference.
  *  Rejections carry the server's error text when present; an abort surfaces
  *  as AbortError so the intake queue can drop it silently. */
-export async function uploadImage(blob: Blob, opts: UploadImageOptions = {}): Promise<ImageAttachmentRef> {
+export async function uploadImage(blob: Blob, opts: UploadImageOptions): Promise<ImageAttachmentRef> {
   const query = opts.sessionId === undefined
     ? ''
     : `?sessionId=${encodeURIComponent(opts.sessionId)}`
@@ -24,7 +26,7 @@ export async function uploadImage(blob: Blob, opts: UploadImageOptions = {}): Pr
     signal: opts.signal,
   })
   if (!res.ok) {
-    let message = `Image upload failed (HTTP ${res.status})`
+    let message = opts.t('upload.imageHttpFailed', { status: res.status })
     try {
       const body = await res.json() as { error?: unknown }
       if (typeof body.error === 'string' && body.error !== '') message = body.error
@@ -36,7 +38,7 @@ export async function uploadImage(blob: Blob, opts: UploadImageOptions = {}): Pr
   const parsed = await res.json() as { attachment?: unknown }
   const block = { type: 'image', attachment: parsed.attachment }
   if (!isImageRefBlock(block)) {
-    throw new Error('Upload response did not include an image reference')
+    throw new Error(opts.t('upload.imageNoReference'))
   }
   return block.attachment
 }

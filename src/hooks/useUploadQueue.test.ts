@@ -51,12 +51,18 @@ vi.mock('./useCopy', () => ({
 
 // Import AFTER the mocks.
 import { startUploads, dismissItem, consumeCompletion, useUploadQueue } from './useUploadQueue'
+import { runtimeT } from '../test-utils/i18n'
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
 function makeFile(name: string, size = 100): File {
   return new File(['x'.repeat(size)], name, { type: 'text/plain' })
 }
+
+const run = (
+  files: File[],
+  opts: { sessionId?: string; autoClose?: boolean } = {},
+) => startUploads(files, { t: runtimeT, ...opts })
 
 /** Run all pending microtasks + macrotasks so XHR callbacks fire. */
 function flush() {
@@ -70,7 +76,7 @@ describe('useUploadQueue', () => {
     FakeXHR.instances = []
     vi.clearAllMocks()
     // Reset store state by starting and consuming an empty batch.
-    act(() => { void startUploads([]) })
+    act(() => { void run([]) })
     consumeCompletion()
   })
 
@@ -84,7 +90,7 @@ describe('useUploadQueue', () => {
     const file = makeFile('a.txt', 200)
     const { result } = renderHook(() => useUploadQueue())
 
-    void startUploads([file])
+    void run([file])
     await flush()
 
     expect(result.current.items).toHaveLength(1)
@@ -103,7 +109,7 @@ describe('useUploadQueue', () => {
     const file = makeFile('doc.txt')
     const { result } = renderHook(() => useUploadQueue())
 
-    void startUploads([file], { autoClose: true })
+    void run([file], { autoClose: true })
     await flush()
 
     const xhr = FakeXHR.instances[0]
@@ -126,7 +132,7 @@ describe('useUploadQueue', () => {
     const file = makeFile('bad.txt')
     const { result } = renderHook(() => useUploadQueue())
 
-    void startUploads([file])
+    void run([file])
     await flush()
 
     const xhr = FakeXHR.instances[0]
@@ -149,7 +155,7 @@ describe('useUploadQueue', () => {
     const file = makeFile('bad.txt')
     const { result } = renderHook(() => useUploadQueue())
 
-    void startUploads([file])
+    void run([file])
     await flush()
 
     const xhr = FakeXHR.instances[0]
@@ -165,7 +171,7 @@ describe('useUploadQueue', () => {
     const files = [makeFile('a.txt'), makeFile('b.txt')]
     const { result } = renderHook(() => useUploadQueue())
 
-    void startUploads(files)
+    void run(files)
     await flush()
 
     const [xhrA, xhrB] = FakeXHR.instances
@@ -194,7 +200,7 @@ describe('useUploadQueue', () => {
     const files = [makeFile('a.txt'), makeFile('b.txt'), makeFile('c.txt')]
     const { result } = renderHook(() => useUploadQueue())
 
-    void startUploads(files)
+    void run(files)
     await flush()
 
     const [xhrA, xhrB, xhrC] = FakeXHR.instances
@@ -221,7 +227,7 @@ describe('useUploadQueue', () => {
     const file = makeFile('tmp.txt')
     const { result } = renderHook(() => useUploadQueue())
 
-    void startUploads([file])
+    void run([file])
     await flush()
 
     const key = result.current.items[0].key
@@ -233,7 +239,7 @@ describe('useUploadQueue', () => {
     const file = makeFile('x.txt')
     const { result } = renderHook(() => useUploadQueue())
 
-    void startUploads([file])
+    void run([file])
     await flush()
 
     const xhr = FakeXHR.instances[0]
@@ -248,7 +254,7 @@ describe('useUploadQueue', () => {
   it('startUploads with sessionId appends the query param', async () => {
     const file = makeFile('q.txt')
 
-    void startUploads([file], { sessionId: 'sess-42' })
+    void run([file], { sessionId: 'sess-42' })
     await flush()
 
     const xhr = FakeXHR.instances[0]
@@ -258,7 +264,7 @@ describe('useUploadQueue', () => {
   it('startUploads without sessionId uses base URL', async () => {
     const file = makeFile('q.txt')
 
-    void startUploads([file])
+    void run([file])
     await flush()
 
     const xhr = FakeXHR.instances[0]
@@ -269,7 +275,7 @@ describe('useUploadQueue', () => {
     const file = makeFile('persist.txt')
     const { result } = renderHook(() => useUploadQueue())
 
-    void startUploads([file])
+    void run([file])
     await flush()
 
     const xhr = FakeXHR.instances[0]
@@ -281,7 +287,7 @@ describe('useUploadQueue', () => {
     expect(result.current.items[0].status).toBe('done')
 
     // Starting a new batch replaces old items.
-    void startUploads([makeFile('new.txt')])
+    void run([makeFile('new.txt')])
     await flush()
     expect(result.current.items).toHaveLength(1)
     expect(result.current.items[0].name).toBe('new.txt')
@@ -291,7 +297,7 @@ describe('useUploadQueue', () => {
     const { result } = renderHook(() => useUploadQueue())
 
     await act(async () => {
-      await startUploads([])
+      await run([])
     })
 
     expect(result.current.items).toEqual([])
@@ -307,7 +313,7 @@ describe('useUploadQueue', () => {
     const file = makeFile('clip.txt')
     const { result } = renderHook(() => useUploadQueue())
 
-    void startUploads([file])
+    void run([file])
     await flush()
 
     const xhr = FakeXHR.instances[0]
@@ -328,12 +334,12 @@ describe('useUploadQueue', () => {
     const { result } = renderHook(() => useUploadQueue())
 
     // Start first batch.
-    void startUploads([oldFile])
+    void run([oldFile])
     await flush()
     const oldXhr = FakeXHR.instances[0]
 
     // Start a second batch BEFORE the first settles — this replaces items.
-    void startUploads([newFile])
+    void run([newFile])
     await flush()
     const newXhr = FakeXHR.instances[1]
 

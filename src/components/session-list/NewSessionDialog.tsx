@@ -18,6 +18,7 @@ import type { McpServerConfigMeta, NewSessionForm, PermissionMode, SessionGroup 
 import { parseTaskBudgetInput } from '../../../shared/session-info'
 import { EFFORT_LEVELS } from '../../types'
 import { useExitPresence } from '../../hooks/useExitPresence'
+import { useT } from '../../i18n/useT'
 import { useAgentDefinitions } from '../../hooks/useAgentDefinitions'
 import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../../utils/capped-height-measure'
@@ -72,6 +73,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   // Per-instance prefix for label↔control id linkage. useId keeps the
   // dialog's ids document-unique even if it ever mounts more than once.
   const uid = useId()
+  const tRuntime = useT('runtime')
   // Declared before `cwd` so its lazy initializer can prefer the most recent
   // project: the last-used directory is the dialog's de facto default, with
   // the drag-and-drop prefill and the server-provided defaults.cwd as
@@ -358,7 +360,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   const groupCustomOption = useCallback((q: string): FieldPickerOption | null => {
     const raw = q.trim()
     if (!raw) return null
-    if (groupNameIssue(raw)) return null
+    if (groupNameIssue(raw, tRuntime)) return null
     return {
       key: 'new-group',
       label: `Create group “${raw}”`,
@@ -368,7 +370,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
         setNewGroupName(raw)
       },
     }
-  }, [])
+  }, [tRuntime])
 
   // Tiny static lists — left un-memoized on purpose so the React Compiler can
   // infer deps. Manual useMemo here made the compiler skip optimizing the

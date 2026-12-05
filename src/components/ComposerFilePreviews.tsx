@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useT } from '../i18n/useT'
 import type { DraftFile } from '../hooks/useFileDrafts'
 import type { FileAttachmentRef } from '../../shared/attachments'
 import { uploadPreviewKind } from '../../shared/uploads'
@@ -19,6 +20,7 @@ export function ComposerFilePreviews({
   onRemove: (key: string) => void
   onRetry: (key: string) => void
 }) {
+  const tRuntime = useT('runtime')
   const [pdfPreview, setPdfPreview] = useState<FileAttachmentRef | null>(null)
   return (
     <div className="file-previews">
@@ -41,7 +43,7 @@ export function ComposerFilePreviews({
               {file.status === 'uploading'
                 ? 'Uploading…'
                 : file.status === 'error'
-                  ? file.error ?? 'Upload failed'
+                  ? file.error ?? tRuntime('upload.failed')
                   : formatBytes(size)}
             </span>
           </>

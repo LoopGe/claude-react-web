@@ -16,6 +16,7 @@
 // Rendering folds the chunks once, in `renderTaskOutput`.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useT } from '../i18n/useT'
 import { api } from './useApi'
 import { useWsHub } from './useWsHub'
 import type { WsTaskOutput } from '../ws-types'
@@ -180,6 +181,7 @@ export function useTaskOutputStore(
   enabled = true,
 ): { state: TaskOutputState; loadEarlier: () => void } {
   const hub = useWsHub()
+  const tRuntime = useT('runtime')
   const [state, setState] = useState<TaskOutputState>(EMPTY)
   // `loadEarlier` reads the current window without re-creating its callback on
   // every frame (the button is clicked, not streamed).
@@ -197,7 +199,10 @@ export function useTaskOutputStore(
     const removeListener = hub.addSessionListener(sessionId, (frame) => {
       if (disposed) return
       if (frame.kind === 'error') {
-        setState((prev) => ({ ...prev, error: (frame as { message?: string }).message ?? 'task output unavailable' }))
+        setState((prev) => ({
+          ...prev,
+          error: (frame as { message?: string }).message ?? tRuntime('task.outputUnavailable'),
+        }))
         return
       }
       if (frame.kind !== 'task-output') return
@@ -211,7 +216,7 @@ export function useTaskOutputStore(
       removeListener()
       releaseChannel()
     }
-  }, [hub, sessionId, taskId, enabled])
+  }, [hub, sessionId, taskId, enabled, tRuntime])
 
   const loadEarlier = useCallback(() => {
     const current = stateRef.current
@@ -232,10 +237,10 @@ export function useTaskOutputStore(
         setState((prev) => ({
           ...prev,
           loadingEarlier: false,
-          error: err instanceof Error ? err.message : 'could not load earlier output',
+          error: err instanceof Error ? err.message : tRuntime('task.loadEarlierFailed'),
         }))
       })
-  }, [sessionId, taskId, enabled])
+  }, [sessionId, taskId, enabled, tRuntime])
 
   return { state, loadEarlier }
 }

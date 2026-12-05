@@ -122,20 +122,20 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
       e.preventDefault()
       setDragOver(false)
       const files = Array.from(e.dataTransfer.files)
-      if (files.length > 0) void startUploads(files)
+      if (files.length > 0) void startUploads(files, { t: tRuntime })
     },
-    [],
+    [tRuntime],
   )
 
   // ── Paperclip file input ───────────────────────────────────────────
   const onFileInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = Array.from(e.target.files ?? [])
-      if (files.length > 0) void startUploads(files)
+      if (files.length > 0) void startUploads(files, { t: tRuntime })
       // Reset so the same file can be picked again.
       e.target.value = ''
     },
-    [],
+    [tRuntime],
   )
 
   const rows = useMemo(() => {

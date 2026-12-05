@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useT } from '../i18n/useT'
 import {
   TASK_RESULT_PAGE_MAX_CHARS,
   type TaskResultPage,
@@ -60,6 +61,7 @@ export function useTaskResult(query: TaskResultQuery) {
   const [pageSessionId, setPageSessionId] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [errorState, setErrorState] = useState<{ key: string | number; message: string }>()
+  const tRuntime = useT('runtime')
   const generation = useRef(0)
   const controller = useRef<AbortController | null>(null)
   const lastAttempt = useRef({ offset: 0, limit: TASK_RESULT_PAGE_MAX_CHARS })
@@ -86,13 +88,13 @@ export function useTaskResult(query: TaskResultQuery) {
       if (ticket !== generation.current) return
       if (!response.available) {
         setPage(undefined)
-        setErrorState({ key: errorIdentity, message: 'No result is available for this task.' })
+        setErrorState({ key: errorIdentity, message: tRuntime('task.resultUnavailable') })
         return
       }
       const responseIdentity = response.resultVersion ?? response.updatedAt
       if (response.runId !== query.runId || responseIdentity !== resultIdentity) {
         setPage(undefined)
-        setErrorState({ key: errorIdentity, message: 'Result changed; reload the current task.' })
+        setErrorState({ key: errorIdentity, message: tRuntime('task.resultChanged') })
         return
       }
       setPageSessionId(query.sessionId)
@@ -103,7 +105,7 @@ export function useTaskResult(query: TaskResultQuery) {
     } finally {
       if (ticket === generation.current) setLoading(false)
     }
-  }, [query.sessionId, query.taskId, query.runId, query.resultVersion, resultIdentity, errorIdentity])
+  }, [query.sessionId, query.taskId, query.runId, query.resultVersion, resultIdentity, errorIdentity, tRuntime])
 
   useEffect(() => {
     if (!query.enabled) {
