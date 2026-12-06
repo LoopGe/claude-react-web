@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { bindT, bindTPlural } from '../../shared/i18n/runtime'
+import type { GitKey } from '../../shared/i18n/dictionaries/en/git'
+import type { Params } from '../../shared/i18n/translate'
 import { pluginPanelRegistry } from './panel-registry'
 import { PluginPanelHost } from './PluginPanelHost'
 import gitPanel from '../../plugins/git-panel/src/client'
@@ -177,5 +180,30 @@ describe('git-panel client bundle', () => {
       (fetchMock.mock.calls.find(([url]) => String(url).endsWith('/worktree'))?.[1] as RequestInit).body as string,
     )
     expect(body).toMatchObject({ path: '/repo-exp', branch: 'worktree-exp', baseRef: 'main', newBranch: true })
+  })
+
+  it('renders the zh dictionary when the host injects the translator', async () => {
+    stubGitFetch()
+    activate()
+    const tZh = bindT('zh', 'git')
+    const tpZh = bindTPlural('zh', 'git')
+    render(
+      <PluginPanelHost
+        pluginId="git-panel.test"
+        panelId="git"
+        sessionId="s1"
+        cwd="/repo"
+        onClose={() => {}}
+        services={{
+          translate: (key: string, params?: Params) => tZh(key as GitKey, params),
+          translatePlural: (base: string, count: number, params?: Params) =>
+            tpZh(base as Parameters<typeof tpZh>[0], count, params),
+        }}
+      />,
+    )
+    await waitFor(() => expect(screen.getByText('分支')).toBeTruthy())
+    expect(screen.getByRole('button', { name: '刷新' })).toBeTruthy()
+    expect(screen.getByText('提交 1 个文件')).toBeTruthy()
+    expect(screen.getByPlaceholderText('提交信息…（Ctrl/Cmd+Enter）')).toBeTruthy()
   })
 })

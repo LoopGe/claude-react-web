@@ -12,9 +12,14 @@
 // that predates the services still works through the plugin's local toast and
 // 5s poll fallback.
 
+import { createGitTranslator } from './i18n'
+
 interface PanelServices {
   notify?(level: 'info' | 'success' | 'error', message: string): void
   watchGitSnapshot?(listener: (frame: GitSnapshotFrame) => void): () => void
+  /** Host-injected lookup for the active locale; absent → English fallback. */
+  translate?(key: string, params?: Record<string, string | number>): string
+  translatePlural?(base: string, count: number, params?: Record<string, string | number>): string
 }
 
 interface PanelContext {
@@ -216,6 +221,7 @@ export default {
 }
 
 function mount(container: HTMLElement, ctx: PanelContext): () => void {
+  const t = createGitTranslator(ctx.services)
   injectStyles()
   let status: GitStatus | null = null
   let branches: GitBranch[] = []
@@ -259,8 +265,8 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
   title.append(el('span', '', 'Git'))
   const branchBadge = el('span', 'gitp-branch', '…')
   const sync = el('span', 'gitp-muted', '')
-  const refreshBtn = button('Refresh', () => void refresh())
-  const closeBtn = button('Close', () => ctx.close())
+  const refreshBtn = button(t('action.refresh'), () => void refresh())
+  const closeBtn = button(t('action.close'), () => ctx.close())
   head.append(title, branchBadge, sync, el('span', 'gitp-spacer'), refreshBtn, closeBtn)
   const body = el('div', 'gitp-body')
   root.append(head, body)
@@ -279,7 +285,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     const payload = (await res.json().catch(() => ({}))) as { error?: string | { message?: string } }
     if (!res.ok) {
       const detail = typeof payload.error === 'string' ? payload.error : payload.error?.message
-      throw new Error(detail || `Git request failed (HTTP ${res.status})`)
+      throw new Error(detail || t('error.requestFailed', { status: res.status }))
     }
     return payload as T
   }
@@ -372,16 +378,16 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     }
     expandedPath = entry.path
     expandedStaged = staged
-    diffText = 'Loading diff…'
+    diffText = t('diff.loading')
     render()
     try {
       const diff = await request<GitDiff>(
         `/diff?path=${encodeURIComponent(entry.path)}&staged=${staged ? '1' : '0'}&full=1`,
       )
       if (disposed || expandedPath !== entry.path) return
-      diffText = diff.isBinary ? 'Binary file — no textual diff.' : diff.text || '(no diff)'
+      diffText = diff.isBinary ? t('diff.binary') : diff.text || t('diff.empty')
     } catch (err) {
-      diffText = `Could not load diff: ${(err as Error).message}`
+      diffText = t('diff.loadFailed', { message: (err as Error).message })
     }
     render()
   }
@@ -400,8 +406,8 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     if (files.length > 0) {
       const actions = el('span', 'gitp-inline')
       actions.append(
-        button(staged ? 'Unstage all' : 'Stage all', () =>
-          void mutate(staged ? 'Unstaged all' : 'Staged all', () =>
+        button(staged ? t('action.unstageAll') : t('action.stageAll'), () =>
+          void mutate(staged ? t('notify.unstagedAll') : t('notify.stagedAll'), () =>
             request(staged ? '/unstage' : '/stage', {
               method: 'POST',
               body: JSON.stringify({ paths: files.map((f) => f.path) }),
@@ -414,10 +420,10 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       if (kind === 'unstaged') {
         actions.append(
           button(
-            'Discard all',
+            t('action.discardAll'),
             () => {
-              if (!window.confirm(`Discard all changes in ${files.length} file(s)? This cannot be undone.`)) return
-              void mutate('Discarded all', () =>
+              if (!window.confirm(t('confirm.discardAllPlugin', { count: files.length }))) return
+              void mutate(t('notify.discardedAll'), () =>
                 request('/discard', {
                   method: 'POST',
                   body: JSON.stringify({ paths: files.map((f) => f.path), confirm: true }),
@@ -432,11 +438,11 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     }
     sec.append(h)
     if (files.length === 0) {
-      sec.append(el('div', 'gitp-empty', staged ? 'Nothing staged.' : 'Nothing here.'))
+      sec.append(el('div', 'gitp-empty', staged ? t('empty.nothingStaged') : t('empty.nothingHere')))
       return sec
     }
     if (visible.length === 0) {
-      sec.append(el('div', 'gitp-empty', 'No matching files.'))
+      sec.append(el('div', 'gitp-empty', t('empty.noMatchesPeriod')))
       return sec
     }
     for (const entry of visible) {
@@ -449,22 +455,22 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
         if (rowIdx != null) selectedIdx = rowIdx
         void loadDiff(entry, staged)
       }, 'gitp-path')
-      pathBtn.title = 'Show diff'
+      pathBtn.title = t('action.showDiff')
       const stat = el('span', 'gitp-stat')
       if (entry.insertions || entry.deletions) stat.textContent = `+${entry.insertions ?? 0} −${entry.deletions ?? 0}`
       row.append(statusEl, pathBtn, stat)
       if (staged) {
         row.append(
-          button('Unstage', () =>
-            void mutate('Unstaged', () =>
+          button(t('action.unstage'), () =>
+            void mutate(t('notify.unstaged'), () =>
               request('/unstage', { method: 'POST', body: JSON.stringify({ paths: [entry.path] }) }),
             ),
           ),
         )
       } else {
         row.append(
-          button('Stage', () =>
-            void mutate('Staged', () =>
+          button(t('action.stage'), () =>
+            void mutate(t('notify.staged'), () =>
               request('/stage', { method: 'POST', body: JSON.stringify({ paths: [entry.path] }) }),
             ),
           ),
@@ -472,10 +478,10 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
         if (entry.status !== '?') {
           row.append(
             button(
-              'Discard',
+              t('action.discard'),
               () => {
-                if (!window.confirm(`Discard changes in ${entry.path}? This cannot be undone.`)) return
-                void mutate('Discarded', () =>
+                if (!window.confirm(t('confirm.discardPath', { path: entry.path }))) return
+                void mutate(t('notify.discarded'), () =>
                   request('/discard', {
                     method: 'POST',
                     body: JSON.stringify({ paths: [entry.path], confirm: true }),
@@ -488,10 +494,10 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
         } else {
           row.append(
             button(
-              'Delete',
+              t('action.delete'),
               () => {
-                if (!window.confirm(`Delete untracked file ${entry.path}?`)) return
-                void mutate('Deleted untracked file', () =>
+                if (!window.confirm(t('confirm.deleteUntrackedPath', { path: entry.path }))) return
+                void mutate(t('notify.deletedUntracked'), () =>
                   request('/discard', {
                     method: 'POST',
                     body: JSON.stringify({ paths: [entry.path], untracked: true, confirm: true }),
@@ -523,9 +529,9 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       })
       commitMessage = result.message
       if (result.fallback) {
-        notify('error', 'Used a local fallback message — edit before committing.')
+        notify('error', t('commit.fallbackUsed'))
       } else {
-        notify('success', 'Generated a commit message from the staged diff.')
+        notify('success', t('commit.generated'))
       }
     } catch (err) {
       notify('error', (err as Error).message)
@@ -537,10 +543,10 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
 
   function commitSection(s: GitStatus): HTMLElement {
     const sec = el('section', 'gitp-sec')
-    sec.append(el('h3', '', 'Commit'))
+    sec.append(el('h3', '', t('section.commit')))
     const ta = el('textarea', 'gitp-textarea')
     ta.dataset.focus = 'commit-message'
-    ta.placeholder = 'Commit message… (Ctrl/Cmd+Enter)'
+    ta.placeholder = t('commit.pluginPlaceholder')
     ta.value = commitMessage
     ta.addEventListener('input', () => {
       commitMessage = ta.value
@@ -554,26 +560,26 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     const actions = el('div', 'gitp-inline')
     actions.style.marginTop = '8px'
     const commit = button(
-      `Commit ${s.staged.length} file${s.staged.length === 1 ? '' : 's'}`,
+      t.plural('commit.commitFiles', s.staged.length, { count: s.staged.length }),
       () => void doCommit(s, false),
       'gitp-btn primary',
     )
     commit.disabled = busy || !commitMessage.trim() || s.staged.length === 0
     const amend = button(
-      'Amend',
+      t('confirm.amend.label'),
       () => {
-        if (!window.confirm('Amend the previous commit? This rewrites its hash.')) return
+        if (!window.confirm(t('commit.amendConfirm'))) return
         if (!commitMessage.trim()) return
         void doCommit(s, true)
       },
       'gitp-btn',
     )
     amend.disabled = busy || !commitMessage.trim() || s.staged.length === 0
-    const generate = button('Generate', () => void generateCommitMessage())
+    const generate = button(t('commit.generate'), () => void generateCommitMessage())
     generate.disabled = busy || s.staged.length === 0
     generate.title = s.staged.length === 0
-      ? 'Stage some changes first to generate a commit message'
-      : 'Generate a Conventional Commit message from the staged diff'
+      ? t('commit.generateDisabledHint')
+      : t('commit.generateHint')
     actions.append(commit, amend, generate)
     sec.append(ta, actions)
     return sec
@@ -582,7 +588,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
   async function doCommit(s: GitStatus, amend: boolean): Promise<void> {
     if (busy || !commitMessage.trim()) return
     if (s.staged.length === 0) return
-    await mutate(amend ? 'Amended' : 'Committed', () =>
+    await mutate(amend ? t('notify.amended') : t('notify.committed'), () =>
       request('/commit', {
         method: 'POST',
         body: JSON.stringify({ message: commitMessage, ...(amend ? { amend: true, confirm: true } : {}) }),
@@ -594,7 +600,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
 
   function branchesSection(): HTMLElement {
     const sec = el('section', 'gitp-sec')
-    sec.append(el('h3', '', 'Branches'))
+    sec.append(el('h3', '', t('section.branches')))
     const select = el('select', 'gitp-input')
     for (const b of branches) {
       const opt = el('option', '', b.name)
@@ -609,21 +615,21 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       autoStash = auto.checked
     })
     const autoLabel = el('label', 'gitp-inline')
-    autoLabel.append(auto, el('span', 'gitp-muted', 'auto-stash'))
-    const checkout = button('Checkout', () => {
+    autoLabel.append(auto, el('span', 'gitp-muted', t('worktree.autoStash')))
+    const checkout = button(t('action.checkout'), () => {
       const branch = select.value
       if (!branch) return
-      void mutate(`Checked out ${branch}`, () =>
+      void mutate(t('notify.checkedOut', { branch }), () =>
         request('/checkout', {
           method: 'POST',
           body: JSON.stringify({ branch, autoStash }),
         }),
       )
     })
-    const create = button('New branch', () => {
+    const create = button(t('action.newBranch'), () => {
       if (!newBranch.trim()) return
       const name = newBranch.trim()
-      void mutate(`Created ${name}`, () =>
+      void mutate(t('notify.createdBranch', { name }), () =>
         request('/branch', {
           method: 'POST',
           body: JSON.stringify({ name, checkout: true, autoStash }),
@@ -651,34 +657,34 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
   function stashSection(): HTMLElement {
     const sec = el('section', 'gitp-sec')
     const h = el('h3')
-    h.append(el('span', '', 'Stashes'), el('span', 'gitp-count', String(stashes.length)))
+    h.append(el('span', '', t('section.stashes')), el('span', 'gitp-count', String(stashes.length)))
     h.append(
       el('span', 'gitp-spacer'),
-      button('Stash all', () =>
-        void mutate('Stashed changes', () =>
+      button(t('stashes.stashAll'), () =>
+        void mutate(t('notify.stashed'), () =>
           request('/stash', { method: 'POST', body: JSON.stringify({ includeUntracked: true }) }),
         ),
       ),
     )
     sec.append(h)
     if (stashes.length === 0) {
-      sec.append(el('div', 'gitp-empty', 'No stashes.'))
+      sec.append(el('div', 'gitp-empty', t('empty.noStashesPeriod')))
       return sec
     }
     for (const stash of stashes) {
       const row = el('div', 'gitp-row')
       row.append(el('span', 'gitp-branch', stash.ref), el('span', 'gitp-path', stash.message))
       row.append(
-        button('Pop', () =>
-          void mutate('Popped stash', () =>
+        button(t('stashes.popAction'), () =>
+          void mutate(t('notify.popped'), () =>
             request('/stash-pop', { method: 'POST', body: JSON.stringify({ index: stash.index }) }),
           ),
         ),
         button(
-          'Drop',
+          t('stashes.dropAction'),
           () => {
-            if (!window.confirm(`Drop ${stash.ref}? This deletes the stash entry.`)) return
-            void mutate('Dropped stash', () =>
+            if (!window.confirm(t('confirm.dropStashPlugin', { ref: stash.ref }))) return
+            void mutate(t('notify.dropped'), () =>
               request('/stash-drop', {
                 method: 'POST',
                 body: JSON.stringify({ index: stash.index, confirm: true }),
@@ -696,13 +702,13 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
   function renderBanner(s: GitStatus): HTMLElement | null {
     if (!['merging', 'rebasing', 'cherry-picking', 'reverting', 'bisecting'].includes(s.state)) return null
     const banner = el('div', 'gitp-banner')
-    banner.append(el('span', '', `${s.state} in progress`))
+    banner.append(el('span', '', t('status.inProgress', { state: s.state })))
     const op = s.state === 'merging' ? '/abort-merge' : s.state === 'rebasing' ? '/abort-rebase' : null
     if (op) {
       banner.append(
-        button(`Abort ${s.state}`, () => {
-          if (!window.confirm(`Abort ${s.state}?`)) return
-          void mutate(`Aborted ${s.state}`, () =>
+        button(t('confirm.abortState', { state: s.state }), () => {
+          if (!window.confirm(t('confirm.abortState', { state: s.state }))) return
+          void mutate(t('notify.aborted', { state: s.state }), () =>
             request(op, { method: 'POST', body: JSON.stringify({ confirm: true }) }),
           )
         }, 'gitp-btn danger'),
@@ -713,16 +719,16 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
 
   function remoteSection(): HTMLElement {
     const sec = el('section', 'gitp-sec')
-    sec.append(el('h3', '', 'Remote'))
+    sec.append(el('h3', '', t('section.remote')))
     const row = el('div', 'gitp-inline')
     row.append(
-      button('Pull', () => void mutate('Pulled', () => request('/pull', { method: 'POST', body: '{}' }))),
-      button('Push', () => void mutate('Pushed', () => request('/push', { method: 'POST', body: '{}' }))),
+      button(t('action.pull'), () => void mutate(t('notify.pulled'), () => request('/pull', { method: 'POST', body: '{}' }))),
+      button(t('action.push'), () => void mutate(t('notify.pushed'), () => request('/push', { method: 'POST', body: '{}' }))),
       button(
-        'Force push',
+        t('action.forcePush'),
         () => {
-          if (!window.confirm('Force push? This can overwrite remote history.')) return
-          void mutate('Force-pushed', () =>
+          if (!window.confirm(t('confirm.forcePush'))) return
+          void mutate(t('notify.forcePushed'), () =>
             request('/push', { method: 'POST', body: JSON.stringify({ force: true, confirm: true }) }),
           )
         },
@@ -791,7 +797,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     if (commits.length === 0) return null
     const sec = el('section', 'gitp-sec')
     const h = el('h3')
-    h.append(el('span', '', 'Recent commits'), el('span', 'gitp-count', String(commits.length)))
+    h.append(el('span', '', t('section.recentCommits')), el('span', 'gitp-count', String(commits.length)))
     sec.append(h)
     for (const commit of commits) {
       const row = el('div', 'gitp-row')
@@ -803,7 +809,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       sec.append(row)
       if (expandedCommit === commit.hash) {
         if (commitFiles.length === 0) {
-          sec.append(el('div', 'gitp-empty', 'Loading commit files…'))
+          sec.append(el('div', 'gitp-empty', t('commits.loadingCommitFiles')))
         }
         for (const file of commitFiles) {
           const rowIdx = indexByKey.get(selectionKey({ kind: 'commit-file', file, commitHash: commit.hash }))
@@ -833,16 +839,16 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
   function worktreeSection(s: GitStatus): HTMLElement {
     const sec = el('section', 'gitp-sec')
     const h = el('h3')
-    h.append(el('span', '', 'Worktrees'), el('span', 'gitp-count', String(s.linkedWorktrees.length)))
+    h.append(el('span', '', t('section.worktrees')), el('span', 'gitp-count', String(s.linkedWorktrees.length)))
     h.append(
       el('span', 'gitp-spacer'),
-      button('+ new', () => {
+      button(t('branches.new'), () => {
         worktreeFormOpen = !worktreeFormOpen
         render()
       }),
-      button('Prune stale', () => {
-        if (!window.confirm('Prune stale worktree records?')) return
-        void mutate('Pruned worktrees', () =>
+      button(t('worktree.prune'), () => {
+        if (!window.confirm(t('confirm.pruneWorktrees'))) return
+        void mutate(t('notify.prunedWorktrees'), () =>
           request('/worktree-prune', { method: 'POST', body: JSON.stringify({ confirm: true }) }),
         )
       }),
@@ -852,14 +858,14 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       const primary = wt.path === s.repoRoot
       const row = el('div', 'gitp-row')
       row.append(el('span', 'gitp-status', primary ? '◆' : '◇'), el('span', 'gitp-path', wt.path))
-      row.append(el('span', 'gitp-muted', wt.branch ?? 'detached'))
+      row.append(el('span', 'gitp-muted', wt.branch ?? t('status.detached')))
       if (!primary) {
         row.append(
           button(
-            'Remove',
+            t('action.remove'),
             () => {
-              if (!window.confirm(`Remove worktree ${wt.path}?`)) return
-              void mutate('Removed worktree', () =>
+              if (!window.confirm(t('confirm.removeWorktree', { path: wt.path }))) return
+              void mutate(t('notify.removedWorktree'), () =>
                 request('/worktree-remove', {
                   method: 'POST',
                   body: JSON.stringify({ path: wt.path, confirm: true }),
@@ -895,12 +901,12 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
         worktreeBranchDirty = true
         worktreeBranch = branchInput.value
       })
-      const create = button('Create worktree', () => {
+      const create = button(t('worktree.create'), () => {
         const name = worktreeName.trim()
         if (!name) return
         const branch = worktreeBranch.trim() || `worktree-${name}`
         const path = joinPath(parentOf(baseDir), `${baseNameOf(baseDir)}-${name}`)
-        void mutate(`Created worktree ${name}`, () =>
+        void mutate(t('notify.createdWorktree', { name }), () =>
           request('/worktree', {
             method: 'POST',
             body: JSON.stringify({ path, branch, baseRef: s.branch ?? 'HEAD', newBranch: true }),
@@ -994,7 +1000,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     if (e.key === 's') {
       e.preventDefault()
       if (busy || row.kind === 'staged') return
-      void mutate('Staged', () =>
+      void mutate(t('notify.staged'), () =>
         request('/stage', { method: 'POST', body: JSON.stringify({ paths: [row.file.path] }) }),
       )
       return
@@ -1002,7 +1008,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     if (e.key === 'u') {
       e.preventDefault()
       if (busy || row.kind !== 'staged') return
-      void mutate('Unstaged', () =>
+      void mutate(t('notify.unstaged'), () =>
         request('/unstage', { method: 'POST', body: JSON.stringify({ paths: [row.file.path] }) }),
       )
       return
@@ -1012,9 +1018,9 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       if (busy) return
       const untracked = row.kind === 'untracked'
       if (!window.confirm(untracked
-        ? `Delete untracked file ${row.file.path}? It cannot be recovered.`
-        : `Discard changes in ${row.file.path}? This cannot be undone.`)) return
-      void mutate(untracked ? 'Deleted untracked file' : 'Discarded', () =>
+        ? t('confirm.deleteUntrackedPathRecover', { path: row.file.path })
+        : t('confirm.discardPath', { path: row.file.path }))) return
+      void mutate(untracked ? t('notify.deletedUntracked') : t('notify.discarded'), () =>
         request('/discard', {
           method: 'POST',
           body: JSON.stringify({ paths: [row.file.path], untracked, confirm: true }),
@@ -1034,13 +1040,15 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
   function render(): void {
     if (disposed) return
     if (status) {
-      branchBadge.textContent = status.detached ? 'detached' : (status.branch ?? 'unknown')
+      branchBadge.textContent = status.detached
+        ? t('status.detached')
+        : (status.branch ?? t('status.unknown'))
       sync.textContent =
         status.state !== 'clean' && status.state !== 'dirty'
           ? status.state
           : `${status.ahead}↑ ${status.behind}↓`
     } else {
-      branchBadge.textContent = error ? 'git error' : 'not a repo'
+      branchBadge.textContent = error ? t('status.gitError') : t('status.notRepo')
       sync.textContent = ''
     }
     refreshBtn.disabled = loading || busy
@@ -1051,7 +1059,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     selectable = []
 
     if (loading) {
-      body.append(el('div', 'gitp-empty', 'Loading Git status…'))
+      body.append(el('div', 'gitp-empty', t('empty.loadingStatus')))
       restoreFocus(focusSnapshot)
       return
     }
@@ -1059,7 +1067,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       body.append(el('div', 'gitp-banner', error))
     }
     if (!status) {
-      body.append(el('div', 'gitp-empty', 'This session working directory is not a Git repository.'))
+      body.append(el('div', 'gitp-empty', t('empty.notRepoSession')))
       restoreFocus(focusSnapshot)
       return
     }
@@ -1069,7 +1077,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
     const filterRow = el('div', 'gitp-inline')
     const filterInput = el('input', 'gitp-input') as HTMLInputElement
     filterInput.dataset.focus = 'filter'
-    filterInput.placeholder = 'Filter files…'
+    filterInput.placeholder = t('filter.placeholder')
     filterInput.value = filter
     filterInput.style.flex = '1'
     filterInput.addEventListener('input', () => {
@@ -1077,7 +1085,7 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
       selectedIdx = 0
       render()
     })
-    filterRow.append(filterInput, el('span', 'gitp-hint', '↑↓ select · s stage · u unstage · x discard · Enter diff'))
+    filterRow.append(filterInput, el('span', 'gitp-hint', t('commit.pluginHint')))
     body.append(filterRow)
 
     const matches = (entry: GitFileEntry) => !filter || entry.path.toLowerCase().includes(filter.toLowerCase())
@@ -1090,15 +1098,15 @@ function mount(container: HTMLElement, ctx: PanelContext): () => void {
 
     // Visual order MUST match buildSelectable()/the keyboard walk (unstaged,
     // staged, untracked) — the same order the core panel uses.
-    body.append(filesSection('Changes', status.unstaged, false, unstaged, 'unstaged', indexByKey))
+    body.append(filesSection(t('section.changes'), status.unstaged, false, unstaged, 'unstaged', indexByKey))
     if (status.staged.length > 0) {
-      body.append(filesSection('Staged', status.staged, true, staged, 'staged', indexByKey))
+      body.append(filesSection(t('section.staged'), status.staged, true, staged, 'staged', indexByKey))
     }
     if (status.untracked.length > 0) {
-      body.append(filesSection('Untracked', status.untracked, false, untracked, 'untracked', indexByKey))
+      body.append(filesSection(t('section.untracked'), status.untracked, false, untracked, 'untracked', indexByKey))
     }
     if (status.staged.length === 0 && status.unstaged.length === 0 && status.untracked.length === 0) {
-      body.append(el('div', 'gitp-empty', 'Working tree clean.'))
+      body.append(el('div', 'gitp-empty', t('empty.clean')))
     }
     if (status.staged.length > 0 || status.state === 'clean' || status.state === 'dirty') {
       body.append(commitSection(status))

@@ -9,6 +9,7 @@
 // the plugin forgot to clean up.
 
 import { useSyncExternalStore } from 'react'
+import type { Params } from '../../shared/i18n/translate'
 import type { WsGitSnapshot } from '../../shared/ws-protocol.js'
 
 export type PluginNotifyLevel = 'info' | 'success' | 'error'
@@ -23,6 +24,12 @@ export interface PluginPanelServices {
   /** Subscribe to the session's pushed `git-snapshot` frames. Returns an
    *  unsubscribe fn. Absent when the host has no live frame channel. */
   watchGitSnapshot?(listener: (frame: WsGitSnapshot) => void): () => void
+  /** Translate one key in the panel's namespace for the active window locale.
+   *  A self-contained plugin bundle cannot import app dictionaries; the host
+   *  injects the lookup when it can. Absent → the plugin's English fallback. */
+  translate?(key: string, params?: Params): string
+  /** Plural-aware lookup for `.one`/`.other` dictionary bases. */
+  translatePlural?(base: string, count: number, params?: Params): string
 }
 
 /** Context handed to a plugin panel's mount function. */
