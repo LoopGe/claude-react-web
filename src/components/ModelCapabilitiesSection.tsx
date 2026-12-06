@@ -1,22 +1,21 @@
-// Declared model capabilities, edited per exact route id inside one provider
-// profile card.
+// Declared model capabilities, edited per exact route id inside the model-list
+// row that serves it.
 //
-// Everything the table shows is DERIVED, never cached: the effective values
-// come from the same `resolveModelCapabilities` the server runs, against the
-// user's in-progress draft. The shipped catalog is a compile-time constant in
+// Everything shown is DERIVED, never cached: the effective values come from the
+// same `resolveModelCapabilities` the server runs, against the user's
+// in-progress draft. The shipped catalog is a compile-time constant in
 // `shared/model-capability`, so the client resolves it directly instead of
-// asking the server for a second copy of the same facts — the wire only
-// carries the declarations themselves.
+// asking the server for a second copy of the same facts — the wire only carries
+// the declarations themselves.
 //
-// "Inherit" is a real state, not a label: an omitted field falls through to
-// the shipped catalog and then to the fail-soft default. The Inherit controls
-// spell out what they would inherit, so removing a declaration is a visible
-// decision instead of a guess.
+// "Inherit" is a real state, not a label: an omitted field falls through to the
+// shipped catalog and then to the fail-soft default. The Inherit controls spell
+// out what they would inherit, so removing a declaration is a visible decision
+// instead of a guess.
 
-import { useEffect, useRef, useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { AnimatedCollapse } from './AnimatedCollapse'
 import { cx } from '../utils/cx'
-import { declarationFailures } from './model-capabilities-validation'
 import { CLEAN, capApplyLine, capApplyPending, type CapApplyState } from './model-capabilities-apply'
 import {
   EFFORT_LEVEL_VALUES,
@@ -26,26 +25,34 @@ import {
   type ModelCapabilityDeclaration,
 } from '../../shared/model-capability'
 
-export interface ModelCapabilitiesSectionProps {
-  /** The card's current model ids (the draft, not the saved list). */
-  models: readonly string[]
-  declarations: Readonly<Record<string, ModelCapabilityDeclaration>>
-  onChange: (next: Record<string, ModelCapabilityDeclaration>) => void
-  /** Add an orphan-declared id to the model list. */
-  onAddModel: (id: string) => void
-  /** Count of refused saves. The editor validates the draft itself (the same
-   *  rules the server runs), so this only decides WHEN to draw the marks: a
-   *  card that has never been refused must not be red while being typed. */
-  attempts?: number
-  /** Where the saved declaration stands relative to the running sessions:
-   *  clean / dirty / saved-with-`pending`. The server computes `pending`, so
-   *  this card never infers "applied" from a successful write. */
-  apply?: CapApplyState
-  onRestartSessions?: (ids: readonly string[]) => Promise<void>
-  disabled?: boolean
+type Field = 'thinking' | 'effort' | 'fastMode'
+type ResolvedCapabilities = ReturnType<typeof resolveModelCapabilities>
+
+/** What one exact model id resolves to, where that answer came from, and the
+ *  declaration the editor writes. Derived on every render from the draft. */
+interface CapabilityView {
+  caps: ResolvedCapabilities
+  inherit: ResolvedCapabilities
+  declaration: ModelCapabilityDeclaration | undefined
+  /** A declaration that only restates the catalog is a second place to keep in
+   *  sync; inheriting expresses the same intent, so the editor says so. */
+  redundant: boolean
 }
 
-type Field = 'thinking' | 'effort' | 'fastMode'
+function capabilityView(
+  declarations: Readonly<Record<string, ModelCapabilityDeclaration>>,
+  model: string,
+): CapabilityView {
+  const caps = resolveModelCapabilities({ modelCapabilities: declarations }, model)
+  const inherit = resolveModelCapabilities(undefined, model)
+  const declaration = declarations[model]
+  const redundant = !!declaration && inherit.source === 'catalog' &&
+    (declaration.thinking === undefined || declaration.thinking === inherit.thinking) &&
+    (declaration.fastMode === undefined || declaration.fastMode === inherit.fastMode) &&
+    (declaration.effort === undefined ||
+      JSON.stringify(declaration.effort) === JSON.stringify(inherit.effort))
+  return { caps, inherit, declaration, redundant }
+}
 
 /** Copy-on-write patch of one declaration field. An `undefined` value removes
  *  the field, and a declaration with no fields left removes the model key —
@@ -72,12 +79,6 @@ function patchDeclaration(
 function toggleLevel(selected: readonly EffortLevel[], level: EffortLevel): readonly EffortLevel[] {
   if (selected.includes(level)) return selected.filter((l) => l !== level)
   return EFFORT_LEVEL_VALUES.filter((l) => l === level || selected.includes(l))
-}
-
-/** What a route resolves to with no declaration at all — the value an
- *  "Inherit" control promises. */
-function inherited(model: string) {
-  return resolveModelCapabilities(undefined, model)
 }
 
 function levelsLabel(effort: readonly EffortLevel[]): string {
@@ -110,6 +111,58 @@ function issueText(issue: CapabilityIssue): string {
  *  the wrong route answers 400 and kills the turn, so flag it before saving. */
 function fastModeSuspect(model: string): boolean {
   return !/^(anthropic\/)?claude-opus/.test(model)
+}
+
+/** What the app would send to this id, where the answer came from, and the
+ *  editor toggle — the row's always-visible capability line. The labels travel
+ *  with the values so the row does not depend on a separate table header. */
+export function ModelCapabilityRowHeader({
+  model,
+  declarations,
+  open,
+  onToggle,
+  disabled,
+  trailing,
+}: {
+  model: string
+  declarations: Readonly<Record<string, ModelCapabilityDeclaration>>
+  open: boolean
+  onToggle: () => void
+  disabled: boolean
+  /** Extra per-model controls rendered at the end of the summary line (the
+   *  context size input, a model-level fact rather than an animation). */
+  trailing?: ReactNode
+}) {
+  const view = capabilityView(declarations, model)
+  return (
+    <>
+      <div className="settings-model-caps">
+        <span className="settings-model-cap">
+          <span className="settings-model-cap-key">Thinking</span>
+          <span className="settings-model-cap-value">{view.caps.thinking ? 'on' : 'off'}</span>
+        </span>
+        <span className="settings-model-cap">
+          <span className="settings-model-cap-key">Effort</span>
+          <span className="settings-model-cap-value">{levelsLabel(view.caps.effort)}</span>
+        </span>
+        <span className="settings-model-cap">
+          <span className="settings-model-cap-key">Fast</span>
+          <span className="settings-model-cap-value">{view.caps.fastMode ? 'on' : 'off'}</span>
+        </span>
+        <span className={cx('settings-cap-source', `is-${view.caps.source}`)}>{view.caps.source}</span>
+        {trailing}
+      </div>
+      <button
+        type="button"
+        className="btn btn-xs settings-model-cap-toggle"
+        aria-expanded={open}
+        onClick={onToggle}
+        disabled={disabled}
+      >
+        {open ? 'Hide' : 'Edit'}
+      </button>
+    </>
+  )
 }
 
 function TriState({ label, value, inheritedValue, onChange, disabled, invalid }: {
@@ -212,67 +265,124 @@ function EffortEditor({ value, inheritedLevels, onChange, disabled, invalid }: {
   )
 }
 
-export function ModelCapabilitiesSection({
+/** The expandable half of the row: controls for the three declared fields and
+ *  the notes a declaration needs before it is saved. */
+export function ModelCapabilityEditor({
+  open,
+  model,
+  declarations,
+  issues,
+  onChange,
+  disabled,
+}: {
+  open: boolean
+  model: string
+  declarations: Readonly<Record<string, ModelCapabilityDeclaration>>
+  issues: readonly CapabilityIssue[]
+  onChange: (next: Record<string, ModelCapabilityDeclaration>) => void
+  disabled: boolean
+}) {
+  const { declaration, inherit, caps, redundant } = capabilityView(declarations, model)
+  const fieldIssue = (field: Field) => issues.some((i) => i.field === field)
+  return (
+    <AnimatedCollapse open={open} className="settings-model-cap-collapse">
+      <div className="settings-cap-body">
+        <TriState
+          label="Thinking"
+          value={declaration?.thinking}
+          inheritedValue={inherit.thinking}
+          onChange={(v) => onChange(patchDeclaration(declarations, model, 'thinking', v))}
+          disabled={disabled}
+          invalid={fieldIssue('thinking')}
+        />
+        <EffortEditor
+          value={declaration?.effort}
+          inheritedLevels={inherit.effort}
+          onChange={(v) => onChange(patchDeclaration(declarations, model, 'effort', v))}
+          disabled={disabled}
+          invalid={fieldIssue('effort')}
+        />
+        <TriState
+          label="Fast mode"
+          value={declaration?.fastMode}
+          inheritedValue={inherit.fastMode}
+          onChange={(v) => onChange(patchDeclaration(declarations, model, 'fastMode', v))}
+          disabled={disabled}
+          invalid={fieldIssue('fastMode')}
+        />
+
+        <div className="settings-cap-preview">
+          <span className="settings-cap-preview-label">Session chips</span>
+          <span className={cx('settings-cap-chip', !caps.thinking && 'is-off')}>
+            Thinking {caps.thinking ? 'on' : 'off'}
+          </span>
+          <span className={cx('settings-cap-chip', caps.effort.length === 0 && 'is-off')}>
+            Effort {caps.effort.length > 0 ? levelsLabel(caps.effort) : 'off'}
+          </span>
+          <span className={cx('settings-cap-chip', !caps.fastMode && 'is-off')}>
+            Fast {caps.fastMode ? 'on' : 'off'}
+          </span>
+        </div>
+
+        {redundant && (
+          <span className="settings-cap-note">
+            Same as the shipped catalog — inheriting already resolves to this.
+          </span>
+        )}
+        {declaration?.fastMode === true && fastModeSuspect(model) && (
+          <span className="settings-cap-note is-warning">
+            Fast mode is an Anthropic opus-family wire feature; other routes usually
+            answer 400. Declare it only if this route really supports it.
+          </span>
+        )}
+
+        {issues.length > 0 && (
+          <div className="settings-cap-issues">
+            {issues.map((issue, i) => (
+              <span key={`${issue.reason}-${issue.field ?? 'entry'}-${i}`}>
+                {issue.field ? `${issue.field}: ` : ''}{issueText(issue)}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {declaration && (
+          <button
+            className="btn btn-xs"
+            onClick={() => onChange(Object.fromEntries(
+              Object.entries(declarations).filter(([id]) => id !== model),
+            ))}
+            disabled={disabled}
+          >
+            Remove declaration
+          </button>
+        )}
+      </div>
+    </AnimatedCollapse>
+  )
+}
+
+/** Counts, the JSON door and the whole-map reset — the parts of the old
+ *  capability section that are not tied to one row. */
+export function ModelCapabilitiesTools({
   models,
   declarations,
   onChange,
-  onAddModel,
-  attempts = 0,
-  apply = CLEAN,
-  onRestartSessions,
   disabled = false,
-}: ModelCapabilitiesSectionProps) {
-  const [expanded, setExpanded] = useState<string | null | undefined>(undefined)
+  leadingActions,
+}: {
+  models: readonly string[]
+  declarations: Readonly<Record<string, ModelCapabilityDeclaration>>
+  onChange: (next: Record<string, ModelCapabilityDeclaration>) => void
+  disabled?: boolean
+  leadingActions?: ReactNode
+}) {
   const [confirmRestore, setConfirmRestore] = useState(false)
-  const [restarting, setRestarting] = useState(false)
   const [jsonOpen, setJsonOpen] = useState(false)
   const [jsonDraft, setJsonDraft] = useState('')
   const [jsonError, setJsonError] = useState<string | null>(null)
-  const rootRef = useRef<HTMLElement | null>(null)
-
-  // Recomputed every render from the DRAFT, exactly like the server's own rules
-  // (`declarationIssues` is shared). A mark therefore disappears the moment the
-  // offending control is corrected, instead of waiting for another save. The
-  // `attempts` gate keeps the card quiet until a save has actually been refused.
-  const failures = attempts > 0 ? declarationFailures(declarations) : []
-
-  // A refusal that sits in a folded row is invisible, so the first offending
-  // row opens ITSELF until the user makes an explicit open/close choice
-  // (`expanded === undefined` = no choice yet). Derived, not a setState in an
-  // effect: the commit that raises `attempts` already renders the row open,
-  // which is what lets the focus below land on a control that exists.
-  const autoOpenModel = attempts > 0 ? failures[0]?.model : undefined
-  const openModel = expanded === undefined ? autoOpenModel : expanded
-
-  useEffect(() => {
-    if (attempts === 0) return
-    const first = failures[0]
-    if (!first) return
-    // After the collapse opens: the control only exists once the row is expanded.
-    const timer = setTimeout(() => {
-      const row = rootRef.current?.querySelector<HTMLElement>(
-        `[data-capability-row="${first.model}"]`,
-      )
-      row?.scrollIntoView?.({ block: 'center' })
-      row?.parentElement
-        ?.querySelector<HTMLElement>('.settings-cap-body .settings-cap-seg-btn, .settings-cap-body .settings-cap-chip-btn')
-        ?.focus()
-    }, 0)
-    return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the refused-save counter; `failures` is derived from the draft of THIS render
-  }, [attempts])
-
-  // A card with no models can still hold declarations (an id that is not served
-  // here yet) and those must stay visible and removable — the section only
-  // drops its table, never its toolbar or its orphan block.
-  const pending = capApplyPending(apply)
-  const applyLine = capApplyLine(apply)
 
   const declaredCount = models.filter((m) => declarations[m] !== undefined).length
-  const orphans = Object.keys(declarations).filter((m) => !models.includes(m))
-  const issuesFor = (model: string) => failures.filter((i) => i.model === model)
-  const fieldIssue = (model: string, field: Field) =>
-    failures.some((i) => i.model === model && i.field === field)
 
   const openJson = () => {
     setJsonDraft(JSON.stringify(declarations, null, 2))
@@ -306,19 +416,8 @@ export function ModelCapabilitiesSection({
     setJsonOpen(false)
   }
 
-  const restart = async () => {
-    if (!onRestartSessions) return
-    setRestarting(true)
-    try {
-      await onRestartSessions(pending)
-    } finally {
-      setRestarting(false)
-    }
-  }
-
   return (
-    <section className="settings-profile-section settings-cap-section" ref={rootRef}>
-      <h4 className="settings-profile-section-label">Model capabilities</h4>
+    <>
       <span className="hint">
         What this app will send to each model id. An undeclared route falls back to the shipped
         catalog, then to a fail-soft default (no thinking, no effort, no fast mode). Declarations
@@ -332,6 +431,7 @@ export function ModelCapabilitiesSection({
             : 'no models in this list'}
         </span>
         <div className="settings-cap-toolbar">
+          {leadingActions}
           <button className="btn btn-xs" onClick={openJson} disabled={disabled || jsonOpen}>
             Edit JSON
           </button>
@@ -358,19 +458,6 @@ export function ModelCapabilitiesSection({
         </div>
       </div>
 
-      <div className={cx('settings-cap-apply', `is-${applyLine.tone}`)}>
-        <span>{applyLine.text}</span>
-        {pending.length > 0 && onRestartSessions && (
-          <button
-            className="btn btn-xs"
-            onClick={() => void restart()}
-            disabled={disabled || restarting}
-          >
-            {restarting ? 'Restarting...' : `Restart ${pending.length === 1 ? 'it' : 'them'}`}
-          </button>
-        )}
-      </div>
-
       {jsonOpen && (
         <div className="settings-cap-json">
           <textarea
@@ -387,134 +474,79 @@ export function ModelCapabilitiesSection({
           </div>
         </div>
       )}
+    </>
+  )
+}
 
-      {models.length === 0 ? (
+/** "Saved" and "in effect" are two facts; only the server reports the second
+ *  one, so the line renders whatever state the profile card holds. */
+export function ModelCapabilitiesStatus({
+  apply = CLEAN,
+  onRestartSessions,
+  disabled = false,
+}: {
+  apply?: CapApplyState
+  onRestartSessions?: (ids: readonly string[]) => Promise<void>
+  disabled?: boolean
+}) {
+  const [restarting, setRestarting] = useState(false)
+  const pending = capApplyPending(apply)
+  const line = capApplyLine(apply)
+
+  const restart = async () => {
+    if (!onRestartSessions) return
+    setRestarting(true)
+    try {
+      await onRestartSessions(pending)
+    } finally {
+      setRestarting(false)
+    }
+  }
+
+  return (
+    <div className={cx('settings-cap-apply', `is-${line.tone}`)}>
+      <span>{line.text}</span>
+      {pending.length > 0 && onRestartSessions && (
+        <button
+          className="btn btn-xs"
+          onClick={() => void restart()}
+          disabled={disabled || restarting}
+        >
+          {restarting ? 'Restarting...' : `Restart ${pending.length === 1 ? 'it' : 'them'}`}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Declarations that no longer match a served id, plus the empty-list note.
+ *  They cannot apply yet, so they stay visible with their own add/remove
+ *  actions instead of silently disappearing. */
+export function ModelCapabilitiesTail({
+  models,
+  declarations,
+  failures,
+  onChange,
+  onAddModel,
+  disabled = false,
+}: {
+  models: readonly string[]
+  declarations: Readonly<Record<string, ModelCapabilityDeclaration>>
+  failures: readonly CapabilityIssue[]
+  onChange: (next: Record<string, ModelCapabilityDeclaration>) => void
+  onAddModel: (id: string) => void
+  disabled?: boolean
+}) {
+  const orphans = Object.keys(declarations).filter((m) => !models.includes(m))
+  const issuesFor = (model: string) => failures.filter((i) => i.model === model)
+
+  return (
+    <>
+      {models.length === 0 && (
         <span className="hint">
           This profile serves no models yet. Declarations are still editable below; each one only
           takes effect once its id is in the model list.
         </span>
-      ) : (
-        <div className="settings-cap-table">
-          <div className="settings-cap-head" aria-hidden>
-            <span>Model</span>
-            <span>Thinking</span>
-            <span>Effort</span>
-            <span>Fast</span>
-            <span>Source</span>
-            <span />
-          </div>
-          {models.map((model) => {
-            const caps = resolveModelCapabilities({ modelCapabilities: declarations }, model)
-            const inherit = inherited(model)
-            const declaration = declarations[model]
-            const modelIssues = issuesFor(model)
-            const open = openModel === model
-            // Declaring exactly what the catalog already says only creates a
-            // second place to keep in sync; inheriting expresses the same intent.
-            const redundant = !!declaration && inherit.source === 'catalog' &&
-              (declaration.thinking === undefined || declaration.thinking === inherit.thinking) &&
-              (declaration.fastMode === undefined || declaration.fastMode === inherit.fastMode) &&
-              (declaration.effort === undefined ||
-                JSON.stringify(declaration.effort) === JSON.stringify(inherit.effort))
-            return (
-              <div className="settings-cap-row-wrap" key={model}>
-                <div
-                  className={cx('settings-cap-row', modelIssues.length > 0 && 'is-invalid')}
-                  data-capability-row={model}
-                >
-                  <span className="settings-cap-model" title={model}>{model}</span>
-                  <span className="settings-cap-cell">{caps.thinking ? 'on' : 'off'}</span>
-                  <span className="settings-cap-cell">{levelsLabel(caps.effort)}</span>
-                  <span className="settings-cap-cell">{caps.fastMode ? 'on' : 'off'}</span>
-                  <span className={cx('settings-cap-source', `is-${caps.source}`)}>{caps.source}</span>
-                  <button
-                    className="btn btn-xs"
-                    aria-expanded={open}
-                    onClick={() => setExpanded(open ? null : model)}
-                    disabled={disabled}
-                  >
-                    {open ? 'Hide' : 'Edit'}
-                  </button>
-                </div>
-  
-                <AnimatedCollapse open={open}>
-                  <div className="settings-cap-body">
-                    <TriState
-                      label="Thinking"
-                      value={declaration?.thinking}
-                      inheritedValue={inherit.thinking}
-                      onChange={(v) => onChange(patchDeclaration(declarations, model, 'thinking', v))}
-                      disabled={disabled}
-                      invalid={fieldIssue(model, 'thinking')}
-                    />
-                    <EffortEditor
-                      value={declaration?.effort}
-                      inheritedLevels={inherit.effort}
-                      onChange={(v) => onChange(patchDeclaration(declarations, model, 'effort', v))}
-                      disabled={disabled}
-                      invalid={fieldIssue(model, 'effort')}
-                    />
-                    <TriState
-                      label="Fast mode"
-                      value={declaration?.fastMode}
-                      inheritedValue={inherit.fastMode}
-                      onChange={(v) => onChange(patchDeclaration(declarations, model, 'fastMode', v))}
-                      disabled={disabled}
-                      invalid={fieldIssue(model, 'fastMode')}
-                    />
-  
-                    <div className="settings-cap-preview">
-                      <span className="settings-cap-preview-label">Session chips</span>
-                      <span className={cx('settings-cap-chip', !caps.thinking && 'is-off')}>
-                        Thinking {caps.thinking ? 'on' : 'off'}
-                      </span>
-                      <span className={cx('settings-cap-chip', caps.effort.length === 0 && 'is-off')}>
-                        Effort {caps.effort.length > 0 ? levelsLabel(caps.effort) : 'off'}
-                      </span>
-                      <span className={cx('settings-cap-chip', !caps.fastMode && 'is-off')}>
-                        Fast {caps.fastMode ? 'on' : 'off'}
-                      </span>
-                    </div>
-  
-                    {redundant && (
-                      <span className="settings-cap-note">
-                        Same as the shipped catalog — inheriting already resolves to this.
-                      </span>
-                    )}
-                    {declaration?.fastMode === true && fastModeSuspect(model) && (
-                      <span className="settings-cap-note is-warning">
-                        Fast mode is an Anthropic opus-family wire feature; other routes usually
-                        answer 400. Declare it only if this route really supports it.
-                      </span>
-                    )}
-  
-                    {modelIssues.length > 0 && (
-                      <div className="settings-cap-issues">
-                        {modelIssues.map((issue, i) => (
-                          <span key={`${issue.reason}-${issue.field ?? 'entry'}-${i}`}>
-                            {issue.field ? `${issue.field}: ` : ''}{issueText(issue)}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-  
-                    {declaration && (
-                      <button
-                        className="btn btn-xs"
-                        onClick={() => onChange(Object.fromEntries(
-                          Object.entries(declarations).filter(([id]) => id !== model),
-                        ))}
-                        disabled={disabled}
-                      >
-                        Remove declaration
-                      </button>
-                    )}
-                  </div>
-                </AnimatedCollapse>
-              </div>
-            )
-          })}
-        </div>
       )}
 
       {orphans.length > 0 && (
@@ -563,6 +595,6 @@ export function ModelCapabilitiesSection({
           })}
         </div>
       )}
-    </section>
+    </>
   )
 }

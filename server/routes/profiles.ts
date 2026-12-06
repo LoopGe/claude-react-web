@@ -11,8 +11,9 @@ import {
   config as serverConfig, DEFAULT_PROFILE, loadConfig, queueConfigWrite,
 } from '../config.js'
 import {
-  coerceProfileEntries, declarationsForModelList, describeModelCapabilities, maskToken,
-  normalizeModelList, normalizeProfileId, sameDeclarationMaps,
+  coerceProfileEntries, contextWindowsForModelList, declarationsForModelList,
+  describeModelCapabilities, maskToken, normalizeModelList, normalizeProfileId,
+  sameContextWindowMaps, sameDeclarationMaps,
 } from '../profiles.js'
 import type { ModelCapabilityDeclaration } from '../../shared/model-capability.js'
 import { createLogger } from '../log.js'
@@ -36,6 +37,10 @@ function toWire(profiles: readonly unknown[], activeProfileId: string) {
         authTokenMasked: maskToken(typeof raw.authToken === 'string' ? raw.authToken : undefined),
         baseUrl: raw.baseUrl,
         modelList: raw.modelList,
+        // Context overrides travel with the listing for the same reason as
+        // declarations: the settings card owns the per-model editor and the
+        // server's config is the only place they are stored.
+        ...(raw.modelContextWindows ? { modelContextWindows: { ...(raw.modelContextWindows as Record<string, number>) } } : {}),
         // Declared capabilities travel with every profile: the settings card
         // reads them from THIS listing (not /config/full), and the client needs
         // the raw declarations — it resolves the effective values itself from
@@ -94,6 +99,8 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     // actually serve: an unreachable declaration would make the new card open
     // in the orphan state a copy is supposed to start without.
     const capabilities = declarationsForModelList(templateSource?.modelCapabilities, modelList)
+    // Same rule for context windows: the copy's served ids only.
+    const contextWindows = contextWindowsForModelList(templateSource?.modelContextWindows, modelList)
     const created: Record<string, unknown> = {
       id,
       name,
@@ -102,6 +109,7 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
         ? body.baseUrl.trim().replace(/\/+$/, '') : templateSource?.baseUrl ?? DEFAULT_PROFILE.baseUrl,
       modelList,
       ...(capabilities ? { modelCapabilities: capabilities } : {}),
+      ...(contextWindows ? { modelContextWindows: contextWindows } : {}),
       // An explicitly-sent value wins on create too — including '' and null
       // ("unset", the same rule PUT /profiles/:id applies, since the settings
       // tab sends `value || null`). Only an ABSENT field templates from the
@@ -127,9 +135,10 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     const id = c.req.param('id')
     const body = await safeJson<Record<string, unknown>>(c.req)
     // Captured inside the write callback, read after the reload: the reply has
-    // to say whether THIS save changed the declarations, and a card submits the
-    // whole map on every save (a name change included).
+    // to say whether THIS save changed the model settings, and a card submits
+    // both whole maps on every save (a name change included).
     let prevDeclarations: Readonly<Record<string, ModelCapabilityDeclaration>> | undefined
+    let prevContextWindows: Readonly<Record<string, number>> | undefined
     await queueConfigWrite(configDir, (existing) => {
       const profiles = Array.isArray(existing.profiles) ? existing.profiles : []
       // Resolve through the coercion, exactly as the reader does. Ids are trimmed
@@ -146,6 +155,7 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       // Before the edit (see the capture above).
       prevDeclarations = prev.modelCapabilities as
         Readonly<Record<string, ModelCapabilityDeclaration>> | undefined
+      prevContextWindows = prev.modelContextWindows as Readonly<Record<string, number>> | undefined
       const next: Record<string, unknown> = { ...prev }
       // Every field the card can send is either applied or REJECTED — never
       // silently ignored. A blank name / Base URL / empty model list is an
@@ -208,24 +218,48 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
           else delete next.modelCapabilities
         }
       }
+      // Context windows: the same whole-map contract as declarations. Values
+      // are token counts, validated strictly — the settings input already
+      // parses `128K`/`1M` to an integer, so a refused body means a hand-built
+      // request, not a typo the card should have caught.
+      if (body.modelContextWindows !== undefined) {
+        if (body.modelContextWindows === null) {
+          delete next.modelContextWindows
+        } else if (typeof body.modelContextWindows !== 'object' || Array.isArray(body.modelContextWindows)) {
+          throw new HttpError(400, 'modelContextWindows must be an object or null')
+        } else {
+          const entries = Object.entries(body.modelContextWindows as Record<string, unknown>)
+          for (const [model, value] of entries) {
+            if (!model || typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+              throw new HttpError(400, `invalid context size for ${model || '(empty id)'} — use positive whole tokens`)
+            }
+          }
+          if (entries.length > 0) next.modelContextWindows = Object.fromEntries(entries)
+          else delete next.modelContextWindows
+        }
+      }
       profiles[idx] = next
       existing.profiles = profiles
     })
     await loadConfig(configDir)
     log.info(`profile updated id=${id}`)
     // A live session keeps the profile OBJECT it spawned with: the provider
-    // holds that same object for the life of its handle and the wire gate
-    // resolves it, so re-projecting a running session from the freshly loaded
-    // config would advertise capabilities its own requests cannot send.
+    // holds that same object for the life of its handle, and both the capability
+    // chips and the context window resolve it, so re-projecting a running
+    // session from the freshly loaded config would advertise capabilities or a
+    // window its own requests cannot use.
     //
     // The reply therefore answers two questions separately:
-    //   changed — did this save alter the declarations at all?
-    //   pending — which sessions still resolve to the pre-save answer?
-    // `changed` matters because the card always sends the whole map: without
+    //   changed — did this save alter the declarations or context windows?
+    //   pending — which sessions still resolve to the pre-save model settings?
+    // `changed` matters because the card always sends the whole maps: without
     // it, renaming a profile would announce stale sessions that are not stale.
     const saved = serverConfig.profiles.find((p) => p.id === id)
-    const changed = body.modelCapabilities !== undefined
+    const declarationsChanged = body.modelCapabilities !== undefined
       && !sameDeclarationMaps(prevDeclarations, saved?.modelCapabilities)
+    const contextWindowsChanged = body.modelContextWindows !== undefined
+      && !sameContextWindowMaps(prevContextWindows, saved?.modelContextWindows)
+    const changed = declarationsChanged || contextWindowsChanged
     const pending = changed && saved && sm ? sm.pendingSessionsOnProfile(id, saved) : []
     return c.json({
       ok: true,

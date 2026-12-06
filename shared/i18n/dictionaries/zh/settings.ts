@@ -139,7 +139,11 @@ export const zh = {
   'profiles.dragHint': '拖动可排序',
   'profiles.defaultHint': '默认模型',
   'profiles.modelIdAria': '模型 ID {index}：{model}',
-  'profiles.modelsHint': '第一个模型为默认。可拖动序号徽标，或用箭头调整顺序。',
+  'profiles.modelsHint':
+    '第一个模型为默认。可拖动序号徽标，或用箭头调整顺序。每行的“上下文”设置该模型的上下文窗口；留空则使用默认 1M（或端点自动发现）。',
+  'profiles.contextSize': '上下文',
+  'profiles.contextSizePlaceholder': '1M（默认）',
+  'profiles.contextSizeAria': '模型 {model} 的上下文大小',
   'profiles.connection': '连接',
   'profiles.name': '名称',
   'profiles.authToken': '认证令牌',

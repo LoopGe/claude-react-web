@@ -7515,6 +7515,7 @@ describe('SessionManager', () => {
       id: 'A', name: 'A', authToken: 'sk-A', baseUrl: 'https://gw-A',
       modelList: ['vendor/a'],
       modelCapabilities: { 'vendor/a': { thinking: true, effort: ['low', 'medium', 'high'] as const } },
+      modelContextWindows: { 'vendor/a': 1_000_000 },
       recapModel: '', commitMessageModel: '',
     }
     const profileB = {
@@ -7556,10 +7557,23 @@ describe('SessionManager', () => {
       // Another profile's session is never in this profile's answer.
       expect(sm.pendingSessionsOnProfile('B', changedA as never)).toEqual([])
 
+      // The context-window override is part of the spawn snapshot too: a
+      // smaller window for the route this session sends must ask for a
+      // respawn, or the bar would keep the old denominator.
+      const changedWindow = { ...profileA, modelContextWindows: { 'vendor/a': 256_000 } }
+      expect(sm.pendingSessionsOnProfile('A', changedWindow as never)).toEqual([onA.id])
+      // A window for a model this session does not send is not pending.
+      const otherWindow = {
+        ...profileA,
+        modelContextWindows: { ...profileA.modelContextWindows, 'vendor/other': 128_000 },
+      }
+      expect(sm.pendingSessionsOnProfile('A', otherWindow as never)).toEqual([])
+
       // A dormant session has no process to restart, so it is not the settings
       // card's business: it resolves from the saved config on resume.
       await sm.unload(onA.id)
       expect(sm.pendingSessionsOnProfile('A', changedA as never)).toEqual([])
+      expect(sm.pendingSessionsOnProfile('A', changedWindow as never)).toEqual([])
       expect(sm.get(onB.id).profileId).toBe('B')
     } finally {
       __setConfigForTest({ ...before })

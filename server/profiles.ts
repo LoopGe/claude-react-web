@@ -161,6 +161,34 @@ export function declarationsForModelList(
   return Object.keys(kept).length > 0 ? Object.freeze(kept) : undefined
 }
 
+/** The context-window overrides a copied profile keeps: same rule as
+ *  declarations — only ids the new model list serves. */
+export function contextWindowsForModelList(
+  windows: Readonly<Record<string, number>> | undefined,
+  modelList: readonly string[],
+): Record<string, number> | undefined {
+  if (!windows) return undefined
+  const kept: Record<string, number> = {}
+  for (const model of modelList) {
+    const window = windows[model]
+    if (window !== undefined) kept[model] = window
+  }
+  return Object.keys(kept).length > 0 ? Object.freeze(kept) : undefined
+}
+
+/** Did this save actually change the context-window map? Empty and absent are
+ *  the same "no overrides" state; the settings card submits the whole map on
+ *  every save. */
+export function sameContextWindowMaps(
+  a: Readonly<Record<string, number>> | undefined,
+  b: Readonly<Record<string, number>> | undefined,
+): boolean {
+  const aEntries = a ? Object.entries(a) : []
+  const bEntries = b ? Object.entries(b) : []
+  if (aEntries.length !== bEntries.length) return false
+  return aEntries.every(([model, value]) => b?.[model] === value)
+}
+
 /** Did this save actually change the declaration map?
  *
  *  The settings card submits the whole map on every save (a name change

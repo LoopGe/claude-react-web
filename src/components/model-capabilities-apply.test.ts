@@ -63,20 +63,20 @@ describe('capApplyLine', () => {
   it('separates "nothing changed" from "nothing is running on it"', () => {
     expect(capApplyLine(saved(false))).toEqual({
       tone: 'applied',
-      text: 'Saved — the declaration did not change, so no session fell behind.',
+      text: 'Saved — the model settings did not change, so no session fell behind.',
     })
     expect(capApplyLine(saved(true))).toEqual({
       tone: 'applied',
-      text: 'Saved — no running session uses this declaration yet.',
+      text: 'Saved — no running session uses these model settings yet.',
     })
   })
 
   it('counts sessions with honest singular/plural and says a restart is needed', () => {
     expect(capApplyLine(saved(true, ['s1'])).text)
-      .toContain('1 running session still uses the previous declaration')
+      .toContain('1 running session still uses the previous model settings')
     const two = capApplyLine(saved(true, ['s1', 's2']))
     expect(two.tone).toBe('pending')
-    expect(two.text).toContain('2 running sessions still use the previous declaration')
+    expect(two.text).toContain('2 running sessions still use the previous model settings')
     expect(two.text).toContain('restart to apply the saved values')
   })
 })

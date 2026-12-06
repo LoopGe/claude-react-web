@@ -9,8 +9,9 @@ export interface ProfilesData {
   refresh: () => Promise<void>
   create: (input: Record<string, unknown>) => Promise<ProviderProfile | undefined>
   /** Echoes the saved profile (the server's authoritative coercion result) and
-   *  the ids of live sessions that still hold the previous declaration. A
-   *  rejected declaration throws with the 400 body on `error.body`. */
+   *  the ids of live sessions that still hold the previous model settings. A
+   *  rejected declaration or context window throws with the 400 body on
+   *  `error.body`. */
   update: (id: string, input: Record<string, unknown>) => Promise<ProfileUpdateResult>
   remove: (id: string) => Promise<void>
   activate: (id: string, restartSessions?: string[]) => Promise<{
@@ -22,9 +23,10 @@ export interface ProfilesData {
 
 export interface ProfileUpdateResult {
   profile?: ProviderProfile
-  /** The save's two separate answers: did the declaration map change, and
-   *  which live sessions still resolve to the pre-save answer. `changed:false`
-   *  means the map was submitted but identical — an unrelated field changed. */
+  /** The save's two separate answers: did the model settings (declarations or
+   *  context windows) change, and which live sessions still resolve to the
+   *  pre-save answer. `changed:false` means the maps were submitted but
+   *  identical — an unrelated field changed. */
   apply?: { changed: boolean; pending: string[] }
 }
 
