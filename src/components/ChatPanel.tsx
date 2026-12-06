@@ -15,7 +15,6 @@ import type { SessionDeleteHandler } from './session-delete-menu'
 import { DialogHosts } from './DialogHosts'
 import { WorktreeIsolationBadge } from './WorktreeIsolationBadge'
 import { HoverHint } from './HoverHint'
-import { ChatPanelGitChip } from './ChatPanelGitChip'
 import { ChatPanelWorktreeChip } from './ChatPanelWorktreeChip'
 import { api } from '../hooks/useApi'
 import { useToast } from '../hooks/useToast'
@@ -27,12 +26,7 @@ import { useActiveDrag } from '../dnd/active-drag'
 import { useGitStatus } from '../hooks/useGitStatus'
 import { PluginHeaderChipSlot } from '../app-plugins/PluginHeaderChipSlot'
 import { usePluginPanelMount } from '../app-plugins/panel-registry'
-import {
-  GIT_PANEL_PANEL_ID,
-  GIT_PANEL_PLUGIN_ID,
-  isPluginGitPanelEnabled,
-  shouldUsePluginGitPanel,
-} from '../app-plugins/gitPanelPluginFlag'
+import { GIT_PANEL_PANEL_ID, GIT_PANEL_PLUGIN_ID } from '../app-plugins/gitPanelPlugin'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { usePermissionChannel } from '../hooks/usePermissionChannel'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -246,14 +240,8 @@ export interface ChatPanelProps {
   settingsOpen?: boolean
   onOpenSettings: (sessionId: string) => void
   onCloseSettings: () => void
-  /** When true, render the Git overlay on top of this panel. Mutually
-   *  exclusive with `settingsOpen` — opening one closes the other (the
-   *  parent App enforces this via shared dispatch). */
-  gitPanelOpen?: boolean
-  onOpenGitPanel: (sessionId: string) => void
-  onCloseGitPanel: () => void
   /** When true, render the Tasks overlay on top of this panel. Mutually
-   *  exclusive with `settingsOpen` / `gitPanelOpen` (parent App enforces). */
+   *  exclusive with `settingsOpen` (parent App enforces). */
   tasksPanelOpen?: boolean
   onOpenTasksPanel: (sessionId: string) => void
   onCloseTasksPanel: () => void
@@ -269,8 +257,8 @@ export interface ChatPanelProps {
   onOpenTerminal: (sessionId: string) => void
   onCloseTerminal: () => void
   /** When true, render the Worktree-changes overlay on top of this panel.
-   *  Mutually exclusive with `settingsOpen` / `gitPanelOpen` /
-   *  `tasksPanelOpen` (parent App enforces via the same shared dispatch). */
+   *  Mutually exclusive with `settingsOpen` / `tasksPanelOpen` (parent App
+   *  enforces via the same shared dispatch). */
   worktreeOpen?: boolean
   onOpenWorktree: (sessionId: string) => void
   onCloseWorktree: () => void
@@ -355,9 +343,6 @@ export const ChatPanel = memo(function ChatPanel({
   settingsOpen,
   onOpenSettings,
   onCloseSettings,
-  gitPanelOpen,
-  onOpenGitPanel,
-  onCloseGitPanel,
   tasksPanelOpen,
   onOpenTasksPanel,
   onCloseTasksPanel,
@@ -398,36 +383,30 @@ export const ChatPanel = memo(function ChatPanel({
   // chat; opening any core overlay closes it (and vice versa via App's union).
   const [pluginPanel, setPluginPanel] = useState<{ pluginId: string; panelId: string } | null>(null)
   const gitPanelPluginMount = usePluginPanelMount(GIT_PANEL_PLUGIN_ID, GIT_PANEL_PANEL_ID)
-  const pluginGitSurface = useMemo(
-    () => shouldUsePluginGitPanel(isPluginGitPanelEnabled(), gitPanelPluginMount),
-    [gitPanelPluginMount],
-  )
   const closePluginPanel = useCallback(() => setPluginPanel(null), [])
   const openPluginPanel = useCallback(
     (pluginId: string, panelId: string) => {
       onCloseSettings()
-      onCloseGitPanel()
       onCloseTasksPanel()
       onCloseSearch()
       onCloseTerminal()
       onCloseWorktree()
       setPluginPanel({ pluginId, panelId })
     },
-    [onCloseSettings, onCloseGitPanel, onCloseTasksPanel, onCloseSearch, onCloseTerminal, onCloseWorktree],
+    [onCloseSettings, onCloseTasksPanel, onCloseSearch, onCloseTerminal, onCloseWorktree],
   )
   // If the selected plugin is disabled or its bundle crashes while its panel
-  // is open, drop the surface instead of leaving an empty host overlay. The
-  // next render falls back to the core Git chip/panel when the flag allows it.
+  // is open, drop the surface instead of leaving an empty host overlay.
   useEffect(() => {
     if (pluginPanel?.pluginId === GIT_PANEL_PLUGIN_ID && !gitPanelPluginMount) {
       setPluginPanel(null)
     }
   }, [pluginPanel, gitPanelPluginMount])
   useEffect(() => {
-    if (settingsOpen || gitPanelOpen || tasksPanelOpen || searchOpen || terminalOpen || worktreeOpen) {
+    if (settingsOpen || tasksPanelOpen || searchOpen || terminalOpen || worktreeOpen) {
       setPluginPanel(null)
     }
-  }, [settingsOpen, gitPanelOpen, tasksPanelOpen, searchOpen, terminalOpen, worktreeOpen])
+  }, [settingsOpen, tasksPanelOpen, searchOpen, terminalOpen, worktreeOpen])
   const handleSelectCwd = (path: string) => {
     // Record only after the relocation lands — a failed PATCH must not
     // pollute the shared recents list with a dead path.
@@ -543,12 +522,10 @@ export const ChatPanel = memo(function ChatPanel({
   // still shows the chip so the user can see (and clear) what it's running as.
   const personaVisible = enabledAgentDefs.length > 0 || !!session.agent
   const chipsDisabled = !session.running || session.terminated
-  // Git status powers BOTH the header chip (always-visible summary) and
-  // the GitPanel overlay (mounted inside <Chat>). Hoisting the hook here
-  // means a single fetch satisfies both consumers; the panel receives
-  // status via prop drilling rather than re-fetching on open. Passing
-  // session.id wires the git-snapshot WS sink (frames carry the full
-  // status; no refetch).
+  // Git status powers the header plugin chip (always-visible summary) and the
+  // worktree view. Hoisting the hook here means a single fetch satisfies both
+  // consumers. Passing session.id wires the git-snapshot WS sink (frames carry
+  // the full status; no refetch).
   // Git status is a read-only filesystem probe — it's valid whether or not
   // the SDK subprocess is mid-turn. Gating on session.running made the chip
   // vanish (and never return) the moment a session went idle, because the
@@ -1364,16 +1341,8 @@ export const ChatPanel = memo(function ChatPanel({
                 no longer competes with the row-1 badges. Hidden when the
                 cwd isn't a git repo or while the status fetch is still
                 settling (no data yet). */}
-            {pluginGitSurface ? (
+            {gitStatus.data?.isRepo === true && (
               <PluginHeaderChipSlot session={session} panelId="git" onOpen={openPluginPanel} />
-            ) : (
-              gitStatus.data &&
-              gitStatus.data.isRepo === true && (
-                <ChatPanelGitChip
-                  status={gitStatus.data}
-                  onOpen={() => onOpenGitPanel(session.id)}
-                />
-              )
             )}
             {/* Worktree chip — the agent is isolating work in a worktree
                 opened by EnterWorktree (not yet exited). Distinguishes a
@@ -1446,17 +1415,11 @@ export const ChatPanel = memo(function ChatPanel({
             onCloseTerminal={onCloseTerminal}
             settingsOpen={settingsOpen}
             onCloseSettings={onCloseSettings}
-            gitPanelOpen={gitPanelOpen}
-            onCloseGitPanel={onCloseGitPanel}
             pluginPanel={pluginPanel}
             onClosePluginPanel={closePluginPanel}
             tasksPanelOpen={tasksPanelOpen}
             onCloseTasksPanel={onCloseTasksPanel}
             onOpenTasksPanel={onOpenTasksPanel}
-            gitStatus={gitStatus.data}
-            gitLoading={gitStatus.loading}
-            gitError={gitStatus.error}
-            onGitRefresh={gitStatus.refresh}
             worktreeOpen={worktreeOpen}
             onCloseWorktree={onCloseWorktree}
             worktreeView={worktreeView}

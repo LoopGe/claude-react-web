@@ -13,13 +13,12 @@ import { createPortal } from 'react-dom'
 import { sessionTitleOrFallback } from '../utils/session-title'
 import { shouldMountRecapWindow } from '../utils/recap-visibility'
 import { setupRequiredDisplay } from '../setup-required'
-// SettingsPanel and GitPanel are split into their own chunks: both are
-// per-panel overlays that many sessions never open, so keeping them out of
-// the main bundle shrinks first paint. SettingsPanel stays mounted once
-// opened (CSS-hidden when closed) to preserve its internal state, so we
-// gate its first mount on `settingsEverOpened` rather than `settingsOpen`.
+// SettingsPanel is split into its own chunk: it is a per-panel overlay that
+// many sessions never open, so keeping it out of the main bundle shrinks
+// first paint. SettingsPanel stays mounted once opened (CSS-hidden when
+// closed) to preserve its internal state, so we gate its first mount on
+// `settingsEverOpened` rather than `settingsOpen`.
 const SettingsPanel = lazy(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })))
-const GitPanel = lazy(() => import('./GitPanel').then((m) => ({ default: m.GitPanel })))
 // The terminal overlay chrome is lazy; its xterm renderer is a NESTED lazy
 // chunk (TerminalBody) so startup loads neither. Like SettingsPanel it stays
 // mounted once opened (keep-alive) so the xterm body never remounts on
@@ -137,7 +136,6 @@ import type { PastedImage, PermissionRequest, RewindFilesResult, SessionInfo, Sl
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
 import type { Skin } from '../utils/theme'
-import type { GitStatusResponse } from '../../shared/git-types'
 import type { ScheduledSendBody } from '../../shared/scheduled-send'
 import { buildOutgoingBody } from '../utils/message-body'
 import { intakeComposerFiles } from '../utils/image-intake'
@@ -326,19 +324,10 @@ interface Props {
   /** When true, render the Settings overlay on top of this chat panel. */
   settingsOpen?: boolean
   onCloseSettings?: () => void
-  /** When true, render the Git overlay. Receives git state already
-   *  fetched by the parent ChatPanel so we don't double-fetch the same
-   *  status the chip is consuming. */
-  gitPanelOpen?: boolean
-  onCloseGitPanel?: () => void
-  /** Runtime-v2 plugin panel selected by ChatPanel (Phase-F dual-run). Null
-   *  when the core Git overlay (or no overlay) is active. */
+  /** Runtime-v2 plugin panel selected by ChatPanel. Null when no plugin
+   *  panel is open. */
   pluginPanel?: { pluginId: string; panelId: string } | null
   onClosePluginPanel?: () => void
-  gitStatus?: GitStatusResponse | null
-  gitLoading?: boolean
-  gitError?: string | null
-  onGitRefresh?: () => void
   /** When true, render the Worktree-changes overlay (the agent-isolated
    *  worktree diff view) over this chat panel. Hosted here inside .chat,
    *  alongside the Git overlay, so its .git-overlay fills the panel body
@@ -520,7 +509,7 @@ export const Chat = memo(function Chat({
   session,
   clearing: clearingProp,
   settingsOpen, onCloseSettings,
-  gitPanelOpen, onCloseGitPanel, pluginPanel, onClosePluginPanel, gitStatus, gitLoading, gitError, onGitRefresh,
+  pluginPanel, onClosePluginPanel,
   worktreeOpen, onCloseWorktree, worktreeView,
   tasksPanelOpen, onCloseTasksPanel, onOpenTasksPanel,
   recapOpen, onCloseRecap,
@@ -1820,10 +1809,9 @@ export const Chat = memo(function Chat({
   }, [input, session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, mergedCommands, onRequestResumeForPanel, onOpenSettingsTab, onShowHelp, requestClearSession, requestHandoffSession, runBashCommand, toast, tRuntime])
 
   // The Overlay primitive owns the focus traps and presence for the settings
-  // + git overlays; its `mounted && open` active gate reproduces the old
-  // `gitPresence.shouldRender && gitPanelOpen` fix (the trap engages only
-  // once the git overlay is actually mounted, so the chip's :focus tooltip
-  // doesn't stick open). NOTE: the backdrops are deliberately NOT scroll
+  // and plugin-panel overlays; its `mounted && open` active gate engages the
+  // trap only once an overlay is actually mounted, so the header chip's
+  // :focus tooltip doesn't stick open. NOTE: the backdrops are deliberately NOT scroll
   // containers (see .tasks-overlay in tasks-panel.css) and their cards are
   // max-height: 100% capped, so instrumenting a backdrop with an overlay
   // scrollbar would be dead weight (pinned by overlay-backdrop-scroll.test.ts).
@@ -2907,31 +2895,6 @@ export const Chat = memo(function Chat({
             </ErrorBoundary>
           </Suspense>
         )}
-      </Overlay>
-
-      <Overlay
-        variant="git"
-        ariaLabel="Git"
-        open={gitPanelOpen}
-        onClose={() => onCloseGitPanel?.()}
-        renderCard={false}
-        trapRefTarget="backdrop"
-        focusEscapeSelector=".chat-panel"
-      >
-        <Suspense fallback={null}>
-          <ErrorBoundary resetKey={session.id}>
-          <GitPanel
-            key={session.id}
-            sessionId={session.id}
-            cwd={session.cwd}
-            status={gitStatus ?? null}
-            loading={gitLoading ?? false}
-            error={gitError ?? null}
-            onRefresh={() => onGitRefresh?.()}
-            onClose={() => onCloseGitPanel?.()}
-          />
-          </ErrorBoundary>
-        </Suspense>
       </Overlay>
 
       <Overlay

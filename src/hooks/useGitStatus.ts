@@ -85,7 +85,7 @@ function useGitSnapshotListener(
  *  and produce identical status snapshots. JSON.stringify is fine here:
  *  the payload tops out at ~hundreds of file entries, and serialising
  *  it is orders of magnitude cheaper than the React render cascade we
- *  avoid (GitPanel + every open DiffView). */
+ *  avoid (the header chip + every open DiffView). */
 function sameStatus(a: GitStatusResponse | null, b: GitStatusResponse): boolean {
   if (a === null) return false
   return JSON.stringify(a) === JSON.stringify(b)

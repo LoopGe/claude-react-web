@@ -1,12 +1,12 @@
 // Shared unified-diff renderer for the git-panel row diffs. Splits the raw
 // `git diff` text into rows (gutter line-number + +/- sign + content) so the
 // add/del/hunk/meta styling in git-panel.css applies — the plain raw text
-// would otherwise render monochrome. Used by both GitPanel and the
-// Worktree-changes overlay so the two diff bodies read identically.
+// would otherwise render monochrome. Used by the Worktree-changes overlay and
+// the diff resource bodies so every diff body reads identically.
 //
-// memo: GitPanel re-renders on every commit-textarea keystroke. Without memo,
-// every open DiffView re-parses the diff and re-renders ~500 rows even though
-// its props are unchanged.
+// memo: callers re-render on unrelated state churn. Without memo, every open
+// DiffView re-parses the diff and re-renders ~500 rows even though its props
+// are unchanged.
 
 import { memo, useMemo } from 'react'
 import { parseUnifiedDiff } from '../utils/diff-parse'

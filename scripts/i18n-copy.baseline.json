@@ -1,5 +1,5 @@
 {
-  "total": 2114,
+  "total": 1963,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -51,9 +51,6 @@
     "components/FilePicker.tsx": 18,
     "components/FindingsCard.tsx": 9,
     "components/FullDiffViewer.tsx": 5,
-    "components/GitCommitRows.tsx": 2,
-    "components/GitFileRow.tsx": 4,
-    "components/GitPanel.tsx": 145,
     "components/GlobalSettingsModal.tsx": 8,
     "components/HooksPanel.tsx": 43,
     "components/InputHistoryPanel.tsx": 9,

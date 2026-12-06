@@ -171,7 +171,7 @@ Maximum file upload size. Files larger than this are rejected before upload. Mus
 | Type    | `string`                                       |
 | Default | `""` (unset — the session's aux model is used) |
 
-Model used by the AI commit-message generator in the GitPanel "This session" view. Empty means
+Model used by the AI commit-message generator in the Git panel (the `commit-message` route). Empty means
 "use the session's aux model" — the session's Model Group haiku slot when it has an active group
 (see `recapModel` for the empty-haiku-slot caveat), else the session's own model. Point it at a
 stronger model (e.g. an Opus build) if you want higher-quality messages at higher cost.

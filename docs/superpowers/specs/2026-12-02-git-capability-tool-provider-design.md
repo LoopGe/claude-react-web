@@ -1,6 +1,6 @@
 # Git 能力层与 Tool Provider 插件架构
 
-> 状态：Phase A–F 已实现；Phase F 默认仍走核心面板，feature flag 双跑；Phase G（开发者 SDK）待做
+> 状态：Phase A–F 已实现；Phase F 默认入口已切到 `git-panel` 插件、核心 GitPanel 已删除；Phase G（开发者 SDK）待做
 > 日期：2026-12-02
 > 范围：Git 服务拆分、完整 Host API、通用 Tool Provider 插件、`git-tools` 插件化、GitPanel 独立化
 > 非目标：把 Git 执行本身搬进插件；给插件暴露 `runGit`；本期实现所有代码
@@ -844,13 +844,15 @@ await git.commit({ message })
 
 ### 7.4 与核心 GitPanel 的关系
 
-当前核心 GitPanel 先保留，逐步抽取：
+迁移步骤（已完成，见 Phase F.3 实现记录）：
 
 1. 新增 `plugins/git-panel` 客户端插件，复用现有组件；
 2. 通过 feature flag 双跑，比较行为；
 3. 切换默认入口到插件；
 4. 删除核心内嵌面板；
 5. 保留 `git.fileContextMenu` 等贡献点，由插件声明。
+
+核心 `GitPanel` 组件已删除，Git 界面只剩插件一个 surface。
 
 ---
 
@@ -1111,7 +1113,19 @@ F.1 列出的 parity 缺口已收口；默认入口仍保留核心面板（待�
 
 验证：定向 vitest 全绿；`tsc -p tsconfig.json --noEmit` / `tsc -p tsconfig.node.json --noEmit` 通过；`node plugins/git-panel/build.mjs` 重建 `dist/client.mjs`。
 
-默认入口切换（`crw.gitPanelSurface` 默认 `plugin`）与核心面板删除仍待真实浏览器验证后执行；本条不改变 `shouldUsePluginGitPanel` 的 fail-safe。
+### Phase F.3 实现记录（2026-12-06）
+
+默认入口切换与核心面板删除已完成；Git 界面现在只有插件一个 surface：
+
+- `ChatPanel` 不再读 `crw.gitPanelSurface`，也不再在插件/核心之间二选一；Git header chip 直接来自 `PluginHeaderChipSlot`（`panelId="git"`），因此“插件禁用/未安装 = 没有 Git 界面”是明确契约，而不是静默回退到核心面板。
+- 删除核心面板及其支撑文件：`src/components/GitPanel.tsx`、`GitCommitRows.tsx`、`GitFileRow.tsx`、`git-keyboard.ts`、`ChatPanelGitChip.tsx`、`src/utils/git-status.ts`，以及各自的测试。
+- 删除 `crw.gitPanelSurface` 双跑开关：`gitPanelPluginFlag.ts` / `gitPanelPluginFlag.test.ts` 移除；插件身份常量收进 `src/app-plugins/gitPanelPlugin.ts`。
+- `PanelOverlayKind` 去掉 `'git'`（插件面板一直是 ChatPanel 的本地 overlay，不参与 App 的 union）；`Chat` 不再接收 `gitPanelOpen` / `gitStatus` / `onGitRefresh`，核心 `<GitPanel>` overlay 分支删除。
+- `useGitStatus` 仍是 header chip + worktree view 的共享读取；`useGitWrite` / `useGitLog` / `useGitBranches` / `useGitStashes` 目前无 UI 消费者，留待 Phase H 清理。
+- 默认安装：`git-panel` 在 `DEFAULT_INSTALLED_BUNDLED` 中，插件子系统首次启动即安装并启用；`default-installed.json` 标记仍保持“用户卸载即不再重装”的语义。v0.8.0 及更早版本没有该标记机制，升级用户会走首次默认安装；只有 F.1 之前写过标记的开发 state dir 可能缺 `git-panel`（重新安装即可）。
+- 未提交的 `shared/i18n/dictionaries/{en,zh}/git.ts` 是为旧核心面板准备的 WIP；核心面板删除后大部分 key 不再被引用，是否保留由后续 i18n 工作决定。
+
+验证：`npm run typecheck`（五套配置）、`npm run lint`（0 error）、`npm run build:client` 通过；定向 vitest 全绿。全量 vitest 的 11 个失败文件均为既有 Windows 环境限制（symlink EPERM、CRLF、`open` 命令、git PATH、终端超时），与本次改动无关。`plugins/git-panel` bundle 未改动。
 
 ## 11. 验收清单
 
@@ -1204,7 +1218,7 @@ F.1 列出的 parity 缺口已收口；默认入口仍保留核心面板（待�
 
 - `@claude-react-web/plugin-client` / testkit / scaffold。
 - 内部 config tools 从 legacy `FirstPartyToolRegistry` 迁入通用 registry（当前双注册表并存，已做同名冲突保护）。
-- GitPanel 插件与核心面板的完整 parity（键盘导航、per-commit 缓存、session diff、`git-snapshot` 推送刷新）。
+- GitPanel 插件与核心面板的完整 parity 已收口（键盘导航、per-commit 缓存、session diff、`git-snapshot` 推送刷新）；默认入口已切换到插件，核心面板已删除（见 Phase F.2 / F.3 实现记录）。
 - `git.fileContextMenu` 贡献点尚无宿主消费者。
 
 ## 15. 实现记录（2026-12-03，Phase F 收口）
@@ -1268,7 +1282,7 @@ F.1 列出的 parity 缺口已收口；默认入口仍保留核心面板（待�
   类型与 fetch 封装。
 - `FirstPartyToolRegistry` 整体未删除；`McpTab` 的 first-party tools 开关
   迁到插件详情尚未做。
-- GitPanel 插件与核心面板的完整 parity 已收口（见 Phase F.2 实现记录）；默认入口切换与核心面板删除仍待真实浏览器验证。
+- GitPanel 插件与核心面板的完整 parity 已收口（见 Phase F.2 实现记录）；默认入口已切到插件、核心面板已删除（见 Phase F.3 实现记录）。
 - Plugin Center 全页 UI 重构见
   `docs/superpowers/plans/2026-12-03-plugin-center-ui-refactor.md`，尚未实施。
 

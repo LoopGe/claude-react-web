@@ -13,9 +13,9 @@ talks to the same session-scoped HTTP API as every other Git surface.
 - `permissions: []` — a UI plugin needs no server capability; every Git write is
   authorized by the canonical session route.
 
-The plugin deliberately does **not** import `server/git`, `git-tools`, or the
-core `GitPanel` component. Disabling either the tool provider or the core panel
-leaves this UI working, and disabling this UI leaves Git tools working.
+The plugin deliberately does **not** import `server/git`, `git-tools`, or any
+app/React module. Disabling the `git-tools` tool provider leaves this UI
+working, and disabling this UI leaves `git-tools` working.
 
 ## Build
 
@@ -43,24 +43,14 @@ visible, pausing when the document is hidden or a write is in flight. Writes
 still go through the host's per-session Git write queue, so two panels (or a
 panel and an agent tool) cannot interleave `stage`/`commit` unsafely.
 
-## Enabling alongside the core panel
+## Availability
 
-The core React Git panel remains the default entry point. To exercise this
-plugin surface, set:
-
-```js
-localStorage.setItem('crw.gitPanelSurface', 'plugin')
-```
-
-and reload. With the flag set, the core Git chip is hidden and the plugin header
-chip is shown. The plugin surface is selected only after `dist/client.mjs` has
-actually registered its panel; if the plugin is disabled, uninstalled or its
-bundle fails to load, the host keeps the core Git chip/panel instead of removing
-Git from the UI. Remove the key (or set any other value) to return to the core
-panel. This flag exists only for the parity burn-in: the plugin now matches the
-core panel's current surface (keyboard navigation, cached commit expansion,
-push-based refresh, host toasts, worktree create). The default can flip after a
-real-browser burn-in; the core panel is kept as the fail-safe until then.
+`git-panel.claude-react-web` is bundled and default-installed by the launcher
+(`DEFAULT_INSTALLED_BUNDLED`). The Git header chip and panel come from this
+plugin; the former core Git panel and its chip were deleted in Phase F, so
+there is no second surface. Disabling, uninstalling, or failing to load this
+plugin simply contributes no Git surface to the app — the rest of the app is
+unaffected.
 
 ## Current coverage
 
@@ -78,6 +68,7 @@ real-browser burn-in; the core panel is kept as the fail-safe until then.
 - worktree list / create / remove / prune
 - host toast feedback and `git-snapshot` push refresh (poll is the standalone fallback)
 
-Parity is measured against the core panel's **rendered** surface. The core
-panel's file-header comment mentions a “This session” diff section, but the
-current core panel does not render one, so the plugin does not either.
+Parity was measured against the core panel's **rendered** surface before that
+component was deleted in Phase F. The core panel's file-header comment
+mentioned a “This session” diff section, but it never rendered one, so the
+plugin doesn't either.

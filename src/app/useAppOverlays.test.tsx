@@ -1,10 +1,11 @@
 // useAppOverlays — PanelOverlay union lifecycle (Task 3).
 //
-// The four independent overlay states (settings / git / tasks / worktree) are
-// replaced by a single `PanelOverlay` discriminated union. These tests pin the
-// union contract directly (`openPanelOverlay` / `closePanelOverlay` /
-// `panelOverlay`) AND the compatibility adapter the rest of App still consumes
-// (the derived `*OpenFor` fields and the existing open/close handler names).
+// The independent overlay states (settings / tasks / worktree / search /
+// terminal) are replaced by a single `PanelOverlay` discriminated union. These
+// tests pin the union contract directly (`openPanelOverlay` /
+// `closePanelOverlay` / `panelOverlay`) AND the compatibility adapter the rest
+// of App still consumes (the derived `*OpenFor` fields and the existing
+// open/close handler names).
 //
 // `settingsTabRequest` + its nonce, and `helpOpen` / `helpCommands`, stay
 // outside the union by design — verified here so a future refactor cannot
@@ -17,17 +18,16 @@ import {
   type PanelOverlayKind,
 } from './useAppOverlays'
 
-const ALL_KINDS: PanelOverlayKind[] = ['settings', 'git', 'tasks', 'worktree', 'search', 'terminal']
+const ALL_KINDS: PanelOverlayKind[] = ['settings', 'tasks', 'worktree', 'search', 'terminal']
 
 type OverlayReturn = ReturnType<typeof useAppOverlays>
 type HookResult = { current: OverlayReturn }
 
-/** Read the four derived `*OpenFor` fields as a record so each test can assert
- *  the whole set at once without repeating four lines per kind. */
+/** Read the derived `*OpenFor` fields as a record so each test can assert
+ *  the whole set at once without repeating five lines per kind. */
 function openFor(result: HookResult) {
   return {
     settings: result.current.settingsOpenFor,
-    git: result.current.gitPanelOpenFor,
     tasks: result.current.tasksPanelOpenFor,
     worktree: result.current.worktreeOpenFor,
     search: result.current.searchOpenFor,
@@ -41,7 +41,6 @@ describe('useAppOverlays — PanelOverlay union', () => {
 
     expect(result.current.panelOverlay).toBeNull()
     expect(result.current.settingsOpenFor).toBeNull()
-    expect(result.current.gitPanelOpenFor).toBeNull()
     expect(result.current.tasksPanelOpenFor).toBeNull()
     expect(result.current.worktreeOpenFor).toBeNull()
     expect(result.current.searchOpenFor).toBeNull()
@@ -72,25 +71,19 @@ describe('useAppOverlays — PanelOverlay union', () => {
     act(() => result.current.openPanelOverlay('settings', 's1'))
     expect(result.current.panelOverlay).toEqual({ kind: 'settings', sessionId: 's1' })
 
-    act(() => result.current.openPanelOverlay('git', 's2'))
-    expect(result.current.panelOverlay).toEqual({ kind: 'git', sessionId: 's2' })
+    act(() => result.current.openPanelOverlay('tasks', 's2'))
+    expect(result.current.panelOverlay).toEqual({ kind: 'tasks', sessionId: 's2' })
     expect(result.current.settingsOpenFor).toBeNull()
-    expect(result.current.gitPanelOpenFor).toBe('s2')
+    expect(result.current.tasksPanelOpenFor).toBe('s2')
 
-    act(() => result.current.openPanelOverlay('tasks', 's3'))
-    expect(result.current.panelOverlay).toEqual({ kind: 'tasks', sessionId: 's3' })
-    expect(result.current.gitPanelOpenFor).toBeNull()
-    expect(result.current.tasksPanelOpenFor).toBe('s3')
-
-    act(() => result.current.openPanelOverlay('worktree', 's4'))
-    expect(result.current.panelOverlay).toEqual({ kind: 'worktree', sessionId: 's4' })
+    act(() => result.current.openPanelOverlay('worktree', 's3'))
+    expect(result.current.panelOverlay).toEqual({ kind: 'worktree', sessionId: 's3' })
     expect(result.current.tasksPanelOpenFor).toBeNull()
-    expect(result.current.worktreeOpenFor).toBe('s4')
+    expect(result.current.worktreeOpenFor).toBe('s3')
 
-    // After the full cycle, exactly one derived field is non-null.
+    // After the cycle, exactly one derived field is non-null.
     const openCount = [
       result.current.settingsOpenFor,
-      result.current.gitPanelOpenFor,
       result.current.tasksPanelOpenFor,
       result.current.worktreeOpenFor,
       result.current.terminalOpenFor,
@@ -98,26 +91,26 @@ describe('useAppOverlays — PanelOverlay union', () => {
     expect(openCount).toBe(1)
   })
 
-  it('terminal joins the mutual-exclusion group in BOTH directions (git ↔ terminal)', () => {
+  it('terminal joins the mutual-exclusion group in BOTH directions (tasks ↔ terminal)', () => {
     const { result } = renderHook(() => useAppOverlays())
 
-    // Opening the terminal replaces an open git overlay.
-    act(() => result.current.handleOpenGitPanel('s1'))
-    expect(result.current.gitPanelOpenFor).toBe('s1')
+    // Opening the terminal replaces an open tasks overlay.
+    act(() => result.current.handleOpenTasksPanel('s1'))
+    expect(result.current.tasksPanelOpenFor).toBe('s1')
     act(() => result.current.handleOpenTerminal('s1'))
     expect(result.current.panelOverlay).toEqual({ kind: 'terminal', sessionId: 's1' })
     expect(result.current.terminalOpenFor).toBe('s1')
-    expect(result.current.gitPanelOpenFor).toBeNull()
+    expect(result.current.tasksPanelOpenFor).toBeNull()
 
-    // Opening git replaces the open terminal overlay.
-    act(() => result.current.handleOpenGitPanel('s1'))
-    expect(result.current.panelOverlay).toEqual({ kind: 'git', sessionId: 's1' })
-    expect(result.current.gitPanelOpenFor).toBe('s1')
+    // Opening tasks replaces the open terminal overlay.
+    act(() => result.current.handleOpenTasksPanel('s1'))
+    expect(result.current.panelOverlay).toEqual({ kind: 'tasks', sessionId: 's1' })
+    expect(result.current.tasksPanelOpenFor).toBe('s1')
     expect(result.current.terminalOpenFor).toBeNull()
 
     // The terminal's own close clears only the terminal, never a sibling.
     act(() => result.current.handleOpenTerminal('s1'))
-    act(() => result.current.handleCloseGitPanel())
+    act(() => result.current.handleCloseTasksPanel())
     expect(result.current.terminalOpenFor).toBe('s1')
     act(() => result.current.handleCloseTerminal())
     expect(result.current.panelOverlay).toBeNull()
@@ -128,33 +121,33 @@ describe('useAppOverlays — PanelOverlay union', () => {
     const { result } = renderHook(() => useAppOverlays())
 
     act(() => result.current.openPanelOverlay('settings', 's1'))
-    act(() => result.current.openPanelOverlay('git', 's2'))
+    act(() => result.current.openPanelOverlay('tasks', 's2'))
 
     const nonNull = Object.entries(openFor(result)).filter(([, v]) => v !== null)
     expect(nonNull).toHaveLength(1)
-    expect(nonNull[0][0]).toBe('git')
-    expect(result.current.gitPanelOpenFor).toBe('s2')
+    expect(nonNull[0][0]).toBe('tasks')
+    expect(result.current.tasksPanelOpenFor).toBe('s2')
     expect(result.current.settingsOpenFor).toBeNull()
   })
 
   it('closePanelOverlay clears only a matching kind', () => {
     const { result } = renderHook(() => useAppOverlays())
 
-    act(() => result.current.openPanelOverlay('git', 's1'))
+    act(() => result.current.openPanelOverlay('tasks', 's1'))
 
     // Mismatched kind does NOT clear.
     act(() => result.current.closePanelOverlay('settings'))
-    expect(result.current.panelOverlay).toEqual({ kind: 'git', sessionId: 's1' })
-    expect(result.current.gitPanelOpenFor).toBe('s1')
+    expect(result.current.panelOverlay).toEqual({ kind: 'tasks', sessionId: 's1' })
+    expect(result.current.tasksPanelOpenFor).toBe('s1')
 
     // Mismatched kind again — still open.
     act(() => result.current.closePanelOverlay('worktree'))
-    expect(result.current.gitPanelOpenFor).toBe('s1')
+    expect(result.current.tasksPanelOpenFor).toBe('s1')
 
     // Matching kind clears to null.
-    act(() => result.current.closePanelOverlay('git'))
+    act(() => result.current.closePanelOverlay('tasks'))
     expect(result.current.panelOverlay).toBeNull()
-    expect(result.current.gitPanelOpenFor).toBeNull()
+    expect(result.current.tasksPanelOpenFor).toBeNull()
   })
 
   it('closePanelOverlay on a null union is a no-op', () => {
@@ -167,7 +160,6 @@ describe('useAppOverlays — PanelOverlay union', () => {
 describe('useAppOverlays — compatibility adapter', () => {
   it.each([
     ['settings', 'handleOpenSettings', 'handleCloseSettings', 'settingsOpenFor'],
-    ['git', 'handleOpenGitPanel', 'handleCloseGitPanel', 'gitPanelOpenFor'],
     ['tasks', 'handleOpenTasksPanel', 'handleCloseTasksPanel', 'tasksPanelOpenFor'],
     ['worktree', 'handleOpenWorktree', 'handleCloseWorktree', 'worktreeOpenFor'],
     ['search', 'handleOpenSearch', 'handleCloseSearch', 'searchOpenFor'],
@@ -187,7 +179,7 @@ describe('useAppOverlays — compatibility adapter', () => {
       // A different kind's close must not affect this overlay.
       const otherClose =
         kind === 'settings'
-          ? result.current.handleCloseGitPanel
+          ? result.current.handleCloseTasksPanel
           : result.current.handleCloseSettings
       act(() => otherClose())
       expect(result.current[field]).toBe('sid')
@@ -206,21 +198,17 @@ describe('useAppOverlays — compatibility adapter', () => {
     act(() => result.current.handleOpenSettings('s1'))
     expect(result.current.settingsOpenFor).toBe('s1')
 
-    act(() => result.current.handleOpenGitPanel('s2'))
+    act(() => result.current.handleOpenTasksPanel('s2'))
     expect(result.current.settingsOpenFor).toBeNull()
-    expect(result.current.gitPanelOpenFor).toBe('s2')
+    expect(result.current.tasksPanelOpenFor).toBe('s2')
 
-    act(() => result.current.handleOpenTasksPanel('s3'))
-    expect(result.current.gitPanelOpenFor).toBeNull()
-    expect(result.current.tasksPanelOpenFor).toBe('s3')
-
-    act(() => result.current.handleOpenWorktree('s4'))
+    act(() => result.current.handleOpenWorktree('s3'))
     expect(result.current.tasksPanelOpenFor).toBeNull()
-    expect(result.current.worktreeOpenFor).toBe('s4')
+    expect(result.current.worktreeOpenFor).toBe('s3')
 
-    act(() => result.current.handleOpenTerminal('s5'))
+    act(() => result.current.handleOpenTerminal('s4'))
     expect(result.current.worktreeOpenFor).toBeNull()
-    expect(result.current.terminalOpenFor).toBe('s5')
+    expect(result.current.terminalOpenFor).toBe('s4')
   })
 })
 
@@ -262,14 +250,14 @@ describe('useAppOverlays — openSettingsTab deep-link', () => {
   it('preserves overlay mutual-exclusion semantics (replaces a non-settings overlay)', () => {
     const { result } = renderHook(() => useAppOverlays())
 
-    act(() => result.current.handleOpenGitPanel('g1'))
-    expect(result.current.gitPanelOpenFor).toBe('g1')
+    act(() => result.current.handleOpenTasksPanel('g1'))
+    expect(result.current.tasksPanelOpenFor).toBe('g1')
 
     act(() => result.current.openSettingsTab('s1', 'mcp'))
-    // Settings is now the sole overlay; git was replaced.
+    // Settings is now the sole overlay; tasks was replaced.
     expect(result.current.panelOverlay).toEqual({ kind: 'settings', sessionId: 's1' })
     expect(result.current.settingsOpenFor).toBe('s1')
-    expect(result.current.gitPanelOpenFor).toBeNull()
+    expect(result.current.tasksPanelOpenFor).toBeNull()
     // And the deep-link request landed alongside the overlay transition.
     expect(result.current.settingsTabRequest).toEqual({
       sessionId: 's1',

@@ -429,7 +429,6 @@ export function App() {
   const {
     settingsOpenFor,
     settingsTabRequest,
-    gitPanelOpenFor,
     tasksPanelOpenFor,
     handleCloseTasksPanel,
     handleOpenTasksPanel,
@@ -447,8 +446,6 @@ export function App() {
     helpCommands,
     handleCloseSettings,
     handleOpenSettings,
-    handleCloseGitPanel,
-    handleOpenGitPanel,
     openSettingsTab,
     showHelpWithCommands,
     toggleShortcutHelp,
@@ -3404,11 +3401,9 @@ export function App() {
           combo: 'mod+shift+o',
           handler: () => {
             const fid = focusedIdRef.current
-            // Close any open settings/git/worktree overlay on this panel
-            // first — same mutual-exclusion as requestResumeForPanel (focus
-            // traps).
+            // Close any open settings/worktree overlay on this panel first —
+            // same mutual-exclusion as requestResumeForPanel (focus traps).
             handleCloseSettings()
-            handleCloseGitPanel()
             handleCloseWorktree()
             setResumeTargetPanelId(fid ?? null)
             setResumeDialogOpen(true)
@@ -3595,10 +3590,10 @@ export function App() {
       // this useMemo (line order), so referencing them in the array would throw
       // a TDZ ReferenceError on every render. Both are stable useCallbacks
       // (handleMoveGroup → [setGroups]; requestResumeForPanel →
-      // [handleCloseSettings, handleCloseGitPanel]), so the omission only
+      // [handleCloseSettings, handleCloseWorktree]), so the omission only
       // affects eslint's static analysis, not runtime behaviour.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseGitPanel, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, terminalOpenFor, terminalModalOpen, handleOpenTerminal, handleCloseTerminal, notifyTerminalUnsupported],
+      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, terminalOpenFor, terminalModalOpen, handleOpenTerminal, handleCloseTerminal, notifyTerminalUnsupported],
     )
   useKeyboardShortcuts(shortcuts)
 
@@ -4765,14 +4760,13 @@ export function App() {
   // as an in-panel overlay (variant="panel") inside that panel's <Chat>, and
   // onResume calls handlePanelResume → resumeIntoPanel to swap the slot.
   const requestResumeForPanel = useCallback((panelSessionId: string) => {
-    // Joins the settings/git/worktree mutual-exclusion group: each overlay
-    // has its own focus trap, and two mounted at once would fight over focus.
+    // Joins the settings/worktree mutual-exclusion group: each overlay has
+    // its own focus trap, and two mounted at once would fight over focus.
     handleCloseSettings()
-    handleCloseGitPanel()
     handleCloseWorktree()
     setResumeTargetPanelId(panelSessionId)
     setResumeDialogOpen(true)
-  }, [handleCloseSettings, handleCloseGitPanel, handleCloseWorktree])
+  }, [handleCloseSettings, handleCloseWorktree])
 
   // Close the resume picker (shared by both variants). Clears both the open
   // flag and the panel target so neither the App-root modal nor any in-panel
@@ -5663,9 +5657,6 @@ export function App() {
                       messageJumpTarget={messageJumpTarget?.sessionId === s.id ? messageJumpTarget : null}
                       onOpenSettings={handleOpenSettings}
                       onCloseSettings={handleCloseSettings}
-                      gitPanelOpen={gitPanelOpenFor === s.id}
-                      onOpenGitPanel={handleOpenGitPanel}
-                      onCloseGitPanel={handleCloseGitPanel}
                       tasksPanelOpen={tasksPanelOpenFor === s.id}
                       onOpenTasksPanel={handleOpenTasksPanel}
                       onCloseTasksPanel={handleCloseTasksPanel}
