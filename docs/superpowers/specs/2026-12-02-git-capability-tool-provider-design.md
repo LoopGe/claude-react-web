@@ -1,6 +1,6 @@
 # Git 能力层与 Tool Provider 插件架构
 
-> 状态：Phase A–F 已实现；Phase F 默认入口已切到 `git-panel` 插件、核心 GitPanel 已删除；Phase G（开发者 SDK）待做
+> 状态：Phase A–G 已实现；Phase F 默认入口已切到 `git-panel` 插件、核心 GitPanel 已删除；Phase G 的开发者 SDK / schema / 文档 / 诊断已落地（含 `@claude-react-web/plugin-client`）；Phase H 剩余清理见文末
 > 日期：2026-12-02
 > 范围：Git 服务拆分、完整 Host API、通用 Tool Provider 插件、`git-tools` 插件化、GitPanel 独立化
 > 非目标：把 Git 执行本身搬进插件；给插件暴露 `runGit`；本期实现所有代码
@@ -935,7 +935,7 @@ POST /worktree-prune
 
 - 写成功由 `GitGateway` 发 `GitChangeSink`；
 - 路由不再显式 `sm.broadcastGitStatusChanged`；
-- SSE 帧仍为 `git-snapshot`，客户端协议不变；
+- 推送帧仍为 `git-snapshot`，客户端协议不变；
 - GitPanel 与现有 Git UI 共用同一个推送通道。
 
 ---
@@ -946,23 +946,19 @@ POST /worktree-prune
 
 - `@claude-react-web/plugin-api`
   - manifest 类型 + JSON Schema
-  - `definePlugin` / `defineTool` / `defineToolServer`
-  - `PluginCtx` / `SessionGitApi` / `GitError`
-  - `z` re-export、`ok` / `err` / `json` / `guard`
+  - `defineManifest` / `definePlugin` / `defineTool` / `defineToolServer`
+  - `PluginCtx` / `PluginClientHostApi` / `PluginToolContext`
+  - `z` re-export、`ok` / `fail` / `json`
 - `@claude-react-web/plugin-client`
-  - `createGitClient({ sessionId })`
-  - session-scoped HTTP typed client
-  - SSE snapshot 订阅 helper
+  - `createGitClient({ sessionId })`：全部 session-scoped Git HTTP 读写
+  - `GitSnapshotFrame` + `watchGitSnapshots(hostServices, listener)`：绑定宿主
+    WebSocket 推送（不是 SSE），无通道时返回 no-op
 - `@claude-react-web/plugin-testkit`
-  - `createTestContext()`
-  - `createTestToolServer()`
-  - `invokeTool(server, name, args, { sessionId })`
-  - `createFakeGitService()`
-  - 权限矩阵断言 helper
+  - `createTestToolContext()` / `invokeTool(tool, args, ctx)`
+  - `createTestPluginContext()`：记录 `activate` 注册的 tool server
 - `@claude-react-web/create-plugin`
-  - `tool-provider` 模板
-  - `panel` 模板
-  - `command` 模板
+  - 当前提供 tool-provider 模板（manifest + service + build + package.json +
+    tsconfig + README）；panel/command 模板留待后续
 
 ### 9.2 开发循环
 
@@ -974,10 +970,13 @@ POST /worktree-prune
 
 ### 9.3 文档
 
-- `docs/plugin-api/tool-providers.md`：从零写一个 tool provider；
-- `docs/plugin-api/git-api.md`：完整 `SessionGitApi` 参考、错误码、权限、确认；
-- `docs/plugin-api/lifecycle.md`：activation / lease / refresh / HMR；
-- bundled `git-tools` 本身就是参考实现；
+- `docs/plugin-api/tool-provider.md`：从零写一个 tool provider；
+- `docs/plugin-api/git-client.md`：`@claude-react-web/plugin-client` 的完整
+  方法表、错误体、快照推送与类型；
+- `docs/plugin-api/client-ui.md`：`runtime.client`、panel/header chip、
+  host services 与 React 共享作用域；
+- `docs/plugin-api/manifest.md` / `testing.md`：manifest v2 与 testkit；
+- bundled `git-tools` / `git-panel` 本身就是参考实现；
 - manifest JSON Schema 发布，编辑器自动补全。
 
 ### 9.4 版本与兼容
@@ -1249,6 +1248,44 @@ F.1 列出的 parity 缺口已收口；默认入口仍保留核心面板（待�
   展示 registry 的 live server、active 状态、`requiresCwd`、工具 FQN 与
   read-only/destructive 元数据。
 
+**Phase G.1（2026-12-06，client SDK 收口）**
+
+- 新增 `packages/plugin-client`（`@claude-react-web/plugin-client` v2.0.0）：
+  `createGitClient({ sessionId, baseUrl?, fetch?, headers? })` 覆盖全部
+  session-scoped Git HTTP 读写；`GitClientError` 同时识别 legacy
+  `{ error: string }` 与结构化 `{ error: { code, message, operation } }`；
+  `GitSnapshotFrame` / `watchGitSnapshots(hostServices, listener)` 绑定宿主
+  WebSocket 推送（不是 SSE），无通道时返回 no-op；`isGitSnapshotFrame` 供
+  非类型化帧使用。
+- 客户端类型是 `shared/git-types.ts` 的 curated copy（发布包不 import 宿主
+  内部路径），文件头注明同步约束。
+- `plugin-client` 的列表读接口会把路由的信封（`{ commits }` / `{ branches }` /
+  `{ stashes }` / `{ worktrees }` / `{ exists }`）解包，保持与
+  `SessionGitApi` 相同的扁平返回值。
+- SDK 打包缺口收口：`packages/plugin-api` 声明 `zod` 运行时依赖（源码
+  `import { z } from 'zod'`）；`packages/plugin-testkit` 新增
+  `tsconfig.json` 与 build/test 脚本，并修正 `createTestPluginContext` 中
+  storage/secrets 假实现的返回字面量（此前从未被 typecheck 覆盖）；
+  `packages/create-plugin` 新增 `package.json`。
+- 修复 `packages/create-plugin/index.mjs` 的三个真实故障：`.mjs` 里的
+  `as NodeJS.ErrnoException` 断言导致 SyntaxError（脚手架从未成功运行）、
+  未创建 `src/` 目录导致 ENOENT、写一半才发现冲突导致半成品目录。现在先
+  全量检查再写，并生成 `package.json` / `tsconfig.json`。
+- 新增 `tsconfig.packages.json` 并纳入 `npm run typecheck`：`packages/`
+  此前完全不在任何类型检查范围内（上面那处假实现类型错误即由此暴露）。
+- 修正 `@claude-react-web/plugin-api` 包版本 `1.0.0 → 2.0.0`，与
+  `PLUGIN_API_VERSION`、testkit 的 `peerDependencies` 对齐；更新过期描述。
+- 文档：新增 `docs/plugin-api/git-client.md`；`client-ui.md` 增加 host
+  services 与 client SDK 段，并删除“插件禁用时回退核心 GitPanel”的旧描述；
+  `docs/plugin-api/README.md` 更新目录、参考实现与脚手架产物清单。
+- `git-panel` 尚未迁移到该包：其 `src/client.ts` 正在做 i18n 改动，
+  HTTP 封装迁移留到 Phase H。
+
+验证：`tsc -p tsconfig.packages.json` 通过；
+`npx vitest run packages`（plugin-api / plugin-client / plugin-testkit）17 tests 通过；
+`node packages/create-plugin/index.mjs` 在临时目录生成 6 个文件、二次运行拒绝且不改动；
+生成的 `src/service.ts` 用 esbuild 打包后可 `import()` 并导出 `activate`。
+
 **Phase H（核心 Git 清理）**
 
 - `src/hooks/useGitStatus.ts` 的读 hook 全部迁移到
@@ -1278,8 +1315,9 @@ F.1 列出的 parity 缺口已收口；默认入口仍保留核心面板（待�
 
 **仍未完成**
 
-- `@claude-react-web/plugin-client` 包尚未建立；`git-panel` 仍自带 HTTP
-  类型与 fetch 封装。
+- `@claude-react-web/plugin-client` 已建立（v2.0.0，覆盖全部 session-scoped
+  Git HTTP 读写与快照桥）；`git-panel` 仍自带 HTTP 类型与 fetch 封装，
+  迁移待其 i18n 改动落地后做。
 - `FirstPartyToolRegistry` 整体未删除；`McpTab` 的 first-party tools 开关
   迁到插件详情尚未做。
 - GitPanel 插件与核心面板的完整 parity 已收口（见 Phase F.2 实现记录）；默认入口已切到插件、核心面板已删除（见 Phase F.3 实现记录）。
