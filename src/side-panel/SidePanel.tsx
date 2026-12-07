@@ -23,6 +23,10 @@ import { FilesPage } from './FilesPage'
 import { isChatOwnedPage, registerPageSlot, type ChatOwnedPage } from './page-slots'
 import { runningItems } from './overview-data'
 import { useSessionField } from '../session-store/selectors'
+import { useExitPresence } from '../hooks/useExitPresence'
+
+/** Matches the CSS exit animation (--motion-duration-base). */
+const SIDE_PANEL_EXIT_MS = 180
 import { SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH } from './useSidePanelLayout'
 
 const PAGE_LABELS: Record<SidePanelPage, string> = {
@@ -94,6 +98,10 @@ export function SidePanel(props: SidePanelProps) {
     return active ? parsePageResource(active.address) : null
   })()
 
+  // Close plays a short exit (slide + fade) before the panel hides; the aside
+  // itself never unmounts (the terminal pane's slot lives in it).
+  const presence = useExitPresence(open, SIDE_PANEL_EXIT_MS)
+
   const onRail = (page: SidePanelPage) => {
     if (!sessionId) return
     if (open && activePage === page) {
@@ -152,7 +160,13 @@ export function SidePanel(props: SidePanelProps) {
       {session && state && (
         // Kept mounted while hidden so the terminal pane's slot — and the
         // xterm the Chat portals into it — survives hiding the panel.
-        <aside className="side-panel" hidden={!open} style={{ width: props.width }} aria-label="Session side panel">
+        <aside
+          className="side-panel"
+          hidden={!presence.shouldRender}
+          data-state={presence.isExiting ? 'closing' : 'open'}
+          style={{ width: props.width }}
+          aria-label="Session side panel"
+        >
           <div
             className={`side-panel-resizer${props.resizing ? ' dragging' : ''}`}
             role="separator"
@@ -167,7 +181,7 @@ export function SidePanel(props: SidePanelProps) {
             onDoubleClick={props.onResizeReset}
             title="Drag to resize · double-click to reset"
           />
-          {open && (
+          {presence.shouldRender && (
             <div className="side-main">
               <SidePanelTabs session={session} tabs={state.tabs} activeTabId={state.activeTabId} />
             </div>
@@ -312,7 +326,9 @@ function SidePanelTabs({
           // The shown session's Chat portals its own panel in here.
           <PageSlot key={page} page={page} />
         ) : (
-          <div className="side-resource file-viewer-body">
+          // Keyed per tab so a tab switch remounts the wrapper and replays
+          // the enter fade (the body inside is per-kind anyway).
+          <div key={active.id} className="side-resource file-viewer-body">
             <ResourceBody
               tab={active}
               params={navigation?.params}

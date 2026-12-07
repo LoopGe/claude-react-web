@@ -750,13 +750,6 @@ export function App() {
   const groupsRef = useRef(groups)
   const activeGroupIdRef = useRef<string | null>(null)
   const isMobileRef = useRef(isMobile)
-  /** Forward ref to animatePanels (declared much later). closeSession /
-   *  handleAddToGroup / handleReorderSidebar all need to FLIP-animate the
-   *  surviving panels when openIds shrinks or grows, but animatePanels
-   *  lives next to its sibling panel-grid machinery hundreds of lines
-   *  down. Bridging through a ref keeps the related code grouped without
-   *  causing TDZ violations. */
-  const animatePanelsRef = useRef<((...ids: string[]) => void) | null>(null)
   const helpOpenRef = useRef(helpOpen)
   const handleSelectRef = useRef<(id: string, opts?: { auto?: boolean }) => void>(() => {})
   const showGroupSessionRef = useRef<(index: number) => void>(() => {})
@@ -810,7 +803,7 @@ export function App() {
   // Forward-declared ref for `teardownRemovedSession` (declared later, after
   // its deps). The WS `session-removed` handler (in an effect above) calls it
   // via this ref to avoid a use-before-declaration; synced at render time
-  // where the callback is defined. Same pattern as `animatePanelsRef`.
+  // where the callback is defined. Same forward-ref pattern as `handleSelectRef`.
   const teardownRemovedSessionRef = useRef<((id: string) => void) | null>(null)
   // Per-session interrupt callbacks registered by <Chat> components.
   // The ESC shortcut in the keyboard handler uses this to trigger the
@@ -1755,7 +1748,7 @@ export function App() {
     },
     [cleanupSideChat, groups, pendingGroupInheritance, pruneSession, resourcePaneStore, setGroups, setLastSeenTurn, setSidebarOrder, scrollNavRegistry],
   )
-  // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync (same pattern as animatePanelsRef): the WS session-removed handler (in an effect above) calls teardownRemovedSession via this ref.
+  // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync (same forward-ref pattern as handleSelectRef): the WS session-removed handler (in an effect above) calls teardownRemovedSession via this ref.
   teardownRemovedSessionRef.current = teardownRemovedSession
 
   const closeSession = useCallback(
@@ -1774,15 +1767,6 @@ export function App() {
       // side-effect pattern. The setFocusedId call is issued from
       // inside setOpenIds's updater so `next` is guaranteed to be the
       // post-filter result regardless of batching order.
-      // Capture surviving panel positions before openIds shrinks so the
-      // FLIP can smoothly grow them into the closed panel's space — the
-      // closingPanels ghost handles the exiting panel's fade-out, but
-      // without this the survivors snap to their new wider grid track.
-      const prevOpen = openIdsRef.current
-      const survivors = prevOpen.filter((x) => x !== id)
-      if (survivors.length > 0 && survivors.length !== prevOpen.length) {
-        animatePanelsRef.current?.(...survivors)
-      }
       // Explicit dismissal: X-closing a panel also drops it from the
       // keep-alive cache — a hidden zombie would keep its session store
       // retained and its subscription pumping for a panel the user closed.
@@ -1819,11 +1803,6 @@ export function App() {
       // that was open — same keep-alive eviction semantics as closeSession.
       const closedIds = prevOpen.filter((id) => !nextOpen.includes(id))
       if (closedIds.length > 0) setPanelCache((prev) => evictFromCache(prev, closedIds))
-      // FLIP any surviving (non-group) panels into the freed space, mirroring
-      // closeSession. When the group was the whole open set this is a no-op.
-      if (nextOpen.length !== prevOpen.length) {
-        animatePanelsRef.current?.(...nextOpen)
-      }
       setOpenIds(() => nextOpen)
       setFocusedId(() => nextFocused)
     },
@@ -1873,8 +1852,6 @@ export function App() {
       if (desired.length === prevOpen.length && desired.every((id, i) => id === prevOpen[i])) {
         return false
       }
-      const survivors = prevOpen.filter((id) => desired.includes(id))
-      if (survivors.length > 0) animatePanelsRef.current?.(...survivors)
       setOpenIds(desired)
       return true
     },
@@ -1963,17 +1940,6 @@ export function App() {
       for (const id of desired) if (!ordered.includes(id)) ordered.push(id)
       const final = ordered.filter((id) => desired.includes(id)).slice(0, maxOpenRef.current)
       if (final.length === prevOpen.length && final.every((id, i) => id === prevOpen[i])) return
-      // FLIP-animate the surviving panels' position+width so they don't
-      // teleport to their new grid-template-columns ratio when one panel
-      // is added or removed (e.g. dragging a session into / out of the
-      // active group). Capture must run before setOpenIds since
-      // animatePanels reads current DOM positions synchronously and
-      // schedules a rAF that fires after React commits the new layout.
-      // Closing panels keep their own ghost-overlay exit animation
-      // (`closingPanels`) and entering panels keep their `entering`
-      // fade-in — this only smooths the survivors.
-      const survivors = prevOpen.filter((id) => final.includes(id))
-      if (survivors.length > 0) animatePanelsRef.current?.(...survivors)
       setOpenIds(final)
     },
     [setGroups, toast, setOpenIds, activateGroupViewIfOpenUngrouped, groupCapacityError],
@@ -2966,70 +2932,6 @@ export function App() {
     // honest about the closure read.
   }, [openIds, panelCache, bodyRef])
 
-  // ── Panel swap animation ─────────────────────────────────────────────
-  // animatePanels is called AFTER a state update (swapPanels / handleReorderInGroup).
-  // It captures old positions of the given panel IDs, waits for the
-  // browser to paint the new grid layout, then FLIP-animates them all
-  // simultaneously — A slides to B's spot and vice versa.
-  //
-  // The capture also records width so the FLIP includes a scaleX component:
-  // moving a session in/out of the active group changes openIds.length,
-  // which re-flows grid-template-columns and snaps the surviving panels
-  // to new widths. Without the scale, survivors teleport to their new
-  // size while only the position smoothly slides — the user sees an
-  // instant width jump. Height is captured too for symmetry but in
-  // practice all panels are full-height so scaleY stays at 1.
-  const animatePanels = useCallback((...ids: string[]) => {
-    if (motionSuppressed()) return
-    const bodyEl = bodyRef.current
-    if (!bodyEl) return
-    const bodyR = bodyEl.getBoundingClientRect()
-    // Capture OLD positions (the "First" of FLIP) keyed by id — NOT by DOM
-    // element reference. Panels are now keyed by session id (`<PanelSlot
-    // key={s.id}>`), so a swap/reorder moves the same DOM node rather than
-    // remounting it; holding `el` across the rAF would still work. We
-    // re-query by id in the rAF anyway as a defensive measure: it resolves
-    // the live node regardless of how React reconciled the commit, and keeps
-    // the animation correct if the subtree is ever remounted for another
-    // reason (e.g. an ErrorBoundary reset).
-    const snapshots: { id: string; x: number; y: number; w: number; h: number }[] = []
-    for (const id of ids) {
-      const el = bodyEl.querySelector<HTMLElement>(`[data-panel-id="${id}"]`)
-      if (!el) continue
-      const r = el.getBoundingClientRect()
-      snapshots.push({ id, x: r.left - bodyR.left, y: r.top - bodyR.top, w: r.width, h: r.height })
-    }
-    if (snapshots.length === 0) return
-    // Wait for the grid to repaint with the new order, then animate.
-    requestAnimationFrame(() => {
-      const opts: KeyframeAnimationOptions = { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)' }
-      const bodyR2 = bodyEl.getBoundingClientRect()
-      for (const { id, x, y, w, h } of snapshots) {
-        const el = bodyEl.querySelector<HTMLElement>(`[data-panel-id="${id}"]`)
-        if (!el) continue
-        const r = el.getBoundingClientRect()
-        const dx = x - (r.left - bodyR2.left)
-        const dy = y - (r.top - bodyR2.top)
-        const sx = r.width > 0 ? w / r.width : 1
-        const sy = r.height > 0 ? h / r.height : 1
-        if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) continue
-        el.animate(
-          [
-            { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: 'top left' },
-            { transform: 'translate(0, 0) scale(1, 1)', transformOrigin: 'top left' },
-          ],
-          opts,
-        )
-      }
-    })
-  }, [bodyRef])
-  // Expose animatePanels through the ref declared near handleAddToGroup
-  // so that earlier callbacks (defined before this useCallback runs) can
-  // invoke it without a TDZ violation. Render-phase mutation of a ref is
-  // safe — no React render-output depends on .current.
-  // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync (same pattern as openIdsRef etc.)
-  animatePanelsRef.current = animatePanels
-
   // Scroll-position memory for panel reorders AND the keep-alive cache.
   // Both reordering openIds and switching sessions move the keyed
   // <ChatPanel> DOM subtrees (React insertBefore), and Chromium DROPS a
@@ -3860,10 +3762,6 @@ export function App() {
           if (isGroupView) {
             const next = prevOpen.filter((id) => id !== draggedId)
             if (next.length !== prevOpen.length) {
-              // Same FLIP as handleAddToGroup: animate the surviving
-              // panels so they grow into the vacated grid track instead
-              // of teleporting to the new width when openIds shrinks.
-              if (next.length > 0) animatePanelsRef.current?.(...next)
               setOpenIds(next)
             }
           }
@@ -3999,7 +3897,7 @@ export function App() {
    *  one group, so this only reorders within that group. Panel order
    *  (`openIds`) is synced to match when overlapping sessions exist. */
   const handleReorderInGroup = useCallback(
-    (draggedId: string, targetId: string, position: 'before' | 'after', groupId: string, opts?: { animate?: boolean }) => {
+    (draggedId: string, targetId: string, position: 'before' | 'after', groupId: string) => {
       if (draggedId === targetId) return
       // Compute next groups synchronously from the ref (setGroups's updater
       // runs on React's schedule — a `let newIds` assigned inside it would
@@ -4081,7 +3979,6 @@ export function App() {
             const next = prevOpen.filter((id) => id !== draggedId)
             if (next.length !== prevOpen.length) {
               snapshotPanelScrolls()
-              if (next.length > 0) animatePanels(...next)
               setOpenIds(next)
             }
           }
@@ -4106,13 +4003,8 @@ export function App() {
           }
         }
       }
-      // Animate all open group panels to their new grid positions. dnd-kit
-      // live drags skip this: it's a forced-reflow FLIP per crossing, and the
-      // panel order itself still updates (just without the tween).
-      const openGroup = openIdsRef.current.filter((id) => newIds.includes(id))
-      if (openGroup.length >= 2 && opts?.animate !== false) animatePanels(...openGroup)
     },
-    [setGroups, setOpenIds, animatePanels, snapshotPanelScrolls, activateGroupViewIfOpenUngrouped],
+    [setGroups, setOpenIds, snapshotPanelScrolls, activateGroupViewIfOpenUngrouped],
   )
 
   const toggleGroupCollapse = useCallback(
@@ -4187,7 +4079,6 @@ export function App() {
       const prevOpen = openIdsRef.current
       const i = prevOpen.indexOf(id)
       const j = prevOpen.indexOf(targetId)
-      let swapped = false
       let handedOff = false
       if (i >= 0 && j >= 0 && i !== j) {
         // Already open — swap slots with the target (a true swap, not a
@@ -4196,7 +4087,6 @@ export function App() {
         ;[next[i], next[j]] = [next[j], next[i]]
         snapshotPanelScrolls()
         setOpenIds(next)
-        swapped = true
         handedOff = true
       } else if (i < 0 && j >= 0) {
         // Not open yet: replace whatever's in the target slot (the evicted
@@ -4220,9 +4110,8 @@ export function App() {
       }
       setFocusedId(id)
       setLastSeenTurn((prev) => ({ ...prev, [id]: lastTurnAt ?? Date.now() }))
-      if (swapped) animatePanels(id, targetId)
     },
-    [setLastSeenTurn, setGroups, snapshotPanelScrolls, animatePanels],
+    [setLastSeenTurn, setGroups, snapshotPanelScrolls],
   )
 
   const handleAcceptSidebarDrop = useCallback(async (sidebarId: string, targetSlotId: string) => {
@@ -4494,7 +4383,7 @@ export function App() {
       const last = dndLastMoveRef.current
       if (last && last.id === o.id && last.position === position) return
       dndLastMoveRef.current = { id: o.id, position }
-      if (activeGroup) handleReorderInGroup(a.id, o.id, position, activeGroup, { animate: false })
+      if (activeGroup) handleReorderInGroup(a.id, o.id, position, activeGroup)
       else handleReorderSidebar(a.id, o.id, position)
     } else if (a.kind === 'group-card') {
       const position = positionFromOver(e)

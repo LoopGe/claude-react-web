@@ -589,13 +589,112 @@
   }
 }
 
+/* ── Motion ─────────────────────────────────────────────────────────
+   Durations are the shared motion tokens, so the app's Off preset (0.01ms
+   tokens) and the OS reduced-motion query below both stop them. */
+
+/* Panel: slide in from the rail, slide back out on close (the exit runs
+   while useExitPresence keeps the aside rendered). */
+.side-panel[data-state='open'] {
+  animation: side-panel-in var(--motion-duration-moderate) var(--motion-ease-enter) both;
+}
+
+.side-panel[data-state='closing'] {
+  animation: side-panel-out var(--motion-duration-base) var(--motion-ease-exit) both;
+  pointer-events: none;
+}
+
+@keyframes side-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+@keyframes side-panel-out {
+  to {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+/* Page / tab switch: the new body fades up a few pixels. */
+.side-body > .side-page,
+.side-body > .side-page-slot,
+.side-body > .side-resource {
+  animation: side-body-in var(--motion-duration-base) var(--motion-ease-enter) both;
+}
+
+@keyframes side-body-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* Terminal pane rises into place when shown. */
+.side-terminal:not([hidden]) {
+  animation: side-terminal-in var(--motion-duration-moderate) var(--motion-ease-enter) both;
+}
+
+@keyframes side-terminal-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+/* Tab underline and rail state ease instead of snapping. */
+.side-tab {
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.side-tab-label,
+.side-tab-close,
+.side-rail-btn,
+.side-list-row,
+.side-tree-row {
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+/* The running badge pops in when work starts. */
+.side-rail-badge {
+  animation: side-badge-in var(--motion-duration-moderate) var(--motion-ease-emphasized) both;
+}
+
+@keyframes side-badge-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+/* Tree caret rotates rather than swapping glyphs abruptly. */
+.side-tree-caret svg {
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .side-rail-btn,
-  .side-panel-resizer {
+  .side-panel-resizer,
+  .side-tab,
+  .side-tab-label,
+  .side-tab-close,
+  .side-list-row,
+  .side-tree-row,
+  .side-tree-caret svg {
     transition: none;
   }
 
-  .side-live-dot {
+  .side-live-dot,
+  .side-panel[data-state],
+  .side-body > .side-page,
+  .side-body > .side-page-slot,
+  .side-body > .side-resource,
+  .side-terminal:not([hidden]),
+  .side-rail-badge {
     animation: none;
   }
 }

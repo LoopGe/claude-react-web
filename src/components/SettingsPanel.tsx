@@ -1027,6 +1027,10 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     const body = panelBodyRef.current
     const content = panelContentRef.current
     if (!body || !content) return null
+    // Docked in the side panel (wide viewports) the body fills its slot by
+    // flex, so there is no overlay ceiling to tween toward — skip the
+    // height transition instead of tripping the overlay-layout contract.
+    if (!body.closest('.settings-overlay')) return null
     return measureSettingsPanelBodyHeight(body, content)
   }, [])
   const { captureHeight: captureSettingsHeight } = useAutoHeightTransition(panelBodyRef, heightAnimationKey, {
