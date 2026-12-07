@@ -128,6 +128,8 @@ const NON_TRANSLATABLE = new Set([
   'Claude Code',
   'Claude Web',
   'claude-react-web',
+  // Third-party product names.
+  'GitHub',
 ])
 
 /** Values that are syntax, not prose. A copy-named slot may legitimately hold

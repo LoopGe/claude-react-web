@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ROW_GAP_PRESETS, ROW_GAP_PX, ROW_GAP_LABELS, DEFAULT_ROW_GAP, isRowGapPreset } from './row-gap.js'
+import { ROW_GAP_PRESETS, ROW_GAP_PX, ROW_GAP_LABEL_KEYS, DEFAULT_ROW_GAP, isRowGapPreset } from './row-gap.js'
 
 describe('row-gap presets', () => {
   it('defaults to spacious (12px)', () => {
@@ -29,8 +29,7 @@ describe('row-gap presets', () => {
     for (const p of ROW_GAP_PRESETS) {
       expect(typeof ROW_GAP_PX[p]).toBe('number')
       expect(ROW_GAP_PX[p]).toBeGreaterThan(0)
-      expect(typeof ROW_GAP_LABELS[p]).toBe('string')
-      expect(ROW_GAP_LABELS[p].length).toBeGreaterThan(0)
+      expect(ROW_GAP_LABEL_KEYS[p]).toMatch(/^appearance\.preset\./)
     }
   })
 })

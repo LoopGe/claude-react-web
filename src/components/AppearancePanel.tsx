@@ -25,10 +25,12 @@ import { ACCENT_COLORS, markPortaledSurface } from '../theme'
 import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import type { BackgroundSetting } from '../theme'
 import type { DisplayPresetPrefs } from '../types/config'
-import { ROW_GAP_LABELS, ROW_GAP_PRESETS } from '../../shared/row-gap'
-import { TEXT_SPACING_LABELS, TEXT_SPACING_PRESETS } from '../../shared/text-spacing'
-import { FONT_SIZE_LABELS, FONT_SIZE_PRESETS } from '../../shared/font-size'
-import { ANIMATION_SPEED_LABELS, ANIMATION_SPEED_PRESETS } from '../../shared/animation-speed'
+import { useT } from '../i18n/useT'
+import type { SettingsKey } from '../../shared/i18n/dictionaries/en/settings'
+import { ROW_GAP_LABEL_KEYS, ROW_GAP_PRESETS } from '../../shared/row-gap'
+import { TEXT_SPACING_LABEL_KEYS, TEXT_SPACING_PRESETS } from '../../shared/text-spacing'
+import { FONT_SIZE_LABEL_KEYS, FONT_SIZE_PRESETS } from '../../shared/font-size'
+import { ANIMATION_SPEED_LABEL_KEYS, ANIMATION_SPEED_PRESETS } from '../../shared/animation-speed'
 import { AccentSwatchGrid } from './AccentPicker'
 import { HoverHint } from './HoverHint'
 import { BackgroundPicker } from './BackgroundPicker'
@@ -54,13 +56,29 @@ interface Props {
   className?: string
 }
 
-const SKIN_OPTIONS: { value: Skin; label: string; desc: string }[] = [
-  { value: 'default', label: 'Default', desc: 'Flat, high-contrast' },
-  { value: 'glow', label: 'Glow', desc: 'Soft depth & glow' },
-  { value: 'anthropic', label: 'Anthropic', desc: 'Warm paper & terracotta' },
-  { value: 'hc', label: 'High Contrast', desc: 'Pure B/W · square corners · a11y' },
-  { value: 'soft-hc', label: 'Soft High Contrast', desc: 'Near-B/W · rounded · contrast' },
-  { value: 'brutalist', label: 'Brutalist', desc: 'Neo-brutalist stickers · hard edges' },
+const SKIN_OPTIONS: { value: Skin; labelKey: SettingsKey; descKey: SettingsKey }[] = [
+  {
+    value: 'default',
+    labelKey: 'appearance.skin.default.label',
+    descKey: 'appearance.skin.default.desc',
+  },
+  { value: 'glow', labelKey: 'appearance.skin.glow.label', descKey: 'appearance.skin.glow.desc' },
+  {
+    value: 'anthropic',
+    labelKey: 'appearance.skin.anthropic.label',
+    descKey: 'appearance.skin.anthropic.desc',
+  },
+  { value: 'hc', labelKey: 'appearance.skin.hc.label', descKey: 'appearance.skin.hc.desc' },
+  {
+    value: 'soft-hc',
+    labelKey: 'appearance.skin.softHc.label',
+    descKey: 'appearance.skin.softHc.desc',
+  },
+  {
+    value: 'brutalist',
+    labelKey: 'appearance.skin.brutalist.label',
+    descKey: 'appearance.skin.brutalist.desc',
+  },
 ]
 
 const BACKGROUND_DEFAULT: BackgroundSetting = { pref: { kind: 'none' }, opacity: 0.85 }
@@ -86,17 +104,17 @@ const SOFT_HC_ACCENT = '#7b8cde'
  *  non-interactive swatches so users see the palette is fixed, not pickable. */
 const BRUTALIST_ACCENTS = ['#ffe600', '#ff4d00', '#3b5bff']
 
-const MODE_OPTIONS: { value: Theme; label: string; icon: ReactNode }[] = [
-  { value: 'light', label: 'Light', icon: <IconSun size={15} /> },
-  { value: 'dark', label: 'Dark', icon: <IconMoon size={15} /> },
-  { value: 'system', label: 'System', icon: <IconMonitor size={15} /> },
+const MODE_OPTIONS: { value: Theme; labelKey: SettingsKey; icon: ReactNode }[] = [
+  { value: 'light', labelKey: 'appearance.mode.light', icon: <IconSun size={15} /> },
+  { value: 'dark', labelKey: 'appearance.mode.dark', icon: <IconMoon size={15} /> },
+  { value: 'system', labelKey: 'appearance.mode.system', icon: <IconMonitor size={15} /> },
 ]
 
 const TRANSPARENCY_MODES: readonly TransparencyMode[] = ['glass', 'no-frost', 'opaque']
-const TRANSPARENCY_LABELS: Record<TransparencyMode, string> = {
-  glass: 'Glass',
-  'no-frost': 'No frost',
-  opaque: 'Opaque',
+const TRANSPARENCY_LABEL_KEYS: Record<TransparencyMode, SettingsKey> = {
+  glass: 'appearance.transparency.glass',
+  'no-frost': 'appearance.transparency.noFrost',
+  opaque: 'appearance.transparency.opaque',
 }
 
 /** One Display row: title + its grid-variant Segmented. `title` drives both
@@ -105,15 +123,16 @@ function PresetRow<T extends string>({
   title,
   value,
   options,
-  labels,
+  labelKeys,
   onChange,
 }: {
   title: string
   value: T
   options: readonly T[]
-  labels: Record<T, string>
+  labelKeys: Record<T, SettingsKey>
   onChange: (v: T) => void
 }) {
+  const t = useT('settings')
   return (
     <div className="appearance-preset-row">
       <span className="appearance-preset-label">{title}</span>
@@ -122,7 +141,7 @@ function PresetRow<T extends string>({
         ariaLabel={title}
         value={value}
         options={options}
-        labelFor={(v) => labels[v]}
+        labelFor={(v) => t(labelKeys[v])}
         onChange={onChange}
       />
     </div>
@@ -164,6 +183,7 @@ function AppearancePopover({
   triggerRef: RefObject<HTMLButtonElement | null>
   onClose: (reason?: FloatingDismissReason) => void
 }) {
+  const t = useT('settings')
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ x: number; y: number }>(anchor)
 
@@ -241,12 +261,12 @@ function AppearancePopover({
       className="appearance-panel"
       style={{ left: pos.x, top: pos.y }}
       role="dialog"
-      aria-label="Theme"
+      aria-label={t('appearance.theme')}
       onMouseDown={(e) => e.stopPropagation()}
     >
       {/* Skin */}
       <div className="appearance-section">
-        <div className="appearance-heading">Theme</div>
+        <div className="appearance-heading">{t('appearance.theme')}</div>
         <div className="appearance-skin-row">
           {SKIN_OPTIONS.map((o) => (
             <button
@@ -256,8 +276,8 @@ function AppearancePopover({
               onClick={() => onSkin(o.value)}
               aria-pressed={skin === o.value}
             >
-              <span className="appearance-skin-label">{o.label}</span>
-              <span className="appearance-skin-desc">{o.desc}</span>
+              <span className="appearance-skin-label">{t(o.labelKey)}</span>
+              <span className="appearance-skin-desc">{t(o.descKey)}</span>
               {skin === o.value && (
                 <span className="appearance-skin-check" aria-hidden>
                   <IconCheck size={13} />
@@ -270,10 +290,14 @@ function AppearancePopover({
 
       {/* Mode */}
       <div className="appearance-section">
-        <div className="appearance-heading">Mode</div>
-        <div className="appearance-mode-row" role="radiogroup" aria-label="Colour mode">
+        <div className="appearance-heading">{t('appearance.mode')}</div>
+        <div
+          className="appearance-mode-row"
+          role="radiogroup"
+          aria-label={t('appearance.colourMode')}
+        >
           {MODE_OPTIONS.map((o) => (
-            <HoverHint key={o.value} label={o.label} side="top">
+            <HoverHint key={o.value} label={t(o.labelKey)} side="top">
               <button
                 type="button"
                 className={`appearance-mode-btn${mode === o.value ? ' active' : ''}`}
@@ -282,7 +306,7 @@ function AppearancePopover({
                 aria-checked={mode === o.value}
               >
                 {o.icon}
-                <span>{o.label}</span>
+                <span>{t(o.labelKey)}</span>
               </button>
             </HoverHint>
           ))}
@@ -294,50 +318,50 @@ function AppearancePopover({
           (server config); unlike the localStorage theme controls above, there
           is no staged Save button. Titles only, no descriptions. */}
       <div className="appearance-section">
-        <div className="appearance-heading">Display</div>
+        <div className="appearance-heading">{t('appearance.display')}</div>
         <PresetRow
-          title="Transcript spacing"
+          title={t('appearance.transcriptSpacing')}
           value={displayPrefs.rowGap}
           options={ROW_GAP_PRESETS}
-          labels={ROW_GAP_LABELS}
+          labelKeys={ROW_GAP_LABEL_KEYS}
           onChange={(rowGap) => onDisplayPrefChange({ rowGap })}
         />
         <PresetRow
-          title="Message text density"
+          title={t('appearance.textDensity')}
           value={displayPrefs.textSpacing}
           options={TEXT_SPACING_PRESETS}
-          labels={TEXT_SPACING_LABELS}
+          labelKeys={TEXT_SPACING_LABEL_KEYS}
           onChange={(textSpacing) => onDisplayPrefChange({ textSpacing })}
         />
         <PresetRow
-          title="Font size"
+          title={t('appearance.fontSize')}
           value={displayPrefs.fontSize}
           options={FONT_SIZE_PRESETS}
-          labels={FONT_SIZE_LABELS}
+          labelKeys={FONT_SIZE_LABEL_KEYS}
           onChange={(fontSize) => onDisplayPrefChange({ fontSize })}
         />
         <PresetRow
-          title="Animation speed"
+          title={t('appearance.animationSpeed')}
           value={displayPrefs.animationSpeed}
           options={ANIMATION_SPEED_PRESETS}
-          labels={ANIMATION_SPEED_LABELS}
+          labelKeys={ANIMATION_SPEED_LABEL_KEYS}
           onChange={(animationSpeed) => onDisplayPrefChange({ animationSpeed })}
         />
       </div>
 
       <div className="appearance-section">
         <PresetRow
-          title="Transparency"
+          title={t('appearance.transparency')}
           value={transparency}
           options={TRANSPARENCY_MODES}
-          labels={TRANSPARENCY_LABELS}
+          labelKeys={TRANSPARENCY_LABEL_KEYS}
           onChange={onTransparency}
         />
       </div>
 
       {/* Accent */}
       <div className="appearance-section">
-        <div className="appearance-heading">Accent</div>
+        <div className="appearance-heading">{t('appearance.accent')}</div>
         {skin === 'brutalist' ? (
           <div className="appearance-accent-locked">
             {BRUTALIST_ACCENTS.map((c) => (
@@ -349,7 +373,7 @@ function AppearancePopover({
               />
             ))}
             <span className="appearance-accent-locked-label">
-              Locked to brutalist sticker palette
+              {t('appearance.lockedBrutalist')}
             </span>
           </div>
         ) : skin === 'anthropic' ? (
@@ -360,7 +384,7 @@ function AppearancePopover({
               aria-hidden
             />
             <span className="appearance-accent-locked-label">
-              Locked to Anthropic terracotta
+              {t('appearance.lockedAnthropic')}
             </span>
           </div>
         ) : skin === 'hc' ? (
@@ -371,7 +395,7 @@ function AppearancePopover({
               aria-hidden
             />
             <span className="appearance-accent-locked-label">
-              Locked to high-contrast blue
+              {t('appearance.lockedHc')}
             </span>
           </div>
         ) : skin === 'soft-hc' ? (
@@ -382,14 +406,14 @@ function AppearancePopover({
               aria-hidden
             />
             <span className="appearance-accent-locked-label">
-              Locked to soft high-contrast accent
+              {t('appearance.lockedSoftHc')}
             </span>
           </div>
         ) : (
           <AccentSwatchGrid
             value={accentColor}
             onChange={(v) => onAccent(v ?? ACCENT_COLORS[0].accent)}
-            ariaLabel="Accent colour"
+            ariaLabel={t('appearance.accentColour')}
           />
         )}
       </div>
@@ -397,7 +421,7 @@ function AppearancePopover({
       {/* Background */}
       {!isBackgroundLocked(skin) && (
         <div className="appearance-section">
-          <div className="appearance-heading">Background</div>
+          <div className="appearance-heading">{t('appearance.background')}</div>
           <BackgroundPicker setting={background} onChange={onBackgroundChange} />
         </div>
       )}
@@ -423,6 +447,7 @@ export function AppearancePanel({
   onDisplayPrefChange,
   className,
 }: Props) {
+  const t = useT('settings')
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null)
   const open = anchor !== null
@@ -445,12 +470,12 @@ export function AppearancePanel({
         onClick={toggle}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Theme"
+        aria-label={t('appearance.theme')}
       >
         <IconSparkles size={16} />
       </button>
       <HoverPopover triggerRef={triggerRef} side="bottom" align="end">
-        Theme — skin, mode, display &amp; accent
+        {t('appearance.themeHint')}
       </HoverPopover>
       {anchor && (
         <AppearancePopover

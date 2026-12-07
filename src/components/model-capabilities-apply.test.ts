@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { bindT, bindTPlural } from '../../shared/i18n/runtime'
+import type { TFunction } from '../i18n/useT'
+import { settingsT } from '../test-utils/i18n'
 import {
   CLEAN,
   capApplyLine,
@@ -6,6 +9,10 @@ import {
   reduceCapApply,
   type CapApplyState,
 } from './model-capabilities-apply'
+
+const zhT = Object.assign(bindT('zh', 'settings'), {
+  plural: bindTPlural('zh', 'settings'),
+}) as TFunction<'settings'>
 
 const saved = (changed: boolean, pending: string[] = []): CapApplyState => ({
   kind: 'saved',
@@ -56,25 +63,26 @@ describe('capApplyPending', () => {
 
 describe('capApplyLine', () => {
   it('never says "applied" while the edit is unsaved', () => {
-    expect(capApplyLine(CLEAN).tone).toBe('clean')
-    expect(capApplyLine({ kind: 'dirty' })).toEqual({ tone: 'dirty', text: 'Draft — not saved yet.' })
+    expect(capApplyLine(CLEAN, settingsT).tone).toBe('clean')
+    expect(capApplyLine({ kind: 'dirty' }, settingsT)).toEqual({ tone: 'dirty', text: 'Draft — not saved yet.' })
+    expect(capApplyLine({ kind: 'dirty' }, zhT).text).toBe('草稿——尚未保存。')
   })
 
   it('separates "nothing changed" from "nothing is running on it"', () => {
-    expect(capApplyLine(saved(false))).toEqual({
+    expect(capApplyLine(saved(false), settingsT)).toEqual({
       tone: 'applied',
       text: 'Saved — the model settings did not change, so no session fell behind.',
     })
-    expect(capApplyLine(saved(true))).toEqual({
+    expect(capApplyLine(saved(true), settingsT)).toEqual({
       tone: 'applied',
       text: 'Saved — no running session uses these model settings yet.',
     })
   })
 
   it('counts sessions with honest singular/plural and says a restart is needed', () => {
-    expect(capApplyLine(saved(true, ['s1'])).text)
+    expect(capApplyLine(saved(true, ['s1']), settingsT).text)
       .toContain('1 running session still uses the previous model settings')
-    const two = capApplyLine(saved(true, ['s1', 's2']))
+    const two = capApplyLine(saved(true, ['s1', 's2']), settingsT)
     expect(two.tone).toBe('pending')
     expect(two.text).toContain('2 running sessions still use the previous model settings')
     expect(two.text).toContain('restart to apply the saved values')

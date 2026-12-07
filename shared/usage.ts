@@ -76,15 +76,6 @@ export interface SessionUsageData {
   behaviors?: Record<string, unknown>
 }
 
-/** Display labels for the plan rate-limit windows (keyed by SDK field name). */
-export const USAGE_WINDOW_LABELS: Record<string, string> = {
-  five_hour: '5-hour window',
-  seven_day: '7-day limit',
-  seven_day_oauth_apps: 'OAuth apps 7-day',
-  seven_day_opus: 'Opus 7-day',
-  seven_day_sonnet: 'Sonnet 7-day',
-}
-
 /** Ordered window keys actually rendered in the UsagePanel. */
 export const USAGE_WINDOW_KEYS = [
   'five_hour',
@@ -95,3 +86,21 @@ export const USAGE_WINDOW_KEYS = [
 ] as const
 
 export type UsageWindowKey = (typeof USAGE_WINDOW_KEYS)[number]
+
+/** Display keys for the plan rate-limit windows (keyed by SDK field name).
+ *  `shared/` keeps no dependency on the dictionary tables; the UsagePanel
+ *  resolves these through `useT('settingsPanel')`. */
+export type UsageWindowLabelKey =
+  | 'panel.usage.window.fiveHour'
+  | 'panel.usage.window.sevenDay'
+  | 'panel.usage.window.oauthApps'
+  | 'panel.usage.window.opus'
+  | 'panel.usage.window.sonnet'
+
+export const USAGE_WINDOW_LABEL_KEYS: Record<UsageWindowKey, UsageWindowLabelKey> = {
+  five_hour: 'panel.usage.window.fiveHour',
+  seven_day: 'panel.usage.window.sevenDay',
+  seven_day_oauth_apps: 'panel.usage.window.oauthApps',
+  seven_day_opus: 'panel.usage.window.opus',
+  seven_day_sonnet: 'panel.usage.window.sonnet',
+}

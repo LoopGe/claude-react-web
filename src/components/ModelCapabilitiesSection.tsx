@@ -17,7 +17,7 @@ import { useState, type ReactNode } from 'react'
 import { AnimatedCollapse } from './AnimatedCollapse'
 import { HoverHint } from './HoverHint'
 import { cx } from '../utils/cx'
-import { useT } from '../i18n/useT'
+import { useT, type TFunction } from '../i18n/useT'
 import { IconPencil } from './icons/ToolIcons'
 import { CLEAN, capApplyLine, capApplyPending, type CapApplyState } from './model-capabilities-apply'
 import {
@@ -84,30 +84,36 @@ function toggleLevel(selected: readonly EffortLevel[], level: EffortLevel): read
   return EFFORT_LEVEL_VALUES.filter((l) => l === level || selected.includes(l))
 }
 
-function levelsLabel(effort: readonly EffortLevel[]): string {
-  if (effort.length === 0) return 'none'
-  return effort.length === 1 ? `1 level` : `${effort.length} levels`
+function levelsLabel(effort: readonly EffortLevel[], t: TFunction<'settings'>): string {
+  if (effort.length === 0) return t('profiles.caps.levelsNone')
+  return t.plural('profiles.caps.levels', effort.length)
 }
 
-function issueText(issue: CapabilityIssue): string {
+function issueText(issue: CapabilityIssue, t: TFunction<'settings'>): string {
   switch (issue.reason) {
     case 'empty-model-id':
-      return 'empty model id'
+      return t('profiles.caps.issue.emptyModelId')
     case 'not-an-object':
-      return 'declaration must be an object'
+      return t('profiles.caps.issue.notAnObject')
     case 'unknown-field':
-      return `unknown field ${issue.detail ?? ''}`
+      return t('profiles.caps.issue.unknownField', { field: issue.detail ?? '' })
     case 'thinking-not-boolean':
-      return 'thinking must be true or false'
+      return t('profiles.caps.issue.thinkingNotBoolean')
     case 'fastMode-not-boolean':
-      return 'fast mode must be true or false'
+      return t('profiles.caps.issue.fastModeNotBoolean')
     case 'effort-not-array':
-      return 'effort must be a list of levels'
+      return t('profiles.caps.issue.effortNotArray')
     case 'invalid-effort':
-      return `unknown level ${issue.detail ?? ''}`
+      return t('profiles.caps.issue.invalidEffort', { level: issue.detail ?? '' })
     default:
       return issue.reason
   }
+}
+
+const SOURCE_KEYS: Record<ResolvedCapabilities['source'], 'profiles.caps.sourceDeclared' | 'profiles.caps.sourceCatalog' | 'profiles.caps.sourceDefault'> = {
+  declared: 'profiles.caps.sourceDeclared',
+  catalog: 'profiles.caps.sourceCatalog',
+  default: 'profiles.caps.sourceDefault',
 }
 
 /** Fast mode is an Anthropic wire feature (`speed: 'fast'` + beta header);
@@ -142,18 +148,24 @@ export function ModelCapabilityRowHeader({
     <>
       <div className="settings-model-caps">
         <span className="settings-model-cap">
-          <span className="settings-model-cap-key">Thinking</span>
-          <span className="settings-model-cap-value">{view.caps.thinking ? 'on' : 'off'}</span>
+          <span className="settings-model-cap-key">{t('profiles.caps.thinking')}</span>
+          <span className="settings-model-cap-value">
+            {view.caps.thinking ? t('profiles.caps.on') : t('profiles.caps.off')}
+          </span>
         </span>
         <span className="settings-model-cap">
-          <span className="settings-model-cap-key">Effort</span>
-          <span className="settings-model-cap-value">{levelsLabel(view.caps.effort)}</span>
+          <span className="settings-model-cap-key">{t('profiles.caps.effort')}</span>
+          <span className="settings-model-cap-value">{levelsLabel(view.caps.effort, t)}</span>
         </span>
         <span className="settings-model-cap">
-          <span className="settings-model-cap-key">Fast</span>
-          <span className="settings-model-cap-value">{view.caps.fastMode ? 'on' : 'off'}</span>
+          <span className="settings-model-cap-key">{t('profiles.caps.fast')}</span>
+          <span className="settings-model-cap-value">
+            {view.caps.fastMode ? t('profiles.caps.on') : t('profiles.caps.off')}
+          </span>
         </span>
-        <span className={cx('settings-cap-source', `is-${view.caps.source}`)}>{view.caps.source}</span>
+        <span className={cx('settings-cap-source', `is-${view.caps.source}`)}>
+          {t(SOURCE_KEYS[view.caps.source])}
+        </span>
         {trailing}
       </div>
       <HoverHint label={open ? t('profiles.capHide') : t('profiles.capEdit')} side="top">
@@ -180,6 +192,7 @@ function TriState({ label, value, inheritedValue, onChange, disabled, invalid }:
   disabled: boolean
   invalid: boolean
 }) {
+  const t = useT('settings')
   return (
     <div className={cx('settings-cap-field', invalid && 'is-invalid')}>
       <span className="settings-cap-field-label">{label}</span>
@@ -192,7 +205,9 @@ function TriState({ label, value, inheritedValue, onChange, disabled, invalid }:
           onClick={() => onChange(undefined)}
           disabled={disabled}
         >
-          Inherit ({inheritedValue ? 'on' : 'off'})
+          {t('profiles.caps.inherit', {
+            state: inheritedValue ? t('profiles.caps.on') : t('profiles.caps.off'),
+          })}
         </button>
         <button
           type="button"
@@ -202,7 +217,7 @@ function TriState({ label, value, inheritedValue, onChange, disabled, invalid }:
           onClick={() => onChange(true)}
           disabled={disabled}
         >
-          On
+          {t('profiles.caps.onLabel')}
         </button>
         <button
           type="button"
@@ -212,7 +227,7 @@ function TriState({ label, value, inheritedValue, onChange, disabled, invalid }:
           onClick={() => onChange(false)}
           disabled={disabled}
         >
-          Off
+          {t('profiles.caps.offLabel')}
         </button>
       </div>
     </div>
@@ -226,11 +241,12 @@ function EffortEditor({ value, inheritedLevels, onChange, disabled, invalid }: {
   disabled: boolean
   invalid: boolean
 }) {
+  const t = useT('settings')
   const selected = value ?? []
   return (
     <div className={cx('settings-cap-field', invalid && 'is-invalid')}>
-      <span className="settings-cap-field-label">Effort</span>
-      <div className="settings-cap-chips" role="group" aria-label="Effort levels">
+      <span className="settings-cap-field-label">{t('profiles.caps.effort')}</span>
+      <div className="settings-cap-chips" role="group" aria-label={t('profiles.caps.effortLevels')}>
         <button
           type="button"
           aria-pressed={value === undefined}
@@ -238,7 +254,7 @@ function EffortEditor({ value, inheritedLevels, onChange, disabled, invalid }: {
           onClick={() => onChange(undefined)}
           disabled={disabled}
         >
-          Inherit ({levelsLabel(inheritedLevels)})
+          {t('profiles.caps.inherit', { state: levelsLabel(inheritedLevels, t) })}
         </button>
         <button
           type="button"
@@ -247,7 +263,7 @@ function EffortEditor({ value, inheritedLevels, onChange, disabled, invalid }: {
           onClick={() => onChange([])}
           disabled={disabled}
         >
-          None
+          {t('profiles.caps.none')}
         </button>
         {EFFORT_LEVEL_VALUES.map((level) => (
           <button
@@ -264,8 +280,7 @@ function EffortEditor({ value, inheritedLevels, onChange, disabled, invalid }: {
       </div>
       {value === undefined && (
         <span className="hint settings-cap-field-hint">
-          Inheriting {levelsLabel(inheritedLevels)}. Pick a level to start an explicit list — the
-          first pick replaces the inherited set with just that level.
+          {t('profiles.caps.inheritHint', { levels: levelsLabel(inheritedLevels, t) })}
         </span>
       )}
     </div>
@@ -293,13 +308,14 @@ export function ModelCapabilityEditor({
    *  so the caller owns its state and passes the editor's field markup in. */
   contextSize: ReactNode
 }) {
+  const t = useT('settings')
   const { declaration, inherit, caps, redundant } = capabilityView(declarations, model)
   const fieldIssue = (field: Field) => issues.some((i) => i.field === field)
   return (
     <AnimatedCollapse open={open} className="settings-model-cap-collapse">
       <div className="settings-cap-body">
         <TriState
-          label="Thinking"
+          label={t('profiles.caps.thinking')}
           value={declaration?.thinking}
           inheritedValue={inherit.thinking}
           onChange={(v) => onChange(patchDeclaration(declarations, model, 'thinking', v))}
@@ -314,7 +330,7 @@ export function ModelCapabilityEditor({
           invalid={fieldIssue('effort')}
         />
         <TriState
-          label="Fast mode"
+          label={t('profiles.caps.fastMode')}
           value={declaration?.fastMode}
           inheritedValue={inherit.fastMode}
           onChange={(v) => onChange(patchDeclaration(declarations, model, 'fastMode', v))}
@@ -325,27 +341,32 @@ export function ModelCapabilityEditor({
         {contextSize}
 
         <div className="settings-cap-preview">
-          <span className="settings-cap-preview-label">Session chips</span>
+          <span className="settings-cap-preview-label">{t('profiles.caps.sessionChips')}</span>
           <span className={cx('settings-cap-chip', !caps.thinking && 'is-off')}>
-            Thinking {caps.thinking ? 'on' : 'off'}
+            {t('profiles.caps.chipThinking', {
+              state: caps.thinking ? t('profiles.caps.on') : t('profiles.caps.off'),
+            })}
           </span>
           <span className={cx('settings-cap-chip', caps.effort.length === 0 && 'is-off')}>
-            Effort {caps.effort.length > 0 ? levelsLabel(caps.effort) : 'off'}
+            {t('profiles.caps.chipEffort', {
+              levels: caps.effort.length > 0 ? levelsLabel(caps.effort, t) : t('profiles.caps.off'),
+            })}
           </span>
           <span className={cx('settings-cap-chip', !caps.fastMode && 'is-off')}>
-            Fast {caps.fastMode ? 'on' : 'off'}
+            {t('profiles.caps.chipFast', {
+              state: caps.fastMode ? t('profiles.caps.on') : t('profiles.caps.off'),
+            })}
           </span>
         </div>
 
         {redundant && (
           <span className="settings-cap-note">
-            Same as the shipped catalog — inheriting already resolves to this.
+            {t('profiles.caps.redundant')}
           </span>
         )}
         {declaration?.fastMode === true && fastModeSuspect(model) && (
           <span className="settings-cap-note is-warning">
-            Fast mode is an Anthropic opus-family wire feature; other routes usually
-            answer 400. Declare it only if this route really supports it.
+            {t('profiles.caps.fastWarning')}
           </span>
         )}
 
@@ -353,7 +374,7 @@ export function ModelCapabilityEditor({
           <div className="settings-cap-issues">
             {issues.map((issue, i) => (
               <span key={`${issue.reason}-${issue.field ?? 'entry'}-${i}`}>
-                {issue.field ? `${issue.field}: ` : ''}{issueText(issue)}
+                {issue.field ? `${issue.field}: ` : ''}{issueText(issue, t)}
               </span>
             ))}
           </div>
@@ -367,7 +388,7 @@ export function ModelCapabilityEditor({
             ))}
             disabled={disabled}
           >
-            Remove declaration
+            {t('profiles.caps.removeDeclaration')}
           </button>
         )}
       </div>
@@ -390,6 +411,7 @@ export function ModelCapabilitiesTools({
   disabled?: boolean
   leadingActions?: ReactNode
 }) {
+  const t = useT('settings')
   const [confirmRestore, setConfirmRestore] = useState(false)
   const [jsonOpen, setJsonOpen] = useState(false)
   const [jsonDraft, setJsonDraft] = useState('')
@@ -408,11 +430,11 @@ export function ModelCapabilitiesTools({
     try {
       parsed = JSON.parse(jsonDraft || '{}')
     } catch (e) {
-      setJsonError(e instanceof Error ? e.message : 'Invalid JSON')
+      setJsonError(e instanceof Error ? e.message : t('profiles.caps.json.invalid'))
       return
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      setJsonError('Expected an object keyed by exact model id')
+      setJsonError(t('profiles.caps.json.notObject'))
       return
     }
     // Shape self-check only. PUT stays the authority: it answers 400 with
@@ -420,7 +442,7 @@ export function ModelCapabilitiesTools({
     const next: Record<string, ModelCapabilityDeclaration> = {}
     for (const [model, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-        setJsonError(`"${model}" must be an object`)
+        setJsonError(t('profiles.caps.json.entryNotObject', { model }))
         return
       }
       next[model] = value as ModelCapabilityDeclaration
@@ -431,22 +453,24 @@ export function ModelCapabilitiesTools({
 
   return (
     <>
-      <span className="hint">
-        What this app will send to each model id. An undeclared route falls back to the shipped
-        catalog, then to a fail-soft default (no thinking, no effort, no fast mode). Declarations
-        are keyed by the exact id — a gateway prefix is a different route.
-      </span>
+      <span className="hint">{t('profiles.caps.intro')}</span>
 
       <div className="settings-cap-summary">
         <span className="settings-cap-count">
-          {models.length > 0
-            ? `${models.length} model${models.length === 1 ? '' : 's'} · ${declaredCount} declared · ${models.length - declaredCount} inherited`
-            : 'no models in this list'}
+          {models.length > 0 ? (
+            <>
+              {t.plural('profiles.caps.models', models.length)} ·{' '}
+              {t('profiles.caps.declared', { count: declaredCount })} ·{' '}
+              {t('profiles.caps.inherited', { count: models.length - declaredCount })}
+            </>
+          ) : (
+            t('profiles.caps.noModels')
+          )}
         </span>
         <div className="settings-cap-toolbar">
           {leadingActions}
           <button className="btn btn-xs" onClick={openJson} disabled={disabled || jsonOpen}>
-            Edit JSON
+            {t('profiles.caps.editJson')}
           </button>
           {declaredCount > 0 && (confirmRestore ? (
             <>
@@ -455,9 +479,11 @@ export function ModelCapabilitiesTools({
                 onClick={() => { onChange({}); setConfirmRestore(false) }}
                 disabled={disabled}
               >
-                Confirm
+                {t('profiles.confirm')}
               </button>
-              <button className="btn btn-xs" onClick={() => setConfirmRestore(false)}>Cancel</button>
+              <button className="btn btn-xs" onClick={() => setConfirmRestore(false)}>
+                {t('action.cancel')}
+              </button>
             </>
           ) : (
             <button
@@ -465,7 +491,7 @@ export function ModelCapabilitiesTools({
               onClick={() => setConfirmRestore(true)}
               disabled={disabled}
             >
-              Restore defaults
+              {t('profiles.caps.restoreDefaults')}
             </button>
           ))}
         </div>
@@ -478,12 +504,16 @@ export function ModelCapabilitiesTools({
             value={jsonDraft}
             onChange={(e) => setJsonDraft(e.target.value)}
             spellCheck={false}
-            aria-label="modelCapabilities JSON"
+            aria-label={t('profiles.caps.jsonAria')}
           />
           {jsonError && <span className="settings-cap-json-error">{jsonError}</span>}
           <div className="settings-cap-json-actions">
-            <button className="btn btn-xs btn-primary" onClick={applyJson}>Apply</button>
-            <button className="btn btn-xs" onClick={() => setJsonOpen(false)}>Cancel</button>
+            <button className="btn btn-xs btn-primary" onClick={applyJson}>
+              {t('profiles.caps.apply')}
+            </button>
+            <button className="btn btn-xs" onClick={() => setJsonOpen(false)}>
+              {t('action.cancel')}
+            </button>
           </div>
         </div>
       )}
@@ -502,9 +532,10 @@ export function ModelCapabilitiesStatus({
   onRestartSessions?: (ids: readonly string[]) => Promise<void>
   disabled?: boolean
 }) {
+  const t = useT('settings')
   const [restarting, setRestarting] = useState(false)
   const pending = capApplyPending(apply)
-  const line = capApplyLine(apply)
+  const line = capApplyLine(apply, t)
 
   const restart = async () => {
     if (!onRestartSessions) return
@@ -525,7 +556,11 @@ export function ModelCapabilitiesStatus({
           onClick={() => void restart()}
           disabled={disabled || restarting}
         >
-          {restarting ? 'Restarting...' : `Restart ${pending.length === 1 ? 'it' : 'them'}`}
+          {restarting
+            ? t('profiles.caps.restarting')
+            : pending.length === 1
+              ? t('profiles.caps.restartOne')
+              : t('profiles.caps.restartMany')}
         </button>
       )}
     </div>
@@ -550,23 +585,19 @@ export function ModelCapabilitiesTail({
   onAddModel: (id: string) => void
   disabled?: boolean
 }) {
+  const t = useT('settings')
   const orphans = Object.keys(declarations).filter((m) => !models.includes(m))
   const issuesFor = (model: string) => failures.filter((i) => i.model === model)
 
   return (
     <>
       {models.length === 0 && (
-        <span className="hint">
-          This profile serves no models yet. Declarations are still editable below; each one only
-          takes effect once its id is in the model list.
-        </span>
+        <span className="hint">{t('profiles.caps.emptyList')}</span>
       )}
 
       {orphans.length > 0 && (
         <div className="settings-cap-orphans">
-          <span className="hint">
-            Declarations for models not in this list — they cannot apply until the id is served.
-          </span>
+          <span className="hint">{t('profiles.caps.orphans')}</span>
           {orphans.map((model) => {
             // An orphan row has no editor, so a refusal on it has nowhere to
             // land: the reason is printed under the row and the only fixes are
@@ -580,25 +611,27 @@ export function ModelCapabilitiesTail({
                   data-capability-orphan={model}
                 >
                   <span className="settings-cap-model" title={model}>
-                    {model || '(empty id)'}
+                    {model || t('profiles.caps.emptyId')}
                   </span>
-                  <span className="settings-cap-cell settings-cap-orphan-note">not in list</span>
+                  <span className="settings-cap-cell settings-cap-orphan-note">
+                    {t('profiles.caps.notInList')}
+                  </span>
                   <button className="btn btn-xs" onClick={() => onAddModel(model)} disabled={disabled || !model}>
-                    Add to model list
+                    {t('profiles.caps.addToList')}
                   </button>
                   <button
                     className="btn btn-xs btn-danger"
                     onClick={() => onChange(Object.fromEntries(Object.entries(declarations).filter(([id]) => id !== model)))}
                     disabled={disabled}
                   >
-                    Remove
+                    {t('profiles.caps.remove')}
                   </button>
                 </div>
                 {modelIssues.length > 0 && (
                   <div className="settings-cap-issues">
                     {modelIssues.map((issue, i) => (
                       <span key={`${issue.reason}-${i}`}>
-                        {issue.field ? `${issue.field}: ` : ''}{issueText(issue)}
+                        {issue.field ? `${issue.field}: ` : ''}{issueText(issue, t)}
                       </span>
                     ))}
                   </div>

@@ -12,6 +12,7 @@
 
 import { useCallback, useRef, useState } from 'react'
 import { Overlay } from './Overlay'
+import { useT } from '../i18n/useT'
 import { StatusBadge } from './StatusBadge'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
@@ -37,6 +38,7 @@ interface Props {
 }
 
 export function ProfileCreateDialog({ profiles, busy = false, error, onConfirm, onCancel }: Props) {
+  const t = useT('settings')
   // Default pick = the active profile (preserves the pre-dialog behavior of
   // templating from it); with no active profile, fall back to Blank. The
   // choice is stored as `picked = null` until the user explicitly clicks, so
@@ -84,19 +86,17 @@ export function ProfileCreateDialog({ profiles, busy = false, error, onConfirm, 
     <Overlay
       variant="modal"
       cardClassName="profile-create-card"
-      ariaLabel="Add profile"
+      ariaLabel={t('profiles.create.title')}
       onClose={onCancel}
       canCloseOnEscape={() => !busy}
       canCloseOnBackdrop={() => !busy}
     >
       <div className="modal-header">
-        <h3>Add profile</h3>
+        <h3>{t('profiles.create.title')}</h3>
       </div>
       <div className="modal-section" ref={bodyRefMerged}>
         <div className="modal-section-content" ref={bodyContentRef}>
-        <p className="confirm-dialog-message">
-          Choose what the new profile starts from. The auth token is never copied — enter it after creating.
-        </p>
+        <p className="confirm-dialog-message">{t('profiles.create.intro')}</p>
         {error && <div className="settings-card-error">{error}</div>}
         <ul className="profile-create-options" ref={setListOs}>
           <li>
@@ -110,9 +110,11 @@ export function ProfileCreateDialog({ profiles, busy = false, error, onConfirm, 
               />
               <span className="profile-create-option-meta">
                 <span className="profile-create-option-title">
-                  <span className="profile-create-option-name">Blank</span>
+                  <span className="profile-create-option-name">{t('profiles.create.blank')}</span>
                 </span>
-                <span className="profile-create-option-hint truncate">Built-in defaults — official API + stock model list</span>
+                <span className="profile-create-option-hint truncate">
+                  {t('profiles.create.blankHint')}
+                </span>
               </span>
             </label>
           </li>
@@ -126,7 +128,7 @@ export function ProfileCreateDialog({ profiles, busy = false, error, onConfirm, 
               <li key={p.id}>
                 <label
                   className={cx('profile-create-option', selected === p.id && !reserved && 'selected')}
-                  title={reserved ? `"${p.id}" is a reserved template keyword — this profile cannot be selected as a template` : undefined}
+                  title={reserved ? t('profiles.create.reserved', { id: p.id }) : undefined}
                 >
                   <input
                     type="radio"
@@ -140,7 +142,7 @@ export function ProfileCreateDialog({ profiles, busy = false, error, onConfirm, 
                       {/* The name needs its own span: text-overflow on the flex
                           title row itself has no effect (see git-panel.css). */}
                       <span className="profile-create-option-name">{p.name}</span>
-                      {p.isActive && <StatusBadge tone="accent">Active</StatusBadge>}
+                      {p.isActive && <StatusBadge tone="accent">{t('profiles.active')}</StatusBadge>}
                     </span>
                     <span className="profile-create-option-hint truncate">{p.baseUrl}</span>
                   </span>
@@ -153,10 +155,10 @@ export function ProfileCreateDialog({ profiles, busy = false, error, onConfirm, 
       </div>
       <div className="modal-footer">
         <button type="button" className="btn" onClick={onCancel} disabled={busy}>
-          Cancel
+          {t('action.cancel')}
         </button>
         <button type="button" className="btn btn-primary" onClick={() => { void onConfirm(selected) }} disabled={busy}>
-          {busy ? 'Adding...' : 'Add'}
+          {busy ? t('profiles.create.adding') : t('profiles.create.add')}
         </button>
       </div>
     </Overlay>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { coerceAccountInfo, ACCOUNT_PROVIDER_LABELS } from './account-info.js'
+import { coerceAccountInfo, ACCOUNT_PROVIDER_LABEL_KEYS } from './account-info.js'
 
 describe('coerceAccountInfo', () => {
   it('passes through a full first-party response, stripped to known keys', () => {
@@ -49,13 +49,12 @@ describe('coerceAccountInfo', () => {
     expect(coerceAccountInfo({})).toBeUndefined()
   })
 
-  it('has a display label for every provider enum value', () => {
+  it('has a dictionary key for every provider enum value', () => {
     const providers = [
       'firstParty', 'bedrock', 'vertex', 'foundry', 'anthropicAws', 'mantle', 'gateway',
     ] as const
     for (const p of providers) {
-      expect(typeof ACCOUNT_PROVIDER_LABELS[p]).toBe('string')
-      expect(ACCOUNT_PROVIDER_LABELS[p].length).toBeGreaterThan(0)
+      expect(ACCOUNT_PROVIDER_LABEL_KEYS[p]).toMatch(/^panel\.usage\.provider\./)
     }
   })
 })

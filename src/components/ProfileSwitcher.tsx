@@ -25,6 +25,7 @@ export function ProfileSwitcher({ onManageProfiles }: { onManageProfiles?: () =>
   const toast = useToast()
   const tRuntime = useT('runtime')
   const tStatus = useT('status')
+  const t = useT('settings')
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<PendingSwitch | null>(null)
   const [busy, setBusy] = useState(false)
@@ -110,7 +111,7 @@ export function ProfileSwitcher({ onManageProfiles }: { onManageProfiles?: () =>
       closeMenu(undefined, true)
       setPending(null)
     } catch (e) {
-      toast.error(`Couldn't switch profile: ${formatError(e)}`)
+      toast.error(t('profiles.switchFailed', { message: formatError(e) }))
     } finally {
       setBusy(false)
     }
@@ -132,7 +133,7 @@ export function ProfileSwitcher({ onManageProfiles }: { onManageProfiles?: () =>
           aria-expanded={open}
         >
           <span className="profile-switcher__dot" aria-hidden />
-          <span className="profile-switcher__name">{active?.name ?? 'Default'}</span>
+          <span className="profile-switcher__name">{active?.name ?? t('profiles.defaultBadge')}</span>
           <span className="profile-switcher__chevron" aria-hidden>
             {open ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
           </span>
@@ -164,9 +165,11 @@ export function ProfileSwitcher({ onManageProfiles }: { onManageProfiles?: () =>
             className="profile-switcher__item"
             onClick={() => { closeMenu(); onManageProfiles?.() }}
           >
-            <span className="profile-switcher__item-name truncate">Manage profiles…</span>
+            <span className="profile-switcher__item-name truncate">{t('profiles.manage')}</span>
           </button>
-          {profiles.length === 0 && <div className="profile-switcher__empty">No profiles</div>}
+          {profiles.length === 0 && (
+            <div className="profile-switcher__empty">{t('profiles.none')}</div>
+          )}
           </div>
         </FloatingSurfaceProvider>
       )}

@@ -12,13 +12,14 @@ import { useCountUp } from '../hooks/useCountUp'
 import { IconLoader } from './icons/ToolIcons'
 import { HoverHint } from './HoverHint'
 import { formatTokens, formatElapsed } from '../utils/format'
+import { useT, type TFunction } from '../i18n/useT'
 import {
   USAGE_WINDOW_KEYS,
-  USAGE_WINDOW_LABELS,
+  USAGE_WINDOW_LABEL_KEYS,
   type SessionUsageData,
   type UsageRateLimitWindow,
 } from '../../shared/usage'
-import { ACCOUNT_PROVIDER_LABELS, type AccountInfoData } from '../../shared/account-info'
+import { ACCOUNT_PROVIDER_LABEL_KEYS, type AccountInfoData } from '../../shared/account-info'
 import { clamp } from '../utils/clamp'
 import { LockedFeatureNotice } from './LockedFeatureNotice'
 
@@ -43,11 +44,14 @@ interface Props {
   available?: boolean
 }
 
-const SUBSCRIPTION_LABELS: Record<string, string> = {
-  pro: 'Pro',
-  max: 'Max',
-  team: 'Team',
-  enterprise: 'Enterprise',
+const SUBSCRIPTION_KEYS: Record<
+  string,
+  'panel.usage.plan.pro' | 'panel.usage.plan.max' | 'panel.usage.plan.team' | 'panel.usage.plan.enterprise' | undefined
+> = {
+  pro: 'panel.usage.plan.pro',
+  max: 'panel.usage.plan.max',
+  team: 'panel.usage.plan.team',
+  enterprise: 'panel.usage.plan.enterprise',
 }
 
 function fmtCost(v: unknown): string | null {
@@ -77,18 +81,19 @@ function cacheTooltip(
   write: number | null,
   m5: number | null,
   h1: number | null,
+  t: TFunction<'settingsPanel'>,
 ): string | null {
   // Absent fields are omitted, never rendered as a hard zero — same rule
   // for read/write as for the TTL sub-fields below (the SDK docs define
   // absence as "no turn recorded the field", i.e. unknown). A present
   // zero is a real measurement and shows as '0'.
   const parts: string[] = []
-  if (read != null) parts.push(`read ${formatTokens(read)}`)
-  if (write != null) parts.push(`write ${formatTokens(write)}`)
+  if (read != null) parts.push(t('panel.usage.cacheRead', { tokens: formatTokens(read) }))
+  if (write != null) parts.push(t('panel.usage.cacheWrite', { tokens: formatTokens(write) }))
   if (parts.length === 0) return null
   const ttl = [
-    m5 != null ? `5m ${formatTokens(m5)}` : null,
-    h1 != null ? `1h ${formatTokens(h1)}` : null,
+    m5 != null ? t('panel.usage.cache5m', { tokens: formatTokens(m5) }) : null,
+    h1 != null ? t('panel.usage.cache1h', { tokens: formatTokens(h1) }) : null,
   ]
     .filter((p): p is string => p != null)
     .join(' + ')
@@ -97,6 +102,7 @@ function cacheTooltip(
 }
 
 function WindowMeter({ label, window }: { label: string; window: UsageRateLimitWindow | null | undefined }) {
+  const t = useT('settingsPanel')
   // A window can be present-but-null (unknown on the backend) — render a
   // muted "unknown" row rather than hiding it, so users know the window exists.
   const util =
@@ -115,13 +121,17 @@ function WindowMeter({ label, window }: { label: string; window: UsageRateLimitW
       <div className="usage-window-head">
         <span className="usage-window-label">{label}</span>
         <span className={`usage-window-pct usage-window-pct-${level}`}>
-          {util != null ? `${util}%` : 'unknown'}
+          {util != null ? `${util}%` : t('panel.usage.unknown')}
         </span>
       </div>
       <div className="usage-meter-track" aria-hidden>
         <div className={`usage-meter-fill usage-meter-fill-${level}`} style={{ transform: `scaleX(${Math.min(Math.max(util ?? 0, 0), 100) / 100})` }} />
       </div>
-      {resetsText && <div className="usage-window-resets">resets {resetsText}</div>}
+      {resetsText && (
+        <div className="usage-window-resets">
+          {t('panel.usage.resets', { time: resetsText })}
+        </div>
+      )}
     </div>
   )
 }
@@ -136,6 +146,7 @@ export const UsagePanel = memo(function UsagePanel({
   onRefresh,
   available,
 }: Props) {
+  const t = useT('settingsPanel')
   // Refetch whenever the panel mounts with a session id (the panel is
   // unmounted when closed, so open == mount == fresh data). Sessions that
   // aren't running (dormant / terminated) can't serve /usage (a live-Query
@@ -165,7 +176,8 @@ export const UsagePanel = memo(function UsagePanel({
   const wallDur = typeof totals?.total_duration_ms === 'number' ? formatElapsed(totals.total_duration_ms) : null
   const added = fmtNum(totals?.total_lines_added)
   const removed = fmtNum(totals?.total_lines_removed)
-  const subLabel = data?.subscription_type ? SUBSCRIPTION_LABELS[data.subscription_type] ?? data.subscription_type : null
+  const subKey = data?.subscription_type ? SUBSCRIPTION_KEYS[data.subscription_type] : undefined
+  const subLabel = subKey ? t(subKey) : data?.subscription_type ?? null
   const rateLimits = data?.rate_limits
   const modelEntries = Object.entries(totals?.model_usage ?? {}) as [string, Record<string, unknown>][]
   const extra = rateLimits?.extra_usage
@@ -173,24 +185,27 @@ export const UsagePanel = memo(function UsagePanel({
   // Account rows — every value is already narrowed server-side, so anything
   // present is displayable. Rows render only when their value exists; a
   // third-party / gateway session typically shows just the backend row.
-  const accountSub = account?.subscriptionType
-    ? SUBSCRIPTION_LABELS[account.subscriptionType] ?? account.subscriptionType
-    : null
+  const accountSubKey = account?.subscriptionType
+    ? SUBSCRIPTION_KEYS[account.subscriptionType]
+    : undefined
+  const accountSub = accountSubKey ? t(accountSubKey) : account?.subscriptionType ?? null
   const accountRows: { label: string; value: string; title?: string }[] = []
-  if (account?.email) accountRows.push({ label: 'email', value: account.email })
-  if (account?.organization) accountRows.push({ label: 'org', value: account.organization })
-  if (accountSub) accountRows.push({ label: 'plan', value: accountSub })
+  if (account?.email) accountRows.push({ label: t('panel.usage.account.email'), value: account.email })
+  if (account?.organization) {
+    accountRows.push({ label: t('panel.usage.account.org'), value: account.organization })
+  }
+  if (accountSub) accountRows.push({ label: t('panel.usage.account.plan'), value: accountSub })
   if (account?.apiProvider) {
     const authBits = [account.tokenSource, account.apiKeySource].filter(Boolean).join(' · ')
     accountRows.push({
-      label: 'auth',
-      value: ACCOUNT_PROVIDER_LABELS[account.apiProvider],
+      label: t('panel.usage.account.auth'),
+      value: t(ACCOUNT_PROVIDER_LABEL_KEYS[account.apiProvider]),
       title: authBits || undefined,
     })
   } else if (account?.tokenSource || account?.apiKeySource) {
     // No known provider enum, but a source is reported — still useful.
     accountRows.push({
-      label: 'auth',
+      label: t('panel.usage.account.auth'),
       value: [account.tokenSource, account.apiKeySource].filter(Boolean).join(' · '),
     })
   }
@@ -198,7 +213,7 @@ export const UsagePanel = memo(function UsagePanel({
   const content = (
     <>
       {!available && !data ? (
-        <p className="usage-muted">Usage data is only available for live sessions.</p>
+        <p className="usage-muted">{t('panel.usage.onlyLive')}</p>
       ) : (
         <>
           {/* Only offer a retry when /usage can actually be served — a
@@ -208,14 +223,14 @@ export const UsagePanel = memo(function UsagePanel({
             <div className="usage-error">
               <p>{error}</p>
               <button className="usage-action" onClick={onRefresh}>
-                Try again
+                {t('panel.usage.tryAgain')}
               </button>
             </div>
           )}
 
           {!error && !data && (
             <div className="usage-empty">
-              <p>{loading ? 'Loading usage…' : 'No usage data yet.'}</p>
+              <p>{loading ? t('panel.usage.loading') : t('panel.usage.none')}</p>
             </div>
           )}
 
@@ -223,12 +238,12 @@ export const UsagePanel = memo(function UsagePanel({
               note — never an empty section, never rows it can't serve. */}
           {accountInfoSupported === false ? (
             <section className="usage-section usage-account">
-              <h3 className="usage-section-title">Account</h3>
+              <h3 className="usage-section-title">{t('panel.usage.account')}</h3>
               <LockedFeatureNotice />
             </section>
           ) : accountRows.length > 0 && (
             <section className="usage-section usage-account">
-              <h3 className="usage-section-title">Account</h3>
+              <h3 className="usage-section-title">{t('panel.usage.account')}</h3>
               <div className="usage-account-rows">
                 {accountRows.map((row) => (
                   <HoverHint
@@ -251,27 +266,25 @@ export const UsagePanel = memo(function UsagePanel({
             <>
               <section className="usage-section">
                 <div className="usage-cost-row">
-                  <HoverHint label="This provider does not report cost" side="top" disabled={costAvailable}>
+                  <HoverHint label={t('panel.usage.costUnavailable')} side="top" disabled={costAvailable}>
                   <span className="usage-cost">{animatedCost}</span>
                 </HoverHint>
-                  <span className="usage-cost-caption">session total</span>
+                  <span className="usage-cost-caption">{t('panel.usage.sessionTotal')}</span>
                 </div>
                 <div className="usage-totals">
                   {wallDur && (
-                    <HoverHint label="Wall-clock session duration" side="top">
-                      <span>{wallDur} total</span>
+                    <HoverHint label={t('panel.usage.wallDuration')} side="top">
+                      <span>{t('panel.usage.total', { duration: wallDur })}</span>
                     </HoverHint>
                   )}
                   {apiDur && (
-                    <HoverHint label="Time spent on API calls" side="top">
-                      <span>{apiDur} api</span>
+                    <HoverHint label={t('panel.usage.apiDurationHint')} side="top">
+                      <span>{t('panel.usage.api', { duration: apiDur })}</span>
                     </HoverHint>
                   )}
                   {added != null && removed != null && (
-                    <HoverHint label="Lines added / removed this session" side="top">
-                      <span>
-                        +{added} −{removed} lines
-                      </span>
+                    <HoverHint label={t('panel.usage.linesHint')} side="top">
+                      <span>{t('panel.usage.lines', { added, removed })}</span>
                     </HoverHint>
                   )}
                 </div>
@@ -279,18 +292,18 @@ export const UsagePanel = memo(function UsagePanel({
 
               {modelEntries.length > 0 && (
                 <section className="usage-section">
-                  <h3 className="usage-section-title">By model</h3>
+                  <h3 className="usage-section-title">{t('panel.usage.byModel')}</h3>
                   <table className="usage-model-table">
                     <thead>
                       <tr>
-                        <th>model</th>
-                        <th>in</th>
-                        <th>out</th>
-                        <HoverHint label="thinking tokens (subset of out)" side="top">
-                          <th>think</th>
+                        <th>{t('panel.usage.col.model')}</th>
+                        <th>{t('panel.usage.col.in')}</th>
+                        <th>{t('panel.usage.col.out')}</th>
+                        <HoverHint label={t('panel.usage.thinkHint')} side="top">
+                          <th>{t('panel.usage.col.think')}</th>
                         </HoverHint>
-                        <th>cache</th>
-                        <th>cost</th>
+                        <th>{t('panel.usage.col.cache')}</th>
+                        <th>{t('panel.usage.col.cost')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -307,7 +320,7 @@ export const UsagePanel = memo(function UsagePanel({
                         const cache5m = get('cacheCreationEphemeral5mInputTokens')
                         const cache1h = get('cacheCreationEphemeral1hInputTokens')
                         const cacheTok = (cacheRead ?? 0) + (cacheWrite ?? 0)
-                        const cacheTitle = cacheTooltip(cacheRead, cacheWrite, cache5m, cache1h)
+                        const cacheTitle = cacheTooltip(cacheRead, cacheWrite, cache5m, cache1h, t)
                         const mCost = fmtCost(m.costUSD)
                         return (
                           <tr key={model}>
@@ -334,24 +347,30 @@ export const UsagePanel = memo(function UsagePanel({
               )}
 
               <section className="usage-section">
-                <h3 className="usage-section-title">Plan rate limits</h3>
+                <h3 className="usage-section-title">{t('panel.usage.planLimits')}</h3>
                 {data.rate_limits_available ? (
                   <>
                     {USAGE_WINDOW_KEYS.map((key) => (
-                      <WindowMeter key={key} label={USAGE_WINDOW_LABELS[key]} window={rateLimits?.[key]} />
+                      <WindowMeter key={key} label={t(USAGE_WINDOW_LABEL_KEYS[key])} window={rateLimits?.[key]} />
                     ))}
                     {extra && (extra.is_enabled ?? true) && (
                       <div className="usage-extra">
-                        extra usage: {fmtNum(extra.used_credits) ?? '—'} /{' '}
-                        {fmtNum(extra.monthly_limit) ?? '—'} {extra.currency ?? ''}
-                        {typeof extra.utilization === 'number' && ` (${Math.round(extra.utilization)}%)`}
+                        {t('panel.usage.extraUsage', {
+                          used: fmtNum(extra.used_credits) ?? '—',
+                          limit: fmtNum(extra.monthly_limit) ?? '—',
+                          currency: extra.currency ?? '',
+                        })}
+                        {typeof extra.utilization === 'number' && (
+                          <>
+                            {' '}
+                            {t('panel.usage.extraPct', { pct: Math.round(extra.utilization) })}
+                          </>
+                        )}
                       </div>
                     )}
                   </>
                 ) : (
-                  <p className="usage-muted">
-                    Plan rate limits are not available for API-key / third-party sessions.
-                  </p>
+                  <p className="usage-muted">{t('panel.usage.planUnavailable')}</p>
                 )}
               </section>
             </>
@@ -365,7 +384,7 @@ export const UsagePanel = memo(function UsagePanel({
     <div className="settings-stack">
       <div className="settings-tab-head">
         <span className="settings-section-head-title">
-          <h4>Session usage</h4>
+          <h4>{t('panel.usage.title')}</h4>
           {subLabel && <span className="usage-sub-badge">{subLabel}</span>}
         </span>
         <span className="settings-section-head-actions">
@@ -373,9 +392,9 @@ export const UsagePanel = memo(function UsagePanel({
             className="btn btn-sm"
             onClick={onRefresh}
             disabled={loading || !available}
-            aria-label="Refresh usage"
+            aria-label={t('panel.usage.refreshAria')}
           >
-            {loading ? <IconLoader size={12} className="settings-card-spin" /> : 'Refresh'}
+            {loading ? <IconLoader size={12} className="settings-card-spin" /> : t('panel.usage.refresh')}
           </button>
         </span>
       </div>

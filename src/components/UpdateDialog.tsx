@@ -74,7 +74,7 @@ export function UpdateDialog({ open, mode, info, updating, onUpdate, onClose, on
   const deprecationMsg =
     typeof info.deprecated === 'string'
       ? info.deprecated
-      : 'This version has been deprecated by the maintainer.'
+      : tRuntime('update.deprecatedMessage')
   // Upgrade controls only when there's a strictly newer version to go to —
   // mirrors UpdateBanner's old `latest && latest !== current` gate (a bare
   // inequality would also fire on a downgrade; isVersionNewer is the same
@@ -106,8 +106,8 @@ export function UpdateDialog({ open, mode, info, updating, onUpdate, onClose, on
 
   const headerTitle =
     mode === 'deprecation'
-      ? `Version ${info.current} is deprecated`
-      : `What's new in ${notesVersion}`
+      ? tRuntime('update.deprecatedTitle', { current: info.current })
+      : tRuntime('update.dialog.whatsNew', { version: notesVersion })
 
   // The empty state, decided in one place: an empty list means different things
   // per mode — in `current` mode "this version was never given a Release"
@@ -117,15 +117,15 @@ export function UpdateDialog({ open, mode, info, updating, onUpdate, onClose, on
   const empty = loading || releases?.length
     ? null
     : error
-      ? { text: `Release notes are unavailable right now (${error}).`, href: null }
+      ? { text: tRuntime('update.dialog.unavailableWithError', { error }), href: null }
       : isCurrent
         ? {
-            text: 'This version has no release notes.',
+            text: tRuntime('update.dialog.noNotes'),
             // The server-derived repo — the same slug these notes came from, so
             // the link can't point at a different project than the data.
             href: info.repoUrl ? `${info.repoUrl}/releases` : null,
           }
-        : { text: 'Release notes are unavailable right now.', href: null }
+        : { text: tRuntime('update.dialog.notesUnavailable'), href: null }
 
   // The body grows from the loading hint to the rendered releases (or the empty
   // state); tween its height instead of jumping. The measure caps at the card
@@ -167,7 +167,7 @@ export function UpdateDialog({ open, mode, info, updating, onUpdate, onClose, on
           {mode === 'deprecation' && <IconAlertTriangle size={16} aria-hidden />}
           {headerTitle}
         </h3>
-        <button type="button" className="btn btn-icon" onClick={onClose} aria-label="Close">
+        <button type="button" className="btn btn-icon" onClick={onClose} aria-label={tRuntime('action.close')}>
           <IconX size={16} />
         </button>
       </div>
@@ -181,7 +181,9 @@ export function UpdateDialog({ open, mode, info, updating, onUpdate, onClose, on
           </div>
         )}
 
-        {loading && <div className="update-dialog-loading">Loading release notes...</div>}
+        {loading && (
+          <div className="update-dialog-loading">{tRuntime('update.dialog.loading')}</div>
+        )}
 
         {empty && (
           <p className="update-dialog-empty">
@@ -195,7 +197,7 @@ export function UpdateDialog({ open, mode, info, updating, onUpdate, onClose, on
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Browse all releases on GitHub
+                  {tRuntime('update.dialog.browseReleases')}
                 </a>
               </>
             )}
@@ -241,16 +243,16 @@ export function UpdateDialog({ open, mode, info, updating, onUpdate, onClose, on
                 onClick={() => void runUpdate()}
                 disabled={updating}
               >
-                {updating ? 'Updating...' : 'Update now'}
+                {updating ? tRuntime('update.dialog.updating') : tRuntime('update.dialog.updateNow')}
               </button>
             )}
-            <button type="button" className="btn" onClick={copyCommand} title="Copy upgrade command">
+            <button type="button" className="btn" onClick={copyCommand} title={tRuntime('update.dialog.copyCommandTitle')}>
               {copied ? (
                 <>
-                  <IconCheck size={12} aria-hidden /> Copied
+                  <IconCheck size={12} aria-hidden /> {tRuntime('update.dialog.copied')}
                 </>
               ) : (
-                'Copy command'
+                tRuntime('update.dialog.copyCommand')
               )}
             </button>
             <code className="update-dialog-cmd">
@@ -262,11 +264,13 @@ export function UpdateDialog({ open, mode, info, updating, onUpdate, onClose, on
         {updateError && <span className="update-dialog-error">{updateError}</span>}
         {!isCurrent && onSkip && (
           <button type="button" className="btn" onClick={onSkip}>
-            Skip this version
+            {tRuntime('update.skipVersion')}
           </button>
         )}
         <button type="button" className="btn" onClick={onClose}>
-          {isCurrent ? 'Close' : 'Later'}
+          {isCurrent
+            ? tRuntime('action.close')
+            : tRuntime('update.dialog.later')}
         </button>
       </div>
     </Overlay>

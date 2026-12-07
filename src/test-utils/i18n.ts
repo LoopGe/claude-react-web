@@ -16,3 +16,7 @@ export const runtimeT = Object.assign(bindT('en', 'runtime'), {
 export const commonT = Object.assign(bindT('en', 'common'), {
   plural: bindTPlural('en', 'common'),
 }) as TFunction<'common'>
+
+export const settingsT = Object.assign(bindT('en', 'settings'), {
+  plural: bindTPlural('en', 'settings'),
+}) as TFunction<'settings'>

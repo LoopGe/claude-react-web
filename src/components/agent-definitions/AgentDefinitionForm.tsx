@@ -182,17 +182,20 @@ function buildData(f: FormState): Record<string, unknown> {
 
 function TagInput({
   label,
+  placeholder,
   value,
   onChange,
 }: {
   label: string
+  placeholder: string
   value: string[]
   onChange: (v: string[]) => void
 }) {
+  const t = useT('settingsPanel')
   const [draft, setDraft] = useState('')
   const add = () => {
-    const t = draft.trim()
-    if (t && !value.includes(t)) onChange([...value, t])
+    const next = draft.trim()
+    if (next && !value.includes(next)) onChange([...value, next])
     setDraft('')
   }
   return (
@@ -201,7 +204,7 @@ function TagInput({
       <input
         type="text"
         value={draft}
-        placeholder={`Type ${label.toLowerCase()} and press Enter`}
+        placeholder={placeholder}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
@@ -213,14 +216,14 @@ function TagInput({
       />
       {value.length > 0 && (
         <div className="agent-def-tags">
-          {value.map((t) => (
-            <span key={t} className="tag">
-              {t}
+          {value.map((tag) => (
+            <span key={tag} className="tag">
+              {tag}
               <button
                 type="button"
                 className="tag-remove"
-                aria-label={`Remove ${t}`}
-                onClick={() => onChange(value.filter((x) => x !== t))}
+                aria-label={t('panel.agents.tag.remove', { tag })}
+                onClick={() => onChange(value.filter((x) => x !== tag))}
               >
                 ×
               </button>
@@ -239,7 +242,7 @@ export interface AgentDefinitionFormProps {
 }
 
 export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinitionFormProps) {
-  const t = useT('common')
+  const t = useT('settingsPanel')
   const editing = initial !== undefined
   const [form, setForm] = useState<FormState>(() => (initial ? fromDef(initial) : emptyForm()))
   const [error, setError] = useState<string | null>(null)
@@ -282,13 +285,17 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
   return (
     <div className="agent-def-form">
       <div className="settings-section-head">
-        <h4>{editing ? `Edit ${initial.name}` : 'New agent'}</h4>
+        <h4>
+          {editing
+            ? t('panel.agents.editTitle', { name: initial.name })
+            : t('panel.agents.newTitle')}
+        </h4>
         <div className="settings-section-head-actions">
           <button className="btn btn-sm" onClick={onCancel} disabled={saving}>
-            Cancel
+            {t('action.cancel')}
           </button>
           <button className="btn btn-sm btn-primary" onClick={handleSubmit} disabled={saving}>
-            {editing ? 'Save' : 'Create'}
+            {editing ? t('panel.agents.save') : t('panel.agents.create')}
           </button>
         </div>
       </div>
@@ -296,9 +303,9 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
       {error && <div className="settings-card-error">{error}</div>}
 
       <fieldset className="settings-section">
-        <legend>Basic</legend>
+        <legend>{t('panel.agents.basic')}</legend>
         <label className="settings-field">
-          <span>Name</span>
+          <span>{t('panel.agents.name')}</span>
           <input
             type="text"
             value={form.name}
@@ -307,7 +314,7 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
           />
         </label>
         <label className="settings-field">
-          <span>Description</span>
+          <span>{t('panel.agents.description')}</span>
           <input
             type="text"
             value={form.description}
@@ -315,7 +322,7 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
           />
         </label>
         <label className="settings-field">
-          <span>Prompt</span>
+          <span>{t('panel.agents.prompt')}</span>
           <textarea
             rows={5}
             value={form.prompt}
@@ -325,18 +332,38 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
       </fieldset>
 
       <fieldset className="settings-section">
-        <legend>Tools &amp; Capabilities</legend>
-        <TagInput label="Tools" value={form.tools} onChange={(v) => set('tools', v)} />
-        <TagInput label="Disallowed tools" value={form.disallowedTools} onChange={(v) => set('disallowedTools', v)} />
-        <TagInput label="MCP servers" value={form.mcpServers} onChange={(v) => set('mcpServers', v)} />
-        <TagInput label="Skills" value={form.skills} onChange={(v) => set('skills', v)} />
+        <legend>{t('panel.agents.toolsCapabilities')}</legend>
+        <TagInput
+          label={t('panel.agents.tools')}
+          placeholder={t('panel.agents.tag.placeholder.tools')}
+          value={form.tools}
+          onChange={(v) => set('tools', v)}
+        />
+        <TagInput
+          label={t('panel.agents.disallowedTools')}
+          placeholder={t('panel.agents.tag.placeholder.disallowedTools')}
+          value={form.disallowedTools}
+          onChange={(v) => set('disallowedTools', v)}
+        />
+        <TagInput
+          label={t('panel.agents.mcpServers')}
+          placeholder={t('panel.agents.tag.placeholder.mcpServers')}
+          value={form.mcpServers}
+          onChange={(v) => set('mcpServers', v)}
+        />
+        <TagInput
+          label={t('panel.agents.skills')}
+          placeholder={t('panel.agents.tag.placeholder.skills')}
+          value={form.skills}
+          onChange={(v) => set('skills', v)}
+        />
         <label className="settings-field">
-          <span>Model</span>
+          <span>{t('panel.agents.model')}</span>
           <input type="text" value={form.model} onChange={(e) => set('model', e.target.value)} />
         </label>
         {typeof form.effort === 'number' ? (
           <label className="settings-field">
-            <span>Effort</span>
+            <span>{t('panel.agents.effort')}</span>
             <input
               type="number"
               step="any"
@@ -346,9 +373,9 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
           </label>
         ) : (
           <label className="settings-field">
-            <span>Effort</span>
+            <span>{t('panel.agents.effort')}</span>
             <select value={form.effort} onChange={(e) => set('effort', e.target.value)}>
-              <option value="">Default</option>
+              <option value="">{t('panel.agents.default')}</option>
               {EFFORT_OPTIONS.map((o) => (
                 <option key={o} value={o}>{o}</option>
               ))}
@@ -356,9 +383,9 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
           </label>
         )}
         <label className="settings-field">
-          <span>Permission mode</span>
+          <span>{t('panel.agents.permissionMode')}</span>
           <select value={form.permissionMode} onChange={(e) => set('permissionMode', e.target.value)}>
-            <option value="">Default (inherit)</option>
+            <option value="">{t('panel.agents.permissionInherit')}</option>
             {PERMISSION_PRESETS.map((preset) => (
               <option key={preset.id} value={preset.mode}>{t(preset.labelKey)}</option>
             ))}
@@ -367,9 +394,9 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
       </fieldset>
 
       <fieldset className="settings-section">
-        <legend>Runtime</legend>
+        <legend>{t('panel.agents.runtime')}</legend>
         <label className="settings-field">
-          <span>Max turns</span>
+          <span>{t('panel.agents.maxTurns')}</span>
           <input
             type="number"
             min={1}
@@ -378,7 +405,7 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
           />
         </label>
         <label className="settings-field settings-field-inline">
-          <span>Background</span>
+          <span>{t('panel.agents.background')}</span>
           <input
             type="checkbox"
             checked={form.background}
@@ -386,8 +413,8 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
           />
         </label>
         <label className="settings-field settings-field-inline">
-          <span title="Run this subagent without user, project and local CLAUDE.md files; managed policy files still load.">
-            Omit CLAUDE.md
+          <span title={t('panel.agents.omitClaudeMdHint')}>
+            {t('panel.agents.omitClaudeMd')}
           </span>
           <input
             type="checkbox"
@@ -396,32 +423,32 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
           />
         </label>
         <label className="settings-field">
-          <span>Memory</span>
+          <span>{t('panel.agents.memory')}</span>
           <select value={form.memory} onChange={(e) => set('memory', e.target.value)}>
-            <option value="">Default</option>
+            <option value="">{t('panel.agents.default')}</option>
             {MEMORY_OPTIONS.map((o) => (
               <option key={o} value={o}>{o}</option>
             ))}
           </select>
         </label>
         <label className="settings-field">
-          <span>Initial message</span>
+          <span>{t('panel.agents.initialMessage')}</span>
           <textarea rows={3} value={form.initialPrompt} onChange={(e) => set('initialPrompt', e.target.value)} />
         </label>
       </fieldset>
 
       <details className="settings-section">
-        <summary>Advanced</summary>
+        <summary>{t('panel.agents.advanced')}</summary>
         <label className="settings-field">
-          <span>Observer</span>
+          <span>{t('panel.agents.observer')}</span>
           <input type="text" value={form.observer} onChange={(e) => set('observer', e.target.value)} />
         </label>
         <label className="settings-field">
-          <span>Observer message</span>
+          <span>{t('panel.agents.observerMessage')}</span>
           <input type="text" value={form.observerMessage} onChange={(e) => set('observerMessage', e.target.value)} />
         </label>
         <label className="settings-field">
-          <span>Critical system reminder (experimental)</span>
+          <span>{t('panel.agents.criticalReminder')}</span>
           <textarea
             rows={3}
             value={form.criticalSystemReminder_EXPERIMENTAL}
@@ -429,8 +456,8 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
           />
         </label>
         <label className="settings-field">
-          <span title="Hooks run only while this subagent is active. Native provider only — the Claude CLI programmatic agent schema has no hooks slot, so this field is ignored there.">
-            Hooks (native only)
+          <span title={t('panel.agents.hooksHint')}>
+            {t('panel.agents.hooks')}
           </span>
           <textarea
             rows={8}

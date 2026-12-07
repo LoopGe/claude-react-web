@@ -2,12 +2,14 @@ import { useState } from 'react'
 import { useDiagnostics } from '../hooks/useDiagnostics'
 import { SettingsRow } from './SettingsRow'
 import { Skeleton } from './Skeleton'
+import { useT } from '../i18n/useT'
 import { formatError } from '../utils/format-error'
 
 /** Lines shown in the Diagnostics tab — full context for deep inspection. */
 const STDERR_PANEL_LINES = 100
 
 export function DiagnosticsPanel({ sessionId }: { sessionId: string }) {
+  const t = useT('settingsPanel')
   const { data, loading, error, refresh, setCliDebug } = useDiagnostics(sessionId)
   const [saving, setSaving] = useState(false)
   const [mutationError, setMutationError] = useState<string | null>(null)
@@ -28,7 +30,7 @@ export function DiagnosticsPanel({ sessionId }: { sessionId: string }) {
     return (
       <div className="settings-stack">
         <div>
-          <span className="settings-note">Loading diagnostics…</span>
+          <span className="settings-note">{t('panel.diag.loading')}</span>
           <Skeleton rows={2} />
         </div>
       </div>
@@ -47,19 +49,21 @@ export function DiagnosticsPanel({ sessionId }: { sessionId: string }) {
   return (
     <div className="settings-stack">
       <div className="settings-tab-head">
-        <h4>Diagnostics</h4>
-        <button className="btn btn-sm" onClick={() => void refresh()}>Refresh</button>
+        <h4>{t('panel.diag.title')}</h4>
+        <button className="btn btn-sm" onClick={() => void refresh()}>
+          {t('panel.diag.refresh')}
+        </button>
       </div>
 
       <section className="settings-group">
           <div className="settings-group-head">
-            <h4>CLI debugging</h4>
-            <span className="settings-group-desc">Verbose logging from the CLI subprocess backing this session.</span>
+            <h4>{t('panel.diag.cliDebugging')}</h4>
+            <span className="settings-group-desc">{t('panel.diag.cliDebuggingDesc')}</span>
           </div>
           <SettingsRow
             stack
-            title="CLI debug logging"
-            hint={<>Toggles debug output for this session. Applies on the next session start.</>}
+            title={t('panel.diag.cliDebugLogging')}
+            hint={t('panel.diag.cliDebugHint')}
           >
             <select
               className="select"
@@ -69,21 +73,29 @@ export function DiagnosticsPanel({ sessionId }: { sessionId: string }) {
                 void choose(v === '' ? null : v === 'on')
               }}
               disabled={saving}>
-              <option value="">Global ({data?.cliDebug.global ? 'on' : 'off'})</option>
-              <option value="on">On</option>
-              <option value="off">Off</option>
+              <option value="">
+                {t('panel.diag.global', {
+                  state: data?.cliDebug.global ? t('panel.diag.stateOn') : t('panel.diag.stateOff'),
+                })}
+              </option>
+              <option value="on">{t('panel.diag.on')}</option>
+              <option value="off">{t('panel.diag.off')}</option>
             </select>
           </SettingsRow>
         </section>
 
         <section className="settings-group">
           <div className="settings-group-head">
-            <h4>Process output</h4>
-            <span className="settings-group-desc">Live stderr recently captured from the CLI subprocess.</span>
+            <h4>{t('panel.diag.processOutput')}</h4>
+            <span className="settings-group-desc">{t('panel.diag.processOutputDesc')}</span>
           </div>
-          <SettingsRow stack title="stderr tail" hint={`${stderrLines.length} lines captured`}>
+          <SettingsRow
+            stack
+            title={t('panel.diag.stderrTail')}
+            hint={t.plural('panel.diag.linesCaptured', stderrLines.length)}
+          >
             <pre className="diag-stderr">
-              {stderrLines.slice(-STDERR_PANEL_LINES).join('\n') || '(no stderr yet)'}
+              {stderrLines.slice(-STDERR_PANEL_LINES).join('\n') || t('panel.diag.noStderr')}
             </pre>
           </SettingsRow>
         </section>
@@ -91,12 +103,15 @@ export function DiagnosticsPanel({ sessionId }: { sessionId: string }) {
         {data?.debugLog.exists && (
           <section className="settings-group">
             <div className="settings-group-head">
-              <h4>Debug log</h4>
-              <span className="settings-group-desc">On-disk log file written for this session.</span>
+              <h4>{t('panel.diag.debugLog')}</h4>
+              <span className="settings-group-desc">{t('panel.diag.debugLogDesc')}</span>
             </div>
-            <SettingsRow stack title="Log path">
+            <SettingsRow stack title={t('panel.diag.logPath')}>
               <code className="settings-note">{data.debugLog.path}</code>
-              <span className="settings-note"> ({data.debugLog.size} bytes)</span>
+              <span className="settings-note">
+                {' '}
+                {t('panel.diag.bytes', { n: data.debugLog.size ?? '—' })}
+              </span>
             </SettingsRow>
           </section>
         )}

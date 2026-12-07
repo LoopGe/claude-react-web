@@ -11,6 +11,7 @@ import { memo, useEffect, useRef } from 'react'
 import type { CSSProperties } from 'react'
 import { ACCENT_COLORS, isPresetAccent } from '../theme'
 import { useRecentColors } from '../hooks/useRecentColors'
+import { useT } from '../i18n/useT'
 import { HoverHint } from './HoverHint'
 
 // --- Custom-colour swatch ---------------------------------------------------
@@ -28,6 +29,7 @@ interface CustomColorSwatchProps {
  *  is highlighted) in the Recent row below rather than filling this cell,
  *  so a colour never appears twice. */
 function CustomColorSwatch({ onChange, onCommitColor }: CustomColorSwatchProps) {
+  const t = useT('settings')
   const inputRef = useRef<HTMLInputElement>(null)
   // React's onChange on <input type="color"> maps to the continuous `input`
   // event (good for live preview). The discrete commit — the OS picker
@@ -43,11 +45,11 @@ function CustomColorSwatch({ onChange, onCommitColor }: CustomColorSwatchProps) 
   }, [onCommitColor])
 
   return (
-    <HoverHint label="Add a custom colour" side="top">
+    <HoverHint label={t('appearance.accent.addCustom')} side="top">
       <label
         className="accent-swatch accent-swatch-custom"
         style={{ '--swatch': 'transparent', '--swatch-strong': 'var(--fg)' } as CSSProperties}
-        aria-label="Add a custom colour"
+        aria-label={t('appearance.accent.addCustom')}
       >
         <input
           ref={inputRef}
@@ -78,6 +80,7 @@ export const AccentSwatchGrid = memo(function AccentSwatchGrid({
   allowDefault,
   ariaLabel,
 }: AccentSwatchGridProps) {
+  const t = useT('settings')
   const { recents, addRecent } = useRecentColors()
   const isCustom = value != null && !isPresetAccent(value)
   const activeCustom = isCustom ? (value as string).toLowerCase() : undefined
@@ -93,19 +96,19 @@ export const AccentSwatchGrid = memo(function AccentSwatchGrid({
   return (
     <div className="accent-picker" role="radiogroup" aria-label={ariaLabel}>
       {allowDefault && (
-        <HoverHint label="Use global accent" side="top">
+        <HoverHint label={t('appearance.accent.useGlobal')} side="top">
         <button
           type="button"
           className={`accent-swatch accent-swatch-default${value === undefined ? ' active' : ''}`}
           onClick={() => onChange(undefined)}
           role="radio"
           aria-checked={value === undefined}
-          aria-label="Use global accent"
+          aria-label={t('appearance.accent.useGlobal')}
         />
       </HoverHint>
       )}
       {ACCENT_COLORS.map((c) => (
-        <HoverHint key={c.accent} label={c.name} side="top">
+        <HoverHint key={c.accent} label={t(c.nameKey)} side="top">
           <button
             type="button"
             className={`accent-swatch${value === c.accent ? ' active' : ''}`}
@@ -113,7 +116,7 @@ export const AccentSwatchGrid = memo(function AccentSwatchGrid({
             onClick={() => onChange(c.accent)}
             role="radio"
             aria-checked={value === c.accent}
-            aria-label={c.name}
+            aria-label={t(c.nameKey)}
           />
         </HoverHint>
       ))}
@@ -122,7 +125,7 @@ export const AccentSwatchGrid = memo(function AccentSwatchGrid({
       {displayRecents.length > 0 && (
         <>
           <div className="accent-picker-divider" role="presentation">
-            <span className="accent-picker-label">Recent</span>
+            <span className="accent-picker-label">{t('appearance.accent.recent')}</span>
           </div>
           {displayRecents.map((hex) => {
             const active = activeCustom === hex.toLowerCase()
@@ -138,7 +141,7 @@ export const AccentSwatchGrid = memo(function AccentSwatchGrid({
                 }}
                 role="radio"
                 aria-checked={active}
-                aria-label={`Recent colour ${hex}`}
+                aria-label={t('appearance.accent.recentColour', { hex })}
               />
             </HoverHint>
             )

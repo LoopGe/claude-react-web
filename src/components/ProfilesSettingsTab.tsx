@@ -689,7 +689,9 @@ function ProfileCard({
     return (
       <DragGhost>
         <div className={`settings-model-row${idx === 0 ? ' default' : ''}`}>
-          <span className="settings-model-rank">{idx === 0 ? 'Default' : idx + 1}</span>
+          <span className="settings-model-rank">
+            {idx === 0 ? t('profiles.defaultBadge') : idx + 1}
+          </span>
           <code className="settings-model-id">{modelList[idx].id}</code>
         </div>
       </DragGhost>

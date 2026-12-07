@@ -8,6 +8,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { getMaxUploadBytes } from '../hooks/config-store'
+import { useT } from '../i18n/useT'
+import type { SettingsKey } from '../../shared/i18n/dictionaries/en/settings'
 import { formatBytes } from '../utils/format'
 import {
   BACKGROUND_OPACITY_MIN,
@@ -34,28 +36,32 @@ type PickerMode = 'none' | BackgroundMedia
 /** Per-media copy and file-picker limits. One table so a media's URL label,
  *  button text and accepted types cannot drift apart. */
 const MEDIA_UI: Record<BackgroundMedia, {
-  radio: string
+  radioKey: SettingsKey
+  /** Bare name for slot-filling: "the image background". */
+  nameKey: SettingsKey
   /** With its article, for sentences: "an image", "a video". */
-  noun: string
-  urlLabel: string
+  nounKey: SettingsKey
+  urlLabelKey: SettingsKey
   placeholder: string
-  uploadLabel: string
+  uploadKey: SettingsKey
   accept: string
 }> = {
   image: {
-    radio: 'Image',
-    noun: 'an image',
-    urlLabel: 'Image URL',
+    radioKey: 'appearance.bg.image.radio',
+    nameKey: 'appearance.bg.image.name',
+    nounKey: 'appearance.bg.image.noun',
+    urlLabelKey: 'appearance.bg.image.urlLabel',
     placeholder: 'https://…',
-    uploadLabel: 'Upload image…',
+    uploadKey: 'appearance.bg.image.upload',
     accept: 'image/png,image/jpeg,image/webp',
   },
   video: {
-    radio: 'Video',
-    noun: 'a video',
-    urlLabel: 'Video URL',
+    radioKey: 'appearance.bg.video.radio',
+    nameKey: 'appearance.bg.video.name',
+    nounKey: 'appearance.bg.video.noun',
+    urlLabelKey: 'appearance.bg.video.urlLabel',
     placeholder: 'https://….mp4',
-    uploadLabel: 'Upload video…',
+    uploadKey: 'appearance.bg.video.upload',
     accept: 'video/mp4,video/webm',
   },
 }
@@ -66,6 +72,7 @@ interface Props {
 }
 
 export function BackgroundPicker({ setting, onChange }: Props) {
+  const t = useT('settings')
   // Internal mode state so the UI responds immediately to clicks even when
   // the parent hasn't re-rendered with the new setting prop yet.
   const [mode, setMode] = useState<PickerMode>(setting.pref.kind === 'custom' ? mediaOfPref(setting.pref) : 'none')
@@ -197,7 +204,7 @@ export function BackgroundPicker({ setting, onChange }: Props) {
     const next = urlText.trim()
     if (!next) {
       setApplied(false)
-      setError('Enter a URL first.')
+      setError(t('appearance.bg.enterUrl'))
       return
     }
     // selectCustom enforces srcMatchesMedia — the same rule the store
@@ -211,9 +218,15 @@ export function BackgroundPicker({ setting, onChange }: Props) {
     // guess at — and the accepted forms otherwise.
     if (!applied) {
       const named = mediaOfExtension(next)
-      setError(named && named !== media
-        ? `That is ${MEDIA_UI[named].noun} file. Pick ${ui.noun} URL, or switch to the ${named} background.`
-        : `Only an http(s) URL, or one of your own uploads, can be used as the ${media} background.`)
+      setError(
+        named && named !== media
+          ? t('appearance.bg.wrongMedia', {
+              actual: t(MEDIA_UI[named].nounKey),
+              expected: t(ui.nounKey),
+              target: t(MEDIA_UI[named].nameKey),
+            })
+          : t('appearance.bg.invalidUrl', { media: t(ui.nounKey) }),
+      )
     }
   }
 
@@ -222,7 +235,9 @@ export function BackgroundPicker({ setting, onChange }: Props) {
     const max = getMaxUploadBytes()
     if (file.size > max) {
       setApplied(false)
-      setError(`File too large (${formatBytes(file.size)}). Max ${formatBytes(max)}.`)
+      setError(
+        t('appearance.bg.tooLarge', { size: formatBytes(file.size), max: formatBytes(max) }),
+      )
       return
     }
     const form = new FormData()
@@ -230,7 +245,11 @@ export function BackgroundPicker({ setting, onChange }: Props) {
     try {
       const res = await fetch('/api/background/upload', { method: 'POST', body: form })
       const body = (await res.json().catch(() => ({}))) as { url?: string; error?: string }
-      if (!res.ok || !body.url) throw new Error(body.error || `upload failed (HTTP ${res.status})`)
+      if (!res.ok || !body.url) {
+        throw new Error(
+          body.error || t('appearance.bg.uploadFailed', { status: res.status }),
+        )
+      }
       // An upload takes seconds. If the user walked away from this media row
       // meanwhile — switched it off, or moved to the other radio — committing
       // now would turn a wallpaper they just dismissed back on. Nothing would
@@ -246,7 +265,7 @@ export function BackgroundPicker({ setting, onChange }: Props) {
       setApplied(applied)
       if (!applied) {
         deleteIfUploaded(body.url)
-        setError(`That file cannot be used as the ${media} background.`)
+        setError(t('appearance.bg.notUsable', { media: t(ui.nounKey) }))
       }
     } catch (e) {
       // Surface transiently; the picker remains usable.
@@ -266,7 +285,11 @@ export function BackgroundPicker({ setting, onChange }: Props) {
 
   return (
     <div className="appearance-bg">
-      <div className="appearance-mode-row" role="radiogroup" aria-label="Background">
+      <div
+        className="appearance-mode-row"
+        role="radiogroup"
+        aria-label={t('appearance.bg.aria')}
+      >
         <button
           type="button"
           className={`appearance-mode-btn${!isCustom ? ' active' : ''}`}
@@ -274,7 +297,7 @@ export function BackgroundPicker({ setting, onChange }: Props) {
           role="radio"
           aria-checked={!isCustom}
         >
-          <span>None</span>
+          <span>{t('appearance.bg.none')}</span>
         </button>
         {(['image', 'video'] as const).map((kind) => (
           <button
@@ -285,14 +308,16 @@ export function BackgroundPicker({ setting, onChange }: Props) {
             role="radio"
             aria-checked={mode === kind}
           >
-            <span>{MEDIA_UI[kind].radio}</span>
+            <span>{t(MEDIA_UI[kind].radioKey)}</span>
           </button>
         ))}
       </div>
 
       {isCustom && (
         <div className="appearance-bg-body">
-          <label className="appearance-bg-label" htmlFor="appearance-bg-url">{ui.urlLabel}</label>
+          <label className="appearance-bg-label" htmlFor="appearance-bg-url">
+            {t(ui.urlLabelKey)}
+          </label>
           <div className="appearance-bg-url-row">
             <input
               id="appearance-bg-url"
@@ -300,13 +325,15 @@ export function BackgroundPicker({ setting, onChange }: Props) {
               value={urlText}
               placeholder={ui.placeholder}
               onChange={(e) => { setUrlText(e.target.value); setApplied(false); setError(null) }}
-              aria-label={ui.urlLabel}
+              aria-label={t(ui.urlLabelKey)}
             />
-            <button type="button" className="btn" onClick={applyUrl}>Use URL</button>
+            <button type="button" className="btn" onClick={applyUrl}>
+              {t('appearance.bg.useUrl')}
+            </button>
           </div>
           <div className="appearance-bg-upload-row">
             <label className="btn">
-              {ui.uploadLabel}
+              {t(ui.uploadKey)}
               <input
                 type="file"
                 accept={ui.accept}
@@ -318,13 +345,17 @@ export function BackgroundPicker({ setting, onChange }: Props) {
                 }}
               />
             </label>
-            {applied && <span className="appearance-bg-hint">Applied</span>}
+            {applied && (
+              <span className="appearance-bg-hint">{t('appearance.bg.applied')}</span>
+            )}
           </div>
           {error && <p className="appearance-bg-error" role="alert">{error}</p>}
           {prefSrc && (
             <div className="appearance-bg-current">
               <span className="appearance-bg-hint">
-                {isBackgroundUpload(prefSrc) ? `Uploaded ${media}` : `Remote ${media}`}
+                {isBackgroundUpload(prefSrc)
+                  ? t('appearance.bg.uploaded', { media: t(ui.nounKey) })
+                  : t('appearance.bg.remote', { media: t(ui.radioKey) })}
               </span>
             </div>
           )}
@@ -335,7 +366,8 @@ export function BackgroundPicker({ setting, onChange }: Props) {
         <>
           <div className="appearance-bg-opacity">
             <label className="appearance-bg-label" htmlFor="appearance-bg-opacity">
-              Opacity <span className="appearance-bg-hint">{Math.round(setting.opacity * 100)}%</span>
+              {t('appearance.bg.opacity')}{' '}
+              <span className="appearance-bg-hint">{Math.round(setting.opacity * 100)}%</span>
             </label>
             <input
               id="appearance-bg-opacity"
@@ -351,7 +383,10 @@ export function BackgroundPicker({ setting, onChange }: Props) {
           </div>
           <div className="appearance-bg-blur">
             <label className="appearance-bg-label" htmlFor="appearance-bg-blur">
-              Blur <span className="appearance-bg-hint">{blurValue}px</span>
+              {t('appearance.bg.blur')}{' '}
+              <span className="appearance-bg-hint">
+                {t('appearance.bg.px', { n: blurValue })}
+              </span>
             </label>
             <input
               id="appearance-bg-blur"
@@ -367,7 +402,8 @@ export function BackgroundPicker({ setting, onChange }: Props) {
           </div>
           <div className="appearance-bg-surface">
             <label className="appearance-bg-label" htmlFor="appearance-bg-surface">
-              Content <span className="appearance-bg-hint">{Math.round(surfaceValue * 100)}%</span>
+              {t('appearance.bg.content')}{' '}
+              <span className="appearance-bg-hint">{Math.round(surfaceValue * 100)}%</span>
             </label>
             <input
               id="appearance-bg-surface"

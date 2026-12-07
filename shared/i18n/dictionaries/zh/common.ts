@@ -11,6 +11,11 @@ export const zh = {
   'action.copy': '复制',
   'action.copied': '已复制',
   'action.copiedConfirmation': '已复制',
+  'action.decrease': '减少{label}',
+  'action.increase': '增加{label}',
+  'action.edit': '编辑',
+  'action.moveUp': '上移',
+  'action.moveDown': '下移',
 
   'state.loading': '加载中…',
   'state.failed': '失败',

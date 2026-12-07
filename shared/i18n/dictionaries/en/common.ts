@@ -25,6 +25,11 @@ export const en = {
   'action.copy': 'Copy',
   'action.copied': 'copied',
   'action.copiedConfirmation': 'Copied!',
+  'action.decrease': 'Decrease {label}',
+  'action.increase': 'Increase {label}',
+  'action.edit': 'Edit',
+  'action.moveUp': 'Move up',
+  'action.moveDown': 'Move down',
 
   'state.loading': 'Loading…',
   'state.failed': 'Failed',

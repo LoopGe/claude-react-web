@@ -455,7 +455,12 @@ export function AddSkillCard({
 
   const finishImport = (result: SkillImportResponse) => {
     const level = isProjectSkillScope(result.skill.scope) ? 'project' : 'user'
-    setNotice(`Imported ${level} skill "${result.skill.name}" from ${result.importedFiles} file${result.importedFiles !== 1 ? 's' : ''}.`)
+    setNotice(
+      t.plural('global.skills.imported', result.importedFiles, {
+        level: t(level === 'project' ? 'global.skills.statProject' : 'global.skills.statUser'),
+        name: result.skill.name,
+      }),
+    )
     setImportName('')
     onInstalled()
     onImported(result.skill)

@@ -146,6 +146,18 @@ export const en = {
   'update.latestVersion': 'the latest version',
   'update.alreadyLatest': 'Already on the latest version ({version}).',
   'update.unconfirmed': 'Install completed, but the new version could not be confirmed on disk.',
+  'update.dialog.whatsNew': "What's new in {version}",
+  'update.dialog.unavailableWithError': 'Release notes are unavailable right now ({error}).',
+  'update.dialog.noNotes': 'This version has no release notes.',
+  'update.dialog.notesUnavailable': 'Release notes are unavailable right now.',
+  'update.dialog.loading': 'Loading release notes...',
+  'update.dialog.browseReleases': 'Browse all releases on GitHub',
+  'update.dialog.updating': 'Updating...',
+  'update.dialog.updateNow': 'Update now',
+  'update.dialog.copyCommandTitle': 'Copy upgrade command',
+  'update.dialog.copied': 'Copied',
+  'update.dialog.copyCommand': 'Copy command',
+  'update.dialog.later': 'Later',
 
   // Browser / desktop notifications
   'notify.testTitle': 'Notifications enabled',

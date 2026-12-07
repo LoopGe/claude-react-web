@@ -23,6 +23,7 @@ import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
+import { useT } from '../i18n/useT'
 
 interface Props {
   open?: boolean
@@ -31,6 +32,7 @@ interface Props {
 }
 
 export function SnippetsManagerDialog({ open = true, api, onClose }: Props) {
+  const t = useT('chat')
   // Inline-edit state — only one snippet is editable at a time. The draft
   // is a local copy so cancelling cleanly reverts; on save we forward to
   // the api.
@@ -143,21 +145,19 @@ export function SnippetsManagerDialog({ open = true, api, onClose }: Props) {
   return (
     <Overlay
       variant="perm"
-      ariaLabel="Manage composer snippets"
+      ariaLabel={t('snippets.manage')}
       cardClassName="snippets-manager-card"
       open={open}
       onClose={tryClose}
     >
       <div className="modal-header">
-        <h3>Composer snippets</h3>
+        <h3>{t('snippets.title')}</h3>
       </div>
 
       <div className="modal-section snippets-manager-list" ref={listRefMerged}>
         <div className="snippets-manager-list-content" ref={listContentRef}>
         {api.snippets.length === 0 ? (
-          <div className="snippets-manager-empty">
-            No snippets yet. Add one below — they appear in the right-click menu of every chat composer.
-          </div>
+          <div className="snippets-manager-empty">{t('snippets.empty')}</div>
         ) : (
           api.snippets.map((s, i) => {
             const isEditing = editingId === s.id
@@ -170,21 +170,21 @@ export function SnippetsManagerDialog({ open = true, api, onClose }: Props) {
                       className="input"
                       value={editLabel}
                       onChange={(e) => setEditLabel(e.target.value)}
-                      aria-label="Snippet label"
-                      placeholder="Label"
+                      aria-label={t('snippets.labelAria')}
+                      placeholder={t('snippets.labelPlaceholder')}
                       autoFocus
                     />
                     <textarea
                       className="textarea"
                       value={editContent}
                       onChange={(e) => setEditContent(e.target.value)}
-                      aria-label="Snippet content"
-                      placeholder="Snippet content"
+                      aria-label={t('snippets.contentAria')}
+                      placeholder={t('snippets.contentPlaceholder')}
                       rows={4}
                     />
                     <div className="snippet-edit-actions">
                       <button type="button" className="btn" onClick={cancelEdit}>
-                        Cancel
+                        {t('action.cancel')}
                       </button>
                       <button
                         type="button"
@@ -192,7 +192,7 @@ export function SnippetsManagerDialog({ open = true, api, onClose }: Props) {
                         onClick={commitEdit}
                         disabled={!canCommitEdit}
                       >
-                        Save
+                        {t('action.save')}
                       </button>
                     </div>
                   </div>
@@ -205,43 +205,43 @@ export function SnippetsManagerDialog({ open = true, api, onClose }: Props) {
                       </HoverHint>
                     </div>
                     <div className="snippet-actions">
-                      <HoverHint label="Move up" side="top">
+                      <HoverHint label={t('action.moveUp')} side="top">
                         <button
                           type="button"
                           className="btn btn-icon"
-                          aria-label="Move up"
+                          aria-label={t('action.moveUp')}
                           disabled={i === 0}
                           onClick={() => api.move(i, -1)}
                         >
                           <IconArrowUp size={12} />
                         </button>
                       </HoverHint>
-                      <HoverHint label="Move down" side="top">
+                      <HoverHint label={t('action.moveDown')} side="top">
                         <button
                           type="button"
                           className="btn btn-icon"
-                          aria-label="Move down"
+                          aria-label={t('action.moveDown')}
                           disabled={i === api.snippets.length - 1}
                           onClick={() => api.move(i, 1)}
                         >
                           <IconArrowDown size={12} />
                         </button>
                       </HoverHint>
-                      <HoverHint label="Edit" side="top">
+                      <HoverHint label={t('action.edit')} side="top">
                         <button
                           type="button"
                           className="btn btn-icon"
-                          aria-label="Edit"
+                          aria-label={t('action.edit')}
                           onClick={() => startEdit(s)}
                         >
                           <IconPencil size={14} />
                         </button>
                       </HoverHint>
-                      <HoverHint label="Delete" side="top">
+                      <HoverHint label={t('action.delete')} side="top">
                         <button
                           type="button"
                           className="btn btn-icon btn-danger"
-                          aria-label="Delete"
+                          aria-label={t('action.delete')}
                           onClick={() => api.remove(s.id)}
                         >
                           <IconTrash size={14} />
@@ -258,27 +258,27 @@ export function SnippetsManagerDialog({ open = true, api, onClose }: Props) {
       </div>
 
       <div className="modal-section snippets-manager-add">
-        <div className="snippets-manager-add-title">Add new snippet</div>
+        <div className="snippets-manager-add-title">{t('snippets.addTitle')}</div>
         <input
           ref={initialFocusRef}
           type="text"
           className="input"
           value={newLabel}
           onChange={(e) => setNewLabel(e.target.value)}
-          aria-label="Snippet label"
-          placeholder="Label (shown in the menu)"
+          aria-label={t('snippets.labelAria')}
+          placeholder={t('snippets.labelMenuPlaceholder')}
         />
         <textarea
           className="textarea"
           value={newContent}
           onChange={(e) => setNewContent(e.target.value)}
-          aria-label="Snippet content"
-          placeholder="Snippet content (inserted at caret)"
+          aria-label={t('snippets.contentAria')}
+          placeholder={t('snippets.contentCaretPlaceholder')}
           rows={3}
         />
         <div className="snippet-edit-actions">
           <button type="button" className="btn btn-primary" onClick={addNew} disabled={!canAdd}>
-            Add snippet
+            {t('snippets.add')}
           </button>
         </div>
       </div>
@@ -286,7 +286,7 @@ export function SnippetsManagerDialog({ open = true, api, onClose }: Props) {
       <div className="modal-footer">
         {confirmingDiscard ? (
           <>
-            <span className="snippets-discard-warning">Discard unsaved changes?</span>
+            <span className="snippets-discard-warning">{t('snippets.discardTitle')}</span>
             <div className="snippets-discard-actions">
               <button
                 type="button"
@@ -294,16 +294,16 @@ export function SnippetsManagerDialog({ open = true, api, onClose }: Props) {
                 onClick={() => setConfirmingDiscard(false)}
                 autoFocus
               >
-                Keep editing
+                {t('snippets.keepEditing')}
               </button>
               <button type="button" className="btn btn-danger" onClick={onClose}>
-                Discard
+                {t('snippets.discard')}
               </button>
             </div>
           </>
         ) : (
           <button type="button" className="btn" onClick={tryClose}>
-            Close
+            {t('action.close')}
           </button>
         )}
       </div>

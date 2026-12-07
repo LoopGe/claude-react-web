@@ -11,6 +11,7 @@ import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
+import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
 
 type Tab = 'commands' | 'shortcuts'
@@ -25,6 +26,7 @@ interface Props {
 }
 
 export function ShortcutHelp({ open, onClose, shortcuts, commands = [] }: Props) {
+  const t = useT('help')
   // Filter to only shortcuts with a description (undocumented ones are
   // intentionally hidden from the cheat sheet).
   const visible = shortcuts.filter((s) => s.description)
@@ -58,9 +60,15 @@ export function ShortcutHelp({ open, onClose, shortcuts, commands = [] }: Props)
   })
 
   return (
-    <Overlay variant="modal" ariaLabel={showCommands ? 'Help' : 'Keyboard shortcuts'} open={open} onClose={onClose} cardStyle={{ maxWidth: 440 }}>
+    <Overlay
+      variant="modal"
+      ariaLabel={showCommands ? t('panel.helpTitle') : t('panel.shortcutsTitle')}
+      open={open}
+      onClose={onClose}
+      cardStyle={{ maxWidth: 440 }}
+    >
         <div className="modal-header">
-          <h3>{showCommands ? 'Help' : 'Keyboard shortcuts'}</h3>
+          <h3>{showCommands ? t('panel.helpTitle') : t('panel.shortcutsTitle')}</h3>
         </div>
 
         {showCommands && (
@@ -69,13 +77,13 @@ export function ShortcutHelp({ open, onClose, shortcuts, commands = [] }: Props)
               className={`global-settings-tab${tab === 'commands' ? ' active' : ''}`}
               onClick={() => setTab('commands')}
             >
-              Slash commands
+              {t('panel.slashCommands')}
             </button>
             <button
               className={`global-settings-tab${tab === 'shortcuts' ? ' active' : ''}`}
               onClick={() => setTab('shortcuts')}
             >
-              Keyboard shortcuts
+              {t('panel.shortcutsTab')}
             </button>
           </div>
         )}
@@ -86,8 +94,8 @@ export function ShortcutHelp({ open, onClose, shortcuts, commands = [] }: Props)
             <table className="shortcut-table">
               <thead>
                 <tr>
-                  <th>Command</th>
-                  <th>Description</th>
+                  <th>{t('panel.col.command')}</th>
+                  <th>{t('panel.col.description')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -105,8 +113,8 @@ export function ShortcutHelp({ open, onClose, shortcuts, commands = [] }: Props)
             <table className="shortcut-table">
               <thead>
                 <tr>
-                  <th>Shortcut</th>
-                  <th>Action</th>
+                  <th>{t('panel.col.shortcut')}</th>
+                  <th>{t('panel.col.action')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -123,7 +131,7 @@ export function ShortcutHelp({ open, onClose, shortcuts, commands = [] }: Props)
         </div>
 
         <div className="modal-footer" style={{ justifyContent: 'flex-end' }}>
-          <button className="btn" onClick={onClose}>Close</button>
+          <button className="btn" onClick={onClose}>{t('panel.close')}</button>
         </div>
     </Overlay>
   )

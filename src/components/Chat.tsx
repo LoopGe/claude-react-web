@@ -889,18 +889,19 @@ export const Chat = memo(function Chat({
   // warns on the duplicate `key={cmd.name}`. Deliberately NOT passed to
   // SettingsPanel (which uses the raw `commands` for the skills/plugins
   // catalog — a client command doesn't belong there).
+  const tChat = useT('chat')
   const mergedCommands = useMemo<SlashCommand[]>(() => {
     const localNames = new Set(LOCAL_COMMANDS.flatMap((c) => [c.name, ...(c.aliases ?? [])]))
     return [
       ...LOCAL_COMMANDS.map((c) => ({
         name: c.name,
-        description: c.description,
+        description: tChat(c.descriptionKey),
         argumentHint: c.argumentHint ?? '',
         aliases: c.aliases,
       })),
       ...commands.filter((c) => !localNames.has(c.name)),
     ]
-  }, [commands])
+  }, [commands, tChat])
 
   // A paste too large to sit in the textarea collapses to a `[Pasted text #N]`
   // reference, and a select-to-quote passage becomes `[Quote #N]`; the bodies

@@ -813,6 +813,7 @@ function Stepper({
   suffix?: string
   ariaLabel: string
 }) {
+  const t = useT('settings')
   // null = not editing → show the prop value. While focused/typing we keep the
   // user's raw text so characters don't jump around as the prop updates.
   const [draft, setDraft] = useState<string | null>(null)
@@ -842,7 +843,7 @@ function Stepper({
       <button
         type="button"
         className="stepper-btn"
-        aria-label={`Decrease ${ariaLabel}`}
+        aria-label={t('action.decrease', { label: ariaLabel })}
         disabled={value <= min}
         onClick={() => commit(curValue - step)}
       >−</button>
@@ -877,7 +878,7 @@ function Stepper({
       <button
         type="button"
         className="stepper-btn"
-        aria-label={`Increase ${ariaLabel}`}
+        aria-label={t('action.increase', { label: ariaLabel })}
         disabled={max !== undefined && value >= max}
         onClick={() => commit(curValue + step)}
       >+</button>
@@ -1379,7 +1380,7 @@ function McpCard({
               className="btn"
               onClick={() => onToggle(server.name, server.enabled === false)}
             >
-              {server.enabled !== false ? 'ON' : 'OFF'}
+              {server.enabled !== false ? t('state.on') : t('state.off')}
             </button>
           </HoverHint>
           <button className="btn" onClick={() => onEdit(server)}>
@@ -1592,7 +1593,7 @@ function LogsTab() {
               disabled={fileBusy}
               onClick={toggleFileLogging}
             >
-              {fileBusy ? '...' : fileLogEnabled ? 'ON' : 'OFF'}
+              {fileBusy ? '...' : fileLogEnabled ? t('state.on') : t('state.off')}
             </button>
           </Field>
         </div>

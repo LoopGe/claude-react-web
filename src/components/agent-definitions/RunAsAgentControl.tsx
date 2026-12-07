@@ -18,6 +18,7 @@ import { measureCappedContentHeight } from '../../utils/capped-height-measure'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../../utils/mergedRef'
 import { formatError } from '../../utils/format-error'
+import { useT } from '../../i18n/useT'
 
 interface Props {
   sessionId: string
@@ -26,6 +27,7 @@ interface Props {
 }
 
 export function RunAsAgentControl({ sessionId, onClose }: Props) {
+  const t = useT('chat')
   const { agents } = useAgentDefinitions()
   const enabled = useMemo(() => agents.filter((a) => a.enabled), [agents])
 
@@ -71,15 +73,15 @@ export function RunAsAgentControl({ sessionId, onClose }: Props) {
   const run = async () => {
     if (!canRun) return
     if (!selectedResolvable) {
-      setStaleError('This agent is no longer enabled. Pick another agent or re-enable it.')
+      setStaleError(t('runAs.stale'))
       return
     }
     const name = selected
     setBusy(true)
     try {
-      await api.post<unknown>(`/sessions/${sessionId}/messages`, {
-        text: `Use the Agent tool with name "${name}" to complete the following task:\n${task}`,
-      })
+      // Model-facing instruction, not interface copy — never localized.
+      const delegationInstruction = `Use the Agent tool with name "${name}" to complete the following task:\n${task}`
+      await api.post<unknown>(`/sessions/${sessionId}/messages`, { text: delegationInstruction })
       onClose()
     } catch (e) {
       setStaleError(formatError(e))
@@ -90,18 +92,18 @@ export function RunAsAgentControl({ sessionId, onClose }: Props) {
   return (
     <Overlay
       variant="modal"
-      ariaLabel="Run as agent"
+      ariaLabel={t('runAs.aria')}
       onClose={close}
       canCloseOnEscape={() => !busy}
       canCloseOnBackdrop={() => !busy}
     >
       <div className="modal-header">
-        <h3>Run as agent</h3>
+        <h3>{t('runAs.title')}</h3>
       </div>
       <div className="modal-section" ref={bodyRefMerged}>
         <div className="modal-section-content" ref={bodyContentRef}>
         <div className="runasagent-field">
-          <label className="runasagent-label" htmlFor="runasagent-agent">Agent</label>
+          <label className="runasagent-label" htmlFor="runasagent-agent">{t('runAs.agent')}</label>
           <select
             id="runasagent-agent"
             className="select"
@@ -112,7 +114,7 @@ export function RunAsAgentControl({ sessionId, onClose }: Props) {
             }}
             disabled={busy || enabled.length === 0}
           >
-            {enabled.length === 0 && <option value="">No enabled agents</option>}
+            {enabled.length === 0 && <option value="">{t('runAs.noAgents')}</option>}
             {enabled.map((a) => (
               <option key={a.name} value={a.name}>{a.name}</option>
             ))}
@@ -120,13 +122,13 @@ export function RunAsAgentControl({ sessionId, onClose }: Props) {
         </div>
 
         <div className="runasagent-field">
-          <label className="runasagent-label" htmlFor="runasagent-task">Task</label>
+          <label className="runasagent-label" htmlFor="runasagent-task">{t('runAs.task')}</label>
           <textarea
             id="runasagent-task"
-            aria-label="Task"
+            aria-label={t('runAs.task')}
             className="textarea"
             rows={4}
-            placeholder="What should the agent do?"
+            placeholder={t('runAs.taskPlaceholder')}
             value={task}
             onChange={(e) => {
               setTask(e.target.value)
@@ -138,15 +140,12 @@ export function RunAsAgentControl({ sessionId, onClose }: Props) {
 
         {staleError && <div className="modal-error">{staleError}</div>}
 
-        <p className="hint runasagent-hint">
-          Delegation is model-guided: the model decides whether and how it
-          invokes the selected agent.
-        </p>
+        <p className="hint runasagent-hint">{t('runAs.hint')}</p>
         </div>
       </div>
       <div className="modal-footer">
         <button type="button" className="btn" onClick={close} disabled={busy}>
-          Cancel
+          {t('action.cancel')}
         </button>
         <button
           type="button"
@@ -154,7 +153,7 @@ export function RunAsAgentControl({ sessionId, onClose }: Props) {
           onClick={() => { void run() }}
           disabled={!canRun}
         >
-          {busy ? 'Running...' : 'Run'}
+          {busy ? t('runAs.running') : t('runAs.run')}
         </button>
       </div>
     </Overlay>

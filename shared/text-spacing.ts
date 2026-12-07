@@ -98,12 +98,18 @@ export const TEXT_SPACING_CSS: Record<TextSpacingPreset, Record<string, string>>
   },
 }
 
-/** Human-facing labels for the settings segmented control. */
-export const TEXT_SPACING_LABELS: Record<TextSpacingPreset, string> = {
-  compact: 'Compact',
-  comfortable: 'Comfortable',
-  spacious: 'Spacious',
-  airy: 'Airy',
+/** Display keys; the AppearancePanel resolves them through `useT('settings')`. */
+export type TextSpacingLabelKey =
+  | 'appearance.preset.compact'
+  | 'appearance.preset.comfortable'
+  | 'appearance.preset.spacious'
+  | 'appearance.preset.airy'
+
+export const TEXT_SPACING_LABEL_KEYS: Record<TextSpacingPreset, TextSpacingLabelKey> = {
+  compact: 'appearance.preset.compact',
+  comfortable: 'appearance.preset.comfortable',
+  spacious: 'appearance.preset.spacious',
+  airy: 'appearance.preset.airy',
 }
 
 /** Runtime type guard for values read from config.json / the PUT body. */

@@ -46,13 +46,26 @@ export function coerceAccountInfo(v: unknown): AccountInfoData | undefined {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** Human labels for AccountInfoData.apiProvider (UI display). */
-export const ACCOUNT_PROVIDER_LABELS: Record<NonNullable<AccountInfoData['apiProvider']>, string> = {
-  firstParty: 'Anthropic (claude.ai login)',
-  bedrock: 'Amazon Bedrock',
-  vertex: 'Google Vertex AI',
-  foundry: 'Microsoft Foundry',
-  anthropicAws: 'Claude on AWS',
-  mantle: 'Mantle',
-  gateway: 'Enterprise gateway',
+/** Display keys for AccountInfoData.apiProvider. The UsagePanel resolves them
+ *  through `useT('settingsPanel')`, so shared keeps no dictionary import. */
+export type AccountProviderLabelKey =
+  | 'panel.usage.provider.firstParty'
+  | 'panel.usage.provider.bedrock'
+  | 'panel.usage.provider.vertex'
+  | 'panel.usage.provider.foundry'
+  | 'panel.usage.provider.anthropicAws'
+  | 'panel.usage.provider.mantle'
+  | 'panel.usage.provider.gateway'
+
+export const ACCOUNT_PROVIDER_LABEL_KEYS: Record<
+  NonNullable<AccountInfoData['apiProvider']>,
+  AccountProviderLabelKey
+> = {
+  firstParty: 'panel.usage.provider.firstParty',
+  bedrock: 'panel.usage.provider.bedrock',
+  vertex: 'panel.usage.provider.vertex',
+  foundry: 'panel.usage.provider.foundry',
+  anthropicAws: 'panel.usage.provider.anthropicAws',
+  mantle: 'panel.usage.provider.mantle',
+  gateway: 'panel.usage.provider.gateway',
 }

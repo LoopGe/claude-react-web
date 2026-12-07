@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  ANIMATION_SPEED_LABELS,
+  ANIMATION_SPEED_LABEL_KEYS,
   ANIMATION_SPEED_PRESETS,
   ANIMATION_SPEED_SCALE,
   MOTION_DURATION_TOKENS,
@@ -54,8 +54,8 @@ describe('Off preset', () => {
     expect(ANIMATION_SPEED_PRESETS).toEqual(['slow', 'standard', 'fast', 'off'])
   })
 
-  it('has a label and no scale entry (Off uses the near-zero sentinel)', () => {
-    expect(ANIMATION_SPEED_LABELS.off).toBe('Off')
+  it('has a label key and no scale entry (Off uses the near-zero sentinel)', () => {
+    expect(ANIMATION_SPEED_LABEL_KEYS.off).toBe('appearance.preset.off')
     expect(ANIMATION_SPEED_SCALE).not.toHaveProperty('off')
   })
 

@@ -31,12 +31,18 @@ export const ROW_GAP_PX: Record<RowGapPreset, number> = {
   airy: 16,
 }
 
-/** Human-facing labels for the settings segmented control. */
-export const ROW_GAP_LABELS: Record<RowGapPreset, string> = {
-  compact: 'Compact',
-  comfortable: 'Comfortable',
-  spacious: 'Spacious',
-  airy: 'Airy',
+/** Display keys; the AppearancePanel resolves them through `useT('settings')`. */
+export type RowGapLabelKey =
+  | 'appearance.preset.compact'
+  | 'appearance.preset.comfortable'
+  | 'appearance.preset.spacious'
+  | 'appearance.preset.airy'
+
+export const ROW_GAP_LABEL_KEYS: Record<RowGapPreset, RowGapLabelKey> = {
+  compact: 'appearance.preset.compact',
+  comfortable: 'appearance.preset.comfortable',
+  spacious: 'appearance.preset.spacious',
+  airy: 'appearance.preset.airy',
 }
 
 /** Runtime type guard for values read from config.json / the PUT body. */

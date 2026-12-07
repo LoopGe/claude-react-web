@@ -68,12 +68,18 @@ export const ANIMATION_SPEED_SCALE: Record<Exclude<AnimationSpeedPreset, 'off'>,
   fast: 0.6,
 }
 
-/** Human-facing labels for the settings segmented control. */
-export const ANIMATION_SPEED_LABELS: Record<AnimationSpeedPreset, string> = {
-  slow: 'Slow',
-  standard: 'Standard',
-  fast: 'Fast',
-  off: 'Off',
+/** Display keys; the AppearancePanel resolves them through `useT('settings')`. */
+export type AnimationSpeedLabelKey =
+  | 'appearance.preset.slow'
+  | 'appearance.preset.standard'
+  | 'appearance.preset.fast'
+  | 'appearance.preset.off'
+
+export const ANIMATION_SPEED_LABEL_KEYS: Record<AnimationSpeedPreset, AnimationSpeedLabelKey> = {
+  slow: 'appearance.preset.slow',
+  standard: 'appearance.preset.standard',
+  fast: 'appearance.preset.fast',
+  off: 'appearance.preset.off',
 }
 
 /** Duration used for every --motion-duration-* token under `off`. Not 0ms:

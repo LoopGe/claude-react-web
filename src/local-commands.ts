@@ -22,6 +22,7 @@
 // interception/transport wiring in Chat/ChatPanel/App does not need to change.
 
 import type { SlashCommand } from './types'
+import type { ChatKey } from '../shared/i18n/dictionaries/en/chat'
 
 /** Capabilities a local command can invoke. Owned by App, threaded down to
  *  each Chat panel. Grows as new local commands need new actions. */
@@ -60,7 +61,9 @@ export interface LocalCommandContext {
 
 export interface LocalCommand {
   name: string
-  description: string
+  /** Resolved by the render site (`chat` namespace) so the picker and the
+   *  help dialog follow the active locale. */
+  descriptionKey: ChatKey
   argumentHint?: string
   aliases?: string[]
   run: (ctx: LocalCommandContext) => void
@@ -69,33 +72,33 @@ export interface LocalCommand {
 export const LOCAL_COMMANDS: LocalCommand[] = [
   {
     name: 'resume',
-    description: 'Load a past session into this panel (replaces the current one)',
+    descriptionKey: 'localCommand.resume',
     run: (ctx) => ctx.requestResumeForPanel(ctx.sessionId),
   },
   {
     name: 'mcp',
-    description: 'Open this session’s settings on the MCP servers tab',
+    descriptionKey: 'localCommand.mcp',
     run: (ctx) => ctx.openSettingsTab(ctx.sessionId, 'mcp'),
   },
   {
     name: 'help',
-    description: 'Show available slash commands and keyboard shortcuts',
+    descriptionKey: 'localCommand.help',
     run: (ctx) => ctx.showHelp(ctx.commands),
   },
   {
     name: 'clear',
-    description: 'Clear conversation history and context',
+    descriptionKey: 'localCommand.clear',
     aliases: ['reset', 'new'],
     run: (ctx) => ctx.clearSession(ctx.sessionId),
   },
   {
     name: 'clear-permanent',
-    description: 'Start fresh and permanently delete the old session transcript',
+    descriptionKey: 'localCommand.clearPermanent',
     run: (ctx) => ctx.clearSession(ctx.sessionId, { deleteTranscript: true }),
   },
   {
     name: 'handoff',
-    description: 'Summarize the conversation and continue in a fresh session',
+    descriptionKey: 'localCommand.handoff',
     run: (ctx) => ctx.handoffSession(ctx.sessionId),
   },
 ]

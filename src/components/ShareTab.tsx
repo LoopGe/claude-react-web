@@ -16,6 +16,7 @@ import QRCode from 'qrcode'
 import { api } from '../hooks/useApi'
 import { writeClipboard } from '../hooks/useCopy'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
 
 interface AccessUrl {
   ip: string
@@ -31,6 +32,7 @@ interface AccessInfo {
 }
 
 export function ShareTab() {
+  const t = useT('settings')
   const toast = useToast()
   const [info, setInfo] = useState<AccessInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -51,12 +53,12 @@ export function ShareTab() {
         setSelectedIp(res.urls[0]?.ip ?? null)
       })
       .catch((err: Error) => {
-        if (mounted.current) setError(err.message || 'Failed to load access info')
+        if (mounted.current) setError(err.message || t('share.loadFailed'))
       })
     return () => {
       mounted.current = false
     }
-  }, [])
+  }, [t])
 
   const selectedUrl = info?.urls.find((u) => u.ip === selectedIp)?.url ?? null
 
@@ -89,9 +91,9 @@ export function ShareTab() {
     if (!selectedUrl) return
     // Plain `writeClipboard`: the link copy has no inline affordance to flip,
     // so this tab reports both outcomes itself.
-    if (await writeClipboard(selectedUrl)) toast.info('Link copied')
-    else toast.error('Copy failed')
-  }, [selectedUrl, toast])
+    if (await writeClipboard(selectedUrl)) toast.info(t('share.linkCopied'))
+    else toast.error(t('share.copyFailed'))
+  }, [selectedUrl, t, toast])
 
   return (
     <div className="settings-stack">
@@ -100,32 +102,26 @@ export function ShareTab() {
           {/* Not "Open on phone" — that exact string is the leaf-tab button
               label in GlobalSettingsModal's nav, and a same-text heading here
               would make text queries in tests (and readers) ambiguous. */}
-          <h4>Share access</h4>
-          <span className="settings-group-desc">Signed-in access from a device on the same network.</span>
+          <h4>{t('share.title')}</h4>
+          <span className="settings-group-desc">{t('share.desc')}</span>
         </div>
         <div className="settings-group-body">
       {error && <p className="share-tab-hint">{error}</p>}
 
       {!error && info && !info.lanReachable && (
         <p className="share-tab-hint">
-          This server is only reachable on this machine. To let a phone on the
-          same network scan and connect, restart with <code>--host 0.0.0.0</code>.
+          {t('share.loopbackPrefix')} <code>--host 0.0.0.0</code>{' '}
+          {t('share.loopbackSuffix')}
         </p>
       )}
 
       {!error && info && info.lanReachable && info.urls.length === 0 && (
-        <p className="share-tab-hint">
-          No LAN network address was found. Make sure this machine is on a
-          Wi-Fi / Ethernet network.
-        </p>
+        <p className="share-tab-hint">{t('share.noLan')}</p>
       )}
 
       {!error && info && info.lanReachable && selectedUrl && (
         <>
-          <p className="share-tab-hint">
-            Scan with your phone&apos;s camera to open the UI — already signed
-            in.
-          </p>
+          <p className="share-tab-hint">{t('share.scanHint')}</p>
           <div className="share-tab-qr">
             {svg ? (
               <div
@@ -143,7 +139,7 @@ export function ShareTab() {
 
           {info.urls.length > 1 && (
             <label className="share-tab-select">
-              Network address
+              {t('share.networkAddress')}
               <select
                 className="input"
                 value={selectedIp ?? ''}
@@ -163,18 +159,15 @@ export function ShareTab() {
               <code>{selectedUrl}</code>
             </div>
             <button type="button" className="btn" onClick={handleCopy}>
-              Copy
+              {t('action.copy')}
             </button>
           </div>
 
-          <p className="share-tab-warn">
-            Anyone on your network with this link gets full access. Keep it
-            private.
-          </p>
+          <p className="share-tab-warn">{t('share.warning')}</p>
         </>
       )}
 
-      {!error && !info && <p className="share-tab-hint">Loading…</p>}
+      {!error && !info && <p className="share-tab-hint">{t('state.loading')}</p>}
         </div>
       </section>
     </div>

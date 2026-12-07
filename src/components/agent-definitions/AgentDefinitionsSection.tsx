@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { StoredAgentDefinition } from '../../types'
+import { useT } from '../../i18n/useT'
 import { AgentDefinitionForm } from './AgentDefinitionForm'
 
 export interface AgentDefinitionsSectionProps {
@@ -20,6 +21,7 @@ export function AgentDefinitionsSection({
   remove,
   refresh,
 }: AgentDefinitionsSectionProps) {
+  const t = useT('settingsPanel')
   // Which definition the form is editing: `undefined` open for "new",
   // a def for an in-place edit, `null` for the list with no form open.
   const [editDef, setEditDef] = useState<StoredAgentDefinition | undefined | null>(null)
@@ -42,20 +44,24 @@ export function AgentDefinitionsSection({
       <section className="settings-group">
         <div className="settings-group-head">
           <div className="settings-group-head-row">
-            <h4>Agents</h4>
+            <h4>{t('panel.agents.title')}</h4>
             <div className="settings-section-head-actions">
               <button className="btn btn-sm" disabled={disabled} onClick={() => setEditDef(undefined)}>
-                New
+                {t('panel.agents.new')}
               </button>
             </div>
           </div>
-          <span className="settings-group-desc">Custom subagent definitions available to sessions.</span>
+          <span className="settings-group-desc">{t('panel.agents.desc')}</span>
         </div>
         <div className="settings-group-body settings-carded-group-body">
-          {error && <div className="settings-card-error">Failed to load agents: {error}</div>}
+          {error && (
+            <div className="settings-card-error">
+              {t('panel.agents.loadFailed', { error })}
+            </div>
+          )}
 
           {agents.length === 0 && !error && (
-            <div className="settings-note">No agents defined</div>
+            <div className="settings-note">{t('panel.agents.empty')}</div>
           )}
 
           {agents.map((def) => (
@@ -72,18 +78,18 @@ export function AgentDefinitionsSection({
                 checked={def.enabled}
                 disabled={disabled}
                 onChange={() => toggleEnabled(def.name, !def.enabled)}
-                aria-label={`Enable ${def.name}`}
+                aria-label={t('panel.agents.enableAria', { name: def.name })}
               />
             </label>
             <button className="btn btn-sm" disabled={disabled} onClick={() => setEditDef(def)}>
-              Edit
+              {t('panel.agents.edit')}
             </button>
             <button
               className="btn btn-sm btn-danger"
               disabled={disabled}
               onClick={() => remove(def.name)}
             >
-              Delete
+              {t('panel.agents.delete')}
             </button>
           </div>
         </div>

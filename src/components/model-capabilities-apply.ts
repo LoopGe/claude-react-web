@@ -14,6 +14,8 @@
 // computed `pending` by diffing resolved capabilities and context-window
 // overrides, so it is empty when neither map moved).
 
+import type { TFunction } from '../i18n/useT'
+
 export type CapApplyState =
   | { kind: 'clean' }
   | { kind: 'dirty' }
@@ -58,22 +60,19 @@ export interface CapApplyLine {
 /** One sentence that says which of the two facts the card is in. Never claims
  *  a session picked the saved model settings up: a session keeps the profile it
  *  spawned with, and only an explicit restart moves it. */
-export function capApplyLine(state: CapApplyState): CapApplyLine {
+export function capApplyLine(state: CapApplyState, t: TFunction<'settings'>): CapApplyLine {
   if (state.kind === 'clean') {
-    return { tone: 'clean', text: 'In effect — new sessions spawn with the saved model settings.' }
+    return { tone: 'clean', text: t('profiles.caps.apply.clean') }
   }
   if (state.kind === 'dirty') {
-    return { tone: 'dirty', text: 'Draft — not saved yet.' }
+    return { tone: 'dirty', text: t('profiles.caps.apply.dirty') }
   }
   const n = state.pending.length
   if (n > 0) {
-    return {
-      tone: 'pending',
-      text: `Saved — ${n} running session${n === 1 ? ' still uses' : 's still use'} the previous model settings. A session keeps the profile it spawned with; restart to apply the saved values.`,
-    }
+    return { tone: 'pending', text: t.plural('profiles.caps.apply.pending', n) }
   }
   if (!state.changed) {
-    return { tone: 'applied', text: 'Saved — the model settings did not change, so no session fell behind.' }
+    return { tone: 'applied', text: t('profiles.caps.apply.appliedNoChange') }
   }
-  return { tone: 'applied', text: 'Saved — no running session uses these model settings yet.' }
+  return { tone: 'applied', text: t('profiles.caps.apply.applied') }
 }

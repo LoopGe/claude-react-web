@@ -37,12 +37,18 @@ export const FONT_SIZE_SCALE: Record<FontSizePreset, number> = {
   xlarge: 1.3,
 }
 
-/** Human-facing labels for the settings segmented control. */
-export const FONT_SIZE_LABELS: Record<FontSizePreset, string> = {
-  small: 'Small',
-  standard: 'Standard',
-  large: 'Large',
-  xlarge: 'X-Large',
+/** Display keys; the AppearancePanel resolves them through `useT('settings')`. */
+export type FontSizeLabelKey =
+  | 'appearance.preset.small'
+  | 'appearance.preset.standard'
+  | 'appearance.preset.large'
+  | 'appearance.preset.xlarge'
+
+export const FONT_SIZE_LABEL_KEYS: Record<FontSizePreset, FontSizeLabelKey> = {
+  small: 'appearance.preset.small',
+  standard: 'appearance.preset.standard',
+  large: 'appearance.preset.large',
+  xlarge: 'appearance.preset.xlarge',
 }
 
 /** Runtime type guard for values read from config.json / the PUT body. */

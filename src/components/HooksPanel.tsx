@@ -15,21 +15,46 @@ import { AnimatedDetails } from './AnimatedCollapse'
 import { EmptyState } from './EmptyState'
 import { IconZap, IconClock } from './icons/ToolIcons'
 import { HoverHint } from './HoverHint'
+import { useT } from '../i18n/useT'
 import { formatError } from '../utils/format-error'
 
 // ── Event categories ──────────────────────────────────────────────────
+type HookCategoryKey =
+  | 'panel.hooks.category.tool'
+  | 'panel.hooks.category.session'
+  | 'panel.hooks.category.agent'
+  | 'panel.hooks.category.permissionInput'
+  | 'panel.hooks.category.lifecycleConfig'
+
 interface EventCategory {
-  label: string
+  labelKey: HookCategoryKey
   events: HookEvent[]
 }
 
 const EVENT_CATEGORIES: EventCategory[] = [
-  { label: 'Tool', events: ['PreToolUse', 'PostToolUse', 'PostToolUseFailure'] },
-  { label: 'Session', events: ['SessionStart', 'SessionEnd', 'Stop', 'StopFailure', 'Setup'] },
-  { label: 'Agent', events: ['SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact', 'TeammateIdle'] },
-  { label: 'Permission & Input', events: ['PermissionRequest', 'PermissionDenied', 'UserPromptSubmit', 'Notification', 'Elicitation', 'ElicitationResult'] },
-  { label: 'Lifecycle & Config', events: ['TaskCreated', 'TaskCompleted', 'ConfigChange', 'WorktreeCreate', 'WorktreeRemove', 'InstructionsLoaded', 'CwdChanged', 'FileChanged'] },
+  { labelKey: 'panel.hooks.category.tool', events: ['PreToolUse', 'PostToolUse', 'PostToolUseFailure'] },
+  { labelKey: 'panel.hooks.category.session', events: ['SessionStart', 'SessionEnd', 'Stop', 'StopFailure', 'Setup'] },
+  { labelKey: 'panel.hooks.category.agent', events: ['SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact', 'TeammateIdle'] },
+  { labelKey: 'panel.hooks.category.permissionInput', events: ['PermissionRequest', 'PermissionDenied', 'UserPromptSubmit', 'Notification', 'Elicitation', 'ElicitationResult'] },
+  { labelKey: 'panel.hooks.category.lifecycleConfig', events: ['TaskCreated', 'TaskCompleted', 'ConfigChange', 'WorktreeCreate', 'WorktreeRemove', 'InstructionsLoaded', 'CwdChanged', 'FileChanged'] },
 ]
+
+/** Hook-status words and raw config field names: identifiers, not copy. */
+const STATUS_KEYS = {
+  started: 'panel.hooks.status.started',
+  progress: 'panel.hooks.status.progress',
+  success: 'panel.hooks.status.success',
+  error: 'panel.hooks.status.error',
+  cancelled: 'panel.hooks.status.cancelled',
+} as const
+
+const HOOK_FIELD_NAMES = {
+  command: 'command',
+  url: 'url',
+  prompt: 'prompt',
+  timeout: 'timeout',
+  shell: 'shell',
+} as const
 
 // Layer-2 events: accepted in a native session's hooks config but with no
 // native trigger mechanism, so hooks on them never fire. Surfaced as a
@@ -93,6 +118,7 @@ interface HooksResponse {
 }
 
 export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
+  const t = useT('settingsPanel')
   const [text, setText] = useState('{}')
   const [runs, setRuns] = useState<HookRunRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -114,7 +140,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
   const categoryCounts = useMemo(() => {
     const config = parsedConfig ?? {}
     return EVENT_CATEGORIES.map((cat) => ({
-      label: cat.label,
+      labelKey: cat.labelKey,
       total: cat.events.reduce((sum, ev) => sum + totalHookCount(config[ev]), 0),
     }))
   }, [parsedConfig])
@@ -181,7 +207,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
     try {
       hooks = JSON.parse(configText)
     } catch (err) {
-      setError(`Invalid JSON: ${formatError(err)}`)
+      setError(t('panel.hooks.invalidJson', { message: formatError(err) }))
       return
     }
     setSaving(true)
@@ -199,7 +225,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
     } finally {
       setSaving(false)
     }
-  }, [onSessionUpdate, session.id])
+  }, [onSessionUpdate, session.id, t])
 
   const handleTextChange = useCallback((value: string) => {
     setText(value)
@@ -218,9 +244,9 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
       setDirty(true)
       setError(null)
     } catch (err) {
-      setError(`Invalid JSON: ${formatError(err)}`)
+      setError(t('panel.hooks.invalidJson', { message: formatError(err) }))
     }
-  }, [text])
+  }, [text, t])
 
   const removeMatcher = useCallback((event: HookEvent, matcherIdx: number) => {
     try {
@@ -233,9 +259,9 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
       setDirty(true)
       setError(null)
     } catch (err) {
-      setError(`Invalid JSON: ${formatError(err)}`)
+      setError(t('panel.hooks.invalidJson', { message: formatError(err) }))
     }
-  }, [text])
+  }, [text, t])
 
   const insertTemplate = useCallback(() => {
     setText(formatHooks({
@@ -266,7 +292,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
     // .settings-stack`), so a bare node would render flush to the edge.
     return (
       <div className="settings-stack">
-        <div className="settings-note">Loading hooks…</div>
+        <div className="settings-note">{t('panel.hooks.loading')}</div>
       </div>
     )
   }
@@ -276,18 +302,18 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
       {/* ── Configured Hooks ──────────────────────────────────────── */}
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Configured Hooks</h4>
-          <span className="settings-group-desc">Hook matchers registered on this session's events.</span>
+          <h4>{t('panel.hooks.configuredTitle')}</h4>
+          <span className="settings-group-desc">{t('panel.hooks.configuredDesc')}</span>
         </div>
         <div className="settings-group-body">
           {session.provider === 'native' && (
             <div className="settings-note hooks-native-source-note">
-              Native runs hooks from this session's config, enabled plugins, and app-defined agents. Hooks in settings files load only through the opt-in bridge: set claudeHooksPath in config.json to an explicit .claude/settings.json or hooks.json path — command hooks on native-trigger events, read once at spawn, no live reload; one invalid matcher refuses the whole file. CLI agent frontmatter files are not read.
+              {t('panel.hooks.nativeSourceNote')}
             </div>
           )}
           {noTriggerEvents.length > 0 && (
             <div className="settings-note hooks-no-trigger-note">
-              Hooks on these events never fire on the native provider (no trigger mechanism): {noTriggerEvents.join(', ')}. The config stays valid on both providers.
+              {t('panel.hooks.noTrigger', { events: noTriggerEvents.join(', ') })}
             </div>
           )}
           {configuredEntries.length > 0 ? (
@@ -309,13 +335,13 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
                     ))}
                   </span>
                   <div className="hooks-config-actions">
-                    <HoverHint label="Remove this matcher" side="top">
+                    <HoverHint label={t('panel.hooks.removeMatcherHint')} side="top">
                       <button
                         className="btn btn-xs"
                         onClick={() => removeMatcher(event, matcherIdx)}
                         disabled={disabled || saving}
                       >
-                        Remove
+                        {t('panel.hooks.remove')}
                       </button>
                     </HoverHint>
                   </div>
@@ -325,31 +351,33 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
                     <div key={hi}>
                       {'command' in hook && hook.command && (
                         <div className="hooks-detail-row">
-                          <span className="hooks-detail-label">command</span>
+                          <span className="hooks-detail-label">{HOOK_FIELD_NAMES.command}</span>
                           <span className="hooks-detail-value">{hook.command}</span>
                         </div>
                       )}
                       {'url' in hook && hook.url && (
                         <div className="hooks-detail-row">
-                          <span className="hooks-detail-label">url</span>
+                          <span className="hooks-detail-label">{HOOK_FIELD_NAMES.url}</span>
                           <span className="hooks-detail-value">{hook.url}</span>
                         </div>
                       )}
                       {'prompt' in hook && hook.prompt && (
                         <div className="hooks-detail-row">
-                          <span className="hooks-detail-label">prompt</span>
+                          <span className="hooks-detail-label">{HOOK_FIELD_NAMES.prompt}</span>
                           <span className="hooks-detail-value">{hook.prompt}</span>
                         </div>
                       )}
                       {hook.timeout != null && (
                         <div className="hooks-detail-row">
-                          <span className="hooks-detail-label">timeout</span>
-                          <span className="hooks-detail-value">{hook.timeout}s</span>
+                          <span className="hooks-detail-label">{HOOK_FIELD_NAMES.timeout}</span>
+                          <span className="hooks-detail-value">
+                            {t('panel.hooks.seconds', { count: hook.timeout })}
+                          </span>
                         </div>
                       )}
                       {'shell' in hook && hook.shell && (
                         <div className="hooks-detail-row">
-                          <span className="hooks-detail-label">shell</span>
+                          <span className="hooks-detail-label">{HOOK_FIELD_NAMES.shell}</span>
                           <span className="hooks-detail-value">{hook.shell}</span>
                         </div>
                       )}
@@ -360,7 +388,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
             ))}
           </div>
         ) : (
-          <EmptyState icon={<IconZap size={16} />} title="No hooks configured" />
+          <EmptyState icon={<IconZap size={16} />} title={t('panel.hooks.none')} />
         )}
 
           {dirty && (
@@ -369,7 +397,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
               onClick={() => applyConfig(text)}
               disabled={disabled || saving}
             >
-              {saving ? 'Applying…' : 'Apply changes'}
+              {saving ? t('panel.hooks.applying') : t('panel.hooks.applyChanges')}
             </button>
           )}
         </div>
@@ -378,25 +406,25 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
       {/* ── Available Events ──────────────────────────────────────── */}
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Available Events</h4>
-          <span className="settings-group-desc">Click an event to toggle it for this session.</span>
+          <h4>{t('panel.hooks.availableTitle')}</h4>
+          <span className="settings-group-desc">{t('panel.hooks.availableDesc')}</span>
         </div>
         <div className="settings-group-body">
           <span className="hint">
             {totalConfigured > 0
-              ? `${totalConfigured} hook${totalConfigured === 1 ? '' : 's'} configured.`
-              : 'No hooks configured yet.'}
+              ? t.plural('panel.hooks.count', totalConfigured)
+              : t('panel.hooks.noneYet')}
           </span>
           <div className="hooks-categories">
           {EVENT_CATEGORIES.map((cat, ci) => {
             const count = categoryCounts[ci].total
             return (
               <AnimatedDetails
-                key={cat.label}
+                key={cat.labelKey}
                 className="hooks-category"
                 summary={
                   <>
-                    {cat.label}
+                    {t(cat.labelKey)}
                     <span className={`hooks-category-count${count > 0 ? ' has-hooks' : ''}`}>
                       {count > 0 ? `${count}` : '0'}
                     </span>
@@ -410,7 +438,11 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
                     return (
                       <HoverHint
                         key={event}
-                        label={hasHooks ? `Click to remove ${event}` : `Click to add ${event}`}
+                        label={
+                          hasHooks
+                            ? t('panel.hooks.removeEvent', { event })
+                            : t('panel.hooks.addEvent', { event })
+                        }
                         side="top"
                       >
                         <button
@@ -437,25 +469,29 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
       <section className="settings-group">
         <div className="settings-group-head">
           <div className="settings-group-head-row">
-            <h4>Advanced</h4>
+            <h4>{t('panel.hooks.advanced')}</h4>
             <div className="settings-section-head-actions">
               <button className="btn btn-sm" onClick={insertTemplate} disabled={disabled || saving}>
-                Template
+                {t('panel.hooks.template')}
               </button>
               <button
                 className="btn btn-sm btn-primary"
                 onClick={() => applyConfig(text)}
                 disabled={disabled || saving || loading}
               >
-                {saving ? 'Applying…' : 'Apply hooks'}
+                {saving ? t('panel.hooks.applying') : t('panel.hooks.applyHooks')}
               </button>
             </div>
           </div>
-          <span className="settings-group-desc">Edit the raw hooks JSON this session sends to the SDK.</span>
+          <span className="settings-group-desc">{t('panel.hooks.rawDesc')}</span>
         </div>
         <div className="settings-group-body">
-          {dirty && <span className="hint" style={{ fontSize: 'var(--fs-xs)' }}>Unsaved changes</span>}
-          <AnimatedDetails className="hooks-json-toggle" summary="Raw JSON editor">
+          {dirty && (
+            <span className="hint" style={{ fontSize: 'var(--fs-xs)' }}>
+              {t('panel.hooks.unsaved')}
+            </span>
+          )}
+          <AnimatedDetails className="hooks-json-toggle" summary={t('panel.hooks.rawEditor')}>
             <textarea
               className="textarea"
               value={text}
@@ -473,11 +509,13 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
       {/* ── Hook Activity ─────────────────────────────────────────── */}
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Hook Activity</h4>
-          <span className="settings-group-desc">Live hook executions, streamed as they run.</span>
+          <h4>{t('panel.hooks.activityTitle')}</h4>
+          <span className="settings-group-desc">{t('panel.hooks.activityDesc')}</span>
         </div>
         <div className="settings-group-body">
-          {runs.length === 0 && <EmptyState icon={<IconClock size={16} />} title="No hook runs yet" />}
+          {runs.length === 0 && (
+            <EmptyState icon={<IconClock size={16} />} title={t('panel.hooks.noRuns')} />
+          )}
           {runs.map((run) => {
           const meta = STATUS_META[run.status] ?? STATUS_META.cancelled
           return (
@@ -486,9 +524,13 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
                 <span className="hooks-activity-dot" style={{ '--dot': meta.color } as React.CSSProperties} />
                 <span className="hooks-activity-name">{run.hookName}</span>
                 <span className="hooks-event-tag">{run.event}</span>
-                <span className={`hooks-activity-status ${meta.cls}`}>{run.status}</span>
+                <span className={`hooks-activity-status ${meta.cls}`}>
+                  {t(STATUS_KEYS[run.status])}
+                </span>
                 {run.exitCode != null && run.exitCode !== 0 && (
-                  <span className="hooks-activity-status error">exit {run.exitCode}</span>
+                  <span className="hooks-activity-status error">
+                    {t('panel.hooks.exit', { code: run.exitCode })}
+                  </span>
                 )}
                 <span className="hooks-activity-time">{formatTime(run.updatedAt || run.startedAt)}</span>
               </div>
@@ -498,7 +540,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
                 </pre>
               )}
               {run.hookInput && (
-                <HoverHint label="in-process hook input" side="top" align="start">
+                <HoverHint label={t('panel.hooks.inProcessInput')} side="top" align="start">
                   <pre className="hooks-activity-input">
                     {run.hookInput}
                   </pre>

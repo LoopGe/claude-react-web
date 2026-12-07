@@ -18,6 +18,7 @@
 
 import { useState } from 'react'
 import { Overlay } from './Overlay'
+import { useT } from '../i18n/useT'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import type { SessionInfo } from '../types'
 
@@ -35,6 +36,7 @@ interface Props {
 }
 
 export function ProfileActivateDialog({ profileName, sessions, busy = false, onConfirm, onCancel, surfaceParentId }: Props) {
+  const t = useT('settings')
   const [selected, setSelected] = useState<Set<string>>(() => new Set(sessions.map((s) => s.id)))
 
   const toggle = (id: string) => {
@@ -57,7 +59,7 @@ export function ProfileActivateDialog({ profileName, sessions, busy = false, onC
     <Overlay
       variant="modal"
       cardClassName="profile-activate-card"
-      ariaLabel="Restart sessions"
+      ariaLabel={t('profiles.activate.aria')}
       motion="motion"
       surfaceParentId={surfaceParentId}
       onClose={onCancel}
@@ -65,13 +67,13 @@ export function ProfileActivateDialog({ profileName, sessions, busy = false, onC
       canCloseOnBackdrop={() => !busy}
     >
       <div className="modal-header">
-        <h3>Switch profile to “{profileName}”</h3>
+        <h3>{t('profiles.activate.title', { name: profileName })}</h3>
       </div>
       <div className="modal-section" ref={setSectionOs}>
         <p className="confirm-dialog-message">
           {sessions.length === 0
-            ? 'No live sessions follow the global profile, so switching now applies only to new sessions.'
-            : 'Select live sessions to restart into the new profile. Selecting none only switches the default for new sessions.'}
+            ? t('profiles.activate.noLive')
+            : t('profiles.activate.selectLive')}
         </p>
         {sessions.length > 0 && (
           // Non-scrolling positioning wrapper for the list's overlay track.
@@ -103,7 +105,7 @@ export function ProfileActivateDialog({ profileName, sessions, busy = false, onC
       </div>
       <div className="modal-footer">
         <button type="button" className="btn" onClick={onCancel} disabled={busy}>
-          Cancel
+          {t('action.cancel')}
         </button>
         <button
           type="button"
@@ -111,7 +113,11 @@ export function ProfileActivateDialog({ profileName, sessions, busy = false, onC
           onClick={() => { void onConfirm(Array.from(selected)) }}
           disabled={busy}
         >
-          {busy ? 'Working...' : sessions.length === 0 ? 'Switch' : `Restart ${selected.size} session${selected.size === 1 ? '' : 's'}`}
+          {busy
+            ? t('profiles.activate.working')
+            : sessions.length === 0
+              ? t('profiles.activate.switch')
+              : t.plural('profiles.activate.restart', selected.size)}
         </button>
       </div>
     </Overlay>
