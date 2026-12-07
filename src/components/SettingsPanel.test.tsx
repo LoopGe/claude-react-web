@@ -841,6 +841,16 @@ describe('SettingsPanel grouped tab nav', () => {
     expect(activeLeaf(container)).toBe('General')
   })
 
+  it('keeps app-wide leaves (Agents, Performance) out of session settings', async () => {
+    const { container } = renderPanel({ tab: 'general' })
+    clickBtn(() => groupBtns(container), 'Behavior')
+    await waitFor(() => expect(activeGroup(container)).toBe('Behavior'))
+    expect(leafBtns(container).map((b) => b.textContent)).toEqual(['Skills', 'Tools', 'Hooks'])
+    clickBtn(() => groupBtns(container), 'Diagnostics')
+    await waitFor(() => expect(activeGroup(container)).toBe('Diagnostics'))
+    expect(leafBtns(container).map((b) => b.textContent)).toEqual(['Context', 'Usage', 'Diagnostics'])
+  })
+
   it('deep-links into a leaf via tabRequest and activates the leaf’s group', () => {
     const { container } = renderPanel({ tab: 'mcp' })
     expect(activeGroup(container)).toBe('Integrations')

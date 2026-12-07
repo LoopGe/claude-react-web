@@ -420,7 +420,7 @@ Once installed, each row has `Disable`/`Enable` and `Uninstall`, and expands int
 
 ![Custom agents](screenshots/manual/ch8-agents.png)
 
-Session settings → `Agents`: `New` creates a custom agent with `Name`, `Description`, `Prompt`, `Tools`/`Disallowed tools`/`MCP servers`/`Skills`, `Model`, `Effort`, `Permission mode`, `Max turns`, `Background`, `Memory`, `Initial message`, plus the advanced `Observer` fields. Afterwards, pick it as the main thread via the new-session `Agent` field, or switch anytime with the `Persona` chip in the panel header.
+Global Settings → `Agents`: `New` creates a custom agent with `Name`, `Description`, `Prompt`, `Tools`/`Disallowed tools`/`MCP servers`/`Skills`, `Model`, `Effort`, `Permission mode`, `Max turns`, `Background`, `Memory`, `Initial message`, plus the advanced `Observer` fields. Afterwards, pick it as the main thread via the new-session `Agent` field, or switch anytime with the `Persona` chip in the panel header.
 
 ### 8.5 Skills
 
@@ -447,14 +447,14 @@ Session settings → `Hooks`: pick events from `Available Events` (grouped Tool 
 
 ![Session settings General](screenshots/manual/ch9-session-general.png)
 
-Tabs in order: `General` · `Appearance` · `Context` · `Hooks` · `Plugins` · `MCP Servers` · `Agents` · `Tools` · `Usage` · `Performance` · `Diagnostics`.
+Tabs in order: `General` · `Appearance` · `Context` · `Hooks` · `Plugins` · `MCP Servers` · `Tools` · `Usage` · `Diagnostics`. App-wide pages (`Agents`, `Performance`) live in Global Settings.
 
 - **General**: read-only `Session ID` / `CWD` / `Created`; editable `Title`, `Profile`, `Model`, `Permission mode`, `Apply settings` (FlagSettings, see 5.4); the `Memory` group (`Auto-memory`, `Memory directory`, `Background memory consolidation`); and the `Sandbox` group.
 - **Appearance**: per-session overrides of three switches (`Show pinned "current question" header`, `Auto-generate session recap`, `Use collapsible tool-group cards`), each with `Reset (inherit global)`.
 - **Context**: the `Context usage` bar, `Auto-compact window`, and skill/agent token breakdowns.
 - **Plugins**: plugins loaded for this session — `Reload plugins`, per-plugin `Disable`/`Enable`, and `Browse plugins` for the marketplace.
 - **MCP Servers**: see [8.1](#81-mcp-servers).
-- **Agents / Hooks / Tools**: see [8.4](#84-custom-agents) and [8.6](#86-hooks).
+- **Hooks / Tools**: see [8.6](#86-hooks).
 
 ![Session Context](screenshots/manual/ch9-session-context.png)
 
@@ -464,7 +464,7 @@ Tabs in order: `General` · `Appearance` · `Context` · `Hooks` · `Plugins` ·
 
 ![Global Settings](screenshots/manual/ch9-global-server.png)
 
-Tabs: `Profiles` · `Server` · `Appearance` · `Skills` · `MCP Servers` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About`. The footer notes `Changes are saved to config.json`; press `Save` to persist.
+Tabs: `Profiles` · `Server` · `Appearance` · `Skills` · `Agents` · `MCP Servers` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About` · `Performance`. The footer notes `Changes are saved to config.json`; press `Save` to persist.
 
 - **Server**: `Max upload size`, `History cap`, `Working-stuck timeout`, `Max group panels` (2–5, i.e. how many conversations sit side by side), and `Allow editing sensitive paths in auto-approve modes`.
 - **Appearance**: the defaults (pinned current question, auto recap, tool-group cards). `Transcript spacing`, `Message text density`, `Font size`, and `Animation speed` now live in the header's Theme menu and save immediately. Message cards are headerless — hover a card to see its full date and time.
@@ -499,7 +499,7 @@ The same interface in dark mode (this manual is mostly light, matching the proje
 ![Session usage](screenshots/manual/ch9-usage.png)
 
 - **Usage** (Session settings → `Usage`): `Account` (`email` / `org` / `plan` / `auth`), the session's total cost, a `By model` table (`in` / `out` / `cache` / `cost`), and the claude.ai `Plan rate limits` window meters. Available for **live sessions** only.
-- **Performance** (Session settings → `Performance`): five metric groups — `Overview` / `Event loop` / `WebSocket` / `HTTP` / `Sessions` — with `series / count / p50 / p95 / p99 / max` columns, inline sparklines and distribution bars.
+- **Performance** (Global Settings → `Performance`, server-wide): five metric groups — `Overview` / `Event loop` / `WebSocket` / `HTTP` / `Sessions` — with `series / count / p50 / p95 / p99 / max` columns, inline sparklines and distribution bars.
 
 ![Performance panel](screenshots/manual/ch9-performance.png)
 

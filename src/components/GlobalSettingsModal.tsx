@@ -33,6 +33,8 @@ import { SettingsRow } from './SettingsRow'
 import { DaemonSection } from './settings/DaemonSection'
 import { Overlay } from './Overlay'
 import { McpToolsList } from './McpToolsList'
+import { AgentDefinitionsTab } from './agent-definitions/AgentDefinitionsTab'
+import { PerformancePanel } from './PerformancePanel'
 import type { PublishedVersions, UpdateActionResult, UpdateInfo } from '../../shared/update-info'
 import { isStableVersion, isUpdateNagNeeded, isVersionNewer } from '../../shared/update-info'
 import { reportUpdateResult } from '../utils/update-action'
@@ -67,7 +69,7 @@ const ShareTab = lazy(() =>
   import('./ShareTab').then((m) => ({ default: m.ShareTab })),
 )
 
-type Tab = 'profiles' | 'server' | 'appearance' | 'skills' | 'mcp' | 'marketplace' | 'share' | 'logs' | 'about'
+type Tab = 'profiles' | 'server' | 'appearance' | 'skills' | 'agents' | 'mcp' | 'marketplace' | 'share' | 'logs' | 'about' | 'performance'
 
 type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace'
 
@@ -322,6 +324,7 @@ export function GlobalSettingsModal({
       label: t('tab.extensions'),
       tabs: [
         { key: 'skills', label: t('tab.skills') },
+        { key: 'agents', label: t('tab.agents') },
         { key: 'mcp', label: t('tab.mcpServers') },
         { key: 'marketplace', label: t('tab.marketplace') },
       ],
@@ -336,6 +339,9 @@ export function GlobalSettingsModal({
         // chunk nobody asked for.
         { key: 'logs', label: t('tab.logs') },
         { key: 'about', label: t('tab.about') },
+        // Server-wide metrics (fetches GET /metrics on mount), so it sits
+        // after the free-render leaves.
+        { key: 'performance', label: t('tab.performance') },
         // "Open on phone" shares a LAN URL — meaningless on the desktop build,
         // which has no reachable HTTP origin.
         ...(caps.lanSharing ? [{ key: 'share' as const, label: t('tab.openOnPhone') }] : []),
@@ -460,7 +466,9 @@ export function GlobalSettingsModal({
                   <ShareTab />
                 </Suspense>
               )}
+              {tab === 'agents' && <AgentDefinitionsTab />}
               {tab === 'logs' && <LogsTab />}
+              {tab === 'performance' && <PerformancePanel />}
               {tab === 'about' && (
                 <AboutTab
                   info={updateInfo ?? null}

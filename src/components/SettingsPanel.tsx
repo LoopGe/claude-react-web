@@ -44,7 +44,6 @@ import { HooksPanel } from './HooksPanel'
 import { LockedFeatureNotice } from './LockedFeatureNotice'
 import { UsagePanel } from './UsagePanel'
 import { DiagnosticsPanel } from './DiagnosticsPanel'
-import { PerformancePanel } from './PerformancePanel'
 import { SessionProfileSelect } from './SessionProfileSelect'
 import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
@@ -54,13 +53,11 @@ import { BUILTIN_PLUGIN_NAME, CAN_USE_TOOL_CALLBACK, MEMORY_DIR_PLACEHOLDER, TIL
 import { Overlay } from './Overlay'
 import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
-import { AgentDefinitionsSection } from './agent-definitions/AgentDefinitionsSection'
 import { SkillPreviewModal } from './settings/SkillPreviewModal'
 import { MemoryStoreList } from './settings/MemoryStoreList'
 import { useSkillPreview } from '../hooks/useSkillPreview'
 import { useSkillList } from '../hooks/useSkillList'
 import ToolsTab from './tools/ToolsTab'
-import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 
 // MarketplaceTab and McpInstaller are heavy modal-within-modal
 // components opened only on user intent (Browse plugins / Add MCP).
@@ -75,7 +72,9 @@ import { formatTokens, formatJson } from '../utils/format'
 import { pluginTagOf } from '../utils/text'
 import type { ContextUsage } from '../types/context-usage'
 
-type SettingsTab = 'general' | 'appearance' | 'context' | 'skills' | 'hooks' | 'plugins' | 'mcp' | 'usage' | 'agents' | 'tools' | 'diagnostics' | 'performance'
+// Session-scoped leaves only. Agent definitions and server performance
+// metrics are app-wide and live in GlobalSettingsModal.
+type SettingsTab = 'general' | 'appearance' | 'context' | 'skills' | 'hooks' | 'plugins' | 'mcp' | 'usage' | 'tools' | 'diagnostics'
 
 // Two-level nav grouping (see SettingsTabNav). The tab state stays a flat
 // leaf key; grouping is purely presentational, so the tabRequest deep link
@@ -135,7 +134,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // demand when the Usage tab mounts (UsagePanel's mount effect calls
   // refresh()). The hook itself never fires a request by itself.
   const sessionUsage = useSessionUsage(session.id)
-  const agentDefs = useAgentDefinitions()
   const [mcp, setMcp] = useState<McpServerStatus[]>([])
   const [firstPartyTools, setFirstPartyTools] = useState<FirstPartyToolStatus[]>([])
   // Raw global-library payload; the two name-views below derive from it so
@@ -226,7 +224,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       label: t('tab.behavior'),
       tabs: [
         { key: 'skills', label: t('tab.skills') },
-        { key: 'agents', label: t('tab.agents') },
         { key: 'tools', label: t('tab.tools') },
         { key: 'hooks', label: t('tab.hooks') },
       ],
@@ -245,7 +242,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       tabs: [
         { key: 'context', label: t('tab.context') },
         { key: 'usage', label: t('tab.usage') },
-        { key: 'performance', label: t('tab.performance') },
         { key: 'diagnostics', label: t('tab.diagnostics') },
       ],
     },
@@ -1826,16 +1822,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         />
       )}
 
-      {tab === 'agents' && (
-        <AgentDefinitionsSection
-          agents={agentDefs.agents}
-          error={agentDefs.error}
-          toggleEnabled={(n, on) => void agentDefs.toggleEnabled(n, on)}
-          remove={(n) => void agentDefs.remove(n)}
-          refresh={() => void agentDefs.refresh()}
-        />
-      )}
-
       {tab === 'tools' && (
         <ToolsTab sessionId={session.id} />
       )}
@@ -1844,9 +1830,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         <DiagnosticsPanel sessionId={session.id} />
       )}
 
-      {tab === 'performance' && (
-        <PerformancePanel />
-      )}
         </ErrorBoundary>
         </div>
       </div>

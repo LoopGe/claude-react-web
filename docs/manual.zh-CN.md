@@ -420,7 +420,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![自定义 Agent](screenshots/manual/ch8-agents.png)
 
-会话设置 → `Agents`：`New` 新建一个自定义代理，字段包括 `Name`、`Description`、`Prompt`、`Tools`/`Disallowed tools`/`MCP servers`/`Skills`、`Model`、`Effort`、`Permission mode`、`Max turns`、`Background`、`Memory`、`Initial message`，以及高级的 `Observer` 相关项。建好后可以在新建会话的 `Agent` 字段里选它当主线程，或在面板头部的 `Persona` 胶囊里随时切换。
+全局设置 → `Agents`：`New` 新建一个自定义代理，字段包括 `Name`、`Description`、`Prompt`、`Tools`/`Disallowed tools`/`MCP servers`/`Skills`、`Model`、`Effort`、`Permission mode`、`Max turns`、`Background`、`Memory`、`Initial message`，以及高级的 `Observer` 相关项。建好后可以在新建会话的 `Agent` 字段里选它当主线程，或在面板头部的 `Persona` 胶囊里随时切换。
 
 ### 8.5 技能（Skills）
 
@@ -447,14 +447,14 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![会话设置 General](screenshots/manual/ch9-session-general.png)
 
-标签页依次是：`General` · `Appearance` · `Context` · `Hooks` · `Plugins` · `MCP Servers` · `Agents` · `Tools` · `Usage` · `Performance` · `Diagnostics`。
+标签页依次是：`General` · `Appearance` · `Context` · `Hooks` · `Plugins` · `MCP Servers` · `Tools` · `Usage` · `Diagnostics`。全应用共用的 `Agents`、`Performance` 在全局设置里。
 
 - **General**：只读的 `Session ID` / `CWD` / `Created`；可改的 `Title`、`Profile`、`Model`、`Permission mode`、`Apply settings`（FlagSettings，见 5.4）；`Memory` 组（`Auto-memory`、`Memory directory`、`Background memory consolidation`）；`Sandbox` 组。
 - **Appearance**：三个开关的**本会话覆盖**（`Show pinned "current question" header`、`Auto-generate session recap`、`Use collapsible tool-group cards`），旁边有 `Reset (inherit global)`。
 - **Context**：`Context usage` 上下文条、`Auto-compact window`、技能/代理占用明细。
 - **Plugins**：本会话加载的插件，`Reload plugins`、逐个 `Disable`/`Enable`，以及 `Browse plugins` 打开市场。
 - **MCP Servers**：见 [8.1](#81-mcp-服务器)。
-- **Agents / Hooks / Tools**：见 [8.4](#84-自定义-agent)、[8.6](#86-hooks)。
+- **Hooks / Tools**：见 [8.6](#86-hooks)。
 
 ![会话 Context](screenshots/manual/ch9-session-context.png)
 
@@ -464,7 +464,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![全局设置](screenshots/manual/ch9-global-server.png)
 
-标签页：`Profiles` · `Server` · `Appearance` · `Skills` · `MCP Servers` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About`。底部提示 `Changes are saved to config.json`，点 `Save` 落盘。
+标签页：`Profiles` · `Server` · `Appearance` · `Skills` · `Agents` · `MCP Servers` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About` · `Performance`。底部提示 `Changes are saved to config.json`，点 `Save` 落盘。
 
 - **Server**：`Max upload size`、`History cap`、`Working-stuck timeout`、`Max group panels`（2–5，即最多几个会话并排）、`Allow editing sensitive paths in auto-approve modes`。
 - **Appearance**：默认值（置顶当前问题、自动 recap、工具组卡片）。`Transcript spacing`、`Message text density`、`Font size`、`Animation speed` 已移到顶栏的 Theme 菜单，改动即时保存。消息卡片无卡头——悬停卡片即可查看完整日期时间。
@@ -499,7 +499,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 ![会话用量](screenshots/manual/ch9-usage.png)
 
 - **Usage**（会话设置 → `Usage`）：`Account`（`email` / `org` / `plan` / `auth`）、本会话总花费、`By model` 表格（`in` / `out` / `cache` / `cost`）、以及 claude.ai 套餐的 `Plan rate limits` 窗口条。仅对**在线会话**可用。
-- **Performance**（会话设置 → `Performance`）：`Overview` / `Event loop` / `WebSocket` / `HTTP` / `Sessions` 五组指标表，列 `series / count / p50 / p95 / p99 / max`，并带迷你走势图与分布条。
+- **Performance**（全局设置 → `Performance`，全服务器范围）：`Overview` / `Event loop` / `WebSocket` / `HTTP` / `Sessions` 五组指标表，列 `series / count / p50 / p95 / p99 / max`，并带迷你走势图与分布条。
 
 ![性能面板](screenshots/manual/ch9-performance.png)
 

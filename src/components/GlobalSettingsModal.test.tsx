@@ -32,6 +32,18 @@ describe('GlobalSettingsModal Profiles tab', () => {
   })
 })
 
+describe('GlobalSettingsModal app-wide leaves', () => {
+  it('hosts Agents under Extensions and Performance under System', async () => {
+    mockGet({})
+    render(<GlobalSettingsModal open onClose={() => {}} onSaved={() => {}} />)
+    await waitFor(() => expect(screen.getByText('Extensions')).toBeTruthy())
+    fireEvent.click(screen.getByText('Extensions'))
+    await waitFor(() => expect(screen.getByText('Agents')).toBeTruthy())
+    fireEvent.click(screen.getByText('System'))
+    await waitFor(() => expect(screen.getByText('Performance')).toBeTruthy())
+  })
+})
+
 describe('GlobalSettingsModal host-capability gating', () => {
   afterEach(() => {
     delete (window as { __CRW_DESKTOP__?: unknown }).__CRW_DESKTOP__
@@ -452,7 +464,7 @@ describe('GlobalSettingsModal grouped tab nav', () => {
     fireEvent.click(groupBtns().find((b) => b.textContent === 'Extensions')!)
     await waitFor(() => expect(screen.getByText('MCP Servers')).toBeTruthy())
     expect(leafBtns().map((b) => b.textContent)).toEqual([
-      'Skills', 'MCP Servers', 'Marketplace',
+      'Skills', 'Agents', 'MCP Servers', 'Marketplace',
     ])
     // Plugin management is a top-level surface; Settings must not link to it.
     expect(screen.queryByText('App Plugins')).toBeNull()
