@@ -19,11 +19,21 @@ export default function activate(host: PluginClientHostApi) {
 interface PluginClientHostApi {
   readonly pluginId: string
   readonly version: string
+  readonly signal: AbortSignal
+  effect(
+    execute: () => PluginDisposable | void | Promise<PluginDisposable | void>,
+    label?: string,
+  ): PluginDisposable
   executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
   registerPanel(panelId: string, mount: PluginPanelMount): () => void
 }
 ```
+
+`host.effect` and `host.signal` are the activation lifetime surface: put
+every timer, listener, and observer through them so disable and uninstall
+leave nothing running. The semantics (LIFO cleanups, async setup, late
+registration, `signal` patterns) are in [effects.md](effects.md).
 
 `registerPanel` accepts only a panel declared in the manifest's
 `contributes.panels` (local id). The host owns overlay mutual exclusion and
@@ -89,10 +99,17 @@ no-op unsubscribe when the host has no live channel. See
 ## Lifecycle
 
 - `activate` runs once per page load while the plugin is enabled and used.
-- The returned function (if any) runs on disable/uninstall/page teardown.
+- Deactivation (disable, uninstall, page teardown) runs in a fixed order, and
+  each async phase is bounded at 5 s so one hung phase cannot stall the rest:
+  1. `host.signal` aborts — everything bound to the signal stops first.
+  2. The function `activate()` returned (if any) runs.
+  3. The bundle's module-level `deactivate()` runs (if exported).
+  4. The activation's effects are disposed LIFO.
+  5. The plugin's panels are unregistered.
 - A thrown error from `activate` is caught by the host's per-plugin error
-  boundary; the panel is not mounted and the error appears on the plugin's
-  Plugin Center card.
+  boundary; the activation scope is rolled back (signal aborts, registered
+  effects are disposed), no panel is left registered, and the error appears
+  on the plugin's Plugin Center card.
 
 ## Panels and header chips
 

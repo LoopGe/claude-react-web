@@ -24,7 +24,20 @@ it('runs the handler against a bound session', async () => {
 
 For `activate(ctx)` tests, `createTestPluginContext()` records every
 `ctx.tools.register` call under `registeredToolServers`; the returned leases
-are inert.
+are inert. It also backs `ctx.effect` / `ctx.signal` with a recording scope,
+so a test can assert what teardown does:
+
+```ts
+const ctx = createTestPluginContext()
+await activate(ctx)
+await ctx.dispose() // aborts ctx.signal, then runs effect cleanups LIFO
+expect(pollingStopped()).toBe(true)
+```
+
+`dispose()` is idempotent and safe to await more than once. It mirrors the
+host scope: cleanups run last-registered-first, `effect()` calls made during
+teardown are refused, and a throwing cleanup does not stop the others — the
+failures surface as one `AggregateError` after the walk.
 
 ## What the testkit does not do
 

@@ -81,29 +81,129 @@ export async function invokeTool(
   return await tool.handler(args, context)
 }
 
+interface RecordedEffect {
+  reverted: boolean
+  cleanup: PluginDisposable | null
+  setup: Promise<void> | null
+}
+
+/** In-package stand-in for the host's effect scope (the testkit is published
+ *  on its own, so it cannot import `shared/`). Records each effect's cleanup
+ *  and replays them LIFO on `dispose()`, which aborts the signal first. */
+class RecordingScope {
+  readonly signal: AbortSignal
+
+  private readonly controller = new AbortController()
+  private readonly effects: RecordedEffect[] = []
+  private closed = false
+  private teardown: Promise<void> | null = null
+
+  constructor() {
+    this.signal = this.controller.signal
+  }
+
+  effect(
+    execute: () => PluginDisposable | void | Promise<PluginDisposable | void>,
+    _label?: string,
+  ): PluginDisposable {
+    if (this.closed) return () => {}
+    const entry: RecordedEffect = { reverted: false, cleanup: null, setup: null }
+    this.effects.push(entry)
+    let result: PluginDisposable | void | Promise<PluginDisposable | void>
+    try {
+      result = execute()
+    } catch (error) {
+      this.remove(entry)
+      throw error
+    }
+    if (isThenable(result)) {
+      entry.setup = Promise.resolve(result).then(
+        (value) => {
+          entry.cleanup = asCleanup(value)
+        },
+        () => {},
+      )
+    } else {
+      entry.cleanup = asCleanup(result)
+    }
+    return () => this.revert(entry)
+  }
+
+  dispose(): Promise<void> {
+    if (!this.teardown) {
+      this.closed = true
+      this.controller.abort()
+      // Defer the walk so the cached promise exists before the first cleanup
+      // runs; a cleanup that calls dispose() shares this teardown.
+      this.teardown = Promise.resolve().then(() => this.runCleanups())
+    }
+    return this.teardown
+  }
+
+  private async runCleanups(): Promise<void> {
+    const errors: unknown[] = []
+    const pending = this.effects.splice(0).reverse()
+    for (const entry of pending) {
+      try {
+        await this.revert(entry)
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+    if (errors.length > 0) throw new AggregateError(errors, 'effect cleanup failed')
+  }
+
+  private revert(entry: RecordedEffect): void | Promise<void> {
+    if (entry.reverted) return
+    entry.reverted = true
+    if (!entry.setup) {
+      if (entry.cleanup) return entry.cleanup()
+      return
+    }
+    return entry.setup.then(() => {
+      if (entry.cleanup) return entry.cleanup()
+    })
+  }
+
+  private remove(entry: RecordedEffect): void {
+    const index = this.effects.indexOf(entry)
+    if (index !== -1) this.effects.splice(index, 1)
+  }
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value != null &&
+    (typeof value === 'object' || typeof value === 'function') &&
+    typeof (value as { then?: unknown }).then === 'function'
+  )
+}
+
+function asCleanup(value: unknown): PluginDisposable | null {
+  return typeof value === 'function' ? (value as PluginDisposable) : null
+}
+
 /** Minimal server-runtime context for `activate(ctx)` tests. Tool registration
- *  is recorded and leases are inert; everything else is a no-op fake. */
+ *  is recorded, effect cleanups run on the returned `dispose()` (LIFO, after
+ *  the signal aborts), and everything else is a no-op fake. */
 export function createTestPluginContext(options: {
   pluginId?: string
   dataDir?: string
   tools?: PluginToolDefinition<any>[]
   config?: Record<string, unknown>
-} = {}): PluginCtx & { registeredToolServers: Array<{ id: string; tools: PluginToolDefinition<any>[] }> } {
+} = {}): PluginCtx & {
+  registeredToolServers: Array<{ id: string; tools: PluginToolDefinition<any>[] }>
+  dispose(): Promise<void>
+} {
   const registeredToolServers: Array<{ id: string; tools: PluginToolDefinition<any>[] }> = []
-  const controller = new AbortController()
+  const scope = new RecordingScope()
   const ctx = {
     pluginId: options.pluginId ?? 'test.plugin',
     dataDir: options.dataDir ?? '/tmp/test-plugin',
     log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
-    signal: controller.signal,
-    // No activation lifetime in the fake host: run the effect and hand its
-    // cleanup back as the early-revert handle. Teardown never runs here; a
-    // rejected async setup is dropped like the real scope's warn-and-continue.
-    effect: (execute: () => PluginDisposable | void | Promise<PluginDisposable | void>) => {
-      const cleanup = execute()
-      if (cleanup instanceof Promise) cleanup.catch(() => {})
-      return typeof cleanup === 'function' ? cleanup : () => {}
-    },
+    signal: scope.signal,
+    effect: (execute: () => PluginDisposable | void | Promise<PluginDisposable | void>, label?: string) =>
+      scope.effect(execute, label),
     ai: { request: async () => ({ content: '' }) },
     storage: {
       get: async () => ({ found: false as const }),
@@ -136,8 +236,10 @@ export function createTestPluginContext(options: {
     commands: { register: () => {} },
     mentions: { register: () => {} },
     transcripts: { register: () => ({ dispose: () => {} }) },
+    memory: { register: () => ({ dispose: () => {} }) },
     widgets: { update: () => {} },
     registeredToolServers,
+    dispose: () => scope.dispose(),
   }
   return ctx
 }

@@ -30,4 +30,18 @@ describe('plugin-testkit', () => {
       { id: 'acme-tools', tools: [expect.objectContaining({ name: 'ping' })] },
     ])
   })
+
+  it('runs recorded effect cleanups LIFO on dispose and aborts the signal', async () => {
+    const order: string[] = []
+    const ctx = createTestPluginContext()
+    ctx.signal.addEventListener('abort', () => order.push('abort'))
+    ctx.effect(() => () => {
+      order.push('first')
+    })
+    ctx.effect(() => () => {
+      order.push('second')
+    })
+    await ctx.dispose()
+    expect(order).toEqual(['abort', 'second', 'first'])
+  })
 })

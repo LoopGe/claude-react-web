@@ -8,6 +8,7 @@ lives in `shared/app-plugins/`, `server/app-plugins/runtime-v2/`, and
 | Document | Covers |
 | --- | --- |
 | [manifest.md](manifest.md) | `crw-plugin.json`, ids, engines, permissions, contribution points |
+| [effects.md](effects.md) | `ctx.effect` / `host.effect`: resource lifetime, teardown order, `signal`, migration |
 | [tool-provider.md](tool-provider.md) | `contributes.toolServers` + `ctx.tools.register`, lease semantics, diagnostics |
 | [client-ui.md](client-ui.md) | `runtime.client`, `activate(hostApi)`, panels/header chips, host services, React shared scope |
 | [git-client.md](git-client.md) | `@claude-react-web/plugin-client`: typed session-scoped Git HTTP + snapshot frames |
@@ -27,7 +28,13 @@ Rules that are enforced, not advisory:
 
 - `runtime.service` / `runtime.client` must be **pre-built `.mjs`** and
   relative. The host never runs `npm install` or a build script for a plugin.
-- `engines.pluginApi` is required in v2. The current contract is `^2.0.0`.
+- `engines.pluginApi` is required in v2 and enforced; the current contract is
+  `^2.1.0`.
+- Long-lived resources — timers, observers, subscriptions, listeners — belong
+  to the activation lifetime: register them through `ctx.effect` /
+  `host.effect`, or bind listeners to `ctx.signal` / `host.signal`. A bare
+  `setInterval` or `addEventListener` outlives disable; the host tears down
+  scoped resources with the activation. See [effects.md](effects.md).
 - `contributes` is the complete declarative surface. A `ctx.tools.register`
   for an id not declared in `contributes.toolServers` is rejected.
 - Permissions are checked per call; `git.write` / `git.sync` accept an

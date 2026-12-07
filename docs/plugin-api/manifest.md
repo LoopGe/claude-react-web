@@ -12,7 +12,7 @@ the manifest for editor completion; the host never fetches it.
   "id": "com.example.acme",
   "name": "Acme Tools",
   "version": "1.0.0",
-  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.1.0", "node": ">=20" },
   "runtime": { "service": "dist/service.mjs" },
   "permissions": [],
   "contributes": {}
@@ -27,7 +27,7 @@ the manifest for editor completion; the host never fetches it.
 | `id` | yes | Lowercase reverse-DNS, immutable after install, max 128 chars. |
 | `name` / `version` | yes | Version must be SemVer (`1.0.0`, pre-release suffixes allowed). |
 | `engines.claudeReactWeb` | yes | SemVer range checked against the host package version. |
-| `engines.pluginApi` | yes | SemVer range checked against `@claude-react-web/plugin-api`. Current: `^2.0.0`. |
+| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.1.0`. |
 | `engines.node` | yes | SemVer range checked against the running Node major. |
 | `runtime.service` | one of service/client | Pre-built ESM `.mjs`, relative to the plugin root. Runs in-process. |
 | `runtime.client` | one of service/client | Pre-built ESM `.mjs`, default-exports `activate(hostApi)`. |
@@ -79,10 +79,14 @@ ids and `toolServers[].id` remain global.
 ## Validation diagnostics
 
 The host returns `errors` (block registration) and `warnings` (shown but do
-not block). Common errors:
+not block). `engines.pluginApi` is a hard gate: a v2 manifest without it, or
+with a range the running API version does not satisfy, is an error — the
+plugin is reported as `incompatible` and never loaded. Common errors:
 
 - `manifestVersion 1 is no longer supported`
 - `engines.claudeReactWeb … not satisfied by host …`
+- `engines.pluginApi is required for manifest v2`
+- `engines.pluginApi … not satisfied by host API …`
 - `runtime.service must be a pre-built .mjs module`
 - `runtime.client requires manifestVersion 2`
 - `contributes.panels requires runtime.client`
