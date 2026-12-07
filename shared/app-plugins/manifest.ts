@@ -27,10 +27,10 @@ export const HOST_PLUGIN_API_VERSION = '2.1.0'
 export interface PluginManifestEngines {
   /** SemVer range against the host's package version. Required. */
   claudeReactWeb: string
-  /** SemVer range against the plugin API version. OPTIONAL in v1 — inferred
-   *  from manifestVersion (1 ⟹ pluginApi 1.x) until @claude-react-web/plugin-api
-   *  is actually published. v2 plugins should declare it (^2.0.0) so Phase 5
-   *  can make it required without breaking anyone. */
+  /** SemVer range against the plugin API version. REQUIRED for manifest v2 —
+   *  the host enforces the range and reports an unsatisfied plugin as
+   *  `incompatible`. The type stays optional only for the legacy v1 shape,
+   *  where the version is inferred from manifestVersion (1 ⟹ pluginApi 1.x). */
   pluginApi?: string
   /** SemVer range against the Node major the host runs. Required. */
   node: string

@@ -106,6 +106,19 @@ no-op unsubscribe when the host has no live channel. See
   3. The bundle's module-level `deactivate()` runs (if exported).
   4. The activation's effects are disposed LIFO.
   5. The plugin's panels are unregistered.
+
+  Step 5 is the loader's OWN final unregister. When `activate()` returns the
+  panel disposer (the `plugins/git-panel` pattern), that returned hook runs at
+  step 2 — before the module `deactivate()` and before the effect cleanups —
+  so the panel is already gone while effects are disposed. Do not rely on your
+  panel being mounted during effect cleanup when your returned hook
+  unregisters it.
+
+  Late registrations after teardown starts are refused: `host.effect` never
+  executes its callback and returns a no-op disposer, and `host.registerPanel`
+  returns a no-op disposer without registering a panel. Both log a warning;
+  the full closed-gate table (including server-side surfaces) is in
+  [effects.md](effects.md#the-closed-gate-for-host-registrations).
 - A thrown error from `activate` is caught by the host's per-plugin error
   boundary; the activation scope is rolled back (signal aborts, registered
   effects are disposed), no panel is left registered, and the error appears

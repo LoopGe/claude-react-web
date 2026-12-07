@@ -34,6 +34,22 @@ the manifest for editor completion; the host never fetches it.
 | `permissions` | yes | Array of permission specs. Use `{ "permission": "...", "params": {...} }` for scoped grants. |
 | `contributes` | yes | Declarative contribution points; see below. |
 
+### Engine range grammar
+
+All three `engines` ranges are checked by the host's small comparator matcher
+(`satisfiesRange`), not a full SemVer range parser. It accepts exactly one
+comparator:
+
+- exact: `2.1.0`
+- caret: `^2.1.0`
+- tilde: `~2.1.0`
+- comparison: `>=2.1.0`, `>2.1.0`, `<=2.1.0`, `<2.1.0`
+
+Missing version segments are padded (`>=20` is `>=20.0.0`). Compound ranges
+(`>=2.0.0 <3.0.0`), `||` unions, hyphen ranges (`2.0.0 - 2.1.0`), and wildcards
+(`2.x`, `*`) are not supported. A malformed or unsupported range does not
+match, so the manifest is reported as `incompatible`.
+
 ## Contribution points
 
 | Key | Shape | Consumer |

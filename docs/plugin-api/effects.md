@@ -23,9 +23,13 @@ export interface PluginEffectHost {
 ```
 
 ```ts
-// Server half (PluginCtx)
-const timer = setInterval(poll, 1000)
-ctx.effect(() => () => clearInterval(timer), 'poll')
+// Server half (PluginCtx) — create the timer INSIDE execute. If the effect is
+// refused because teardown already started, the callback never runs and no
+// interval exists to leak.
+ctx.effect(() => {
+  const timer = setInterval(poll, 1000)
+  return () => clearInterval(timer)
+}, 'poll')
 
 // Client half (PluginClientHostApi)
 window.addEventListener('resize', onResize, { signal: host.signal })
@@ -40,7 +44,7 @@ The optional `label` names the effect in the host's warning and failure logs.
 | `effect(() => () => clearInterval(t))` | Registered; cleanups run last-registered-first at teardown (LIFO). |
 | `effect(async () => { const c = await open(); return () => c.close() })` | Teardown awaits the setup, then runs the cleanup. A rejected setup is logged and does not block other cleanups. |
 | `execute` throws synchronously | The error propagates to the caller, nothing is registered, and activation failure rolls back every effect registered so far. |
-| A cleanup throws | Logged with its label; the remaining cleanups still run; deactivation completes. |
+| A cleanup throws | Logged with its label; every remaining cleanup is still attempted, then the scope's `dispose()` rejects with an `AggregateError` containing the failures. Host teardown catches and logs it (bounded), so deactivation still completes. |
 | `effect()` after teardown started | The callback is **not executed**; the host logs one warning with the label and returns a no-op disposer. |
 | The returned revert handle is called twice | Idempotent; the second call does nothing. |
 | The revert handle is called before teardown | Runs that cleanup immediately and idempotently; teardown skips it. |
@@ -52,6 +56,20 @@ lands after disable, and a throw would become an unhandled rejection while
 executing the callback would create a resource (or recurse) during cleanup.
 Refusing is the only behavior that cannot create a new problem; the warning
 carries the effect's label.
+
+## The closed gate for host registrations
+
+The same gate covers every host-owned registration surface. Once teardown has
+started, a late call never creates a registration:
+
+| Surface | Late call |
+| --- | --- |
+| `ctx.effect` / `host.effect` | Callback is not executed; one warning; the returned disposer is a no-op. |
+| `ctx.tools.register` | Refused with a warning; returns an inert lease (`active: false`, no-op `dispose()`); the tool server is not registered. |
+| `ctx.commands.register` / `ctx.mentions.register` | Ignored with a warning; the handler is not registered. |
+| `ctx.transcripts.register` / `ctx.memory.register` | Ignored with a warning; returns a no-op disposer; nothing is registered. |
+| `ctx.widgets.update` | Ignored with a warning; no widget event is emitted. |
+| `host.registerPanel` | Refused with a warning; returns a no-op disposer; no panel is registered. |
 
 ## Signal patterns
 
@@ -100,9 +118,12 @@ run on 2.0 hosts should declare the older range the 2.0 host accepts
 
 ```ts
 if (typeof ctx.effect === 'function') {
-  ctx.effect(() => () => clearInterval(timer), 'poll')
+  ctx.effect(() => {
+    const timer = setInterval(poll, 1000)
+    return () => clearInterval(timer)
+  }, 'poll')
 } else {
-  // 2.0 host: no activation scope; clear the timer in deactivate().
+  // 2.0 host: no activation scope; create and clear the timer in deactivate().
 }
 ```
 
