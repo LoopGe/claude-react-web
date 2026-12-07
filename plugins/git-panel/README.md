@@ -9,7 +9,6 @@ talks to the same session-scoped HTTP API as every other Git surface.
 - `runtime.client: dist/client.mjs` — a self-contained browser bundle, no React
   or app-module import.
 - `contributes.panels` — one overlay panel (`git`).
-- `contributes.headerChips` — one chat-header chip that opens the panel.
 - `permissions: []` — a UI plugin needs no server capability; every Git write is
   authorized by the canonical session route.
 
@@ -48,11 +47,13 @@ panel and an agent tool) cannot interleave `stage`/`commit` unsafely.
 ## Availability
 
 `git-panel.claude-react-web` is bundled and default-installed by the launcher
-(`DEFAULT_INSTALLED_BUNDLED`). The Git header chip and panel come from this
-plugin; the former core Git panel and its chip were deleted in Phase F, so
-there is no second surface. Disabling, uninstalling, or failing to load this
-plugin simply contributes no Git surface to the app — the rest of the app is
-unaffected.
+(`DEFAULT_INSTALLED_BUNDLED`). The Git panel comes from this plugin; the former
+core Git panel and its header chip were deleted in Phase F, so there is no
+second surface. On wide viewports the side panel's **Git** page (activity rail)
+is the entry. The plugin's chat-header chip was removed, so narrow viewports
+(< 768 px, where the side panel does not exist) have no Git UI. Disabling,
+uninstalling, or failing to load this plugin simply contributes no Git surface
+to the app — the rest of the app is unaffected.
 
 ## Current coverage
 

@@ -41,8 +41,9 @@ React tree and `verify-i18n-copy`'s scan root.
    `notify.*`, plugin-specific confirmations). The old keys remain until a
    later cleanup so no removed code path is silently reworded.
 5. **The bundled manifest speaks both languages.** `crw-plugin.json`'s
-   `name`/`description` use `LocalizedText` maps; the panel/header-chip title
-   stays the product noun `Git`.
+   `name`/`description` use `LocalizedText` maps; the panel title stays the
+   product noun `Git`. (The header chip was removed from the manifest; the
+   panel is opened from the side panel's Git page on wide viewports.)
 
 ## Alternatives considered
 

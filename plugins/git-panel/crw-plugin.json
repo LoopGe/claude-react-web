@@ -16,9 +16,6 @@
   "contributes": {
     "panels": [
       { "id": "git", "title": "Git", "icon": "git", "location": "chat.overlay", "order": 10 }
-    ],
-    "headerChips": [
-      { "id": "git", "title": "Git", "panelId": "git", "icon": "git", "when": "session.active == true" }
     ]
   }
 }

@@ -260,7 +260,6 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       '.chat-panel-mode-badge-wrap',
       '.chat-panel-persona-badge',
       '.chat-panel-thinking-badge',
-      '.chat-panel-worktree-badge',
       '.composer-session-controls .chat-panel-thinking-badge',
       '.session-item-mode-badge',
       '.session-item-perm-badge',

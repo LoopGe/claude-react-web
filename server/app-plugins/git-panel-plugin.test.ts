@@ -5,7 +5,7 @@ import { validateManifest } from '../../shared/app-plugins/manifest-validator.js
 const root = new URL('../../plugins/git-panel/', import.meta.url)
 
 describe('git-panel bundled plugin', () => {
-  it('validates as a client-only v2 manifest with a git panel and chip', async () => {
+  it('validates as a client-only v2 manifest with a git panel', async () => {
     const manifest = JSON.parse(await readFile(new URL('crw-plugin.json', root), 'utf8'))
     const result = validateManifest(manifest, { hostVersion: '0.8.0', hostNodeMajor: 20 })
     expect(result.ok).toBe(true)

@@ -97,7 +97,7 @@ npm i -g claude-react-web && claude-react-web
 | Thinking | 思考预算菜单 | `auto` / `off` / `4k`/`8k`/`16k`/`32k tokens` + `reasoning: default/summarized/hidden` |
 | 模型 | 打开 `ModelPicker` | 切模型（下一次助手回合生效） |
 
-第二排是 `working directory` 胶囊和 **Git 胶囊**（形如 `master ●3 ?1`，悬停显示分支/上游/同步/暂存/未暂存/未跟踪，点击打开 Git 面板）；如果 Agent 跑在 worktree 里，还会多一个 **worktree 胶囊**。
+第二排现在只承载插件贡献的胶囊。Git 工作台在宽屏下从右侧活动栏的 Git 页打开；Git 与 worktree 的头部胶囊均已移除，因此窄屏没有 Git 界面，Worktree 状态也不再显示在头部。
 
 > `Thinking` 和 `Effort` 只在支持它们的模型上出现。本手册演示用的 `mimo-v2.5-pro` 两个都不支持，所以截图里看不到这两个胶囊 —— 这是正常的，不是界面缺功能。
 

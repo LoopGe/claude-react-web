@@ -13,9 +13,7 @@ import { SideChatDrawer } from './SideChatDrawer'
 import { ContextMenu } from './ContextMenu'
 import type { SessionDeleteHandler } from './session-delete-menu'
 import { DialogHosts } from './DialogHosts'
-import { WorktreeIsolationBadge } from './WorktreeIsolationBadge'
 import { HoverHint } from './HoverHint'
-import { ChatPanelWorktreeChip } from './ChatPanelWorktreeChip'
 import { api } from '../hooks/useApi'
 import { useToast } from '../hooks/useToast'
 import { useT } from '../i18n/useT'
@@ -265,6 +263,9 @@ export interface ChatPanelProps {
    *  Mutually exclusive with `settingsOpen` / `tasksPanelOpen` (parent App
    *  enforces via the same shared dispatch). */
   worktreeOpen?: boolean
+  /** Currently has no in-panel caller: the header worktree chip (its only
+   *  trigger) was removed. Kept wired so a future entry can open the
+   *  Worktree-changes overlay without re-threading App. */
   onOpenWorktree: (sessionId: string) => void
   onCloseWorktree: () => void
   /** Forwarded to <Chat> so it can register its interrupt callback with
@@ -358,7 +359,6 @@ export const ChatPanel = memo(function ChatPanel({
   onOpenTerminal,
   onCloseTerminal,
   worktreeOpen,
-  onOpenWorktree,
   onCloseWorktree,
   onRegisterInterrupt,
   onRegisterRecap,
@@ -1401,34 +1401,13 @@ export const ChatPanel = memo(function ChatPanel({
             in .chat-panel-body) — the old header red band is gone. */}
         {/* Second header row — secondary metadata. Muted colour, smaller
             font, skipped when there's literally nothing to show. */}
-        {(session.worktree || activeWorktree || gitStatus.data?.isRepo === true) && (
+        {gitStatus.data?.isRepo === true && (
           <div className="chat-panel-header-row2">
-            {/* Worktree-isolation badge — the session was created with the
-                new-session dialog's isolate checkbox, so its cwd IS a
-                server-provisioned linked worktree (crw/<id> branch). The cwd
-                tooltip alone doesn't say that; this badge does. */}
-            {session.worktree && <WorktreeIsolationBadge worktree={session.worktree} />}
-            {/* Git chip — surfaces branch + dirty/ahead/behind/untracked
-                counts at a glance. Lives on row 2, right-aligned, so it
-                no longer competes with the row-1 badges. Hidden when the
-                cwd isn't a git repo or while the status fetch is still
-                settling (no data yet). */}
-            {gitStatus.data?.isRepo === true && (
-              <PluginHeaderChipSlot session={session} panelId="git" onOpen={openPluginPanel} />
-            )}
-            {/* Worktree chip — the agent is isolating work in a worktree
-                opened by EnterWorktree (not yet exited). Distinguishes a
-                git-confirmed worktree (normal tint) from a claimed-but-
-                unconfirmed one (warning tint, tooltip says so). Click
-                opens the Worktree-changes overlay — its own view of what
-                the isolated worktree did, distinct from the git panel. */}
-            {activeWorktree && (
-              <ChatPanelWorktreeChip
-                name={activeWorktree.name}
-                match={activeWorktreeMatch}
-                onOpen={() => onOpenWorktree(session.id)}
-              />
-            )}
+            {/* Plugin-contributed chips whose panel id is `git`. The bundled
+                git-panel no longer contributes one (its workbench opens from
+                the side panel's Git page); the mount stays for third-party
+                replacements. */}
+            <PluginHeaderChipSlot session={session} panelId="git" onOpen={openPluginPanel} />
           </div>
         )}
         {/* App Plugin `chat.header` action slot. Renders nothing when no

@@ -753,6 +753,12 @@ body.resizing-col .app {
   color: var(--fg-muted);
   min-width: 0;
 }
+/* The row is rendered for its optional children (worktree indicators and
+   plugin-contributed Git chips); when none are present it must not leave a
+   padded band under the header. */
+.chat-panel-header-row2:empty {
+  display: none;
+}
 .chat-panel-title {
   font-weight: 600;
   overflow: hidden;
@@ -1422,65 +1428,6 @@ body.resizing-col .app {
   padding-top: 1px;
   padding-bottom: 1px;
   line-height: 1;
-}
-/* Worktree chip — the agent is isolating work in a worktree opened by
-   EnterWorktree (not yet exited). Informational only (a span, not a
-   button — the git badge is the Git panel entry), so no cursor / hover /
-   focus affordances. Same compact row-2 shape as the git badge. A
-   confirmed worktree (matched in `git worktree list`) uses the accent; a
-   claimed-but-unconfirmed one uses the warn colour so the divergence is
-   visible at a glance. Reuses existing theme vars only. */
-.chat-panel-worktree-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  max-width: 160px;
-  padding-top: 1px;
-  padding-bottom: 1px;
-  font-size: var(--fs-2xs);
-  font-weight: 600;
-  font-family: var(--mono);
-  color: var(--accent-text);
-  border-radius: var(--radius-xs);
-  flex-shrink: 1;
-  min-width: 0;
-  user-select: none;
-  line-height: 1;
-}
-.chat-panel-worktree-badge-icon {
-  color: var(--accent-text);
-  flex-shrink: 0;
-}
-/* The fork chip is a clickable button that opens the Worktree-changes
-   overlay — restore the affordances removed when it was a plain span. */
-.chat-panel-worktree-badge.clickable {
-  cursor: pointer;
-  background: transparent;
-  border: none;
-  transition: background var(--motion-duration-fast) var(--motion-ease-standard), transform var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.chat-panel-worktree-badge.clickable:hover {
-  background: var(--bg-elev-2);
-}
-.chat-panel-worktree-badge.clickable:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-/* Unconfirmed: EnterWorktree claimed isolation but git has no matching
-   worktree yet (timing gap right after Enter, or a stale claim). */
-.chat-panel-worktree-badge.unconfirmed,
-.chat-panel-worktree-badge.unconfirmed .chat-panel-worktree-badge-value {
-  color: var(--warn-text);
-}
-/* The badge's icon stays on the fill token (glyph, 3:1 bar). */
-.chat-panel-worktree-badge.unconfirmed .chat-panel-worktree-badge-icon {
-  color: var(--warn);
-}
-.chat-panel-worktree-badge-value {
-  color: var(--accent-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* Entrance animation for the git chip — reuses the global `chip-enter`
    keyframe (defined in chat.css, fade + scale + slight rise) that the

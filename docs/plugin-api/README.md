@@ -54,7 +54,7 @@ boundary. See `docs/superpowers/specs/2026-12-01-plugin-center-design.md`.
 ## Reference implementations
 
 - `plugins/git-tools` — server-only Tool Provider (26 tools, session-bound Git).
-- `plugins/git-panel` — client-only panel/header chip, no server half.
+- `plugins/git-panel` — client-only panel, no server half.
 - `examples/hello-plugin` — minimal server-only example used by the scaffold.
 - `@claude-react-web/plugin-client` — client SDK for session-scoped Git HTTP
   and host-pushed snapshots.

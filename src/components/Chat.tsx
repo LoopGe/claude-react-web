@@ -340,8 +340,7 @@ interface Props {
   worktreeOpen?: boolean
   onCloseWorktree?: () => void
   /** Worktree-overlay inputs, precomputed by ChatPanel (which owns the
-   *  header worktree chip + the git reconciliation). Null while no
-   *  worktree is active. */
+   *  git reconciliation). Null while no worktree is active. */
   worktreeView?: {
     cwd: string | null
     branchName: string | null
@@ -3114,8 +3113,9 @@ export const Chat = memo(function Chat({
           Self-contained (renders its own `git`-variant Overlay), so it's
           mounted directly here inside .chat, giving it the same body-only
           footprint as the Git overlay above rather than covering the whole
-          panel incl. the header. Data is precomputed by ChatPanel (owner of
-          the header worktree chip). */}
+          panel incl. the header. Data is precomputed by ChatPanel. The
+          overlay currently has no entry: the header worktree chip was
+          removed; this mount stays so a future entry can reuse it. */}
       {worktreeOpen && worktreeView && (
         <WorktreeChanges
           sessionId={session.id}

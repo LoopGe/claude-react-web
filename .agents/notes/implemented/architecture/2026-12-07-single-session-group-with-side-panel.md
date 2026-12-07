@@ -56,6 +56,8 @@ Status: implemented
 - 得到：组可放任意数量 session；对话与 Git、文件、设置、任务、搜索、终端、子代理可以并排看；资源 Tab、页面 Tab 共用一套身份与持久化规则；`App.tsx` 删掉了列宽和面板互换。
 - 放弃：不能同屏对比两个会话；组内 cwd 不同时文件树 / Git 不跨会话共享，切会话时面板整体切换。
 - 页面切走后，portal 进来的设置 / 任务 / 搜索面板会卸载，不再保留浮层模式下的 keep-alive 状态。切换显示的会话会重挂终端主体，内容由服务端快照重新播种。
+- Git 入口收敛到侧栏 Git 页：git-panel 的 `headerChips` 已从清单删除，会话头部不再有 Git chip；窄屏没有侧栏，因此没有 Git UI（`PluginHeaderChipSlot` 的挂载点保留给第三方插件）。
+- Worktree 的头部指示也全部移除（隔离徽标与可点击的 agent-worktree chip，组件一并删除）。`WorktreeChanges` 浮层与 `ChatPanel → Chat` 的数据链、App 的 `handleOpenWorktree` 都保留，但暂时没有任何入口；将来加新入口时直接接上即可。
 - 部分取代：[嵌入式终端](../feature/2026-11-21-embedded-terminal.md)的"per-panel overlay"落点（宽屏改为侧栏下格）、[文件引用](../feature/2026-11-23-file-reference.md)的"点击 → ResourceModal"（宽屏改为 dock）、[ResourceModal 高度动画](../feature/2026-11-24-resource-modal-height-animation.md)与[上传资源预览](../feature/2026-11-28-uploads-resource-preview.md)的宽屏宿主。窄屏下这些记录仍成立。
 
 ## Deferred
