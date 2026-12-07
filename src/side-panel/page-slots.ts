@@ -15,11 +15,14 @@ import type { ResourcePaneStore } from '../resources/tab-store'
 export const CHAT_OWNED_PAGES = ['git', 'settings', 'tasks', 'search'] as const satisfies readonly SidePanelPage[]
 export type ChatOwnedPage = (typeof CHAT_OWNED_PAGES)[number]
 
+/** Slot keys: the Chat-owned pages plus the dock's lower terminal pane. */
+export type DockSlotKey = ChatOwnedPage | 'terminal'
+
 export function isChatOwnedPage(page: SidePanelPage | null): page is ChatOwnedPage {
   return page !== null && (CHAT_OWNED_PAGES as readonly string[]).includes(page)
 }
 
-const slots = new Map<ChatOwnedPage, HTMLElement>()
+const slots = new Map<DockSlotKey, HTMLElement>()
 const listeners = new Set<() => void>()
 
 function emit(): void {
@@ -27,7 +30,7 @@ function emit(): void {
 }
 
 /** Ref callback factory for the dock: registers (or clears) a page's slot. */
-export function registerPageSlot(page: ChatOwnedPage, el: HTMLElement | null): void {
+export function registerPageSlot(page: DockSlotKey, el: HTMLElement | null): void {
   if (el) {
     if (slots.get(page) === el) return
     slots.set(page, el)
@@ -48,7 +51,7 @@ function subscribe(listener: () => void): () => void {
 /** The live slot element for `page`, or null while the dock does not show
  *  that page. `enabled: false` (a hidden, keep-alive-cached Chat) always
  *  reads null so only the visible Chat portals. */
-export function usePageSlot(page: ChatOwnedPage, enabled: boolean): HTMLElement | null {
+export function usePageSlot(page: DockSlotKey, enabled: boolean): HTMLElement | null {
   const el = useSyncExternalStore(
     subscribe,
     () => slots.get(page) ?? null,

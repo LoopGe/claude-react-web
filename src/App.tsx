@@ -595,6 +595,24 @@ export function App() {
   // is live).
   const sidePanelDocked = !isMobile
   const sidePanel = useSidePanelLayout()
+  // Docked, the terminal is the side panel's lower pane (global open state,
+  // the SHOWN session's shell); otherwise the per-panel overlay union owns it.
+  const effectiveTerminalOpenFor = sidePanelDocked
+    ? (sidePanel.terminalOpen ? (openIds[0] ?? null) : null)
+    : terminalOpenFor
+  const { setTerminalOpen: setDockTerminalOpen, setOpen: setSidePanelOpen } = sidePanel
+  const closeTerminal = useCallback(() => {
+    if (sidePanelDocked) setDockTerminalOpen(false)
+    else handleCloseTerminal()
+  }, [sidePanelDocked, setDockTerminalOpen, handleCloseTerminal])
+  const toggleDockTerminal = useCallback(() => {
+    if (sidePanel.terminalOpen) {
+      setDockTerminalOpen(false)
+      return
+    }
+    setDockTerminalOpen(true)
+    setSidePanelOpen(true)
+  }, [sidePanel.terminalOpen, setDockTerminalOpen, setSidePanelOpen])
 
   // Configurable layout constraints — persisted in localStorage so
   // power users can tune sidebar limits.
@@ -1060,6 +1078,11 @@ export function App() {
   // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync: useAppOverlays' stable openers call through this ref
   routeOverlayToDockRef.current = (kind, sessionId) => {
     if (!sidePanelDocked) return false
+    if (kind === 'terminal') {
+      setDockTerminalOpen(true)
+      setSidePanelOpen(true)
+      return true
+    }
     const page = DOCKED_OVERLAY_PAGES[kind]
     if (!page) return false
     resourcePaneStore.open(sessionId, pageResource(page))
@@ -3520,10 +3543,10 @@ export function App() {
         terminalToggleShortcut({
           focusedId,
           supported: focusedTerminalSupported,
-          terminalOpenFor,
+          terminalOpenFor: effectiveTerminalOpenFor,
           modalOpen: terminalModalOpen,
           onOpen: handleOpenTerminal,
-          onClose: handleCloseTerminal,
+          onClose: closeTerminal,
           onUnsupported: notifyTerminalUnsupported,
         }),
         {
@@ -3596,7 +3619,7 @@ export function App() {
       // [handleCloseSettings, handleCloseWorktree]), so the omission only
       // affects eslint's static analysis, not runtime behaviour.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, terminalOpenFor, terminalModalOpen, handleOpenTerminal, handleCloseTerminal, notifyTerminalUnsupported, tNav],
+      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, effectiveTerminalOpenFor, terminalModalOpen, handleOpenTerminal, closeTerminal, notifyTerminalUnsupported, tNav],
     )
   useKeyboardShortcuts(shortcuts)
 
@@ -5649,9 +5672,9 @@ export function App() {
                       searchOpen={searchOpenFor === s.id}
                       onOpenSearch={openSearchPanel}
                       onCloseSearch={handleCloseSearch}
-                      terminalOpen={terminalOpenFor === s.id}
+                      terminalOpen={effectiveTerminalOpenFor === s.id}
                       onOpenTerminal={handleOpenTerminal}
-                      onCloseTerminal={handleCloseTerminal}
+                      onCloseTerminal={closeTerminal}
                       onRegisterInterrupt={registerInterrupt}
                       onRegisterRecap={registerRecap}
                       onRegisterBackground={registerBackground}
@@ -5726,6 +5749,11 @@ export function App() {
             onResizeStart={sidePanel.startResize}
             onResizeKeyDown={sidePanel.onResizeKeyDown}
             onResizeReset={sidePanel.resetWidth}
+            terminalOpen={sidePanel.terminalOpen}
+            terminalHeight={sidePanel.terminalHeight}
+            terminalResizing={sidePanel.terminalResizing}
+            onTerminalResizeStart={sidePanel.startTerminalResize}
+            onToggleTerminal={toggleDockTerminal}
           />
         )}
         </div>

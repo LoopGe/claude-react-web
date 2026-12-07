@@ -2257,6 +2257,7 @@ export const Chat = memo(function Chat({
   const tasksSlot = usePageSlot('tasks', dockSlotsEnabled)
   const searchSlot = usePageSlot('search', dockSlotsEnabled)
   const gitSlot = usePageSlot('git', dockSlotsEnabled)
+  const terminalSlot = usePageSlot('terminal', dockSlotsEnabled)
   const resourcePane = useContext(ResourcePaneContext)
   const closeDockedPage = (page: ChatOwnedPage) => {
     if (resourcePane) closeSidePage(resourcePane.store, session.id, page)
@@ -3038,7 +3039,21 @@ export const Chat = memo(function Chat({
           .terminal-overlay.hidden when closed), so the xterm body inside never
           remounts on open/close and the channel subscription stays live. The
           body unmounts only when this Chat unmounts (panel cache eviction). */}
-      {terminalEverOpened && (
+      {terminalEverOpened && (terminalSlot ? createPortal(
+        // Docked: the side panel's lower pane. The slot stays mounted while
+        // the pane is hidden, so the xterm keeps living across hide/show.
+        <Suspense fallback={null}>
+          <TerminalOverlay
+            sessionId={session.id}
+            open={!!terminalOpen}
+            onClose={() => onCloseTerminal?.()}
+            supported={terminalSupported}
+            channel={terminalChannel}
+            docked
+          />
+        </Suspense>,
+        terminalSlot,
+      ) : (
         <Suspense fallback={null}>
           <TerminalOverlay
             sessionId={session.id}
@@ -3048,7 +3063,7 @@ export const Chat = memo(function Chat({
             channel={terminalChannel}
           />
         </Suspense>
-      )}
+      ))}
 
       <Overlay
         variant="git"

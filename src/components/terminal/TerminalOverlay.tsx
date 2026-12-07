@@ -27,9 +27,11 @@ export interface TerminalOverlayProps {
    *  and never imports/instantiates xterm. */
   supported: boolean
   channel: TerminalChannel
+  /** Render the bare panel (no Overlay) for the side panel's terminal pane. */
+  docked?: boolean
 }
 
-export function TerminalOverlay({ sessionId, open, onClose, supported, channel }: TerminalOverlayProps) {
+export function TerminalOverlay({ sessionId, open, onClose, supported, channel, docked = false }: TerminalOverlayProps) {
   // channel.state is the current status; channel.snapshot.state lags it (the
   // snapshot is the last SEED — Task 9 carry). Read state for live status.
   const state = channel.state
@@ -96,6 +98,93 @@ export function TerminalOverlay({ sessionId, open, onClose, supported, channel }
     }
   }, [open, supported, status, restored, snapshot, handleCreate])
 
+  const panel = (
+    <aside
+      className={`terminal-panel${docked ? ' terminal-panel-docked' : ''}`}
+      data-session-id={sessionId}
+      // Docked: no Overlay escape layer, so keep Esc inside the terminal —
+      // xterm already forwarded it to the PTY; the app-level Escape
+      // (interrupt / resume picker) must not also fire.
+      onKeyDown={docked ? (e) => { if (e.key === 'Escape') e.stopPropagation() } : undefined}
+    >
+      <header className="terminal-panel-header">
+        <span className="terminal-panel-title">
+          <IconTerminal size={14} />
+          {state?.shell ?? 'terminal'}
+        </span>
+        <span className="terminal-panel-cwd" title={state?.cwd ?? undefined}>
+          {state?.cwd ?? ''}
+        </span>
+        <span className="terminal-panel-status" data-status={status}>
+          {status}
+        </span>
+        {restored && (
+          <span
+            className="terminal-restored-badge"
+            title="Output above the restart divider is history from before the server restarted."
+          >
+            Restored history
+          </span>
+        )}
+        {killable && (
+          <button
+            className="btn btn-icon terminal-panel-kill"
+            onClick={handleKill}
+            aria-label="Kill terminal"
+            title="Kill the shell and clear its screen"
+          >
+            <IconTrash size={14} />
+          </button>
+        )}
+        <button className="btn btn-icon terminal-panel-close" onClick={onClose} aria-label="Close terminal">
+          <IconX size={14} />
+        </button>
+      </header>
+
+      {channel.error && (
+        <div className="terminal-error-notice" role="status">
+          {channel.error}
+        </div>
+      )}
+
+      {!supported ? (
+        <div className="terminal-unavailable">
+          <p>Terminal is unavailable on this host.</p>
+        </div>
+      ) : (
+        <>
+          {status === 'exited' && (
+            <div className="terminal-banner">
+              <span className="terminal-banner-message">
+                Process exited{state?.exitCode != null ? ` (code ${state.exitCode})` : ''}.
+              </span>
+              <button className="btn" onClick={handleCreate}>
+                Restart
+              </button>
+            </div>
+          )}
+          {status === 'idle' && (
+            <div className="terminal-banner">
+              <span className="terminal-banner-message">
+                {restored ? 'Previous session history restored.' : 'No terminal running.'}
+              </span>
+              <button className="btn" onClick={handleCreate}>
+                New terminal
+              </button>
+            </div>
+          )}
+          <Suspense fallback={null}>
+            <TerminalBody channel={channel} visible={open} />
+          </Suspense>
+        </>
+      )}
+    </aside>
+  )
+
+  // Docked (wide viewport): rendered in place inside the side panel's lower
+  // pane — the Chat portals this component there and keeps it mounted.
+  if (docked) return panel
+
   return (
     <Overlay
       variant="terminal"
@@ -110,79 +199,7 @@ export function TerminalOverlay({ sessionId, open, onClose, supported, channel }
       escapeRequiresFocus
       keepMounted
     >
-      <aside className="terminal-panel" data-session-id={sessionId}>
-        <header className="terminal-panel-header">
-          <span className="terminal-panel-title">
-            <IconTerminal size={14} />
-            {state?.shell ?? 'terminal'}
-          </span>
-          <span className="terminal-panel-cwd" title={state?.cwd ?? undefined}>
-            {state?.cwd ?? ''}
-          </span>
-          <span className="terminal-panel-status" data-status={status}>
-            {status}
-          </span>
-          {restored && (
-            <span
-              className="terminal-restored-badge"
-              title="Output above the restart divider is history from before the server restarted."
-            >
-              Restored history
-            </span>
-          )}
-          {killable && (
-            <button
-              className="btn btn-icon terminal-panel-kill"
-              onClick={handleKill}
-              aria-label="Kill terminal"
-              title="Kill the shell and clear its screen"
-            >
-              <IconTrash size={14} />
-            </button>
-          )}
-          <button className="btn btn-icon terminal-panel-close" onClick={onClose} aria-label="Close terminal">
-            <IconX size={14} />
-          </button>
-        </header>
-
-        {channel.error && (
-          <div className="terminal-error-notice" role="status">
-            {channel.error}
-          </div>
-        )}
-
-        {!supported ? (
-          <div className="terminal-unavailable">
-            <p>Terminal is unavailable on this host.</p>
-          </div>
-        ) : (
-          <>
-            {status === 'exited' && (
-              <div className="terminal-banner">
-                <span className="terminal-banner-message">
-                  Process exited{state?.exitCode != null ? ` (code ${state.exitCode})` : ''}.
-                </span>
-                <button className="btn" onClick={handleCreate}>
-                  Restart
-                </button>
-              </div>
-            )}
-            {status === 'idle' && (
-              <div className="terminal-banner">
-                <span className="terminal-banner-message">
-                  {restored ? 'Previous session history restored.' : 'No terminal running.'}
-                </span>
-                <button className="btn" onClick={handleCreate}>
-                  New terminal
-                </button>
-              </div>
-            )}
-            <Suspense fallback={null}>
-              <TerminalBody channel={channel} visible={open} />
-            </Suspense>
-          </>
-        )}
-      </aside>
+      {panel}
     </Overlay>
   )
 }

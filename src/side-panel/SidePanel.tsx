@@ -17,7 +17,7 @@ import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { formatError } from '../utils/format-error'
 import { resourceTabLabels } from '../resources/tab-labels'
 import type { ResourceTab } from '../resources/tab-store'
-import { IconDownload, IconFolder, IconGitBranch, IconLayers, IconListTodo, IconSearch, IconSettings, IconSidebar, IconX } from '../components/icons/ToolIcons'
+import { IconDownload, IconFolder, IconGitBranch, IconLayers, IconListTodo, IconSearch, IconSettings, IconSidebar, IconTerminal, IconX } from '../components/icons/ToolIcons'
 import { OverviewPage } from './OverviewPage'
 import { FilesPage } from './FilesPage'
 import { isChatOwnedPage, registerPageSlot, type ChatOwnedPage } from './page-slots'
@@ -54,6 +54,12 @@ export interface SidePanelProps {
   onResizeStart: (e: React.MouseEvent) => void
   onResizeKeyDown: (e: React.KeyboardEvent) => void
   onResizeReset: () => void
+  /** Lower terminal pane (the shown session's terminal portals into it). */
+  terminalOpen: boolean
+  terminalHeight: number
+  terminalResizing: boolean
+  onTerminalResizeStart: (e: React.MouseEvent) => void
+  onToggleTerminal: () => void
 }
 
 export function SidePanel(props: SidePanelProps) {
@@ -123,6 +129,17 @@ export function SidePanel(props: SidePanelProps) {
         <div className="side-rail-spacer" />
         <button
           type="button"
+          className={`side-rail-btn${props.terminalOpen ? ' on' : ''}`}
+          aria-label={props.terminalOpen ? 'Hide terminal' : 'Show terminal'}
+          aria-pressed={props.terminalOpen}
+          title={`${props.terminalOpen ? 'Hide' : 'Show'} terminal (Ctrl+\`)`}
+          disabled={!sessionId}
+          onClick={props.onToggleTerminal}
+        >
+          <IconTerminal size={18} />
+        </button>
+        <button
+          type="button"
           className={`side-rail-btn${open ? ' on' : ''}`}
           aria-label={open ? 'Hide side panel' : 'Show side panel'}
           aria-pressed={open}
@@ -132,8 +149,10 @@ export function SidePanel(props: SidePanelProps) {
           <IconSidebar size={18} />
         </button>
       </nav>
-      {open && session && state && (
-        <aside className="side-panel" style={{ width: props.width }} aria-label="Session side panel">
+      {session && state && (
+        // Kept mounted while hidden so the terminal pane's slot — and the
+        // xterm the Chat portals into it — survives hiding the panel.
+        <aside className="side-panel" hidden={!open} style={{ width: props.width }} aria-label="Session side panel">
           <div
             className={`side-panel-resizer${props.resizing ? ' dragging' : ''}`}
             role="separator"
@@ -148,7 +167,25 @@ export function SidePanel(props: SidePanelProps) {
             onDoubleClick={props.onResizeReset}
             title="Drag to resize · double-click to reset"
           />
-          <SidePanelTabs session={session} tabs={state.tabs} activeTabId={state.activeTabId} />
+          {open && (
+            <div className="side-main">
+              <SidePanelTabs session={session} tabs={state.tabs} activeTabId={state.activeTabId} />
+            </div>
+          )}
+          <div
+            className="side-terminal"
+            hidden={!props.terminalOpen}
+            style={{ height: props.terminalHeight }}
+          >
+            <div
+              className={`side-terminal-resizer${props.terminalResizing ? ' dragging' : ''}`}
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize terminal"
+              onMouseDown={props.onTerminalResizeStart}
+            />
+            <TerminalSlot />
+          </div>
         </aside>
       )}
     </>
@@ -327,4 +364,10 @@ function RunningBadge({ sessionId }: { sessionId: string }) {
       {count > 9 ? '9+' : count}
     </span>
   )
+}
+
+/** Mount point for the shown session's terminal (portaled by its Chat). */
+function TerminalSlot() {
+  const ref = useCallback((el: HTMLDivElement | null) => registerPageSlot('terminal', el), [])
+  return <div className="side-terminal-slot" ref={ref} />
 }

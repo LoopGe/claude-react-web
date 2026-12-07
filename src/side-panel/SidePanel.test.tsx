@@ -36,7 +36,7 @@ function Grab({ onReady }: { onReady: (open: Opener | null) => void }) {
 }
 const setGrabbed = (open: Opener | null) => { grabbed.open = open }
 
-function renderPanel(open: boolean, onOpenChange = vi.fn()) {
+function renderPanel(open: boolean, onOpenChange = vi.fn(), onToggleTerminal = vi.fn()) {
   window.localStorage.clear()
   const utils = render(
     <ResourcePaneProvider>
@@ -50,6 +50,11 @@ function renderPanel(open: boolean, onOpenChange = vi.fn()) {
         onResizeStart={() => {}}
         onResizeKeyDown={() => {}}
         onResizeReset={() => {}}
+        terminalOpen={false}
+        terminalHeight={260}
+        terminalResizing={false}
+        onTerminalResizeStart={() => {}}
+        onToggleTerminal={onToggleTerminal}
       />
     </ResourcePaneProvider>,
   )
@@ -103,6 +108,15 @@ describe('SidePanel', () => {
     expect(container.querySelector('[data-side-page="settings"]')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Close Settings' }))
     expect(container.querySelector('[data-side-page="settings"]')).toBeNull()
+  })
+
+  it('keeps a hidden terminal pane slot mounted and toggles it from the rail', () => {
+    const onToggle = vi.fn()
+    const { container } = renderPanel(true, vi.fn(), onToggle)
+    expect(container.querySelector('.side-terminal-slot')).not.toBeNull()
+    expect((container.querySelector('.side-terminal') as HTMLElement).hidden).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Show terminal' }))
+    expect(onToggle).toHaveBeenCalledOnce()
   })
 
   it('clicking the active rail page closes the panel', () => {
