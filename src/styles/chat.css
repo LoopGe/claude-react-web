@@ -415,6 +415,17 @@
 .virtuoso-item-wrapper.transcript-last-item {
   padding-bottom: var(--chat-row-gap);
 }
+/* A card that IS the row (standalone ToolCard frames: memory recall,
+   local-command output, synthetic user, bash `!` card, monitor events)
+   must not carry the in-bubble .tool-card margin-top: the wrapper already
+   owns the between-rows rhythm, and the stacked 6px made the gap above
+   such a card visibly larger than the gap below it (the memory-recall
+   card after a user bubble read 18px above against 12px below). Same
+   reasoning as .tool-group-card; scoped to the direct child so cards
+   inside a bubble keep the margin that separates them from prose. */
+.virtuoso-item-wrapper > .tool-card {
+  margin-top: 0;
+}
 /* Virtuoso Footer doesn't go through .virtuoso-item-wrapper, so transcript
    metadata needs the same centering padding to align with message rows. */
 .virtuoso-footer-wrapper {
@@ -1925,9 +1936,6 @@ button.chat-empty-env-chip:hover {
    fold). The accent survives as the icon ink; the body fold reuses
    .tool-result-details wholesale. */
 .tool-card-recap .tool-card-icon { color: var(--accent-text); }
-/* The wrapper owns the between-rows rhythm; the layered .tool-card margin-top
-   would stack on it — same reason .tool-group-card carries no margin. */
-.tool-card-recap { margin-top: 0; }
 /* Fold zone rides the tool-result shell geometry (.tool-card-result-inner):
    the peek line sits at the same inset as every other card's result preview. */
 .tool-card-recap .tool-card-body { padding: var(--space-0-5) var(--space-1-5) var(--space-1); }
