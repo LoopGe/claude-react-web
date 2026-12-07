@@ -648,6 +648,35 @@ describe('createAgentTool', () => {
     expect(JSON.stringify(nestedResult)).toContain('nested-bash-output')
   })
 
+  it('removes AskUserQuestion and the plan pair from the nested surface, even when a profile allows them', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...textBlock(0, 'ok'), deltaStop('end_turn')],
+      [startStop, ...textBlock(0, 'ok'), deltaStop('end_turn')],
+    ])
+    const agent = createAgentTool(baseDeps({
+      streamFor: s.streamFor.bind(s),
+      tools: () => [
+        namedTool('Read'),
+        namedTool('AskUserQuestion'),
+        namedTool('EnterPlanMode'),
+        namedTool('ExitPlanMode'),
+        namedTool('Bash'),
+      ],
+      agentStore: fakeStore({
+        reviewer: {
+          name: 'reviewer', description: 'Reviews code', prompt: 'REVIEW-PROMPT', enabled: true,
+          tools: ['Read', 'AskUserQuestion'],
+        },
+      }),
+    }))
+
+    await runAgent(agent, { description: 'd', prompt: 'p' })
+    await runAgent(agent, { description: 'd', prompt: 'p', subagent_type: 'reviewer' })
+
+    const names = s.calls.map((call) => (call.tools as Array<{ name: string }>).map((tool) => tool.name))
+    expect(names).toEqual([['Read', 'Bash'], ['Read']])
+  })
+
   it('reads the tools getter at call time', async () => {
     const s = scriptedStreamer([
       [startStop, ...textBlock(0, 'one'), deltaStop('end_turn')],

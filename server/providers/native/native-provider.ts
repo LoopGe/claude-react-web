@@ -37,7 +37,7 @@ import type { StructuredRunRequest, StructuredRunResult } from '../../../shared/
 import { wrapNativeCore, projectFileBlocksForProvider, type NativeHostCallbacks } from '../native-host-frame-adapter.js'
 import { NativeModelContextResolver } from './model-context.js'
 import { AnthropicModelDiscovery } from './model-discovery.js'
-import { AGENT_GUIDANCE } from './subagent.js'
+import { AGENT_GUIDANCE, stripMainThreadOnlyTools } from './subagent.js'
 import { SKILL_GUIDANCE } from './tools/skill.js'
 import { TASK_OUTPUT_GUIDANCE } from './tools/task-output.js'
 import { TASK_STOP_GUIDANCE } from './tools/task-stop.js'
@@ -354,7 +354,13 @@ export class NativeProvider implements AgentProvider {
         })]
       : sessionTools
     const system = renderSystem({ withAgentSection: true, systemPromptAppend, agents }, tools)
-    const subagentSystem = renderSystem({ withAgentSection: false, systemPromptAppend, agents: [] }, tools)
+    // The nested run drops the main-thread-only tools (questions and plan
+    // review belong to the parent turn), so their guidance must not be
+    // advertised to the subagent either.
+    const subagentSystem = renderSystem(
+      { withAgentSection: false, systemPromptAppend, agents: [] },
+      stripMainThreadOnlyTools(tools),
+    )
     // The manager has already resolved globals + inline configs + first-party
     // `injectAll` results into `mcpServers`. The session owns that map as the
     // user half of its two-map MCP composition (user ∪ plugin, user-wins) and

@@ -2191,19 +2191,22 @@ describe('NativeSession', () => {
     })
 
     // The parent advertises both delegation names plus the discovered MCP
-    // tool; every nested request drops both (depth cap 1) and the plan-mode
-    // pair (no reviewer in a sub-agent) but keeps MCP and Skill.
+    // tool; every nested request drops both (depth cap 1), the plan-mode pair
+    // (no reviewer in a sub-agent) and AskUserQuestion (no human interface
+    // below the parent), but keeps MCP and Skill.
     expect(requests[0].tools.map((t) => t.name)).toEqual([
       'Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'EnterPlanMode', 'ExitPlanMode', 'mcp__a__echo',
     ])
     const nestedRequests = requests.filter((r) => !r.tools.some((t) => t.name === 'Agent'))
     expect(nestedRequests).toHaveLength(2)
     for (const r of nestedRequests) {
-      expect(r.tools.map((t) => t.name)).toEqual(['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'mcp__a__echo'])
+      expect(r.tools.map((t) => t.name)).toEqual(['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'mcp__a__echo'])
       expect(r.tools.some((tool) => tool.name === 'Task')).toBe(false)
       expect(r.system).not.toContain(AGENT_GUIDANCE)
+      expect(r.system).not.toContain(ASK_USER_QUESTION_GUIDANCE)
     }
     expect(requests[0].system).toContain(AGENT_GUIDANCE)
+    expect(requests[0].system).toContain(ASK_USER_QUESTION_GUIDANCE)
 
     // Persistence: the durable identity is written before any sidechain frame.
     const events = legacyViewOf(logOf(session))
@@ -3527,9 +3530,11 @@ describe('NativeSession', () => {
     expect(nested.system).toContain(TASK_MANAGEMENT_GUIDANCE)
     expect(nested.system).toContain(NOTEBOOK_EDIT_GUIDANCE)
     expect(nested.system).not.toContain('TodoWrite')
-    // AskUserQuestion is static too, and its section rides the same TOOLS loop.
+    // AskUserQuestion is static too, and its section rides the same TOOLS loop —
+    // parent-only, because the nested run drops the tool (no human interface
+    // below the parent).
     expect(requests[0].system).toContain(ASK_USER_QUESTION_GUIDANCE)
-    expect(nested.system).toContain(ASK_USER_QUESTION_GUIDANCE)
+    expect(nested.system).not.toContain(ASK_USER_QUESTION_GUIDANCE)
     await session.destroy()
   })
 

@@ -43,10 +43,12 @@ bound on every spawn path through the spawn funnel AND re-bound on in-place
 respawn (`respawnInPlace`), so a recovered session keeps tool-driven entry.
 `ExitPlanMode` (`{ plan }`, markdown starting with a `#` heading) reaches the
 broker's existing plan-review branch, which raises the plan card; approval
-switches the handle to `planTargetMode`. Both tools ride the main AND the
-nested (subagent) tool surfaces. The plan guidance section is appended to the
-API system prompt PER ROUND from the LIVE mode, so a mid-turn entry adds it
-and a mid-turn approval removes it.
+switches the handle to `planTargetMode`. Both tools ride only the MAIN tool
+surface: nested (subagent) runs drop them and their guidance — there is
+exactly one reviewer, on the parent turn. `AskUserQuestion` follows the same
+rule ([subagent note](../bug-fix/2026-12-07-native-subagent-no-ask-user-question.md)).
+The plan guidance section is appended to the API system prompt PER ROUND from
+the LIVE mode, so a mid-turn entry adds it and a mid-turn approval removes it.
 
 ### Hard enforcement: comprehensive read-only, fail-closed
 

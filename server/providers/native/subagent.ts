@@ -161,6 +161,20 @@ interface AgentToolInput {
 export const AGENT_GUIDANCE =
   "Delegate self-contained subtasks to a subagent via Agent when it saves context; the result is the subagent's final report."
 
+/** Tools whose interactive surface belongs to the parent turn. A nested run
+ *  must not enter plan review or open a user-question dialog, and its prompt
+ *  must not advertise either. One predicate filters both the nested tool
+ *  snapshot and the subagent prompt so the two cannot drift. */
+export const MAIN_THREAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'AskUserQuestion',
+  'EnterPlanMode',
+  'ExitPlanMode',
+])
+
+export function stripMainThreadOnlyTools(tools: readonly ToolDef[]): ToolDef[] {
+  return tools.filter((tool) => !MAIN_THREAD_ONLY_TOOL_NAMES.has(tool.name))
+}
+
 /** The instruction used when no custom agent is named. */
 const DEFAULT_AGENT_INSTRUCTION =
   'You are a subagent working independently inside the session working directory. ' +
@@ -299,17 +313,16 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
       const filteredTools = requested === EXPLORE_AGENT_NAME
         ? filterExploreTools(profileTools)
         : profileTools
-      // Plan is a per-session phase: a subagent must not enter it or open a
-      // plan review (there is exactly one human reviewer, on the parent turn).
-      // Removing both tools from the nested surface is the strongest form of
-      // that rule — a call can never reach the broker.
-      const planFilteredTools = filteredTools.filter(
-        (tool) => tool.name !== 'EnterPlanMode' && tool.name !== 'ExitPlanMode',
-      )
+      // Plan review and user questions belong to the main thread: there is
+      // exactly one human interface, on the parent turn. A subagent must not
+      // enter the session's plan phase or open a question dialog that bypasses
+      // its parent. Stripping the whole main-thread-only set is the strongest
+      // form of that rule — a call can never reach the broker.
+      const interactionFilteredTools = stripMainThreadOnlyTools(filteredTools)
       // The terminal capture tool is the run's contract, not a profile tool: it
       // rides AFTER allow/deny/MCP/Explore filtering so the subagent can always
       // finish, whatever tool subset the profile selected.
-      const nestedTools = structured ? [...planFilteredTools, structured.tool] : planFilteredTools
+      const nestedTools = structured ? [...interactionFilteredTools, structured.tool] : interactionFilteredTools
       const nestedModel = requestedModel ?? profile?.model ?? deps.model()
       const nestedEffort = profile?.effort ?? deps.effortLevel()
       const nestedPermissionMode = profile?.permissionMode ?? deps.permissionMode()
