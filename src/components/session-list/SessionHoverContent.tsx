@@ -6,6 +6,7 @@
 // One component keeps the wording and order identical everywhere a session is
 // hovered; the surfaces only choose the trigger and placement.
 
+import { useT } from '../../i18n/useT'
 import { providerLabel } from '../../utils/provider-display'
 import { sessionHoverModel } from '../../utils/session-status'
 import { HoverValue } from '../HoverPopover'
@@ -23,12 +24,15 @@ export function SessionHoverContent({
   /** The sidebar card's open-panel slot; omitted on header-tab surfaces. */
   slot?: { index: number; focused: boolean } | null
 }) {
-  const model = sessionHoverModel(session, statusText)
+  const tStatus = useT('status')
+  const model = sessionHoverModel(session, tStatus, statusText)
   const pending = session.pendingPermissionCount ?? 0
   return (
     <div className="hover-pop-stack">
       <div className="hover-pop-status">{model.status}</div>
-      {model.error !== null && <div className="hover-pop-error">Error: {model.error}</div>}
+      {model.error !== null && (
+        <div className="hover-pop-error">{tStatus('session.hover.error', { error: model.error })}</div>
+      )}
       {model.cwd !== null && <div className="hover-pop-path">{model.cwd}</div>}
       <div className="hover-pop-meta">
         <HoverValue>{model.meta.model}</HoverValue>
@@ -43,19 +47,26 @@ export function SessionHoverContent({
       </div>
       {slot != null && (
         <div>
-          Slot <HoverValue>{slot.index}</HoverValue> · {slot.focused ? 'focused' : 'open'}
-          {` · Ctrl+${slot.index} to ${slot.focused ? 'refocus' : 'focus'}`}
+          {tStatus('session.hover.slotLabel')} <HoverValue>{slot.index}</HoverValue> ·{' '}
+          {tStatus(slot.focused ? 'session.hover.focused' : 'session.hover.open')}
+          {' · '}
+          {tStatus(slot.focused ? 'session.hover.refocusHint' : 'session.hover.focusHint', {
+            index: slot.index,
+          })}
         </div>
       )}
       <div>
-        Provider: <HoverValue>{providerLabel(session.provider)}</HoverValue>
+        {tStatus('session.hover.providerLabel')}:{' '}
+        <HoverValue>{providerLabel(session.provider, tStatus)}</HoverValue>
       </div>
       <div>
-        Permission mode: <HoverValue>{permissionModeLabel(session.permissionMode ?? 'default')}</HoverValue>
+        {tStatus('session.hover.permissionModeLabel')}:{' '}
+        <HoverValue>{permissionModeLabel(session.permissionMode ?? 'default')}</HoverValue>
       </div>
       {pending > 0 && (
         <div>
-          <HoverValue>{pending}</HoverValue> request{pending === 1 ? '' : 's'} awaiting your response
+          <HoverValue>{pending}</HoverValue>{' '}
+          {tStatus.plural('session.hover.pendingRequestsSuffix', pending, { count: pending })}
         </div>
       )}
     </div>

@@ -10,7 +10,7 @@ import type {
   PluginToolDefinition,
   PluginToolServerLease,
 } from '@claude-react-web/plugin-api'
-import { z } from 'zod'
+import * as z from 'zod'
 
 export interface TestToolContextOptions {
   pluginId?: string
@@ -95,11 +95,11 @@ export function createTestPluginContext(options: {
     log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
     ai: { request: async () => ({ content: '' }) },
     storage: {
-      get: async () => ({ found: false }),
+      get: async () => ({ found: false as const }),
       set: async () => ({ ok: true as const }),
       delete: async () => ({ ok: true as const }),
     },
-    secrets: { get: async () => ({ found: false }), set: async () => undefined },
+    secrets: { get: async () => ({ found: false as const }), set: async () => undefined },
     config: { get: async () => options.config ?? {} },
     session: {
       read: async () => null,

@@ -12,6 +12,7 @@ import { toPersistedImage, type PersistedImage } from '../state/inputHistoryImag
 import type { HistoryImageRecallApi } from '../hooks/useHistoryImageRecall'
 import type { ComposerSnippet, ComposerSnippetsApi } from '../hooks/useComposerSnippets'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
 import { writeClipboard } from '../hooks/useCopy'
 import { usePastedTextEditing } from '../hooks/usePastedTextEditing'
 import { formatQuoteRef, substituteQuoteRefs } from '../utils/pastedText'
@@ -388,6 +389,8 @@ export const Composer = memo(function Composer({
   // Clipboard hint failures (cut/copy/paste from the context menu) now
   // surface as global toasts instead of an inline footer.
   const toast = useToast()
+  const tRuntime = useT('runtime')
+  const tStatus = useT('status')
 
   // ---- Slash command picker state ----
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -486,11 +489,11 @@ export const Composer = memo(function Composer({
     const rows: AtPickerRow[] = []
     for (const s of sessionRows ?? []) {
       if (q !== '' && !(s.title ?? '').toLowerCase().includes(q) && !(s.cwd ?? '').toLowerCase().includes(q)) continue
-      const row = sessionAtRow(s, sessionId)
+      const row = sessionAtRow(s, sessionId, tStatus)
       if (row !== null) rows.push(row)
     }
     return rows
-  }, [sessionRows, atQuery, atQuoted, sessionId])
+  }, [sessionRows, atQuery, atQuoted, sessionId, tStatus])
 
   /** The typed-URL affordance (spec §5: sources with no candidate list still
    *  get one synthetic row). It only inserts the `@url:` prefix — pasting the
@@ -922,8 +925,8 @@ export const Composer = memo(function Composer({
     // origin without `navigator.clipboard` Cut is a no-op with a clear message,
     // which is strictly better than silently losing the draft.
     if (await writeClipboard(sel, { allowFallback: false })) insertAtSavedSelection('')
-    else toast.error('Cut failed — use Ctrl+X instead.')
-  }, [savedSelection, input, insertAtSavedSelection, toast, quoteContentOf])
+    else toast.error(tRuntime('composer.cutFailed'))
+  }, [savedSelection, input, insertAtSavedSelection, toast, quoteContentOf, tRuntime])
 
   const handleCopy = useCallback(async () => {
     const { start, end } = savedSelection
@@ -934,8 +937,8 @@ export const Composer = memo(function Composer({
     // Plain `writeClipboard`, not `useCopy`: the menu closes on click so there
     // is no element to flip, and success stays silent the way the native Ctrl+C
     // this stands in for does.
-    if (!(await writeClipboard(sel))) toast.error('Copy failed — use Ctrl+C instead.')
-  }, [savedSelection, input, toast, quoteContentOf])
+    if (!(await writeClipboard(sel))) toast.error(tRuntime('composer.copyFailed'))
+  }, [savedSelection, input, toast, quoteContentOf, tRuntime])
 
   const handlePaste = useCallback(async () => {
     try {
@@ -947,9 +950,9 @@ export const Composer = memo(function Composer({
       // collapsed ref's trailing-space guard reads the text after the range.
       placePastedText(raw, insertAtSavedSelection, undefined, input.slice(savedSelection.end))
     } catch {
-      toast.error('Paste failed — use Ctrl+V instead.')
+      toast.error(tRuntime('composer.pasteFailed'))
     }
-  }, [insertAtSavedSelection, placePastedText, toast, input, savedSelection])
+  }, [insertAtSavedSelection, placePastedText, toast, input, savedSelection, tRuntime])
 
   const handleSelectAll = useCallback(() => {
     requestAnimationFrame(() => {

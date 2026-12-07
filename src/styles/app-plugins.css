@@ -9,13 +9,12 @@
    detail sections keep rules here. */
 
 /* Plugin Center is the app's plugin page, not a settings-sized dialog: a
-   960px surface with the same chrome/animation as the global modal. */
+   960px surface with the same chrome/animation as the global modal.
+   Height stays content-sized so pane/detail swaps can animate; max-height
+   caps it and the body scrolls inside. */
 .plugin-center-page {
   width: min(960px, 94vw);
   max-height: 88vh;
-  /* Keep the surface from collapsing when a tab has only an empty state; the
-     page should feel like one place, not a dialog that resizes per tab. */
-  min-height: min(640px, 88vh);
 }
 .plugin-center-header {
   align-items: flex-start;

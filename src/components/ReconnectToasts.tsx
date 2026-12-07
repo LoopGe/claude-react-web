@@ -21,16 +21,14 @@
 // exactly once per outage/recovery boundary.
 
 import { useState } from 'react'
-import {
-  useReconnectToasts,
-  RECONNECT_TOAST_MESSAGE,
-  RECONNECTED_TOAST_MESSAGE,
-} from '../hooks/useReconnectToasts'
+import { useReconnectToasts } from '../hooks/useReconnectToasts'
 import { useWsHubStatus } from '../hooks/useWsHub'
+import { useT } from '../i18n/useT'
 
 export function ReconnectToasts() {
   useReconnectToasts()
   const hubStatus = useWsHubStatus()
+  const tRuntime = useT('runtime')
   const [live, setLive] = useState('')
   /** An outage episode is open (we have announced the outage and not yet
    *  the recovery). Explicit state rather than a text-equality check, so a
@@ -46,11 +44,11 @@ export function ReconnectToasts() {
     setPrevHubStatus(hubStatus)
     if (hubStatus === 'reconnecting') {
       setOutageOpen(true)
-      setLive(RECONNECT_TOAST_MESSAGE)
+      setLive(tRuntime('connection.reconnecting'))
     } else if (hubStatus === 'online') {
       if (outageOpen) {
         setOutageOpen(false)
-        setLive(RECONNECTED_TOAST_MESSAGE)
+        setLive(tRuntime('connection.reconnected'))
       }
       // No open episode → nothing to say. Deliberately leave `live` alone
       // rather than clearing it: a prior "Reconnected" must survive a

@@ -1,4 +1,5 @@
-// AI commit-message generator for the GitPanel "This session" view.
+// AI commit-message generator for the Git panel's commit form (the
+// `POST /sessions/:id/git/commit-message` route).
 //
 // Per-call (no caching) — each diff is unique and users may regenerate
 // to try different phrasings. The fallback path keeps the UI usable

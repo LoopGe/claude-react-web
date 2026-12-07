@@ -39,6 +39,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { useNotifications, type UseNotifications } from './useNotifications'
 import { useToast } from './useToast'
+import { useT } from '../i18n/useT'
 import type { SessionInfo } from '../types'
 import type { CliNotification } from '../ws-types.js'
 import { sessionTitleOrFallback } from '../utils/session-title'
@@ -139,6 +140,7 @@ export function useSessionNotifications({
   swRegRef,
 }: UseSessionNotificationsArgs): UseSessionNotificationsResult {
   const notifications = useNotifications({ swRegRef })
+  const tRuntime = useT('runtime')
   // Mirror notifications.notify into a ref so the maybe* callbacks
   // stay referentially stable. If they depended on `notifications.notify`
   // directly they'd rebuild every time the hook's internal state
@@ -238,10 +240,10 @@ export function useSessionNotifications({
       const isQuestion = kind === 'question'
       const isPlanReview = kind === 'plan-review'
       const headline = isQuestion
-        ? `❓ ${title} is asking a question`
+        ? tRuntime('notify.question.headline', { name: title })
         : isPlanReview
-          ? `🔎 ${title} has a plan ready`
-          : `⚠ ${title} needs permission`
+          ? tRuntime('notify.plan.headline', { name: title })
+          : tRuntime('notify.permission.headline', { name: title })
 
       if (mode === 'toast') {
         // User is in the page, just on another session. A sticky toast
@@ -253,16 +255,20 @@ export function useSessionNotifications({
         // detail the muted body. (Toast title omits the ⚠/❓ emoji the
         // desktop fallback keeps — the in-app kind icon already signals it.)
         const toastTitle = isQuestion
-          ? `${title} is asking a question`
+          ? tRuntime('notify.question.title', { name: title })
           : isPlanReview
-            ? `${title} has a plan ready`
-            : `${title} needs permission`
+            ? tRuntime('notify.plan.title', { name: title })
+            : tRuntime('notify.permission.title', { name: title })
         const toastId = toastRef.current.info(
-          isQuestion ? 'Open to answer' : isPlanReview ? 'Review plan' : `Approve or deny: ${toolLabel}`,
+          isQuestion
+            ? tRuntime('notify.openToAnswer')
+            : isPlanReview
+              ? tRuntime('notify.reviewPlan')
+              : tRuntime('notify.approveOrDeny', { tool: toolLabel }),
           {
             title: toastTitle,
             durationMs: 0,
-            actionLabel: isQuestion ? 'Answer' : 'Open',
+            actionLabel: isQuestion ? tRuntime('notify.answer') : tRuntime('action.open'),
             onClick: () => handleSelectRef.current?.(sessionId),
           },
         )
@@ -281,12 +287,12 @@ export function useSessionNotifications({
       const shown = kind === 'permission' && permissionId
         ? notifyWithActionsRef.current({
             title: headline,
-            body: `Approve or deny: ${toolLabel}`,
+            body: tRuntime('notify.approveOrDeny', { tool: toolLabel }),
             tag: permTag(sessionId),
             requireInteraction: true,
             actions: [
-              { action: 'allow', title: '✓ Allow' },
-              { action: 'deny', title: '✗ Deny' },
+              { action: 'allow', title: tRuntime('notify.allow') },
+              { action: 'deny', title: tRuntime('notify.deny') },
             ],
             data: { sessionId, permissionId, kind: 'permission', updatedInput: toolInput },
             onClick: () => { handleSelectRef.current?.(sessionId) },
@@ -294,8 +300,10 @@ export function useSessionNotifications({
         : notifyRef.current({
             title: headline,
             body: isQuestion
-              ? 'Open to answer'
-              : isPlanReview ? 'Open to review the plan' : `Approve or deny: ${toolLabel}`,
+              ? tRuntime('notify.openToAnswer')
+              : isPlanReview
+                ? tRuntime('notify.openToReviewPlan')
+                : tRuntime('notify.approveOrDeny', { tool: toolLabel }),
             tag: permTag(sessionId),
             requireInteraction: true,
             onClick: () => { handleSelectRef.current?.(sessionId) },
@@ -308,7 +316,7 @@ export function useSessionNotifications({
       // When !shown nothing is live; the teardown above already deleted
       // the old entry, so there is deliberately nothing to write.
     },
-    [focusedIdRef, sessionsRef, handleSelectRef],
+    [focusedIdRef, sessionsRef, handleSelectRef, tRuntime],
   )
 
   const maybeCliNotify = useCallback(
@@ -377,7 +385,7 @@ export function useSessionNotifications({
         } else if (s.lastTurnSummary) {
           toastRef.current.info(s.lastTurnSummary, { title, onClick })
         } else {
-          toastRef.current.info('Turn complete', { title, onClick })
+          toastRef.current.info(tRuntime('notify.turnComplete'), { title, onClick })
         }
         return
       }
@@ -386,8 +394,8 @@ export function useSessionNotifications({
       notifyRef.current({
         title: `✓ ${title}`,
         body: s.error
-          ? `Errored: ${s.error}`
-          : truncateTurnSummary(s.lastTurnSummary, DESKTOP_SUMMARY_CHARS) ?? 'Turn complete',
+          ? tRuntime('notify.errored', { message: s.error })
+          : truncateTurnSummary(s.lastTurnSummary, DESKTOP_SUMMARY_CHARS) ?? tRuntime('notify.turnComplete'),
         tag: s.id,
         // Status update — quiet to avoid sound spam when several
         // sessions complete back-to-back. Accepts the Windows-Action-
@@ -402,7 +410,7 @@ export function useSessionNotifications({
         },
       })
     },
-    [focusedIdRef, handleSelectRef],
+    [focusedIdRef, handleSelectRef, tRuntime],
   )
 
   const seedWorkingState = useCallback((sessionId: string, working: boolean) => {

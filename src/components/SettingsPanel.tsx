@@ -219,6 +219,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // own tab (General controls, Context usage, Plugins, MCP servers).
   const [tab, setTab] = useState<SettingsTab>('general')
   const t = useT('settingsPanel')
+  const tRuntime = useT('runtime')
+  const tStatus = useT('status')
   // Two-level nav (see SettingsTabNav). Built here so the group/label copy
   // comes from the dictionary; `useT` hands back the same function until the
   // locale changes, which keeps the memoized nav from re-diffing.
@@ -294,7 +296,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       const r = await api.post<{ session: SessionInfo }>(`/sessions/${session.id}/prefs`, partial)
       onSessionUpdate(r.session)
     } catch (e) {
-      toast.error(`Couldn't update preference: ${(e as Error).message}`)
+      toast.error(tRuntime('settings.updatePreferenceFailed', { message: (e as Error).message }))
     }
   }
 
@@ -310,7 +312,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       )
       onSessionUpdate(r.session)
     } catch (e) {
-      toast.error(`Couldn't update ${name}: ${(e as Error).message}`)
+      toast.error(tRuntime('settings.updateFieldFailed', { field: name, message: (e as Error).message }))
     } finally {
       setPendingFirstParty((s) => {
         const n = new Set(s)
@@ -537,9 +539,9 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     try {
       const r = await fn()
       onSessionUpdate(r.session)
-      toast.success('Settings applied')
+      toast.success(tRuntime('settings.applied'))
     } catch (e) {
-      toast.error(`Couldn't apply settings: ${(e as Error).message}`)
+      toast.error(tRuntime('settings.applyFailed', { message: (e as Error).message }))
     } finally {
       setBusy(false)
     }
@@ -578,7 +580,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       const r = await api.patch<{ session: SessionInfo }>(`/sessions/${session.id}`, { title })
       onSessionUpdate(r.session)
     } catch (e) {
-      toast.error(`Couldn't rename session: ${(e as Error).message}`)
+      toast.error(tRuntime('settings.renameSessionFailed', { message: (e as Error).message }))
       setTitleDraft(session.title ?? '')
     }
   }
@@ -597,7 +599,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     try {
       parsed = JSON.parse(settingsText || '{}')
     } catch (e) {
-      toast.error(`Invalid JSON: ${(e as Error).message}`)
+      toast.error(tRuntime('settings.invalidJson', { message: (e as Error).message }))
       return
     }
     await runAndRefresh(() =>
@@ -625,7 +627,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     // three-way contract).
     const parsed = parseTaskBudgetInput(taskBudgetDraft)
     if (parsed === null) {
-      toast.error('Task budget must be a positive whole number')
+      toast.error(tRuntime('settings.taskBudgetInvalid'))
       return
     }
     if ((parsed?.total ?? 0) === (session.taskBudget?.total ?? 0)) return
@@ -712,11 +714,11 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       // (still settling, needs-auth, or a flaky read that didn't land) is an
       // acknowledgement — never a false green success over a red card.
       if (status === 'connected') {
-        toast.success(`Reconnected MCP server "${name}"`)
+        toast.success(tRuntime('settings.mcpReconnected', { name }))
       } else if (status === 'failed') {
-        toast.error(`Reconnect did not restore MCP server "${name}"`)
+        toast.error(tRuntime('settings.mcpReconnectUnconfirmed', { name }))
       } else {
-        toast.info(`Reconnect requested for MCP server "${name}"`)
+        toast.info(tRuntime('settings.mcpReconnectRequested', { name }))
       }
     } catch (e) {
       // Server errors are already self-describing (e.g. "MCP reconnect
@@ -807,7 +809,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       await refreshMcp()
       onPluginsReloaded?.()
     } catch (e) {
-      toast.error(`Couldn't reload plugins: ${(e as Error).message}`)
+      toast.error(tRuntime('settings.pluginsReloadFailed', { message: (e as Error).message }))
     } finally {
       setReloadingPlugins(false)
     }
@@ -828,7 +830,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       usageFetchedRef.current = false
       loadDetailedUsage()
     } catch (e) {
-      toast.error(`Couldn't reload skills: ${(e as Error).message}`)
+      toast.error(tRuntime('settings.skillsReloadFailed', { message: (e as Error).message }))
     } finally {
       setReloadingSkills(false)
     }
@@ -945,9 +947,9 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       if (Object.keys(servers).length > 0) body.servers = servers
       await api.post(`/sessions/${session.id}/mcp/servers`, body)
       await refreshMcp()
-      toast.success(`Added MCP server "${name}"`)
+      toast.success(tRuntime('settings.mcpAdded', { name }))
     } catch (e) {
-      toast.error(`Couldn't add MCP: ${(e as Error).message}`)
+      toast.error(tRuntime('settings.mcpAddFailed', { message: (e as Error).message }))
     } finally {
       setBusy(false)
     }
@@ -1114,8 +1116,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             <div className="settings-readonly-value mono">{session.id}</div>
           </HoverHint>
         </SettingsRow>
-        <SettingsRow stack title={t('panel.session.provider')} hint={providerDescription(session.provider)}>
-          <div className="settings-readonly-value">{providerLabel(session.provider)}</div>
+        <SettingsRow stack title={t('panel.session.provider')} hint={providerDescription(session.provider, tStatus)}>
+          <div className="settings-readonly-value">{providerLabel(session.provider, tStatus)}</div>
         </SettingsRow>
         <SettingsRow stack title={t('panel.session.cwd')}>
           <HoverHint label={session.cwd ?? '—'} side="top">

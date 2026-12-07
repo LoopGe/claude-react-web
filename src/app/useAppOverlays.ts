@@ -2,10 +2,10 @@ import { useCallback, useRef, useState } from 'react'
 import type { SettingsTabName } from '../local-commands'
 import type { SlashCommand } from '../types'
 
-/** The six panel overlays that share one mutual-exclusion group: opening any
+/** The five panel overlays that share one mutual-exclusion group: opening any
  *  one of them closes the rest. Modeled as a discriminated union so the type
  *  system makes the "two overlays open at once" state unrepresentable. */
-export type PanelOverlayKind = 'settings' | 'git' | 'tasks' | 'worktree' | 'search' | 'terminal'
+export type PanelOverlayKind = 'settings' | 'tasks' | 'worktree' | 'search' | 'terminal'
 
 /** The single source of truth for which panel overlay (if any) is open. `null`
  *  means no overlay is rendered. The `sessionId` identifies the chat panel the
@@ -13,10 +13,9 @@ export type PanelOverlayKind = 'settings' | 'git' | 'tasks' | 'worktree' | 'sear
 export type PanelOverlay = { kind: PanelOverlayKind; sessionId: string } | null
 
 export function useAppOverlays() {
-  /** The active panel overlay, or null. Replaces the four independent
-   *  `settingsOpenFor` / `gitPanelOpenFor` / `tasksPanelOpenFor` /
-   *  `worktreeOpenFor` states that previously each had to manually clear the
-   *  other three on open. */
+  /** The active panel overlay, or null. Replaces the independent
+   *  `settingsOpenFor` / `tasksPanelOpenFor` / `worktreeOpenFor` states that
+   *  previously each had to manually clear the others on open. */
   const [panelOverlay, setPanelOverlay] = useState<PanelOverlay>(null)
   // Deep-link request to a specific Settings tab. The nonce makes every
   // request distinct so SettingsPanel re-applies it while already mounted.
@@ -46,19 +45,18 @@ export function useAppOverlays() {
 
   /** Close the overlay only when its kind matches the one currently open. A
    *  mismatched kind is a no-op, preserving the existing kind-specific close
-   *  semantics (e.g. closing settings must not dismiss a git panel that happens
-   *  to be open). */
+   *  semantics (e.g. closing settings must not dismiss a tasks panel that
+   *  happens to be open). */
   const closePanelOverlay = useCallback((kind: PanelOverlayKind) => {
     setPanelOverlay((current) => (current?.kind === kind ? null : current))
   }, [])
 
   // ── Derived compatibility fields ───────────────────────────────────
-  // One source of truth (panelOverlay) drives all six `*OpenFor` reads so App
+  // One source of truth (panelOverlay) drives all five `*OpenFor` reads so App
   // and ChatPanel props stay unchanged. These are plain per-render derivations
   // (string | null), so referential identity is value identity — no memo needed.
   const settingsOpenFor =
     panelOverlay?.kind === 'settings' ? panelOverlay.sessionId : null
-  const gitPanelOpenFor = panelOverlay?.kind === 'git' ? panelOverlay.sessionId : null
   const tasksPanelOpenFor = panelOverlay?.kind === 'tasks' ? panelOverlay.sessionId : null
   const worktreeOpenFor =
     panelOverlay?.kind === 'worktree' ? panelOverlay.sessionId : null
@@ -73,11 +71,6 @@ export function useAppOverlays() {
     [openPanelOverlay],
   )
   const handleCloseSettings = useCallback(() => closePanelOverlay('settings'), [closePanelOverlay])
-  const handleOpenGitPanel = useCallback(
-    (id: string) => openPanelOverlay('git', id),
-    [openPanelOverlay],
-  )
-  const handleCloseGitPanel = useCallback(() => closePanelOverlay('git'), [closePanelOverlay])
   const handleOpenTasksPanel = useCallback(
     (id: string) => openPanelOverlay('tasks', id),
     [openPanelOverlay],
@@ -111,7 +104,7 @@ export function useAppOverlays() {
   const settingsTabNonceRef = useRef(0)
   /** Open the settings overlay AND emit a fresh `{sessionId, tab, nonce}`
    *  deep-link request. The overlay transition goes through the union (so a
-   *  previously-open git/tasks/worktree overlay is replaced), while the tab
+   *  previously-open tasks/worktree overlay is replaced), while the tab
    *  request + nonce ride their own state so SettingsPanel's nonce-keyed
    *  re-apply contract is preserved. */
   const openSettingsTab = useCallback(
@@ -139,7 +132,6 @@ export function useAppOverlays() {
     closePanelOverlay,
     settingsOpenFor,
     settingsTabRequest,
-    gitPanelOpenFor,
     tasksPanelOpenFor,
     handleCloseTasksPanel,
     handleOpenTasksPanel,
@@ -157,8 +149,6 @@ export function useAppOverlays() {
     helpCommands,
     handleCloseSettings,
     handleOpenSettings,
-    handleCloseGitPanel,
-    handleOpenGitPanel,
     openSettingsTab,
     showHelpWithCommands,
     toggleShortcutHelp,

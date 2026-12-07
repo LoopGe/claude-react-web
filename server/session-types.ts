@@ -537,10 +537,10 @@ export interface Session {
    *  semantics. undefined when no turn has completed (the first-turn-crash
    *  floor). Runtime-only. */
   lastSafeResumeUuid?: string
-  /** Snapshot of HEAD captured at session spawn. Used by the GitPanel
-   *  "This session" view to scope diffs to this conversation. Mirrored
-   *  into SessionInfo and persisted via SessionMeta so it survives
-   *  resume + server restart. */
+  /** Snapshot of HEAD captured at session spawn. Anchors the
+   *  session-scoped `session-files` / `session-diff` routes (no current UI
+   *  consumer). Mirrored into SessionInfo and persisted via SessionMeta so
+   *  it survives resume + server restart. */
   gitStartSha?: string
   /** Work-tree top level captured at spawn (git rev-parse --show-toplevel).
    *  The git-snapshot fan-out group key: sessions sharing a repoRoot share

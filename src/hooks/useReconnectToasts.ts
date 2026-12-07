@@ -34,12 +34,11 @@
 import { useEffect, useRef } from 'react'
 import { useWsHubStatus } from './useWsHub'
 import { useToast } from './useToast'
-
-export const RECONNECT_TOAST_MESSAGE = 'Reconnecting to server...'
-export const RECONNECTED_TOAST_MESSAGE = 'Reconnected'
+import { useT } from '../i18n/useT'
 
 export function useReconnectToasts(): void {
   const hubStatus = useWsHubStatus()
+  const tRuntime = useT('runtime')
   const { show, dismiss } = useToast()
 
   const toastIdRef = useRef<string | null>(null)
@@ -63,7 +62,7 @@ export function useReconnectToasts(): void {
     }
 
     const pushSticky = () => {
-      toastIdRef.current = show('info', RECONNECT_TOAST_MESSAGE, {
+      toastIdRef.current = show('info', tRuntime('connection.reconnecting'), {
         durationMs: 0,
         onDismiss: handleDismissed,
       })
@@ -85,7 +84,7 @@ export function useReconnectToasts(): void {
       userDismissedRef.current = false
       closeSticky()
       // Announce recovery even if the user had ✕'d the sticky.
-      show('success', RECONNECTED_TOAST_MESSAGE)
+      show('success', tRuntime('connection.reconnected'))
       return
     }
 
@@ -96,7 +95,7 @@ export function useReconnectToasts(): void {
       userDismissedRef.current = false
       pushSticky()
     }
-  }, [hubStatus, show, dismiss])
+  }, [hubStatus, show, dismiss, tRuntime])
 
   // Unmount while offline must not orphan a durationMs:0 sticky (Fast
   // Refresh of App, error-boundary remount, …). The next mount re-arms.

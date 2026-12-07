@@ -8,6 +8,7 @@ import { ProfileActivateDialog } from './ProfileActivateDialog'
 import { HoverHint } from './HoverHint'
 import { IconChevronDown, IconChevronUp } from './icons/ToolIcons'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
 import type { SessionInfo } from '../types'
 import type { ProviderProfile } from '../types/config'
 import { formatError } from '../utils/format-error'
@@ -22,6 +23,8 @@ interface PendingSwitch {
 export function ProfileSwitcher({ onManageProfiles }: { onManageProfiles?: () => void }) {
   const { profiles, activeProfileId, activate } = useProfiles()
   const toast = useToast()
+  const tRuntime = useT('runtime')
+  const tStatus = useT('status')
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<PendingSwitch | null>(null)
   const [busy, setBusy] = useState(false)
@@ -73,7 +76,9 @@ export function ProfileSwitcher({ onManageProfiles }: { onManageProfiles?: () =>
       if (generation !== selectionGenerationRef.current) return
       candidates = (sessions ?? []).filter((s) => s.running && s.phase === 'idle' && !s.profileId)
     } catch (e) {
-      if (generation === selectionGenerationRef.current) toast.error(`Couldn't load sessions: ${formatError(e)}`)
+      if (generation === selectionGenerationRef.current) {
+        toast.error(tRuntime('profile.loadSessionsFailed', { message: formatError(e) }))
+      }
       return
     }
     if (generation !== selectionGenerationRef.current) return
@@ -83,7 +88,7 @@ export function ProfileSwitcher({ onManageProfiles }: { onManageProfiles?: () =>
         await activate(profile.id)
         if (generation === selectionGenerationRef.current) closeMenu()
       } catch (e) {
-        toast.error(`Couldn't switch profile: ${formatError(e)}`)
+        toast.error(tRuntime('profile.switchFailed', { message: formatError(e) }))
       } finally {
         setBusy(false)
       }
@@ -98,7 +103,9 @@ export function ProfileSwitcher({ onManageProfiles }: { onManageProfiles?: () =>
     try {
       const res = await activate(pending.profile.id, ids)
       if (res?.skipped && res.skipped.length > 0) {
-        toast.info(`${res.skipped.length} busy session${res.skipped.length === 1 ? '' : 's'} will switch on their next restart`)
+        toast.info(
+          tRuntime.plural('profile.busySessions', res.skipped.length, { count: res.skipped.length }),
+        )
       }
       closeMenu(undefined, true)
       setPending(null)
@@ -111,7 +118,11 @@ export function ProfileSwitcher({ onManageProfiles }: { onManageProfiles?: () =>
 
   return (
     <div className="profile-switcher">
-      <HoverHint label={active ? `Profile: ${active.name}` : 'No profile'} side="bottom" align="start">
+      <HoverHint
+        label={active ? tStatus('profile.label', { name: active.name }) : tStatus('profile.none')}
+        side="bottom"
+        align="start"
+      >
         <button
           ref={triggerRef}
           type="button"

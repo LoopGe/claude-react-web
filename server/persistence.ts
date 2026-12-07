@@ -108,8 +108,8 @@ export interface SessionMeta {
    *  another session. */
   lastTurnAt?: number
   /** Snapshot of HEAD captured when the session was first spawned.
-   *  Survives across process restarts so the GitPanel "This session"
-   *  view stays anchored even if the server is bounced mid-conversation. */
+   *  Survives across process restarts so the session-anchored diff routes
+   *  stay anchored even if the server is bounced mid-conversation. */
   gitStartSha?: string
   /** Work-tree top level captured at spawn. See Session.repoRoot. */
   repoRoot?: string

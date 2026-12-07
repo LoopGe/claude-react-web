@@ -6456,18 +6456,22 @@ export class SessionManager {
     s.lastSdkAutoCompact = undefined
   }
 
-  /** Sessions whose spawn-time capability answer DIFFERS from the one `next`
+  /** Sessions whose spawn-time model settings DIFFER from the ones `next`
    *  produces — the honest "not applied yet" set.
    *
-   *  Three deliberate choices:
+   *  Four deliberate choices:
    *  - compared per session on the model it actually sends, so a profile-wide
    *    declaration for a model no session uses is not "pending";
-   *  - compared as RESOLVED capabilities (`sameCapabilities`), so declaring the
-   *    catalog's own values (or saving an unrelated field) reports nothing;
+   *  - capabilities are compared RESOLVED (`sameCapabilities`), so declaring
+   *    the catalog's own values (or saving an unrelated field) reports nothing;
+   *  - context windows are compared as the per-route OVERRIDE. The effective
+   *    window can also come from endpoint discovery, which is synchronous-only
+   *    in the resolver; an added/changed override is still a real config
+   *    difference the respawn must pick up, and both-absent means no change;
    *  - `s.spawnProfile` is the authority rather than a fresh config lookup: a
    *    deferred pin has already moved `profileId` while the process still runs
-   *    the spawn-time profile object, which is exactly what the chip and the
-   *    wire gate resolve.
+   *    the spawn-time profile object, which is exactly what the chips, the
+   *    wire gate and the context bar resolve.
    *
    *  Pure read: no projection, no persist, no broadcast, no lock. */
   pendingSessionsOnProfile(profileId: string, next: ProviderProfile): string[] {
@@ -6476,6 +6480,13 @@ export class SessionManager {
       if (this.isSessionDeleteTombstoned(s.id)) continue
       if (s.terminatedReason === 'deleted') continue
       if (s.spawnProfile.id !== profileId) continue
+      if (
+        s.model !== undefined &&
+        s.spawnProfile.modelContextWindows?.[s.model] !== next.modelContextWindows?.[s.model]
+      ) {
+        ids.push(s.id)
+        continue
+      }
       const held = resolveModelCapabilities(s.spawnProfile, s.model)
       const wanted = resolveModelCapabilities(next, s.model)
       if (!sameCapabilities(held, wanted)) ids.push(s.id)
@@ -6483,7 +6494,7 @@ export class SessionManager {
     return ids
   }
 
-  /** Apply a saved declaration by respawning the sessions that are behind.
+  /** Apply saved model settings by respawning the sessions that are behind.
    *
    *  Busy sessions get their OWN bucket instead of being counted as restarted:
    *  `restart()` returns early while a turn is in flight, and nothing queues a

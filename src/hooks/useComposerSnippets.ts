@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './useApi'
+import { useT } from '../i18n/useT'
 import { randomId } from '../utils/uuid'
 
 export interface ComposerSnippet {
@@ -95,6 +96,7 @@ export function useComposerSnippets(): ComposerSnippetsApi {
   const [snippets, setSnippets] = useState<ComposerSnippet[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const tRuntime = useT('runtime')
 
   // Keep a ref of the latest list so optimistic mutations can revert to the
   // exact prior state without depending on `snippets` in their useCallback
@@ -112,9 +114,9 @@ export function useComposerSnippets(): ComposerSnippetsApi {
       setError(null)
     } catch (err) {
       // Degrade gracefully: keep whatever we have in memory, surface error.
-      setError((err as Error).message || 'Failed to load snippets')
+      setError((err as Error).message || tRuntime('snippets.loadFailed'))
     }
-  }, [])
+  }, [tRuntime])
 
   // One-time migration of any localStorage snippets to the server, then
   // load the canonical list. Runs once on mount.
@@ -161,11 +163,11 @@ export function useComposerSnippets(): ComposerSnippetsApi {
         .catch((err) => {
           // Revert: drop only the snippet we added.
           setSnippets((s) => s.filter((x) => x.id !== snippet.id))
-          setError((err as Error).message || 'Failed to save snippet')
+          setError((err as Error).message || tRuntime('snippets.saveFailed'))
         })
       return snippet
     },
-    [],
+    [tRuntime],
   )
 
   const update = useCallback(
@@ -178,10 +180,10 @@ export function useComposerSnippets(): ComposerSnippetsApi {
         .then(() => setError(null))
         .catch((err) => {
           if (before) setSnippets((s) => s.map((x) => (x.id === id ? before : x)))
-          setError((err as Error).message || 'Failed to update snippet')
+          setError((err as Error).message || tRuntime('snippets.updateFailed'))
         })
     },
-    [],
+    [tRuntime],
   )
 
   const remove = useCallback(
@@ -204,10 +206,10 @@ export function useComposerSnippets(): ComposerSnippetsApi {
               return next
             })
           }
-          setError((err as Error).message || 'Failed to delete snippet')
+          setError((err as Error).message || tRuntime('snippets.deleteFailed'))
         })
     },
-    [],
+    [tRuntime],
   )
 
   const move = useCallback(
@@ -246,10 +248,10 @@ export function useComposerSnippets(): ComposerSnippetsApi {
               .slice()
               .sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)),
           )
-          setError((err as Error).message || 'Failed to reorder snippets')
+          setError((err as Error).message || tRuntime('snippets.reorderFailed'))
         })
     },
-    [],
+    [tRuntime],
   )
 
   // Memoize the api object so consumers can pass it as a prop without

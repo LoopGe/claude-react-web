@@ -14,20 +14,26 @@ import type { LocaleDictionaries } from '../translate'
 import { en as chatEn, type ChatKey } from './en/chat'
 import { en as errorsEn, type ErrorsKey } from './en/errors'
 import { en as commonEn, type CommonKey } from './en/common'
+import { en as gitEn, type GitKey } from './en/git'
 import { en as navEn, type NavKey } from './en/nav'
 import { en as permissionEn, type PermissionKey } from './en/permission'
 import { en as settingsEn, type SettingsKey } from './en/settings'
 import { en as settingsPanelEn, type SettingsPanelKey } from './en/settingsPanel'
 import { en as setupEn, type SetupKey } from './en/setup'
+import { en as statusEn, type StatusKey } from './en/status'
+import { en as runtimeEn, type RuntimeKey } from './en/runtime'
 import { en as transcriptEn, type TranscriptKey } from './en/transcript'
 import { zh as chatZh } from './zh/chat'
 import { zh as errorsZh } from './zh/errors'
 import { zh as commonZh } from './zh/common'
+import { zh as gitZh } from './zh/git'
 import { zh as navZh } from './zh/nav'
 import { zh as permissionZh } from './zh/permission'
 import { zh as settingsZh } from './zh/settings'
 import { zh as settingsPanelZh } from './zh/settingsPanel'
 import { zh as setupZh } from './zh/setup'
+import { zh as statusZh } from './zh/status'
+import { zh as runtimeZh } from './zh/runtime'
 import { zh as transcriptZh } from './zh/transcript'
 
 /** namespace → its key union. The single source of typing for `useT`. */
@@ -41,6 +47,9 @@ export interface NamespaceKeys {
   transcript: TranscriptKey
   permission: PermissionKey
   errors: ErrorsKey
+  runtime: RuntimeKey
+  status: StatusKey
+  git: GitKey
 }
 
 export type Namespace = keyof NamespaceKeys
@@ -56,6 +65,9 @@ export const DICTIONARIES: LocaleDictionaries = {
     transcript: transcriptEn,
     permission: permissionEn,
     errors: errorsEn,
+    runtime: runtimeEn,
+    status: statusEn,
+    git: gitEn,
   },
   zh: {
     common: commonZh,
@@ -67,5 +79,8 @@ export const DICTIONARIES: LocaleDictionaries = {
     transcript: transcriptZh,
     permission: permissionZh,
     errors: errorsZh,
+    runtime: runtimeZh,
+    status: statusZh,
+    git: gitZh,
   },
 }

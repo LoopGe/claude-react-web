@@ -4,6 +4,7 @@
 // server-side upload survives).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useT } from '../i18n/useT'
 import type { FileAttachmentRef } from '../../shared/attachments'
 import { FILE_DRAFT_KEY_PREFIX } from '../constants/storageKeys'
 import { MAX_FILES_PER_MESSAGE } from '../../shared/upload-limits'
@@ -70,6 +71,7 @@ function loadPersisted(sessionId: string): FileAttachmentRef[] {
 }
 
 export function useFileDrafts(sessionId: string): UseFileDrafts {
+  const tRuntime = useT('runtime')
   // Chat is mounted per session (the panel key changes on a session swap), so
   // the draft is initialized for this session and torn down with it.
   const [files, setFiles] = useState<DraftFile[]>(() => loadPersisted(sessionId).map((ref) => ({
@@ -125,6 +127,7 @@ export function useFileDrafts(sessionId: string): UseFileDrafts {
       void uploadFile(task.file, {
         sessionId,
         signal: controller.signal,
+        t: tRuntime,
         onProgress: (loaded, total) => {
           // Progress is React state owned by Chat; throttle it so a large
           // upload does not re-render the transcript several times a second.
@@ -158,7 +161,7 @@ export function useFileDrafts(sessionId: string): UseFileDrafts {
         pumpRef.current()
       })
     }
-  }, [sessionId, update])
+  }, [sessionId, update, tRuntime])
 
   useEffect(() => { pumpRef.current = pump }, [pump])
 

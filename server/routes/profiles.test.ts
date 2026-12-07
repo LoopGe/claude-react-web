@@ -577,6 +577,67 @@ describe('declared model capabilities on the wire', () => {
     }
   })
 
+  it('stores context windows, projects them, and rejects invalid values', async () => {
+    const { app, readDisk, cleanup } = await seed([seedProfile()])
+    try {
+      const windows = { 'vendor/model-a': 1_000_000, 'vendor/ghost': 64_000 }
+      const res = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelContextWindows: windows }),
+      })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        profile?: { modelContextWindows?: unknown }
+        apply?: { changed: boolean; pending: string[] }
+      }
+      expect(body.profile?.modelContextWindows).toEqual(windows)
+      expect(body.apply).toEqual({ changed: true, pending: [] })
+      expect((await readDisk()).profiles[0].modelContextWindows).toEqual(windows)
+
+      const list = (await (await app.request('/profiles')).json()) as {
+        profiles: Array<{ modelContextWindows?: unknown }>
+      }
+      expect(list.profiles[0].modelContextWindows).toEqual(windows)
+
+      for (const bad of [
+        { '': 1_000_000 },
+        { 'vendor/model-a': 0 },
+        { 'vendor/model-a': -1 },
+        { 'vendor/model-a': 1.5 },
+        { 'vendor/model-a': '1M' },
+        { 'vendor/model-a': null },
+        [],
+        'nope',
+      ]) {
+        const refused = await app.request('/profiles/default', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ modelContextWindows: bad }),
+        })
+        expect(refused.status).toBe(400)
+      }
+      // A refused write leaves the stored map untouched.
+      expect((await readDisk()).profiles[0].modelContextWindows).toEqual(windows)
+
+      const cleared = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelContextWindows: null }),
+      })
+      expect(cleared.status).toBe(200)
+      const clearedBody = (await cleared.json()) as {
+        profile?: { modelContextWindows?: unknown }
+        apply?: { changed: boolean; pending: string[] }
+      }
+      expect(clearedBody.profile?.modelContextWindows).toBeUndefined()
+      expect(clearedBody.apply).toEqual({ changed: true, pending: [] })
+      expect((await readDisk()).profiles[0].modelContextWindows).toBeUndefined()
+    } finally {
+      await cleanup()
+    }
+  })
+
   it('separates "the map changed" from "sessions are behind"', async () => {
     const { promises: fs } = await import('node:fs')
     const { join } = await import('node:path')
@@ -617,6 +678,28 @@ describe('declared model capabilities on the wire', () => {
       expect(changed.status).toBe(200)
       expect(((await changed.json()) as { apply?: unknown }).apply)
         .toEqual({ changed: true, pending: ['s1', 's2'] })
+
+      // A context-window change is model settings too: the same receipt must
+      // report it, even when the declarations did not move.
+      const windowsChanged = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelContextWindows: { 'vendor/model-a': 256_000 } }),
+      })
+      expect(windowsChanged.status).toBe(200)
+      expect(((await windowsChanged.json()) as { apply?: unknown }).apply)
+        .toEqual({ changed: true, pending: ['s1', 's2'] })
+
+      // Re-submitting the identical window (a name-only save does this) stays
+      // quiet — the map was present, not edited.
+      const windowsUnchanged = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Renamed again', modelContextWindows: { 'vendor/model-a': 256_000 } }),
+      })
+      expect(windowsUnchanged.status).toBe(200)
+      expect(((await windowsUnchanged.json()) as { apply?: unknown }).apply)
+        .toEqual({ changed: false, pending: [] })
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }
@@ -701,6 +784,7 @@ describe('declared model capabilities on the wire', () => {
     const { app, readDisk, cleanup } = await seed([
       seedProfile({
         modelCapabilities: { 'vendor/model-a': { thinking: true }, 'vendor/ghost': { fastMode: true } },
+        modelContextWindows: { 'vendor/model-a': 1_000_000, 'vendor/ghost': 64_000 },
       }),
     ])
     try {
@@ -712,6 +796,7 @@ describe('declared model capabilities on the wire', () => {
       expect(res.status).toBe(201)
       const created = (await readDisk()).profiles.find((p) => p.name === 'Copy')
       expect(created?.modelCapabilities).toEqual({ 'vendor/model-a': { thinking: true } })
+      expect(created?.modelContextWindows).toEqual({ 'vendor/model-a': 1_000_000 })
     } finally {
       await cleanup()
     }

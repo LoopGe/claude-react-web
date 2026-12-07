@@ -24,6 +24,7 @@ export const en = {
   'action.retry': 'Retry',
   'action.copy': 'Copy',
   'action.copied': 'copied',
+  'action.copiedConfirmation': 'Copied!',
 
   'state.loading': 'Loading…',
   'state.failed': 'Failed',

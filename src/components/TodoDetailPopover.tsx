@@ -7,6 +7,7 @@
 // means the same thing in both bottom cards. This file owns the task body only.
 
 import { memo } from 'react'
+import { useT } from '../i18n/useT'
 import { AnchoredPopover, type AnchorRect } from './AnchoredPopover'
 
 export interface TodoDetail {
@@ -30,24 +31,25 @@ interface Props {
   onClose: () => void
 }
 
-const STATUS_LABEL: Record<TodoDetail['status'], string> = {
-  pending: 'Pending',
-  in_progress: 'In progress',
-  completed: 'Completed',
-}
+const STATUS_LABEL = {
+  pending: 'todo.status.pending',
+  in_progress: 'todo.status.inProgress',
+  completed: 'todo.status.completed',
+} as const
 
 export const TodoDetailPopover = memo(function TodoDetailPopover({ detail, anchor, triggerRef, onClose }: Props) {
+  const tStatus = useT('status')
   return (
     <AnchoredPopover
       className="todo-detail-pop"
-      ariaLabel={`Task details: ${detail.subject}`}
+      ariaLabel={tStatus('todo.detailsAria', { subject: detail.subject })}
       anchor={anchor}
       triggerRef={triggerRef}
       onClose={onClose}
     >
       <div className="todo-detail-head">
         <span className={`todo-detail-status todo-detail-status-${detail.status}`}>
-          {STATUS_LABEL[detail.status]}
+          {tStatus(STATUS_LABEL[detail.status])}
         </span>
         {detail.id !== undefined && <span className="todo-detail-id">#{detail.id}</span>}
       </div>

@@ -12,6 +12,7 @@
 
 import { memo, useRef } from 'react'
 import type { SessionInfo } from '../types'
+import { useT } from '../i18n/useT'
 import { tabDotStatus } from '../utils/session-status'
 import { CreateMenuButton } from './CreateMenuButton'
 import { HoverPopover } from './HoverPopover'
@@ -64,6 +65,7 @@ function TitlebarTab({
   onSelect: (id: string) => void
   onClose: (id: string) => void
 }) {
+  const tStatus = useT('status')
   const label = tabLabel(session)
   // ONE fold per tab: 'working' covers an active turn, a crash recovery
   // (statusClass's documented fold) and a resume in flight — all three pulse
@@ -106,7 +108,10 @@ function TitlebarTab({
         </button>
       </div>
       <HoverPopover triggerRef={tabRef} side="bottom" align="start" closeKey={focusKey}>
-        <SessionHoverContent session={session} statusText={resuming ? 'Resuming…' : undefined} />
+        <SessionHoverContent
+          session={session}
+          statusText={resuming ? tStatus('session.resuming') : undefined}
+        />
       </HoverPopover>
     </>
   )

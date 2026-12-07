@@ -38,9 +38,17 @@ import { StatusBadge } from './StatusBadge'
 import { ProfileCreateDialog } from './ProfileCreateDialog'
 import { formatError } from '../utils/format-error'
 import { cx } from '../utils/cx'
-import { ModelCapabilitiesSection } from './ModelCapabilitiesSection'
+import {
+  ModelCapabilitiesStatus,
+  ModelCapabilitiesTail,
+  ModelCapabilitiesTools,
+  ModelCapabilityEditor,
+  ModelCapabilityRowHeader,
+} from './ModelCapabilitiesSection'
 import { declarationFailures } from './model-capabilities-validation'
 import { CLEAN, reduceCapApply, type CapApplyState } from './model-capabilities-apply'
+import { ModelContextSizeInput } from './ModelContextSizeInput'
+import { DEFAULT_MODEL_CONTEXT_WINDOW } from '../utils/context-size'
 import type { ModelCapabilityDeclaration } from '../../shared/model-capability'
 
 /** Inline result of POST /profiles/:id/test. `ok` true means the token and
@@ -56,7 +64,7 @@ interface ProfileTestResult {
  *  `children` (a render prop so the row markup can wire the grip) inside the
  *  sortable node: live displacement transform + settle transition, and the
  *  dimmed-source treatment while this item's ghost is in the air. */
-function SortableItem({ id, kind, disabled, className, dataAttr, children }: {
+function SortableItem({ id, kind, disabled, className, dataAttr, capabilityRow, children }: {
   id: string
   kind: 'profile-model'
   disabled: boolean
@@ -65,6 +73,8 @@ function SortableItem({ id, kind, disabled, className, dataAttr, children }: {
    *  matches rows by these attributes — that path still exists for the
    *  non-drag reorder buttons). */
   dataAttr?: string
+  /** Exact model id, exposed for the refused-save focus effect. */
+  capabilityRow?: string
   children: (activator: {
     setActivatorNodeRef: (el: HTMLElement | null) => void
     attributes: DraggableAttributes
@@ -77,6 +87,7 @@ function SortableItem({ id, kind, disabled, className, dataAttr, children }: {
     <div
       ref={setNodeRef}
       {...(dataAttr ? { [dataAttr]: id } : {})}
+      {...(capabilityRow !== undefined ? { 'data-capability-row': capabilityRow } : {})}
       className={cx(className, isDragging ? 'dnd-source-dim' : '')}
       style={{
         transform: DndCSS.Transform.toString(transform),
@@ -306,13 +317,22 @@ function ProfileCard({
   const [declarations, setDeclarations] = useState<Record<string, ModelCapabilityDeclaration>>(
     () => ({ ...(profile.modelCapabilities ?? {}) }),
   )
-  // Refusals from the last failed save + the saved declaration's standing
+  // Exact model id → context window override. Entries for ids outside the list
+  // stay in the map (declare before you add), exactly like declarations.
+  const [contextWindows, setContextWindows] = useState<Record<string, number>>(
+    () => ({ ...(profile.modelContextWindows ?? {}) }),
+  )
+  // Refusals from the last failed save + the saved model settings' standing
   // against the running sessions. `capApply` is the explicit state machine
   // (`model-capabilities-apply`): "saved" and "in effect" are two facts and
   // only the server may report the second one.
   const [capAttempts, setCapAttempts] = useState(0)
   const [capApply, setCapApply] = useState<CapApplyState>(CLEAN)
   const [capNotice, setCapNotice] = useState<string | null>(null)
+  // Which row's capability editor is open. `undefined` = no explicit choice
+  // yet, so a refused save can open the first offending row on its own.
+  const [capExpanded, setCapExpanded] = useState<string | null | undefined>(undefined)
+  const capRootRef = useRef<HTMLElement | null>(null)
   const [modelList, setModelList] = useState<ProfileModelRow[]>(
     () => (profile.modelList ?? []).map((id) => ({ uid: randomId(), id })),
   )
@@ -339,6 +359,47 @@ function ProfileCard({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [dirty, setDirty] = useState(false)
 
+  // Recomputed every render from the DRAFT, exactly like the server's own rules
+  // (`declarationFailures` wraps the shared `declarationIssues`). A mark
+  // therefore disappears the moment the offending control is corrected
+  // instead of waiting for another save; the `capAttempts` gate keeps the rows
+  // quiet until a save has actually been refused.
+  const capFailures = capAttempts > 0 ? declarationFailures(declarations) : []
+  // A refusal that sits in a folded editor is invisible, so the first offending
+  // row opens ITSELF until the user makes an explicit open/close choice
+  // (`capExpanded === undefined` = no choice yet). Derived, not a setState in
+  // an effect: the commit that raises `capAttempts` already renders the row
+  // open, which is what lets the focus below land on a control that exists.
+  const autoOpenModel = capAttempts > 0 ? capFailures[0]?.model : undefined
+  const openCapModel = capExpanded === undefined ? autoOpenModel : capExpanded
+
+  const commitDeclarations = (next: Record<string, ModelCapabilityDeclaration>) => {
+    setDeclarations(next)
+    setDirty(true)
+    setCapNotice(null)
+    setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
+  }
+
+  /** undefined removes the override ("use the default"), not a zero value. */
+  const commitContextWindow = (model: string, value: number | undefined) => {
+    setContextWindows((prev) => {
+      if (value === undefined) {
+        if (prev[model] === undefined) return prev
+        const next = { ...prev }
+        delete next[model]
+        return next
+      }
+      return prev[model] === value ? prev : { ...prev, [model]: value }
+    })
+    setDirty(true)
+    setCapNotice(null)
+    setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
+  }
+
+  const toggleCapModel = (model: string) => {
+    setCapExpanded(openCapModel === model ? null : model)
+  }
+
   const uid = useId()
 
   // Stable ref to the latest handleSave so the effect below doesn't re-run
@@ -355,6 +416,24 @@ function ProfileCard({
     onRegisterDirtySave(null)
   }, [dirty, onRegisterDirtySave])
 
+  useEffect(() => {
+    if (capAttempts === 0) return
+    const first = capFailures[0]
+    if (!first) return
+    // After the collapse opens: the control only exists once the row is expanded.
+    const timer = setTimeout(() => {
+      const row = capRootRef.current?.querySelector<HTMLElement>(
+        `[data-capability-row="${first.model}"]`,
+      )
+      row?.scrollIntoView?.({ block: 'center' })
+      row
+        ?.querySelector<HTMLElement>('.settings-cap-body .settings-cap-seg-btn, .settings-cap-body .settings-cap-chip-btn')
+        ?.focus()
+    }, 0)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the refused-save counter; `capFailures` is derived from the draft of THIS render
+  }, [capAttempts])
+
   const handleSave = async () => {
     setSaving(true)
     setSaveError(null)
@@ -369,6 +448,9 @@ function ProfileCard({
         // from the object by construction, so a save can never freeze the
         // catalog's current answer into the user's config.
         modelCapabilities: Object.keys(declarations).length > 0 ? declarations : null,
+        // Blank rows are absent here: no override means endpoint discovery,
+        // then the 1M fallback. A new model row starts with an explicit 1M.
+        modelContextWindows: Object.keys(contextWindows).length > 0 ? contextWindows : null,
       }
       // Dirty-token pattern: only send authToken when the user typed a new one.
       if (authTokenDirty && authToken.trim()) {
@@ -389,11 +471,15 @@ function ProfileCard({
         changed,
         pending: changed ? (result?.apply?.pending ?? []) : [],
       }))
-      // The server's coercion is the authority for the declarations it stored
-      // — adopting them keeps a normalised effort list (or an entry the server
-      // refused) from lingering in the draft. The model list is deliberately
-      // NOT adopted: its ids come back normalised and the rows hold uid state.
-      if (result?.profile) setDeclarations({ ...(result.profile.modelCapabilities ?? {}) })
+      // The server's coercion is the authority for the maps it stored —
+      // adopting them keeps a normalised effort list, a refused entry or an
+      // out-of-range window from lingering in the draft. The model list is
+      // deliberately NOT adopted: its ids come back normalised and the rows
+      // hold uid state.
+      if (result?.profile) {
+        setDeclarations({ ...(result.profile.modelCapabilities ?? {}) })
+        setContextWindows({ ...(result.profile.modelContextWindows ?? {}) })
+      }
       setDirty(false)
     } catch (e) {
       // The refusal is not re-parsed from the wire: the same shared rules run
@@ -451,6 +537,11 @@ function ProfileCard({
     const m = raw.trim()
     if (!m || modelList.some((r) => r.id === m)) return
     setModelList((prev) => [...prev, { uid: randomId(), id: m }])
+    // A new route starts at the 1M default. An orphan override for the same
+    // exact id is real configuration the user already wrote — keep it.
+    setContextWindows((prev) => (
+      prev[m] === undefined ? { ...prev, [m]: DEFAULT_MODEL_CONTEXT_WINDOW } : prev
+    ))
     setDirty(true)
     setCapNotice(null)
     // A new row can turn an orphan into a served declaration (or the reverse
@@ -481,6 +572,14 @@ function ProfileCard({
         Object.entries(prev).filter(([id]) => id !== model),
       ))
       setCapNotice(`Removed the ${model} declaration together with the model.`)
+    }
+    // The window describes a route this profile no longer serves.
+    if (contextWindows[model] !== undefined) {
+      setContextWindows((prev) => {
+        const next = { ...prev }
+        delete next[model]
+        return next
+      })
     }
   }
   /** Commit a row's inline id edit (Enter/blur). A rename is a rename, not
@@ -517,6 +616,18 @@ function ProfileCard({
         ? `Renamed ${oldId} to ${newId}; the old declaration was dropped because ${newId} already has one.`
         : `Moved the declaration from ${oldId} to ${newId}.`)
       setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
+    }
+    // A rename is a rename for the context window too. As with declarations,
+    // the new id wins on a collision: it is the row the user is looking at.
+    if (contextWindows[oldId] !== undefined) {
+      setContextWindows((prev) => {
+        const moved = prev[oldId]
+        if (moved === undefined) return prev
+        const next = { ...prev }
+        delete next[oldId]
+        if (next[newId] === undefined) next[newId] = moved
+        return next
+      })
     }
     setDirty(true)
   }
@@ -746,37 +857,51 @@ function ProfileCard({
             </div>
           </section>
 
-          <section className="settings-profile-section">
+          <section className="settings-profile-section" ref={capRootRef}>
             <h4 className="settings-profile-section-label">{t('profiles.modelsTitle')}</h4>
 
-            {/* Available Models — ordered list editor (adapted from ModelsTab) */}
+            {/* Available Models — ordered list editor (adapted from ModelsTab).
+                Each row also carries its capability declaration, so the list
+                and what the app sends to that id are one config area. */}
             <div className="settings-field">
               <label>{t('models.label')}</label>
               <span className="hint">{t('profiles.modelsHint')}</span>
+              <ModelCapabilitiesTools
+                models={modelList.map((r) => r.id)}
+                declarations={declarations}
+                onChange={commitDeclarations}
+                disabled={saving}
+                leadingActions={modelList.length > 1 ? (
+                  <HoverHint label={t('profiles.sortAZ')} side="top">
+                    <button
+                      className="btn btn-xs settings-model-sort-btn"
+                      onClick={sortModels}
+                    >
+                      {SORT_AZ_GLYPH}
+                    </button>
+                  </HoverHint>
+                ) : null}
+              />
               <div className="settings-model-list">
-                {modelList.length > 1 && (
-                  <div className="settings-model-list-toolbar">
-                    <HoverHint label={t('profiles.sortAZ')} side="top">
-                      <button
-                        className="btn btn-xs settings-model-sort-btn"
-                        onClick={sortModels}
-                      >
-                        {SORT_AZ_GLYPH}
-                      </button>
-                    </HoverHint>
-                  </div>
-                )}
                 <SortableContext items={modelList.map((r) => r.uid)} strategy={verticalListSortingStrategy}>
                 {modelList.map((row, i) => {
                   const shown = editDraft?.uid === row.uid ? editDraft.value : row.id
+                  const modelIssues = capFailures.filter((issue) => issue.model === row.id)
+                  const capOpen = openCapModel === row.id
                   return (
                   <SortableItem
                     key={row.uid}
                     id={row.uid}
                     kind="profile-model"
                     disabled={!canDragModels}
-                    className={cx('settings-model-row', i === 0 ? 'default' : '')}
+                    className={cx(
+                      'settings-model-row',
+                      'settings-model-row--cap',
+                      i === 0 ? 'default' : '',
+                      modelIssues.length > 0 && 'is-invalid',
+                    )}
                     dataAttr="data-profile-model-uid"
+                    capabilityRow={row.id}
                   >
                     {({ setActivatorNodeRef, attributes, listeners }) => (
                       <>
@@ -839,6 +964,21 @@ function ProfileCard({
                           aria-label={t('profiles.modelIdAria', { index: i + 1, model: row.id })}
                         />
                         </HoverHint>
+                        <ModelCapabilityRowHeader
+                          model={row.id}
+                          declarations={declarations}
+                          open={capOpen}
+                          onToggle={() => toggleCapModel(row.id)}
+                          disabled={saving}
+                          trailing={(
+                            <ModelContextSizeInput
+                              model={row.id}
+                              value={contextWindows[row.id]}
+                              onCommit={(value) => commitContextWindow(row.id, value)}
+                              disabled={saving}
+                            />
+                          )}
+                        />
                         <div className="settings-model-move" role="group" aria-label={t('profiles.priorityAria')}>
                           <HoverHint label={t('models.moveUp')} side="top">
                             <button
@@ -870,6 +1010,14 @@ function ProfileCard({
                             <IconX size={12} />
                           </button>
                         </HoverHint>
+                        <ModelCapabilityEditor
+                          open={capOpen}
+                          model={row.id}
+                          declarations={declarations}
+                          issues={modelIssues}
+                          onChange={commitDeclarations}
+                          disabled={saving}
+                        />
                       </>
                     )}
                   </SortableItem>
@@ -892,6 +1040,24 @@ function ProfileCard({
                   <button className="btn btn-xs settings-model-add-btn" onClick={addModel}>{t('models.add')}</button>
                 </div>
               </div>
+
+              {capNotice && <div className="settings-cap-notice">{capNotice}</div>}
+              <ModelCapabilitiesStatus
+                apply={capApply}
+                onRestartSessions={restartPendingSessions}
+                disabled={saving}
+              />
+              <ModelCapabilitiesTail
+                models={modelList.map((r) => r.id)}
+                declarations={declarations}
+                failures={capFailures}
+                onChange={commitDeclarations}
+                onAddModel={(model) => {
+                  addModelById(model)
+                  setCapNotice(`Added ${model} to the model list.`)
+                }}
+                disabled={saving}
+              />
             </div>
 
             {/* Recap Model dropdown (over this profile's own modelList) */}
@@ -948,26 +1114,6 @@ function ProfileCard({
               </div>
             </div>
           </section>
-
-          {capNotice && <div className="settings-cap-notice">{capNotice}</div>}
-          <ModelCapabilitiesSection
-            models={modelList.map((r) => r.id)}
-            declarations={declarations}
-            onChange={(next) => {
-              setDeclarations(next)
-              setDirty(true)
-              setCapNotice(null)
-              setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
-            }}
-            onAddModel={(model) => {
-              addModelById(model)
-              setCapNotice(`Added ${model} to the model list.`)
-            }}
-            attempts={capAttempts}
-            apply={capApply}
-            onRestartSessions={restartPendingSessions}
-            disabled={saving}
-          />
 
           </div>
           <DragOverlayPortal>{renderDragGhost()}</DragOverlayPortal>

@@ -614,6 +614,10 @@ export function foldSidecarRowsV2(rows: readonly SidecarRow[]): {
   // The gen-0 mixed file can carry a reconcile-back-filled whole-message
   // assistant duplicate; heal it exactly as the v1 fold does (I1).
   if (v1Stickiness) healDuplicateAssistantRows(entries)
+  // Tool-result twins are appended after EVERY committed generation (the
+  // back-fill is a v1 suffix row), so the heal runs on the final projection
+  // regardless of which generation was adopted.
+  healDuplicateToolResultRows(entries)
   return { entries, generation, history, hasCommittedGeneration: true, aliases, corrupt }
 }
 
@@ -877,6 +881,7 @@ export function foldSidecarRows(rows: readonly SidecarRow[]): HydrateRow[] {
   }
   const folded = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
   healDuplicateAssistantRows(folded)
+  healDuplicateToolResultRows(folded)
   return folded
 }
 
@@ -958,6 +963,80 @@ function healDuplicateAssistantRows(rows: readonly HydrateRow[]): void {
   }
 }
 
+/** One visible user row carrying exactly ONE tool_result block. Multi-result
+ *  frames are excluded from the heal: tombstoning the whole row would drop
+ *  the sibling results it also carries. */
+interface ToolResultRow {
+  row: HydrateRow
+  toolUseId: string
+  content: unknown
+  isError: boolean
+}
+
+function toolResultRowOf(row: HydrateRow): ToolResultRow | null {
+  if (row.evicted === true) return null
+  const m = row.msg as { type?: unknown; message?: { content?: unknown } } | null | undefined
+  if (m?.type !== 'user' || !Array.isArray(m.message?.content) || m.message.content.length !== 1) return null
+  const b = m.message.content[0] as { type?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown } | null | undefined
+  if (b?.type !== 'tool_result' || typeof b.tool_use_id !== 'string') return null
+  return { row, toolUseId: b.tool_use_id, content: b.content, isError: b.is_error === true }
+}
+
+/** The string form a legacy tool_result carries (the dominant CLI shape) is
+ *  the same body as one text block in the neutral array form. Canonicalize
+ *  before comparing so a live string copy and its disk twin still match; any
+ *  other shape difference (extra images/files) keeps both rows (fail-visible,
+ *  never drop content the surviving copy does not carry). */
+function canonicalToolResultContent(content: unknown): unknown {
+  return typeof content === 'string' ? [{ type: 'text', text: content }] : content
+}
+
+function sameToolResult(a: ToolResultRow, b: ToolResultRow): boolean {
+  return a.isError === b.isError &&
+    isDeepStrictEqual(canonicalToolResultContent(a.content), canonicalToolResultContent(b.content))
+}
+
+/** Tombstone a tool_result row whose uuid is the twin of an earlier row's
+ *  uuid for the SAME call (`u` vs `u:<tool_use_id>`).
+ *
+ *  The legacy JSONL and the native log name the same tool result differently:
+ *  the JSONL uses the SDK message uuid, the native log appends the call id
+ *  (`u:<tool_use_id>`, the live UI frame's identity). A reconcile that
+ *  deduped by uuid therefore re-appended the native copy at the seq tail —
+ *  once per tool call — and the newest transcript page ended up containing
+ *  nothing but orphan `tool result` bubbles while every assistant frame sat
+ *  in the already-paged-out prefix. The fold removes the LATER copy by
+ *  structural identity + content equality (lowest seq wins), mirroring
+ *  healDuplicateAssistantRows: deterministic on every load, so no tombstone
+ *  row needs persisting. The removed uuid is re-pointed at the surviving row
+ *  (aliasToSeq) for uuid-anchored reads. */
+function healDuplicateToolResultRows(rows: readonly HydrateRow[]): void {
+  const byToolUseId = new Map<string, ToolResultRow[]>()
+  for (const row of rows) {
+    const t = toolResultRowOf(row)
+    if (t === null) continue
+    const list = byToolUseId.get(t.toolUseId)
+    if (list) list.push(t)
+    else byToolUseId.set(t.toolUseId, [t])
+  }
+  for (const [toolUseId, list] of byToolUseId) {
+    if (list.length < 2) continue
+    list.sort((a, b) => a.row.seq - b.row.seq)
+    const survivor = list[0]
+    const survivorUuid = survivor.row.uuid
+    if (typeof survivorUuid !== 'string') continue
+    for (let i = 1; i < list.length; i++) {
+      const dup = list[i]
+      const dupUuid = dup.row.uuid
+      if (typeof dupUuid !== 'string') continue
+      const twins = survivorUuid === `${dupUuid}:${toolUseId}` || dupUuid === `${survivorUuid}:${toolUseId}`
+      if (!twins || !sameToolResult(survivor, dup)) continue
+      dup.row.evicted = true
+      dup.row.aliasToSeq = survivor.row.seq
+    }
+  }
+}
+
 /**
  * Seq-assign ONE message on the live ingest path (the pump's ring-append
  * point and SessionManager's direct ring appends). Renderable messages get
@@ -972,12 +1051,57 @@ export function recordTranscriptMessage(t: TranscriptHolder, msg: unknown): numb
   if (!isRenderableSdkMessage(msg as RenderableCheck)) return null
   const m = msg as { uuid?: unknown; type?: unknown; subtype?: unknown }
   const uuid = typeof m.uuid === 'string' ? m.uuid : null
+  // The live frame and its disk copy can carry different uuid shapes for the
+  // same tool result (base vs `<base>:<tool_use_id>`). Register the alias
+  // instead of allocating a second seq, so a reconcile that later back-fills
+  // the other shape finds it covered.
+  if (uuid !== null) {
+    const twinSeq = toolResultTwinSeq(t.store, uuid, msg)
+    if (twinSeq !== undefined) {
+      t.store.registerUuidAlias(uuid, twinSeq)
+      return twinSeq
+    }
+  }
   // record() dedups by uuid internally; skip the sidecar row for a repeat
   // registration so the file keeps exactly one row per allocated seq.
   const isNew = uuid === null || t.store.seqOf(uuid) === undefined
   const seq = t.store.record(uuid, msg)
   if (isNew) void t.sidecar.appendRow(transcriptRow(seq, uuid, msg))
   return seq
+}
+
+/** The `tool_use_id`s a user frame carries. Mirrors the renderer's scan (a
+ *  user frame may carry more than one result), so the twin check sees every
+ *  id an incoming frame can be identified by. */
+function toolResultIdsOf(msg: unknown): string[] {
+  const m = msg as { type?: unknown; message?: { content?: unknown } } | null | undefined
+  if (m?.type !== 'user' || !Array.isArray(m.message?.content)) return []
+  const ids: string[] = []
+  for (const b of m.message.content) {
+    if (b !== null && typeof b === 'object' &&
+        (b as { type?: unknown }).type === 'tool_result' &&
+        typeof (b as { tool_use_id?: unknown }).tool_use_id === 'string') {
+      ids.push((b as { tool_use_id: string }).tool_use_id)
+    }
+  }
+  return ids
+}
+
+/** Existing seq of the SAME tool call recorded under the frame's twin uuid
+ *  shape, or undefined. The two shapes are `u` and `u:<tool_use_id>`; the
+ *  mapping is structural (uuid + carried call id), not content-based, so
+ *  a genuinely new result for a new call never matches. */
+function toolResultTwinSeq(store: TranscriptStore, uuid: string, msg: unknown): number | undefined {
+  // A multi-result frame can carry NEW results beside the twin: skipping it
+  // whole would drop those. The SDK/native paths write one result per frame
+  // (and the fold heal stays hands-off for the multi shape too).
+  const ids = toolResultIdsOf(msg)
+  if (ids.length !== 1) return undefined
+  const id = ids[0]!
+  if (uuid.endsWith(`:${id}`)) {
+    return store.seqOf(uuid.slice(0, uuid.length - id.length - 1))
+  }
+  return store.seqOf(`${uuid}:${id}`)
 }
 
 /**
@@ -1018,6 +1142,15 @@ export function backfillFromEntries(t: TranscriptHolder, entries: readonly unkno
     if (uuid !== null) {
       if (t.store.seqOf(uuid) !== undefined) continue
       if (excludeUuids?.has(uuid)) continue
+      // Tool-result identity spans two uuid shapes for the same call
+      // (base `u` from the legacy JSONL vs `u:<tool_use_id>` from the
+      // native log). Recording both is the twin duplication that buried
+      // the transcript tail under the newest page (see heal below).
+      const twinSeq = toolResultTwinSeq(t.store, uuid, msg)
+      if (twinSeq !== undefined) {
+        t.store.registerUuidAlias(uuid, twinSeq)
+        continue
+      }
     } else if (i < t.store.headSeq) {
       continue
     }

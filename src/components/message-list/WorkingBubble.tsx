@@ -200,6 +200,7 @@ export const WorkingBubble = memo(function WorkingBubble({
   const hasSubagents = subagents.length > 0
   const active = _active ?? true
   const t = useT('transcript')
+  const tStatus = useT('status')
   const idle = !active && !waiting
   // A retry is in flight. Waiting outranks it (the parent turn ended — the
   // result frame already cleared the slot, so the two can't genuinely
@@ -238,18 +239,18 @@ export const WorkingBubble = memo(function WorkingBubble({
             ? `tool:${phaseKey}`
             : 'working'
   const labelText = waiting
-    ? 'Waiting...'
+    ? tStatus('working.waiting')
     : recapping
-      ? 'Recap...'
+      ? tStatus('working.recap')
       : activePhase === 'thinking'
-        ? 'Thinking...'
+        ? tStatus('working.thinking')
         : activePhase === 'writing'
-          ? 'Writing...'
+          ? tStatus('working.writing')
           : phaseKey
             ? phaseKey === 'mcp'
-              ? 'Calling MCP...'
-              : `Calling ${phaseKey}...`
-            : 'Working'
+              ? tStatus('working.callingMcp')
+              : tStatus('working.calling', { tool: phaseKey })
+            : tStatus('working.label')
 
   // Live counters ease toward their targets (see useCountUp) so the
   // token-rate readout glides instead of jumping.
@@ -279,7 +280,15 @@ export const WorkingBubble = memo(function WorkingBubble({
     <div
       className={`working-bar${hasSubagents ? ' working-bar-with-agents' : ''}${waiting ? ' working-bar-waiting' : ''}${idle ? ' working-bar-idle' : ''}${retrying ? ' working-bar-retry' : ''}`}
       aria-live="polite"
-      aria-label={waiting ? 'Waiting for background tasks' : idle ? 'Background tasks running' : retrying ? 'Assistant is working, retrying' : 'Assistant is working'}
+      aria-label={
+        waiting
+          ? tStatus('working.aria.waiting')
+          : idle
+            ? tStatus('working.aria.idle')
+            : retrying
+              ? tStatus('working.aria.retrying')
+              : tStatus('working.aria.active')
+      }
     >
       {/* A plugin statusIndicators override replaces the leading dot + label
           (the corner), not the timer / rate / swarm chrome. Waiting and idle

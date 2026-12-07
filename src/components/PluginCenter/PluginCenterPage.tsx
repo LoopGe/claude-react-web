@@ -13,6 +13,7 @@ import { useLocalizedText } from '../../i18n/localizedText'
 import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
 import { api, apiRequest } from '../../hooks/useApi'
 import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
+import { measureCappedContentHeight } from '../../utils/capped-height-measure'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import { PluginCenterInstalledPane } from './PluginCenterInstalledPane'
 import { PluginDetail } from './PluginDetail'
@@ -59,27 +60,9 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   const measureBodyHeight = useCallback(() => {
     const body = bodyRef.current
     const content = bodyContentRef.current
-    if (!body || !content) return null
-    // The page has a viewport cap and a min-height. Target the content height,
-    // but never below the space the page's own min-height gives the body and
-    // never above the visible cap.
-    const page = body.closest('.plugin-center-page') as HTMLElement | null
-    const viewportCap = page?.parentElement?.clientHeight
-      ? page.parentElement.clientHeight * 0.88
-      : Number.POSITIVE_INFINITY
-    const pageMinHeight = page
-      // Some engines serialize the CSS `min(640px, 88vh)` instead of resolving
-      // it; mirror that expression so a short pane never tweens below the page.
-      ? (parseFloat(window.getComputedStyle(page).minHeight) || Math.min(640, window.innerHeight * 0.88))
-      : 0
-    const availablePageHeight = Math.max(viewportCap, pageMinHeight)
-    const availableBodyHeight = Math.max(0, availablePageHeight - body.offsetTop)
-    const minBodyHeight = Math.max(0, pageMinHeight - body.offsetTop)
-    const bodyStyle = window.getComputedStyle(body)
-    const bodyVerticalPadding = parseFloat(bodyStyle.paddingTop) + parseFloat(bodyStyle.paddingBottom)
-    const contentHeight = content.scrollHeight + (bodyVerticalPadding || 0)
-    if (!Number.isFinite(availableBodyHeight) || availableBodyHeight <= 0) return contentHeight
-    return Math.min(Math.max(contentHeight, minBodyHeight), availableBodyHeight)
+    const page = body?.closest('.plugin-center-page') as HTMLElement | null
+    if (!body || !content || !page) return null
+    return measureCappedContentHeight(body, content, page)
   }, [])
   const { captureHeight } = useAutoHeightTransition(bodyRef, heightAnimationKey, {
     measureTargetHeight: measureBodyHeight,

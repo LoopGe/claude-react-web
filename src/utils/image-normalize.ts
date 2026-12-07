@@ -16,6 +16,7 @@ import {
 } from '../../shared/image-normalize'
 import { MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from '../../shared/upload-limits'
 import type { PastedImageOriginal } from '../types'
+import type { TFunction } from '../i18n/useT'
 import { formatBytes } from './format'
 
 export class ImageNormalizeError extends Error {
@@ -66,16 +67,18 @@ export interface PreparePastedImageOptions {
   maxBytes?: number
   /** Injectable browser seams (tests). */
   deps?: ImageNormalizeDeps
+  /** Runtime translator for the user-facing failure messages. */
+  t: TFunction<'runtime'>
 }
 
-async function defaultLoadImage(file: Blob): Promise<LoadedImage> {
+async function defaultLoadImage(file: Blob, t: TFunction<'runtime'>): Promise<LoadedImage> {
   const url = URL.createObjectURL(file)
   try {
     const img = new Image()
     img.src = url
     await img.decode()
     if (img.naturalWidth === 0 || img.naturalHeight === 0) {
-      throw new ImageNormalizeError('This image could not be decoded.')
+      throw new ImageNormalizeError(t('image.decodeFailed'))
     }
     return {
       image: img,
@@ -87,7 +90,7 @@ async function defaultLoadImage(file: Blob): Promise<LoadedImage> {
     URL.revokeObjectURL(url)
     throw err instanceof ImageNormalizeError
       ? err
-      : new ImageNormalizeError('This image could not be decoded.')
+      : new ImageNormalizeError(t('image.decodeFailed'))
   }
 }
 
@@ -112,10 +115,15 @@ function scanAlpha(ctx: Canvas2DLike, width: number, height: number): boolean {
   }
 }
 
-function canvasToBlob(canvas: CanvasLike, type: string, quality: number): Promise<Blob> {
+function canvasToBlob(
+  canvas: CanvasLike,
+  type: string,
+  quality: number,
+  t: TFunction<'runtime'>,
+): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
-      if (blob === null) reject(new ImageNormalizeError('Image encoding failed.'))
+      if (blob === null) reject(new ImageNormalizeError(t('image.encodeFailed')))
       else resolve(blob)
     }, type, quality)
   })
@@ -131,25 +139,26 @@ function canvasToBlob(canvas: CanvasLike, type: string, quality: number): Promis
  */
 export async function preparePastedImage(
   file: Blob,
-  options: PreparePastedImageOptions = {},
+  options: PreparePastedImageOptions,
 ): Promise<NormalizedImage> {
+  const t = options.t
   const maxBytes = options.maxBytes ?? NORMALIZED_IMAGE_MAX_BYTES
   const deps = options.deps ?? {}
   const readFile = deps.readFile ?? ((value: Blob) => value.arrayBuffer())
-  const loadImage = deps.loadImage ?? defaultLoadImage
+  const loadImage = deps.loadImage ?? ((value: Blob) => defaultLoadImage(value, t))
   const createCanvas = deps.createCanvas ?? defaultCreateCanvas
 
   const bytes = new Uint8Array(await readFile(file))
   const inspected = inspectImageBytes(bytes)
   if (!inspected.ok) {
-    throw new ImageNormalizeError('This file is not a valid PNG, JPEG, GIF, or WebP image.')
+    throw new ImageNormalizeError(t('image.invalidFile'))
   }
   const source = inspected.image
   if (source.width * source.height > MAX_IMAGE_PIXELS) {
-    throw new ImageNormalizeError(`This image is too large to process. Max ${MAX_IMAGE_PIXELS} pixels.`)
+    throw new ImageNormalizeError(t('image.tooManyPixels', { max: MAX_IMAGE_PIXELS }))
   }
   if (Math.max(source.width, source.height) > MAX_IMAGE_DIMENSION) {
-    throw new ImageNormalizeError(`This image is too large to process. Max ${MAX_IMAGE_DIMENSION} pixels per side.`)
+    throw new ImageNormalizeError(t('image.dimensionTooLarge', { max: MAX_IMAGE_DIMENSION }))
   }
 
   const loaded = await loadImage(file)
@@ -157,7 +166,7 @@ export async function preparePastedImage(
     const normalized = normalizedImageDimensions(loaded.width, loaded.height)
     const canvas = createCanvas(normalized.width, normalized.height)
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
-    if (ctx === null) throw new ImageNormalizeError('Image processing is not supported in this browser.')
+    if (ctx === null) throw new ImageNormalizeError(t('image.noCanvas'))
     ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(loaded.image, 0, 0, normalized.width, normalized.height)
 
@@ -168,26 +177,26 @@ export async function preparePastedImage(
 
     let smallest: Blob | undefined
     for (const quality of NORMALIZED_IMAGE_QUALITIES) {
-      const blob = await canvasToBlob(canvas, requestedType, quality)
+      const blob = await canvasToBlob(canvas, requestedType, quality, t)
       if (smallest === undefined || blob.size < smallest.size) smallest = blob
       if (blob.size <= maxBytes) break
       // The browser ignored the requested codec (for example WebP fell back
       // to PNG); lower qualities cannot shrink that output.
       if (blob.type !== requestedType) break
     }
-    if (smallest === undefined) throw new ImageNormalizeError('Image encoding failed.')
+    if (smallest === undefined) throw new ImageNormalizeError(t('image.encodeFailed'))
     // A browser that fell back to PNG can still exceed the server's per-image
     // cap; surfacing it at paste time beats a 413 on Send.
     if (smallest.size > MAX_IMAGE_BYTES) {
       throw new ImageNormalizeError(
-        `The normalized image is too large to send. Max ${formatBytes(MAX_IMAGE_BYTES)}.`,
+        t('image.normalizedTooLarge', { size: formatBytes(MAX_IMAGE_BYTES) }),
       )
     }
 
     const outBytes = new Uint8Array(await smallest.arrayBuffer())
     const verified = inspectImageBytes(outBytes)
     if (!verified.ok || !isSupportedImageMediaType(verified.image.mediaType)) {
-      throw new ImageNormalizeError('The normalized image could not be verified.')
+      throw new ImageNormalizeError(t('image.verifyFailed'))
     }
 
     return {

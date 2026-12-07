@@ -11,6 +11,7 @@
 
 import { memo, useEffect, useRef, useState } from 'react'
 import { usePresenceValue } from '../../hooks/useExitPresence'
+import { useT } from '../../i18n/useT'
 import { statusLabel, tabDotStatus } from '../../utils/session-status'
 import { cx } from '../../utils/cx'
 import type { SessionInfo } from '../../types'
@@ -72,6 +73,7 @@ export const SessionCard = memo(function SessionCard({
   onCancelRename,
   onStartRename,
 }: SessionCardProps) {
+  const tStatus = useT('status')
   const renameInputRef = useRef<HTMLInputElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
 
@@ -138,11 +140,11 @@ export const SessionCard = memo(function SessionCard({
   // The wording the row no longer prints stays reachable: title/aria on the
   // dot. Appending the raw error covers the one state whose statusLabel branch
   // outranks it (a session waiting on a background subagent that also errored).
-  const statusText = isResuming ? 'Resuming…' : statusLabel(s)
+  const statusText = isResuming ? tStatus('session.resuming') : statusLabel(s, tStatus)
   const dotTitle = s.error != null && !statusText.includes(s.error)
     ? `${statusText} — ${s.error}`
     : statusText
-  const dotAria = hasUnread ? `Unread, ${dotTitle}` : dotTitle
+  const dotAria = hasUnread ? `${tStatus('session.unread')}, ${dotTitle}` : dotTitle
   const permissionMode = s.permissionMode ?? 'default'
 
   return (
@@ -283,7 +285,7 @@ export const SessionCard = memo(function SessionCard({
       >
         <SessionHoverContent
           session={s}
-          statusText={isResuming ? 'Resuming…' : undefined}
+          statusText={isResuming ? tStatus('session.resuming') : undefined}
           slot={isOpen ? { index: slotIdx + 1, focused: isFocused } : null}
         />
       </HoverPopover>

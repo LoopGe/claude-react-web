@@ -358,9 +358,8 @@ export interface SessionInfoBase<PM = string> {
    *  harmless because no working→false edge is produced there (a turn in
    *  flight cleared it when it started). */
   lastTurnSummary?: string
-  /** Snapshot of HEAD at session spawn time. Used by the GitPanel
-   *  "This session" view to scope diffs to this conversation's
-   *  duration. Undefined when cwd was not a git repo at spawn,
+  /** Snapshot of HEAD at session spawn time. Anchors the session-scoped
+   *  diff routes. Undefined when cwd was not a git repo at spawn,
    *  HEAD was detached/unborn, or git was unavailable. Survives
    *  process restarts via persistence.coerceMeta. */
   gitStartSha?: string

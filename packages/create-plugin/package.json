@@ -1,0 +1,19 @@
+{
+  "name": "@claude-react-web/create-plugin",
+  "version": "2.0.0",
+  "description": "Scaffold a Claude React Web App Plugin (manifest v2, tool-provider template).",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "create-crw-plugin": "./index.mjs"
+  },
+  "files": [
+    "index.mjs"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

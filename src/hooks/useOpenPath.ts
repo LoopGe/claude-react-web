@@ -7,6 +7,7 @@
 
 import { useRef, useState } from 'react'
 import { api } from './useApi'
+import { useT } from '../i18n/useT'
 import { isOpenPathTarget, type OpenPathTarget } from '../../shared/open-path'
 
 export interface OpenPathOutcome {
@@ -30,14 +31,17 @@ export function useOpenPath(): {
   /** The target of the in-flight launch, or null when idle. */
   pending: OpenPathTarget | null
 } {
+  const tRuntime = useT('runtime')
   const [pending, setPending] = useState<OpenPathTarget | null>(null)
   // Synchronous guard: `pending` (render state) lags one commit behind, so
   // two open() calls in the same tick would both read the stale value and
   // both POST. The ref is the authority; the state only drives the UI.
   const busyRef = useRef(false)
   const open = async (target: OpenPathTarget, path: string): Promise<OpenPathOutcome> => {
-    if (busyRef.current) return { ok: false, message: 'Another open action is in progress' }
-    if (!isOpenPathTarget(target)) return { ok: false, message: `unknown target: ${String(target)}` }
+    if (busyRef.current) return { ok: false, message: tRuntime('openPath.busy') }
+    if (!isOpenPathTarget(target)) {
+      return { ok: false, message: tRuntime('openPath.unknownTarget', { target: String(target) }) }
+    }
     busyRef.current = true
     setPending(target)
     try {

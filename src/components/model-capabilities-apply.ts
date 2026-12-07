@@ -1,9 +1,9 @@
-// The capability card answers two different questions, and conflating them is
-// what made the old UI lie: "did my edit reach the config?" and "is the config
-// what sessions are using?". `changed` and `pending` are now separate facts in
-// the `PUT /profiles/:id` reply, so the card holds them separately too — this
-// is the whole state machine, pure and testable, instead of three booleans
-// scattered through the component.
+// The model-settings card answers two different questions, and conflating them
+// is what made the old UI lie: "did my edit reach the config?" and "is the
+// config what sessions are using?". `changed` and `pending` are now separate
+// facts in the `PUT /profiles/:id` reply, so the card holds them separately too
+// — this is the whole state machine, pure and testable, instead of three
+// booleans scattered through the component.
 //
 //   clean ──edit──▶ dirty ──saved(changed, pending)──▶ saved(changed, pending)
 //     ▲               │                                   │
@@ -11,8 +11,8 @@
 //
 // `pending` only exists after a save: an unsaved draft cannot be behind, and a
 // save that changed nothing cannot have left anything behind either (the server
-// computed `pending` by diffing resolved capabilities, so it is empty when the
-// declarations are the same).
+// computed `pending` by diffing resolved capabilities and context-window
+// overrides, so it is empty when neither map moved).
 
 export type CapApplyState =
   | { kind: 'clean' }
@@ -56,11 +56,11 @@ export interface CapApplyLine {
 }
 
 /** One sentence that says which of the two facts the card is in. Never claims
- *  a session picked a declaration up: a session keeps the profile it spawned
- *  with, and only an explicit restart moves it. */
+ *  a session picked the saved model settings up: a session keeps the profile it
+ *  spawned with, and only an explicit restart moves it. */
 export function capApplyLine(state: CapApplyState): CapApplyLine {
   if (state.kind === 'clean') {
-    return { tone: 'clean', text: 'In effect — new sessions spawn with the saved declaration.' }
+    return { tone: 'clean', text: 'In effect — new sessions spawn with the saved model settings.' }
   }
   if (state.kind === 'dirty') {
     return { tone: 'dirty', text: 'Draft — not saved yet.' }
@@ -69,11 +69,11 @@ export function capApplyLine(state: CapApplyState): CapApplyLine {
   if (n > 0) {
     return {
       tone: 'pending',
-      text: `Saved — ${n} running session${n === 1 ? ' still uses' : 's still use'} the previous declaration. A session keeps the profile it spawned with; restart to apply the saved values.`,
+      text: `Saved — ${n} running session${n === 1 ? ' still uses' : 's still use'} the previous model settings. A session keeps the profile it spawned with; restart to apply the saved values.`,
     }
   }
   if (!state.changed) {
-    return { tone: 'applied', text: 'Saved — the declaration did not change, so no session fell behind.' }
+    return { tone: 'applied', text: 'Saved — the model settings did not change, so no session fell behind.' }
   }
-  return { tone: 'applied', text: 'Saved — no running session uses this declaration yet.' }
+  return { tone: 'applied', text: 'Saved — no running session uses these model settings yet.' }
 }

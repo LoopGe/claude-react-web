@@ -145,7 +145,11 @@ export const en = {
   'profiles.dragHint': 'Drag to reorder',
   'profiles.defaultHint': 'Default model',
   'profiles.modelIdAria': 'Model ID {index}: {model}',
-  'profiles.modelsHint': 'First model is the default. Drag the rank badge, or use the arrows, to reorder.',
+  'profiles.modelsHint':
+    'First model is the default. Drag the rank badge, or use the arrows, to reorder. Context per row sets that model’s context window; blank uses the 1M default (or endpoint discovery).',
+  'profiles.contextSize': 'Context',
+  'profiles.contextSizePlaceholder': '1M (default)',
+  'profiles.contextSizeAria': 'Context size for {model}',
   'profiles.connection': 'Connection',
   'profiles.name': 'Name',
   'profiles.authToken': 'Auth Token',

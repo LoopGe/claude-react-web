@@ -19,6 +19,7 @@ import { Overlay } from './Overlay'
 import { ConfirmDialog } from './ConfirmDialog'
 import { HoverHint } from './HoverHint'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
 import { writeClipboard } from '../hooks/useCopy'
 import { useUploads } from '../hooks/useUploads'
 import { useUploadQueue, startUploads, dismissItem, consumeCompletion, type BatchCompletion } from '../hooks/useUploadQueue'
@@ -60,6 +61,7 @@ interface Props {
 export function UploadsManagerDialog({ open = true, onClose, resourceSessionId = null }: Props) {
   const { uploads, error, refresh, remove, removeMany } = useUploads(open)
   const toast = useToast()
+  const tRuntime = useT('runtime')
   const openResource = useOpenResource()
   const { items, lastCompletion } = useUploadQueue()
 
@@ -89,13 +91,13 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
     void (async () => {
       await refresh()
       if (allSucceeded) {
-        toast.success(paths.length === 1 ? 'Path copied' : `${paths.length} paths copied`)
+        toast.success(tRuntime.plural('uploads.pathsCopied', paths.length, { count: paths.length }))
         if (autoClose) onClose()
       } else {
-        toast.error(`${failed} upload(s) failed`)
+        toast.error(tRuntime.plural('uploads.uploadFailed', failed, { count: failed }))
       }
     })()
-  }, [lastCompletion, refresh, toast, onClose, items])
+  }, [lastCompletion, refresh, toast, onClose, items, tRuntime])
 
   // ── Drag handlers (mirroring Chat.tsx composer drop zone) ──────────
   const onDragOver = useCallback(
@@ -120,20 +122,20 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
       e.preventDefault()
       setDragOver(false)
       const files = Array.from(e.dataTransfer.files)
-      if (files.length > 0) void startUploads(files)
+      if (files.length > 0) void startUploads(files, { t: tRuntime })
     },
-    [],
+    [tRuntime],
   )
 
   // ── Paperclip file input ───────────────────────────────────────────
   const onFileInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = Array.from(e.target.files ?? [])
-      if (files.length > 0) void startUploads(files)
+      if (files.length > 0) void startUploads(files, { t: tRuntime })
       // Reset so the same file can be picked again.
       e.target.value = ''
     },
-    [],
+    [tRuntime],
   )
 
   const rows = useMemo(() => {
@@ -205,8 +207,8 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
   const copyPath = async (u: UploadListItem) => {
     // Plain `writeClipboard`: this row reports BOTH outcomes itself, with
     // wording that names the fallback ("select the path manually").
-    if (await writeClipboard(u.path)) toast.success('Path copied')
-    else toast.error('Copy failed — select the path manually.')
+    if (await writeClipboard(u.path)) toast.success(tRuntime('uploads.pathCopied'))
+    else toast.error(tRuntime('uploads.copyFailed'))
   }
 
   const confirmDelete = async () => {
@@ -228,7 +230,7 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
     setBusy(true)
     try {
       await removeMany(ids)
-      toast.success(`Removed ${ids.length} missing ${ids.length === 1 ? 'entry' : 'entries'}`)
+      toast.success(tRuntime.plural('uploads.removedMissing', ids.length, { count: ids.length }))
       setCleanMissingOpen(false)
     } catch (e) {
       toast.error((e as Error).message)

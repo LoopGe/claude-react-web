@@ -13,13 +13,12 @@ import { createPortal } from 'react-dom'
 import { sessionTitleOrFallback } from '../utils/session-title'
 import { shouldMountRecapWindow } from '../utils/recap-visibility'
 import { setupRequiredDisplay } from '../setup-required'
-// SettingsPanel and GitPanel are split into their own chunks: both are
-// per-panel overlays that many sessions never open, so keeping them out of
-// the main bundle shrinks first paint. SettingsPanel stays mounted once
-// opened (CSS-hidden when closed) to preserve its internal state, so we
-// gate its first mount on `settingsEverOpened` rather than `settingsOpen`.
+// SettingsPanel is split into its own chunk: it is a per-panel overlay that
+// many sessions never open, so keeping it out of the main bundle shrinks
+// first paint. SettingsPanel stays mounted once opened (CSS-hidden when
+// closed) to preserve its internal state, so we gate its first mount on
+// `settingsEverOpened` rather than `settingsOpen`.
 const SettingsPanel = lazy(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })))
-const GitPanel = lazy(() => import('./GitPanel').then((m) => ({ default: m.GitPanel })))
 // The terminal overlay chrome is lazy; its xterm renderer is a NESTED lazy
 // chunk (TerminalBody) so startup loads neither. Like SettingsPanel it stays
 // mounted once opened (keep-alive) so the xterm body never remounts on
@@ -60,7 +59,7 @@ import type { LocalizedText } from '../../shared/app-plugins/localized-text'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { useSessionStreamError } from '../session-sync/useSessionStreamError'
 import { useSessionCommands } from '../hooks/useSessionCommands'
-import { writeClipboard, COPY_FAILED_MESSAGE } from '../hooks/useCopy'
+import { writeClipboard } from '../hooks/useCopy'
 import { usePastedImages } from '../hooks/usePastedImages'
 import { useFileDrafts } from '../hooks/useFileDrafts'
 import { useDraftImages } from '../hooks/useDraftImages'
@@ -123,9 +122,11 @@ import { usePluginCommands } from '../app-plugins/usePluginCommands'
 import { buildWhenContext, filterContributions } from '../app-plugins/when'
 import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, IconArrowUp, IconArrowDown, IconArrowDownToLine, IconMessageCircle, IconArrowLeft, IconTrash, IconGlobe, IconScissors, IconRotateCcw } from './icons/ToolIcons'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
 import { ErrorBoundary } from './ErrorBoundary'
 import { PluginPanelHost } from '../app-plugins/PluginPanelHost'
+import { usePluginPanelServices } from '../app-plugins/usePluginPanelServices'
 import { PluginSurfaceBoundary } from '../app-plugins/PluginSurfaceBoundary'
 import { useSessionCatalog } from '../hooks/useSessionCatalog'
 import { useExitPresence, usePresenceValue } from '../hooks/useExitPresence'
@@ -135,7 +136,6 @@ import type { PastedImage, PermissionRequest, RewindFilesResult, SessionInfo, Sl
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
 import type { Skin } from '../utils/theme'
-import type { GitStatusResponse } from '../../shared/git-types'
 import type { ScheduledSendBody } from '../../shared/scheduled-send'
 import { buildOutgoingBody } from '../utils/message-body'
 import { intakeComposerFiles } from '../utils/image-intake'
@@ -324,19 +324,10 @@ interface Props {
   /** When true, render the Settings overlay on top of this chat panel. */
   settingsOpen?: boolean
   onCloseSettings?: () => void
-  /** When true, render the Git overlay. Receives git state already
-   *  fetched by the parent ChatPanel so we don't double-fetch the same
-   *  status the chip is consuming. */
-  gitPanelOpen?: boolean
-  onCloseGitPanel?: () => void
-  /** Runtime-v2 plugin panel selected by ChatPanel (Phase-F dual-run). Null
-   *  when the core Git overlay (or no overlay) is active. */
+  /** Runtime-v2 plugin panel selected by ChatPanel. Null when no plugin
+   *  panel is open. */
   pluginPanel?: { pluginId: string; panelId: string } | null
   onClosePluginPanel?: () => void
-  gitStatus?: GitStatusResponse | null
-  gitLoading?: boolean
-  gitError?: string | null
-  onGitRefresh?: () => void
   /** When true, render the Worktree-changes overlay (the agent-isolated
    *  worktree diff view) over this chat panel. Hosted here inside .chat,
    *  alongside the Git overlay, so its .git-overlay fills the panel body
@@ -518,7 +509,7 @@ export const Chat = memo(function Chat({
   session,
   clearing: clearingProp,
   settingsOpen, onCloseSettings,
-  gitPanelOpen, onCloseGitPanel, pluginPanel, onClosePluginPanel, gitStatus, gitLoading, gitError, onGitRefresh,
+  pluginPanel, onClosePluginPanel,
   worktreeOpen, onCloseWorktree, worktreeView,
   tasksPanelOpen, onCloseTasksPanel, onOpenTasksPanel,
   recapOpen, onCloseRecap,
@@ -552,6 +543,9 @@ export const Chat = memo(function Chat({
     : undefined
   const [settingsEverOpened, setSettingsEverOpened] = useState(false)
   if (settingsOpen && !settingsEverOpened) setSettingsEverOpened(true)
+  // Host services for runtime-v2 client panels (app toasts + pushed Git
+  // snapshots). Stable per session; a panel that never opens costs nothing.
+  const pluginPanelServices = usePluginPanelServices(session.id)
   // Terminal keep-alive latch (same pattern as settings): the overlay chrome +
   // xterm body mount once on first open and stay mounted for this Chat's life,
   // hidden via the union when closed. The channel subscription is gated on the
@@ -1471,6 +1465,7 @@ export const Chat = memo(function Chat({
   }, [allContribs, executePluginCommand, session.id, session.working, text])
   // Export-success feedback now goes through the global toast hub.
   const toast = useToast()
+  const tRuntime = useT('runtime')
   // One image intake path for paste, drag and the paperclip: attach the batch,
   // then surface the hook's first refusal. Toast the RETURNED message (not the
   // state value) so dropping the same oversized file twice still reports.
@@ -1712,11 +1707,11 @@ export const Chat = memo(function Chat({
     // leaves `!cmd` and local `/commands` above working — those never carry
     // images — while a normal send cannot race past the in-flight batch.
     if (pastedImages.pending || fileDrafts.pending) {
-      toast.info('Attachments are still processing')
+      toast.info(tRuntime('chat.attachmentsProcessing'))
       return
     }
     if (fileDrafts.failed) {
-      toast.info('Some attachments failed to upload. Retry or remove them before sending.')
+      toast.info(tRuntime('chat.attachmentsFailedSend'))
       return
     }
     if (!text && pastedImages.images.length === 0 && fileDrafts.ready.length === 0) return
@@ -1811,13 +1806,12 @@ export const Chat = memo(function Chat({
       sendingRef.current = false
       setSending(false)
     }
-  }, [input, session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, mergedCommands, onRequestResumeForPanel, onOpenSettingsTab, onShowHelp, requestClearSession, requestHandoffSession, runBashCommand, toast])
+  }, [input, session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, mergedCommands, onRequestResumeForPanel, onOpenSettingsTab, onShowHelp, requestClearSession, requestHandoffSession, runBashCommand, toast, tRuntime])
 
   // The Overlay primitive owns the focus traps and presence for the settings
-  // + git overlays; its `mounted && open` active gate reproduces the old
-  // `gitPresence.shouldRender && gitPanelOpen` fix (the trap engages only
-  // once the git overlay is actually mounted, so the chip's :focus tooltip
-  // doesn't stick open). NOTE: the backdrops are deliberately NOT scroll
+  // and plugin-panel overlays; its `mounted && open` active gate engages the
+  // trap only once an overlay is actually mounted, so the header chip's
+  // :focus tooltip doesn't stick open. NOTE: the backdrops are deliberately NOT scroll
   // containers (see .tasks-overlay in tasks-panel.css) and their cards are
   // max-height: 100% capped, so instrumenting a backdrop with an overlay
   // scrollbar would be dead weight (pinned by overlay-backdrop-scroll.test.ts).
@@ -1839,12 +1833,14 @@ export const Chat = memo(function Chat({
         { cancelQueued: true },
       )
       if (res.cancelled && res.cancelled > 0) {
-        toast.success(`Interrupted — ${res.cancelled} queued message${res.cancelled === 1 ? '' : 's'} removed`)
+        toast.success(
+          tRuntime.plural('chat.interrupted', res.cancelled, { count: res.cancelled }),
+        )
       }
     } catch (e) {
       setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
-  }, [session.id, onInterruptFired, toast])
+  }, [session.id, onInterruptFired, toast, tRuntime])
 
   /** Background in-flight foreground tasks (Ctrl+B semantics) — the turn
    *  continues while the running command/subagent detaches to the background
@@ -1877,15 +1873,15 @@ export const Chat = memo(function Chat({
     if (!backgroundDedupGuard.tryAcquire(key)) return
     try {
       const res = await api.post<{ backgrounded?: boolean }>(`/sessions/${session.id}/tasks/background`, toolUseId ? { toolUseId } : {})
-      if (res.backgrounded) toast.success('Backgrounded — the turn continues')
-      else if (toolUseId) toast.info('This task is no longer running — its result may have landed just now')
-      else toast.info('No running task to background')
+      if (res.backgrounded) toast.success(tRuntime('chat.backgrounded'))
+      else if (toolUseId) toast.info(tRuntime('chat.taskNoLongerRunning'))
+      else toast.info(tRuntime('chat.noRunningTask'))
       backgroundDedupGuard.releaseAfter(key)
     } catch (e) {
       setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
       backgroundDedupGuard.releaseNow(key)
     }
-  }, [session.id, toast, backgroundDedupGuard])
+  }, [session.id, toast, backgroundDedupGuard, tRuntime])
 
   /** Force-stop the current in-flight `!`/`!!` command (SIGKILL the child),
    *  like Ctrl+C. The server then completes execInSession with
@@ -2068,15 +2064,15 @@ export const Chat = memo(function Chat({
    *  construction; on success clears the composer exactly like a send. */
   const handleSendScheduled = useCallback(async (fireAtMs: number) => {
     if (pastedImages.pending || fileDrafts.pending) {
-      toast.info('Attachments are still processing')
+      toast.info(tRuntime('chat.attachmentsProcessing'))
       return
     }
     if (fileDrafts.ready.length > 0) {
-      toast.info('File attachments cannot be scheduled yet')
+      toast.info(tRuntime('chat.filesCannotSchedule'))
       return
     }
     if (fileDrafts.failed) {
-      toast.info('Some attachments failed to upload. Retry or remove them before scheduling.')
+      toast.info(tRuntime('chat.attachmentsFailedSchedule'))
       return
     }
     const built = buildScheduledBody(input, pastedImages.images, expandPastedText)
@@ -2093,7 +2089,7 @@ export const Chat = memo(function Chat({
     } catch (e) {
       setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
-  }, [input, scheduled, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, setComposerFocusSignal, setLocalError, session.id, toast])
+  }, [input, scheduled, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, setComposerFocusSignal, setLocalError, session.id, toast, tRuntime])
   /** Snippets are persisted server-side and re-inserted in later sessions, so
    *  a `[Pasted text #N]` reference saved as-is would outlive the body backing
    *  it and resolve to nothing (or to a different paste). Store the text — via
@@ -2241,7 +2237,7 @@ export const Chat = memo(function Chat({
                       // affordance to flip: failure toasts, success stays
                       // silent like the native Ctrl+C this mirrors.
                       void writeClipboard(exportMenuPos.selection).then((ok) => {
-                        if (!ok) toast.error(COPY_FAILED_MESSAGE)
+                        if (!ok) toast.error(tRuntime('copy.failed'))
                       })
                     },
                   },
@@ -2325,7 +2321,7 @@ export const Chat = memo(function Chat({
               icon: <IconFileText size={14} />,
               onClick: () => {
                 exportConversation(fullMessages, sessionTitleOrFallback(session))
-                toast.success('Exported as Markdown')
+                toast.success(tRuntime('chat.exportedMarkdown'))
               },
             },
             {
@@ -2333,7 +2329,7 @@ export const Chat = memo(function Chat({
               icon: <IconFileCode size={14} />,
               onClick: () => {
                 exportConversationJson(fullMessages, sessionTitleOrFallback(session))
-                toast.success('Exported as JSON')
+                toast.success(tRuntime('chat.exportedJson'))
               },
             },
             { label: '' },
@@ -2613,18 +2609,24 @@ export const Chat = memo(function Chat({
                   // hard link sat at the tracked path. Never set on the
                   // dry-run preview, so it can only appear here.
                   const skipped = res.rewind.skippedLinks ?? 0
-                  toast.success(skipped > 0
-                    ? `Files rewound — ${skipped} link${skipped === 1 ? '' : 's'} skipped for safety`
-                    : 'Files rewound')
+                  toast.success(
+                    skipped > 0
+                      ? tRuntime.plural('chat.filesRewound', skipped, { count: skipped })
+                      : tRuntime('chat.filesRewoundPlain'),
+                  )
                   setRewindConfirm(null)
                 } else {
                   // canRewind:false came back on the REAL run — surface the
                   // reason and refresh the preview so the dialog reflects it.
-                  toast.error(`Rewind failed: ${res.rewind.error ?? 'unknown reason'}`)
+                  toast.error(
+                    tRuntime('chat.rewindFailed', {
+                      reason: res.rewind.error ?? tRuntime('chat.rewindFailedUnknown'),
+                    }),
+                  )
                   setRewindConfirm((prev) => (prev ? { ...prev, busy: false, dry: res.rewind } : prev))
                 }
               } catch (err) {
-                toast.error(err instanceof Error ? err.message : 'Rewind failed')
+                toast.error(err instanceof Error ? err.message : tRuntime('chat.rewindFailedUnknown'))
                 setRewindConfirm((prev) => prev && { ...prev, busy: false })
               }
             }}
@@ -2897,31 +2899,6 @@ export const Chat = memo(function Chat({
 
       <Overlay
         variant="git"
-        ariaLabel="Git"
-        open={gitPanelOpen}
-        onClose={() => onCloseGitPanel?.()}
-        renderCard={false}
-        trapRefTarget="backdrop"
-        focusEscapeSelector=".chat-panel"
-      >
-        <Suspense fallback={null}>
-          <ErrorBoundary resetKey={session.id}>
-          <GitPanel
-            key={session.id}
-            sessionId={session.id}
-            cwd={session.cwd}
-            status={gitStatus ?? null}
-            loading={gitLoading ?? false}
-            error={gitError ?? null}
-            onRefresh={() => onGitRefresh?.()}
-            onClose={() => onCloseGitPanel?.()}
-          />
-          </ErrorBoundary>
-        </Suspense>
-      </Overlay>
-
-      <Overlay
-        variant="git"
         ariaLabel="Plugin panel"
         open={!!pluginPanel}
         onClose={() => onClosePluginPanel?.()}
@@ -2937,6 +2914,7 @@ export const Chat = memo(function Chat({
               sessionId={session.id}
               cwd={session.cwd}
               onClose={() => onClosePluginPanel?.()}
+              services={pluginPanelServices}
             />
           </PluginSurfaceBoundary>
         )}

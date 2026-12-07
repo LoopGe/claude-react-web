@@ -12,8 +12,23 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "^4.3.6"
+  },
   "peerDependencies": {
     "@claude-react-web/plugin-api": "^2.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

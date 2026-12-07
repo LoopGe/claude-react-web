@@ -1,6 +1,6 @@
 # Git 能力层与 Tool Provider 插件架构
 
-> 状态：Phase A–F 已实现；Phase F 默认仍走核心面板，feature flag 双跑；Phase G（开发者 SDK）待做
+> 状态：Phase A–G 已实现；Phase F 默认入口已切到 `git-panel` 插件、核心 GitPanel 已删除；Phase G 的开发者 SDK / schema / 文档 / 诊断已落地（含 `@claude-react-web/plugin-client`）；Phase H 剩余清理见文末
 > 日期：2026-12-02
 > 范围：Git 服务拆分、完整 Host API、通用 Tool Provider 插件、`git-tools` 插件化、GitPanel 独立化
 > 非目标：把 Git 执行本身搬进插件；给插件暴露 `runGit`；本期实现所有代码
@@ -844,13 +844,15 @@ await git.commit({ message })
 
 ### 7.4 与核心 GitPanel 的关系
 
-当前核心 GitPanel 先保留，逐步抽取：
+迁移步骤（已完成，见 Phase F.3 实现记录）：
 
 1. 新增 `plugins/git-panel` 客户端插件，复用现有组件；
 2. 通过 feature flag 双跑，比较行为；
 3. 切换默认入口到插件；
 4. 删除核心内嵌面板；
 5. 保留 `git.fileContextMenu` 等贡献点，由插件声明。
+
+核心 `GitPanel` 组件已删除，Git 界面只剩插件一个 surface。
 
 ---
 
@@ -933,7 +935,7 @@ POST /worktree-prune
 
 - 写成功由 `GitGateway` 发 `GitChangeSink`；
 - 路由不再显式 `sm.broadcastGitStatusChanged`；
-- SSE 帧仍为 `git-snapshot`，客户端协议不变；
+- 推送帧仍为 `git-snapshot`，客户端协议不变；
 - GitPanel 与现有 Git UI 共用同一个推送通道。
 
 ---
@@ -944,23 +946,19 @@ POST /worktree-prune
 
 - `@claude-react-web/plugin-api`
   - manifest 类型 + JSON Schema
-  - `definePlugin` / `defineTool` / `defineToolServer`
-  - `PluginCtx` / `SessionGitApi` / `GitError`
-  - `z` re-export、`ok` / `err` / `json` / `guard`
+  - `defineManifest` / `definePlugin` / `defineTool` / `defineToolServer`
+  - `PluginCtx` / `PluginClientHostApi` / `PluginToolContext`
+  - `z` re-export、`ok` / `fail` / `json`
 - `@claude-react-web/plugin-client`
-  - `createGitClient({ sessionId })`
-  - session-scoped HTTP typed client
-  - SSE snapshot 订阅 helper
+  - `createGitClient({ sessionId })`：全部 session-scoped Git HTTP 读写
+  - `GitSnapshotFrame` + `watchGitSnapshots(hostServices, listener)`：绑定宿主
+    WebSocket 推送（不是 SSE），无通道时返回 no-op
 - `@claude-react-web/plugin-testkit`
-  - `createTestContext()`
-  - `createTestToolServer()`
-  - `invokeTool(server, name, args, { sessionId })`
-  - `createFakeGitService()`
-  - 权限矩阵断言 helper
+  - `createTestToolContext()` / `invokeTool(tool, args, ctx)`
+  - `createTestPluginContext()`：记录 `activate` 注册的 tool server
 - `@claude-react-web/create-plugin`
-  - `tool-provider` 模板
-  - `panel` 模板
-  - `command` 模板
+  - 当前提供 tool-provider 模板（manifest + service + build + package.json +
+    tsconfig + README）；panel/command 模板留待后续
 
 ### 9.2 开发循环
 
@@ -972,10 +970,13 @@ POST /worktree-prune
 
 ### 9.3 文档
 
-- `docs/plugin-api/tool-providers.md`：从零写一个 tool provider；
-- `docs/plugin-api/git-api.md`：完整 `SessionGitApi` 参考、错误码、权限、确认；
-- `docs/plugin-api/lifecycle.md`：activation / lease / refresh / HMR；
-- bundled `git-tools` 本身就是参考实现；
+- `docs/plugin-api/tool-provider.md`：从零写一个 tool provider；
+- `docs/plugin-api/git-client.md`：`@claude-react-web/plugin-client` 的完整
+  方法表、错误体、快照推送与类型；
+- `docs/plugin-api/client-ui.md`：`runtime.client`、panel/header chip、
+  host services 与 React 共享作用域；
+- `docs/plugin-api/manifest.md` / `testing.md`：manifest v2 与 testkit；
+- bundled `git-tools` / `git-panel` 本身就是参考实现；
 - manifest JSON Schema 发布，编辑器自动补全。
 
 ### 9.4 版本与兼容
@@ -1091,13 +1092,39 @@ POST /worktree-prune
 
 默认入口仍是核心 `GitPanel`；`localStorage['crw.gitPanelSurface'] === 'plugin'` 时隐藏核心 Git chip、显示插件 header chip。保留双跑是为了先验证插件 surface 的真实浏览器行为，再删除核心内嵌面板。
 
-尚未达到 F.2 parity：键盘行选择/快捷键、commit 展开缓存、session-anchored “This session” diff、宿主 toast 集成、`git-snapshot` 推送刷新、worktree create。Phase H 的旧任意 cwd `/api/git/*` 删除也必须等这些项完成并切换默认入口后再做。
+尚未达到 F.2 parity：键盘行选择/快捷键、commit 展开缓存、session-anchored “This session” diff、宿主 toast 集成、`git-snapshot` 推送刷新、worktree create。Phase H 的旧任意 cwd `/api/git/*` 删除也必须等这些项完成并切换默认入口后再做。（以上为 F.1 时的缺口，F.2 已收口，见下。）
 
 验证：
 
 - `panel-registry`、`plugin-api`、`client-loader`、`PluginHeaderChipSlot`、`PluginPanelHost`、`git-panel` manifest/bundle、端到端挂载共 21 tests；
 - `tsc -p tsconfig.json --noEmit`、`tsc -p tsconfig.node.json --noEmit` 通过；
 - 定向 eslint 无 error。
+
+### Phase F.2 实现记录（2026-12-05）
+
+F.1 列出的 parity 缺口已收口；默认入口仍保留核心面板（待真实浏览器 burn-in 后再切换）：
+
+- 宿主服务桥：`PluginPanelContext.services`（`PluginPanelServices`：`notify(level, message)`、`watchGitSnapshot(listener)`）；`usePluginPanelServices(sessionId)` 组合 `useToast` 与 `useOptionalWsHub`；`PluginPanelHost` 透传 `services`，`Chat` 注入。宿主没有服务时插件仍可用（本地 toast + 5s 轮询兜底），因此宿主/插件可独立升级。
+- `plugins/git-panel`：键盘行选择（↑↓）与 `s`/`u`/`x`/`Enter` 快捷键，commit-file 行对写键 inert；commit 详情与逐文件 diff 按不可变 git 对象缓存，折叠/推送刷新不重取；worktree create（sibling 路径 + `worktree-<name>` 新分支）；写操作反馈走宿主 toast；`git-snapshot` 推送直接刷新（无推送时保留 5s 轮询兜底）。
+- “This session” diff：当前核心 `GitPanel` 并不渲染该 section（其文件头注释为历史遗留），故不作为 parity 目标；F.1 缺口列表中的该项作废。
+- 独立启停测试：`server/app-plugins/git-plugins-independence.test.ts`（两个插件无交叉 import，面板只走 canonical session HTTP）、`server/routes/git-write.test.ts`（git-tools 禁用时 GitPanel 数据路径仍可读可写）、`server/tool-servers/git-tools-plugin.test.ts`（GitPanel 插件禁用时 tool provider 仍注册并可运行）。
+- `src/app-plugins/git-panel-plugin-client.test.tsx` 覆盖键盘选择与快捷键、commit 展开缓存、`git-snapshot` 推送刷新、worktree create、宿主 toast 路由。
+
+验证：定向 vitest 全绿；`tsc -p tsconfig.json --noEmit` / `tsc -p tsconfig.node.json --noEmit` 通过；`node plugins/git-panel/build.mjs` 重建 `dist/client.mjs`。
+
+### Phase F.3 实现记录（2026-12-06）
+
+默认入口切换与核心面板删除已完成；Git 界面现在只有插件一个 surface：
+
+- `ChatPanel` 不再读 `crw.gitPanelSurface`，也不再在插件/核心之间二选一；Git header chip 直接来自 `PluginHeaderChipSlot`（`panelId="git"`），因此“插件禁用/未安装 = 没有 Git 界面”是明确契约，而不是静默回退到核心面板。
+- 删除核心面板及其支撑文件：`src/components/GitPanel.tsx`、`GitCommitRows.tsx`、`GitFileRow.tsx`、`git-keyboard.ts`、`ChatPanelGitChip.tsx`、`src/utils/git-status.ts`，以及各自的测试。
+- 删除 `crw.gitPanelSurface` 双跑开关：`gitPanelPluginFlag.ts` / `gitPanelPluginFlag.test.ts` 移除；插件身份常量收进 `src/app-plugins/gitPanelPlugin.ts`。
+- `PanelOverlayKind` 去掉 `'git'`（插件面板一直是 ChatPanel 的本地 overlay，不参与 App 的 union）；`Chat` 不再接收 `gitPanelOpen` / `gitStatus` / `onGitRefresh`，核心 `<GitPanel>` overlay 分支删除。
+- `useGitStatus` 仍是 header chip + worktree view 的共享读取；`useGitWrite` / `useGitLog` / `useGitBranches` / `useGitStashes` 目前无 UI 消费者，留待 Phase H 清理。
+- 默认安装：`git-panel` 在 `DEFAULT_INSTALLED_BUNDLED` 中，插件子系统首次启动即安装并启用；`default-installed.json` 标记仍保持“用户卸载即不再重装”的语义。v0.8.0 及更早版本没有该标记机制，升级用户会走首次默认安装；只有 F.1 之前写过标记的开发 state dir 可能缺 `git-panel`（重新安装即可）。
+- 未提交的 `shared/i18n/dictionaries/{en,zh}/git.ts` 是为旧核心面板准备的 WIP；核心面板删除后大部分 key 不再被引用，是否保留由后续 i18n 工作决定。
+
+验证：`npm run typecheck`（五套配置）、`npm run lint`（0 error）、`npm run build:client` 通过；定向 vitest 全绿。全量 vitest 的 11 个失败文件均为既有 Windows 环境限制（symlink EPERM、CRLF、`open` 命令、git PATH、终端超时），与本次改动无关。`plugins/git-panel` bundle 未改动。
 
 ## 11. 验收清单
 
@@ -1121,10 +1148,10 @@ POST /worktree-prune
 
 ### 11.3 独立性
 
-- [ ] 禁用 `git-tools`：GitPanel 全部功能可用，session 无 `mcp__git-tools__*`；
-- [ ] 禁用 GitPanel：`git-tools` 全部工具可用；
+- [x] 禁用 `git-tools`：GitPanel 全部功能可用（`server/routes/git-write.test.ts` 的独立性用例走 canonical session HTTP，manager 不含 tool-server registry）；session 无 `mcp__git-tools__*` 由禁用即注销 tool server 的既有 lease 机制保证；
+- [x] 禁用 GitPanel：`git-tools` 全部工具可用（`server/tool-servers/git-tools-plugin.test.ts` 的独立性用例只注入 tool registry 即可注册并运行）；
 - [ ] 卸载任一插件不破坏另一个；
-- [ ] GitPanel 不 import `server/git`、不 import `git-tools` 插件代码。
+- [x] GitPanel 不 import `server/git`、不 import `git-tools` 插件代码（`server/app-plugins/git-plugins-independence.test.ts`）。
 
 ### 11.4 开发者体验
 
@@ -1190,7 +1217,7 @@ POST /worktree-prune
 
 - `@claude-react-web/plugin-client` / testkit / scaffold。
 - 内部 config tools 从 legacy `FirstPartyToolRegistry` 迁入通用 registry（当前双注册表并存，已做同名冲突保护）。
-- GitPanel 插件与核心面板的完整 parity（键盘导航、per-commit 缓存、session diff、`git-snapshot` 推送刷新）。
+- GitPanel 插件与核心面板的完整 parity 已收口（键盘导航、per-commit 缓存、session diff、`git-snapshot` 推送刷新）；默认入口已切换到插件，核心面板已删除（见 Phase F.2 / F.3 实现记录）。
 - `git.fileContextMenu` 贡献点尚无宿主消费者。
 
 ## 15. 实现记录（2026-12-03，Phase F 收口）
@@ -1221,6 +1248,44 @@ POST /worktree-prune
   展示 registry 的 live server、active 状态、`requiresCwd`、工具 FQN 与
   read-only/destructive 元数据。
 
+**Phase G.1（2026-12-06，client SDK 收口）**
+
+- 新增 `packages/plugin-client`（`@claude-react-web/plugin-client` v2.0.0）：
+  `createGitClient({ sessionId, baseUrl?, fetch?, headers? })` 覆盖全部
+  session-scoped Git HTTP 读写；`GitClientError` 同时识别 legacy
+  `{ error: string }` 与结构化 `{ error: { code, message, operation } }`；
+  `GitSnapshotFrame` / `watchGitSnapshots(hostServices, listener)` 绑定宿主
+  WebSocket 推送（不是 SSE），无通道时返回 no-op；`isGitSnapshotFrame` 供
+  非类型化帧使用。
+- 客户端类型是 `shared/git-types.ts` 的 curated copy（发布包不 import 宿主
+  内部路径），文件头注明同步约束。
+- `plugin-client` 的列表读接口会把路由的信封（`{ commits }` / `{ branches }` /
+  `{ stashes }` / `{ worktrees }` / `{ exists }`）解包，保持与
+  `SessionGitApi` 相同的扁平返回值。
+- SDK 打包缺口收口：`packages/plugin-api` 声明 `zod` 运行时依赖（源码
+  `import { z } from 'zod'`）；`packages/plugin-testkit` 新增
+  `tsconfig.json` 与 build/test 脚本，并修正 `createTestPluginContext` 中
+  storage/secrets 假实现的返回字面量（此前从未被 typecheck 覆盖）；
+  `packages/create-plugin` 新增 `package.json`。
+- 修复 `packages/create-plugin/index.mjs` 的三个真实故障：`.mjs` 里的
+  `as NodeJS.ErrnoException` 断言导致 SyntaxError（脚手架从未成功运行）、
+  未创建 `src/` 目录导致 ENOENT、写一半才发现冲突导致半成品目录。现在先
+  全量检查再写，并生成 `package.json` / `tsconfig.json`。
+- 新增 `tsconfig.packages.json` 并纳入 `npm run typecheck`：`packages/`
+  此前完全不在任何类型检查范围内（上面那处假实现类型错误即由此暴露）。
+- 修正 `@claude-react-web/plugin-api` 包版本 `1.0.0 → 2.0.0`，与
+  `PLUGIN_API_VERSION`、testkit 的 `peerDependencies` 对齐；更新过期描述。
+- 文档：新增 `docs/plugin-api/git-client.md`；`client-ui.md` 增加 host
+  services 与 client SDK 段，并删除“插件禁用时回退核心 GitPanel”的旧描述；
+  `docs/plugin-api/README.md` 更新目录、参考实现与脚手架产物清单。
+- `git-panel` 尚未迁移到该包：其 `src/client.ts` 正在做 i18n 改动，
+  HTTP 封装迁移留到 Phase H。
+
+验证：`tsc -p tsconfig.packages.json` 通过；
+`npx vitest run packages`（plugin-api / plugin-client / plugin-testkit）17 tests 通过；
+`node packages/create-plugin/index.mjs` 在临时目录生成 6 个文件、二次运行拒绝且不改动；
+生成的 `src/service.ts` 用 esbuild 打包后可 `import()` 并导出 `activate`。
+
 **Phase H（核心 Git 清理）**
 
 - `src/hooks/useGitStatus.ts` 的读 hook 全部迁移到
@@ -1250,11 +1315,12 @@ POST /worktree-prune
 
 **仍未完成**
 
-- `@claude-react-web/plugin-client` 包尚未建立；`git-panel` 仍自带 HTTP
-  类型与 fetch 封装。
+- `@claude-react-web/plugin-client` 已建立（v2.0.0，覆盖全部 session-scoped
+  Git HTTP 读写与快照桥）；`git-panel` 仍自带 HTTP 类型与 fetch 封装，
+  迁移待其 i18n 改动落地后做。
 - `FirstPartyToolRegistry` 整体未删除；`McpTab` 的 first-party tools 开关
   迁到插件详情尚未做。
-- GitPanel 插件与核心面板的完整 parity、默认入口切换仍未收口。
+- GitPanel 插件与核心面板的完整 parity 已收口（见 Phase F.2 实现记录）；默认入口已切到插件、核心面板已删除（见 Phase F.3 实现记录）。
 - Plugin Center 全页 UI 重构见
   `docs/superpowers/plans/2026-12-03-plugin-center-ui-refactor.md`，尚未实施。
 

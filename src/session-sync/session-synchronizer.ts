@@ -13,6 +13,7 @@
 // run dispatch a page or clobber the new run's state.
 
 import type { SessionStore } from '../session-store/store'
+import type { TFunction } from '../i18n/useT'
 import type { WsServerFrame } from '../ws-types'
 import type { TranscriptPageResponse } from '../../shared/transcript-page'
 import type {
@@ -190,6 +191,7 @@ export class SessionSynchronizer {
   // Paging snapshot (owned here, NOT in the store reducer).
   private paging: TranscriptPagingSnapshot = { loadingOlder: false, olderError: null, recovery: null, jump: null }
   private readonly post: SessionSyncPost
+  private readonly t: TFunction<'runtime'>
   /** Monotonic local floor of the last full reset (clear/compact/recovery) the
    *  client has applied (spec §8.3). A rebase whose lastFullResetGeneration is
    *  above this floor missed a clear → full reset (wipe pre-clear intent).
@@ -211,6 +213,7 @@ export class SessionSynchronizer {
     get: SessionSyncGet
     post: SessionSyncPost
     handlers: SessionSyncHandlers
+    t: TFunction<'runtime'>
   }) {
     this.sessionId = options.sessionId
     this.store = options.store
@@ -218,6 +221,7 @@ export class SessionSynchronizer {
     this.get = options.get
     this.post = options.post
     this.handlers = options.handlers
+    this.t = options.t
   }
 
   // ── Lifecycle ───────────────────────────────────────────────────
@@ -363,7 +367,7 @@ export class SessionSynchronizer {
       // run being active so a late failure from a stopped run doesn't
       // surface an error band on the new run's panel.
       if (!run.cancelled && this.run === run) {
-        this.store.dispatch({ type: 'ERROR', message: 'Failed to load transcript history' })
+        this.store.dispatch({ type: 'ERROR', message: this.t('connection.loadTranscriptFailed') })
       }
     }
   }
@@ -919,7 +923,7 @@ export class SessionSynchronizer {
       // run being active so a late failure from a stopped run doesn't set
       // olderError on the new run's paging snapshot.
       if (!run.cancelled && this.run === run) {
-        this.setPaging({ ...this.paging, olderError: "Couldn't load earlier messages" })
+        this.setPaging({ ...this.paging, olderError: this.t('connection.loadEarlierFailed') })
       }
       return 0
     } finally {
@@ -982,11 +986,20 @@ export class SessionSynchronizer {
       if (run.cancelled || this.run !== run) return
       const status = (err as { status?: number }).status
       if (status === 409) {
-        this.setPaging({ ...this.paging, recovery: { kind: 'blocked', message: 'An older tab is blocking the rebuild — reload that tab to unblock it.' } })
+        this.setPaging({
+          ...this.paging,
+          recovery: { kind: 'blocked', message: this.t('connection.olderTabBlocking') },
+        })
       } else if (status === 404) {
-        this.setPaging({ ...this.paging, recovery: { kind: 'degraded', message: 'Session no longer exists.' } })
+        this.setPaging({
+          ...this.paging,
+          recovery: { kind: 'degraded', message: this.t('connection.sessionGone') },
+        })
       } else {
-        this.setPaging({ ...this.paging, recovery: { kind: 'degraded', message: 'Rebuild still failing — retry again.' } })
+        this.setPaging({
+          ...this.paging,
+          recovery: { kind: 'degraded', message: this.t('connection.rebuildFailing') },
+        })
       }
     }
   }

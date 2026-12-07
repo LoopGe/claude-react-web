@@ -1,4 +1,5 @@
 import type { SessionInfo } from '../types'
+import type { TFunction } from '../i18n/useT'
 
 /** Pure predicate for the sidebar's "waiting" state — a running session whose
  *  parent turn has COMPLETED but which still has background (async) subagents
@@ -30,33 +31,33 @@ export function statusClass(s: SessionInfo): string {
   return 'live'
 }
 
-export function statusLabel(s: SessionInfo): string {
+export function statusLabel(s: SessionInfo, t: TFunction<'status'>): string {
   if (s.terminated) {
     const reason = s.terminatedReason
-    if (reason === 'query_error') return 'Session ended: upstream error'
-    if (reason === 'query_ended') return 'Session ended: connection closed'
-    if (reason === 'process_killed') return 'Session ended: process killed'
-    if (reason === 'process_exited') return 'Session ended: process exited'
-    if (reason === 'spawn_failed') return 'Session ended: CLI failed to start'
-    if (reason === 'init_stuck') return 'Session ended: init timed out'
-    if (reason === 'stuck') return 'Session ended: unresponsive'
-    if (reason === 'deleted') return 'Session deleted'
-    if (reason === 'transcript_missing') return 'Session ended: transcript missing'
-    if (reason === 'no_data') return 'Session ended: no conversation data on disk'
-    if (reason === 'crash_recovered_fork') return 'Session ended: recovered to a fork'
-    return 'Session ended'
+    if (reason === 'query_error') return t('session.ended.upstreamError')
+    if (reason === 'query_ended') return t('session.ended.connectionClosed')
+    if (reason === 'process_killed') return t('session.ended.processKilled')
+    if (reason === 'process_exited') return t('session.ended.processExited')
+    if (reason === 'spawn_failed') return t('session.ended.cliFailed')
+    if (reason === 'init_stuck') return t('session.ended.initTimeout')
+    if (reason === 'stuck') return t('session.ended.unresponsive')
+    if (reason === 'deleted') return t('session.deleted')
+    if (reason === 'transcript_missing') return t('session.ended.transcriptMissing')
+    if (reason === 'no_data') return t('session.ended.noData')
+    if (reason === 'crash_recovered_fork') return t('session.ended.recoveredFork')
+    return t('session.ended.generic')
   }
   // Dormant + stale error (e.g. spawn_failed): resumable, not dead — frame
   // it as a failed resume attempt so the user knows to retry after fixing
   // the underlying cause (missing CLI binary, etc.).
-  if (!s.running && s.error) return `Resume failed: ${s.error}`
-  if (s.working) return 'Working on a turn'
+  if (!s.running && s.error) return t('session.resumeFailed', { error: s.error })
+  if (s.working) return t('session.working')
   if (isWaiting(s)) {
     const n = s.backgroundSubagentCount!
-    return n === 1 ? 'Waiting for a background subagent' : `Waiting for ${n} background subagents`
+    return t.plural('session.waitingSubagent', n, { count: n })
   }
-  if (s.running) return s.error ? `Errored: ${s.error}` : 'Live'
-  return 'Dormant'
+  if (s.running) return s.error ? t('session.errored', { error: s.error }) : t('session.live')
+  return t('session.dormant')
 }
 
 /** The status states a compact header tab (nav strip / titlebar tabs) can
@@ -91,12 +92,12 @@ export interface SessionHoverMeta {
   viewers: string | null
 }
 
-function sessionMetaParts(s: SessionInfo): SessionHoverMeta {
+function sessionMetaParts(s: SessionInfo, t: TFunction<'status'>): SessionHoverMeta {
   return {
-    model: shortenModel(s.model),
-    messages: `${s.messageCount} msg${s.messageCount === 1 ? '' : 's'}`,
+    model: shortenModel(s.model, t),
+    messages: t.plural('session.meta.messages', s.messageCount, { count: s.messageCount }),
     viewers: s.subscribers > 0
-      ? `${s.subscribers} viewer${s.subscribers === 1 ? '' : 's'}`
+      ? t.plural('session.meta.viewers', s.subscribers, { count: s.subscribers })
       : null,
   }
 }
@@ -113,20 +114,24 @@ export interface SessionHoverModel {
   meta: SessionHoverMeta
 }
 
-export function sessionHoverModel(s: SessionInfo, statusText = statusLabel(s)): SessionHoverModel {
+export function sessionHoverModel(
+  s: SessionInfo,
+  t: TFunction<'status'>,
+  statusText = statusLabel(s, t),
+): SessionHoverModel {
   return {
     status: statusText,
     error: s.error != null && !statusText.includes(s.error) ? s.error : null,
     cwd: s.cwd !== undefined && s.cwd !== '' ? s.cwd : null,
-    meta: sessionMetaParts(s),
+    meta: sessionMetaParts(s, t),
   }
 }
 
 /** Trim namespace prefixes and long version tails so a model name fits
  *  in a tight header chip. "claude-sonnet-4-5-20251101" → "sonnet-4-5";
  *  "xiaomi/mimo-v2.5-pro" → "mimo-v2.5-pro". Undefined → "default". */
-export function shortenModel(name: string | undefined): string {
-  if (!name) return 'default'
+export function shortenModel(name: string | undefined, t?: TFunction<'status'>): string {
+  if (!name) return t ? t('session.model.default') : 'default'
   const bare = name.split('/').pop() ?? name
   const stripped = bare
     .replace(/^claude-/, '')

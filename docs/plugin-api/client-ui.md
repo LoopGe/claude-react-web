@@ -36,6 +36,47 @@ or any other session endpoint directly unless the host documents it as
 client-safe; session-scoped Git HTTP (`/api/sessions/:id/git/*`) is
 client-safe and permission-checked.
 
+## Host services
+
+The host passes a small, optional `services` object through the panel context
+(`ctx.services`). It is not a general-purpose API: each entry is a bridge the
+host owns because a self-contained bundle cannot import the app's toast hub
+or WebSocket hub. The frame type is the SDK's `GitSnapshotFrame`.
+
+```ts
+interface PluginPanelServices {
+  notify?(level: 'info' | 'success' | 'error', message: string): void
+  watchGitSnapshot?(listener: (frame: GitSnapshotFrame) => void): () => void
+  locale?: string
+}
+```
+
+Every entry is optional so a plugin keeps working against an older host (with
+its own fallback, e.g. a local toast or a poll loop).
+
+## Session-scoped Git client
+
+`@claude-react-web/plugin-client` is the typed wrapper for the canonical Git
+HTTP routes of one session:
+
+```ts
+import { createGitClient, watchGitSnapshots } from '@claude-react-web/plugin-client'
+
+const git = createGitClient({ sessionId: ctx.sessionId })
+const status = await git.status()          // GET  /api/sessions/:id/git/status
+await git.stage({ paths: ['src/a.ts'] })   // POST /api/sessions/:id/git/stage
+
+const stop = watchGitSnapshots(ctx.services, (frame) => {
+  // frame.status / frame.branches / frame.stashes — no refetch
+})
+```
+
+It has no `cwd` parameter: every call is bound to the session and the host
+resolves the work tree. `watchGitSnapshots` binds the host's
+`services.watchGitSnapshot` bridge (a WebSocket push, not SSE) and returns a
+no-op unsubscribe when the host has no live channel. See
+[git-client.md](git-client.md) for the full method table and error shape.
+
 ## Shared scope
 
 - React / ReactDOM are provided by the host. Do not bundle them.
@@ -64,10 +105,13 @@ client-safe and permission-checked.
 
 The host renders the header chip only while the plugin is enabled **and**
 its panel is registered. If the plugin is disabled, uninstalled, or its bundle
-fails to load, the host falls back to the core surface (for Git, this is the
-legacy `GitPanel`) instead of leaving a dead entry.
+fails to load, there is no surface: the app has no core fallback panel. The
+plugin is the feature, so a dead plugin is visible rather than silently
+replaced by a second implementation.
 
 ## Reference
 
 `plugins/git-panel/src/client.ts` — a fully self-contained panel with no
-React import, all reads/writes through `/api/sessions/:id/git/*`.
+React import, all reads/writes through `/api/sessions/:id/git/*`. It predates
+`@claude-react-web/plugin-client` and still carries its own HTTP wrapper; the
+package documents the shape a newer client bundle should import.

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { isWaiting, sessionHoverModel, statusClass, statusLabel, tabDotStatus } from './session-status'
+import { statusT } from '../test-utils/i18n'
 import type { SessionInfo } from '../types'
 
 function makeSession(overrides: Partial<SessionInfo> = {}): SessionInfo {
@@ -72,32 +73,35 @@ describe('statusClass', () => {
 
 describe('statusLabel', () => {
   it('labels a single background subagent in the singular', () => {
-    expect(statusLabel(makeSession({ running: true, working: false, backgroundSubagentCount: 1 }))).toBe(
-      'Waiting for a background subagent',
-    )
+    expect(
+      statusLabel(makeSession({ running: true, working: false, backgroundSubagentCount: 1 }), statusT),
+    ).toBe('Waiting for a background subagent')
   })
 
   it('labels multiple background subagents with a count', () => {
-    expect(statusLabel(makeSession({ running: true, working: false, backgroundSubagentCount: 3 }))).toBe(
-      'Waiting for 3 background subagents',
-    )
+    expect(
+      statusLabel(makeSession({ running: true, working: false, backgroundSubagentCount: 3 }), statusT),
+    ).toBe('Waiting for 3 background subagents')
   })
 
   it('still reports "Live" when running with no background subagents', () => {
-    expect(statusLabel(makeSession({ running: true, working: false }))).toBe('Live')
+    expect(statusLabel(makeSession({ running: true, working: false }), statusT)).toBe('Live')
   })
 
   it('still reports "Working on a turn" while the parent turn is active', () => {
-    expect(statusLabel(makeSession({ running: true, working: true, backgroundSubagentCount: 2 }))).toBe(
-      'Working on a turn',
-    )
+    expect(
+      statusLabel(makeSession({ running: true, working: true, backgroundSubagentCount: 2 }), statusT),
+    ).toBe('Working on a turn')
   })
 
   it('labels the waiting state over the error text while a background subagent is in flight', () => {
     // Mirrors statusClass precedence: waiting beats err. The error detail is
     // still visible via the card body / the badge title.
     expect(
-      statusLabel(makeSession({ running: true, working: false, error: 'boom', backgroundSubagentCount: 1 })),
+      statusLabel(
+        makeSession({ running: true, working: false, error: 'boom', backgroundSubagentCount: 1 }),
+        statusT,
+      ),
     ).toBe('Waiting for a background subagent')
   })
 })
@@ -131,7 +135,7 @@ describe('tabDotStatus', () => {
 describe('sessionHoverModel', () => {
   it('separates status, error, path and counters', () => {
     expect(
-      sessionHoverModel(makeSession({ cwd: '/home/user/project', subscribers: 1 })),
+      sessionHoverModel(makeSession({ cwd: '/home/user/project', subscribers: 1 }), statusT),
     ).toEqual({
       status: 'Live',
       error: null,
@@ -142,7 +146,7 @@ describe('sessionHoverModel', () => {
 
   it('keeps an error that a higher-precedence status outranks', () => {
     expect(
-      sessionHoverModel(makeSession({ backgroundSubagentCount: 1, error: 'boom' })),
+      sessionHoverModel(makeSession({ backgroundSubagentCount: 1, error: 'boom' }), statusT),
     ).toEqual({
       status: 'Waiting for a background subagent',
       error: 'boom',
@@ -152,10 +156,10 @@ describe('sessionHoverModel', () => {
   })
 
   it('returns a null cwd when the session has none', () => {
-    expect(sessionHoverModel(makeSession()).cwd).toBeNull()
+    expect(sessionHoverModel(makeSession(), statusT).cwd).toBeNull()
   })
 
   it('uses the caller status text when supplied', () => {
-    expect(sessionHoverModel(makeSession({ running: false }), 'Resuming…').status).toBe('Resuming…')
+    expect(sessionHoverModel(makeSession({ running: false }), statusT, 'Resuming…').status).toBe('Resuming…')
   })
 })

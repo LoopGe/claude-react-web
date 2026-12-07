@@ -231,6 +231,7 @@ function SessionNavTab({
   dnd: StripDndItem
   dndDisabled?: boolean
 }) {
+  const tStatus = useT('status')
   const label = sessionTitleOrFallback(session)
   const tabRef = useRef<HTMLButtonElement>(null)
   // ONE fold per tab render: the working class, the dormant dim, the dot and
@@ -289,7 +290,10 @@ function SessionNavTab({
         )}
       </SortableNode>
       <HoverPopover triggerRef={tabRef} side="bottom" align="start" closeKey={focusKey}>
-        <SessionHoverContent session={session} statusText={resuming ? 'Resuming…' : undefined} />
+        <SessionHoverContent
+          session={session}
+          statusText={resuming ? tStatus('session.resuming') : undefined}
+        />
       </HoverPopover>
     </>
   )

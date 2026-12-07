@@ -126,3 +126,7 @@ Verification: `npm run typecheck` (5 configs), `npx eslint`, new
 unknown-message null, toast-detail fallback), plus `SettingsPanel.test.tsx`
 and `shared/i18n` (dictionary parity now covers 6 more keys). Baseline absorbs
 foreign `App.tsx` drift (65 → 67) in the same worktree.
+
+Resolved 2026-12-04: the toast templates that blocked `useApiErrorDetail()` are
+localized in the `runtime` namespace; see
+[i18n runtime batch — toasts, notifications and status labels](../feature/2026-12-04-i18n-runtime-toasts-status.md).

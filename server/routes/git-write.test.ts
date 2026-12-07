@@ -92,4 +92,26 @@ describe('session-scoped git write routes', () => {
     const res = await app().request('/sessions/nope/git/status')
     expect(res.status).toBe(404)
   })
+
+  it('serves the GitPanel data path with the git-tools tool server disabled', async () => {
+    // Phase F independence: the GitPanel drives these session-scoped HTTP
+    // routes directly. The manager stub below exposes no tool-server registry
+    // at all — the state a session is in when the git-tools plugin is disabled
+    // or uninstalled — so this read+write pair must still work.
+    const read = await app().request('/sessions/s1/git/status')
+    expect(read.status).toBe(200)
+    expect(await read.json()).toMatchObject({ isRepo: true })
+
+    const write = await fetchStage()
+    expect(write.status).toBe(200)
+    expect(git(['diff', '--cached', '--name-only']).trim()).toBe('a.txt')
+  })
+
+  async function fetchStage() {
+    return app().request('/sessions/s1/git/stage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: ['a.txt'] }),
+    })
+  }
 })

@@ -60,6 +60,13 @@ function mockUseProfiles() {
 }
 
 describe('ProfilesSettingsTab', () => {
+  /** Model ids of the expanded cards' model-list rows. Folded cards unmount
+   *  their body, so this also tells whether a card is expanded. Inputs only
+   *  render their value as a property, not as text, hence the DOM query. */
+  const renderedModelIds = () =>
+    [...document.querySelectorAll<HTMLInputElement>('input[aria-label^="Model ID"]')]
+      .map((el) => el.value)
+
   /** The template dialog gates every "+ Add profile" flow. The dialog's own
    *  buttons must be scoped with `within` — the cards behind the modal also
    *  contain an "Add" button (the model-list row), which an unscoped query
@@ -85,12 +92,10 @@ describe('ProfilesSettingsTab', () => {
     render(<ProfilesSettingsTab />)
     // Active profile A is expanded by default (its model 'ma' is rendered);
     // inactive profile B is folded (its model 'mb' is not in the document).
-    expect(screen.queryAllByText('ma').length).toBeGreaterThan(0)
-    expect(screen.queryAllByText('mb')).toHaveLength(0)
+    expect(renderedModelIds()).toEqual(['ma'])
     // Clicking B's header toggles the accordion: A folds, B opens.
     fireEvent.click(screen.getByRole('button', { name: 'B' }))
-    expect(screen.queryAllByText('mb').length).toBeGreaterThan(0)
-    expect(screen.queryAllByText('ma')).toHaveLength(0)
+    expect(renderedModelIds()).toEqual(['mb'])
   })
 
   describe('drag-reorder (dnd-kit)', () => {
@@ -263,7 +268,7 @@ describe('ProfilesSettingsTab', () => {
       ;(Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = scrollIntoView
       render(<ProfilesSettingsTab />)
       // Default state: the active card A is open, everything else folded.
-      expect(screen.queryAllByText('ma').length).toBeGreaterThan(0)
+      expect(renderedModelIds()).toEqual(['ma'])
       // The template dialog gates the create; the preselected active profile
       // is what the historic behavior used, so confirming unchanged works.
       openAddDialog()
@@ -281,8 +286,7 @@ describe('ProfilesSettingsTab', () => {
       expect(scrollIntoView).toHaveBeenCalledTimes(1)
       expect(scrollIntoView.mock.instances[0]).toBe(input.closest('[data-profile-card="new"]'))
       // …and every other card folded.
-      expect(screen.queryAllByText('ma')).toHaveLength(0)
-      expect(screen.queryAllByText('mb')).toHaveLength(0)
+      expect(renderedModelIds()).toEqual([])
     })
 
     it('guards against a double-click creating two profiles', async () => {
@@ -385,7 +389,7 @@ describe('ProfilesSettingsTab', () => {
       confirmAddDialog()
       await vi.waitFor(() => {
         expect(create).toHaveBeenCalledTimes(1)
-        expect(screen.queryAllByText('ma').length).toBeGreaterThan(0)
+        expect(renderedModelIds()).toEqual(['ma'])
       })
     })
 
@@ -424,7 +428,7 @@ describe('ProfilesSettingsTab', () => {
         })
         rerender(<ProfilesSettingsTab />)
         // The card joins folded — no accordion jump, no stolen focus.
-        expect(screen.queryAllByText('ma').length).toBeGreaterThan(0)
+        expect(renderedModelIds()).toEqual(['ma'])
         expect(document.querySelector('[data-profile-card="new"] [data-profile-name-input]')).toBeNull()
       } finally {
         vi.useRealTimers()
@@ -830,6 +834,11 @@ describe('ProfilesSettingsTab', () => {
           'vendor/unknown': { thinking: true, effort: ['low', 'high'] },
           'vendor/orphan': { fastMode: true },
         },
+        modelContextWindows: {
+          'claude-opus-4-8': 200_000,
+          'vendor/unknown': 128_000,
+          'vendor/orphan': 64_000,
+        },
         recapModel: '',
         commitMessageModel: '',
       },
@@ -850,10 +859,10 @@ describe('ProfilesSettingsTab', () => {
 
     const capRow = (container: HTMLElement, model: string) =>
       container.querySelector<HTMLElement>(`[data-capability-row="${model}"]`)!
-    /** The row's wrapper — the expanded editor lives beside the summary row,
-     *  not inside it, so controls must be scoped to the wrapper. */
+    /** The row carries its own expanded editor now, so scoping the controls to
+     *  the row is enough (there is no sibling wrapper anymore). */
     const capWrap = (container: HTMLElement, model: string) =>
-      capRow(container, model).parentElement as HTMLElement
+      capRow(container, model)
     /** Thinking and fast mode share option names ("On"/"Off"), so a query has
      *  to be scoped to the radiogroup by its label, not just the row. */
     const capGroup = (container: HTMLElement, model: string, name: 'Thinking' | 'Fast mode') =>
@@ -879,6 +888,75 @@ describe('ProfilesSettingsTab', () => {
       expect(within(declaredRow).getByText('2 levels')).toBeTruthy()
       // The orphan declaration has no serveable row but must stay visible.
       expect(container.querySelector('[data-capability-orphan="vendor/orphan"]')).toBeTruthy()
+    })
+
+    it('shows each configured context size in human units', () => {
+      mockCapable()
+      render(<ProfilesSettingsTab />)
+      expect((screen.getByLabelText('Context size for claude-opus-4-8') as HTMLInputElement).value)
+        .toBe('200K')
+      expect((screen.getByLabelText('Context size for vendor/unknown') as HTMLInputElement).value)
+        .toBe('128K')
+    })
+
+    it('leaves an unset context size blank with the 1M default in the placeholder', () => {
+      const unset = [{ ...capable[0], modelContextWindows: undefined }]
+      mockCapable(vi.fn(), unset as ProviderProfile[])
+      render(<ProfilesSettingsTab />)
+      const input = screen.getByLabelText('Context size for claude-opus-4-8') as HTMLInputElement
+      expect(input.value).toBe('')
+      expect(input.placeholder).toBe('1M (default)')
+    })
+
+    it('saves a typed context size as tokens and preserves unserved entries', async () => {
+      const update = mockCapable()
+      render(<ProfilesSettingsTab />)
+      const input = screen.getByLabelText('Context size for claude-opus-4-8') as HTMLInputElement
+      fireEvent.change(input, { target: { value: '512K' } })
+      fireEvent.blur(input)
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelContextWindows: {
+            'claude-opus-4-8': 512_000,
+            'vendor/unknown': 128_000,
+            'vendor/orphan': 64_000,
+          },
+        }))
+      })
+    })
+
+    it('clearing the field removes the override instead of writing zero', async () => {
+      const update = mockCapable()
+      render(<ProfilesSettingsTab />)
+      const input = screen.getByLabelText('Context size for claude-opus-4-8') as HTMLInputElement
+      fireEvent.change(input, { target: { value: '' } })
+      fireEvent.blur(input)
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelContextWindows: { 'vendor/unknown': 128_000, 'vendor/orphan': 64_000 },
+        }))
+      })
+    })
+
+    it('starts a newly added model at 1M', async () => {
+      const update = mockCapable()
+      render(<ProfilesSettingsTab />)
+      fireEvent.change(screen.getByLabelText('New model ID'), { target: { value: 'vendor/new' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelList: ['claude-opus-4-8', 'vendor/unknown', 'vendor/new'],
+          modelContextWindows: {
+            'claude-opus-4-8': 200_000,
+            'vendor/unknown': 128_000,
+            'vendor/orphan': 64_000,
+            'vendor/new': 1_000_000,
+          },
+        }))
+      })
     })
 
     it('spells out what Inherit would resolve to', () => {
@@ -945,10 +1023,10 @@ describe('ProfilesSettingsTab', () => {
       const empty = [{ ...capable[0], modelList: [] as string[], modelCapabilities: { 'vendor/orphan': { fastMode: true } } }]
       mockCapable(vi.fn(), empty as ProviderProfile[])
       const { container } = render(<ProfilesSettingsTab />)
-      // No table (there is nothing to tabulate), but the declarations are still
-      // reachable: an entry for an id outside the list can be removed here.
+      // No model row, but the declarations are still reachable: an entry for an
+      // id outside the list can be removed here.
       expect(screen.getByText(/This profile serves no models yet/)).toBeTruthy()
-      expect(container.querySelector('.settings-cap-table')).toBeNull()
+      expect(container.querySelectorAll('[data-capability-row]')).toHaveLength(0)
       expect(container.querySelector('[data-capability-orphan="vendor/orphan"]')).toBeTruthy()
       expect(screen.getByRole('button', { name: 'Edit JSON' })).toBeTruthy()
     })
@@ -1019,7 +1097,7 @@ describe('ProfilesSettingsTab', () => {
       saveAll()
       await vi.waitFor(() => {
         expect(update).toHaveBeenCalled()
-        expect(screen.getByText(/Saved — 1 running session still uses the previous declaration/))
+        expect(screen.getByText(/Saved — 1 running session still uses the previous model settings/))
           .toBeTruthy()
       })
       // Singular wording, and the action that actually applies it.
@@ -1039,7 +1117,7 @@ describe('ProfilesSettingsTab', () => {
       saveAll()
       await vi.waitFor(() => {
         expect(update).toHaveBeenCalled()
-        expect(screen.getByText(/Saved — the declaration did not change/)).toBeTruthy()
+        expect(screen.getByText(/Saved — the model settings did not change/)).toBeTruthy()
       })
       expect(screen.queryByRole('button', { name: /Restart (it|them)/ })).toBeNull()
     })
@@ -1066,6 +1144,7 @@ describe('ProfilesSettingsTab', () => {
         expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
           modelList: ['claude-opus-4-8'],
           modelCapabilities: { 'vendor/orphan': { fastMode: true } },
+          modelContextWindows: { 'claude-opus-4-8': 200_000, 'vendor/orphan': 64_000 },
         }))
       })
     })
@@ -1085,6 +1164,11 @@ describe('ProfilesSettingsTab', () => {
           modelCapabilities: {
             'vendor/renamed': { thinking: true, effort: ['low', 'high'] },
             'vendor/orphan': { fastMode: true },
+          },
+          modelContextWindows: {
+            'claude-opus-4-8': 200_000,
+            'vendor/renamed': 128_000,
+            'vendor/orphan': 64_000,
           },
         }))
       })

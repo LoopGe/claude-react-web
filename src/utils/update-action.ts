@@ -4,6 +4,7 @@
 // duplicate dies with the banner.)
 
 import type { UpdateActionResult } from '../../shared/update-info'
+import type { TFunction } from '../i18n/useT'
 
 /** Minimal toast surface used — matches the success/info members of the
  *  useToast() handle. */
@@ -12,22 +13,28 @@ interface ToastLike {
   info: (message: string) => void
 }
 
-export function reportUpdateResult(toast: ToastLike, res: UpdateActionResult): void {
+export function reportUpdateResult(
+  toast: ToastLike,
+  res: UpdateActionResult,
+  t: TFunction<'runtime'>,
+): void {
   if (!res.performed) {
     // Server declined to install (npx / unknown) — point at the copy-command.
-    toast.info("In-app update isn't available for this install — copy the command instead.")
+    toast.info(t('update.unavailable'))
     return
   }
   if (res.updateApplied) {
     // The on-disk package was verifiably upgraded — a restart applies it.
     toast.success(
-      `Installed ${res.installedVersion ?? res.latest ?? 'the latest version'} on disk — restart the server to apply.`,
+      t('update.installed', {
+        version: res.installedVersion ?? res.latest ?? t('update.latestVersion'),
+      }),
     )
     return
   }
   toast.info(
     res.installedVersion
-      ? `Already on the latest version (${res.installedVersion}).`
-      : 'Install completed, but the new version could not be confirmed on disk.',
+      ? t('update.alreadyLatest', { version: res.installedVersion })
+      : t('update.unconfirmed'),
   )
 }

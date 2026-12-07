@@ -1,7 +1,7 @@
 import { useContext } from 'react'
 import { ContextMenu, type ContextMenuItem } from '../ContextMenu'
 import { useT } from '../../i18n/useT'
-import { writeClipboard, COPY_FAILED_MESSAGE } from '../../hooks/useCopy'
+import { writeClipboard } from '../../hooks/useCopy'
 import { ToastShowContext } from '../../hooks/toastContext'
 import { useOpenPathCapability } from '../../hooks/useOpenPathCapability'
 import { useOpenPathApps } from '../../hooks/useOpenPathApps'
@@ -111,6 +111,7 @@ export function SessionContextMenu({
   const apps = useOpenPathApps()
   const { open: openOnServer, pending: openPending } = useOpenPath()
   const t = useT('nav')
+  const tRuntime = useT('runtime')
   if (!session) return null
   const items: ContextMenuItem[] = [
     {
@@ -249,7 +250,7 @@ export function SessionContextMenu({
       icon: <IconClipboard size={14} />,
       onClick: async () => {
         if (await writeClipboard(session.id)) onShowSuccess?.(t('menu.copySessionIdDone'))
-        else showToast?.('error', COPY_FAILED_MESSAGE)
+        else showToast?.('error', tRuntime('copy.failed'))
       },
     },
     {
@@ -262,7 +263,7 @@ export function SessionContextMenu({
         const cwd = session.cwd
         if (!cwd) return
         if (await writeClipboard(cwd)) onShowSuccess?.(t('menu.copyCwdDone'))
-        else showToast?.('error', COPY_FAILED_MESSAGE)
+        else showToast?.('error', tRuntime('copy.failed'))
       },
     },
     // --- Open-in group: launch the session cwd in a file manager / terminal /

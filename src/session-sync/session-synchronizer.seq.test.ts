@@ -19,6 +19,10 @@ import { getSessionStore } from '../session-store/selectors'
 import type { WsServerFrame } from '../ws-types'
 import { SessionSynchronizer } from './session-synchronizer'
 import type { SessionSyncHandlers, SessionSyncHub } from './session-synchronizer'
+import { runtimeT } from '../test-utils/i18n'
+
+type SyncOptions = Omit<ConstructorParameters<typeof SessionSynchronizer>[0], 't'>
+const newSync = (options: SyncOptions) => new SessionSynchronizer({ ...options, t: runtimeT })
 
 // ── Fake hub ───────────────────────────────────────────────────────
 
@@ -168,7 +172,7 @@ function dispatchToSession(sessionId: string, frame: WsServerFrame): void {
 }
 
 function makeSync(sid: string): SessionSynchronizer {
-  return new SessionSynchronizer({
+  return newSync({
     sessionId: sid,
     store: getSessionStore(sid),
     hub: fakeHub,

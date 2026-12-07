@@ -9,7 +9,8 @@ lives in `shared/app-plugins/`, `server/app-plugins/runtime-v2/`, and
 | --- | --- |
 | [manifest.md](manifest.md) | `crw-plugin.json`, ids, engines, permissions, contribution points |
 | [tool-provider.md](tool-provider.md) | `contributes.toolServers` + `ctx.tools.register`, lease semantics, diagnostics |
-| [client-ui.md](client-ui.md) | `runtime.client`, `activate(hostApi)`, panels/header chips, React shared scope |
+| [client-ui.md](client-ui.md) | `runtime.client`, `activate(hostApi)`, panels/header chips, host services, React shared scope |
+| [git-client.md](git-client.md) | `@claude-react-web/plugin-client`: typed session-scoped Git HTTP + snapshot frames |
 | [testing.md](testing.md) | `@claude-react-web/plugin-testkit` and a local install loop |
 
 ## The shape of a plugin
@@ -48,6 +49,8 @@ boundary. See `docs/superpowers/specs/2026-12-01-plugin-center-design.md`.
 - `plugins/git-tools` — server-only Tool Provider (26 tools, session-bound Git).
 - `plugins/git-panel` — client-only panel/header chip, no server half.
 - `examples/hello-plugin` — minimal server-only example used by the scaffold.
+- `@claude-react-web/plugin-client` — client SDK for session-scoped Git HTTP
+  and host-pushed snapshots.
 
 ## Scaffold
 
@@ -55,5 +58,8 @@ boundary. See `docs/superpowers/specs/2026-12-01-plugin-center-design.md`.
 node packages/create-plugin/index.mjs my-plugin
 ```
 
-It writes a `crw-plugin.json`, a `src/service.ts`, a build script, and a
-README. It does not install dependencies.
+It writes a `crw-plugin.json`, a `src/service.ts`, a `build.mjs`, a
+`package.json`, a `tsconfig.json`, and a README. It never overwrites: every
+target is checked before the first write, so a refusal leaves the directory
+untouched. It does not install dependencies (`npm install` in the new
+directory does).

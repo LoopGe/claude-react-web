@@ -133,8 +133,6 @@ const basePanelProps = {
   onShowHelp: noop,
   onOpenSettings: noop,
   onCloseSettings: noop,
-  onOpenGitPanel: noop,
-  onCloseGitPanel: noop,
   onOpenTasksPanel: noop,
   onCloseTasksPanel: noop,
   onOpenSearch: noop,

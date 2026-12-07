@@ -51,8 +51,8 @@ interface ConfigFile {
    *  string (not optional) so callers can do plain `if (config.recapModel)`,
    *  same shape as `updateCheckRegistry` below. */
   recapModel?: string
-  /** Model used by the AI commit-message generator under the GitPanel
-   *  "This session" view. EMPTY — the default — means "use the session's
+  /** Model used by the AI commit-message generator under the Git panel's
+   *  commit form. EMPTY — the default — means "use the session's
    *  own model"; pick a specific one (e.g. opus for higher quality at much
    *  higher cost) per project preference. */
   commitMessageModel?: string

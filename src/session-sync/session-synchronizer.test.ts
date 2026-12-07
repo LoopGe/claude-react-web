@@ -15,6 +15,10 @@ import { getSessionStore } from '../session-store/selectors'
 import type { WsServerFrame } from '../ws-types'
 import { SessionSynchronizer } from './session-synchronizer'
 import type { SessionSyncHandlers, SessionSyncHub } from './session-synchronizer'
+import { runtimeT } from '../test-utils/i18n'
+
+type SyncOptions = Omit<ConstructorParameters<typeof SessionSynchronizer>[0], 't'>
+const newSync = (options: SyncOptions) => new SessionSynchronizer({ ...options, t: runtimeT })
 
 // ── Fake hub ───────────────────────────────────────────────────────
 
@@ -131,7 +135,7 @@ describe('SessionSynchronizer protocol', () => {
     // already true, so a sweep at start would no-op — the record only
     // exists once the tail page lands. Gating the dispatch on
     // replayReady is what makes the sweep hit the rebuilt record.
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: 'term-reload',
       store: getSessionStore('term-reload'),
       hub: fakeHub,
@@ -151,7 +155,7 @@ describe('SessionSynchronizer protocol', () => {
 
   it('sweeps a stranded sync subagent when a session terminates LIVE', async () => {
     // The common case: the transcript loaded while alive, then terminated.
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: 'term-live',
       store: getSessionStore('term-live'),
       hub: fakeHub,
@@ -170,7 +174,7 @@ describe('SessionSynchronizer protocol', () => {
   })
 
   it('leaves a live session alone (terminated=false must not sweep)', async () => {
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: 'term-alive',
       store: getSessionStore('term-alive'),
       hub: fakeHub,
@@ -193,7 +197,7 @@ describe('SessionSynchronizer protocol', () => {
     // (covered in the seq test suite).
     const sid = 's3'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -224,7 +228,7 @@ describe('SessionSynchronizer protocol', () => {
     const onRequest = vi.fn()
     const onResolved = vi.fn()
     const sid = 's1'
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -249,7 +253,7 @@ describe('SessionSynchronizer protocol', () => {
   it('dispatches permission-resolved to handler', () => {
     const onResolved = vi.fn()
     const sid = 's1'
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -275,7 +279,7 @@ describe('SessionSynchronizer protocol', () => {
   it('dispatches elicitation-request to handler', () => {
     const onElicitationRequest = vi.fn()
     const sid = 's1'
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -300,7 +304,7 @@ describe('SessionSynchronizer protocol', () => {
   it('dispatches elicitation-resolved to handler', () => {
     const onElicitationResolved = vi.fn()
     const sid = 's1'
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -326,7 +330,7 @@ describe('SessionSynchronizer protocol', () => {
   it('dispatches dialog-request to handler', () => {
     const onDialogRequest = vi.fn()
     const sid = 's1'
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -353,7 +357,7 @@ describe('SessionSynchronizer protocol', () => {
     const onEditPrompt = vi.fn()
     const sid = 'd-edit'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -391,7 +395,7 @@ describe('SessionSynchronizer protocol', () => {
   it('updates context-usage', () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -418,7 +422,7 @@ describe('SessionSynchronizer protocol', () => {
   it('dispatches prompt-suggestion', () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -441,7 +445,7 @@ describe('SessionSynchronizer protocol', () => {
   it('dispatches tasks-snapshot', () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -465,7 +469,7 @@ describe('SessionSynchronizer protocol', () => {
   it('joins a chunked roster only after every baseline fragment arrives', () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -500,7 +504,7 @@ describe('SessionSynchronizer protocol', () => {
   it('dispatches message-consumed', () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -527,7 +531,7 @@ describe('SessionSynchronizer protocol', () => {
   it('dispatches messages-withdrawn (uuid eviction)', () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -556,7 +560,7 @@ describe('SessionSynchronizer protocol', () => {
   it('surfaces session-scope errors', () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -579,7 +583,7 @@ describe('SessionSynchronizer protocol', () => {
   it('ignores terminal-error frames — terminal control failures never reach the transcript error bar', () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -608,7 +612,7 @@ describe('SessionSynchronizer protocol', () => {
     // the ready state so the error becomes visible.
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -633,7 +637,7 @@ describe('SessionSynchronizer protocol', () => {
   it('clears error via ERROR dispatch', () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -662,7 +666,7 @@ describe('SessionSynchronizer protocol', () => {
     // timer firing) is a no-op because the reducer guards on `!liveTurn`.
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -717,7 +721,7 @@ describe('SessionSynchronizer protocol', () => {
   it('wipes transcript + state on a session-cleared frame and re-anchors the generation', async () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -760,7 +764,7 @@ describe('SessionSynchronizer protocol', () => {
     // otherwise the transcript shows an infinite skeleton.
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -791,7 +795,7 @@ describe('SessionSynchronizer protocol', () => {
   it('invokes onCleared on a session-cleared frame', () => {
     const onCleared = vi.fn()
     const sid = 's1'
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,
@@ -809,7 +813,7 @@ describe('SessionSynchronizer protocol', () => {
   // ── subscribe/unsubscribe lifecycle ──────────────────────────
 
   it('subscribes on start and unsubscribes on stop', () => {
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: 's1',
       store: getSessionStore('s1'),
       hub: fakeHub,
@@ -831,7 +835,7 @@ describe('SessionSynchronizer protocol', () => {
   })
 
   it('fetches the transcript tail page on start', async () => {
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: 's1',
       store: getSessionStore('s1'),
       hub: fakeHub,
@@ -852,7 +856,7 @@ describe('SessionSynchronizer protocol', () => {
   it('clears a stale channel error only when the server confirms the channel', () => {
     const sid = 's1'
     const store = getSessionStore(sid)
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store,
       hub: fakeHub,
@@ -882,7 +886,7 @@ describe('SessionSynchronizer protocol', () => {
     const sid = 's1'
     const handlersA: SessionSyncHandlers = { onRequest: vi.fn(), onResolved: vi.fn() }
     const handlersB: SessionSyncHandlers = { onRequest: vi.fn(), onResolved: vi.fn() }
-    const sync = new SessionSynchronizer({
+    const sync = newSync({
       sessionId: sid,
       store: getSessionStore(sid),
       hub: fakeHub,

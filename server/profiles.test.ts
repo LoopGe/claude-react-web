@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from './config.js'
 import {
-  coerceModelCapabilities, coerceProfileEntries, coerceProfiles, declarationsForModelList,
-  describeModelCapabilities, findProfile, maskToken,
+  coerceModelCapabilities, coerceProfileEntries, coerceProfiles, contextWindowsForModelList,
+  declarationsForModelList, describeModelCapabilities, findProfile, maskToken,
   normalizeModelList, profileDefaultModel, profileFromLegacyFields, resolveActiveProfile,
+  sameContextWindowMaps,
 } from './profiles.js'
 
 // coerceProfileEntries warns (never throws) on operator-facing config
@@ -340,5 +341,36 @@ describe('declarationsForModelList', () => {
   it('is frozen like the reader-side coercion', () => {
     const kept = declarationsForModelList(caps, ['m1'])
     expect(Object.isFrozen(kept)).toBe(true)
+  })
+})
+
+describe('contextWindowsForModelList', () => {
+  const windows = { m1: 1_000_000, m2: 128_000, ghost: 64_000 }
+
+  it('keeps only the ids the profile serves, in list order', () => {
+    expect(contextWindowsForModelList(windows, ['m2', 'm1'])).toEqual({
+      m2: 128_000,
+      m1: 1_000_000,
+    })
+  })
+  it('drops the field entirely when nothing survives', () => {
+    expect(contextWindowsForModelList(windows, ['other'])).toBeUndefined()
+    expect(contextWindowsForModelList(undefined, ['m1'])).toBeUndefined()
+  })
+  it('is frozen like the reader-side coercion', () => {
+    expect(Object.isFrozen(contextWindowsForModelList(windows, ['m1']))).toBe(true)
+  })
+})
+
+describe('sameContextWindowMaps', () => {
+  it('treats empty and absent as the same "no overrides" state', () => {
+    expect(sameContextWindowMaps(undefined, undefined)).toBe(true)
+    expect(sameContextWindowMaps({}, undefined)).toBe(true)
+  })
+  it('compares keys and token counts', () => {
+    expect(sameContextWindowMaps({ m1: 1_000_000 }, { m1: 1_000_000 })).toBe(true)
+    expect(sameContextWindowMaps({ m1: 1_000_000 }, { m1: 128_000 })).toBe(false)
+    expect(sameContextWindowMaps({ m1: 1_000_000 }, { m2: 1_000_000 })).toBe(false)
+    expect(sameContextWindowMaps({ m1: 1_000_000 }, undefined)).toBe(false)
   })
 })

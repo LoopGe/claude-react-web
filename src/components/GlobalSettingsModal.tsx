@@ -1772,6 +1772,7 @@ function AboutTab({
   selfUpdate?: boolean
 }) {
   const t = useT('settings')
+  const tRuntime = useT('runtime')
   const toast = useToast()
   // Error from the most recent in-app update attempt (POST /api/update),
   // shown inline below the Update button. Separate from the registry probe
@@ -1812,7 +1813,7 @@ function AboutTab({
     setUpdateError(null)
     try {
       const res = await onUpdate()
-      reportUpdateResult(toast, res)
+      reportUpdateResult(toast, res, tRuntime)
       // Refresh the update-info snapshot either way (no-op installs still
       // refresh `checkedAt` / `installed` overlays) — preserves the old
       // About-tab behaviour of re-probing after any performed install.

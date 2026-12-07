@@ -1,0 +1,14 @@
+// English-bound translators for pure-helper tests. The app default locale is
+// already 'en'; these pin the binding explicitly so a helper that now takes a
+// `t` keeps the same English assertions without mounting a provider.
+
+import { bindT, bindTPlural } from '../../shared/i18n/runtime'
+import type { TFunction } from '../i18n/useT'
+
+export const statusT = Object.assign(bindT('en', 'status'), {
+  plural: bindTPlural('en', 'status'),
+}) as TFunction<'status'>
+
+export const runtimeT = Object.assign(bindT('en', 'runtime'), {
+  plural: bindTPlural('en', 'runtime'),
+}) as TFunction<'runtime'>

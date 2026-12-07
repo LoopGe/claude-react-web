@@ -6,6 +6,10 @@ import type { TranscriptPageResponse } from '../../shared/transcript-page'
 import type { WsServerFrame } from '../ws-types'
 import { SessionSynchronizer } from './session-synchronizer'
 import type { SessionSyncHub } from './session-synchronizer'
+import { runtimeT } from '../test-utils/i18n'
+
+type SyncOptions = Omit<ConstructorParameters<typeof SessionSynchronizer>[0], 't'>
+const newSync = (options: SyncOptions) => new SessionSynchronizer({ ...options, t: runtimeT })
 
 type Listener = (frame: WsServerFrame) => void
 let listeners: Map<string, Set<Listener>>
@@ -71,7 +75,7 @@ function makeSync(id: string, store: SessionStore) {
     if (path.includes('/messages')) return script.tail
     throw new Error(`unexpected GET ${path}`)
   })
-  const sync = new SessionSynchronizer({
+  const sync = newSync({
     sessionId: id,
     store,
     hub: fakeHub,

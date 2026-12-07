@@ -25,6 +25,7 @@
 
 import { useEffect, useRef } from 'react'
 import { useToast } from './useToast'
+import { useT } from '../i18n/useT'
 import { isUpdateAppliedToDisk, isUpdateNagNeeded, type UpdateInfo } from '../../shared/update-info'
 
 export const NAG_DISMISS_STORAGE_KEY = 'claude-react-web:update-nag-dismissed-version'
@@ -84,6 +85,7 @@ export function useUpdateNag(
   onOpenDialog: (mode: UpdateNagMode) => void,
 ): void {
   const toast = useToast()
+  const t = useT('runtime')
   // The toast's action button fires long after the effect that registered it has
   // returned, so the opener is read at CLICK time — while the effect that pushes
   // the toast must not re-run (and re-push) just because the caller's inline
@@ -101,16 +103,16 @@ export function useUpdateNag(
   // long-running tab would accumulate one stale nag per release.
   const toastIdRef = useRef<string | null>(null)
 
-  // The three explicit choices. No onDismiss and no ✕ (hideDismiss): a bare
-  // close must not silently mean "skip forever" — that was the misleading
-  // part of the old single-action toast.
-  const nagActions = (mode: UpdateNagMode, value: string) => [
-    { label: 'Update', onClick: () => onOpenRef.current(mode) },
-    { label: 'Remind me later', onClick: () => { /* stateless by design */ } },
-    { label: 'Skip this version', onClick: () => writeNagDismiss(value) },
-  ]
-
   useEffect(() => {
+    // The three explicit choices. No onDismiss and no ✕ (hideDismiss): a bare
+    // close must not silently mean "skip forever" — that was the misleading
+    // part of the old single-action toast.
+    const nagActions = (mode: UpdateNagMode, value: string) => [
+      { label: t('update.accept'), onClick: () => onOpenRef.current(mode) },
+      { label: t('update.remindLater'), onClick: () => { /* stateless by design */ } },
+      { label: t('update.skipVersion'), onClick: () => writeNagDismiss(value) },
+    ]
+
     const withdraw = () => {
       if (toastIdRef.current !== null) {
         toast.dismiss(toastIdRef.current)
@@ -131,8 +133,11 @@ export function useUpdateNag(
       if (readNagDismiss() === value) return
       withdraw() // replace any older offer instead of stacking
       toastedRef.current = value
-      toastIdRef.current = toast.show('info', `${info.current} → ${info.latest} — see what changed`, {
-        title: 'New version available',
+      toastIdRef.current = toast.show('info', t('update.availableMessage', {
+        current: info.current ?? '',
+        latest: info.latest,
+      }), {
+        title: t('update.availableTitle'),
         durationMs: 0, // sticky — the only proactive surface now that the banner is gone
         hideDismiss: true,
         actions: nagActions('update', value),
@@ -149,9 +154,9 @@ export function useUpdateNag(
       const message =
         typeof info.deprecated === 'string'
           ? info.deprecated
-          : 'This version has been deprecated by the maintainer.'
+          : t('update.deprecatedMessage')
       toastIdRef.current = toast.show('info', message, {
-        title: `Version ${info.current} is deprecated`,
+        title: t('update.deprecatedTitle', { current: info.current ?? '' }),
         durationMs: 0,
         hideDismiss: true,
         actions: nagActions('deprecation', value),
@@ -162,5 +167,5 @@ export function useUpdateNag(
     // No branch applies (disabled, update on disk, nothing offered): a live
     // offer from an earlier snapshot is now stale — withdraw it.
     withdraw()
-  }, [info, toast])
+  }, [info, toast, t])
 }

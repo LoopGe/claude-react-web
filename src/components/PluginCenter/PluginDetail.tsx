@@ -10,6 +10,7 @@ import { Switch } from '../Switch'
 import { IconAlertTriangle, IconChevronLeft, IconLayers } from '../icons/ToolIcons'
 import { sourceLabel } from './plugin-labels'
 import { useLocalizedText } from '../../i18n/localizedText'
+import { useT } from '../../i18n/useT'
 import type { ToolServersState } from './tool-server-diagnostics'
 import { ToolServersSection } from './ToolServersSection'
 
@@ -31,9 +32,10 @@ export function PluginDetail({
   onRequestRemove: () => void
 }) {
   const text = useLocalizedText()
+  const tStatus = useT('status')
   const name = text(plugin.name) ?? plugin.id
   const bundled = plugin.bundled === true
-  const status = getAppPluginRowStatus(plugin)
+  const status = getAppPluginRowStatus(plugin, tStatus)
   const toggleLabel = plugin.enabled ? `Disable ${name}` : `Enable ${name}`
   const [modelList, setModelList] = useState<string[]>([])
 
@@ -368,13 +370,14 @@ function ConfigInput({ prop, value, onChange, modelList }: {
 }
 
 function SourceSection({ plugin }: { plugin: AppPluginClientInfo }) {
-  const status = getAppPluginRowStatus(plugin)
+  const tStatus = useT('status')
+  const status = getAppPluginRowStatus(plugin, tStatus)
   return (
     <Section title="Source">
       <dl className="plugin-detail-source">
         <div><dt>ID</dt><dd><code>{plugin.id}</code></dd></div>
         <div><dt>Version</dt><dd>v{plugin.version}</dd></div>
-        <div><dt>Source</dt><dd>{sourceLabel(plugin.sourceMode)}</dd></div>
+        <div><dt>Source</dt><dd>{sourceLabel(plugin.sourceMode, tStatus)}</dd></div>
         {plugin.publisher && <div><dt>Publisher</dt><dd>{plugin.publisher}</dd></div>}
         {plugin.license && <div><dt>License</dt><dd>{plugin.license}</dd></div>}
         <div>

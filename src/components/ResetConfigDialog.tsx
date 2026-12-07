@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
+import type { RuntimeKey } from '../../shared/i18n/dictionaries/en/runtime'
 import { useResetConfig } from '../hooks/useResetConfig'
 import { IconX } from './icons/ToolIcons'
 import { SERVER_RESET_ITEMS, DANGER_ITEMS, type ServerResetItem, type BrowserDataItem } from '../../shared/reset'
@@ -7,20 +9,20 @@ import { Overlay } from './Overlay'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 
 const BROWSER_CHILDREN: BrowserDataItem[] = ['input-history', 'drafts', 'appearance']
-const SERVER_LABELS: Record<ServerResetItem, string> = {
-  'app-settings': 'App settings (reset to defaults; keeps connection)',
-  'mcp-configs': 'MCP server configurations',
-  'marketplaces': 'Marketplaces & enabled plugins',
-  'snippets': 'Composer snippets',
-  'ui-state': 'Session groups & sidebar order',
-  'logs': 'Persisted log files (clears all; today reopens empty)',
-  'credentials': 'Connection credentials (authToken, baseUrl, access token)',
-  'sessions': 'All sessions & transcript caches',
+const SERVER_LABELS: Record<ServerResetItem, RuntimeKey> = {
+  'app-settings': 'reset.item.appSettings',
+  'mcp-configs': 'reset.item.mcpConfigs',
+  'marketplaces': 'reset.item.marketplaces',
+  'snippets': 'reset.item.snippets',
+  'ui-state': 'reset.item.uiState',
+  'logs': 'reset.item.logs',
+  'credentials': 'reset.item.credentials',
+  'sessions': 'reset.item.sessions',
 }
-const BROWSER_LABELS: Record<BrowserDataItem, string> = {
-  'input-history': 'Input history',
-  'drafts': 'Composer drafts',
-  'appearance': 'Theme, layout & recent picks',
+const BROWSER_LABELS: Record<BrowserDataItem, RuntimeKey> = {
+  'input-history': 'reset.item.inputHistory',
+  'drafts': 'reset.item.drafts',
+  'appearance': 'reset.item.appearance',
 }
 
 interface Props { open: boolean; onClose: () => void }
@@ -30,6 +32,7 @@ export function ResetConfigDialog({ open, onClose }: Props) {
   // can't fire after the dialog (or a test environment) is torn down.
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const toast = useToast()
+  const tRuntime = useT('runtime')
   const { reset, clearing } = useResetConfig()
 
   const [server, setServer] = useState<Set<ServerResetItem>>(new Set())
@@ -83,13 +86,23 @@ export function ResetConfigDialog({ open, onClose }: Props) {
         // server items failed and retry/adjust. Reloading would destroy this
         // toast within 400ms — and for `credentials` a silent failure is a
         // safety gap on shared machines. Browser-side items already ran.
+        const labelOf = (key: string) => {
+          const mapKey = SERVER_LABELS[key as ServerResetItem]
+          return mapKey ? tRuntime(mapKey) : key
+        }
         const detail = failed
-          .map(([k, r]) => `${SERVER_LABELS[k as ServerResetItem] ?? k}: ${(r as { error?: string }).error ?? 'failed'}`)
+          .map(([k, r]) => `${labelOf(k)}: ${(r as { error?: string }).error ?? 'failed'}`)
           .join('; ')
-        toast.error(`Cleared ${okCount}; ${failed.length} failed — ${detail}`)
+        toast.error(
+          tRuntime('reset.clearedWithFailures', {
+            ok: okCount,
+            failed: failed.length,
+            detail,
+          }),
+        )
         return
       }
-      toast.success(`Cleared ${okCount} item(s)`)
+      toast.success(tRuntime.plural('reset.cleared', okCount, { count: okCount }))
       onClose()
       if (reloadTimer.current !== null) clearTimeout(reloadTimer.current)
       reloadTimer.current = setTimeout(() => location.reload(), 400)
@@ -98,14 +111,14 @@ export function ResetConfigDialog({ open, onClose }: Props) {
       // already reset `clearing`; browser-side items were NOT cleared (they
       // run only after a successful POST). Keep the dialog open so the user
       // can retry/adjust — do not reload, since server state is uncertain.
-      toast.error(`Reset failed: ${(e as Error).message}`)
+      toast.error(tRuntime('reset.failed', { message: (e as Error).message }))
     }
   }
 
   const renderServer = (it: ServerResetItem) => (
     <label key={it} className="reset-row">
       <input type="checkbox" checked={server.has(it)} onChange={() => toggleServer(it)} />
-      <span>{SERVER_LABELS[it]}</span>
+      <span>{tRuntime(SERVER_LABELS[it])}</span>
     </label>
   )
   const normalServer = (SERVER_RESET_ITEMS.filter((it) => !(DANGER_ITEMS as readonly string[]).includes(it)) as ServerResetItem[])
@@ -129,7 +142,7 @@ export function ResetConfigDialog({ open, onClose }: Props) {
             </label>
             <div className="reset-sub">
               {BROWSER_CHILDREN.map((c) => (
-                <label key={c} className="reset-row"><input type="checkbox" checked={browser.has(c)} onChange={() => toggleBrowser(c)} /><span>{BROWSER_LABELS[c]}</span></label>
+                <label key={c} className="reset-row"><input type="checkbox" checked={browser.has(c)} onChange={() => toggleBrowser(c)} /><span>{tRuntime(BROWSER_LABELS[c])}</span></label>
               ))}
             </div>
           </div>
