@@ -263,6 +263,29 @@ export const empty = { message: 'No results', body: 'Try another search', text: 
     expect(result.out).toContain('components must use useT')
   })
 
+  it('rejects the ambient translator outside the above-provider boundary', () => {
+    const { root, baseline } = fixture(
+      {
+        'components/Cheat.tsx': `import { tt } from '../i18n/ambient'\nexport const C = () => <p>{tt('common', 'crash.title')}</p>\n`,
+      },
+      { total: 0, files: {} },
+    )
+    const result = run(['--root', root, '--baseline', baseline])
+    expect(result.status).toBe(1)
+    expect(result.out).toContain('../i18n/ambient')
+    expect(result.out).toContain('only for surfaces above LocaleProvider')
+  })
+
+  it('allows the root crash boundary to use the ambient translator', () => {
+    const { root, baseline } = fixture(
+      {
+        'error-capture-boundary.tsx': `import { tt } from './i18n/ambient'\nexport const C = () => <p>{tt('common', 'crash.title')}</p>\n`,
+      },
+      { total: 0, files: {} },
+    )
+    expect(run(['--root', root, '--baseline', baseline]).status).toBe(0)
+  })
+
   it('applies the dictionary-import rule to .ts modules too', () => {
     const { root, baseline } = fixture(
       {

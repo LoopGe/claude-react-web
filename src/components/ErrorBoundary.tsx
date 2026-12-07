@@ -4,6 +4,7 @@
 // changes (e.g. session switch).
 
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { useT } from '../i18n/useT'
 
 interface Props {
   children: ReactNode
@@ -56,45 +57,56 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.error) {
       if (this.props.fallback) return this.props.fallback
       return (
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          height: '100%',
-          padding: 32,
-          textAlign: 'center',
-          gap: 12,
-          color: 'var(--fg)',
-          background: 'var(--bg)',
-        }}>
-          <h2 style={{ margin: 0 }}>Something went wrong</h2>
-          <p style={{ color: 'var(--fg-muted)', maxWidth: 480 }}>
-            A rendering error occurred. This is likely a bug. Try switching
-            sessions or reloading the page.
-          </p>
-          <pre className="os-hidden" style={{
-            textAlign: 'left',
-            background: 'var(--bg-elev-2)',
-            padding: 12,
-            borderRadius: 'var(--radius-sm)',
-            color: 'var(--danger-text)',
-            fontSize: 'var(--fs-sm)',
-            maxWidth: '100%',
-            overflow: 'auto',
-            whiteSpace: 'pre-wrap',
-          }}>
-            {this.state.error.message}
-          </pre>
-          <button
-            className="btn btn-primary"
-            onClick={() => this.setState({ error: null })}
-          >
-            Try again
-          </button>
-        </div>
+        <DefaultErrorFallback
+          error={this.state.error}
+          onRetry={() => this.setState({ error: null })}
+        />
       )
     }
     return this.props.children
   }
+}
+
+/** Class components cannot call hooks; this child is always rendered inside
+ *  LocaleProvider (App's subtree), so the fallback follows a live switch. */
+function DefaultErrorFallback({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  const t = useT('common')
+  return (
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      height: '100%',
+      padding: 32,
+      textAlign: 'center',
+      gap: 12,
+      color: 'var(--fg)',
+      background: 'var(--bg)',
+    }}>
+      <h2 style={{ margin: 0 }}>{t('crash.title')}</h2>
+      <p style={{ color: 'var(--fg-muted)', maxWidth: 480 }}>
+        {t('errorBoundary.body')}
+      </p>
+      <pre className="os-hidden" style={{
+        textAlign: 'left',
+        background: 'var(--bg-elev-2)',
+        padding: 12,
+        borderRadius: 'var(--radius-sm)',
+        color: 'var(--danger-text)',
+        fontSize: 'var(--fs-sm)',
+        maxWidth: '100%',
+        overflow: 'auto',
+        whiteSpace: 'pre-wrap',
+      }}>
+        {error.message}
+      </pre>
+      <button
+        className="btn btn-primary"
+        onClick={onRetry}
+      >
+        {t('errorBoundary.retry')}
+      </button>
+    </div>
+  )
 }

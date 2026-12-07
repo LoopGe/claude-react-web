@@ -506,6 +506,7 @@ export const ChatPanel = memo(function ChatPanel({
   const toast = useToast()
   const tRuntime = useT('runtime')
   const tStatus = useT('status')
+  const tCommon = useT('common')
   // Options for the model picker. We only start fetching when the user
   // opens the picker — no need to ping /sessions/:id/models + /config for
   // every panel that happens to be open. The hook keeps recents from
@@ -838,7 +839,7 @@ export const ChatPanel = memo(function ChatPanel({
       )}
       {/* Permission-mode control. Doubles as the at-a-glance cue and the
           switch control — clicking opens the mode menu. */}
-      <HoverHint label={`Permission mode: ${permissionModeLabel(permMode)} · click to change`} side="top">
+      <HoverHint label={tCommon('permissionMode.chipHint', { mode: permissionModeLabel(permMode, tCommon) })} side="top">
         <span
           className="chat-panel-mode-badge-wrap"
           onMouseDown={(e) => e.stopPropagation()}
@@ -857,7 +858,7 @@ export const ChatPanel = memo(function ChatPanel({
             key={`mode-${permMode}`}
             className={`btn btn-icon chat-panel-mode-badge mode-${permMode}${modeTransitionFrom != null ? ' mode-slide-in' : ''}`}
             disabled={chipsDisabled}
-            aria-label={`Permission mode: ${permissionModeLabel(permMode)} · click to change`}
+            aria-label={tCommon('permissionMode.chipHint', { mode: permissionModeLabel(permMode, tCommon) })}
             onAnimationEnd={() => setModeTransitionFrom(null)}
             onClick={(e) => {
               e.stopPropagation()
@@ -1016,6 +1017,7 @@ export const ChatPanel = memo(function ChatPanel({
     personaVisible,
     refreshAgentDefs,
     session,
+    tCommon,
     thinkingLabel,
     thinkingMenu,
     thinkingVisible,
@@ -1154,8 +1156,8 @@ export const ChatPanel = memo(function ChatPanel({
               placement="above"
               onClose={() => setPermMenu(null)}
               items={PERMISSION_PRESETS.map((preset) => ({
-                label: preset.label,
-                description: preset.description,
+                label: tCommon(preset.labelKey),
+                description: tCommon(preset.descriptionKey),
                 icon: <PermissionModeIcon mode={preset.mode} size={18} />,
                 checked: presetForMode(session.permissionMode) === preset.id,
                 onClick: () => commitPermissionMode(preset.id),

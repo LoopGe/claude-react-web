@@ -29,6 +29,19 @@ export const en = {
   'state.loading': 'Loading…',
   'state.failed': 'Failed',
 
+  // App-level crash fallbacks. The root boundary sits above LocaleProvider,
+  // so it reads these through the ambient `tt()`; the in-app panel boundary
+  // resolves them with `useT('common')`.
+  'crash.title': 'Something went wrong',
+  'crash.detailPrefix': 'The app hit an unexpected error. The details below are also in the console and',
+  'crash.detailSuffix': '.',
+  'crash.reload': 'Reload',
+  'crash.copyError': 'Copy error',
+  'crash.copied': 'Copied',
+  'crash.copyFailed': 'Copy failed',
+  'errorBoundary.body': 'A rendering error occurred. This is likely a bug. Try switching sessions or reloading the page.',
+  'errorBoundary.retry': 'Try again',
+
   'toast.notifications': 'Notifications',
 
   // Titlebar ☰ trigger and the menu's own labels. Every entry in
@@ -123,6 +136,18 @@ export const en = {
 
   'state.on': 'ON',
   'state.off': 'OFF',
+
+  // Permission mode presets. `shared/permission-modes.ts` spells the same
+  // keys out as a local union; every render site resolves them through `useT`
+  // instead of printing the shared English fallback.
+  'permissionMode.ask.label': 'Always ask',
+  'permissionMode.ask.description': 'Confirm each tool call that needs permission before it runs.',
+  'permissionMode.auto.label': 'Ask when needed',
+  'permissionMode.auto.description': 'Only risky actions ask for confirmation. Safe edits and reads run automatically.',
+  'permissionMode.bypass.label': 'Allow everything',
+  'permissionMode.bypass.description': 'Unrestricted internet access and edits to any file on this computer.',
+  'permissionMode.label': 'Permission mode: {mode}',
+  'permissionMode.chipHint': 'Permission mode: {mode} · click to change',
 
   'skill.previewAria': 'Skill preview: {name}',
   'skill.invalid': 'invalid',

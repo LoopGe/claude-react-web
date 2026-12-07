@@ -12,6 +12,7 @@
 
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import { configureI18n } from '../shared/i18n/runtime'
 import { getLastCrash, clearLastCrash, recordCrash, installGlobalErrorCapture } from './error-capture'
 import { RootErrorBoundary } from './error-capture-boundary'
 
@@ -23,6 +24,7 @@ describe('error-capture', () => {
   afterEach(() => {
     clearLastCrash()
     cleanup()
+    configureI18n('en')
     vi.restoreAllMocks()
   })
 
@@ -39,6 +41,19 @@ describe('error-capture', () => {
     expect(crash?.kind).toBe('render')
     expect(crash?.message).toBe('boom')
     expect(crash?.componentStack).toContain('Boom')
+    err.mockRestore()
+  })
+
+  it('renders the crash card in the ambient locale (root boundary sits above the provider)', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    configureI18n('zh')
+    render(
+      <RootErrorBoundary>
+        <Boom />
+      </RootErrorBoundary>,
+    )
+    expect(screen.getByText('出了点问题')).toBeTruthy()
+    expect(screen.getByText('重新加载')).toBeTruthy()
     err.mockRestore()
   })
 

@@ -9,6 +9,7 @@ import {
   presetForMode,
 } from '../../../shared/permission-modes'
 import { api } from '../../hooks/useApi'
+import { useT } from '../../i18n/useT'
 import type { StoredAgentDefinition } from '../../types'
 import { formatError } from '../../utils/format-error'
 import { validateSessionHooksConfig } from '../../../shared/hooks'
@@ -238,6 +239,7 @@ export interface AgentDefinitionFormProps {
 }
 
 export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinitionFormProps) {
+  const t = useT('common')
   const editing = initial !== undefined
   const [form, setForm] = useState<FormState>(() => (initial ? fromDef(initial) : emptyForm()))
   const [error, setError] = useState<string | null>(null)
@@ -358,7 +360,7 @@ export function AgentDefinitionForm({ initial, onSaved, onCancel }: AgentDefinit
           <select value={form.permissionMode} onChange={(e) => set('permissionMode', e.target.value)}>
             <option value="">Default (inherit)</option>
             {PERMISSION_PRESETS.map((preset) => (
-              <option key={preset.id} value={preset.mode}>{preset.label}</option>
+              <option key={preset.id} value={preset.mode}>{t(preset.labelKey)}</option>
             ))}
           </select>
         </label>

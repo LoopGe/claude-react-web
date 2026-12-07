@@ -45,7 +45,9 @@
 //
 // One structural rule rides along: a component may not import the dictionary
 // tables directly. Rendering must go through `useT` so a key cannot skip the
-// active-locale binding and pin itself to English.
+// active-locale binding and pin itself to English. The ambient translator
+// (`i18n/ambient`) is the single documented exception, for React surfaces
+// above LocaleProvider; only `error-capture-boundary.tsx` may import it.
 //
 // Usage:
 //   node scripts/verify-i18n-copy.mjs                  check against the baseline
@@ -157,6 +159,11 @@ const SKIP_PATH = [
 ]
 
 const DICTIONARY_IMPORT = /from ['"][^'"]*shared\/i18n\/(dictionaries|runtime)['"]/
+
+/** The ambient translator bypasses React context by design; only a surface
+ *  that renders ABOVE LocaleProvider may use it. */
+const AMBIENT_IMPORT = /(?:^|\/)i18n\/ambient(?:\.js)?$/
+const AMBIENT_IMPORT_ALLOWED = new Set(['error-capture-boundary.tsx'])
 
 const scriptKindOf = (fileName) => (fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
 
@@ -349,9 +356,12 @@ export function findDirectDictionaryImports(source, fileName = 'file.tsx') {
   const found = []
   const visit = (node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      if (DICTIONARY_IMPORT.test(`from '${node.moduleSpecifier.text}'`)) {
+      const specifier = node.moduleSpecifier.text
+      const dictionary = DICTIONARY_IMPORT.test(`from '${specifier}'`)
+      const ambient = AMBIENT_IMPORT.test(specifier) && !AMBIENT_IMPORT_ALLOWED.has(fileName)
+      if (dictionary || ambient) {
         const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1
-        found.push({ line, text: node.moduleSpecifier.text, kind: 'dictionary-import' })
+        found.push({ line, text: specifier, kind: dictionary ? 'dictionary-import' : 'ambient-import' })
       }
     }
     ts.forEachChild(node, visit)
@@ -493,7 +503,13 @@ function main(argv) {
 
 function formatDictionaryImports(entries) {
   const lines = ['', "  components must use useT('<ns>') instead of importing dictionaries:"]
-  for (const entry of entries) lines.push(`    ${entry.file}:${entry.line}  ${entry.text}`)
+  for (const entry of entries) {
+    const hint =
+      entry.kind === 'ambient-import'
+        ? '  (ambient translation is only for surfaces above LocaleProvider)'
+        : ''
+    lines.push(`    ${entry.file}:${entry.line}  ${entry.text}${hint}`)
+  }
   return `${lines.join('\n')}\n`
 }
 

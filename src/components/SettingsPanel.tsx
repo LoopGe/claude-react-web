@@ -1172,7 +1172,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           >
             {PERMISSION_PRESETS.map((preset) => (
               <option key={preset.id} value={preset.mode}>
-                {preset.label}
+                {t(preset.labelKey)}
               </option>
             ))}
           </select>

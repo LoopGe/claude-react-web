@@ -87,9 +87,10 @@ Two new namespaces, and one binding rule:
 - `notificationTooltip` and `reportUpdateResult` gained a translator argument;
   all callers were updated (`App`, `SetupPage`, `GlobalSettingsModal`,
   `UpdateDialog`).
-- Still open for later batches: GitPanel's child-section action labels,
-  permission-mode preset labels, `SubagentCard` status descriptions, the
-  crash screen, and the desktop updater's native dialogs.
+- Still open for later batches: `SubagentCard` status descriptions and the
+  desktop updater's native dialogs. GitPanel's child-section labels moved with
+  the plugin (see the git-panel note); permission presets and the crash screens
+  are done in the addendum below.
 - Verification: 599 targeted component/hook/util tests, dictionary parity
   (15 cases), `npm run typecheck` (5 configs), `eslint` on all changed files
   (only the two pre-existing warning families remain), and
@@ -123,6 +124,28 @@ fully dictionary-backed.
 
 Verification: 319 targeted tests across the affected hooks/utils/components,
 dictionary parity, `npm run typecheck`, `eslint`, and `verify:i18n-copy` at the
-new baseline. Still open: crash-screen copy, GitPanel child-section action
-labels, permission-mode preset labels, `SubagentCard` descriptions and the
-desktop updater dialogs.
+new baseline. Still open at the time: crash-screen copy, GitPanel child-section
+action labels, permission-mode preset labels, `SubagentCard` descriptions and
+the desktop updater dialogs.
+
+## Addendum: permission presets and crash screens
+
+The two gate blind spots from that list are closed.
+
+- **Permission presets.** `shared/permission-modes.ts` carries a `labelKey` /
+  `descriptionKey` per preset (`permissionMode.*` in `common`) instead of
+  English fallback fields, so the dictionary is the only copy source. The
+  render sites — ChatPanel's chip/menu, NewSessionDialog, SettingsPanel,
+  AgentDefinitionForm, SessionCard, SessionHoverContent — resolve the keys
+  through their bound `t`. `permissionModeLabel` / `permissionPresetDescription`
+  now take a translator, matching the pure-helper convention; a zh-bound test
+  pins the resolution.
+- **Crash screens.** The in-app `ErrorBoundary` fallback became a functional
+  child so it can use `useT('common')`. The root boundary sits ABOVE
+  LocaleProvider and cannot read the context, so it uses the ambient `tt()`
+  through `src/i18n/ambient.ts` — the one sanctioned seam, allowlisted by
+  `verify-i18n-copy`; every other component still has to use `useT`. The
+  crash card's diagnostics (`componentStack:` / `stack:` and the
+  `window.__crwLastError` identifier) stay untranslated on purpose.
+- Baseline: 1951 / 165 → 1935 / 164. The diff also absorbed two unrelated
+  two-string reductions already present in the tree.

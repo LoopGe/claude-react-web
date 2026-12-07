@@ -61,7 +61,7 @@ export function SessionHoverContent({
       </div>
       <div>
         {tStatus('session.hover.permissionModeLabel')}:{' '}
-        <HoverValue>{permissionModeLabel(session.permissionMode ?? 'default')}</HoverValue>
+        <HoverValue>{permissionModeLabel(session.permissionMode ?? 'default', tStatus)}</HoverValue>
       </div>
       {pending > 0 && (
         <div>

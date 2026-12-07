@@ -2,14 +2,17 @@ import { describe, it, expect } from 'vitest'
 import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import {
-  PERMISSION_MODE_LABELS,
   PERMISSION_MODE_SHORT_LABELS,
   PermissionModeIcon,
   permissionModeLabel,
   permissionModeShortLabel,
   permissionPresetDescription,
 } from './permission-mode-display'
+import { bindT } from '../../shared/i18n/runtime'
+import { commonT } from '../test-utils/i18n'
 import type { PermissionMode } from '../types'
+
+const zhT = bindT('zh', 'common')
 
 function svgHtml(ui: ReactElement): string {
   const { container } = render(ui)
@@ -18,12 +21,17 @@ function svgHtml(ui: ReactElement): string {
 
 describe('permission-mode-display', () => {
   it('labels only the three presets, projecting legacy modes onto them', () => {
-    expect(PERMISSION_MODE_LABELS.default).toBe('Always ask')
-    expect(PERMISSION_MODE_LABELS.auto).toBe('Ask when needed')
-    expect(PERMISSION_MODE_LABELS.bypassPermissions).toBe('Allow everything')
-    expect(PERMISSION_MODE_LABELS.acceptEdits).toBe('Ask when needed')
-    expect(PERMISSION_MODE_LABELS.dontAsk).toBe('Always ask')
-    expect(Object.values(PERMISSION_MODE_LABELS)).not.toContain('Lockdown')
+    expect(permissionModeLabel('default', commonT)).toBe('Always ask')
+    expect(permissionModeLabel('auto', commonT)).toBe('Ask when needed')
+    expect(permissionModeLabel('bypassPermissions', commonT)).toBe('Allow everything')
+    expect(permissionModeLabel('acceptEdits', commonT)).toBe('Ask when needed')
+    expect(permissionModeLabel('dontAsk', commonT)).toBe('Always ask')
+  })
+
+  it('resolves preset copy from the active locale, not a baked English map', () => {
+    expect(permissionModeLabel('default', zhT)).toBe('总是询问')
+    expect(permissionModeLabel('bypassPermissions', zhT)).toBe('允许一切')
+    expect(permissionPresetDescription('default', zhT)).toBe('每次需要授权的工具调用都先确认。')
   })
 
   it('exposes short labels that are the preset ids, not raw SDK enums', () => {
@@ -51,8 +59,8 @@ describe('permission-mode-display', () => {
   })
 
   it('permissionModeLabel falls back to the Ask label for missing, raw for unknown', () => {
-    expect(permissionModeLabel(undefined)).toBe('Always ask')
-    expect(permissionModeLabel('nope' as PermissionMode)).toBe('nope')
+    expect(permissionModeLabel(undefined, commonT)).toBe('Always ask')
+    expect(permissionModeLabel('nope' as PermissionMode, commonT)).toBe('nope')
   })
 
   it('permissionModeShortLabel falls back to the raw mode rather than rendering empty', () => {
@@ -61,9 +69,9 @@ describe('permission-mode-display', () => {
   })
 
   it('describes the consequence of the projected preset', () => {
-    expect(permissionPresetDescription('default')).toMatch(/Confirm each tool call/)
-    expect(permissionPresetDescription('acceptEdits')).toMatch(/Only risky actions/)
-    expect(permissionPresetDescription('dontAsk')).toMatch(/Confirm each tool call/)
-    expect(permissionPresetDescription('bypassPermissions')).toMatch(/Unrestricted internet access/)
+    expect(permissionPresetDescription('default', commonT)).toMatch(/Confirm each tool call/)
+    expect(permissionPresetDescription('acceptEdits', commonT)).toMatch(/Only risky actions/)
+    expect(permissionPresetDescription('dontAsk', commonT)).toMatch(/Confirm each tool call/)
+    expect(permissionPresetDescription('bypassPermissions', commonT)).toMatch(/Unrestricted internet access/)
   })
 })

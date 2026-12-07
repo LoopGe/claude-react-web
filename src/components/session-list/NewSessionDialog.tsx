@@ -74,6 +74,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   // dialog's ids document-unique even if it ever mounts more than once.
   const uid = useId()
   const tRuntime = useT('runtime')
+  const tCommon = useT('common')
   // Declared before `cwd` so its lazy initializer can prefer the most recent
   // project: the last-used directory is the dialog's de facto default, with
   // the drag-and-drop prefill and the server-provided defaults.cwd as
@@ -295,13 +296,13 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     () =>
       PERMISSION_PRESETS.map((preset) => ({
         key: preset.id,
-        label: preset.label,
-        sub: permissionPresetDescription(preset.mode),
+        label: tCommon(preset.labelKey),
+        sub: permissionPresetDescription(preset.mode, tCommon),
         icon: <PermissionModeIcon mode={preset.mode} size={18} />,
         selected: preset.id === presetForMode(permissionMode),
         onSelect: () => setPermissionMode(canonicalModeForPreset(preset.id)),
       })),
-    [permissionMode],
+    [permissionMode, tCommon],
   )
 
   const groupOptions: FieldPickerOption[] = useMemo(() => {
@@ -731,7 +732,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
               <label htmlFor={uid + '-permission-mode'}>Permission mode</label>
               <FieldPicker
                 id={uid + '-permission-mode'}
-                label={permissionModeLabel(permissionMode)}
+                label={permissionModeLabel(permissionMode, tCommon)}
                 icon={<PermissionModeIcon mode={permissionMode} size={14} />}
                 menuLabel="Permission modes"
                 searchable={false}

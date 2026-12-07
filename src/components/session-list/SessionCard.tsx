@@ -268,7 +268,7 @@ export const SessionCard = memo(function SessionCard({
             )}
             <span
               className={`session-item-mode-badge mode-${permissionMode}`}
-              aria-label={`Permission mode: ${permissionModeLabel(permissionMode)}`}
+              aria-label={tStatus('permissionMode.label', { mode: permissionModeLabel(permissionMode, tStatus) })}
             >
               <PermissionModeIcon mode={permissionMode} size={12} />
             </span>

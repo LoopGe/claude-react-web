@@ -6,6 +6,7 @@
  */
 
 import { Component, useState, type CSSProperties, type ErrorInfo, type ReactNode } from 'react'
+import { tt } from './i18n/ambient'
 import { writeClipboard } from './hooks/useCopy'
 import { crashFrom, recordCrash, type CrashRecord } from './error-capture'
 
@@ -61,6 +62,8 @@ function CrashScreen({ crash, onReload }: { crash: CrashRecord; onReload: () => 
   // last thing that renders when the app is already broken, so it stays free of
   // context subscriptions and timers. It also needs no toast host — there is
   // none above ToastProvider, which RootErrorBoundary deliberately sits outside.
+  // For the same reason the copy comes from the ambient `tt()`: this boundary
+  // sits ABOVE LocaleProvider, so there is no locale context to read.
   const [copyState, setCopyState] = useState<'idle' | 'done' | 'failed'>('idle')
   const copyReport = async () => {
     // Serialise the fields the card renders, plus whatever the thrown value
@@ -125,12 +128,13 @@ function CrashScreen({ crash, onReload }: { crash: CrashRecord; onReload: () => 
               fontFamily: 'var(--font-head, var(--sans))',
             }}
           >
-            Something went wrong
+            {tt('common', 'crash.title')}
           </h2>
         </div>
         <p style={{ margin: '0 0 12px', color: 'var(--fg-muted)', fontSize: 'var(--fs-sm)' }}>
-          The app hit an unexpected error. The details below are also in the console and{' '}
-          <code style={{ fontFamily: 'var(--mono)', fontSize: 'var(--fs-xs)' }}>window.__crwLastError</code>.
+          {tt('common', 'crash.detailPrefix')}{' '}
+          <code style={{ fontFamily: 'var(--mono)', fontSize: 'var(--fs-xs)' }}>window.__crwLastError</code>
+          {tt('common', 'crash.detailSuffix')}
         </p>
         <pre
           style={{
@@ -154,10 +158,13 @@ function CrashScreen({ crash, onReload }: { crash: CrashRecord; onReload: () => 
         </pre>
         <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
           <button type="button" onClick={onReload} style={btnStyle}>
-            Reload
+            {tt('common', 'crash.reload')}
           </button>
           <button type="button" onClick={copyReport} style={btnStyle}>
-            {copyState === 'done' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy error'}
+            {tt(
+              'common',
+              copyState === 'done' ? 'crash.copied' : copyState === 'failed' ? 'crash.copyFailed' : 'crash.copyError',
+            )}
           </button>
         </div>
       </div>

@@ -30,31 +30,45 @@ export type SdkAgentPermissionMode = (typeof SDK_PERMISSION_MODES)[number]
  *  vocabulary: Ask / Auto / Bypass, ordered from least to most permissive. */
 export type PermissionPresetId = 'ask' | 'auto' | 'bypass'
 
+/** Dictionary keys for the preset label/description, spelled out here so
+ *  `shared/` keeps no dependency on the dictionary tables. The `useT` call
+ *  sites type-check this union against `common`, so the two lists cannot drift
+ *  silently. */
+export type PermissionPresetTextKey =
+  | 'permissionMode.ask.label'
+  | 'permissionMode.ask.description'
+  | 'permissionMode.auto.label'
+  | 'permissionMode.auto.description'
+  | 'permissionMode.bypass.label'
+  | 'permissionMode.bypass.description'
+
 export interface PermissionPreset {
   id: PermissionPresetId
   mode: SdkAgentPermissionMode
-  label: string
-  description: string
+  /** Dictionary key in `common`. */
+  labelKey: PermissionPresetTextKey
+  /** Dictionary key in `common`. */
+  descriptionKey: PermissionPresetTextKey
 }
 
 export const PERMISSION_PRESETS: readonly PermissionPreset[] = [
   {
     id: 'ask',
     mode: 'default',
-    label: 'Always ask',
-    description: 'Confirm each tool call that needs permission before it runs.',
+    labelKey: 'permissionMode.ask.label',
+    descriptionKey: 'permissionMode.ask.description',
   },
   {
     id: 'auto',
     mode: 'auto',
-    label: 'Ask when needed',
-    description: 'Only risky actions ask for confirmation. Safe edits and reads run automatically.',
+    labelKey: 'permissionMode.auto.label',
+    descriptionKey: 'permissionMode.auto.description',
   },
   {
     id: 'bypass',
     mode: 'bypassPermissions',
-    label: 'Allow everything',
-    description: 'Unrestricted internet access and edits to any file on this computer.',
+    labelKey: 'permissionMode.bypass.label',
+    descriptionKey: 'permissionMode.bypass.description',
   },
 ] as const satisfies readonly PermissionPreset[]
 

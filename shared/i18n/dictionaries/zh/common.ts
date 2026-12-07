@@ -15,6 +15,16 @@ export const zh = {
   'state.loading': '加载中…',
   'state.failed': '失败',
 
+  'crash.title': '出了点问题',
+  'crash.detailPrefix': '应用遇到了意外错误。下面的详细信息也已记录在控制台和',
+  'crash.detailSuffix': '。',
+  'crash.reload': '重新加载',
+  'crash.copyError': '复制错误信息',
+  'crash.copied': '已复制',
+  'crash.copyFailed': '复制失败',
+  'errorBoundary.body': '渲染出错。这很可能是一个 bug。试试切换会话或刷新页面。',
+  'errorBoundary.retry': '重试',
+
   'toast.notifications': '通知',
 
   'menu.appMenu': '应用菜单',
@@ -93,6 +103,15 @@ export const zh = {
 
   'state.on': '已开启',
   'state.off': '已关闭',
+
+  'permissionMode.ask.label': '总是询问',
+  'permissionMode.ask.description': '每次需要授权的工具调用都先确认。',
+  'permissionMode.auto.label': '需要时询问',
+  'permissionMode.auto.description': '只有风险操作需要确认；安全的编辑和读取会自动执行。',
+  'permissionMode.bypass.label': '允许一切',
+  'permissionMode.bypass.description': '不受限制地访问网络并编辑本机任意文件。',
+  'permissionMode.label': '权限模式：{mode}',
+  'permissionMode.chipHint': '权限模式：{mode} · 点击切换',
 
   'skill.previewAria': '技能预览：{name}',
   'skill.invalid': '无效',

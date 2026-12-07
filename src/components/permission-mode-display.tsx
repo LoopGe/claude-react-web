@@ -4,7 +4,7 @@
 // wire still accepts the full SDK vocabulary for persisted sessions, old
 // clients and agent definitions. Every legacy value is projected onto its
 // nearest preset here, so labels, icons and descriptions have exactly one
-// source: PERMISSION_PRESETS in shared/permission-modes.ts.
+// source: PERMISSION_PRESETS (text keys) + the `common` dictionary they name.
 
 import type { ReactElement } from 'react'
 import type { PermissionMode } from '../types'
@@ -15,6 +15,7 @@ import {
   presetForMode,
   type PermissionPreset,
   type PermissionPresetId,
+  type PermissionPresetTextKey,
 } from '../../shared/permission-modes'
 import {
   IconCheckCircle,
@@ -27,25 +28,29 @@ function presetById(id: PermissionPresetId): PermissionPreset {
   return PERMISSION_PRESETS.find((preset) => preset.id === id)!
 }
 
+/** Minimal translator contract: any bound `t` from `useT` satisfies it,
+ *  because `common` keys are in every namespace's accepted key union. */
+type PresetText = (key: PermissionPresetTextKey) => string
+
 function labelsByMode(pick: (preset: PermissionPreset) => string): Record<PermissionMode, string> {
   return Object.fromEntries(
     SDK_PERMISSION_MODES.map((mode) => [mode, pick(presetById(presetForMode(mode)))]),
   ) as Record<PermissionMode, string>
 }
 
-/** Long label for aria-label / tooltips. Legacy modes render the preset they
- *  project onto, never the old SDK wording. */
-// eslint-disable-next-line react-refresh/only-export-components -- shared constants tightly coupled with this file's components
-export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = labelsByMode((preset) => preset.label)
-
-/** Compact label for chip bodies, context menus and selects. */
+/** Compact label for chip bodies, context menus and selects. The preset id is
+ *  a stable identifier, not translated copy. */
 // eslint-disable-next-line react-refresh/only-export-components -- shared constants tightly coupled with this file's components
 export const PERMISSION_MODE_SHORT_LABELS: Record<PermissionMode, string> = labelsByMode((preset) => preset.id)
 
+/** Long label for aria-label / tooltips. Legacy modes render the preset they
+ *  project onto, never the old SDK wording; an unknown runtime string stays
+ *  raw instead of rendering an empty chip. */
 // eslint-disable-next-line react-refresh/only-export-components -- shared helper tightly coupled with this file's components
-export function permissionModeLabel(mode: PermissionMode | undefined): string {
-  if (!mode) return presetById('ask').label
-  return PERMISSION_MODE_LABELS[mode] ?? mode
+export function permissionModeLabel(mode: PermissionMode | undefined, t: PresetText): string {
+  if (!mode) return t(presetById('ask').labelKey)
+  if (!isAcceptedPermissionMode(mode)) return mode
+  return t(presetById(presetForMode(mode)).labelKey)
 }
 
 /** Short label with a raw-enum fallback, mirroring `permissionModeLabel` so
@@ -57,8 +62,8 @@ export function permissionModeShortLabel(mode: PermissionMode): string {
 
 /** One-line consequence summary for the preset a mode projects onto. */
 // eslint-disable-next-line react-refresh/only-export-components -- shared helper tightly coupled with this file's components
-export function permissionPresetDescription(mode: PermissionMode | undefined): string {
-  return presetById(presetForMode(mode)).description
+export function permissionPresetDescription(mode: PermissionMode | undefined, t: PresetText): string {
+  return t(presetById(presetForMode(mode)).descriptionKey)
 }
 
 /** Small SVG glyph for a permission mode. Unknown runtime values render a
