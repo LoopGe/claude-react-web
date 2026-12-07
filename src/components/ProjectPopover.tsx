@@ -25,9 +25,21 @@ import { IconCheck, IconCopy, IconFolder, IconTerminal } from './icons/ToolIcons
 import { OpenPathIcon } from './icons/OpenPathIcon'
 import { BRAND_ICONS } from './icons/BrandIcons'
 
+/** Project switching section: recents plus a folder browser. Omitted = the
+ *  popover is read-only (path + open/copy actions only). */
+export interface ProjectSwitcher {
+  recents: readonly string[]
+  /** True while a turn is in flight: the server refuses a relocation then. */
+  busy: boolean
+  onSelect: (path: string) => void
+  onBrowse: () => void
+  onForget?: (path: string) => void
+}
+
 export interface ProjectPopoverProps {
   /** The session's working directory (the project root). */
   path: string
+  switcher?: ProjectSwitcher
   /** The chip element — the anchor for positioning and the
    *  useOutsideMouseDown trigger exemption. */
   triggerRef: React.RefObject<HTMLElement | null>
@@ -36,6 +48,7 @@ export interface ProjectPopoverProps {
 
 export const ProjectPopover = memo(function ProjectPopover({
   path,
+  switcher,
   triggerRef,
   onClose,
 }: ProjectPopoverProps) {
@@ -62,7 +75,7 @@ export const ProjectPopover = memo(function ProjectPopover({
       className="project-pop"
       ariaLabel={t('projectPopover.aria', { name: basenameOf(path) })}
       triggerRef={triggerRef}
-      placement="below"
+      placement={switcher ? 'above' : 'below'}
       onClose={onClose}
     >
       <div className="project-pop-head">
@@ -124,6 +137,54 @@ export const ProjectPopover = memo(function ProjectPopover({
         )}
       </div>
       {openError && <div className="project-pop-error">{openError}</div>}
+      {switcher && (
+        <div className="project-pop-switch">
+          <div className="project-pop-switch-title">{t('projectPopover.switchTitle')}</div>
+          {switcher.busy && <div className="project-pop-hint">{t('projectPopover.busy')}</div>}
+          <ul className="project-pop-recents" role="list">
+            {switcher.recents.filter((p) => p !== path).slice(0, 6).map((p) => (
+              <li key={p} className="project-pop-recent-row">
+                <button
+                  type="button"
+                  className="project-pop-recent"
+                  title={p}
+                  disabled={switcher.busy}
+                  onClick={() => {
+                    switcher.onSelect(p)
+                    onClose()
+                  }}
+                >
+                  <span className="project-pop-avatar" aria-hidden>{initialOf(p)}</span>
+                  <span className="project-pop-recent-name">{basenameOf(p)}</span>
+                </button>
+                {switcher.onForget && (
+                  <button
+                    type="button"
+                    className="project-pop-recent-forget"
+                    aria-label={t('projectPopover.forget')}
+                    title={t('projectPopover.forget')}
+                    onClick={() => switcher.onForget?.(p)}
+                  >
+                    ×
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            className="project-pop-action"
+            disabled={switcher.busy}
+            onClick={() => {
+              switcher.onBrowse()
+              onClose()
+            }}
+          >
+            <IconFolder size={14} aria-hidden />
+            {t('projectPopover.browse')}
+          </button>
+        </div>
+      )}
     </AnchoredPopover>
   )
 })

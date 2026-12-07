@@ -72,7 +72,7 @@ export type NativeSkillInvocationView = NativeSkillView & {
 }
 
 export class NativeSkillCatalog {
-  private readonly cwd: string | undefined
+  private cwd: string | undefined
   private readonly skillPort: NativeSkillPort
   /** The contributed skill records for this session (composed by the host's
    *  contribution sources). The catalog never resolves third-party content
@@ -94,6 +94,12 @@ export class NativeSkillCatalog {
   constructor(cwd: string | undefined, skillPort: NativeSkillPort) {
     this.cwd = cwd
     this.skillPort = skillPort
+  }
+
+  /** Re-point project-scope discovery at a new launch directory. Takes effect
+   *  on the next `reload()`; the committed snapshot stands until then. */
+  setCwd(cwd: string | undefined): void {
+    this.cwd = cwd
   }
 
   /** Store the spawn policy. Does not touch discovered skills — state is

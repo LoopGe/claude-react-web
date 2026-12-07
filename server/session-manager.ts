@@ -6605,11 +6605,38 @@ export class SessionManager {
     // resume to finish (and then hits the "running — sleep it first" 409
     // below, since the session is live by then) instead of racing spawn's
     // wholesale writeStore.
-    return this.opLock.run(id, () => {
+    return this.opLock.run(id, async () => {
       if (cwdMissing(cwd)) {
         throw new HttpError(400, workingDirMissingMsg(cwd))
       }
       const live = this.sessions.get(id)
+      // Live relocation: a provider that can re-point its own cwd (native)
+      // switches in place between turns, so the session keeps its context and
+      // no sleep/resume round trip is needed. A turn in flight is refused (the
+      // tools of that turn already read the old directory).
+      if (live && live.running && !live.terminated && live.handle.setWorkingDirectory) {
+        if (live.pendingTurns > 0 || live.turnActive === true) {
+          throw new HttpError(409, `session ${id} is mid-turn — wait for it to finish, then change the workspace`)
+        }
+        try {
+          await live.handle.setWorkingDirectory(cwd)
+        } catch (err) {
+          throw new HttpError(409, `cannot change the workspace: ${err instanceof Error ? err.message : String(err)}`)
+        }
+        live.cwd = cwd
+        // Git anchors and the worktree isolation belong to the OLD tree.
+        live.repoRoot = undefined
+        live.gitStartSha = undefined
+        live.worktree = undefined
+        live.lastActivityAt = Date.now()
+        this.persist(live)
+        this.store?.patch(id, { repoRoot: undefined, gitStartSha: undefined, worktree: undefined })
+        void this.snapshotStore.remove(id)
+        this.captureGitHead(live)
+        const liveInfo = this.info(live)
+        this.broadcastGlobal({ kind: 'update', session: liveInfo })
+        return liveInfo
+      }
       // The "sleep it first" 409 exists only because a live provider keeps the
       // cwd it was spawned with.
       if (live && live.running) {

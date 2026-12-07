@@ -205,6 +205,10 @@ export interface NativeSessionCore {
   subscribeTaskOutput?(taskId: string): { iterable: AsyncIterable<NativeTaskOutputDelta>; unsubscribe: () => void } | null
   setModel?(model?: string): Promise<void>
   setPermissionMode?(mode: string): Promise<void>
+  /** Re-point the session's launch directory between turns. Rejects while a
+   *  turn is in flight or an EnterWorktree isolation is open. The next turn,
+   *  tool call and hook payload read the new directory. */
+  setWorkingDirectory?(cwd: string): Promise<void>
   /** Soft planning switch (host → core). Never changes permissionMode. */
   setPlanMode?(active: boolean): Promise<void>
   /** Plan-mode entry signal: routes the mode change through the host-bound

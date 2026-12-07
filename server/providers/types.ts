@@ -287,6 +287,10 @@ export interface ProviderSessionHandle {
   setMaxThinkingTokens?(tokens: number | null, display?: 'summarized' | 'omitted' | 'highlights' | null): Promise<void>
   setModel?(model?: string): Promise<void>
   setPermissionMode?(mode: string): Promise<void>
+  /** Re-point the live session's working directory between turns (native).
+   *  Absent = the provider keeps its spawn-time cwd, so the host must sleep
+   *  the session before relocating it. */
+  setWorkingDirectory?(cwd: string): Promise<void>
   /** Soft planning switch (native). Never changes the permission mode. */
   setPlanMode?(active: boolean): Promise<void>
   applyFlagSettings?(settings: Record<string, unknown>): Promise<void>

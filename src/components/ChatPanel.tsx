@@ -518,6 +518,7 @@ export const ChatPanel = memo(function ChatPanel({
   const tStatus = useT('status')
   const tCommon = useT('common')
   const t = useT('chat')
+  const tNav = useT('nav')
   // Options for the model picker. We only start fetching when the user
   // opens the picker — no need to ping /sessions/:id/models + /config for
   // every panel that happens to be open. The hook keeps recents from
@@ -829,6 +830,29 @@ export const ChatPanel = memo(function ChatPanel({
   // Model control and all existing menu/popover wiring remain unchanged.
   const composerControls = useMemo(() => (
     <>
+      {/* Project chip — the session's working directory. Click opens the
+          project popover: full path, open-in actions, and the project
+          switcher (recents + folder browser). */}
+      {session.cwd && (
+        <button
+          ref={projectChipRef}
+          type="button"
+          className="chat-panel-project"
+          aria-haspopup="dialog"
+          aria-expanded={projectOpen}
+          aria-label={tNav('projectPopover.aria', { name: basenameOf(session.cwd) })}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            setProjectOpen((v) => !v)
+          }}
+        >
+          <span className="chat-panel-project-avatar" aria-hidden>
+            {initialOf(session.cwd)}
+          </span>
+          <span className="chat-panel-project-name">{basenameOf(session.cwd)}</span>
+        </button>
+      )}
       {/* Soft planning badge. Planning is orthogonal to the permission mode:
           the badge never changes the mode chip, and its × only turns planning
           off. */}
@@ -1059,6 +1083,8 @@ export const ChatPanel = memo(function ChatPanel({
     thinkingLabel,
     thinkingMenu,
     thinkingVisible,
+    projectOpen,
+    tNav,
   ])
 
   return (
@@ -1339,6 +1365,13 @@ export const ChatPanel = memo(function ChatPanel({
             <ProjectPopover
               key="project"
               path={session.cwd}
+              switcher={{
+                recents: recentCwds,
+                busy: !!session.working || !!activeWorktree,
+                onSelect: handleSelectCwd,
+                onBrowse: () => setCwdPickerOpen(true),
+                onForget: forgetCwd,
+              }}
               triggerRef={projectChipRef}
               onClose={() => setProjectOpen(false)}
             />
@@ -1360,27 +1393,8 @@ export const ChatPanel = memo(function ChatPanel({
             in .chat-panel-body) — the old header red band is gone. */}
         {/* Second header row — secondary metadata. Muted colour, smaller
             font, skipped when there's literally nothing to show. */}
-        {(session.cwd || gitStatus.data?.isRepo === true) && (
+        {(session.worktree || activeWorktree || gitStatus.data?.isRepo === true) && (
           <div className="chat-panel-header-row2">
-            {session.cwd && (
-              <button
-                ref={projectChipRef}
-                type="button"
-                className="chat-panel-project"
-                aria-haspopup="dialog"
-                aria-expanded={projectOpen}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setProjectOpen((v) => !v)
-                }}
-              >
-                <span className="chat-panel-project-avatar" aria-hidden>
-                  {initialOf(session.cwd)}
-                </span>
-                <span className="chat-panel-project-name">{basenameOf(session.cwd)}</span>
-              </button>
-            )}
             {/* Worktree-isolation badge — the session was created with the
                 new-session dialog's isolate checkbox, so its cwd IS a
                 server-provisioned linked worktree (crw/<id> branch). The cwd

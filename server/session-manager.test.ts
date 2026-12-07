@@ -6457,6 +6457,23 @@ describe('SessionManager', () => {
     expect(store.get(info.id)!.cwd ?? sm.get(info.id).cwd).toBe(dir)
   })
 
+  it('setCwd() re-points a live session in place when the provider can switch cwd', async () => {
+    const info = await sm.create({ cwd: dir, model: 'm1' })
+    const next = join(dir, 'moved-live')
+    mkdirSync(next, { recursive: true })
+    const switchCwd = vi.fn(async () => {})
+    // The fake handle has no cwd switch (like a CLI-backed provider); grant
+    // one on the live handle the manager holds.
+    const liveHandle = (sm as unknown as { sessions: Map<string, { handle: { setWorkingDirectory?: typeof switchCwd } }> })
+      .sessions.get(info.id)!.handle
+    liveHandle.setWorkingDirectory = switchCwd
+    const updated = await sm.setCwd(info.id, next)
+    expect(switchCwd).toHaveBeenCalledWith(next)
+    expect(updated.cwd).toBe(next)
+    expect(sm.get(info.id).cwd).toBe(next)
+    expect(store.get(info.id)!.cwd).toBe(next)
+  })
+
   it('setCwd() 400s when the directory does not exist', async () => {
     const info = await sm.create({ cwd: dir, model: 'm1' })
     mockHandles[0].emit({ type: 'result' })

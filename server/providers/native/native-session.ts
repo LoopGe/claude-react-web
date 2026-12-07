@@ -1144,7 +1144,8 @@ export class NativeSession implements NativeSessionCore {
         // hook-list-only header interpolation (RS §6.3).
         http: (hook, input, ctx) => runHttpHook(hook as HttpHookConfig, input, ctx),
       },
-      cwd: opts.cwd,
+      // Live getter: setWorkingDirectory re-points opts.cwd between turns.
+      get cwd() { return opts.cwd },
       sessionId: opts.id,
       stream: (req) => this.streamFor(req, {
         suppressRetryFrames: true,
@@ -4391,6 +4392,35 @@ export class NativeSession implements NativeSessionCore {
   async setModel(model?: string): Promise<void> {
     if (!model) return
     await this.updateAgentBase({ model })
+  }
+
+  /** Re-point the launch directory of a LIVE session. Between turns only: a
+   *  turn in flight, or an open EnterWorktree isolation (whose path is derived
+   *  from the old launch checkout), is refused. Every reader of `opts.cwd` is
+   *  lazy (tools, hooks and the Agent tool go through `workingCwd`), so the
+   *  next turn sees the new directory; the caches keyed on the old one (the
+   *  environment block, memory chain, auto-memory roots, project skills and
+   *  commands) are dropped and re-read here. Background tasks already started
+   *  keep the directory they launched in. The host persists the new cwd in the
+   *  session meta, which is how a restart or resume learns it. */
+  async setWorkingDirectory(cwd: string): Promise<void> {
+    if (this._closed) throw new Error('session is closed')
+    if (this.turnAbort !== null) throw new Error('a turn is in flight')
+    if (this.worktree) throw new Error('exit the worktree before changing the working directory')
+    if (cwd === this.opts.cwd) return
+    this.opts.cwd = cwd
+    this.envFacts = null
+    this.memorySnapshot = null
+    this.skills.setCwd(cwd)
+    void this.opts.ports.memory.read(cwd)
+      .then((r) => { if (!this._closed && this.opts.cwd === cwd) this.memorySnapshot = r })
+      .catch((err) => log.warn(`[${this.opts.id}] memory re-read failed:`, err))
+    void this.seedAutoMemoryRoots()
+      .catch((err) => log.warn(`[${this.opts.id}] auto-memory re-seed failed:`, err))
+    // A failed re-discovery must not fail the switch: the cwd is already
+    // re-pointed and the host persists it; the per-turn skill await surfaces
+    // the failure loudly, and the previous catalog snapshot stands.
+    await this.reloadSkills().catch((err) => log.warn(`[${this.opts.id}] skill reload after cwd switch failed:`, err))
   }
 
   /** Planning entry signal: route the soft-state change through the host so

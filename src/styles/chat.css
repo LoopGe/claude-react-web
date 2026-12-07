@@ -1416,9 +1416,23 @@ button.chat-empty-env-chip:hover {
 .composer-session-controls > .chat-panel-fast-badge,
 .composer-session-controls > .chat-panel-effort-badge,
 .composer-session-controls > .chat-panel-persona-badge,
-.composer-session-controls > .chat-panel-thinking-badge {
+.composer-session-controls > .chat-panel-thinking-badge,
+.composer-session-controls > .chat-panel-project {
   flex: 0 1 auto;
   min-width: 0;
+}
+/* Project chip in the composer toolbar: same chrome as its sibling chips. */
+.composer-session-controls > .chat-panel-project {
+  height: 30px;
+  max-width: 180px;
+  padding: var(--space-1) var(--space-2);
+  gap: var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background-color: var(--bg-elev-2);
+}
+.composer-session-controls > .chat-panel-project:hover {
+  background-color: var(--btn-hover-bg);
 }
 /* Match the composer's attachment/task icon-button chrome. The shared chip
    classes still own state ink (permission risk, Fast, effort, persona and
