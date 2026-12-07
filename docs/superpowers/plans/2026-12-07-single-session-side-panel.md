@@ -96,6 +96,14 @@ P2 和 P3 互不依赖，可以并行。
 
 ## P1 侧边面板外壳
 
+> **执行记录（P1a 已做，`213798d3`、`390bca76`）：**
+> - T1.1：`crw-resource://page/<kind>`（`pageResource` / `parsePageResource`，当前只有 `overview`）；tab-store 新增 `ensureLeading`（插到最前、不抢焦点、不触发 reveal）。
+> - T1.2：`src/side-panel/`（`SidePanel`、`useSidePanelLayout`、`dock-context`）+ `src/styles/side-panel.css`；主区改为 `.main-workspace` 行（Chat │ 活动栏 │ 面板），顶栏横跨其上。宽度 280–720 拖拽 / 键盘 / 双击复位，开合与宽度存 localStorage。
+> - T1.3：宽屏由 dock 渲染资源 Tab，`ResourceModal` 在 `SidePanelDockContext` 为真时不渲染；store 的 `expanded` 作为"揭示请求"被 dock 消费后清零。顶部眼睛按钮只在窄屏出现。
+> - T1.5：所有已走 `openResource` 的入口自动改由 dock 承载，无需逐个改。
+> - T1.6：`SubagentCard` 与工作栏 swarm 弹层点击 → subagent Tab；skill 钻取仍走浮层。
+> - **未做**：T1.4 其余卡片（上下文、Todo、运行中、最近一轮改动、引用文件）；`WorkflowOverlay` → task Tab（工作流卡只给 toolUseId，需先查到 taskId）；活动栏子代理计数徽标（随 P2 任务页）；P0b 移来的休眠代码删除；浏览器 E2E（`file-reference` / `preview-polish` / `pdf-preview` 仍断言模态，需改为断言 dock）。
+
 ### T1.1 页面类型进 tab-store
 
 **文件：** `shared/resource-address.ts`（+ 测试）、`src/resources/tab-store.ts`（+ 测试）、`src/resources/registry.ts`
