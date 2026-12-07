@@ -300,6 +300,22 @@ export function parseSubagentResource(address: string): SubagentResource | null 
   return { sessionId, toolUseId }
 }
 
+/** Side-panel pages: views opened by KIND (not by a resource identity), so
+ *  each kind is one tab per session. The address carries only the kind. */
+export const SIDE_PANEL_PAGES = ['overview'] as const
+export type SidePanelPage = (typeof SIDE_PANEL_PAGES)[number]
+
+export function pageResource(page: SidePanelPage): string {
+  return buildResourceAddress('page', [page])
+}
+
+export function parsePageResource(address: string): SidePanelPage | null {
+  const parsed = parseResourceAddress(address)
+  if (!parsed || parsed.protocol !== 'page' || parsed.segments.length !== 1) return null
+  const page = parsed.segments[0]
+  return (SIDE_PANEL_PAGES as readonly string[]).includes(page) ? (page as SidePanelPage) : null
+}
+
 /** Display title derived from the address (never persisted, so it cannot drift
  *  from the identity). `file` → decoded basename; `diff` → basename + basis
  *  (same path with different bases must produce different chips);

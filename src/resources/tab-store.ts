@@ -195,6 +195,25 @@ export class ResourcePaneStore {
     return { status: 'opened', tabId: tab.id }
   }
 
+  /** Ensure a tab for `address` exists, inserting it at the FRONT of the strip
+   *  without focusing it or raising the reveal request (`expanded`) — the
+   *  side panel's pinned pages. An empty strip makes it the active tab.
+   *  No-op when the address is invalid, unopenable or already present. */
+  ensureLeading(sessionId: string, address: string): void {
+    const parsed = parseResourceAddress(address)
+    if (!parsed || !this.canOpen(parsed.protocol)) return
+    const kind = parsed.protocol
+    const state = this.getState(sessionId)
+    if (state.tabs.some((tab) => tab.kind === kind && tab.address === address)) return
+    const tab: ResourceTab = { id: nextTabId(), kind, address }
+    this.setNavigation(tab.id, undefined)
+    this.write(sessionId, {
+      ...state,
+      tabs: [tab, ...state.tabs],
+      activeTabId: state.activeTabId ?? tab.id,
+    })
+  }
+
   close(sessionId: string, tabId: string): void {
     const state = this.getState(sessionId)
     const index = state.tabs.findIndex((tab) => tab.id === tabId)

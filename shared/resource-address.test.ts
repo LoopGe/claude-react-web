@@ -7,8 +7,10 @@ import {
   buildResourceAddress,
   diffResource,
   fileResource,
+  pageResource,
   parseDiffResource,
   parseFileResource,
+  parsePageResource,
   parseResourceAddress,
   parseSnapshotDiffResource,
   parseSubagentResource,
@@ -274,5 +276,19 @@ describe('upload addresses', () => {
     expect(resourcePathSegments(a)).toEqual(['u-5', 'log.txt'])
     expect(resourcePathSegments(b)).toEqual(['u-6', 'log.txt'])
     expect(resourceDescription(a)).toBe('log.txt — upload u-5')
+  })
+})
+
+describe('page addresses', () => {
+  it('round-trips a known side-panel page', () => {
+    const address = pageResource('overview')
+    expect(address).toBe('crw-resource://page/overview')
+    expect(parsePageResource(address)).toBe('overview')
+  })
+
+  it('rejects unknown pages and foreign protocols', () => {
+    expect(parsePageResource('crw-resource://page/nope')).toBeNull()
+    expect(parsePageResource('crw-resource://page/overview/extra')).toBeNull()
+    expect(parsePageResource('crw-resource://task/s/t')).toBeNull()
   })
 })

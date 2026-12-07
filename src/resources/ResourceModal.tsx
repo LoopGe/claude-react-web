@@ -17,8 +17,10 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -29,7 +31,6 @@ import {
   parseFileResource,
   parseUploadResource,
   resourceDescription,
-  resourcePathSegments,
   resourceTitle,
 } from '../../shared/resource-address'
 import type { FileReadResult } from '../../shared/read-file'
@@ -54,8 +55,23 @@ import { ResourceUploadBody } from './ResourceUploadBody'
 import { ResourceLinkProvider } from './ResourceLinkContext'
 import { measureResourceModalBodyHeight } from './resource-modal-measure'
 import type { ResourcePaneStore } from './tab-store'
+import { SidePanelDockContext } from '../side-panel/dock-context'
+import { resourceTabLabels } from './tab-labels'
 
-export function ResourceModal({
+type ResourceModalProps = {
+  sessionId: string
+  cwd?: string
+  visible: boolean
+}
+
+/** Renders nothing while the side-panel dock hosts resources (wide
+ *  viewports); the modal is the narrow-viewport host. */
+export function ResourceModal(props: ResourceModalProps) {
+  const docked = useContext(SidePanelDockContext)
+  return docked ? null : <ResourceModalHost {...props} />
+}
+
+function ResourceModalHost({
   sessionId,
   cwd,
   visible,
@@ -71,7 +87,13 @@ export function ResourceModal({
   const toast = useToast()
   const [browserPendingPaths, setBrowserPendingPaths] = useState<string[]>([])
   const getSnapshot = useCallback(() => store.getState(sessionId), [store, sessionId])
-  const state = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot)
+  const storeState = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot)
+  // Side-panel pages (overview, …) share the per-session store but only the
+  // dock can render them; the modal shows resource tabs alone.
+  const state = useMemo<ResourcePaneState>(() => {
+    if (!storeState.tabs.some((tab) => tab.kind === 'page')) return storeState
+    return { ...storeState, tabs: storeState.tabs.filter((tab) => tab.kind !== 'page') }
+  }, [storeState])
 
   const open = visible && state.expanded
 
@@ -113,22 +135,7 @@ export function ResourceModal({
   const activeUpload = active.kind === 'upload' ? parseUploadResource(active.address) : null
   const navigation = store.getNavigation(active.id)
 
-  // Duplicate basenames would produce indistinguishable chips; those widen to
-  // the shortest path suffix no other tab shares, so every chip is unique.
-  const labels = state.tabs.map((tab) => resourceTitle(tab.address))
-  const segments = state.tabs.map((tab) => resourcePathSegments(tab.address))
-  const labelOf = labels.map((label, index) => {
-    if (labels.filter((other) => other === label).length === 1) return label
-    const own = segments[index]
-    for (let k = 2; k <= own.length; k++) {
-      const candidate = own.slice(-k).join('/')
-      const shared = segments.some(
-        (other, otherIndex) => otherIndex !== index && other.slice(-k).join('/') === candidate,
-      )
-      if (!shared) return candidate
-    }
-    return own.join('/') || label
-  })
+  const labelOf = resourceTabLabels(state.tabs)
 
   return (
     <Overlay
@@ -355,7 +362,7 @@ function ResourceModalSurface({
 /** Decorative type mark on a tab chip — only kinds backed by a real file
  *  path (file / diff / upload) get one; task/agent/snapshot chips stay
  *  text-only. Bare FileGlyph: no tile, and unknown formats render nothing. */
-function TabGlyph({ address }: { address: string }) {
+export function TabGlyph({ address }: { address: string }) {
   const path =
     parseFileResource(address)?.path
     ?? parseDiffResource(address)?.path
@@ -390,7 +397,7 @@ function OpenInSystemBrowserButton({
   )
 }
 
-function ResourceBody({
+export function ResourceBody({
   tab,
   params,
   revision,

@@ -100,6 +100,9 @@ import { createCallbackRegistry, type CallbackRegistry } from './utils/callbackR
 import { shouldAutoResumeOnSelect } from './utils/select-resume'
 import { openTargetForSession } from './utils/open-target'
 import { groupActivationTarget, rememberActiveSession } from './utils/group-active'
+import { SidePanel } from './side-panel/SidePanel'
+import { SidePanelDockContext } from './side-panel/dock-context'
+import { useSidePanelLayout } from './side-panel/useSidePanelLayout'
 import { navStripMounted } from './utils/nav-strip-mount'
 import { navSurfaceEls } from './utils/nav-surfaces'
 
@@ -263,6 +266,7 @@ function StripGroupMenu({ anchor, group, groups, maxGroupSize, onMove, onNewSess
   dialogs: GroupMenuDialogs
   onClose: () => void
 }) {
+  const t = useT('nav')
   const idx = groups.findIndex((grp) => grp.id === group.id)
   return (
     <ContextMenu
@@ -279,6 +283,7 @@ function StripGroupMenu({ anchor, group, groups, maxGroupSize, onMove, onNewSess
         onRename,
         onDelete,
         dialogs,
+        t,
       })}
     />
   )
@@ -571,6 +576,11 @@ export function App() {
   // 2026-12-07-single-session-group-with-side-panel.md.
   const maxGroupSize = Number.POSITIVE_INFINITY
   const maxOpen = 1
+  // The side panel docks beside the chat on wide viewports; narrow ones keep
+  // the resource modal (SidePanelDockContext tells ResourceModal which host
+  // is live).
+  const sidePanelDocked = !isMobile
+  const sidePanel = useSidePanelLayout()
 
   // Configurable layout constraints — persisted in localStorage so
   // power users can tune sidebar limits.
@@ -5530,7 +5540,9 @@ export function App() {
                 rendered for a focused panel; with no tabs the click is a
                 no-op. Falls back to the first open panel when focus was
                 dropped (e.g. the focused session was deleted). */}
-            <ResourcePreviewButton sessionId={focusedId ?? openIds[0] ?? null} />
+            {/* Narrow viewports only: on wide ones the side panel hosts the
+                previews and its rail carries the toggle. */}
+            {!sidePanelDocked && <ResourcePreviewButton sessionId={focusedId ?? openIds[0] ?? null} />}
             <HoverHint label="Global Settings" side="bottom" align="end">
               <button
                 className="btn btn-icon"
@@ -5548,12 +5560,16 @@ export function App() {
             a null-rendering bridge so toast-list churn doesn't re-render App. */}
         <ReconnectToasts />
 
+        {/* Workspace row: the shown session's chat, then (wide viewports)
+            the activity rail + side panel. The header above spans all of
+            them — the session tabs select what both columns show. */}
+        <SidePanelDockContext.Provider value={sidePanelDocked}>
+        <div className="main-workspace">
         <MainGridDropZone
           bodyRef={bodyRef}
           className="main-body"
           panelCount={openSessions.length || 1}
           dropHintArmed={dndActive?.kind === 'sidebar-card' && openSessions.length === 0}
-          style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}
         >
           {openSessions.length === 0 && (
             <div className="empty-state app-empty-state">
@@ -5704,6 +5720,20 @@ export function App() {
             ))
           )}
         </MainGridDropZone>
+        {sidePanelDocked && (
+          <SidePanel
+            session={openSessions[0] ?? null}
+            open={sidePanel.open}
+            onOpenChange={sidePanel.setOpen}
+            width={sidePanel.width}
+            resizing={sidePanel.dragging}
+            onResizeStart={sidePanel.startResize}
+            onResizeKeyDown={sidePanel.onResizeKeyDown}
+            onResizeReset={sidePanel.resetWidth}
+          />
+        )}
+        </div>
+        </SidePanelDockContext.Provider>
       </main>
 
       <Suspense fallback={null}>

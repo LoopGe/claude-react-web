@@ -1,0 +1,240 @@
+// The right-hand activity panel for the shown session (wide viewports).
+// Layout: an activity rail (always visible) + the panel itself (tab strip +
+// active body). Tabs come from the per-session resource pane store: side-panel
+// pages (`crw-resource://page/<kind>`) and resource tabs (file / diff / task /
+// subagent / upload …) share one strip, one identity rule and one persistence
+// key. Decision record: .agents/notes/proposed/architecture/
+// 2026-12-07-single-session-group-with-side-panel.md.
+
+import { useCallback, useEffect, useId, useRef, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { SessionInfo } from '../types'
+import { pageResource, parsePageResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
+import { useResourcePaneStore } from '../resources/context'
+import { ResourceBody, TabGlyph } from '../resources/ResourceModal'
+import { resourceTabLabels } from '../resources/tab-labels'
+import type { ResourceTab } from '../resources/tab-store'
+import { IconLayers, IconSidebar, IconX } from '../components/icons/ToolIcons'
+import { OverviewPage } from './OverviewPage'
+import { SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH } from './useSidePanelLayout'
+
+const PAGE_LABELS: Record<SidePanelPage, string> = { overview: 'Overview' }
+/** Pages that always keep a tab (no close button). */
+const PINNED_PAGES: ReadonlySet<SidePanelPage> = new Set<SidePanelPage>(['overview'])
+
+const RAIL: Array<{ page: SidePanelPage; label: string; icon: React.ReactNode }> = [
+  { page: 'overview', label: 'Overview', icon: <IconLayers size={18} /> },
+]
+
+export interface SidePanelProps {
+  session: SessionInfo | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  width: number
+  resizing: boolean
+  onResizeStart: (e: React.MouseEvent) => void
+  onResizeKeyDown: (e: React.KeyboardEvent) => void
+  onResizeReset: () => void
+}
+
+export function SidePanel(props: SidePanelProps) {
+  const { session, open, onOpenChange } = props
+  const store = useResourcePaneStore()
+  const sessionId = session?.id ?? null
+  const getSnapshot = useCallback(
+    () => (sessionId ? store.getState(sessionId) : null),
+    [store, sessionId],
+  )
+  const state = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot)
+
+  // `expanded` is the store's "reveal" request (set by every open()): the dock
+  // answers it by opening, then clears it so the next open() reveals again.
+  const expanded = state?.expanded ?? false
+  useEffect(() => {
+    if (!sessionId || !expanded) return
+    onOpenChange(true)
+    store.setExpanded(sessionId, false)
+  }, [sessionId, expanded, onOpenChange, store])
+
+  // Every session's panel starts from the overview page.
+  const hasOverview = state?.tabs.some((tab) => parsePageResource(tab.address) === 'overview') ?? true
+  useEffect(() => {
+    if (!sessionId || hasOverview) return
+    store.ensureLeading(sessionId, pageResource('overview'))
+  }, [sessionId, hasOverview, store])
+
+  const activePage = (() => {
+    if (!state) return null
+    const active = state.tabs.find((tab) => tab.id === state.activeTabId)
+    return active ? parsePageResource(active.address) : null
+  })()
+
+  const onRail = (page: SidePanelPage) => {
+    if (!sessionId) return
+    if (open && activePage === page) {
+      onOpenChange(false)
+      return
+    }
+    store.open(sessionId, pageResource(page))
+    onOpenChange(true)
+  }
+
+  return (
+    <>
+      <nav className="side-rail" aria-label="Side panel">
+        {RAIL.map((item) => {
+          const on = open && activePage === item.page
+          return (
+            <button
+              key={item.page}
+              type="button"
+              className={`side-rail-btn${on ? ' on' : ''}`}
+              aria-label={item.label}
+              aria-pressed={on}
+              title={item.label}
+              disabled={!sessionId}
+              onClick={() => onRail(item.page)}
+            >
+              {item.icon}
+            </button>
+          )
+        })}
+        <div className="side-rail-spacer" />
+        <button
+          type="button"
+          className={`side-rail-btn${open ? ' on' : ''}`}
+          aria-label={open ? 'Hide side panel' : 'Show side panel'}
+          aria-pressed={open}
+          title={open ? 'Hide side panel' : 'Show side panel'}
+          onClick={() => onOpenChange(!open)}
+        >
+          <IconSidebar size={18} />
+        </button>
+      </nav>
+      {open && session && state && (
+        <aside className="side-panel" style={{ width: props.width }} aria-label="Session side panel">
+          <div
+            className={`side-panel-resizer${props.resizing ? ' dragging' : ''}`}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize side panel"
+            aria-valuemin={SIDE_PANEL_MIN_WIDTH}
+            aria-valuemax={SIDE_PANEL_MAX_WIDTH}
+            aria-valuenow={props.width}
+            tabIndex={0}
+            onMouseDown={props.onResizeStart}
+            onKeyDown={props.onResizeKeyDown}
+            onDoubleClick={props.onResizeReset}
+            title="Drag to resize · double-click to reset"
+          />
+          <SidePanelTabs session={session} tabs={state.tabs} activeTabId={state.activeTabId} />
+        </aside>
+      )}
+    </>
+  )
+}
+
+function tabLabel(tab: ResourceTab, fallback: string): string {
+  const page = parsePageResource(tab.address)
+  return page ? PAGE_LABELS[page] : fallback
+}
+
+function SidePanelTabs({
+  session,
+  tabs,
+  activeTabId,
+}: {
+  session: SessionInfo
+  tabs: ResourceTab[]
+  activeTabId: string | null
+}) {
+  const store = useResourcePaneStore()
+  const tablistRef = useRef<HTMLDivElement>(null)
+  const baseId = useId()
+  const panelId = `${baseId}-panel`
+  const tabIdOf = (id: string) => `${baseId}-tab-${id}`
+  const active = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0]
+  const labels = resourceTabLabels(tabs)
+
+  const focusChip = (tabId: string) =>
+    requestAnimationFrame(() => {
+      tablistRef.current
+        ?.querySelector<HTMLElement>(`[data-side-tab="${CSS.escape(tabId)}"]`)
+        ?.focus()
+    })
+
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    if (!active) return
+    event.preventDefault()
+    const index = tabs.findIndex((tab) => tab.id === active.id)
+    const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length]
+    store.focus(session.id, next.id)
+    focusChip(next.id)
+  }
+
+  const closeTab = (tabId: string) => {
+    store.close(session.id, tabId)
+    const nextId = store.getState(session.id).activeTabId
+    if (nextId) focusChip(nextId)
+  }
+
+  if (!active) return null
+  const page = parsePageResource(active.address)
+  const navigation = store.getNavigation(active.id)
+
+  return (
+    <>
+      <div className="side-tabs" role="tablist" aria-label="Side panel tabs" ref={tablistRef} onKeyDown={onKeyDown}>
+        {tabs.map((tab, index) => {
+          const selected = tab.id === active.id
+          const tabPage = parsePageResource(tab.address)
+          const closable = !(tabPage && PINNED_PAGES.has(tabPage))
+          const label = tabLabel(tab, labels[index])
+          return (
+            <div key={tab.id} role="presentation" className={`side-tab${selected ? ' on' : ''}`}>
+              <button
+                type="button"
+                role="tab"
+                id={tabIdOf(tab.id)}
+                aria-controls={panelId}
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                data-side-tab={tab.id}
+                className="side-tab-label"
+                title={tabPage ? label : resourceDescription(tab.address)}
+                onClick={() => store.focus(session.id, tab.id)}
+              >
+                {!tabPage && <TabGlyph address={tab.address} />}
+                <span className="side-tab-text">{label}</span>
+              </button>
+              {closable && (
+                <button
+                  type="button"
+                  className="side-tab-close"
+                  aria-label={`Close ${label}`}
+                  onClick={() => closeTab(tab.id)}
+                >
+                  <IconX size={11} />
+                </button>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      <div id={panelId} role="tabpanel" aria-labelledby={tabIdOf(active.id)} className="side-body">
+        {page === 'overview' ? (
+          <OverviewPage session={session} />
+        ) : (
+          <div className="side-resource file-viewer-body">
+            <ResourceBody
+              tab={active}
+              params={navigation?.params}
+              revision={navigation?.revision ?? 0}
+              cwd={session.cwd}
+            />
+          </div>
+        )}
+      </div>
+    </>
+  )
+}

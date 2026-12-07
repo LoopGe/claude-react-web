@@ -277,3 +277,33 @@ describe('ResourcePaneStore', () => {
     expect(data.has(keyFor('s2'))).toBe(true)
   })
 })
+
+describe('ResourcePaneStore.ensureLeading', () => {
+  const PAGE = 'crw-resource://page/overview'
+
+  it('inserts a pinned tab at the front without stealing focus or revealing', () => {
+    const store = new ResourcePaneStore({ storage: memoryStorage().storage })
+    const opened = store.open('s1', A) as { tabId: string }
+    store.setExpanded('s1', false)
+    store.ensureLeading('s1', PAGE)
+    const state = store.getState('s1')
+    expect(state.tabs.map((tab) => tab.address)).toEqual([PAGE, A])
+    expect(state.activeTabId).toBe(opened.tabId)
+    expect(state.expanded).toBe(false)
+  })
+
+  it('makes the pinned tab active on an empty strip and is idempotent', () => {
+    const store = new ResourcePaneStore({ storage: memoryStorage().storage })
+    store.ensureLeading('s1', PAGE)
+    store.ensureLeading('s1', PAGE)
+    const state = store.getState('s1')
+    expect(state.tabs).toHaveLength(1)
+    expect(state.activeTabId).toBe(state.tabs[0].id)
+  })
+
+  it('ignores an address no viewer can open', () => {
+    const store = new ResourcePaneStore({ storage: memoryStorage().storage, canOpen: (kind) => kind === 'file' })
+    store.ensureLeading('s1', PAGE)
+    expect(store.getState('s1').tabs).toEqual([])
+  })
+})

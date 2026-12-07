@@ -16,7 +16,7 @@ import { forgetPdfViewState, uploadViewStateKeyOf } from '../components/file-pre
 
 /** Kinds whose body reads the client session mirror directly — they have no
  *  provider stream, but must still be accepted by the store's `canOpen` gate. */
-const LOCAL_RESOURCE_KINDS = new Set(['task', 'subagent'])
+const LOCAL_RESOURCE_KINDS = new Set(['task', 'subagent', 'page'])
 import { hubInvalidations } from './hub-invalidations'
 import { useWsHub } from '../hooks/useWsHub'
 
