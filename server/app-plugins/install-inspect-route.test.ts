@@ -16,7 +16,7 @@ const MANIFEST = {
   name: 'Consent test',
   description: 'A plugin used to exercise the inspect-first install.',
   version: '1.0.0',
-  engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
+  engines: { claudeReactWeb: '^0.6.0', pluginApi: '^2.0.0', node: '>=20' },
   runtime: { service: 'dist/service.mjs' },
   permissions: ['storage', 'ui.notifications'],
   contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } },

@@ -10,6 +10,7 @@
 // are surfaced but don't block. A valid manifest yields empty `errors`.
 
 import type { PluginManifest } from './manifest.js'
+import { HOST_PLUGIN_API_VERSION } from './manifest.js'
 import type {
   PluginActionContribution,
   PluginCommandContribution,
@@ -132,8 +133,19 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
     } else if (!satisfiesRange(`${opts.hostNodeMajor}.0.0`, eng.node)) {
       errors.push(`engines.node ${eng.node} not satisfied by host node ${opts.hostNodeMajor}`)
     }
-    // pluginApi optional in v1 — validate shape only if present.
-    if (eng.pluginApi != null && typeof eng.pluginApi !== 'string') {
+    // pluginApi: required for v2 and range-checked against the host API.
+    // v1 keeps the optional shape-only check.
+    if (isV2) {
+      if (eng.pluginApi == null) {
+        errors.push('engines.pluginApi is required for manifest v2')
+      } else if (typeof eng.pluginApi !== 'string') {
+        errors.push('engines.pluginApi must be a string range')
+      } else if (!satisfiesRange(HOST_PLUGIN_API_VERSION, eng.pluginApi)) {
+        errors.push(
+          `engines.pluginApi ${eng.pluginApi} not satisfied by host API ${HOST_PLUGIN_API_VERSION}`,
+        )
+      }
+    } else if (eng.pluginApi != null && typeof eng.pluginApi !== 'string') {
       errors.push('engines.pluginApi must be a string range')
     }
   }

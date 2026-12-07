@@ -7,7 +7,7 @@ const base: PluginManifest = {
   id: 'com.example.plugin',
   name: 'Example',
   version: '1.0.0',
-  engines: { claudeReactWeb: '^2.5.0', node: '>=20' },
+  engines: { claudeReactWeb: '^2.5.0', pluginApi: '^2.0.0', node: '>=20' },
   runtime: { service: 'dist/service.mjs' },
   permissions: ['storage', { permission: 'network.fetch', params: { hosts: ['api.example.com'] } }],
   contributes: {
@@ -100,14 +100,30 @@ describe('validateManifest — structural errors', () => {
   })
 
   it('rejects engines mismatch', () => {
-    const r = validateManifest({ ...base, engines: { claudeReactWeb: '^3.0.0', node: '>=20' } }, opts)
+    const r = validateManifest({ ...base, engines: { claudeReactWeb: '^3.0.0', pluginApi: '^2.0.0', node: '>=20' } }, opts)
     expect(r.ok).toBe(false)
     expect(r.errors.join()).toMatch(/claudeReactWeb/)
   })
 
   it('rejects node mismatch', () => {
-    const r = validateManifest({ ...base, engines: { claudeReactWeb: '^2.5.0', node: '>=99' } }, opts)
+    const r = validateManifest({ ...base, engines: { claudeReactWeb: '^2.5.0', pluginApi: '^2.0.0', node: '>=99' } }, opts)
     expect(r.ok).toBe(false)
+  })
+})
+
+describe('validateManifest — plugin API gate', () => {
+  it('enforces the pluginApi range against the host API version', () => {
+    // Drop base's own pluginApi so `undefined` genuinely means "omitted".
+    const enginesNoApi = { claudeReactWeb: base.engines.claudeReactWeb, node: base.engines.node }
+    const withApi = (pluginApi?: string) => ({
+      ...base,
+      engines: { ...enginesNoApi, ...(pluginApi === undefined ? {} : { pluginApi }) },
+    })
+    expect(validateManifest(withApi('^2.0.0'), opts).ok).toBe(true)
+    expect(validateManifest(withApi('^2.1.0'), opts).ok).toBe(true)
+    expect(validateManifest(withApi('^3.0.0'), opts).errors.join(' ')).toContain('2.1.0')
+    expect(validateManifest(withApi(undefined), opts).errors.join(' ')).toContain('engines.pluginApi is required for manifest v2')
+    expect(validateManifest({ ...base, engines: { ...base.engines, pluginApi: 2 as unknown as string } }, opts).errors.join(' ')).toContain('engines.pluginApi must be a string range')
   })
 })
 
@@ -232,7 +248,7 @@ describe('validateManifest — widgets', () => {
     id: 'com.example.w',
     name: 'W',
     version: '1.0.0',
-    engines: { claudeReactWeb: '^2.5.0', node: '>=20' },
+    engines: { claudeReactWeb: '^2.5.0', pluginApi: '^2.0.0', node: '>=20' },
     runtime: { service: 'dist/service.mjs', client: 'dist/client.mjs' },
     permissions: [],
     contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } },

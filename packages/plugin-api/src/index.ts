@@ -22,15 +22,16 @@ import {
   MANIFEST_VERSION,
   PLUGIN_API_VERSION,
   type CallToolResult,
-  type PluginClientHostApi,
   type PluginManifestV2,
   type PluginServiceModule,
   type PluginToolContext,
   type PluginToolDefinition,
   type PluginToolServerProvider,
 } from './types.js'
+import type { PluginClientHostApi } from './client.js'
 
 export * from './types.js'
+export * from './client.js'
 export { z }
 
 /** Identity helper for a v2 manifest. Cheap shape checks only; the host runs

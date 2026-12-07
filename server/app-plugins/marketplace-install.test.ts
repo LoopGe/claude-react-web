@@ -16,7 +16,7 @@ function writePlugin(dir: string, id: string, version = '1.0.0') {
   writeFileSync(join(dir, 'dist', 'service.mjs'), `export function activate(){}`)
   writeFileSync(join(dir, 'crw-plugin.json'), JSON.stringify({
     manifestVersion: 2, id, name: id, version,
-    engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
+    engines: { claudeReactWeb: '^0.6.0', pluginApi: '^2.0.0', node: '>=20' },
     runtime: { service: 'dist/service.mjs' },
     permissions: ['storage'],
     contributes: { commands: [{ id: `${id}.run`, title: 'Run' }], contextMenus: [], actions: [], configuration: { properties: [] } },
@@ -173,7 +173,7 @@ describe('AppPluginManager — marketplace install', () => {
     // install()/update later, not by re-reading the marketplace.
     writeFileSync(join(cloneDir, 'translator', 'crw-plugin.json'), JSON.stringify({
       manifestVersion: 2, id: 'translator.claude-react-web', name: 'translator', version: '1.1.0',
-      engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
+      engines: { claudeReactWeb: '^0.6.0', pluginApi: '^2.0.0', node: '>=20' },
       runtime: { service: 'dist/service.mjs' },
       permissions: ['storage'],
       contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } },
@@ -191,7 +191,7 @@ describe('AppPluginManager — marketplace install', () => {
     const pluginDir = join(cloneDir, 'translator')
     writeFileSync(join(pluginDir, 'crw-plugin.json'), JSON.stringify({
       manifestVersion: 2, id: 'translator.claude-react-web', name: 'translator', version: '1.1.0',
-      engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
+      engines: { claudeReactWeb: '^0.6.0', pluginApi: '^2.0.0', node: '>=20' },
       runtime: { service: 'dist/service.mjs' },
       permissions: ['storage', 'ai.request'], // ai.request is new
       contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } },
@@ -209,7 +209,7 @@ describe('AppPluginManager — marketplace install', () => {
     const pluginDir = join(cloneDir, 'translator')
     writeFileSync(join(pluginDir, 'crw-plugin.json'), JSON.stringify({
       manifestVersion: 2, id: 'translator.claude-react-web', name: 'translator', version: '1.1.0',
-      engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
+      engines: { claudeReactWeb: '^0.6.0', pluginApi: '^2.0.0', node: '>=20' },
       runtime: { service: 'dist/service.mjs' },
       permissions: ['storage', 'ai.request'],
       contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } },

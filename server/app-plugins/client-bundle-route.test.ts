@@ -67,7 +67,7 @@ describe('app-plugins client bundle route', () => {
       id: 'test.noclient',
       name: 'test',
       version: '1.0.0',
-      engines: { claudeReactWeb: '^0.8.0', node: '>=20' },
+      engines: { claudeReactWeb: '^0.8.0', pluginApi: '^2.0.0', node: '>=20' },
       runtime: { service: 'dist/client.mjs' },
       permissions: [],
       contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } },

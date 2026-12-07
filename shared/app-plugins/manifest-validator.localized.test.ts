@@ -14,7 +14,7 @@ const localized: PluginManifest = {
   name: { en: 'Localized', zh: '本地化示例' },
   description: { en: 'Every label has two languages.', zh: '每个标签都有两种语言。' },
   version: '1.0.0',
-  engines: { claudeReactWeb: '^2.5.0', node: '>=20' },
+  engines: { claudeReactWeb: '^2.5.0', pluginApi: '^2.0.0', node: '>=20' },
   runtime: { service: 'dist/service.mjs' },
   permissions: ['storage'],
   contributes: {

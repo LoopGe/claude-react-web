@@ -34,7 +34,7 @@ function buildPluginDir(root: string, id: string, overrides?: Record<string, unk
     id,
     name: id,
     version: '1.0.0',
-    engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
+    engines: { claudeReactWeb: '^0.6.0', pluginApi: '^2.0.0', node: '>=20' },
     runtime: { service: 'dist/service.mjs' },
     permissions: ['storage'],
     contributes: {

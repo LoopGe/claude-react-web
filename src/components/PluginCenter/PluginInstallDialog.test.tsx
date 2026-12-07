@@ -25,7 +25,7 @@ const inspection = {
     name: 'Sample plugin',
     description: 'Adds a footer action.',
     version: '1.2.0',
-    engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
+    engines: { claudeReactWeb: '^0.6.0', pluginApi: '^2.0.0', node: '>=20' },
     runtime: { client: 'dist/client.js' },
     permissions: [],
     contributes: { actions: [{ id: 'sample.footer', title: 'Sample', location: 'sidebar.footer', commandId: 'sample.run' }] },

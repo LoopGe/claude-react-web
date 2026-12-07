@@ -7,7 +7,7 @@ const base: PluginManifest = {
   id: 'com.example.plugin',
   name: 'Example',
   version: '1.0.0',
-  engines: { claudeReactWeb: '^2.5.0', node: '>=20' },
+  engines: { claudeReactWeb: '^2.5.0', pluginApi: '^2.0.0', node: '>=20' },
   runtime: { service: 'dist/service.mjs' },
   permissions: ['storage'],
   contributes: {},

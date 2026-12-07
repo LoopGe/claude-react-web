@@ -4,7 +4,7 @@
 // host paths. Keep these shapes in sync with `shared/app-plugins/*` and
 // `server/app-plugins/runtime-v2/types.ts`.
 
-export const PLUGIN_API_VERSION = '2.0.0'
+export const PLUGIN_API_VERSION = '2.1.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 
@@ -389,17 +389,3 @@ export interface PluginServiceModule {
   deactivate?(): void | Promise<void>
 }
 
-// ── Client runtime host API ───────────────────────────────────────────
-
-export interface PluginPanelMount {
-  element: HTMLElement
-  dispose(): void
-}
-
-export interface PluginClientHostApi extends PluginEffectHost {
-  readonly pluginId: string
-  readonly version: string
-  executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
-  log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
-  registerPanel(panelId: string, mount: PluginPanelMount): () => void
-}

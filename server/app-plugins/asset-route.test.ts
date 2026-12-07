@@ -25,7 +25,7 @@ describe('app-plugins asset route', () => {
     writeFileSync(join(pluginDir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>')
     writeFileSync(join(pluginDir, 'crw-plugin.json'), JSON.stringify({
       manifestVersion: 2, id: 'test.asset', name: 'test', version: '1.0.0',
-      engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
+      engines: { claudeReactWeb: '^0.6.0', pluginApi: '^2.0.0', node: '>=20' },
       runtime: { service: 'dist/service.mjs' },
       permissions: [],
       contributes: { commands: [], contextMenus: [], actions: [], configuration: { properties: [] } },

@@ -447,7 +447,7 @@ function buildHangPlugin(root: string, id: string): string {
   mkdirSync(join(dir, 'dist'), { recursive: true })
   const manifest = {
     manifestVersion: 2, id, name: id, version: '1.0.0',
-    engines: { claudeReactWeb: '^0.6.0', node: '>=20' },
+    engines: { claudeReactWeb: '^0.6.0', pluginApi: '^2.0.0', node: '>=20' },
     runtime: { service: 'dist/service.mjs' },
     permissions: ['storage'],
     contributes: { commands: [{ id: `${id}.run`, title: 'Run' }], contextMenus: [], actions: [], configuration: { properties: [] } },
