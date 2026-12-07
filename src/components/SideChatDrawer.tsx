@@ -29,7 +29,7 @@ import { PermissionDialog } from './PermissionDialog'
 import { PlanReviewDialog } from './PlanReviewDialog'
 import { RichPromptInput } from './RichPromptInput'
 import { pasteAtCaret } from './richPromptApi'
-import { IconX, IconArrowLeft, IconArrowUp, IconSquare, IconLoader, IconPaperclip } from './icons/ToolIcons'
+import { IconX, IconArrowLeft, IconArrowUp, IconSquare, IconLoader, IconPaperclip, IconChevronRight, IconTrash } from './icons/ToolIcons'
 import { ComposerImagePreviews } from './ComposerImagePreviews'
 import { QueuedMessages } from './QueuedMessages'
 import { HoverHint } from './HoverHint'
@@ -81,6 +81,10 @@ interface Props {
   onClose: () => void
   /** Collapse — hides the drawer but keeps the session alive. */
   onCollapse: () => void
+  /** Rendered as the side panel's Side chat page (wide viewports): fills its
+   *  slot, no floating-dialog layer, and "back" leaves the page instead of
+   *  collapsing a drawer. */
+  docked?: boolean
 }
 
 /** Owns the 12.5 Hz streamingContent subscription that drives the drawer's
@@ -111,6 +115,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   autoExpandRunningGroups,
   onClose,
   onCollapse,
+  docked = false,
 }: Props) {
   const t = useT('chat')
   const [isExiting, setIsExiting] = useState(false)
@@ -231,7 +236,9 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   const drawerRef = useRef<HTMLDivElement>(null)
   const { surfaceId } = useFloatingSurface({
     kind: 'dialog',
-    active: true,
+    // Docked it is a side-panel page, not a floating dialog: no Esc dismiss,
+    // no outside-press layering.
+    active: !docked,
     phase: isExiting || isCollapsing ? 'exiting' : 'open',
     getContainer: () => drawerRef.current,
     onDismiss: () => setIsCollapsing(true),
@@ -249,7 +256,9 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   // When the user prefers reduced motion, CSS animations are disabled
   // (animation: none) so onAnimationEnd never fires. Skip straight to
   // the final callback so the drawer doesn't get stuck.
-  const reduceMotion = motionSuppressed()
+  // Docked has no drawer exit animation either (the side panel animates its
+  // own page switch), so both paths finish immediately.
+  const reduceMotion = motionSuppressed() || docked
 
   useEffect(() => {
     if (isCollapsing && reduceMotion) onCollapse()
@@ -267,7 +276,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
     <FloatingSurfaceProvider surfaceId={surfaceId}>
       <div
         ref={drawerRef}
-      className={`side-chat-drawer${isExiting ? ' exiting' : ''}${isCollapsing ? ' collapsing' : ''}`}
+      className={`side-chat-drawer${docked ? ' side-chat-drawer-docked' : ''}${isExiting ? ' exiting' : ''}${isCollapsing ? ' collapsing' : ''}`}
       data-state={isExiting ? 'closing' : isCollapsing ? 'collapsing' : 'open'}
       onAnimationEnd={() => {
         if (isExiting) handleExited()
@@ -275,6 +284,41 @@ export const SideChatDrawer = memo(function SideChatDrawer({
       }}
     >
       <SideChatAutoScroll sessionId={session.id} bodyRef={bodyRef} />
+      {docked ? (
+        // Docked header: the parent conversation is on screen beside the
+        // panel, so "back" makes no sense — show what this thread forked
+        // from, a Hide (leaves the page, thread kept) and a Delete.
+        <div className="side-chat-drawer-header side-chat-docked-header">
+          <div className="side-chat-docked-heading">
+            <span className="side-chat-drawer-title">{t('sideChat.title')}</span>
+            <span className="side-chat-docked-parent" title={sessionTitleOrFallback(parentSession)}>
+              {sessionTitleOrFallback(parentSession)}
+            </span>
+          </div>
+          <HoverHint label={t('sideChat.backTo', { name: sessionTitleOrFallback(parentSession) })} side="bottom">
+            <button
+              type="button"
+              className="btn btn-icon"
+              disabled={isExiting || isCollapsing}
+              onClick={() => setIsCollapsing(true)}
+              aria-label={t('sideChat.backTo', { name: sessionTitleOrFallback(parentSession) })}
+            >
+              <IconChevronRight size={14} />
+            </button>
+          </HoverHint>
+          <HoverHint label={t('sideChat.closeDelete')} side="bottom">
+            <button
+              type="button"
+              className="btn btn-icon"
+              disabled={isExiting || isCollapsing}
+              onClick={() => setIsExiting(true)}
+              aria-label={t('sideChat.closeAria')}
+            >
+              <IconTrash size={14} />
+            </button>
+          </HoverHint>
+        </div>
+      ) : (
       <div className="side-chat-drawer-header">
         <HoverHint
           label={t('sideChat.backTo', { name: sessionTitleOrFallback(parentSession) })}
@@ -304,6 +348,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
           </button>
         </HoverHint>
       </div>
+      )}
 
       {/* Positioned wrapper for the older-history float: the body below is
           the scroll container, so an absolutely-anchored pill inside it would

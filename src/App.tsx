@@ -2289,13 +2289,15 @@ export function App() {
         }
         const res = await api.post<{ session: SessionInfo }>(`/sessions/${id}/side-chat`, {})
         setSideChat({ parentId: id, session: res.session, collapsed: false })
+        // Wide viewports: the thread lives on the side panel's Side chat page.
+        if (sidePanelDocked) resourcePaneStore.open(id, pageResource('side-chat'))
       } catch (e) {
         toast.error(tRuntime('app.createSideChatFailed', { message: (e as Error).message }))
       } finally {
         sideChatCreating.current = false
       }
     },
-    [toast, tRuntime],
+    [toast, tRuntime, sidePanelDocked, resourcePaneStore],
   )
 
   /** Create a brand-new empty session that reuses the source session's

@@ -302,7 +302,7 @@ export function parseSubagentResource(address: string): SubagentResource | null 
 
 /** Side-panel pages: views opened by KIND (not by a resource identity), so
  *  each kind is one tab per session. The address carries only the kind. */
-export const SIDE_PANEL_PAGES = ['overview', 'git', 'files', 'settings', 'tasks', 'search'] as const
+export const SIDE_PANEL_PAGES = ['overview', 'git', 'files', 'side-chat', 'settings', 'tasks', 'search'] as const
 export type SidePanelPage = (typeof SIDE_PANEL_PAGES)[number]
 
 export function pageResource(page: SidePanelPage): string {

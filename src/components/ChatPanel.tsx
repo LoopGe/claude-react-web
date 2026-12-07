@@ -28,7 +28,9 @@ import { PluginHeaderChipSlot } from '../app-plugins/PluginHeaderChipSlot'
 import { usePluginPanelMount } from '../app-plugins/panel-registry'
 import { GIT_PANEL_PANEL_ID, GIT_PANEL_PLUGIN_ID } from '../app-plugins/gitPanelPlugin'
 import { SidePanelDockContext } from '../side-panel/dock-context'
-import { useOptionalOpenResource } from '../resources/context'
+import { ResourcePaneContext, useOptionalOpenResource } from '../resources/context'
+import { closeSidePage, usePageSlot } from '../side-panel/page-slots'
+import { createPortal } from 'react-dom'
 import { pageResource } from '../../shared/resource-address'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { usePermissionChannel } from '../hooks/usePermissionChannel'
@@ -389,6 +391,12 @@ export const ChatPanel = memo(function ChatPanel({
   const closePluginPanel = useCallback(() => setPluginPanel(null), [])
   const sidePanelDocked = useContext(SidePanelDockContext)
   const openResource = useOptionalOpenResource()
+  // Docked Side chat page: only the visible panel portals into the slot.
+  const sideChatSlot = usePageSlot('side-chat', sidePanelDocked && panelVisible !== false)
+  const resourcePane = useContext(ResourcePaneContext)
+  const closeDockedSideChat = useCallback(() => {
+    if (resourcePane) closeSidePage(resourcePane.store, session.id, 'side-chat')
+  }, [resourcePane, session.id])
   const openPluginPanel = useCallback(
     (pluginId: string, panelId: string) => {
       // Wide viewports: the Git workbench is the side panel's Git page.
@@ -1530,7 +1538,38 @@ export const ChatPanel = memo(function ChatPanel({
         )}
         </SessionBody>
       </div>
-      {sideChatSession && !sideChatCollapsed && onCloseSideChat && onToggleCollapseSideChat && (
+      {sideChatSlot ? createPortal(
+        // Docked (wide viewport): the Side chat page of the side panel. The
+        // thread renders here whether or not it was "collapsed"; Hide leaves
+        // the page (the thread stays alive), Delete ends it.
+        sideChatSession && onCloseSideChat ? (
+          <SideChatDrawer
+            docked
+            session={sideChatSession}
+            parentSession={session}
+            paging={sideChatPaging}
+            permissions={sideChatPermissions}
+            toolGroupCards={sideChatPrefs!.toolGroupCards}
+            autoExpandRunningGroups={sideChatPrefs!.autoExpandRunningGroups}
+            onClose={() => {
+              onCloseSideChat()
+              closeDockedSideChat()
+            }}
+            onCollapse={closeDockedSideChat}
+          />
+        ) : (
+          <div className="side-chat-docked-empty">
+            <p>{t('sideChat.emptyTitle')}</p>
+            <p className="side-chat-docked-hint">{t('sideChat.ephemeralHint')}</p>
+            {onSideChat && !session.terminated && (
+              <button type="button" className="btn btn-primary" onClick={() => onSideChat(session.id)}>
+                {t('sideChat.title')}
+              </button>
+            )}
+          </div>
+        ),
+        sideChatSlot,
+      ) : sideChatSession && !sideChatCollapsed && onCloseSideChat && onToggleCollapseSideChat && (
         <SideChatDrawer
           session={sideChatSession}
           parentSession={session}

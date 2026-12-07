@@ -12,7 +12,7 @@ import { parsePageResource, type SidePanelPage } from '../../shared/resource-add
 import type { ResourcePaneStore } from '../resources/tab-store'
 
 /** Pages rendered by the Chat through a slot (the rest render in the dock). */
-export const CHAT_OWNED_PAGES = ['git', 'settings', 'tasks', 'search'] as const satisfies readonly SidePanelPage[]
+export const CHAT_OWNED_PAGES = ['git', 'side-chat', 'settings', 'tasks', 'search'] as const satisfies readonly SidePanelPage[]
 export type ChatOwnedPage = (typeof CHAT_OWNED_PAGES)[number]
 
 /** Slot keys: the Chat-owned pages plus the dock's lower terminal pane. */

@@ -17,7 +17,7 @@ import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { formatError } from '../utils/format-error'
 import { resourceTabLabels } from '../resources/tab-labels'
 import type { ResourceTab } from '../resources/tab-store'
-import { IconDownload, IconFolder, IconGitBranch, IconLayers, IconListTodo, IconSearch, IconSettings, IconSidebar, IconTerminal, IconX } from '../components/icons/ToolIcons'
+import { IconDownload, IconFolder, IconGitBranch, IconLayers, IconListTodo, IconMessageCircle, IconSearch, IconSettings, IconSidebar, IconTerminal, IconX } from '../components/icons/ToolIcons'
 import { OverviewPage } from './OverviewPage'
 import { FilesPage } from './FilesPage'
 import { isChatOwnedPage, registerPageSlot, type ChatOwnedPage } from './page-slots'
@@ -33,6 +33,7 @@ const PAGE_LABELS: Record<SidePanelPage, string> = {
   overview: 'Overview',
   git: 'Git',
   files: 'Files',
+  'side-chat': 'Side chat',
   tasks: 'Tasks',
   search: 'Search',
   settings: 'Settings',
@@ -44,6 +45,7 @@ const RAIL: Array<{ page: SidePanelPage; label: string; icon: React.ReactNode }>
   { page: 'overview', label: 'Overview', icon: <IconLayers size={18} /> },
   { page: 'git', label: 'Git', icon: <IconGitBranch size={18} /> },
   { page: 'files', label: 'Files', icon: <IconFolder size={18} /> },
+  { page: 'side-chat', label: 'Side chat', icon: <IconMessageCircle size={18} /> },
   { page: 'tasks', label: 'Tasks', icon: <IconListTodo size={18} /> },
   { page: 'search', label: 'Search', icon: <IconSearch size={18} /> },
   { page: 'settings', label: 'Settings', icon: <IconSettings size={18} /> },
