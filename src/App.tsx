@@ -759,6 +759,8 @@ export function App() {
   const animatePanelsRef = useRef<((...ids: string[]) => void) | null>(null)
   const helpOpenRef = useRef(helpOpen)
   const handleSelectRef = useRef<(id: string, opts?: { auto?: boolean }) => void>(() => {})
+  const showGroupSessionRef = useRef<(index: number) => void>(() => {})
+  const sidePanelSetOpenRef = useRef<(next: (open: boolean) => boolean) => void>(() => {})
   const handleDeleteRef = useRef<(id: string) => void>(() => {})
   const jumpNonceRef = useRef(0)
   /** Ids mid-/clear. While a clear is in flight, the server broadcasts
@@ -2743,6 +2745,26 @@ export function App() {
   // without the useCallback depending on handleSelect directly.
   // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync, same rationale as the block above
   handleSelectRef.current = handleSelect
+  // Mod+1..3 (registered with the other shortcuts): the Nth live member of
+  // the shown session's group, or the shown session itself when ungrouped.
+  // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync (the shortcut list is built once)
+  showGroupSessionRef.current = (index: number) => {
+    const shown = openIdsRef.current[0]
+    const gid = activeGroupIdRef.current
+    const group = gid ? groupsRef.current.find((g) => g.id === gid) : undefined
+    const live = new Set(sessionsRef.current.map((s) => s.id))
+    const members = group ? group.sessionIds.filter((id) => live.has(id)) : shown ? [shown] : []
+    const target = members[index - 1]
+    if (!target) return
+    if (target === shown) {
+      setFocusedId(target)
+      setPanelFocusSignals((s) => [s[0] + 1, s[1], s[2]] as [number, number, number])
+      return
+    }
+    void handleSelectRef.current(target)
+  }
+  // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync
+  sidePanelSetOpenRef.current = (next) => sidePanel.setOpen(next(sidePanel.open))
 
   // Manual search opens clear any previous palette target; the palette sets a
   // fresh target immediately after calling this.
@@ -3294,41 +3316,35 @@ export function App() {
           },
           description: tNav('shortcut.moveGroupDown'),
         },
+        // Mod+1..3: show the Nth session of the shown session's group (the
+        // single-session view has one panel, so the old slot focus became
+        // "switch within the group"). Already shown → focus its composer.
+        // allowInInput: the point is to switch while typing; without it the
+        // input-safe dispatcher swallows the combo and the browser's native
+        // Ctrl+N tab-switch fires.
         {
           combo: 'mod+1',
-          // allowInInput: the whole point is to switch panels while typing
-          // in the composer. Without it the input-safe dispatcher swallows
-          // the combo and the browser's native Ctrl+1 tab-switch fires.
           allowInInput: true,
-          handler: () => {
-            const id = openIdsRef.current[0]
-            if (!id) return
-            setFocusedId(id)
-            setPanelFocusSignals((s) => [s[0] + 1, s[1], s[2]] as [number, number, number])
-          },
-          description: tNav('shortcut.focusSlot', { index: 1 }),
+          handler: () => showGroupSessionRef.current(1),
+          description: tNav('shortcut.showGroupSession', { index: 1 }),
         },
         {
           combo: 'mod+2',
           allowInInput: true,
-          handler: () => {
-            const id = openIdsRef.current[1]
-            if (!id) return
-            setFocusedId(id)
-            setPanelFocusSignals((s) => [s[0], s[1] + 1, s[2]] as [number, number, number])
-          },
-          description: tNav('shortcut.focusSlot', { index: 2 }),
+          handler: () => showGroupSessionRef.current(2),
+          description: tNav('shortcut.showGroupSession', { index: 2 }),
         },
         {
           combo: 'mod+3',
           allowInInput: true,
-          handler: () => {
-            const id = openIdsRef.current[2]
-            if (!id) return
-            setFocusedId(id)
-            setPanelFocusSignals((s) => [s[0], s[1], s[2] + 1] as [number, number, number])
-          },
-          description: tNav('shortcut.focusSlot', { index: 3 }),
+          handler: () => showGroupSessionRef.current(3),
+          description: tNav('shortcut.showGroupSession', { index: 3 }),
+        },
+        {
+          combo: 'mod+alt+b',
+          allowInInput: true,
+          handler: () => sidePanelSetOpenRef.current((v) => !v),
+          description: tNav('shortcut.toggleSidePanel'),
         },
         {
           combo: 'alt+w',
