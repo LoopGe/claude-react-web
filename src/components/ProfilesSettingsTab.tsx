@@ -48,7 +48,7 @@ import {
 import { declarationFailures } from './model-capabilities-validation'
 import { CLEAN, reduceCapApply, type CapApplyState } from './model-capabilities-apply'
 import { ModelContextSizeInput } from './ModelContextSizeInput'
-import { DEFAULT_MODEL_CONTEXT_WINDOW } from '../utils/context-size'
+import { DEFAULT_MODEL_CONTEXT_WINDOW, formatContextSize } from '../utils/context-size'
 import type { ModelCapabilityDeclaration } from '../../shared/model-capability'
 
 /** Inline result of POST /profiles/:id/test. `ok` true means the token and
@@ -888,6 +888,7 @@ function ProfileCard({
                   const shown = editDraft?.uid === row.uid ? editDraft.value : row.id
                   const modelIssues = capFailures.filter((issue) => issue.model === row.id)
                   const capOpen = openCapModel === row.id
+                  const contextWindow = contextWindows[row.id]
                   return (
                   <SortableItem
                     key={row.uid}
@@ -971,12 +972,14 @@ function ProfileCard({
                           onToggle={() => toggleCapModel(row.id)}
                           disabled={saving}
                           trailing={(
-                            <ModelContextSizeInput
-                              model={row.id}
-                              value={contextWindows[row.id]}
-                              onCommit={(value) => commitContextWindow(row.id, value)}
-                              disabled={saving}
-                            />
+                            <span className="settings-model-cap">
+                              <span className="settings-model-cap-key">{t('profiles.contextSize')}</span>
+                              <span className="settings-model-cap-value">
+                                {contextWindow === undefined
+                                  ? t('profiles.contextSizePlaceholder')
+                                  : formatContextSize(contextWindow)}
+                              </span>
+                            </span>
                           )}
                         />
                         <div className="settings-model-move" role="group" aria-label={t('profiles.priorityAria')}>
@@ -1017,6 +1020,14 @@ function ProfileCard({
                           issues={modelIssues}
                           onChange={commitDeclarations}
                           disabled={saving}
+                          contextSize={(
+                            <ModelContextSizeInput
+                              model={row.id}
+                              value={contextWindow}
+                              onCommit={(value) => commitContextWindow(row.id, value)}
+                              disabled={saving}
+                            />
+                          )}
                         />
                       </>
                     )}

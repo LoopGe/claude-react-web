@@ -146,10 +146,16 @@ export const en = {
   'profiles.defaultHint': 'Default model',
   'profiles.modelIdAria': 'Model ID {index}: {model}',
   'profiles.modelsHint':
-    'First model is the default. Drag the rank badge, or use the arrows, to reorder. Context per row sets that model’s context window; blank uses the 1M default (or endpoint discovery).',
+    'First model is the default. Drag the rank badge, or use the arrows, to reorder. Edit a row to declare its capabilities and context window.',
   'profiles.contextSize': 'Context',
+  'profiles.contextSizeLabel': 'Context window',
   'profiles.contextSizePlaceholder': '1M (default)',
-  'profiles.contextSizeAria': 'Context size for {model}',
+  'profiles.contextSizeAria': 'Context window for {model}',
+  'profiles.contextSizeHint':
+    'Accepts 1M, 128K, 1.5M or a token count such as 200000 (commas allowed). Leave blank to use the default: endpoint discovery, then 1M.',
+  'profiles.contextSizeInvalid': 'Unrecognized context size — use 1M, 128K, 1.5M or 200000.',
+  'profiles.capEdit': 'Edit model settings',
+  'profiles.capHide': 'Hide model settings',
   'profiles.connection': 'Connection',
   'profiles.name': 'Name',
   'profiles.authToken': 'Auth Token',

@@ -140,10 +140,16 @@ export const zh = {
   'profiles.defaultHint': '默认模型',
   'profiles.modelIdAria': '模型 ID {index}：{model}',
   'profiles.modelsHint':
-    '第一个模型为默认。可拖动序号徽标，或用箭头调整顺序。每行的“上下文”设置该模型的上下文窗口；留空则使用默认 1M（或端点自动发现）。',
+    '第一个模型为默认。可拖动序号徽标，或用箭头调整顺序。点击行的编辑按钮可声明该模型的能力与上下文窗口。',
   'profiles.contextSize': '上下文',
+  'profiles.contextSizeLabel': '上下文窗口',
   'profiles.contextSizePlaceholder': '1M（默认）',
-  'profiles.contextSizeAria': '模型 {model} 的上下文大小',
+  'profiles.contextSizeAria': '模型 {model} 的上下文窗口',
+  'profiles.contextSizeHint':
+    '支持 1M、128K、1.5M 或 200000 这样的令牌数（可带千分位逗号）。留空则使用默认值：优先端点自动发现，否则 1M。',
+  'profiles.contextSizeInvalid': '无法识别该上下文大小——请使用 1M、128K、1.5M 或 200000。',
+  'profiles.capEdit': '编辑模型设置',
+  'profiles.capHide': '收起模型设置',
   'profiles.connection': '连接',
   'profiles.name': '名称',
   'profiles.authToken': '认证令牌',

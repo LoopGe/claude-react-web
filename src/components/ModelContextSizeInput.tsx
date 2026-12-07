@@ -1,11 +1,13 @@
-// One model row's context-window override. The stored value is tokens; the
-// input accepts the same human units the rest of the UI displays (`1M`,
-// `128K`) and commits on Enter/blur. Clearing the field removes the override,
-// which returns the route to endpoint discovery / the 1M fallback.
+// One model row's context-window override, edited inside the row's expanded
+// capability editor. The stored value is tokens; the input accepts the same
+// human units the rest of the UI displays (`1M`, `128K`) and commits on
+// Enter/blur. Clearing the field removes the override, which returns the route
+// to endpoint discovery / the 1M fallback.
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { formatContextSize, parseContextSize } from '../utils/context-size'
 import { useT } from '../i18n/useT'
+import { cx } from '../utils/cx'
 
 export function ModelContextSizeInput({
   model,
@@ -19,9 +21,15 @@ export function ModelContextSizeInput({
   disabled: boolean
 }) {
   const t = useT('settings')
+  const id = useId()
   // null = show the committed value; a string = the user's in-flight edit.
   const [draft, setDraft] = useState<string | null>(null)
   const shown = draft ?? (value === undefined ? '' : formatContextSize(value))
+  // Empty is valid (it removes the override). A trailing decimal point is a
+  // half-typed number, not an error. Anything else must parse.
+  const pendingDecimal = draft !== null && /^\d[\d,]*\.$/.test(draft.trim())
+  const invalid = draft !== null && draft.trim() !== '' && !pendingDecimal &&
+    parseContextSize(draft) === undefined
 
   const commit = () => {
     if (draft === null) return
@@ -38,10 +46,13 @@ export function ModelContextSizeInput({
   }
 
   return (
-    <label className="settings-model-context">
-      <span className="settings-model-cap-key">{t('profiles.contextSize')}</span>
+    <div className={cx('settings-cap-field', invalid && 'is-invalid')}>
+      <label className="settings-cap-field-label" htmlFor={`${id}-context`}>
+        {t('profiles.contextSizeLabel')}
+      </label>
       <input
         className="input settings-model-context-input"
+        id={`${id}-context`}
         value={shown}
         placeholder={t('profiles.contextSizePlaceholder')}
         onChange={(e) => setDraft(e.target.value)}
@@ -61,8 +72,16 @@ export function ModelContextSizeInput({
         }}
         spellCheck={false}
         aria-label={t('profiles.contextSizeAria', { model })}
+        aria-invalid={invalid || undefined}
+        aria-describedby={`${id}-context-hint`}
         disabled={disabled}
       />
-    </label>
+      <span
+        className={cx('hint', 'settings-cap-field-hint', invalid && 'is-invalid')}
+        id={`${id}-context-hint`}
+      >
+        {invalid ? t('profiles.contextSizeInvalid') : t('profiles.contextSizeHint')}
+      </span>
+    </div>
   )
 }

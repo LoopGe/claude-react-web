@@ -15,7 +15,10 @@
 
 import { useState, type ReactNode } from 'react'
 import { AnimatedCollapse } from './AnimatedCollapse'
+import { HoverHint } from './HoverHint'
 import { cx } from '../utils/cx'
+import { useT } from '../i18n/useT'
+import { IconPencil } from './icons/ToolIcons'
 import { CLEAN, capApplyLine, capApplyPending, type CapApplyState } from './model-capabilities-apply'
 import {
   EFFORT_LEVEL_VALUES,
@@ -129,10 +132,11 @@ export function ModelCapabilityRowHeader({
   open: boolean
   onToggle: () => void
   disabled: boolean
-  /** Extra per-model controls rendered at the end of the summary line (the
-   *  context size input, a model-level fact rather than an animation). */
+  /** Extra read-only per-model facts rendered at the end of the summary line
+   *  (the context size). Editing them lives inside the editor below. */
   trailing?: ReactNode
 }) {
+  const t = useT('settings')
   const view = capabilityView(declarations, model)
   return (
     <>
@@ -152,15 +156,18 @@ export function ModelCapabilityRowHeader({
         <span className={cx('settings-cap-source', `is-${view.caps.source}`)}>{view.caps.source}</span>
         {trailing}
       </div>
-      <button
-        type="button"
-        className="btn btn-xs settings-model-cap-toggle"
-        aria-expanded={open}
-        onClick={onToggle}
-        disabled={disabled}
-      >
-        {open ? 'Hide' : 'Edit'}
-      </button>
+      <HoverHint label={open ? t('profiles.capHide') : t('profiles.capEdit')} side="top">
+        <button
+          type="button"
+          className="btn-icon-sm settings-model-action settings-model-cap-toggle"
+          aria-expanded={open}
+          aria-label={open ? t('profiles.capHide') : t('profiles.capEdit')}
+          onClick={onToggle}
+          disabled={disabled}
+        >
+          <IconPencil size={12} />
+        </button>
+      </HoverHint>
     </>
   )
 }
@@ -265,8 +272,8 @@ function EffortEditor({ value, inheritedLevels, onChange, disabled, invalid }: {
   )
 }
 
-/** The expandable half of the row: controls for the three declared fields and
- *  the notes a declaration needs before it is saved. */
+/** The expandable half of the row: controls for the three declared fields, the
+ *  context-window override, and the notes a declaration needs before saving. */
 export function ModelCapabilityEditor({
   open,
   model,
@@ -274,6 +281,7 @@ export function ModelCapabilityEditor({
   issues,
   onChange,
   disabled,
+  contextSize,
 }: {
   open: boolean
   model: string
@@ -281,6 +289,9 @@ export function ModelCapabilityEditor({
   issues: readonly CapabilityIssue[]
   onChange: (next: Record<string, ModelCapabilityDeclaration>) => void
   disabled: boolean
+  /** The context-window field — a model-level fact rather than a declaration,
+   *  so the caller owns its state and passes the editor's field markup in. */
+  contextSize: ReactNode
 }) {
   const { declaration, inherit, caps, redundant } = capabilityView(declarations, model)
   const fieldIssue = (field: Field) => issues.some((i) => i.field === field)
@@ -310,6 +321,8 @@ export function ModelCapabilityEditor({
           disabled={disabled}
           invalid={fieldIssue('fastMode')}
         />
+
+        {contextSize}
 
         <div className="settings-cap-preview">
           <span className="settings-cap-preview-label">Session chips</span>

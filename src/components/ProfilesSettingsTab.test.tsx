@@ -869,11 +869,12 @@ describe('ProfilesSettingsTab', () => {
       within(capWrap(container, model)).getByRole('radiogroup', { name })
     const saveAll = () => fireEvent.click(screen.getByRole('button', { name: /^Save( changes)?$/i }))
     const openEditor = (container: HTMLElement, model: string) =>
-      fireEvent.click(within(capRow(container, model)).getByRole('button', { name: 'Edit' }))
+      fireEvent.click(within(capRow(container, model)).getByRole('button', { name: 'Edit model settings' }))
     /** The editor opens itself on a refused save; this makes a test independent
      *  of that animation/timing when it just needs the controls to exist. */
     const ensureEditorOpen = (container: HTMLElement, model: string) => {
-      const toggle = within(capRow(container, model)).getByRole('button', { name: /^(Edit|Hide)$/ })
+      const toggle = within(capRow(container, model))
+        .getByRole('button', { name: /^(Edit|Hide) model settings$/ })
       if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle)
     }
 
@@ -890,28 +891,52 @@ describe('ProfilesSettingsTab', () => {
       expect(container.querySelector('[data-capability-orphan="vendor/orphan"]')).toBeTruthy()
     })
 
+    it('shows the context size read-only in the summary until the editor opens', () => {
+      mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      const row = capRow(container, 'claude-opus-4-8')
+      // The summary carries the effective value as text…
+      expect(within(row).getByText('200K')).toBeTruthy()
+      // …and the input only exists once Edit opens the editor.
+      expect(within(row).queryByLabelText('Context window for claude-opus-4-8')).toBeNull()
+      openEditor(container, 'claude-opus-4-8')
+      const input = within(row).getByLabelText('Context window for claude-opus-4-8') as HTMLInputElement
+      expect(input.value).toBe('200K')
+      // The accepted formats are documented next to the input and linked to it
+      // for assistive tech (the visible label also prefixes the accessible name).
+      const hint = document.getElementById(input.getAttribute('aria-describedby')!)
+      expect(hint?.textContent).toMatch(/Accepts 1M, 128K, 1.5M or a token count/)
+    })
+
     it('shows each configured context size in human units', () => {
       mockCapable()
-      render(<ProfilesSettingsTab />)
-      expect((screen.getByLabelText('Context size for claude-opus-4-8') as HTMLInputElement).value)
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      expect((screen.getByLabelText('Context window for claude-opus-4-8') as HTMLInputElement).value)
         .toBe('200K')
-      expect((screen.getByLabelText('Context size for vendor/unknown') as HTMLInputElement).value)
+      // Opening another row's editor closes the previous one.
+      openEditor(container, 'vendor/unknown')
+      expect((screen.getByLabelText('Context window for vendor/unknown') as HTMLInputElement).value)
         .toBe('128K')
     })
 
     it('leaves an unset context size blank with the 1M default in the placeholder', () => {
       const unset = [{ ...capable[0], modelContextWindows: undefined }]
       mockCapable(vi.fn(), unset as ProviderProfile[])
-      render(<ProfilesSettingsTab />)
-      const input = screen.getByLabelText('Context size for claude-opus-4-8') as HTMLInputElement
+      const { container } = render(<ProfilesSettingsTab />)
+      // The summary names the inherited default instead of leaving a blank.
+      expect(within(capRow(container, 'claude-opus-4-8')).getByText('1M (default)')).toBeTruthy()
+      openEditor(container, 'claude-opus-4-8')
+      const input = screen.getByLabelText('Context window for claude-opus-4-8') as HTMLInputElement
       expect(input.value).toBe('')
       expect(input.placeholder).toBe('1M (default)')
     })
 
     it('saves a typed context size as tokens and preserves unserved entries', async () => {
       const update = mockCapable()
-      render(<ProfilesSettingsTab />)
-      const input = screen.getByLabelText('Context size for claude-opus-4-8') as HTMLInputElement
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      const input = screen.getByLabelText('Context window for claude-opus-4-8') as HTMLInputElement
       fireEvent.change(input, { target: { value: '512K' } })
       fireEvent.blur(input)
       saveAll()
@@ -928,8 +953,9 @@ describe('ProfilesSettingsTab', () => {
 
     it('clearing the field removes the override instead of writing zero', async () => {
       const update = mockCapable()
-      render(<ProfilesSettingsTab />)
-      const input = screen.getByLabelText('Context size for claude-opus-4-8') as HTMLInputElement
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      const input = screen.getByLabelText('Context window for claude-opus-4-8') as HTMLInputElement
       fireEvent.change(input, { target: { value: '' } })
       fireEvent.blur(input)
       saveAll()
@@ -938,6 +964,21 @@ describe('ProfilesSettingsTab', () => {
           modelContextWindows: { 'vendor/unknown': 128_000, 'vendor/orphan': 64_000 },
         }))
       })
+    })
+
+    it('marks an unparseable context size while typing and reverts on commit', () => {
+      mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      const input = screen.getByLabelText('Context window for claude-opus-4-8') as HTMLInputElement
+      fireEvent.change(input, { target: { value: '1.2.3M' } })
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(within(capRow(container, 'claude-opus-4-8')).getByText(/Unrecognized context size/))
+        .toBeTruthy()
+      // An unparseable draft is discarded on commit, not written.
+      fireEvent.blur(input)
+      expect(input.value).toBe('200K')
+      expect(input.getAttribute('aria-invalid')).toBeNull()
     })
 
     it('starts a newly added model at 1M', async () => {

@@ -2422,6 +2422,13 @@ button.tool-group-failed-jump:focus-visible {
   opacity: 0.38;
   cursor: not-allowed;
 }
+/* The row's Edit toggle is one of the 28px action boxes; an open editor is the
+   "pressed" state. */
+.settings-model-cap-toggle[aria-expanded="true"] {
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-elev-2));
+}
 .settings-model-add-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -2493,19 +2500,16 @@ button.tool-group-failed-jump:focus-visible {
   color: var(--fg);
   font-size: var(--fs-sm);
 }
-.settings-model-context {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
 .settings-model-context-input {
-  width: 90px;
-  min-height: 24px;
-  padding: 2px 6px;
+  width: 140px;
+  min-height: 28px;
+  padding: 3px var(--space-2);
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
-  text-align: right;
   background: var(--bg-elev-1);
+}
+.settings-cap-field-hint.is-invalid {
+  color: var(--danger-text);
 }
 .settings-model-cap-collapse {
   grid-column: 1 / -1;
@@ -2519,15 +2523,15 @@ button.tool-group-failed-jump:focus-visible {
   .settings-model-row--cap {
     grid-template-columns: 40px minmax(0, 1fr) auto;
   }
-  /* Reorder needs room: Edit stays beside the id, move/remove move to the
-     action line under the capability summary. */
+  /* Reorder needs room: the Edit toggle stays beside the id, move/remove move
+     to the action line under the capability summary. */
   .settings-model-row--cap > .settings-model-move {
     grid-row: 3;
     grid-column: 1 / 3;
     width: auto;
     justify-self: start;
   }
-  .settings-model-row--cap > .settings-model-action {
+  .settings-model-row--cap > .settings-model-action:not(.settings-model-cap-toggle) {
     grid-row: 3;
     grid-column: 3;
     width: auto;
@@ -2723,6 +2727,9 @@ button.tool-group-failed-jump:focus-visible {
   outline: 1px solid var(--danger);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
+}
+.settings-cap-field.is-invalid .settings-model-context-input {
+  border-color: var(--danger);
 }
 .settings-cap-preview {
   display: flex;
