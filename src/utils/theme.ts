@@ -26,8 +26,8 @@ export function getStoredTheme(): Theme {
     const v = window.localStorage.getItem(THEME_KEY)
     if (v === 'light' || v === 'dark' || v === 'system') return v
   } catch { /* ignored */ }
-  // Default to dark if no preference is stored.
-  return 'dark'
+  // Default to the OS preference when no preference is stored.
+  return 'system'
 }
 
 export function getStoredSkin(): Skin {

@@ -42,8 +42,8 @@ describe('getStoredTheme', () => {
     window.localStorage.clear()
   })
 
-  it('defaults to "dark" when unset', () => {
-    expect(getStoredTheme()).toBe('dark')
+  it('defaults to "system" when unset', () => {
+    expect(getStoredTheme()).toBe('system')
   })
 
   it('accepts the three modes', () => {
@@ -53,9 +53,9 @@ describe('getStoredTheme', () => {
     }
   })
 
-  it('rejects unknown values and falls back to dark', () => {
+  it('rejects unknown values and falls back to system', () => {
     window.localStorage.setItem(THEME_KEY, 'neon')
-    expect(getStoredTheme()).toBe('dark')
+    expect(getStoredTheme()).toBe('system')
   })
 })
 
