@@ -1277,6 +1277,32 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Rename commit: the new title wipes in from the left. SessionCard latches
+   `.session-item-title-reveal` only when the title prop changes after mount,
+   then clears it on animationend, so the mask never sits on resting text.
+   Reuses the left→right mask language of `.stream-reveal` (chat.css): a
+   two-tone 200%-wide gradient slides so its opaque left half uncovers the
+   label from the left edge; the 1% band softens the leading edge. */
+@keyframes session-item-title-reveal {
+  from { -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+  to   { -webkit-mask-position: 0 0; mask-position: 0 0; }
+}
+.session-item-title-text.session-item-title-reveal {
+  -webkit-mask-image: linear-gradient(90deg, black 0 49.5%, transparent 50.5% 100%);
+  mask-image: linear-gradient(90deg, black 0 49.5%, transparent 50.5% 100%);
+  -webkit-mask-size: 200% 100%;
+  mask-size: 200% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: session-item-title-reveal var(--motion-duration-moderate) var(--motion-ease-enter) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-item-title-text.session-item-title-reveal {
+    animation: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
 /* Rename: dedicated full-width row so the input isn't squeezed next to
    badges. Hides the normal title row; takes its visual slot. */
 .session-item-rename-row {

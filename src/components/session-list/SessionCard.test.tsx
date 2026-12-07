@@ -213,6 +213,42 @@ describe('SessionCard single-line layout', () => {
   })
 })
 
+describe('SessionCard rename title reveal', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('stays static on first mount and on unrelated prop updates', () => {
+    const { container, rerender } = render(<SessionCard {...baseProps} />)
+    expect(container.querySelector('.session-item-title-text')!.classList)
+      .not.toContain('session-item-title-reveal')
+    rerender(<SessionCard {...baseProps} hasUnread />)
+    expect(container.querySelector('.session-item-title-text')!.classList)
+      .not.toContain('session-item-title-reveal')
+  })
+
+  it('latches the reveal class on a title change and clears it on animationend', () => {
+    const { container, rerender } = render(<SessionCard {...baseProps} />)
+    rerender(<SessionCard {...baseProps} session={makeSession({ title: 'Renamed' })} />)
+    const title = container.querySelector<HTMLElement>('.session-item-title-text')!
+    expect(title.textContent).toBe('Renamed')
+    expect(title.classList).toContain('session-item-title-reveal')
+
+    fireEvent.animationEnd(title, { animationName: 'session-item-title-reveal' })
+    expect(container.querySelector('.session-item-title-text')!.classList)
+      .not.toContain('session-item-title-reveal')
+  })
+
+  it('ignores animationend from an unrelated animation', () => {
+    const { container, rerender } = render(<SessionCard {...baseProps} />)
+    rerender(<SessionCard {...baseProps} session={makeSession({ title: 'Renamed' })} />)
+    const title = container.querySelector<HTMLElement>('.session-item-title-text')!
+    fireEvent.animationEnd(title, { animationName: 'something-else' })
+    expect(container.querySelector('.session-item-title-text')!.classList)
+      .toContain('session-item-title-reveal')
+  })
+})
+
 describe('SessionCard status dot matches the header fold', () => {
   beforeEach(() => {
     vi.clearAllMocks()

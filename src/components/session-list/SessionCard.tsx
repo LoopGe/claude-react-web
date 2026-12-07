@@ -77,6 +77,22 @@ export const SessionCard = memo(function SessionCard({
   const renameInputRef = useRef<HTMLInputElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
 
+  // Rename reveal: the inline editor replaces the title row while the PATCH is
+  // in flight, so the new title arrives later via the WS broadcast. Compare
+  // against the previous prop during render (state, not a ref, so a discarded
+  // concurrent render rolls the edge back) and bump a nonce so the span
+  // remounts under a new key. The class latches for one play and the
+  // `animationend` handler clears it, keeping the mask off the resting text.
+  // Initial mounts and Virtuoso scroll remounts seed equal and stay static.
+  const [prevTitle, setPrevTitle] = useState(s.title)
+  const [titleRevealSeq, setTitleRevealSeq] = useState(0)
+  const [titleRevealing, setTitleRevealing] = useState(false)
+  if (s.title !== prevTitle) {
+    setPrevTitle(s.title)
+    setTitleRevealSeq((n) => n + 1)
+    setTitleRevealing(true)
+  }
+
   // Auto-focus + select the inline rename input when it appears.
   useEffect(() => {
     if (isRenaming && renameInputRef.current) {
@@ -257,7 +273,11 @@ export const SessionCard = memo(function SessionCard({
               <PermissionModeIcon mode={permissionMode} size={12} />
             </span>
             <span
-              className="session-item-title-text"
+              key={titleRevealSeq}
+              className={cx('session-item-title-text', titleRevealing && 'session-item-title-reveal')}
+              onAnimationEnd={(e) => {
+                if (e.animationName === 'session-item-title-reveal') setTitleRevealing(false)
+              }}
               onDoubleClick={(e) => {
                 e.stopPropagation()
                 onStartRename(s)
