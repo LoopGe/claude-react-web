@@ -44,7 +44,6 @@ import { useKeyboardShortcuts, type Shortcut } from './hooks/useKeyboardShortcut
 import { useHeldModifiers } from './hooks/useHeldModifiers'
 import { useLocalStorage } from './hooks/useLocalStorage'
 import { useComposerSnippets } from './hooks/useComposerSnippets'
-import { usePanelColumnResize } from './hooks/usePanelColumnResize'
 import { nextPanelShowEpoch } from './components/panel-transition'
 import { useSidebarResize } from './hooks/useSidebarResize'
 import { useExitRetention, STRIP_EXIT_WINDOW_MS } from './hooks/useExitRetention'
@@ -134,8 +133,6 @@ import {
   SIDEBAR_MAX_KEY,
   SIDEBAR_MIN_DEFAULT,
   SIDEBAR_MAX_DEFAULT,
-  PANEL_MIN_RATIO_KEY,
-  PANEL_MIN_RATIO_DEFAULT,
   LAST_SEEN_TURN_KEY,
 } from './constants/storageKeys'
 import type { Defaults, ConfigResponse, GlobalPrefs, DisplayPresetPrefs } from './types/config'
@@ -576,13 +573,11 @@ export function App() {
   const maxOpen = 1
 
   // Configurable layout constraints — persisted in localStorage so
-  // power users can tune sidebar limits and panel minimum ratio.
+  // power users can tune sidebar limits.
   const [sidebarMinPxRaw] = useLocalStorage<number>(SIDEBAR_MIN_KEY, SIDEBAR_MIN_DEFAULT)
   const [sidebarMaxPxRaw] = useLocalStorage<number>(SIDEBAR_MAX_KEY, SIDEBAR_MAX_DEFAULT)
   const sidebarMinPx = clamp(Math.round(sidebarMinPxRaw), 100, 400)
   const sidebarMaxPx = clamp(Math.round(sidebarMaxPxRaw), sidebarMinPx + 100, 1200)
-  const [panelMinRatioRaw] = useLocalStorage<number>(PANEL_MIN_RATIO_KEY, PANEL_MIN_RATIO_DEFAULT)
-  const panelMinRatio = clamp(panelMinRatioRaw, 0.05, 0.4)
 
   /** Desktop sidebar hide/show. Persisted so a reload restores the state;
    *  expanding keeps the drag-resized width (see --sidebar-width below). */
@@ -604,7 +599,9 @@ export function App() {
     [openIds, sessions],
   )
 
-  const { gridTemplate, onDividerMouseDown, draggingDivider, bodyRef, setPanelRatios, effectiveRatios } = usePanelColumnResize({ openIds: resolvedOpenIds, panelMinRatio })
+  /** The main body holding the (single visible) chat panel — the FLIP,
+   *  closing-ghost and scroll-snapshot code measure panels inside it. */
+  const bodyRef = useRef<HTMLDivElement | null>(null)
 
   // Keyboard resize for the sidebar separator. ArrowLeft shrinks, ArrowRight
   // grows, by a 24px step clamped to [sidebarMinPx, sidebarMaxPx]. Mirrors the
@@ -625,39 +622,6 @@ export function App() {
       setSidebarWidth(next)
     },
     [effectiveSidebarWidth, setSidebarWidth, sidebarMinPx, sidebarMaxPx],
-  )
-
-  // Keyboard resize for an inter-panel divider. ArrowLeft/Right shift 0.05 of
-  // ratio between the two adjacent panels (clamped to panelMinRatio). `index`
-  // is the divider between columns index and index+1.
-  const onPanelDividerKeyDown = useCallback(
-    (index: number) => (e: React.KeyboardEvent) => {
-      let delta = 0
-      if (e.key === 'ArrowLeft') delta = -0.05
-      else if (e.key === 'ArrowRight') delta = 0.05
-      else return
-      e.preventDefault()
-      const leftId = resolvedOpenIds[index]
-      const rightId = resolvedOpenIds[index + 1]
-      if (!leftId || !rightId) return
-      const leftR = effectiveRatios[leftId] ?? 1
-      const rightR = effectiveRatios[rightId] ?? 1
-      const rawL = leftR + delta
-      const rawR = rightR - delta
-      const next = { ...effectiveRatios }
-      if (rawL < panelMinRatio) {
-        next[rightId] = leftR + rightR - panelMinRatio
-        next[leftId] = panelMinRatio
-      } else if (rawR < panelMinRatio) {
-        next[leftId] = leftR + rightR - panelMinRatio
-        next[rightId] = panelMinRatio
-      } else {
-        next[leftId] = rawL
-        next[rightId] = rawR
-      }
-      setPanelRatios(next)
-    },
-    [resolvedOpenIds, effectiveRatios, setPanelRatios, panelMinRatio],
   )
 
   // Update checker — gated on isConfigured so we don't probe before
@@ -5589,7 +5553,7 @@ export function App() {
           className="main-body"
           panelCount={openSessions.length || 1}
           dropHintArmed={dndActive?.kind === 'sidebar-card' && openSessions.length === 0}
-          style={{ gridTemplateColumns: gridTemplate }}
+          style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}
         >
           {openSessions.length === 0 && (
             <div className="empty-state app-empty-state">
@@ -5597,7 +5561,7 @@ export function App() {
               <p>
                 {sessions.length > 0
                   ? 'Pick a session from the sidebar, resume one from history, or start fresh.'
-                  : `Start a conversation in this workspace. You can keep up to ${maxOpen} session${maxOpen === 1 ? '' : 's'} open at once.`}
+                  : 'Start a conversation in this workspace. Group related sessions to switch between them quickly.'}
               </p>
               <div className="app-empty-state-actions">
                 <button
@@ -5615,26 +5579,24 @@ export function App() {
               </p>
             </div>
           )}
-          {/* Flatten panels + dividers into a single children list. The grid
-              template we built alternates fr / 4px tracks, so this order has
-              to match or the columns will de-sync — cached (display:none)
-              slots are skipped by grid auto-placement wherever they sit. */}
+          {/* The visible panel plus the keep-alive cache: cached
+              (display:none) slots are skipped by grid auto-placement, so the
+              single visible panel always owns the one grid track. */}
           {/* eslint-disable-next-line react-hooks/refs -- intentional: entering flag read during render */}
-          {renderedSessions.flatMap((s) => {
-            // Visible index drives everything positional (slot pill number,
-            // composer focus signal, divider adjacency/drag index); cached
-            // panels render hidden and take no grid track.
+          {renderedSessions.map((s) => {
+            // Visible index drives the slot pill number and the composer
+            // focus signal; cached panels render hidden.
             const openIdx = resolvedOpenIds.indexOf(s.id)
             const visible = openIdx >= 0
             const entering = enteringSetRef.current.has(s.id)
             const enteringReplay = replayEnterSetRef.current.has(s.id)
             const owningGroup = groups.find((g) => g.sessionIds.includes(s.id))
             const clearing = clearingIds.has(s.id)
-            const node = (
+            return (
                 // Per-panel ErrorBoundary: if one panel's render throws
-                // (e.g. a malformed assistant message), the other open
-                // panels and the sidebar keep working. children identity
-                // changes on prop updates, so a recovered render auto-clears.
+                // (e.g. a malformed assistant message), the cached panels
+                // and the sidebar keep working. children identity changes on
+                // prop updates, so a recovered render auto-clears.
                 <PanelSlot key={s.id} hidden={!visible}>
                   <ErrorBoundary key={s.id}>
                     <ChatPanel
@@ -5719,25 +5681,6 @@ export function App() {
                   </ErrorBoundary>
                 </PanelSlot>
               )
-            // Divider only after a VISIBLE panel that is not the last
-            // visible one. Hidden (display:none) slots render no divider
-            // and are skipped by grid auto-placement wherever they sit.
-            if (!visible || openIdx === resolvedOpenIds.length - 1) return [node]
-            return [
-              node,
-              <div
-                key={`divider-${s.id}`}
-                className={`panel-divider ${draggingDivider === openIdx ? 'dragging' : ''}`}
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize panel"
-                onMouseDown={onDividerMouseDown(openIdx)}
-                onKeyDown={onPanelDividerKeyDown(openIdx)}
-                onDoubleClick={() => setPanelRatios(Object.fromEntries(resolvedOpenIds.map((id) => [id, 1])))}
-                title="Drag to resize · double-click to reset"
-                tabIndex={0}
-              />,
-            ]
           }).concat(
             // Closing panels: lightweight ghost that fades out at the
             // panel's last known position. onAnimationEnd removes it.

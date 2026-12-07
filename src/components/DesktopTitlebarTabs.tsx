@@ -75,8 +75,8 @@ function TitlebarTab({
   // ONE fold per tab: 'working' covers an active turn, a crash recovery
   // (statusClass's documented fold) and a resume in flight — all three pulse
   // instead of reading dead. 'dormant' dims the label, the rest carry a status
-  // dot. No unread concept here — the titlebar mirrors open panels, and unread
-  // state lives on the sidebar/strip surfaces.
+  // dot. No unread concept here — unread state lives on the sidebar/strip
+  // surfaces.
   const status = resuming ? 'working' : tabDotStatus(session)
   const working = status === 'working'
   const tabRef = useRef<HTMLDivElement>(null)

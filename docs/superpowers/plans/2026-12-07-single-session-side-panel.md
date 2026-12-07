@@ -35,7 +35,8 @@ P2 和 P3 互不依赖，可以并行。
 > **执行记录（P0a 已做）：** 行为先落地、删代码后做，P0 拆成两个 PR。
 > - **P0a**：`maxOpen` 固定为 1、`maxGroupSize` 为无穷，复用现有（移动端已在用的）单面板路径；组记住 `activeSessionId`（`src/utils/group-active.ts`）；关闭视图不再把会话移出分组；标题栏 Tab 列出当前组成员，只有显示中的会话带 ×；"Max group panels" 设置行移除（值仍随保存往返）。
 > - 与原计划的偏差：`activeSessionId` 是可选的新增字段，旧数据无需迁移，所以**没有加 `version` 字段**，也没有 `activeGroupId`（当前视图已由 URL hash 恢复）。`SessionInfo` 已有 `pendingPermissionCount`，侧栏也已有未读点，T0.5 的服务端改动不需要。
-> - **P0b**：T0.4 的 `WorkspaceLayout`（与 P1 的侧边面板一起做更自然）和 T0.6 的多列代码删除。
+> - **P0b（已做）**：删列宽调整（`usePanelColumnResize`、面板分隔条及其键盘调整、`.panel-divider` 样式、`PANEL_MIN_RATIO_DEFAULT`、`clampMaxOpen`），主区固定单列；旧 localStorage 键只留给"重置配置"清理。
+> - **移到 P1**：T0.4 的 `WorkspaceLayout`（没有侧边面板时它是空壳），以及只在多个可见面板时才触发、现已休眠的代码——幸存面板 FLIP（`animatePanels`）、面板头拖拽互换、`closeGroupPanels`。P1 重写主区布局时一并删除。
 
 ### T0.1 ui-state v2（服务端）
 

@@ -669,19 +669,6 @@ body.resizing-col .app {
   position: relative;
 }
 
-/* 4px vertical divider between two open panels — sits exactly on the
-   border, becomes the accent colour while hovered / dragged. */
-.panel-divider {
-  cursor: col-resize;
-  background: var(--border);
-  transition: background var(--motion-duration-fast) var(--motion-ease-standard);
-  z-index: 2;
-}
-.panel-divider:hover,
-.panel-divider.dragging {
-  background: var(--accent);
-}
-
 /* Panel slot — transparent wrapper that holds one .chat-panel and
    carries the exit animation class. Uses display:contents in its
    resting state so it doesn't add an extra box to the grid. */
