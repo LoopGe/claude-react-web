@@ -6689,6 +6689,58 @@ export class SessionManager {
     })
   }
 
+  /** Replace a session's additional working directories (SDK
+   *  `additionalDirectories` / CLI `--add-dir`): the extra roots the file tools
+   *  and the permission broker treat as part of the workspace next to the main
+   *  cwd. `value` is normalized like the spawn-time intent (absolute, deduped,
+   *  `~` expanded, relative to the session cwd); an empty list clears them.
+   *
+   *  Dormant sessions: the meta is patched and the next resume picks it up. A
+   *  live session whose provider can re-point its roots (native) switches in
+   *  place between turns; a turn in flight, or a provider without the
+   *  capability, answers 409. Under the op lock like setCwd. */
+  async setAdditionalDirectories(id: string, value: unknown): Promise<SessionInfo> {
+    return this.opLock.run(id, async () => {
+      const live = this.sessions.get(id)
+      const baseCwd = live?.cwd ?? this.store?.get(id)?.cwd
+      const dirs = normalizeAdditionalDirectories(baseCwd, value)
+      if (live && live.running && !live.terminated) {
+        if (!live.handle.setAdditionalDirectories) {
+          throw new HttpError(
+            409,
+            `session ${id} is running — sleep it first, then change the additional directories ` +
+            `(a live CLI keeps the directories it was spawned with)`,
+          )
+        }
+        if (live.pendingTurns > 0 || live.turnActive === true) {
+          throw new HttpError(409, `session ${id} is mid-turn — wait for it to finish, then change the additional directories`)
+        }
+        try {
+          await live.handle.setAdditionalDirectories(dirs ?? [])
+        } catch (err) {
+          throw new HttpError(409, `cannot change the additional directories: ${err instanceof Error ? err.message : String(err)}`)
+        }
+        live.additionalDirectories = dirs
+        live.lastActivityAt = Date.now()
+        this.persist(live)
+        const liveInfo = this.info(live)
+        this.broadcastGlobal({ kind: 'update', session: liveInfo })
+        return liveInfo
+      }
+      if (live) void this.unload(id)
+      if (!this.store) throw new HttpError(404, `session ${id} not found`)
+      const meta = this.store.get(id)
+      if (!meta) throw new HttpError(404, `session ${id} not found`)
+      const nextMeta = this.store.patch(id, {
+        additionalDirectories: dirs,
+        lastActivityAt: Date.now(),
+      })!
+      const info = this.infoFromMeta(nextMeta)
+      this.broadcastGlobal({ kind: 'update', session: info })
+      return info
+    })
+  }
+
   /** Rename a session. Accepts both live and dormant sessions (title is
    *  pure UI metadata — no SDK call needed). Empty string / whitespace
    *  clears the title so the UI falls back to the id prefix. Under the op

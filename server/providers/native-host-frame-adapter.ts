@@ -1048,6 +1048,7 @@ export function wrapNativeCore(
   if (core.setModel) handle.setModel = (model) => core.setModel!(model)
   if (core.setPermissionMode) handle.setPermissionMode = (mode) => core.setPermissionMode!(mode)
   if (core.setWorkingDirectory) handle.setWorkingDirectory = (cwd) => core.setWorkingDirectory!(cwd)
+  if (core.setAdditionalDirectories) handle.setAdditionalDirectories = (dirs) => core.setAdditionalDirectories!(dirs)
   if (core.setPlanMode) handle.setPlanMode = (active) => core.setPlanMode!(active)
   if (core.applyFlagSettings) handle.applyFlagSettings = (settings) => core.applyFlagSettings!(settings)
   if (core.setMaxThinkingTokens) handle.setMaxThinkingTokens = (tokens, display) => core.setMaxThinkingTokens!(tokens, display)

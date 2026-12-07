@@ -291,6 +291,9 @@ export interface ProviderSessionHandle {
    *  Absent = the provider keeps its spawn-time cwd, so the host must sleep
    *  the session before relocating it. */
   setWorkingDirectory?(cwd: string): Promise<void>
+  /** Replace the live session's additional working directories between turns
+   *  (native). Absent = spawn-time only; the host must sleep the session. */
+  setAdditionalDirectories?(dirs: readonly string[]): Promise<void>
   /** Soft planning switch (native). Never changes the permission mode. */
   setPlanMode?(active: boolean): Promise<void>
   applyFlagSettings?(settings: Record<string, unknown>): Promise<void>

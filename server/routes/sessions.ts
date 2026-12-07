@@ -572,11 +572,16 @@ export function buildSessionRouter(
   // hand-editing sessions.json (which a live server overwrites).
   app.patch('/sessions/:id', async (c) => {
     const id = c.req.param('id')
-    const body = await safeJson<{ title?: string; cwd?: string }>(c.req)
+    const body = await safeJson<{ title?: string; cwd?: string; additionalDirectories?: unknown }>(c.req)
     const hasTitle = typeof body.title === 'string'
     const hasCwd = typeof body.cwd === 'string'
-    if (!hasTitle && !hasCwd) {
-      return c.json({ error: 'title or cwd is required' }, 400)
+    const hasAddDirs = body.additionalDirectories !== undefined
+    if (!hasTitle && !hasCwd && !hasAddDirs) {
+      return c.json({ error: 'title, cwd or additionalDirectories is required' }, 400)
+    }
+    if (hasAddDirs) {
+      const err = validateStringArray('additionalDirectories', body.additionalDirectories)
+      if (err) return c.json({ error: err }, 400)
     }
     if (hasCwd && cwdMissing(body.cwd)) {
       return c.json({ error: workingDirMissingMsg(body.cwd!) }, 400)
@@ -586,6 +591,8 @@ export function buildSessionRouter(
     // treats as part of a failed patch.
     // Both wait on the session's op lock (e.g. behind an in-flight resume).
     let info = hasCwd ? await sm.setCwd(id, body.cwd as string) : undefined
+    // After cwd: relative entries resolve against the (possibly new) cwd.
+    if (hasAddDirs) info = await sm.setAdditionalDirectories(id, body.additionalDirectories)
     if (hasTitle) info = await sm.rename(id, body.title as string)
     return c.json({ session: info })
   })

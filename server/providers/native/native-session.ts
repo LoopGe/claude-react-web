@@ -891,7 +891,7 @@ export class NativeSession implements NativeSessionCore {
    *  memory roots into the tool-layer `extraRoots` so Read/Write/Edit and the
    *  search tools may reach them without leaving the cwd-only default for
    *  sessions that never set them. */
-  private readonly additionalDirectories: readonly string[]
+  private additionalDirectories: readonly string[]
   /** The session-level auto-memory index snapshot (spec §6): the validated
    *  ownDir plus the MEMORY.md index text, loaded at the spawn/settings seed
    *  and refreshed at the head of every main user turn. The per-turn render
@@ -4421,6 +4421,18 @@ export class NativeSession implements NativeSessionCore {
     // re-pointed and the host persists it; the per-turn skill await surfaces
     // the failure loudly, and the previous catalog snapshot stands.
     await this.reloadSkills().catch((err) => log.warn(`[${this.opts.id}] skill reload after cwd switch failed:`, err))
+  }
+
+  /** Replace the additional working directories of a LIVE session. Input is
+   *  already normalized to absolute paths by the host. Between turns only (a
+   *  turn in flight captured the old roots). `mainExtraRoots` /
+   *  `nestedExtraRoots` read the field per tool call, so the next call sees the
+   *  new set; no cache needs dropping. The host persists the list in the
+   *  session meta, which is how a restart or resume learns it. */
+  async setAdditionalDirectories(dirs: readonly string[]): Promise<void> {
+    if (this._closed) throw new Error('session is closed')
+    if (this.turnAbort !== null) throw new Error('a turn is in flight')
+    this.additionalDirectories = [...dirs]
   }
 
   /** Planning entry signal: route the soft-state change through the host so

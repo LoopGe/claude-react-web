@@ -6474,6 +6474,28 @@ describe('SessionManager', () => {
     expect(store.get(info.id)!.cwd).toBe(next)
   })
 
+  it('setAdditionalDirectories() 409s on a live session whose provider cannot switch roots', async () => {
+    const info = await sm.create({ cwd: dir, model: 'm1' })
+    await expect(sm.setAdditionalDirectories(info.id, ['/extra'])).rejects.toThrow(/sleep it first/)
+  })
+
+  it('setAdditionalDirectories() re-points a live session in place and clears on an empty list', async () => {
+    const info = await sm.create({ cwd: dir, model: 'm1' })
+    const extra = join(dir, 'extra-root')
+    const setRoots = vi.fn(async (_dirs: readonly string[]) => {})
+    const liveHandle = (sm as unknown as { sessions: Map<string, { handle: { setAdditionalDirectories?: typeof setRoots } }> })
+      .sessions.get(info.id)!.handle
+    liveHandle.setAdditionalDirectories = setRoots
+    // Relative entries resolve against the session cwd; duplicates collapse.
+    const updated = await sm.setAdditionalDirectories(info.id, ['extra-root', extra])
+    expect(setRoots).toHaveBeenCalledWith([extra])
+    expect(updated.additionalDirectories).toEqual([extra])
+    expect(store.get(info.id)!.additionalDirectories).toEqual([extra])
+    const cleared = await sm.setAdditionalDirectories(info.id, [])
+    expect(setRoots).toHaveBeenLastCalledWith([])
+    expect(cleared.additionalDirectories).toBeUndefined()
+  })
+
   it('setCwd() 400s when the directory does not exist', async () => {
     const info = await sm.create({ cwd: dir, model: 'm1' })
     mockHandles[0].emit({ type: 'result' })
