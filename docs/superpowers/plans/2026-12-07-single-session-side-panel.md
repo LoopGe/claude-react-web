@@ -134,6 +134,15 @@ P2 和 P3 互不依赖，可以并行。
 - [ ] 全部调用 `resourcePane.open(...)`，由 T1.3 决定宿主；`ResourcePreviewButton`（顶部眼睛）改为打开面板。
 - [ ] E2E：`file-reference.spec.ts`、`preview-polish.spec.ts`、`pdf-preview.spec.ts`、`turn-changes.spec.ts` 改为断言面板内渲染。
 
+### T1.6 子代理在侧边面板查看
+
+**文件：** `src/components/Chat.tsx`（`openSubagent`、`SubagentOverlay` / `WorkflowOverlay` 挂载）、`src/components/message-list/{SubagentSwarm,WorkingBubble}.tsx`、`src/components/SubagentCard.tsx`、`src/components/TasksPanel.tsx`（`SubagentTranscriptDialog`）、`src/resources/ResourceSubagentBody.tsx`、`src/resources/ResourceTaskBody.tsx`
+
+- [ ] `openSubagent(toolUseId)` 宽屏改为 `resourcePane.open(subagentResource(sid, toolUseId))`；`WorkflowOverlay` 入口改为 `taskResource(sid, taskId)`；窄屏保留浮层。
+- [ ] subagent Tab 标题：描述 + 状态点（运行中脉冲 / 完成 / 失败）+ 耗时；同步子代理随主流实时增长（mirror 过滤），异步读磁盘 transcript。
+- [ ] 不自动开 Tab：派出子代理时只在活动栏"任务"图标上显示在飞计数。
+- [ ] 测试：`SubagentOverlay.test.tsx`、`SubagentTranscriptDialog.test.tsx` 按宿主拆分；新增"swarm 行点击 → 面板 Tab、重复点击只聚焦"的组件测试。
+
 **P1 验收：** 宽屏下文件 / diff / PDF / 上传 / 任务 / 子代理预览都在侧边面板，与对话并排；窄屏行为不变。
 
 ---

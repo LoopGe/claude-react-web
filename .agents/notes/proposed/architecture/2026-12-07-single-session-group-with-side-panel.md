@@ -56,6 +56,17 @@ Status: proposed
 | `TerminalOverlay` | `'terminal'` | 面板下格停靠区（不是 Tab），沿用 `keepMounted`，xterm 不重挂 |
 | 插件面板（git-panel） | `PluginPanelLocation = 'chat.overlay'` | 新增位置 `'session.side'`；git-panel 改声明它。`chat.overlay` 保留兼容第三方 |
 | `ResourceModal` | 门户模态 | 宽屏改由停靠宿主渲染；窄屏仍用模态 |
+| `SubagentOverlay`、`SubagentTranscriptDialog` | Chat / TasksPanel 内浮层 | 已有的 subagent 资源 Tab `crw-resource://subagent/<sid>/<toolUseId>`（`ResourceSubagentBody`）；入口见下 |
+| `WorkflowOverlay` | Chat 内浮层 | 已有的 task 资源 Tab `crw-resource://task/<sid>/<taskId>`（`ResourceTaskBody`） |
+
+### 子代理在侧边面板查看
+
+- **入口改道**：`SubagentSwarmPill` 弹出层里的每一行、transcript 里的 `SubagentCard`、任务页的子代理行、`WorkingBubble` 的钻取，全部改为 `resourcePane.open(subagentResource(sid, toolUseId))`，不再开浮层。同一子代理重复点击只聚焦已有 Tab（tab-store 的 `(kind, address)` 身份）。
+- **Tab 内容**：沿用 `ResourceSubagentBody` 的两种来源——同步子代理从主会话 mirror 按 `parent_tool_use_id` 过滤（随主流式实时增长），异步子代理从磁盘 transcript 读（`ActiveSubagent.taskId`）。Tab 头显示子代理描述、状态点（运行中 / 完成 / 失败）和耗时；运行中的子代理在 Tab 条上带脉冲点。
+- **与任务页联动**：任务页的"运行中"分组列出所有在飞子代理，点击即开 Tab；子代理 Tab 头有"在任务页定位"按钮，task ⇄ agent 交叉链接沿用 Phase 3 的实现。
+- **不自动打开**：主会话派出子代理时不自动开 Tab，只在活动栏"任务"图标上显示计数徽标；避免多路并发时 Tab 爆炸。
+- **窄屏**：<768px 时仍走 `SubagentOverlay`（与 `ResourceModal` 同一回退规则），P4 收尾时再评估是否删掉浮层。
+- **删除**：宽屏不再挂载 `SubagentOverlay` / `SubagentTranscriptDialog` / `WorkflowOverlay`；P4 若窄屏也改用 sheet 承载资源 Tab，三者整体删除。
 
 `useAppOverlays` 的五元互斥联合随之删除：互斥性由"面板只有一个活动 Tab"天然承担。仍是真正模态的保持不变：`GlobalSettingsModal`、权限 / 提问 / 计划审批对话框、确认框、`Lightbox`。`SideChatDrawer` 不在本提案范围内。
 
@@ -94,7 +105,6 @@ Status: proposed
 ### 待定
 
 - `SettingsPanel` 的 12 个子页里哪些其实是全局项（如 appearance、diagnostics、performance），应移到 `GlobalSettingsModal` 而不是进会话面板。
-- `SubagentOverlay` / `WorkflowOverlay` 是否也改为在面板里开 subagent / task 资源 Tab。
 
 ## Alternatives considered
 
