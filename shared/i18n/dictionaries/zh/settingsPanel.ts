@@ -22,7 +22,6 @@ export const zh = {
   'panel.session.title': '会话',
   'panel.session.desc': '创建会话时固定、不可修改的信息。',
   'panel.session.id': '会话 ID',
-  'panel.session.provider': '服务提供方',
   'panel.session.cwd': '工作目录',
   'panel.session.created': '创建时间',
 

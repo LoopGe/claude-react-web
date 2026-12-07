@@ -1,5 +1,5 @@
-// Status vocabulary: liveness, plugin runtime, git file state, provider
-// labels, tool/todo badges and the working bubble.
+// Status vocabulary: liveness, plugin runtime, git file state,
+// tool/todo badges and the working bubble.
 //
 // Pure helpers in src/utils return keys or accept a `t` from this namespace;
 // components bind it with `useT('status')`.
@@ -34,7 +34,6 @@ export const en = {
   'session.meta.viewers.other': '{count} viewers',
   'session.model.default': 'default',
   'session.hover.error': 'Error: {error}',
-  'session.hover.providerLabel': 'Provider',
   'session.hover.permissionModeLabel': 'Permission mode',
   'session.hover.pendingRequestsSuffix.one': 'request awaiting your response',
   'session.hover.pendingRequestsSuffix.other': 'requests awaiting your response',
@@ -99,11 +98,6 @@ export const en = {
   'git.chip.unstaged': 'Unstaged',
   'git.chip.untracked': 'Untracked',
   'git.chip.openPanel': 'Click to open Git panel',
-
-  // Provider
-  'provider.native': 'Native in-process',
-  'provider.description.native': 'Runs in-process against the configured Anthropic API.',
-  'provider.description.registered': 'Provider "{provider}" as registered by the server.',
 
   // Tool cards
   'tool.status.running.title': 'Tool is still running — Claude has not yet received the result.',

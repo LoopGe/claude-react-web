@@ -61,7 +61,6 @@ import { useSkillPreview } from '../hooks/useSkillPreview'
 import { useSkillList } from '../hooks/useSkillList'
 import ToolsTab from './tools/ToolsTab'
 import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
-import { providerDescription, providerLabel } from '../utils/provider-display'
 
 // MarketplaceTab and McpInstaller are heavy modal-within-modal
 // components opened only on user intent (Browse plugins / Add MCP).
@@ -210,7 +209,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   const [tab, setTab] = useState<SettingsTab>('general')
   const t = useT('settingsPanel')
   const tRuntime = useT('runtime')
-  const tStatus = useT('status')
   // Two-level nav (see SettingsTabNav). Built here so the group/label copy
   // comes from the dictionary; `useT` hands back the same function until the
   // locale changes, which keeps the memoized nav from re-diffing.
@@ -1082,9 +1080,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           <HoverHint label={session.id} side="top">
             <div className="settings-readonly-value mono">{session.id}</div>
           </HoverHint>
-        </SettingsRow>
-        <SettingsRow stack title={t('panel.session.provider')} hint={providerDescription(session.provider, tStatus)}>
-          <div className="settings-readonly-value">{providerLabel(session.provider, tStatus)}</div>
         </SettingsRow>
         <SettingsRow stack title={t('panel.session.cwd')}>
           <HoverHint label={session.cwd ?? '—'} side="top">

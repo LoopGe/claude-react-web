@@ -29,7 +29,6 @@ export const en = {
   'panel.session.title': 'Session',
   'panel.session.desc': 'Read-only values fixed when the session was created.',
   'panel.session.id': 'Session ID',
-  'panel.session.provider': 'Provider',
   'panel.session.cwd': 'CWD',
   'panel.session.created': 'Created',
 

@@ -1,5 +1,4 @@
-// 状态词：会话存活状态、插件运行时、Git 文件状态、提供方标签、工具/待办
-// 徽标，以及工作气泡。
+// 状态词：会话存活状态、插件运行时、Git 文件状态、工具/待办徽标，以及工作气泡。
 
 import type { StatusKey } from '../en/status'
 
@@ -32,7 +31,6 @@ export const zh = {
   'session.meta.viewers.other': '{count} 位查看者',
   'session.model.default': '默认',
   'session.hover.error': '错误：{error}',
-  'session.hover.providerLabel': '提供方',
   'session.hover.permissionModeLabel': '权限模式',
   'session.hover.pendingRequestsSuffix.one': '个请求等待你的响应',
   'session.hover.pendingRequestsSuffix.other': '个请求等待你的响应',
@@ -91,10 +89,6 @@ export const zh = {
   'git.chip.unstaged': '未暂存',
   'git.chip.untracked': '未跟踪',
   'git.chip.openPanel': '点击打开 Git 面板',
-
-  'provider.native': '进程内原生',
-  'provider.description.native': '在进程内针对配置的 Anthropic API 运行。',
-  'provider.description.registered': '服务器注册的提供方“{provider}”。',
 
   'tool.status.running.title': '工具仍在运行——Claude 尚未收到结果。',
   'tool.status.success.title': '工具已成功完成。',

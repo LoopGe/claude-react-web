@@ -7,7 +7,6 @@
 // hovered; the surfaces only choose the trigger and placement.
 
 import { useT } from '../../i18n/useT'
-import { providerLabel } from '../../utils/provider-display'
 import { sessionHoverModel } from '../../utils/session-status'
 import { HoverValue } from '../HoverPopover'
 import { permissionModeLabel } from '../permission-mode-display'
@@ -55,10 +54,6 @@ export function SessionHoverContent({
           })}
         </div>
       )}
-      <div>
-        {tStatus('session.hover.providerLabel')}:{' '}
-        <HoverValue>{providerLabel(session.provider, tStatus)}</HoverValue>
-      </div>
       <div>
         {tStatus('session.hover.permissionModeLabel')}:{' '}
         <HoverValue>{permissionModeLabel(session.permissionMode ?? 'default', tStatus)}</HoverValue>
