@@ -6,7 +6,9 @@ import {
   isUserSkillScope,
   isWritableSkillScope,
   matchSearchHit,
+  parseFrontmatterLines,
   parseOwnerRepo,
+  parseSkillFrontmatter,
   policyToDynamicSkillOverrides,
   policyToInitialSkillsOption,
   projectRootOfSkill,
@@ -288,5 +290,112 @@ describe('isSlashInvocation', () => {
     '',
   ])('does not recognize %s', (text) => {
     expect(isSlashInvocation(text)).toBe(false)
+  })
+})
+
+// The hand-rolled frontmatter grammar must still accept valid YAML scalar
+// shapes: the Vercel skill pack ships descriptions as an indented plain
+// multi-line scalar, and block scalars are common elsewhere. A line-based
+// `key: value` reader saw those as an empty description and marked the skill
+// invalid (dropped from the catalog entirely).
+describe('parseSkillFrontmatter — YAML scalar shapes', () => {
+  it('folds a plain multi-line description (indented continuation lines)', () => {
+    const parsed = parseSkillFrontmatter([
+      '---',
+      'name: vercel-composition-patterns',
+      'description:',
+      '  React composition patterns that scale. Use when refactoring components',
+      '  with boolean prop proliferation.',
+      'license: MIT',
+      'metadata:',
+      '  author: vercel',
+      "  version: '1.0.0'",
+      '---',
+      '',
+    ].join('\n'))
+
+    expect(parsed.errors).toEqual([])
+    expect(parsed.description).toBe(
+      'React composition patterns that scale. Use when refactoring components with boolean prop proliferation.',
+    )
+  })
+
+  it('keeps a plain scalar that starts inline and continues on indented lines', () => {
+    const parsed = parseSkillFrontmatter('---\nname: demo\ndescription: Starts here\n  and continues\n---\n')
+    expect(parsed.description).toBe('Starts here and continues')
+  })
+
+  it('folds `>` block scalars and keeps `|` line breaks', () => {
+    const folded = parseSkillFrontmatter('---\nname: demo\ndescription: >-\n  one\n  two\n---\n')
+    expect(folded.description).toBe('one two')
+    const literal = parseSkillFrontmatter('---\nname: demo\ndescription: |\n  one\n  two\n---\n')
+    expect(literal.description).toBe('one\ntwo')
+  })
+
+  it('turns a blank line inside a scalar into a paragraph break', () => {
+    const parsed = parseSkillFrontmatter('---\nname: demo\ndescription: |-\n  first\n\n  second\n---\n')
+    expect(parsed.description).toBe('first\n\nsecond')
+  })
+
+  it('still parses single-line values and strips surrounding quotes', () => {
+    const parsed = parseSkillFrontmatter("---\nname: demo\ndescription: 'Demo skill'\n---\n")
+    expect(parsed.description).toBe('Demo skill')
+  })
+
+  it('flattens nested mapping entries to bare keys (preview-table display)', () => {
+    expect(
+      parseFrontmatterLines(['name: demo', 'metadata:', '  author: vercel', '  version: 1.0.0']),
+    ).toEqual([
+      { key: 'name', value: 'demo' },
+      { key: 'metadata', value: '' },
+      { key: 'author', value: 'vercel' },
+      { key: 'version', value: '1.0.0' },
+    ])
+  })
+
+  it('skips comment lines around nested mapping entries', () => {
+    expect(
+      parseFrontmatterLines(['metadata:', '  # owners', '  author: vercel']),
+    ).toEqual([
+      { key: 'metadata', value: '' },
+      { key: 'author', value: 'vercel' },
+    ])
+  })
+
+  it('treats a trailing comment on the key line as an empty value', () => {
+    expect(
+      parseFrontmatterLines(['metadata: # owners', '  author: vercel']),
+    ).toEqual([
+      { key: 'metadata', value: '' },
+      { key: 'author', value: 'vercel' },
+    ])
+    expect(
+      parseSkillFrontmatter('---\nname: demo\ndescription: # why\n  Real text\n---\n').description,
+    ).toBe('Real text')
+  })
+
+  it('keeps every blank line of a paragraph break and skips comments in plain blocks', () => {
+    expect(
+      parseSkillFrontmatter('---\nname: demo\ndescription: >-\n  one\n\n\n  two\n---\n').description,
+    ).toBe('one\n\ntwo')
+    expect(
+      parseSkillFrontmatter('---\nname: demo\ndescription:\n  real text\n  # a note\n---\n').description,
+    ).toBe('real text')
+  })
+
+  it('recognizes a block-scalar header with a trailing comment', () => {
+    expect(
+      parseSkillFrontmatter('---\nname: demo\ndescription: > # folded\n  one\n  two\n---\n').description,
+    ).toBe('one two')
+    expect(
+      parseSkillFrontmatter('---\nname: demo\ndescription: | # literal\n  one\n  two\n---\n').description,
+    ).toBe('one\ntwo')
+  })
+
+  it('keeps quote stripping when a single-line value is followed only by comments', () => {
+    const parsed = parseSkillFrontmatter("---\nname: 'demo'\ndescription: \"Demo skill\"\n  # note\n---\n")
+    expect(parsed.errors).toEqual([])
+    expect(parsed.name).toBe('demo')
+    expect(parsed.description).toBe('Demo skill')
   })
 })

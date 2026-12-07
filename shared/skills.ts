@@ -138,6 +138,137 @@ function parseScalar(value: string): string {
   return trimmed
 }
 
+/** One flattened `key: value` pair from a frontmatter block. */
+export interface FrontmatterEntry {
+  key: string
+  value: string
+}
+
+const FRONTMATTER_PAIR = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/
+// `>`, `>-`, `|`, `|+`, optionally followed by a trailing comment.
+const BLOCK_SCALAR_HEADER = /^([>|])([+-]?)\s*(?:#.*)?$/
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length
+}
+
+/** Strip a block's common leading indentation; blank lines stay blank. */
+function dedentLines(lines: readonly string[]): string[] {
+  const indents = lines.filter((line) => line.trim() !== '').map(indentOf)
+  const base = indents.length > 0 ? Math.min(...indents) : 0
+  return lines.map((line) => (line.trim() === '' ? '' : line.slice(base)))
+}
+
+/** Fold a plain or `>` block scalar: line breaks become spaces, blank lines
+ *  become newlines (YAML folding). */
+function foldLines(lines: readonly string[]): string {
+  let out = ''
+  let breaks = 0
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (!line) {
+      if (out !== '') breaks++
+      continue
+    }
+    if (out !== '') out += breaks > 0 ? '\n'.repeat(breaks) : ' '
+    out += line
+    breaks = 0
+  }
+  return out
+}
+
+function blockScalarValue(folded: boolean, lines: readonly string[]): string {
+  const dedented = dedentLines(lines)
+  const text = folded ? foldLines(dedented) : dedented.join('\n')
+  return text.replace(/\n+$/, '')
+}
+
+/** Parse the lines BETWEEN the `---` delimiters into flattened key/value pairs.
+ *  Callers split on `/\r?\n/`, so the lines carry no terminators.
+ *
+ *  Beyond single-line `key: value`, this understands the two scalar shapes
+ *  skill/command files actually ship: a YAML plain multi-line scalar
+ *  (`description:` followed by indented text, folded with spaces) and the
+ *  `>`/`|` block scalars (their `-`/`+` chomping indicators are accepted; like
+ *  every scalar this catalog stores, the value has trailing newlines trimmed).
+ *  Both shapes are valid YAML that a line-based `key: value` reader used to
+ *  reject as an empty description — see the Vercel skill pack.
+ *
+ *  Nested mapping lines (`metadata:` + `  author: vercel`) are flattened to
+ *  their bare keys, which is the skill preview's historical display; a deeper
+ *  line that does NOT look like a mapping entry is a continuation of the
+ *  parent scalar instead. `#` comment lines are skipped outside block scalars
+ *  (inside one they are content, as in YAML). Quoted multi-line scalars stay
+ *  unsupported. */
+export function parseFrontmatterLines(lines: readonly string[]): FrontmatterEntry[] {
+  const entries: FrontmatterEntry[] = []
+  let index = 0
+  while (index < lines.length) {
+    const line = lines[index]
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) {
+      index++
+      continue
+    }
+    const match = FRONTMATTER_PAIR.exec(trimmed)
+    if (!match) {
+      index++
+      continue
+    }
+    const key = match[1]
+    const inline = match[2]
+    // `key: # note` has an empty value; only a leading `#` starts a comment
+    // (a `#` inside the value stays, matching the old reader's behavior).
+    const header = inline.trim().startsWith('#') ? '' : inline.trim()
+    const indent = indentOf(line)
+    // The deeper-indented block after the key: blank lines join only when the
+    // block continues past them (a blank line before the next key ends it).
+    const block: string[] = []
+    let next = index + 1
+    while (next < lines.length) {
+      if (lines[next].trim() === '') {
+        let after = next
+        while (after < lines.length && lines[after].trim() === '') after++
+        if (after < lines.length && indentOf(lines[after]) > indent) {
+          for (let blank = next; blank < after; blank++) block.push('')
+          next = after
+          continue
+        }
+        break
+      }
+      if (indentOf(lines[next]) <= indent) break
+      block.push(lines[next])
+      next++
+    }
+    index = next
+    const headerMatch = BLOCK_SCALAR_HEADER.exec(header)
+    if (headerMatch) {
+      entries.push({ key, value: block.length > 0 ? blockScalarValue(headerMatch[1] === '>', block) : '' })
+      continue
+    }
+    if (block.length === 0) {
+      entries.push({ key, value: parseScalar(header) })
+      continue
+    }
+    const isComment = (entry: string) => entry.trim().startsWith('#')
+    const firstMeaningful = block.find((entry) => entry.trim() !== '' && !isComment(entry))
+    if (!header && firstMeaningful && FRONTMATTER_PAIR.test(firstMeaningful.trim())) {
+      entries.push({ key, value: parseScalar(header) })
+      entries.push(...parseFrontmatterLines(block))
+      continue
+    }
+    const plain = block.filter((entry) => !isComment(entry))
+    // A quoted single-line value followed only by comment lines keeps its
+    // scalar semantics (quote stripping included).
+    if (plain.every((entry) => entry.trim() === '')) {
+      entries.push({ key, value: parseScalar(header) })
+      continue
+    }
+    entries.push({ key, value: foldLines(header ? [header, ...plain] : plain) })
+  }
+  return entries
+}
+
 export function parseSkillFrontmatter(content: string): ParsedSkillFrontmatter {
   const errors: string[] = []
   const normalized = content.replace(/^\uFEFF/, '')
@@ -164,13 +295,7 @@ export function parseSkillFrontmatter(content: string): ParsedSkillFrontmatter {
   let disableModelInvocation: boolean | undefined
   let userInvocable: boolean | undefined
   let argumentHint: string | undefined
-  for (const line of lines.slice(1, end)) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-    const match = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(trimmed)
-    if (!match) continue
-    const key = match[1]
-    const value = parseScalar(match[2])
+  for (const { key, value } of parseFrontmatterLines(lines.slice(1, end))) {
     if (key === 'name') name = value
     if (key === 'description') description = value
     // Only the non-default spelling is meaningful: `disable-model-invocation:
