@@ -121,7 +121,6 @@
 
 .uploads-missing-badge {
   font-size: var(--fs-2xs);
-  text-transform: uppercase;
   color: var(--danger-text);
   border: 1px solid var(--danger);
   border-radius: var(--radius-xs);
@@ -151,7 +150,6 @@
 /* ── Common badge (mirrors .uploads-missing-badge layout) ────────── */
 .uploads-common-badge {
   font-size: var(--fs-2xs);
-  text-transform: uppercase;
   color: var(--fg-muted);
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
@@ -196,10 +194,16 @@
 }
 
 .uploads-progress-fill {
+  width: 100%;
   height: 100%;
   background: var(--accent);
   border-radius: var(--radius-2xs);
-  transition: width 150ms ease;
+  /* Progress rides scaleX (inline from UploadsManagerDialog), never width. */
+  transform-origin: left center;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+@media (prefers-reduced-motion: reduce) {
+  .uploads-progress-fill { transition: none; }
 }
 
 .uploads-progress-done {

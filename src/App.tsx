@@ -5581,7 +5581,6 @@ export function App() {
         >
           {openSessions.length === 0 && (
             <div className="empty-state app-empty-state">
-              <p className="app-empty-state-eyebrow">Workspace ready</p>
               <h2>{sessions.length > 0 ? 'No session open' : 'Start a new session'}</h2>
               <p>
                 {sessions.length > 0

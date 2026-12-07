@@ -19,10 +19,7 @@
 .usage-section-title {
   margin: 0;
   font-size: var(--fs-xs);
-  font-family: var(--mono);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--fg-muted);
 }
 
@@ -57,8 +54,7 @@
 
 .usage-sub-badge {
   font-size: var(--fs-xs);
-  font-family: var(--mono);
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-xs);
   border: 1px solid var(--border);
   color: var(--fg-muted);
@@ -83,10 +79,7 @@
 .usage-account-label {
   flex-shrink: 0;
   width: 44px;
-  font-family: var(--mono);
   font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--fg-muted);
 }
 
@@ -120,7 +113,7 @@
 
 .usage-model-table td {
   text-align: right;
-  padding: 3px 6px;
+  padding: 3px var(--space-1-5);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   color: var(--fg);
   white-space: nowrap;
@@ -171,10 +164,16 @@
    manual refresh, so the compositor optimization ContextBar needs doesn't
    apply. */
 .usage-meter-fill {
+  width: 100%;
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
-  transition: width var(--motion-duration-moderate) var(--motion-ease-standard);
+  /* Fill level rides scaleX (inline from UsagePanel), never width. */
+  transform-origin: left center;
+  transition: transform var(--motion-duration-moderate) var(--motion-ease-standard);
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-meter-fill { transition: none; }
 }
 
 .usage-meter-fill-ok { background: var(--ok, var(--accent)); }

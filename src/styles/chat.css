@@ -285,7 +285,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 8px 16px;
+  padding: var(--space-2) var(--space-4);
   border: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   border-radius: var(--radius-xl);
   box-shadow: var(--drawer-shadow);
@@ -329,7 +329,7 @@
    blurred transcript behind it stays inert. */
 .reset-veil-cancel {
   pointer-events: auto;
-  padding: 2px 10px;
+  padding: var(--space-0-5) var(--space-2-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: transparent;
@@ -343,7 +343,7 @@
 }
 .reset-veil-cancel:disabled {
   opacity: 0.5;
-  cursor: default;
+  cursor: not-allowed;
 }
 .reset-veil-spinner {
   width: 12px;
@@ -618,8 +618,6 @@
 .chat-empty-env-label {
   font-size: var(--fs-xs);
   color: var(--fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .chat-empty-env-chips {
   display: flex;
@@ -852,7 +850,7 @@ button.chat-empty-env-chip:hover {
 .chat-older-float-retry {
   margin-left: var(--space-1);
   flex: 0 0 auto;
-  padding: 2px var(--space-2);
+  padding: var(--space-0-5) var(--space-2);
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: transparent;
@@ -872,7 +870,7 @@ button.chat-empty-env-chip:hover {
    Inside .ctx-orb-pop: chrome is stripped and labels stack, because the
    popover is narrow. Scoped there so the settings mount is untouched. */
 .ctx-bar {
-  padding: 6px var(--chat-reading-inset) 4px;
+  padding: var(--space-1-5) var(--chat-reading-inset) var(--space-1);
   background: var(--bg-elev);
   border-top: 1px solid var(--border);
   display: flex;
@@ -1100,7 +1098,7 @@ button.chat-empty-env-chip:hover {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 3px 8px;
+  padding: 3px var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1289,7 +1287,7 @@ button.chat-empty-env-chip:hover {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  padding: 3px 8px;
+  padding: 3px var(--space-2);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
@@ -1623,7 +1621,7 @@ button.chat-empty-env-chip:hover {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--card-shadow);
-  padding: 8px 12px 10px;
+  padding: var(--space-2) var(--space-3) var(--space-2-5);
   z-index: var(--z-popover);
 }
 .ctx-orb-pop::after {
@@ -1642,8 +1640,8 @@ button.chat-empty-env-chip:hover {
    ~320px width (long category names ellipsize instead of pushing the
    share/token columns out). */
 .ctx-orb-pop-comp {
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--border);
   font-size: var(--fs-xs);
 }
@@ -1652,7 +1650,7 @@ button.chat-empty-env-chip:hover {
 }
 .ctx-orb-pop-comp .settings-kv-row {
   gap: var(--space-1);
-  padding: 2px 0;
+  padding: var(--space-0-5) 0;
 }
 .ctx-orb-pop-comp .settings-kv-row code {
   min-width: 0;
@@ -1710,7 +1708,7 @@ button.chat-empty-env-chip:hover {
   background: var(--bg-elev-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  padding: 3px 8px 3px 10px;
+  padding: 3px var(--space-2) 3px var(--space-2-5);
   font-size: var(--fs-sm);
   font-family: var(--mono);
   max-width: 320px;
@@ -1753,7 +1751,7 @@ button.chat-empty-env-chip:hover {
   background: var(--bg-elev-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  padding: 3px 8px 3px 10px;
+  padding: 3px var(--space-2) 3px var(--space-2-5);
   font-size: var(--fs-sm);
   color: var(--fg);
   max-width: 320px;
@@ -1808,7 +1806,7 @@ button.chat-empty-env-chip:hover {
   background: var(--bg-elev-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 4px 10px;
+  padding: var(--space-1) var(--space-2-5);
   font-size: var(--fs-sm);
   color: var(--fg);
   animation: chip-enter var(--motion-duration-base) var(--motion-ease-enter) both;
@@ -1825,7 +1823,7 @@ button.chat-empty-env-chip:hover {
 .queued-msg-badge {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   flex-shrink: 0;
   color: var(--fg-muted);
 }
@@ -1914,7 +1912,7 @@ button.chat-empty-env-chip:hover {
   position: relative;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: var(--msg-pad-y, 10px) var(--msg-pad-x, 14px);
+  padding: var(--msg-pad-y, var(--space-2-5)) var(--msg-pad-x, var(--space-3-5));
   background: var(--bg-elev);
   /* Default: fill the centered reading column. User bubbles override
      this to sit on the right as a shorter chat-style bubble. */
@@ -1962,7 +1960,6 @@ button.chat-empty-env-chip:hover {
 .enter-plan-marker-label {
   color: var(--accent-text);
   font-weight: 600;
-  letter-spacing: 0.04em;
   white-space: nowrap;
 }
 /* .enter-plan-marker-sub truncation comes from the `.truncate` utility. */
@@ -1986,7 +1983,6 @@ button.chat-empty-env-chip:hover {
 .worktree-marker-label {
   color: var(--ok-text, var(--accent-text));
   font-weight: 600;
-  letter-spacing: 0.04em;
   white-space: nowrap;
 }
 /* .worktree-marker-sub truncation comes from the `.truncate` utility. */
@@ -2109,8 +2105,6 @@ button.chat-empty-env-chip:hover {
 }
 .msg-header {
   font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--fg-muted);
   margin-bottom: var(--space-1-5);
   display: flex;
@@ -2242,7 +2236,7 @@ button.chat-empty-env-chip:hover {
   background: transparent;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
   color: var(--accent-text);
-  padding: 1px 8px;
+  padding: 1px var(--space-2);
   font-size: var(--fs-2xs);
   border-radius: var(--radius-pill);
   cursor: pointer;
@@ -2570,7 +2564,7 @@ button.file-preview-body {
   position: absolute;
   left: 2px;
   bottom: 2px;
-  padding: 1px 4px;
+  padding: 1px var(--space-1);
   border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--bg) 76%, transparent);
   color: var(--fg);
@@ -2649,7 +2643,7 @@ button.file-preview-body {
   align-items: center;
   gap: var(--space-1);
   max-width: 320px;
-  padding: 6px 10px;
+  padding: var(--space-1-5) var(--space-2-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-elev);
@@ -3088,7 +3082,7 @@ button.msg-mention-chip:hover {
   flex: 0 0 auto;
   min-height: 0;
   margin: 0 var(--chat-reading-inset) var(--chat-row-gap);
-  padding: 6px 12px;
+  padding: var(--space-1-5) var(--space-3);
   background: transparent;
   border: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   border-radius: var(--radius-xl);
@@ -3135,7 +3129,7 @@ button.msg-mention-chip:hover {
 /* Slightly tighter spacing when the subagent group is present (the swarm
    pill below). */
 .working-bar-with-agents {
-  row-gap: 6px;
+  row-gap: var(--space-1-5);
 }
 .working-bar-label {
   color: var(--accent-text);
@@ -3399,8 +3393,6 @@ button.msg-mention-chip:hover {
 .subagent-swarm-pop-title {
   font-size: var(--fs-2xs);
   font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--fg-muted);
 }
 .subagent-swarm-pop-meta {
@@ -3564,7 +3556,7 @@ button.msg-mention-chip:hover {
   cursor: pointer;
 }
 .subagent-card-details:disabled {
-  cursor: default;
+  cursor: not-allowed;
   opacity: 0.6;
 }
 .subagent-card-title {
@@ -3643,7 +3635,7 @@ button.msg-mention-chip:hover {
 .subagent-card-mode {
   font-size: var(--fs-2xs);
   line-height: 1;
-  padding: 2px 5px;
+  padding: var(--space-0-5) 5px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--border);
   text-transform: lowercase;
@@ -3705,7 +3697,7 @@ button.msg-mention-chip:hover {
   align-items: center;
   gap: var(--space-2-5);
   min-width: 0;
-  padding: 5px 12px 8px 26px;
+  padding: 5px var(--space-3) var(--space-2) 26px;
   font-family: var(--mono);
   font-size: var(--fs-sm);
 }
@@ -4017,7 +4009,7 @@ button.msg-mention-chip:hover {
   background: var(--bg-elev-2);
 }
 .workflow-card-header:disabled {
-  cursor: default;
+  cursor: not-allowed;
   opacity: 0.6;
 }
 .workflow-card-marker {
@@ -4036,8 +4028,6 @@ button.msg-mention-chip:hover {
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--fg-muted);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   flex-shrink: 0;
 }
 .workflow-card-label {
@@ -4062,7 +4052,7 @@ button.msg-mention-chip:hover {
 .workflow-card-phase,
 .workflow-card-agents {
   font-size: var(--fs-xs);
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-3xs);
   background: var(--bg-elev-2);
   color: var(--fg-muted);
@@ -4091,12 +4081,10 @@ button.msg-mention-chip:hover {
 }
 .workflow-card-remote {
   font-size: var(--fs-xs);
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-3xs);
   background: var(--bg-elev-2);
   color: var(--accent-text);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .workflow-card-remote-link {
   display: flex;
@@ -4247,7 +4235,7 @@ button.msg-mention-chip:hover {
   align-items: center;
   gap: var(--space-1-5);
   width: 100%;
-  padding: 5px 8px;
+  padding: 5px var(--space-2);
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
@@ -4291,7 +4279,7 @@ button.msg-mention-chip:hover {
   font-size: var(--fs-xs);
   color: var(--accent-text);
   flex-shrink: 0;
-  padding: 1px 4px;
+  padding: 1px var(--space-1);
   border-radius: var(--radius-3xs);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
 }
@@ -4777,7 +4765,7 @@ button.msg-mention-chip:hover {
 }
 .lightbox-tool:disabled {
   opacity: 0.4;
-  cursor: default;
+  cursor: not-allowed;
 }
 .lightbox-nav {
   position: absolute;

@@ -7,7 +7,7 @@ import { getAppPluginRowStatus } from '../../utils/app-plugin-status'
 import { HoverHint } from '../HoverHint'
 import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
-import { IconChevronLeft, IconLayers } from '../icons/ToolIcons'
+import { IconAlertTriangle, IconChevronLeft, IconLayers } from '../icons/ToolIcons'
 import { sourceLabel } from './plugin-labels'
 import { useLocalizedText } from '../../i18n/localizedText'
 import type { ToolServersState } from './tool-server-diagnostics'
@@ -165,7 +165,7 @@ function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
       {c.diagnostics.length > 0 && (
         <div className="app-plugins-diag">
           {c.diagnostics.map((diagnostic, index) => (
-            <div key={index}><span aria-hidden="true">⚠ </span>{diagnostic}</div>
+            <div key={index}><IconAlertTriangle size={12} aria-hidden="true" />{diagnostic}</div>
           ))}
         </div>
       )}

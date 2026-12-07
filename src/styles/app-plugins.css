@@ -37,7 +37,7 @@
   gap: var(--space-2);
 }
 .plugin-center-close {
-  padding: 2px 10px;
+  padding: var(--space-0-5) var(--space-2-5);
 }
 @media (max-width: 720px) {
   .plugin-center-header {
@@ -233,7 +233,13 @@
   font-size: var(--fs-xs);
   margin-top: var(--space-1);
 }
-.app-plugins-diag > div { margin-top: var(--space-0-5); }
+.app-plugins-diag > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-0-5);
+}
+.app-plugins-diag > div > svg { flex: none; }
 
 /* ── Plugin detail ───────────────────────────────────────────────── */
 

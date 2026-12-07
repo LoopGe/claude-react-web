@@ -119,7 +119,7 @@ function WindowMeter({ label, window }: { label: string; window: UsageRateLimitW
         </span>
       </div>
       <div className="usage-meter-track" aria-hidden>
-        <div className={`usage-meter-fill usage-meter-fill-${level}`} style={{ width: `${util ?? 0}%` }} />
+        <div className={`usage-meter-fill usage-meter-fill-${level}`} style={{ transform: `scaleX(${Math.min(Math.max(util ?? 0, 0), 100) / 100})` }} />
       </div>
       {resetsText && <div className="usage-window-resets">resets {resetsText}</div>}
     </div>

@@ -43,8 +43,6 @@
   font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .snippet-row {
   display: flex;
@@ -291,7 +289,7 @@
 }
 .marketplace-plugin-status {
   font-size: var(--fs-sm);
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-xs);
   border: 1px solid currentColor;
   font-weight: 500;

@@ -254,10 +254,10 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
   box-sizing: border-box;
   width: 100%;
-  padding: 12px;
+  padding: var(--space-3);
   overflow: auto;
   background: var(--pdf-document-bg);
 }
@@ -382,9 +382,9 @@
 /* Document/page load + failure messages. */
 .pdf-status {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
-  padding: 10px;
+  padding: var(--space-2-5);
   color: var(--fg-muted);
   font-size: 13px;
   line-height: 1.5;
@@ -405,9 +405,9 @@
   inset-inline-start: 50%;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   box-sizing: border-box;
-  padding: 4px 6px;
+  padding: var(--space-1) var(--space-1-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-elev-2);
@@ -436,9 +436,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   min-width: 58px;
-  padding-inline: 6px;
+  padding-inline: var(--space-1-5);
   font-variant-numeric: tabular-nums;
 }
 

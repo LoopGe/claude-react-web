@@ -84,7 +84,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 9px 12px;
+  padding: 9px var(--space-3);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
   background: var(--bg-elev);
@@ -233,7 +233,7 @@
   border-bottom: 0;
 }
 .git-panel-section > summary {
-  padding: 9px 14px;
+  padding: 9px var(--space-3-5);
   cursor: pointer;
   user-select: none;
   font-weight: 500;
@@ -287,7 +287,7 @@
   flex-direction: row;
   align-items: center;
   gap: var(--space-2);
-  padding: 5px 12px 5px 24px;
+  padding: 5px var(--space-3) 5px var(--space-6);
   font-family: var(--mono);
   font-size: var(--fs-sm);
   color: var(--fg);
@@ -299,7 +299,7 @@
   width: 100%;
   background: transparent;
   border: 0;
-  padding: 5px 12px 5px 24px;
+  padding: 5px var(--space-3) 5px var(--space-6);
   color: var(--fg);
   cursor: pointer;
   font-family: var(--mono);
@@ -489,7 +489,7 @@
   grid-template-columns: auto 1fr auto;
   column-gap: var(--space-2);
   align-items: baseline;
-  padding: 5px 12px 5px 24px;
+  padding: 5px var(--space-3) 5px var(--space-6);
   font-size: var(--fs-sm);
   border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
   cursor: pointer;
@@ -714,7 +714,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 5px 12px 5px 24px;
+  padding: 5px var(--space-3) 5px var(--space-6);
   font-family: var(--mono);
   font-size: var(--fs-sm);
   color: var(--fg);
@@ -730,7 +730,7 @@
 
 /* Commit bar — pinned footer below the scroll region. */
 .git-commit-footer {
-  padding: 9px 12px 8px;
+  padding: 9px var(--space-3) var(--space-2);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -814,7 +814,7 @@
   width: 100%;
   background: transparent;
   border: 0;
-  padding: 5px 12px 5px 24px;
+  padding: 5px var(--space-3) 5px var(--space-6);
   color: var(--fg);
   cursor: pointer;
   font-family: var(--mono);
@@ -860,7 +860,7 @@
   grid-template-columns: auto 1fr auto;
   gap: var(--space-2);
   align-items: center;
-  padding: 5px 12px 5px 24px;
+  padding: 5px var(--space-3) 5px var(--space-6);
   font-size: var(--fs-sm);
   border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
 }
@@ -907,7 +907,7 @@
 }
 .confirm-dialog-message code {
   background: var(--bg-elev-1);
-  padding: 1px 4px;
+  padding: 1px var(--space-1);
   border-radius: var(--radius-3xs);
   font-family: var(--mono);
   font-size: var(--fs-sm);
@@ -953,7 +953,7 @@
   outline-offset: 2px;
 }
 .confirm-dialog-checkbox input[type="checkbox"]:disabled {
-  cursor: default;
+  cursor: not-allowed;
   opacity: 0.6;
 }
 /* Card layout across the perm→modal migration. The dialog mounts on the
@@ -1036,7 +1036,7 @@
   outline-offset: 2px;
 }
 .profile-activate-session input[type="checkbox"]:disabled {
-  cursor: default;
+  cursor: not-allowed;
   opacity: 0.6;
 }
 .profile-activate-session-meta {
@@ -1131,7 +1131,7 @@
   outline-offset: 2px;
 }
 .profile-create-option input[type="radio"]:disabled {
-  cursor: default;
+  cursor: not-allowed;
   opacity: 0.6;
 }
 .profile-create-option-meta {
@@ -1181,7 +1181,7 @@
   color: var(--fg-muted);
   font-size: var(--fs-xs);
   font-weight: 600;
-  padding: 3px 8px;
+  padding: 3px var(--space-2);
   cursor: pointer;
   transition:
     background var(--motion-duration-fast) var(--motion-ease-standard),

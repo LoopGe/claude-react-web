@@ -620,7 +620,11 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
       </div>
 
       <div className="modal-footer">
-        <span className="hint">↑↓ to navigate · Enter to resume · Esc to close</span>
+        <span className="hint hint-keys">
+          <span>↑↓ to navigate</span>
+          <span>Enter to resume</span>
+          <span>Esc to close</span>
+        </span>
       </div>
     </>
   )

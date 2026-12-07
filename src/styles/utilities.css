@@ -162,7 +162,7 @@
   font-family: var(--mono);
   font-size: var(--fs-sm);
   background: var(--bg);
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-xs);
 }
 .tool-card-actions {
@@ -904,7 +904,7 @@
   font-size: var(--fs-sm);
   color: var(--fg);
   background: var(--bg);
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-xs);
   border: 1px solid var(--border);
   overflow: hidden;
@@ -1845,7 +1845,7 @@ button.tool-group-failed-jump:focus-visible {
 }
 .ctx-kind-badge {
   font-size: var(--fs-2xs);
-  padding: 1px 4px;
+  padding: 1px var(--space-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-3xs);
   color: var(--fg-muted);
@@ -1948,7 +1948,7 @@ button.tool-group-failed-jump:focus-visible {
 .settings-card-badge {
   font-size: var(--fs-2xs);
   color: var(--fg-muted);
-  padding: 1px 4px;
+  padding: 1px var(--space-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
 }
@@ -1961,7 +1961,7 @@ button.tool-group-failed-jump:focus-visible {
   align-items: center;
   font-size: var(--fs-xs);
   line-height: 1.4;
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   color: var(--fg-muted);
@@ -2136,7 +2136,7 @@ button.tool-group-failed-jump:focus-visible {
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
-  padding: 5px 10px;
+  padding: 5px var(--space-2-5);
   border-top: 1px solid var(--border);
   background: var(--bg);
   color: var(--fg-muted);
@@ -2240,7 +2240,7 @@ button.tool-group-failed-jump:focus-visible {
 }
 .hooks-type-badge {
   font-size: var(--fs-2xs); padding: 1px 5px; border: 1px solid var(--border);
-  border-radius: var(--radius-3xs); color: var(--fg-muted); text-transform: uppercase;
+  border-radius: var(--radius-3xs); color: var(--fg-muted);
   letter-spacing: 0.03em; flex-shrink: 0;
 }
 .hooks-config-actions { margin-left: auto; display: flex; gap: var(--space-1); }
@@ -2305,7 +2305,7 @@ button.tool-group-failed-jump:focus-visible {
 }
 .hooks-json-toggle[data-state="open"] > summary::before { transform: rotate(90deg); }
 
-.btn-xs { padding: 1px 6px; font-size: var(--fs-xs); }
+.btn-xs { padding: 1px var(--space-1-5); font-size: var(--fs-xs); }
 .settings-model-list {
   display: flex;
   flex-direction: column;
@@ -2322,7 +2322,7 @@ button.tool-group-failed-jump:focus-visible {
 .settings-model-sort-btn,
 .settings-model-add-btn {
   border-radius: var(--radius-pill);
-  padding-inline: 10px;
+  padding-inline: var(--space-2-5);
   background: var(--bg-elev-1);
 }
 .settings-model-row {
@@ -2526,8 +2526,6 @@ button.tool-group-failed-jump:focus-visible {
   margin: 0;
   font-size: var(--fs-2xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--fg-muted);
 }
 .settings-profile-empty {
@@ -2592,8 +2590,6 @@ button.tool-group-failed-jump:focus-visible {
 .settings-cap-head {
   color: var(--fg-muted);
   font-size: var(--fs-2xs);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   border-bottom: 1px solid var(--border);
 }
 .settings-cap-row-wrap + .settings-cap-row-wrap {
@@ -2615,13 +2611,11 @@ button.tool-group-failed-jump:focus-visible {
 }
 .settings-cap-source {
   justify-self: start;
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--fg-muted);
   font-size: var(--fs-2xs);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .settings-cap-source.is-declared {
   color: var(--accent-text);
@@ -2646,8 +2640,6 @@ button.tool-group-failed-jump:focus-visible {
 .settings-cap-field-label {
   color: var(--fg-muted);
   font-size: var(--fs-2xs);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
 }
 .settings-cap-field-hint {
   margin: 0;
@@ -2656,11 +2648,11 @@ button.tool-group-failed-jump:focus-visible {
 .settings-cap-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .settings-cap-seg-btn,
 .settings-cap-chip-btn {
-  padding: 3px 8px;
+  padding: 3px var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: transparent;
@@ -2682,7 +2674,7 @@ button.tool-group-failed-jump:focus-visible {
 .settings-cap-seg-btn:disabled,
 .settings-cap-chip-btn:disabled {
   opacity: 0.5;
-  cursor: default;
+  cursor: not-allowed;
 }
 .settings-cap-field.is-invalid .settings-cap-seg,
 .settings-cap-field.is-invalid .settings-cap-chips {
@@ -2699,8 +2691,6 @@ button.tool-group-failed-jump:focus-visible {
 .settings-cap-preview-label {
   color: var(--fg-muted);
   font-size: var(--fs-2xs);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
 }
 .settings-cap-chip {
   padding: 1px 7px;
@@ -2723,7 +2713,7 @@ button.tool-group-failed-jump:focus-visible {
 .settings-cap-issues {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0-5);
   color: var(--danger-text);
   font-size: var(--fs-xs);
 }
@@ -2981,7 +2971,7 @@ button.tool-group-failed-jump:focus-visible {
   .git-overlay,
   .panel-overlay {
     align-items: flex-end;
-    padding: 8px 8px max(8px, env(safe-area-inset-bottom));
+    padding: var(--space-2) var(--space-2) max(var(--space-2), env(safe-area-inset-bottom));
   }
   .settings-overlay > .settings-panel,
   .git-overlay > .git-panel,
@@ -3050,9 +3040,9 @@ button.tool-group-failed-jump:focus-visible {
   /* App-level top toolbar (holds the hamburger): clear the status bar /
      notch above and the rounded screen corners on the sides. */
   .main-header {
-    padding-top: max(6px, env(safe-area-inset-top));
-    padding-left: max(12px, env(safe-area-inset-left));
-    padding-right: max(12px, env(safe-area-inset-right));
+    padding-top: max(var(--space-1-5), env(safe-area-inset-top));
+    padding-left: max(var(--space-3), env(safe-area-inset-left));
+    padding-right: max(var(--space-3), env(safe-area-inset-right));
   }
 
   /* The drawer is a fixed full-height panel pinned to the left edge, so its
@@ -3276,7 +3266,9 @@ button.tool-group-failed-jump:focus-visible {
   border-radius: var(--radius-circle);
   background: var(--bg-elev-1);
   cursor: pointer;
-  transition: all var(--motion-duration-fast) var(--motion-ease-standard);
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: var(--motion-duration-fast);
+  transition-timing-function: var(--motion-ease-standard);
   flex-shrink: 0;
   position: relative;
 }
@@ -3345,7 +3337,9 @@ button.tool-group-failed-jump:focus-visible {
   border-radius: var(--radius-xs);
   background: var(--bg-elev-1);
   cursor: pointer;
-  transition: all var(--motion-duration-fast) var(--motion-ease-standard);
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: var(--motion-duration-fast);
+  transition-timing-function: var(--motion-ease-standard);
   flex-shrink: 0;
   position: relative;
 }
@@ -3365,7 +3359,9 @@ input[type="checkbox"] {
   border-radius: var(--radius-xs);
   background: var(--bg-elev-1);
   cursor: pointer;
-  transition: all var(--motion-duration-fast) var(--motion-ease-standard);
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: var(--motion-duration-fast);
+  transition-timing-function: var(--motion-ease-standard);
   flex-shrink: 0;
   position: relative;
 }
@@ -3423,7 +3419,9 @@ input[type="checkbox"]:disabled {
    * narrower tab body lets the modal shrink, "Search catalog" must wrap as a
    * whole row, never as two lines of text. */
   white-space: nowrap;
-  transition: all var(--motion-duration-fast) var(--motion-ease-standard);
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: var(--motion-duration-fast);
+  transition-timing-function: var(--motion-ease-standard);
   position: relative;
 }
 .settings-skill-source-btn:not(:last-child)::after {
@@ -3498,7 +3496,9 @@ input[type="checkbox"]:disabled {
   font-size: var(--fs-base);
   font-weight: 500;
   cursor: pointer;
-  transition: all var(--motion-duration-fast) var(--motion-ease-standard);
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: var(--motion-duration-fast);
+  transition-timing-function: var(--motion-ease-standard);
   position: relative;
 }
 .settings-scope-btn:not(:last-child)::after {
@@ -3882,7 +3882,7 @@ input[type="checkbox"]:disabled {
 /* Row checkbox aligns with the name's first line, not the row's vertical
    center, now that descriptions can wrap to two lines. */
 .settings-skill-picker-row input[type="checkbox"] {
-  margin-top: 2px;
+  margin-top: var(--space-0-5);
 }
 .settings-skill-picker-row > span {
   display: grid;
@@ -3973,7 +3973,7 @@ select.input {
     calc(100% - 15px) 50%,
     calc(100% - 10px) 50% !important;
   background-size: 5px 5px, 5px 5px !important;
-  padding-right: 32px !important;
+  padding-right: var(--space-8) !important;
   cursor: pointer !important;
 }
 
@@ -4062,7 +4062,7 @@ select.input {
   border: none;
   color: var(--fg-muted);
   cursor: pointer;
-  padding: 0 4px 0 0;
+  padding: 0 var(--space-1) 0 0;
   font-size: 10px;
   display: inline-block;
   transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
@@ -4071,13 +4071,13 @@ select.input {
   transform: rotate(90deg);
 }
 .perf-bars-row td {
-  padding-top: 4px;
-  padding-bottom: 8px;
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-2);
 }
 .perf-bars {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0-5);
   /* Track the settings panel's width token; the 100% cap keeps the bars
      inside the settings-section's horizontal padding (they render at the
      section content box, narrower than the token itself). */
@@ -4086,7 +4086,7 @@ select.input {
 .perf-bar-slot {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   height: 8px;
 }
 .perf-bar {
@@ -4112,7 +4112,7 @@ select.input {
   min-width: 36px;
 }
 .perf-sparkline {
-  margin-left: 6px;
+  margin-left: var(--space-1-5);
   vertical-align: middle;
 }
 .perf-sparkline polyline {

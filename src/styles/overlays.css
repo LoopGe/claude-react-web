@@ -95,7 +95,7 @@
   padding: 0 var(--space-3) var(--space-2);
 }
 .palette-filter {
-  padding: 2px var(--space-2-5);
+  padding: var(--space-0-5) var(--space-2-5);
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: var(--bg-elev-2);
@@ -119,6 +119,13 @@
      accent border + tint already carry the selection, so the label keeps the
      full-contrast fg ink. */
   color: var(--fg);
+}
+
+/* Key hints in a modal footer: separate items on a gap, not a dot string. */
+.hint-keys {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
 }
 
 .palette-input {
@@ -169,7 +176,7 @@
   justify-content: space-between;
   gap: var(--space-2);
   width: 100%;
-  padding: 7px 10px;
+  padding: 7px var(--space-2-5);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -254,11 +261,10 @@
   flex-shrink: 0;
   font-size: var(--fs-2xs);
   line-height: 1.4;
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   color: var(--fg-muted);
-  text-transform: uppercase;
   letter-spacing: 0.03em;
 }
 .resume-badge-running {
@@ -559,8 +565,6 @@
   font-weight: 600;
   font-size: var(--fs-xs);
   color: var(--msg-user-header-fg);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .pinned-user-message-text {
   flex: 1 1 auto;
@@ -686,7 +690,7 @@
 }
 /* Jump progress / failure line under the list. */
 .pinned-user-message-list-status {
-  padding: 6px 10px 4px;
+  padding: var(--space-1-5) var(--space-2-5) var(--space-1);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
   text-align: center;
@@ -695,7 +699,7 @@
   color: var(--danger);
 }
 .pinned-user-message-list-omitted {
-  padding: 6px 10px 4px;
+  padding: var(--space-1-5) var(--space-2-5) var(--space-1);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
   text-align: center;
@@ -711,7 +715,7 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  margin-top: 2px;
+  margin-top: var(--space-0-5);
   font-size: var(--fs-xs);
   font-weight: 400;
   line-height: 1.35;
@@ -882,11 +886,9 @@
 .bash-msg-out > .bash-msg-pre { margin: 0; padding: var(--space-1-5) var(--space-2-5); max-height: 320px; }
 .bash-msg-out-label {
   display: block;
-  padding: 3px 10px;
+  padding: 3px var(--space-2-5);
   font-size: var(--fs-2xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--out-accent);
   background: color-mix(in srgb, var(--out-accent) 14%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--out-accent) 16%, transparent);
@@ -1041,7 +1043,7 @@ mark.search-hl.search-hl-active {
   align-items: center;
   gap: var(--space-2-5);
   width: 100%;
-  padding: 11px 12px 12px;
+  padding: 11px var(--space-3) var(--space-3);
   border-radius: var(--radius-lg);
   font-size: var(--fs-base);
   line-height: 1.4;
@@ -1189,7 +1191,7 @@ mark.search-hl.search-hl-active {
 .toast-action {
   flex-shrink: 0;
   align-self: center;
-  padding: 3px 10px;
+  padding: 3px var(--space-2-5);
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in srgb, var(--kind-tint, var(--accent)) 45%, transparent);
   background: color-mix(in srgb, var(--kind-tint, var(--accent)) 22%, transparent);
@@ -1331,8 +1333,6 @@ mark.search-hl.search-hl-active {
 .reset-group-label {
   font-size: var(--fs-xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--fg-muted);
   margin-bottom: var(--space-1);
 }
@@ -1433,7 +1433,7 @@ mark.search-hl.search-hl-active {
 .search-panel-loading {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
 }
 .search-panel-spinner {
   width: 11px;
@@ -1505,7 +1505,7 @@ mark.search-hl.search-hl-active {
 }
 .search-panel-role {
   margin-top: 1px;
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-pill);
   font-size: var(--fs-xs);
   font-weight: 600;
@@ -1548,7 +1548,7 @@ mark.search-hl.search-hl-active {
 .search-panel-key {
   display: inline-block;
   min-width: 16px;
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   border: 1px solid var(--border);
   border-bottom-width: 2px;
   border-radius: var(--radius-xs);

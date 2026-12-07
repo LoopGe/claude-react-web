@@ -300,7 +300,7 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
                 <span className="uploads-progress-name">{it.name}</span>
                 {it.status === 'uploading' && (
                   <div className="uploads-progress-bar">
-                    <div className="uploads-progress-fill" style={{ width: `${pct}%` }} />
+                    <div className="uploads-progress-fill" style={{ transform: `scaleX(${Math.min(Math.max(pct, 0), 100) / 100})` }} />
                   </div>
                 )}
                 {it.status === 'done' && (

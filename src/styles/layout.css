@@ -932,7 +932,6 @@ body.resizing-col .app {
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
   font-weight: 600;
-  font-family: var(--mono);
   /* The accent-tinted chip is uniform across modes (theme色); the mode
      distinction lives in the per-mode label colour rules below, so
      switching modes repaints the chip text but never the composer. */
@@ -997,7 +996,6 @@ body.resizing-col .app {
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
   font-weight: 600;
-  font-family: var(--mono);
   color: var(--fg-muted);
   background: transparent;
   border: none;
@@ -1038,7 +1036,6 @@ body.resizing-col .app {
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
   font-weight: 600;
-  font-family: var(--mono);
   color: var(--fg-muted);
   background: transparent;
   border: none;
@@ -1114,7 +1111,6 @@ body.resizing-col .app {
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
   font-weight: 600;
-  font-family: var(--mono);
   color: var(--fg-muted);
   background: transparent;
   border: none;
@@ -1186,7 +1182,6 @@ body.resizing-col .app {
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
   font-weight: 600;
-  font-family: var(--mono);
   color: var(--fg-muted);
   background: transparent;
   border: none;
@@ -1697,7 +1692,7 @@ body.resizing-col .app {
 }
 .project-pop-action:disabled {
   opacity: 0.5;
-  cursor: default;
+  cursor: not-allowed;
 }
 .project-pop-error {
   margin-top: var(--space-1-5);
@@ -1847,13 +1842,13 @@ body.resizing-col .app {
   text-align: center;
   color: var(--fg-muted);
   max-width: 420px;
-  padding: 40px 20px;
+  padding: 40px var(--space-5);
 }
 .empty-state h2 { color: var(--fg); font-weight: 600; }
 /* "Resume session" button on the dormant empty-state. */
 .chat-panel-resume-btn {
   margin-top: var(--space-4);
-  padding: 8px 18px;
+  padding: var(--space-2) 18px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--btn-border, var(--border));
   background: var(--btn-bg);
@@ -1872,7 +1867,7 @@ body.resizing-col .app {
    colours above would otherwise mask the default disabled look. */
 .chat-panel-resume-btn:disabled {
   opacity: 0.6;
-  cursor: default;
+  cursor: not-allowed;
   background: var(--btn-bg);
   border-color: var(--btn-border, var(--border));
 }
@@ -1907,7 +1902,7 @@ body.resizing-col .app {
 .app-empty-state {
   width: min(460px, calc(100vw - 32px));
   max-width: 460px;
-  padding: 32px;
+  padding: var(--space-8);
   background: color-mix(in srgb, var(--bg-elev) 74%, transparent);
   background-image: var(--surface-gradient);
   border: 1px solid var(--border-subtle, var(--border));
@@ -1922,14 +1917,6 @@ body.resizing-col .app {
 }
 .app-empty-state p {
   line-height: 1.6;
-}
-.app-empty-state-eyebrow {
-  margin: 0 0 var(--space-2);
-  color: var(--accent-text);
-  font-size: var(--fs-sm);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .app-empty-state-actions {
   display: flex;
@@ -2050,7 +2037,7 @@ body.resizing-col .app {
    one language. Empty state stays sr-only via .error-bar-empty and is
    excluded from the card treatment so the 1×1 live region never paints. */
 .error-bar {
-  padding: 8px 18px;
+  padding: var(--space-2) 18px;
   background: var(--msg-error-bg);
   border-bottom: 1px solid var(--msg-error-border);
   color: var(--msg-error-fg);
@@ -2059,7 +2046,7 @@ body.resizing-col .app {
 .chat .error-bar:not(.error-bar-empty),
 .side-chat-drawer .error-bar:not(.error-bar-empty) {
   margin: var(--space-2) var(--chat-reading-inset);
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--msg-error-border);
   border-radius: var(--radius-xl);
   box-shadow: var(--card-shadow);

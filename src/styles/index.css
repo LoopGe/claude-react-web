@@ -1,3 +1,7 @@
+/* Hallmark · checked: 2026-12-03 · genre: modern-minimal (inferred) · shape: app screen
+ * fixed: 67, 54, 39a (disabled cursor), 15, 10a (transition all, progress fills), 30a, 63, 24a, 40 (primary hover), 64 (pure labels)
+ * open floor, listed for the owner: 10a layout motion (sidebar grid, slot width, composer height, toast top), 39a focus border, 34, 62
+ * built: the project · redesign: polish · v2.0.0 */
 /* Brand faces (Poppins/Lora) for the Anthropic skin. Must be loaded so
    the @font-face rules exist before tokens.css declares --font-head/--sans
    that name them. Order among these two is not cascade-significant --

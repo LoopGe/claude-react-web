@@ -296,8 +296,6 @@
 }
 .memory-recall-scope {
   flex-shrink: 0;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--fg-muted);
 }
 .memory-recall-source {
@@ -364,8 +362,6 @@
   font-family: var(--mono);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   margin-bottom: var(--space-1);
 }
 
@@ -409,8 +405,6 @@
   font-family: var(--mono);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   margin-bottom: var(--space-1);
 }
 .refusal-fallback-body {
@@ -471,7 +465,7 @@
   overflow-x: auto;
   font-family: var(--mono);
   font-size: var(--fs-sm);
-  margin: var(--md-block-mt, 8px) 0 var(--md-block-mb, 8px);
+  margin: var(--md-block-mt, var(--space-2)) 0 var(--md-block-mb, var(--space-2));
 }
 .md pre code {
   background: none;
@@ -481,7 +475,7 @@
 
 /* Fenced code-block wrapper (language label + copy button). Rendered
    by Markdown.tsx's <CodeBlock> inside react-markdown's `pre` override. */
-.code-block { position: relative; margin: var(--md-block-mt, 8px) 0 var(--md-block-mb, 8px); }
+.code-block { position: relative; margin: var(--md-block-mt, var(--space-2)) 0 var(--md-block-mb, var(--space-2)); }
 .code-block-bar {
   display: flex;
   align-items: center;
@@ -496,8 +490,6 @@
   color: var(--fg-muted);
 }
 .code-block-lang {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   opacity: 0.7;
 }
 /* Code-fence copy: .action-btn anatomy (controls.css), zero member rules —
@@ -596,13 +588,13 @@
   overflow-wrap: anywhere;
   tab-size: 4;
 }
-.md p { margin: var(--md-p-mt, 6px) 0 var(--md-p-mb, 6px); line-height: var(--md-lh-p, 1.55); }
-.md h1, .md h2, .md h3, .md h4 { margin: var(--md-head-mt, 14px) 0 var(--md-head-mb, 6px); font-weight: 600; line-height: var(--md-lh-head, 1.3); }
+.md p { margin: var(--md-p-mt, var(--space-1-5)) 0 var(--md-p-mb, var(--space-1-5)); line-height: var(--md-lh-p, 1.55); }
+.md h1, .md h2, .md h3, .md h4 { margin: var(--md-head-mt, var(--space-3-5)) 0 var(--md-head-mb, var(--space-1-5)); font-weight: 600; line-height: var(--md-lh-head, 1.3); }
 .md h1 { font-size: 1.4em; border-bottom: 1px solid var(--border); padding-bottom: var(--space-1); }
 .md h2 { font-size: 1.22em; }
 .md h3 { font-size: 1.08em; }
 .md h4 { font-size: 1em; color: var(--fg-muted); }
-.md ul, .md ol { margin: var(--md-list-mt, 6px) 0 var(--md-list-mb, 6px); padding-left: var(--space-6); }
+.md ul, .md ol { margin: var(--md-list-mt, var(--space-1-5)) 0 var(--md-list-mb, var(--space-1-5)); padding-left: var(--space-6); }
 .md li { margin: var(--space-0-5) 0; line-height: var(--md-lh-list, 1.5); }
 /* A paragraph *inside* a list item is intentionally tighter than a top-level
    paragraph (1/3 the paragraph margin — loose/multi-paragraph list items are
@@ -612,7 +604,7 @@
 .md blockquote {
   border-left: 3px solid var(--border);
   padding: var(--space-0-5) var(--space-2-5);
-  margin: var(--md-block-mt, 8px) 0 var(--md-block-mb, 8px);
+  margin: var(--md-block-mt, var(--space-2)) 0 var(--md-block-mb, var(--space-2));
   color: var(--fg-muted);
 }
 .md a { color: var(--accent-text); text-decoration: none; }
@@ -620,7 +612,7 @@
 .md hr { border: none; border-top: 1px solid var(--border); margin: var(--space-3-5) 0; }
 .md table {
   border-collapse: collapse;
-  margin: var(--md-block-mt, 8px) 0 var(--md-block-mb, 8px);
+  margin: var(--md-block-mt, var(--space-2)) 0 var(--md-block-mb, var(--space-2));
   font-size: var(--fs-base);
   display: block;
   overflow-x: auto;
@@ -694,7 +686,7 @@
 .diff-lines { padding: var(--space-1) 0; }
 .diff-line {
   display: flex;
-  padding: 1px 10px;
+  padding: 1px var(--space-2-5);
   white-space: pre;
   min-height: var(--size-18px);
   /* `min-width: max-content` makes each row grow to its widest text so
@@ -811,8 +803,6 @@
 .settings-section h4 {
   margin: 0;
   font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--fg-muted);
 }
 .settings-field { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -844,8 +834,6 @@
 .agent-def-form .settings-section-head h4 {
   margin: 0;
   font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--fg-muted);
 }
 .agent-def-form > .settings-card-error {
@@ -861,8 +849,6 @@
   padding: 0;
   margin: 0 0 var(--space-0-5);
   font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--fg-muted);
 }
 /* The Advanced section is a <details> with a <summary>, not a fieldset
@@ -871,8 +857,6 @@
 .agent-def-form details.settings-section > summary {
   margin: 0 0 var(--space-0-5);
   font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--fg-muted);
   cursor: pointer;
 }
@@ -916,12 +900,6 @@
 .agent-def-form select:hover,
 .agent-def-form textarea:hover {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-}
-.agent-def-form input[type="text"]:focus,
-.agent-def-form input[type="number"]:focus,
-.agent-def-form select:focus,
-.agent-def-form textarea:focus {
-  border-color: var(--accent);
 }
 /* Tag chips (Tools / Disallowed tools / MCP servers / Skills).
    The Background checkbox needs no scoped rule — the global
@@ -1003,10 +981,6 @@
 .tools-tab textarea:hover {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
 }
-.tools-tab input:focus,
-.tools-tab textarea:focus {
-  border-color: var(--accent);
-}
 
 /* First-party server cards reuse the shared .settings-card system — only the
    per-server error line remains specific here. (The old `.settings-toggle`
@@ -1033,7 +1007,7 @@
   text-underline-offset: 2px;
 }
 .settings-reset-link:hover { opacity: 0.8; }
-.settings-reset-link:disabled { opacity: 0.5; cursor: default; text-decoration: none; }
+.settings-reset-link:disabled { opacity: 0.5; cursor: not-allowed; text-decoration: none; }
 
 /* ── Session Settings · auto-memory audit list ─────────────────────
    Read-only view of the memory store under the Memory controls: index
@@ -1064,7 +1038,7 @@
 .memory-store-paths {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0-5);
   font-size: var(--fs-sm);
   color: var(--fg-muted);
   word-break: break-all;
@@ -1207,8 +1181,6 @@
 .settings-tab-head h4 {
   margin: 0;
   font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--fg-muted);
 }
 .settings-group-desc {
@@ -1301,7 +1273,7 @@
 }
 .stepper-btn:hover:not(:disabled) { background: var(--bg-elev-2); color: var(--fg); }
 .stepper-btn:active:not(:disabled) { background: var(--btn-hover-bg); }
-.stepper-btn:disabled { opacity: 0.35; cursor: default; }
+.stepper-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .stepper-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -1398,7 +1370,7 @@
    backgrounds. */
 .segmented-grid :where(.segmented-btn) {
   min-width: 0;
-  padding: 5px 4px;
+  padding: 5px var(--space-1);
   background: var(--bg-elev-1);
 }
 .segmented-grid .segmented-btn:not(:last-child)::after { display: none; }
@@ -1435,7 +1407,7 @@
 }
 .settings-switch:disabled {
   opacity: 0.45;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 /* Stacked variant of .settings-row — control sits under the text column
@@ -1521,7 +1493,7 @@
   color: var(--accent-text);
   border-bottom-color: var(--accent);
 }
-.fse-tab:disabled { opacity: .5; cursor: default; }
+.fse-tab:disabled { opacity: .5; cursor: not-allowed; }
 .fse-body {
   display: flex;
   flex-direction: column;
@@ -1560,7 +1532,7 @@
 .field-picker-trigger:hover { border-color: var(--fg-muted); }
 .project-picker-trigger:disabled {
   opacity: 0.5;
-  cursor: default;
+  cursor: not-allowed;
 }
 .project-picker-trigger:disabled:hover { border-color: var(--border); }
 .project-picker-trigger[aria-expanded="true"],
@@ -1727,7 +1699,7 @@
    unselectable; the ✕ Forget button stays live so the entry can be dropped. */
 .project-picker-item:disabled {
   opacity: 0.45;
-  cursor: default;
+  cursor: not-allowed;
 }
 .project-picker-missing {
   flex: 0 0 auto;
@@ -1808,8 +1780,6 @@
   padding: var(--space-2) var(--space-2) var(--space-1);
   font-size: var(--fs-2xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--fg-muted);
 }
 .project-picker-empty,
@@ -1986,7 +1956,7 @@
   font-size: var(--fs-base);
 }
 .modal-empty {
-  padding: 40px 20px;
+  padding: 40px var(--space-5);
   text-align: center;
   color: var(--fg-muted);
   grid-column: 1 / -1;
@@ -2067,7 +2037,7 @@
   background: none;
   border: none;
   border-radius: var(--radius-pill);
-  padding: 3px 10px;
+  padding: 3px var(--space-2-5);
   font: inherit;
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -2133,8 +2103,6 @@
   text-align: left;
   font-weight: 600;
   font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   color: var(--fg-muted);
   padding: var(--space-1) 0 var(--space-2);
   border-bottom: 1px solid var(--border);
@@ -2153,7 +2121,7 @@
   background: var(--bg-elev-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   font-family: var(--mono);
   font-size: var(--fs-sm);
   line-height: 1.6;
@@ -2164,7 +2132,7 @@
 
 /* Permission dialog */
 .modal-section {
-  padding: 16px 18px;
+  padding: var(--space-4) 18px;
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
@@ -2222,8 +2190,6 @@
 .perm-row { display: flex; gap: var(--space-2-5); align-items: baseline; }
 .perm-row-label {
   font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
   color: var(--fg-muted);
   min-width: 72px;
 }
@@ -2376,8 +2342,6 @@
 .todo-panel-title {
   font-size: var(--fs-xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--accent-text);
 }
 .todo-panel-count {
@@ -2385,7 +2349,7 @@
   font-size: var(--fs-sm);
   color: var(--fg-muted);
   background: var(--bg);
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-pill);
 }
 .todo-panel-header-right {
@@ -2766,8 +2730,6 @@
 .monitor-bar-title {
   font-size: var(--fs-xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--warn-text);
 }
 .monitor-bar-count {
@@ -2775,7 +2737,7 @@
   font-size: var(--fs-sm);
   color: var(--fg-muted);
   background: var(--bg);
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-pill);
 }
 .monitor-bar-header-right {
@@ -3353,8 +3315,6 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
   gap: var(--space-2);
   flex-wrap: wrap;
   font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--fg-muted);
 }
 .task-mutation-verb {
@@ -3571,8 +3531,6 @@ details.decision-card[data-state="closed"] .decision-card-chevron {
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   margin-bottom: var(--space-1);
 }
 .plan-card-allowed-list {
@@ -3587,7 +3545,7 @@ details.decision-card[data-state="closed"] .decision-card-chevron {
 .plan-card-allowed-item code {
   font-family: var(--mono);
   background: var(--bg-elev-2);
-  padding: 1px 4px;
+  padding: 1px var(--space-1);
   border-radius: var(--radius-3xs);
   font-size: var(--fs-xs);
 }
@@ -4151,8 +4109,6 @@ details.question-inline-card .question-inline-body {
 }
 .findings-card-title { font-weight: 600; }
 .findings-level-badge {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   background: color-mix(in srgb, var(--accent) var(--pill-tint), var(--bg-elev));
   color: var(--accent-text);
   border-color: color-mix(in srgb, var(--accent) var(--pill-border-tint), transparent);
@@ -4207,8 +4163,6 @@ details.question-inline-card .question-inline-body {
  * neutral states must not compete with the severity rails' full-saturation
  * red/amber/green (finding-row inset shadows right above). */
 .findings-chip {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .findings-verdict-confirmed {
   background: color-mix(in srgb, var(--danger) var(--pill-tint), var(--bg-elev));
@@ -4245,7 +4199,7 @@ details.question-inline-card .question-inline-body {
   font-family: var(--mono);
   color: var(--fg-muted);
   background: color-mix(in srgb, var(--fg-muted) 12%, transparent);
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5);
   border-radius: var(--radius-xs);
 }
 .finding-loc {
@@ -4316,7 +4270,7 @@ details.question-inline-card .question-inline-body {
   margin-top: var(--space-0-5);
 }
 .report-card-warn { color: var(--warn); font-size: var(--fs-xs); margin-top: var(--space-0-5); }
-.report-card-rows { margin-top: var(--space-1-5); display: flex; flex-direction: column; gap: 2px; }
+.report-card-rows { margin-top: var(--space-1-5); display: flex; flex-direction: column; gap: var(--space-0-5); }
 .report-card-row {
   display: grid;
   grid-template-columns: 1fr auto auto;

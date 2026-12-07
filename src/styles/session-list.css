@@ -33,7 +33,6 @@
   cursor: pointer;
   transition:
     background var(--motion-duration-fast) var(--motion-ease-standard),
-    outline-color var(--motion-duration-fast) var(--motion-ease-standard),
     transform var(--motion-duration-instant) var(--motion-ease-standard);
 }
 .sidebar-action-btn:hover:not(:disabled) { background: var(--btn-hover-bg); }
@@ -59,8 +58,6 @@
 .session-section-header {
   font-size: var(--fs-xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--fg-muted);
   padding: var(--space-2) var(--space-3) var(--space-1);
   user-select: none;
@@ -471,6 +468,7 @@
 }
 .perm-feedback-input:disabled {
   opacity: 0.6;
+  cursor: not-allowed;
 }
 /* Custom right-click menu. `position: fixed` at the cursor, portalled to
    <body> by ContextMenu.tsx (viewport coordinates + containing-block hazard —
@@ -562,7 +560,7 @@
   align-items: center;
   gap: var(--space-2);
   min-height: 44px;
-  padding: 9px 10px;
+  padding: 9px var(--space-2-5);
 }
 .ctx-menu-item-rich .ctx-menu-icon { width: 22px; opacity: 1; }
 .ctx-menu-copy {
@@ -650,8 +648,6 @@
 .appearance-heading {
   font-size: var(--fs-2xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--fg-muted);
 }
 /* Anthropic skin locks its accent — show a static swatch + label instead
@@ -805,8 +801,6 @@
   padding: var(--space-1-5) var(--space-2) var(--space-0-5);
   font-size: var(--fs-2xs);
   font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--fg-muted);
 }
 .model-picker-item {
@@ -815,7 +809,7 @@
   justify-content: space-between;
   gap: var(--space-2);
   width: 100%;
-  padding: 7px 8px;
+  padding: 7px var(--space-2);
   background: transparent;
   border: none;
   border-radius: var(--radius-sm);
@@ -942,8 +936,6 @@
   padding: var(--space-1-5) var(--space-2-5) var(--space-0-5);
   font-size: var(--fs-2xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   color: var(--fg-muted);
   user-select: none;
 }
@@ -1038,8 +1030,6 @@
   padding: var(--space-1-5) var(--space-2-5) var(--space-0-5);
   font-size: var(--fs-2xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   color: var(--fg-muted);
   user-select: none;
 }

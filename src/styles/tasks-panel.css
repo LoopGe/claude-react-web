@@ -125,11 +125,8 @@
 }
 
 .tasks-panel-section-title {
-  font-family: var(--mono);
   font-size: var(--fs-xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--fg-muted);
   padding: var(--space-1) var(--space-0-5);
 }
@@ -281,7 +278,7 @@
 .subagent-card-progress {
   font-size: var(--fs-sm);
   color: var(--fg-muted);
-  padding: 4px 10px 6px 26px;
+  padding: var(--space-1) var(--space-2-5) var(--space-1-5) 26px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -328,11 +325,8 @@
   white-space: nowrap;
 }
 .subagent-transcript-sub {
-  font-family: var(--mono);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   flex-shrink: 0;
 }
 .subagent-transcript-spacer { flex: 1; }
