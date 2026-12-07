@@ -116,6 +116,7 @@ function baseDeps(over: Partial<AgentToolDeps> = {}): AgentToolDeps {
   return {
     cwd: process.cwd(),
     model: () => 'parent-model',
+    availableModels: () => [],
     effortLevel: () => 'high',
     permissionMode: () => 'default',
     system: () => 'PARENT-SYS',
@@ -424,6 +425,51 @@ describe('createAgentTool', () => {
     await runAgent(agent, { description: 'd', prompt: 'p', model: 'override-model' })
 
     expect(s.calls[0].model).toBe('override-model')
+  })
+
+  it('rejects a model override outside the session model list before any nested work', async () => {
+    const s = scriptedStreamer([])
+    const appendDescriptor = vi.fn(baseDeps().appendDescriptor)
+    const agent = createAgentTool(baseDeps({
+      streamFor: s.streamFor.bind(s),
+      availableModels: () => ['qwen4-max', 'qwen4-turbo'],
+      appendDescriptor,
+    }))
+
+    const outcome = await runAgent(agent, { description: 'd', prompt: 'p', model: 'sonnet' })
+
+    expect(outcome).toEqual({
+      text:
+        'model override "sonnet" is not one of this session\'s available models ' +
+        "(qwen4-max, qwen4-turbo). Omit model to inherit the agent definition's model or the session model.",
+      isError: true,
+    })
+    expect(s.calls).toHaveLength(0)
+    expect(appendDescriptor).not.toHaveBeenCalled()
+  })
+
+  it('accepts a model override listed by the session', async () => {
+    const s = scriptedStreamer([[startStop, ...textBlock(0, 'ok'), deltaStop('end_turn')]])
+    const agent = createAgentTool(baseDeps({
+      streamFor: s.streamFor.bind(s),
+      availableModels: () => ['qwen4-max', 'qwen4-turbo'],
+    }))
+
+    await runAgent(agent, { description: 'd', prompt: 'p', model: 'qwen4-turbo' })
+
+    expect(s.calls[0].model).toBe('qwen4-turbo')
+  })
+
+  it('skips the model-list check when the session declares no models', async () => {
+    const s = scriptedStreamer([[startStop, ...textBlock(0, 'ok'), deltaStop('end_turn')]])
+    const agent = createAgentTool(baseDeps({
+      streamFor: s.streamFor.bind(s),
+      availableModels: () => [],
+    }))
+
+    await runAgent(agent, { description: 'd', prompt: 'p', model: 'sonnet' })
+
+    expect(s.calls[0].model).toBe('sonnet')
   })
 
   it('reserves Explore before the custom store and applies its read-only role after depth filtering', async () => {

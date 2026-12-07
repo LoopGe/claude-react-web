@@ -1298,6 +1298,9 @@ export class NativeSession implements NativeSessionCore {
         // operate in the same workspace) but never the auto-memory roots.
         extraRoots: () => this.nestedExtraRoots(),
         model: () => this.model,
+        // Same source the model picker reports, so an explicit override the UI
+        // could not offer is rejected before it reaches the gateway.
+        availableModels: () => this.advertisedModels(),
         effortLevel: () => this.effortLevel,
         permissionMode: () => this.permissionMode,
         system: (skillView) => this.subagentSystem(skillView),
@@ -4799,14 +4802,19 @@ export class NativeSession implements NativeSessionCore {
     return undefined
   }
 
+  /** The model ids this session's profile advertises — the single source the
+   *  picker report and the Agent tool's override check both read. */
+  private advertisedModels(): readonly string[] {
+    return this.opts.profile?.modelList ?? this.opts.ports.config.modelList
+  }
+
   /** The model report, in the SDK's camelCase shape (the manager translates
    *  it to the wire's snake_case). The native provider has no CLI to ask, so
-   *  the list is the configured one (`opts.profile?.modelList ??
-   *  ports.config.modelList`) and the capabilities come from the SAME
+   *  the list is `advertisedModels()` and the capabilities come from the SAME
    *  per-route declaration the request builder gates on — the picker and the
    *  wire can therefore never disagree about a model. */
   async supportedModels(): Promise<unknown> {
-    return (this.opts.profile?.modelList ?? this.opts.ports.config.modelList).map((value) => {
+    return this.advertisedModels().map((value) => {
       const capabilities = this.capabilitiesFor(value)
       const levels = [...capabilities.effort]
       return {

@@ -40,6 +40,10 @@ export interface AgentToolDeps {
   /** LIVE getter: a later `setModel` on the session must move the Agent's
    *  fallback, not leave it at the spawn-time model. */
   model: () => string
+  /** LIVE getter: the model ids this session's profile advertises. An explicit
+   *  `model` override must name one; an empty list disables the check (there is
+   *  no declared set to validate against). */
+  availableModels: () => readonly string[]
   /** LIVE getter: an agent without an effort override inherits the parent's
    *  current effective effort, captured when this nested run starts. */
   effortLevel: () => EffortLevel | undefined
@@ -179,7 +183,12 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
           type: 'string',
           description: 'Agent definition to run as. Defaults to general-purpose.',
         },
-        model: { type: 'string', description: 'Model override for the subagent.' },
+        model: {
+          type: 'string',
+          description:
+            "Model override for the subagent. Omit to inherit the agent definition's model or " +
+            'the session model; an explicit value must name a model available to this session.',
+        },
         outputSchema: {
           type: 'object',
           description:
@@ -219,6 +228,22 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
       const prompt = input.prompt
       if (input.subagent_type !== undefined && typeof input.subagent_type !== 'string') {
         return { text: `unknown subagent_type: ${String(input.subagent_type)}`, isError: true }
+      }
+      // The schema declares a string, but a model can still emit a number or
+      // blank string. Treat both as absent so the nested run inherits the
+      // definition/parent model instead of sending an invalid id to the API.
+      const requestedModel =
+        typeof input.model === 'string' && input.model.trim() ? input.model : undefined
+      if (requestedModel !== undefined) {
+        const available = deps.availableModels()
+        if (available.length > 0 && !available.includes(requestedModel)) {
+          return {
+            text:
+              `model override "${requestedModel}" is not one of this session's available models ` +
+              `(${available.join(', ')}). Omit model to inherit the agent definition's model or the session model.`,
+            isError: true,
+          }
+        }
       }
 
       const requested = typeof input.subagent_type === 'string' ? input.subagent_type.trim() : ''
@@ -285,11 +310,6 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
       // rides AFTER allow/deny/MCP/Explore filtering so the subagent can always
       // finish, whatever tool subset the profile selected.
       const nestedTools = structured ? [...planFilteredTools, structured.tool] : planFilteredTools
-      // The schema declares a string, but a model can still emit a number or
-      // blank string. Treat both as absent so the nested run inherits the
-      // definition/parent model instead of sending an invalid id to the API.
-      const requestedModel =
-        typeof input.model === 'string' && input.model.trim() ? input.model : undefined
       const nestedModel = requestedModel ?? profile?.model ?? deps.model()
       const nestedEffort = profile?.effort ?? deps.effortLevel()
       const nestedPermissionMode = profile?.permissionMode ?? deps.permissionMode()
