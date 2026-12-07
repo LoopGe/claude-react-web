@@ -99,6 +99,27 @@ describe('EffectScope', () => {
     expect(run).not.toHaveBeenCalled()
   })
 
+  it('shares one teardown when an abort listener re-enters dispose()', async () => {
+    const order: string[] = []
+    const scope = new EffectScope()
+    scope.effect(() => () => {
+      order.push('first')
+    })
+    scope.effect(() => () => {
+      order.push('second')
+    })
+    scope.effect(() => () => {
+      order.push('third')
+    })
+    let reentrant: Promise<void> | undefined
+    scope.signal.addEventListener('abort', () => {
+      reentrant = scope.dispose()
+    })
+    await scope.dispose()
+    await reentrant
+    expect(order).toEqual(['third', 'second', 'first'])
+  })
+
   it('propagates a synchronous execute throw and registers nothing', async () => {
     const scope = new EffectScope()
     expect(() =>

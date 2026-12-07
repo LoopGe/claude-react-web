@@ -196,6 +196,76 @@ describe('ClientPluginRuntimeLoader', () => {
     expect(pluginPanelRegistry.get('p', 'git')).toBeNull()
   })
 
+  it('does not let a stale activation overwrite a newer panel', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let releaseStale: (() => void) | undefined
+    let markStarted: (() => void) | undefined
+    const started = new Promise<void>((resolve) => (markStarted = resolve))
+    let activation = 0
+    const staleMount = () => {}
+    const freshMount = () => {}
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      teardownTimeoutMs: 10,
+      importBundle: async () => ({
+        default: {
+          async activate(host: PluginClientHostApi) {
+            activation += 1
+            if (activation === 1) {
+              markStarted?.()
+              await new Promise<void>((resolve) => {
+                releaseStale = resolve
+              })
+              // The deactivate closed this activation's scope, so this must be
+              // refused instead of replacing the re-enabled panel.
+              host.registerPanel('git', staleMount)
+              return
+            }
+            host.registerPanel('git', freshMount)
+          },
+        },
+      }),
+    })
+    const stale = loader.activate({ id: 'p', version: '1' })
+    await started
+    await loader.deactivate('p')
+    await loader.activate({ id: 'p', version: '1' })
+    releaseStale?.()
+    await stale
+    expect(pluginPanelRegistry.get('p', 'git')).toBe(freshMount)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("panel 'git' registered after teardown"))
+    await loader.deactivate('p')
+    expect(pluginPanelRegistry.get('p', 'git')).toBeNull()
+    warn.mockRestore()
+  })
+
+  it('aborts and disposes the scope of an activation that never resolves', async () => {
+    let captured: PluginClientHostApi | undefined
+    let markStarted: (() => void) | undefined
+    const started = new Promise<void>((resolve) => (markStarted = resolve))
+    const cleanup = vi.fn()
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      teardownTimeoutMs: 10,
+      importBundle: async () => ({
+        default: {
+          activate(host: PluginClientHostApi) {
+            captured = host
+            host.effect(() => cleanup)
+            markStarted?.()
+            return new Promise<void>(() => {})
+          },
+        },
+      }),
+    })
+    void loader.activate({ id: 'p', version: '1' })
+    await started
+    await loader.deactivate('p')
+    expect(captured!.signal.aborted).toBe(true)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(loader.isActive('p')).toBe(false)
+  })
+
   it('keeps the panels of a re-enable that lands while the old teardown is still running', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const mounts: Array<() => void> = []

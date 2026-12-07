@@ -47,6 +47,9 @@ export interface ClientLoaderOptions {
 interface Entry {
   runtime: PluginClientRuntime | null
   activating: Promise<PluginClientRuntime> | null
+  /** Reachable before `runtime` exists so a deactivate can abort and dispose
+   *  an activation that has not resolved yet. */
+  scope: EffectScope
 }
 
 /** Native dynamic import that the bundler will not rewrite. */
@@ -81,10 +84,10 @@ export class ClientPluginRuntimeLoader {
       await existing.activating
       return
     }
-    const entry: Entry = { runtime: null, activating: null }
     const scope = new EffectScope({
       onWarn: (message) => console.warn(`[plugin:${info.id}] ${message}`),
     })
+    const entry: Entry = { runtime: null, activating: null, scope }
     const activating = (async () => {
       const baseUrl = this.opts.baseUrl ?? ''
       const fetcher = this.opts.fetcher ?? fetch
@@ -152,7 +155,17 @@ export class ClientPluginRuntimeLoader {
       return
     }
     this.entries.delete(id)
-    if (entry.runtime) await this.teardownRuntime(id, entry.runtime, reason)
+    if (entry.runtime) {
+      await this.teardownRuntime(id, entry.runtime, reason)
+    } else {
+      // activate() has not resolved, so there is no returned hook or module
+      // deactivate to run — but its scope is already live. Abort and dispose
+      // it now (bounded); the cached dispose promise turns the later race-lane
+      // teardown into a no-op, and the closed scope refuses any registerPanel /
+      // host.effect the stale activation tries after this point.
+      entry.scope.abort()
+      await this.runPhase(id, reason, 'effect cleanup', () => entry.scope.dispose())
+    }
     // Panels go last so the plugin's own cleanup can still touch its DOM; skip
     // while a newer activation owns the id — a re-enable that landed during the
     // teardown lane must keep the panels it registered.

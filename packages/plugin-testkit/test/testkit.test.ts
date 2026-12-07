@@ -31,6 +31,27 @@ describe('plugin-testkit', () => {
     ])
   })
 
+  it('shares one teardown when an abort listener re-enters dispose()', async () => {
+    const order: string[] = []
+    const ctx = createTestPluginContext()
+    ctx.effect(() => () => {
+      order.push('first')
+    })
+    ctx.effect(() => () => {
+      order.push('second')
+    })
+    ctx.effect(() => () => {
+      order.push('third')
+    })
+    let reentrant: Promise<void> | undefined
+    ctx.signal.addEventListener('abort', () => {
+      reentrant = ctx.dispose()
+    })
+    await ctx.dispose()
+    await reentrant
+    expect(order).toEqual(['third', 'second', 'first'])
+  })
+
   it('runs recorded effect cleanups LIFO on dispose and aborts the signal', async () => {
     const order: string[] = []
     const ctx = createTestPluginContext()

@@ -111,18 +111,22 @@ export class EffectScope implements PluginEffectHost {
 
   dispose(): Promise<void> {
     if (this.disposePromise) return this.disposePromise
-    this.abort()
-    // Defer the walk by one microtask so the cached promise exists before the
-    // first cleanup runs: a cleanup that calls dispose() shares this teardown
-    // instead of starting a second one.
+    // Cache the promise BEFORE abort(): an abort listener may call dispose()
+    // re-entrantly and must share this teardown, not schedule a second walk.
+    // The walk stays deferred by one microtask so the cache exists before the
+    // first cleanup runs.
     this.disposePromise = Promise.resolve().then(() => this.runCleanups())
+    this.abort()
     return this.disposePromise
   }
 
   private async runCleanups(): Promise<void> {
+    // Snapshot the entries: a revert handle touched while a cleanup runs must
+    // not make the walk skip or revisit an entry.
+    const entries = [...this.entries]
     const errors: unknown[] = []
-    for (let i = this.entries.length - 1; i >= 0; i--) {
-      const entry = this.entries[i]
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i]
       if (entry.reverted) continue
       try {
         await this.revert(entry)

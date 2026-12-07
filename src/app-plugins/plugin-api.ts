@@ -85,7 +85,7 @@ export function createPluginHostApi(
     },
     registerPanel(panelId, mount) {
       if (scope.closed) {
-        log.warn(`panel '${panelId}' registered after teardown; ignored`)
+        log.warn(`[plugin:${pluginId}] panel '${panelId}' registered after teardown; ignored`)
         return () => {}
       }
       return pluginPanelRegistry.register(pluginId, panelId, mount)

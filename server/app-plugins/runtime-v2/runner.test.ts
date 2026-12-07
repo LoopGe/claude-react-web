@@ -399,4 +399,56 @@ describe('InProcessPluginRuntime', () => {
     await runtime.activate()
     await expect(runtime.deactivate('disable')).resolves.toBeUndefined()
   })
+
+  it('sweeps host contributions directly when a plugin cleanup hangs past the budget', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const disposeTools = vi.fn()
+    const runtime = new InProcessPluginRuntime({
+      pluginId: 'com.example.v2',
+      servicePath: '/virtual.mjs',
+      disposeTools,
+      teardownTimeoutMs: 10,
+      createContext: (register, registerMention, scope) =>
+        baseCtx('com.example.v2', register as any, registerMention as any, scope),
+      loadModule: async () => ({
+        default: {
+          activate: (ctx: PluginCtx) => {
+            ctx.effect(() => () => new Promise<void>(() => {}), 'hung')
+          },
+        },
+      }),
+    })
+    await runtime.activate()
+    await expect(runtime.deactivate('disable')).resolves.toBeUndefined()
+    expect(disposeTools).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('[app-plugins:v2]'),
+      expect.stringContaining('sweeping host contributions directly'),
+    )
+    warn.mockRestore()
+  })
+
+  it('rolls back effects and sweeps host contributions when activate() times out', async () => {
+    const disposeTools = vi.fn()
+    const cleanup = vi.fn()
+    const runtime = new InProcessPluginRuntime({
+      pluginId: 'com.example.v2',
+      servicePath: '/virtual.mjs',
+      disposeTools,
+      timeoutMs: 10,
+      createContext: (register, registerMention, scope) =>
+        baseCtx('com.example.v2', register as any, registerMention as any, scope),
+      loadModule: async () => ({
+        default: {
+          activate: (ctx: PluginCtx) => {
+            ctx.effect(() => cleanup)
+            return new Promise<void>(() => {})
+          },
+        },
+      }),
+    })
+    await expect(runtime.activate()).rejects.toMatchObject({ code: 'activate-failed' })
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(disposeTools).toHaveBeenCalledTimes(1)
+  })
 })

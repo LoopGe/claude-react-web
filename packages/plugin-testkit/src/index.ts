@@ -132,10 +132,10 @@ class RecordingScope {
   dispose(): Promise<void> {
     if (!this.teardown) {
       this.closed = true
-      this.controller.abort()
-      // Defer the walk so the cached promise exists before the first cleanup
-      // runs; a cleanup that calls dispose() shares this teardown.
+      // Cache before abort() so an abort listener that re-enters dispose()
+      // shares this teardown instead of scheduling a second walk.
       this.teardown = Promise.resolve().then(() => this.runCleanups())
+      this.controller.abort()
     }
     return this.teardown
   }

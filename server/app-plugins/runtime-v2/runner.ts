@@ -75,7 +75,8 @@ export interface RunnerOptions {
   bustCache?: boolean
   /** Dispose any tool-server leases this activation registered. Registered as
    *  the first scope effect, so it runs after plugin effects; must be
-   *  idempotent. */
+   *  idempotent. Also invoked directly when effect disposal times out, because
+   *  a hung plugin cleanup would otherwise keep the sweep from ever running. */
   disposeTools?: () => void
   timeoutMs?: number
   /** Budget for scope disposal, independent of the module-hook `timeoutMs`. */
@@ -173,8 +174,19 @@ export class InProcessPluginRuntime {
       await withTimeout(scope.dispose(), this.teardownTimeout, `effect teardown of ${this.opts.pluginId}`)
     } catch (err) {
       log.warn(`[${this.opts.pluginId}] effect teardown after failed activation failed: ${(err as Error).message}`)
+      this.sweepToolsAfterStuckTeardown(err, 'failed activation')
     }
     if (this.scope === scope) this.scope = null
+  }
+
+  /** A hung cleanup keeps the LIFO walk from reaching the host sweep effect
+   *  registered first. The sweep is idempotent, so run it directly on the
+   *  timeout branch; a completed walk already ran it in order. */
+  private sweepToolsAfterStuckTeardown(err: unknown, context: string): void {
+    if (!(err instanceof PluginRuntimeError) || err.code !== 'timeout') return
+    if (!this.opts.disposeTools) return
+    log.warn(`[${this.opts.pluginId}] effect teardown timed out (${context}); sweeping host contributions directly`)
+    this.opts.disposeTools()
   }
 
   private get teardownTimeout(): number {
@@ -303,6 +315,7 @@ export class InProcessPluginRuntime {
         await withTimeout(scope.dispose(), this.teardownTimeout, `effect teardown of ${this.opts.pluginId}`)
       } catch (err) {
         log.warn(`[${this.opts.pluginId}] effect teardown (${reason}) failed: ${(err as Error).message}`)
+        this.sweepToolsAfterStuckTeardown(err, reason)
       }
     }
   }
