@@ -32,7 +32,7 @@ Detailed architecture lives in `.agents/docs/`. Read the matching file BEFORE ed
 | Session pool, pump, permissions, stuck-session GC | [server](.agents/docs/server.md) | `server/session-manager.ts`, `server/session-pump.ts`, `server/permission-broker.ts`, `server/session-health.ts` |
 | Native provider (neutral core + host/wire adapters, prompt, media, tasks, worktree, hooks, persistence, compact) | [native-provider](.agents/docs/native-provider.md) | `server/providers/native/`, `server/providers/native-host-frame-adapter.ts` |
 | WebSocket frames + REST routes | [ws-rest-protocol](.agents/docs/ws-rest-protocol.md) | `shared/ws-protocol.ts`, `server/ws.ts`, `server/routes/` |
-| React client, session store, sync | [client](.agents/docs/client.md) | `src/`, `src/hooks/useWsHub.ts`, `src/session-store/` |
+| React client, session store, sync, single-session view + side panel | [client](.agents/docs/client.md) | `src/`, `src/hooks/useWsHub.ts`, `src/session-store/`, `src/side-panel/` |
 | Git integration | [git](.agents/docs/git.md) | `server/routes/git-write.ts` |
 | Embedded terminal | [terminal](.agents/docs/terminal.md) | terminal channel frames |
 | PDF preview | [pdf-preview](.agents/docs/pdf-preview.md) | |

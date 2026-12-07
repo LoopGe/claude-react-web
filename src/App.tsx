@@ -586,7 +586,7 @@ export function App() {
   // viewport, and a group holds any number of sessions (it remembers which
   // member it last showed — `SessionGroup.activeSessionId`). Both values stay
   // named so the open/evict/capacity call sites keep one rule; the decision
-  // record is .agents/notes/proposed/architecture/
+  // record is .agents/notes/implemented/architecture/
   // 2026-12-07-single-session-group-with-side-panel.md.
   const maxGroupSize = Number.POSITIVE_INFINITY
   const maxOpen = 1

@@ -3,7 +3,7 @@
 // active body). Tabs come from the per-session resource pane store: side-panel
 // pages (`crw-resource://page/<kind>`) and resource tabs (file / diff / task /
 // subagent / upload …) share one strip, one identity rule and one persistence
-// key. Decision record: .agents/notes/proposed/architecture/
+// key. Decision record: .agents/notes/implemented/architecture/
 // 2026-12-07-single-session-group-with-side-panel.md.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'

@@ -2,7 +2,7 @@
 
 **目标：** Group 变成不限容量的纯 UI 分组，一次只看一个会话；会话 Tab 条横跨工作区顶部；右侧活动面板承载概览、Git、文件、任务、搜索、设置、资源预览和终端，取代所有面板内弹窗。
 
-**决策记录：** [`.agents/notes/proposed/architecture/2026-12-07-single-session-group-with-side-panel.md`](../../../.agents/notes/proposed/architecture/2026-12-07-single-session-group-with-side-panel.md)
+**决策记录：** [`.agents/notes/implemented/architecture/2026-12-07-single-session-group-with-side-panel.md`](../../../.agents/notes/implemented/architecture/2026-12-07-single-session-group-with-side-panel.md)
 
 **设计草图：** [`docs/session-workspace-mockup.html`](../../session-workspace-mockup.html)
 

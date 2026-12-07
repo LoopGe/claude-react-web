@@ -1,6 +1,6 @@
 /* Side activity panel (wide viewports): rail + docked panel beside the chat.
    Theme variables only; light/dark come from shared tokens. Decision record:
-   .agents/notes/proposed/architecture/2026-12-07-single-session-group-with-side-panel.md */
+   .agents/notes/implemented/architecture/2026-12-07-single-session-group-with-side-panel.md */
 
 /* Row under the app header: chat | rail | panel. The header spans all three. */
 .main-workspace {

@@ -1,0 +1,65 @@
+# Agent Note: 一组多会话、单会话视图与侧边活动面板
+
+Status: implemented
+
+## Problem
+
+原来一个 Group 最多装 `maxGroupPanels`（默认 3）个 session，切到 Group 就把它们并排成多列（`App.tsx` 的 `openIds` / `maxOpen` / `panelRatios` / 列宽拖拽 / closing-ghost）。这带来三个问题：
+
+1. **组容量被屏幕宽度绑死。** 一个任务的 6 个 session 放不进一组；`clampMaxOpen` 让分组既是"收藏"又是"布局"。
+2. **每列都太窄，装不下会话上下文。** Git、文件预览、设置、任务、终端、worktree、会话搜索全是"面板内弹窗"（`useAppOverlays` 的五元互斥联合 + 插件 `chat.overlay` + 门户式 `ResourceModal`）。弹窗盖住对话，一次只能看一样。
+3. **`App.tsx` 近 6000 行，多列逻辑占大头。** keep-alive、滚动快照、移动面板时的 Chromium 滚动丢失补偿，都因"多个可见面板"而复杂。
+
+参考实现：DSH 的 `packages/client/ui-sidebar-right`（每会话一个右侧停靠栏，按地址开 Tab）、KiroCrew 的 `website/src/pages/chat/SidePanel.tsx`（固定 TabKind + 按会话持久化）、opencode 的 `packages/app/src/runtime/plugin/side-region.tsx`（侧栏上下分割，下格放终端，关闭后内容保持挂载）。
+
+## Decision
+
+实施记录：[single-session-side-panel](../../../../docs/superpowers/plans/2026-12-07-single-session-side-panel.md)（每阶段的执行记录与偏差）；设计草图：`docs/session-workspace-mockup.html`（本地文件，被 `/docs/*.html` 忽略规则排除）。
+
+### 模型
+
+- **Group 是纯 UI 分组，不绑定目录，容量不限**（`maxGroupSize = Infinity`）。一个 session 最多属于一个组。组记住上次显示的成员（`SessionGroup.activeSessionId`，经 `ui-state.json` 持久化；`server/ui-state-store.ts` 的 `coerceUiState` 丢弃不再是成员的指针与旧的 `panelRatios`）。工具函数在 `src/utils/group-active.ts`。
+- **一次只看一个 session**（`maxOpen = 1`，复用原先移动端的单面板路径）。关闭视图不改变组成员。标题栏 Tab 列出当前组成员，只有显示中的那个带 ×。Mod+1..3 显示组内第 N 个成员；Mod+Alt+B 开合侧边面板。
+- **`maxGroupPanels` 不再生效**：设置页移除该行，保存时原值照常往返。列宽调整（`usePanelColumnResize`、分隔条、`PANEL_MIN_RATIO_DEFAULT`、`clampMaxOpen`）与面板头拖拽互换已删除。
+
+### 侧边面板（宽于 768px）
+
+- 布局：`.main-workspace` 行 = Chat │ 活动栏 │ 面板；顶栏（会话 Tab）横跨三者。768–1280px 面板浮在 Chat 上方作抽屉。开合、宽度（280–720）、终端下格开合与高度是全局 localStorage（`src/side-panel/useSidePanelLayout.ts`）。
+- **Tab 模型复用资源窗格**：`shared/resource-address.ts` 的 `crw-resource://` 地址与 `src/resources/tab-store.ts`（`(kind, address)` 身份、按会话持久化）。页面是 `crw-resource://page/<kind>`（`overview` 固定，用 `ensureLeading` 插到最前；`git` / `files` / `tasks` / `search` / `settings`），与 file / diff / task / subagent / upload 资源 Tab 同条。store 的 `expanded` 作为"揭示请求"：每次 `open()` 置位，dock 打开后清零。
+- **宿主切换**：`SidePanelDockContext`（App 根部）为真时 `ResourceModal` 不渲染，窄屏它仍是宿主。上传管理器在 dock 模式下"查看"后自动关闭，避免预览被模态挡住。dock 补上模态头部的 Download 与"在系统浏览器打开"。
+- **dock 自己渲染的页**：概览（环境、上下文、Todo、运行中、最近一轮改动、引用文件、已打开预览；读数在 `src/side-panel/overview-data.ts`）与文件（懒加载树，后端 `GET /sessions/:id/fs/list`，见 `server/workspace-list.ts`：只列名字 / 类型 / 大小，≤2000 项，`.git` 隐藏，git 忽略项标记，`..` / 绝对路径 400、realpath 逃出 cwd 403；收到 `git-snapshot` 帧刷新）。
+- **Chat 拥有、dock 承载的页**（`src/side-panel/page-slots.ts`）：Git（git-panel 插件面板）、任务、搜索、设置，以及终端下格。dock 只渲染空槽，**可见的** Chat 用 `createPortal` 把原有组件放进去，组件、数据、深链不变。`useAppOverlays({ routeToDock })` 把设置 / 任务 / 搜索 / 终端的所有打开入口改到 dock，并关掉当时开着的浮层；worktree 仍是浮层。终端以 `<TerminalOverlay docked>` 渲染裸面板，槽在隐藏时保持挂载，Esc 在面板根部截住，不触发应用级中断。
+- **子代理 / 工作流**：子代理卡片与工作栏 swarm 弹层打开 `subagent` Tab；工作流卡片按 toolUseId 找到任务记录后打开 `task` Tab，找不到仍走浮层。活动栏任务图标显示在飞计数。
+
+## Alternatives considered
+
+**保留多列，只加侧边面板。** 三列各带面板时，1440px 屏上每列不到 300px，面板只能做成浮层，又回到原状。用户明确不保留分屏。
+
+**保留多列作为可选"分屏"开关。** 要同时维护多可见面板的滚动快照、列宽、closing-ghost，正是要删的复杂度。用户选择不保留。
+
+**Group 绑定项目目录。** 能让文件树 / Git 在组级共享，也能给新会话一个确定的 cwd。但用户按任务分组，一个任务常跨两个仓库。用户选择不绑定，面板因此按会话而非按组。
+
+**另起一套 URI Tab 模型（`file://…`、`panel://…`）。** 初稿如此。但 `crw-resource://` 语法、tab-store 和 providers 已实现并测试，研究文档也预留了停靠宿主；重造会出现两套身份规则。
+
+**把 SettingsPanel 等拆成与容器无关的 body，由 dock 直接渲染。** 这些面板依赖只在 Chat 里的状态（commands、agents、上下文用量、搜索种子、刷新回调）。拆分要把这些状态上提或复制；portal 让组件原样换宿主，改动面小得多。
+
+**新增插件位置 `session.side`。** 需要改插件契约、schema 和 SDK。目前只有 git-panel 需要侧栏，宿主直接把它挂进 Git 页即可；等出现第二个需要侧栏的插件再定契约。
+
+**新增 `fs-changed` WS 帧刷新文件树。** `git-snapshot` 已对任何带 cwd 的 live 会话在变更类工具结果后推送（非仓库目录推 `isRepo:false`），文件页订阅它就够了。
+
+**终端作为普通 Tab。** 终端常和文件 / diff 同时看，做成 Tab 就只能二选一。照搬 opencode 的上下分割。
+
+## Consequences
+
+- 得到：组可放任意数量 session；对话与 Git、文件、设置、任务、搜索、终端、子代理可以并排看；资源 Tab、页面 Tab 共用一套身份与持久化规则；`App.tsx` 删掉了列宽和面板互换。
+- 放弃：不能同屏对比两个会话；组内 cwd 不同时文件树 / Git 不跨会话共享，切会话时面板整体切换。
+- 页面切走后，portal 进来的设置 / 任务 / 搜索面板会卸载，不再保留浮层模式下的 keep-alive 状态。切换显示的会话会重挂终端主体，内容由服务端快照重新播种。
+- 部分取代：[嵌入式终端](../feature/2026-11-21-embedded-terminal.md)的"per-panel overlay"落点（宽屏改为侧栏下格）、[文件引用](../feature/2026-11-23-file-reference.md)的"点击 → ResourceModal"（宽屏改为 dock）、[ResourceModal 高度动画](../feature/2026-11-24-resource-modal-height-animation.md)与[上传资源预览](../feature/2026-11-28-uploads-resource-preview.md)的宽屏宿主。窄屏下这些记录仍成立。
+
+## Deferred
+
+- **休眠会话读文件内容。** live 读文件走 `NativeSession.readFile` 的完整 `decidePermission('Read')`（规则、hooks、模式、可能弹授权卡），另有工具 profile 与 memory 额外根。主机侧另写一份容易与之分叉而绕过拒绝规则。现状：休眠会话的文件页可浏览，点开文件显示"读取失败"，恢复会话后可读。要做应先把 Read 判定抽成 live / dormant 共用的纯函数。
+- Git 页的 Worktree 分段：`WorktreeChanges` 自带浮层，需先拆出无浮层版本。
+- 单面板下不再触发的 `animatePanels` FLIP 与 `openAtSlot` 互换分支：调用点都有守卫，尚未删除。
+- 设置 12 个子页中全局项（如 appearance、diagnostics、performance）是否该移到 `GlobalSettingsModal`，未审计。
+- 浏览器 E2E：`file-reference` / `pdf-preview` / `preview-polish` 已改为断言 `.side-panel`，但尚未运行；三档宽度截图未做。
