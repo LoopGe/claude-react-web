@@ -28,6 +28,7 @@ const contribution: ResolvedPluginContributions = {
   panels: [],
   headerChips: [],
   transcriptImporters: [],
+  memorySources: [],
   settingsPages: [],
   toolServers: [],
   diagnostics: [],

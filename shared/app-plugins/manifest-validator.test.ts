@@ -353,6 +353,37 @@ describe('validateManifest — v2 contribution points', () => {
     expect(r.contributions?.transcriptImporters).toHaveLength(1)
   })
 
+  it('resolves a server-only memory source and qualifies its id', () => {
+    const r = validateManifest({
+      ...v2,
+      runtime: { service: 'dist/service.mjs' },
+      permissions: ['memory.files.read'],
+      contributes: { memorySources: [{ id: 'claude-md', title: 'CLAUDE.md' }] },
+    }, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.memorySources).toEqual([{ id: 'com.example.git.claude-md', title: 'CLAUDE.md' }])
+  })
+
+  it('requires memory.files.read and a service entry for memory sources', () => {
+    const noPerm = validateManifest({
+      ...v2,
+      runtime: { service: 'dist/service.mjs' },
+      permissions: [],
+      contributes: { memorySources: [{ id: 'claude-md', title: 'CLAUDE.md' }] },
+    }, opts)
+    expect(noPerm.ok).toBe(false)
+    expect(noPerm.errors.join()).toContain("requires permission 'memory.files.read'")
+
+    const noService = validateManifest({
+      ...v2,
+      runtime: { client: 'dist/client.mjs' },
+      permissions: ['memory.files.read'],
+      contributes: { memorySources: [{ id: 'claude-md', title: 'CLAUDE.md' }] },
+    }, opts)
+    expect(noService.ok).toBe(false)
+    expect(noService.errors.join()).toContain('contributes.memorySources requires runtime.service')
+  })
+
   it('requires both transcript permissions when adoptOnResume is on', () => {
     const importer = { ...v2.contributes.transcriptImporters[0], adoptOnResume: true }
     const r = validateManifest({

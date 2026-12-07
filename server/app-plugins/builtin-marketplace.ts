@@ -30,6 +30,7 @@ export const BUNDLED_PLUGIN_IDS = new Set([
   'git-tools.claude-react-web',
   'git-panel.claude-react-web',
   'claude-adoption.claude-react-web',
+  'claude-memory.claude-react-web',
 ])
 
 /** Marker file that identifies a directory as an App Plugin marketplace. */

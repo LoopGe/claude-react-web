@@ -65,7 +65,6 @@ describe('claude compat seam', () => {
     expect(fns).toEqual([
       'claudeCompatConfigDir',
       'claudeCompatUserConfigPath',
-      'createClaudeCompatMemoryReader',
       'deleteClaudeCompatTranscript',
       'deleteClaudeCompatTranscripts',
       'discoverClaudeCompatCommands',

@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createHostMemoryPort, MemorySourceRegistry } from './registry.js'
+import type { NativeMemoryPort } from '../providers/native/ports.js'
+
+const abs = (name: string) => resolve(join(tmpdir(), 'memory-sources-fixture', name))
+
+function builtin(files: Array<{ path: string; scope: 'user' | 'project' | 'local'; content: string }>, isGitRepo = false): NativeMemoryPort {
+  return { read: async () => ({ files, isGitRepo }) }
+}
+
+describe('createHostMemoryPort', () => {
+  it('merges built-in then sources, dedupes by path, moves user scope first', async () => {
+    const registry = new MemorySourceRegistry()
+    registry.register({
+      id: 'p.claude-md',
+      pluginId: 'p',
+      handler: {
+        read: () => ({
+          files: [
+            { path: abs('user.md'), scope: 'user', content: 'U' },
+            { path: abs('AGENTS.md'), scope: 'project', content: 'DUP' },
+            { path: abs('CLAUDE.md'), scope: 'project', content: 'C' },
+          ],
+          isGitRepo: true,
+        }),
+      },
+    })
+    const port = createHostMemoryPort({
+      builtin: builtin([{ path: abs('AGENTS.md'), scope: 'project', content: 'A' }]),
+      registry,
+    })
+
+    const result = await port.read(abs(''))
+
+    expect(result.files.map((f) => f.content)).toEqual(['U', 'A', 'C'])
+    expect(result.isGitRepo).toBe(true)
+  })
+
+  it('a throwing, slow or malformed source yields no files and never blocks', async () => {
+    const registry = new MemorySourceRegistry()
+    registry.register({ id: 'p.throws', pluginId: 'p', handler: { read: () => { throw new Error('boom') } } })
+    registry.register({ id: 'p.slow', pluginId: 'p', handler: { read: () => new Promise(() => {}) } })
+    registry.register({
+      id: 'p.bad',
+      pluginId: 'p',
+      handler: {
+        read: () => ({
+          files: [
+            { path: 'relative.md', scope: 'project', content: 'R' },
+            { path: abs('x.md'), scope: 'nope', content: 'X' },
+            { path: abs('n.md'), scope: 'project', content: 42 },
+            { path: abs('ok.md'), scope: 'local', content: 'OK' },
+          ],
+        }) as never,
+      },
+    })
+    const port = createHostMemoryPort({ builtin: builtin([]), registry, timeoutMs: 50 })
+
+    const result = await port.read(abs(''))
+
+    expect(result.files.map((f) => f.content)).toEqual(['OK'])
+    expect(result.isGitRepo).toBe(false)
+  })
+
+  it('aborts the slow source signal on timeout', async () => {
+    const registry = new MemorySourceRegistry()
+    let aborted = false
+    registry.register({
+      id: 'p.slow',
+      pluginId: 'p',
+      handler: {
+        read: (_params, { signal }) => new Promise((resolve) => {
+          signal.addEventListener('abort', () => { aborted = true; resolve({ files: [] }) })
+        }),
+      },
+    })
+    await createHostMemoryPort({ builtin: builtin([]), registry, timeoutMs: 20 }).read(abs(''))
+    expect(aborted).toBe(true)
+  })
+
+  it('a denied permission skips the source', async () => {
+    const registry = new MemorySourceRegistry()
+    registry.register({
+      id: 'p.denied',
+      pluginId: 'p',
+      handler: { read: () => ({ files: [{ path: abs('d.md'), scope: 'project', content: 'D' }] }) },
+      assertAllowed: () => { throw new Error('denied') },
+    })
+    const result = await createHostMemoryPort({ builtin: builtin([]), registry }).read(abs(''))
+    expect(result.files).toEqual([])
+  })
+
+  it('unregister removes the source; a duplicate id is rejected', async () => {
+    const registry = new MemorySourceRegistry()
+    const entry = { id: 'p.a', pluginId: 'p', handler: { read: () => ({ files: [] }) } }
+    const off = registry.register(entry)
+    expect(() => registry.register(entry)).toThrow(/already registered/)
+    off()
+    expect(registry.list()).toEqual([])
+  })
+})

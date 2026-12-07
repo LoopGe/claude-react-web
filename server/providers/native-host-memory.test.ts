@@ -1,12 +1,13 @@
-// Behavior pin for the host-side CLAUDE.md chain reader (the native memory
-// port). Every test builds real fixture dirs and injects configDir, so the
-// developer's own ~/.claude is never read; fsRoot bounds the ancestor walks
-// at the fixture root, so no real tmpdir ancestor is ever read either.
+// Behavior pin for the host built-in AGENTS.md chain reader (the always-on
+// part of the native memory port). Every test builds real fixture dirs;
+// fsRoot bounds the ancestor walks at the fixture root, so no real tmpdir
+// ancestor is ever read. The CLAUDE.md chain is the claude-memory plugin's
+// (plugins/claude-memory/service.test.ts).
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { createMemoryReader } from './native-host-memory.js'
 
 const dirs: string[] = []
@@ -39,7 +40,7 @@ function repoRoot(base: string, name = 'repo'): string {
 }
 
 /** A linked worktree at `wtDir` whose `.git` is a POINTER FILE naming
- *  `<origin>/.git/worktrees/<name>` (created as a real dir, like git does). */
+ *  `<origin>/.git/worktrees/<name>`. */
 function worktree(origin: string, wtDir: string, name = 'wt'): string {
   const gitdir = join(origin, '.git', 'worktrees', name)
   mkdirSync(gitdir, { recursive: true })
@@ -48,178 +49,91 @@ function worktree(origin: string, wtDir: string, name = 'wt'): string {
   return wtDir
 }
 
-describe('createMemoryReader', () => {
-  it('loads user file first, then ancestors root-to-cwd', async () => {
+describe('createMemoryReader (AGENTS.md)', () => {
+  it('loads ancestors root-to-cwd as project scope', async () => {
     const base = tmp()
-    const configDir = join(base, 'config')
-    write(configDir, 'CLAUDE.md', 'U')
     const root = repoRoot(base)
-    write(root, 'CLAUDE.md', 'R')
+    write(root, 'AGENTS.md', 'R')
     const cwd = join(root, 'sub')
-    write(cwd, 'CLAUDE.md', 'S')
+    write(cwd, 'AGENTS.md', 'S')
 
-    const result = await createMemoryReader({ configDir, fsRoot: base }).read(cwd)
+    const result = await createMemoryReader({ fsRoot: base }).read(cwd)
 
-    expect(result.files.map((f) => f.content)).toEqual(['U', 'R', 'S'])
-    expect(result.files.map((f) => f.scope)).toEqual(['user', 'project', 'project'])
+    expect(result.files.map((f) => f.content)).toEqual(['R', 'S'])
+    expect(result.files.map((f) => f.scope)).toEqual(['project', 'project'])
     expect(result.isGitRepo).toBe(true)
     for (const f of result.files) expect(isAbsolute(f.path)).toBe(true)
   })
 
-  it('loads .claude/CLAUDE.md and CLAUDE.local.md variants', async () => {
+  it('ignores every CLAUDE.md name (the plugin owns them)', async () => {
     const base = tmp()
-    const configDir = join(base, 'config')
-    mkdirSync(configDir, { recursive: true })
     const root = repoRoot(base)
-    write(root, 'CLAUDE.md', 'A')
-    write(root, '.claude/CLAUDE.md', 'B')
-    write(root, 'CLAUDE.local.md', 'C')
+    write(root, 'CLAUDE.md', 'C')
+    write(root, '.claude/CLAUDE.md', 'C2')
+    write(root, 'CLAUDE.local.md', 'L')
+    write(root, 'AGENTS.md', 'A')
 
-    const result = await createMemoryReader({ configDir, fsRoot: base }).read(root)
+    const result = await createMemoryReader({ fsRoot: base }).read(root)
 
-    expect(result.files.map((f) => f.content)).toEqual(['A', 'B', 'C'])
-    expect(result.files.map((f) => f.scope)).toEqual(['project', 'project', 'local'])
-    expect(result.files.map((f) => f.path)).toEqual([
-      join(root, 'CLAUDE.md'),
-      join(root, '.claude', 'CLAUDE.md'),
-      join(root, 'CLAUDE.local.md'),
-    ])
+    expect(result.files.map((f) => f.path)).toEqual([join(root, 'AGENTS.md')])
   })
 
-  it('non-git cwd loads only the user file', async () => {
+  it('non-git cwd still loads its AGENTS.md and reports isGitRepo false', async () => {
     const base = tmp()
-    const configDir = join(base, 'config')
-    write(configDir, 'CLAUDE.md', 'U')
     const cwd = join(base, 'plain')
-    mkdirSync(cwd, { recursive: true })
+    write(cwd, 'AGENTS.md', 'P')
 
-    const result = await createMemoryReader({ configDir, fsRoot: base }).read(cwd)
+    const result = await createMemoryReader({ fsRoot: base }).read(cwd)
 
-    expect(result.files.map((f) => f.content)).toEqual(['U'])
-    expect(result.files.map((f) => f.scope)).toEqual(['user'])
+    expect(result.files.map((f) => f.content)).toEqual(['P'])
     expect(result.isGitRepo).toBe(false)
   })
 
-  it('missing candidates are skipped silently', async () => {
+  it('over-cap file is skipped', async () => {
     const base = tmp()
-    const configDir = join(base, 'config')
-    mkdirSync(configDir, { recursive: true })
     const root = repoRoot(base)
+    write(root, 'AGENTS.md', 'x'.repeat(1_048_577))
 
-    const result = await createMemoryReader({ configDir, fsRoot: base }).read(root)
+    const result = await createMemoryReader({ fsRoot: base }).read(root)
 
     expect(result.files).toEqual([])
-    expect(result.isGitRepo).toBe(true)
   })
 
-  it('over-cap file is skipped, siblings load', async () => {
+  it('worktree: its own version wins over the origin, origin ancestors load', async () => {
     const base = tmp()
-    const configDir = join(base, 'config')
-    mkdirSync(configDir, { recursive: true })
-    const root = repoRoot(base)
-    write(root, 'CLAUDE.md', 'x'.repeat(1_048_577))
-    write(root, 'CLAUDE.local.md', 'L')
-
-    const result = await createMemoryReader({ configDir, fsRoot: base }).read(root)
-
-    expect(result.files.map((f) => f.content)).toEqual(['L'])
-    expect(result.files.map((f) => f.scope)).toEqual(['local'])
-  })
-
-  it('in-repo worktree: worktree version wins, origin local file loads, no double injection', async () => {
-    const base = tmp()
-    const configDir = join(base, 'config')
-    mkdirSync(configDir, { recursive: true })
     const origin = repoRoot(base, 'origin')
-    write(origin, 'CLAUDE.md', 'ORIGIN')
-    write(origin, 'CLAUDE.local.md', 'LOCAL')
-    const wt = worktree(origin, join(origin, '.claude', 'worktrees', 'wt'))
-    write(wt, 'CLAUDE.md', 'WT')
-
-    const result = await createMemoryReader({ configDir, fsRoot: base }).read(wt)
-
-    expect(result.files.map((f) => f.content)).toEqual(['WT', 'LOCAL'])
-    expect(result.files.filter((f) => basename(f.path) === 'CLAUDE.md')).toHaveLength(1)
-    expect(result.isGitRepo).toBe(true)
-  })
-
-  it('out-of-repo worktree: full origin chain loads', async () => {
-    const base = tmp()
-    const configDir = join(base, 'config')
-    mkdirSync(configDir, { recursive: true })
-    const origin = repoRoot(base, 'origin')
-    write(origin, 'CLAUDE.md', 'ORIGIN')
-    write(origin, 'CLAUDE.local.md', 'LOCAL')
-    write(base, 'CLAUDE.md', 'ABOVE')
+    write(origin, 'AGENTS.md', 'ORIGIN')
+    write(base, 'AGENTS.md', 'ABOVE')
     const wt = worktree(origin, join(base, 'wt'))
-    write(wt, 'CLAUDE.md', 'WT')
+    write(wt, 'AGENTS.md', 'WT')
 
-    const result = await createMemoryReader({ configDir, fsRoot: base }).read(wt)
+    const result = await createMemoryReader({ fsRoot: base }).read(wt)
 
-    expect(result.files.map((f) => f.content)).toEqual(['WT', 'LOCAL', 'ABOVE'])
+    expect(result.files.map((f) => f.content)).toEqual(['WT', 'ABOVE'])
     expect(result.isGitRepo).toBe(true)
-  })
-
-  it('nested subdirectory cwd keeps repo-relative dedup', async () => {
-    const base = tmp()
-    const configDir = join(base, 'config')
-    mkdirSync(configDir, { recursive: true })
-    const origin = repoRoot(base, 'origin')
-    write(origin, 'CLAUDE.md', 'ORIGIN')
-    write(origin, 'src/CLAUDE.md', 'OSUB')
-    const wt = worktree(origin, join(base, 'wt'))
-    write(wt, 'CLAUDE.md', 'WT')
-    const cwd = join(wt, 'src')
-    write(cwd, 'CLAUDE.md', 'SUB')
-
-    const result = await createMemoryReader({ configDir, fsRoot: base }).read(cwd)
-
-    expect(result.files.map((f) => f.content)).toEqual(['WT', 'SUB'])
   })
 
   it('mtime change invalidates the cache', async () => {
     const base = tmp()
-    const configDir = join(base, 'config')
-    const userFile = write(configDir, 'CLAUDE.md', 'V1')
     const cwd = join(base, 'plain')
-    mkdirSync(cwd, { recursive: true })
-    const reader = createMemoryReader({ configDir, fsRoot: base })
+    const file = write(cwd, 'AGENTS.md', 'V1')
+    const reader = createMemoryReader({ fsRoot: base })
 
     expect((await reader.read(cwd)).files.map((f) => f.content)).toEqual(['V1'])
-    writeFileSync(userFile, 'V2')
-    // Same-size rewrite: the mtime bump is what must invalidate the cache.
+    writeFileSync(file, 'V2')
     const bumped = new Date(Date.now() + 5_000)
-    utimesSync(userFile, bumped, bumped)
+    utimesSync(file, bumped, bumped)
 
     expect((await reader.read(cwd)).files.map((f) => f.content)).toEqual(['V2'])
   })
 
-  it('malformed pointer degrades to boundary stop', async () => {
-    const base = tmp()
-    const configDir = join(base, 'config')
-    mkdirSync(configDir, { recursive: true })
-    // A parent memory file that must NOT load: the broken pointer stops the
-    // walk at the worktree instead of continuing upward or jumping anywhere.
-    write(base, 'CLAUDE.md', 'PARENT')
-    const wt = join(base, 'wt')
-    mkdirSync(wt, { recursive: true })
-    writeFileSync(join(wt, '.git'), 'garbage, not a gitdir pointer\n')
-    write(wt, 'CLAUDE.md', 'WT')
-
-    const result = await createMemoryReader({ configDir, fsRoot: base }).read(wt)
-
-    expect(result.files.map((f) => f.content)).toEqual(['WT'])
-  })
-
-  it('declared fsRoot bounds the walk: files above it are not loaded', async () => {
+  it('declared fsRoot bounds the walk', async () => {
     const outer = tmp()
-    write(outer, 'CLAUDE.md', 'OUTSIDE')
-    const configDir = join(outer, 'config')
-    mkdirSync(configDir, { recursive: true })
+    write(outer, 'AGENTS.md', 'OUTSIDE')
     const root = repoRoot(outer, 'inner')
-    write(root, 'CLAUDE.md', 'INSIDE')
+    write(root, 'AGENTS.md', 'INSIDE')
 
-    const result = await createMemoryReader({ configDir, fsRoot: root }).read(root)
+    const result = await createMemoryReader({ fsRoot: root }).read(root)
 
     expect(result.files.map((f) => f.content)).toEqual(['INSIDE'])
   })

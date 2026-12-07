@@ -23,6 +23,7 @@ import type {
   PluginSettingsPageContribution,
   PluginStatusIndicatorContribution,
   PluginTranscriptImporterContribution,
+  PluginMemorySourceContribution,
   PluginToolServerContribution,
   PluginWidgetContribution,
   ResolvedPluginContributions,
@@ -80,9 +81,9 @@ const ACTION_LOCATIONS = new Set(['chat.header', 'chat.composer', 'sidebar.foote
 const WIDGET_LOCATIONS = new Set(['global.bottomLeft'])
 const WIDGET_KINDS = new Set(['stat-grid'])
 const PANEL_LOCATIONS = new Set(['chat.overlay'])
-const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'transcriptImporters', 'settingsPages'] as const
+const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'transcriptImporters', 'memorySources', 'settingsPages'] as const
 /** V2 points that run server-side only; they do not need a client module. */
-const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['transcriptImporters'])
+const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['transcriptImporters', 'memorySources'])
 const TRANSCRIPT_ROOT_SET = new Set<string>(TRANSCRIPT_ROOT_IDS)
 
 /** Validate a parsed manifest object. Never throws — bad shapes produce
@@ -243,6 +244,16 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
     }
   }
 
+  // memory sources inject file text into every prompt: a service entry and
+  // the read permission are both mandatory.
+  const declaredMemory = (contributes as PluginContributions | undefined)?.memorySources
+  if (Array.isArray(declaredMemory) && declaredMemory.length > 0) {
+    if (typeof service !== 'string') errors.push('contributes.memorySources requires runtime.service')
+    if (!hasPermission(permissions, 'memory.files.read')) {
+      errors.push("contributes.memorySources requires permission 'memory.files.read'")
+    }
+  }
+
   // manifest size budget (defensive — installer also checks the file).
   const serialized = utf8ByteLength(JSON.stringify(raw))
   if (serialized > LIMITS.manifestBytes) {
@@ -291,6 +302,7 @@ function packageContributions(c: ContributionResolution): ResolvedPluginContribu
     panels: c.panels,
     headerChips: c.headerChips,
     transcriptImporters: c.transcriptImporters,
+    memorySources: c.memorySources,
     settingsPages: c.settingsPages,
     toolServers: c.toolServers,
     diagnostics: c.diagnostics,
@@ -310,6 +322,7 @@ interface ContributionResolution {
   panels: PluginPanelContribution[]
   headerChips: PluginHeaderChipContribution[]
   transcriptImporters: PluginTranscriptImporterContribution[]
+  memorySources: PluginMemorySourceContribution[]
   settingsPages: PluginSettingsPageContribution[]
   toolServers: PluginToolServerContribution[]
   diagnostics: string[]
@@ -331,6 +344,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   const panels: PluginPanelContribution[] = []
   const headerChips: PluginHeaderChipContribution[] = []
   const transcriptImporters: PluginTranscriptImporterContribution[] = []
+  const memorySources: PluginMemorySourceContribution[] = []
   const settingsPages: PluginSettingsPageContribution[] = []
   const toolServers: PluginToolServerContribution[] = []
   const panelLocalIds = new Set<string>()
@@ -590,6 +604,25 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     })
   }
 
+  const seenMemoryIds = new Set<string>()
+  for (const source of c.memorySources ?? []) {
+    if (!isLocalContributionId(source.id)) {
+      diagnostics.push(`memorySource id must be a lowercase slug (got ${JSON.stringify(source.id)})`)
+      continue
+    }
+    if (seenMemoryIds.has(source.id)) {
+      diagnostics.push(`memorySource id '${source.id}' is duplicated`)
+      continue
+    }
+    if (!checkLabel(source.title, `memorySource '${source.id}' title is required`)) continue
+    seenMemoryIds.add(source.id)
+    memorySources.push({
+      id: qualify(source.id),
+      title: source.title,
+      ...(source.description !== undefined ? { description: source.description } : {}),
+    })
+  }
+
   for (const page of c.settingsPages ?? []) {
     if (!isLocalContributionId(page.id)) {
       diagnostics.push(`settingsPage id must be a lowercase slug (got ${JSON.stringify(page.id)})`)
@@ -639,6 +672,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     panels,
     headerChips,
     transcriptImporters,
+    memorySources,
     settingsPages,
     toolServers,
     diagnostics,

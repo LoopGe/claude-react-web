@@ -18,6 +18,7 @@ export type AppPluginPermission =
   | 'sessions.compact'
   | 'sessions.transcript.read'
   | 'sessions.transcript.import'
+  | 'memory.files.read'
   | 'messages.selectedText'
   | 'git.read'
   | 'git.write'
@@ -381,6 +382,22 @@ export interface PluginCtx extends PluginEffectHost {
   commands: { register(commandId: string, handler: PluginCommandHandler): void }
   mentions: { register(sourceId: string, handlers: unknown): void }
   transcripts: { register(localId: string, handler: unknown): { dispose(): void } }
+  /** Memory source declared in `contributes.memorySources` (needs
+   *  `memory.files.read`). `read({ cwd }, { signal })` returns
+   *  `{ files: [{ path, scope, content }], isGitRepo? }`. */
+  memory: {
+    register(
+      localId: string,
+      handler: {
+        read(
+          params: { cwd: string },
+          api: { signal: AbortSignal },
+        ):
+          | { files: Array<{ path: string; scope: 'user' | 'project' | 'local'; content: string }>; isGitRepo?: boolean }
+          | Promise<{ files: Array<{ path: string; scope: 'user' | 'project' | 'local'; content: string }>; isGitRepo?: boolean }>
+      },
+    ): { dispose(): void }
+  }
   widgets: { update(widgetId: string, payload: unknown): void }
 }
 
@@ -388,4 +405,3 @@ export interface PluginServiceModule {
   activate(ctx: PluginCtx): void | Promise<void>
   deactivate?(): void | Promise<void>
 }
-

@@ -1,0 +1,227 @@
+// Claude memory plugin (server-side v2 service). It owns the Claude CLI
+// memory-file convention: the user file <configDir>/CLAUDE.md, then project
+// ancestors root→cwd, each directory contributing CLAUDE.md,
+// .claude/CLAUDE.md and CLAUDE.local.md in that order.
+//
+// A `.git` POINTER FILE marks a linked worktree: the physical ancestors above
+// the worktree root are not the repo's ancestors, so the reader parses the
+// pointer's `gitdir:` line (pure fs — no git subprocess), resolves the origin
+// repo root and continues the chain from there. Files dedup by repo-relative
+// path so the worktree's checked-out version wins and nothing is injected
+// twice.
+//
+// This file must never import host modules, so the plugin stays portable and
+// can be disabled without leaving Claude naming in the core. The host owns
+// the merge with its own AGENTS.md reader, the time box and validation.
+
+import { readFile, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+
+/** An over-cap file is skipped and logged, never truncated into the prompt. */
+const MAX_FILE_BYTES = 1_048_576
+
+const PROJECT_CANDIDATES = ['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md']
+
+/** Bound on nested worktree-pointer jumps in the origin chain; a visited-set
+ *  guard stops cycles regardless of the budget. */
+const MAX_POINTER_HOPS = 8
+
+/** The Claude CLI config dir: a non-blank CLAUDE_CONFIG_DIR (resolved, NFC),
+ *  else ~/.claude. Read per call so a runtime change is picked up. Mirrors the
+ *  host's claudeConfigDir() without importing it. */
+export function claudeConfigDir(env = process.env, home = homedir()) {
+  const override = env.CLAUDE_CONFIG_DIR
+  const raw = override !== undefined && override.trim() !== '' ? resolve(override) : join(home, '.claude')
+  return raw.normalize('NFC')
+}
+
+/** ENOENT/ENOTDIR are the expected absent states (skip silently). */
+function isAbsent(err) {
+  const code = err && err.code
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
+function isAtOrBelow(dir, base) {
+  return dir === base || dir.startsWith(base.endsWith(sep) ? base : base + sep)
+}
+
+/** The `.git` marker kind at a directory, or null when absent. stat, not
+ *  lstat, so a symlinked marker resolves to its target's kind. */
+async function gitMarker(dir, warn) {
+  const path = join(dir, '.git')
+  let st
+  try {
+    st = await stat(path)
+  } catch (err) {
+    if (!isAbsent(err)) warn(`.git stat failed: ${path}: ${err.message}`)
+    return null
+  }
+  if (st.isFile()) return 'file'
+  if (st.isDirectory()) return 'dir'
+  return null
+}
+
+/** Parse a worktree pointer file to its resolved gitdir path. A malformed
+ *  pointer warns and returns null — the caller treats it as a boundary stop. */
+async function readPointer(dir, warn) {
+  const path = join(dir, '.git')
+  let text
+  try {
+    text = await readFile(path, 'utf8')
+  } catch (err) {
+    if (!isAbsent(err)) warn(`worktree pointer read failed: ${path}: ${err.message}`)
+    return null
+  }
+  const m = /^gitdir:\s*(.+)$/m.exec(text)
+  if (!m) {
+    warn(`malformed worktree pointer (no gitdir: line): ${path}`)
+    return null
+  }
+  // trim: the line may carry CRLF or trailing spaces; a relative gitdir
+  // resolves against the worktree root, as git itself interprets it.
+  return resolve(dir, m[1].trim())
+}
+
+/** `<origin>/.git/worktrees/<name>` → `<origin>`; a bare `<origin>/.git`
+ *  gitdir also resolves to its repo root. */
+function originRootOf(gitdir) {
+  let root = gitdir
+  if (basename(dirname(root)) === 'worktrees') root = dirname(dirname(root))
+  if (basename(root) === '.git') root = dirname(root)
+  return root
+}
+
+/** Build a CLAUDE.md chain reader. `configDir` and `fsRoot` are test seams:
+ *  `fsRoot` bounds both upward walks so fixture tests never read real
+ *  ancestors above their tmpdirs. `warn` receives skip/failure diagnostics. */
+export function createClaudeMemoryReader(deps = {}) {
+  const warn = deps.warn ?? (() => {})
+  // Per-instance (path → mtimeMs+size+content) cache: a turn-boundary re-read
+  // re-stats every candidate but only re-reads files that actually changed.
+  const cache = new Map()
+
+  /** Load one candidate into `out`; true when a file was loaded. stat (not
+   *  lstat) so a symlinked CLAUDE.md pointing at a regular file loads. */
+  async function loadOne(out, path, scope) {
+    let st
+    try {
+      st = await stat(path)
+    } catch (err) {
+      if (!isAbsent(err)) warn(`memory file stat failed: ${path}: ${err.message}`)
+      return false
+    }
+    if (!st.isFile()) return false
+    if (st.size > MAX_FILE_BYTES) {
+      warn(`memory file over ${MAX_FILE_BYTES}-byte cap, skipped: ${path} (${st.size} bytes)`)
+      return false
+    }
+    const hit = cache.get(path)
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+      out.push({ path, scope, content: hit.content })
+      return true
+    }
+    let content
+    try {
+      content = await readFile(path, 'utf8')
+    } catch (err) {
+      if (!isAbsent(err)) warn(`memory file read failed: ${path}: ${err.message}`)
+      return false
+    }
+    cache.set(path, { mtimeMs: st.mtimeMs, size: st.size, content })
+    out.push({ path, scope, content })
+    return true
+  }
+
+  return {
+    async read(cwd) {
+      const out = []
+      const configDir = deps.configDir ?? claudeConfigDir()
+      const fsRoot = deps.fsRoot ? resolve(deps.fsRoot) : null
+      await loadOne(out, join(configDir, 'CLAUDE.md'), 'user')
+
+      // Phase 1: cwd upward. A normal `.git` directory records the repo root
+      // but the walk continues (CLI parity — ancestors above the repo load
+      // too). A `.git` pointer file ends the walk at the worktree root.
+      const chain1 = []
+      let current = resolve(cwd)
+      let worktreeRoot = null
+      let repoRoot = null
+      let originRoot = null
+      for (;;) {
+        if (fsRoot && !isAtOrBelow(current, fsRoot)) break
+        chain1.push(current)
+        const marker = await gitMarker(current, warn)
+        if (marker === 'file') {
+          worktreeRoot = current
+          const gitdir = await readPointer(current, warn)
+          if (gitdir) originRoot = originRootOf(gitdir)
+          break
+        }
+        if (marker === 'dir') repoRoot = current
+        const up = dirname(current)
+        if (up === current) break
+        current = up
+      }
+
+      // Phase 2 (worktree only): the origin root upward to the walk boundary,
+      // following nested pointer files the same way (bounded hops, visited-set
+      // cycle guard). Emitted origin-first.
+      const chain2 = []
+      if (worktreeRoot && originRoot) {
+        const visited = new Set([worktreeRoot])
+        let cur = originRoot
+        let hops = 0
+        for (;;) {
+          if (fsRoot && !isAtOrBelow(cur, fsRoot)) break
+          if (visited.has(cur)) break
+          visited.add(cur)
+          chain2.push(cur)
+          const marker = await gitMarker(cur, warn)
+          if (marker === 'file') {
+            const gitdir = await readPointer(cur, warn)
+            if (!gitdir) break
+            hops += 1
+            if (hops > MAX_POINTER_HOPS) break
+            cur = originRootOf(gitdir)
+            continue
+          }
+          const up = dirname(cur)
+          if (up === cur) break
+          cur = up
+        }
+      }
+
+      // Collect in output order, deduping by repo-relative path so the first
+      // (worktree) version of a file wins over the origin's same-relative
+      // file. Directories above their chain's repo root key absolutely.
+      const seen = new Set()
+      async function collect(dirs, base) {
+        for (const dir of dirs) {
+          for (const candidate of PROJECT_CANDIDATES) {
+            const path = join(dir, candidate)
+            const key = base && isAtOrBelow(dir, base) ? relative(base, path) : path
+            if (seen.has(key)) continue
+            const scope = candidate === 'CLAUDE.local.md' ? 'local' : 'project'
+            if (await loadOne(out, path, scope)) seen.add(key)
+          }
+        }
+      }
+      await collect([...chain1].reverse(), worktreeRoot ?? repoRoot)
+      await collect(chain2, originRoot)
+
+      return { files: out, isGitRepo: worktreeRoot !== null || repoRoot !== null }
+    },
+  }
+}
+
+const service = {
+  activate(ctx) {
+    const reader = createClaudeMemoryReader({ warn: (message) => ctx.log.warn(message) })
+    ctx.memory.register('claude-md', {
+      read: ({ cwd }) => reader.read(cwd),
+    })
+  },
+}
+
+export default service

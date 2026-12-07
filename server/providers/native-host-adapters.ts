@@ -22,7 +22,8 @@ import { createClaudeMarketplaceSources } from '../session-contributions/claude/
 import { normalize, paginateRenderable } from '../history-reader.js'
 import { normalizeSubagentLine } from '../subagent-transcripts.js'
 import { projectNativeEventToSdkLine } from './native-host-frame-adapter.js'
-import { createClaudeCompatMemoryReader } from '../compat/claude-compat.js'
+import { createMemoryReader } from './native-host-memory.js'
+import { createHostMemoryPort } from '../memory-sources/registry.js'
 import { loadSettingsFileHooks } from './native-settings-hooks.js'
 import { createAutoMemoryPort, resolveMemoryRoots } from './native-host-auto-memory.js'
 import type { UploadStore } from '../upload-store.js'
@@ -60,9 +61,9 @@ export interface NativeHostPortsDeps {
    *  user/project-only and the plugin port is undefined (handle-only unit
    *  sessions). */
   mpStore?: MpStore
-  /** CLAUDE.md chain-reader override (tests inject fixture-backed readers);
-   *  absent = the real host reader via the Claude compat seam,
-   *  createClaudeCompatMemoryReader(). */
+  /** Memory-port override (tests inject fixture-backed readers); absent =
+   *  the built-in AGENTS.md reader merged with every registered plugin memory
+   *  source (createHostMemoryPort over the process-wide registry). */
   memory?: NativeMemoryPort
   /** Auto-memory port override (tests inject fixture-backed ports); absent =
    *  the real host port over the resolved stateDir. */
@@ -194,7 +195,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
       normalizeSubagentLine: (line, sessionId) => normalizeSubagentLine(line, sessionId),
       projectEventToSdkLine: (event, sessionId) => projectNativeEventToSdkLine(event, sessionId),
     },
-    memory: deps.memory ?? createClaudeCompatMemoryReader(),
+    memory: deps.memory ?? createHostMemoryPort({ builtin: createMemoryReader() }),
     autoMemory: deps.autoMemory ?? createAutoMemoryPort({ stateDir }),
     worktree: createWorktreePort(),
   }

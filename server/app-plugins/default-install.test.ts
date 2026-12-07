@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm, access } from 'node:fs/promises'
+import { mkdtemp, rm, access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AppPluginStore } from './app-plugin-store.js'
@@ -8,8 +8,10 @@ import { seedBuiltinMarketplace } from './builtin-marketplace.js'
 import { AppPluginManager } from './app-plugin-manager.js'
 import type { SessionManager } from '../session-manager.js'
 import { TranscriptImporterRegistry } from '../transcript-importers/registry.js'
+import { memorySourceRegistry } from '../memory-sources/registry.js'
 
 const CLAUDE_ID = 'claude-adoption.claude-react-web'
+const MEMORY_ID = 'claude-memory.claude-react-web'
 const pluginsDir = resolve(process.cwd(), 'plugins')
 
 let stateDir: string
@@ -73,6 +75,33 @@ describe('default bundled plugin install', () => {
     expect(scan.sessions).toHaveLength(1)
     const imported = await registry.import({ importerId: scan.sessions[0].importerId, ref: scan.sessions[0].ref })
     expect(imported.ok).toBe(true)
+  })
+
+  it('installs claude-memory and registers its CLAUDE.md source', async () => {
+    const m = await manager()
+    await vi.waitFor(() => {
+      expect(m.list().map((p) => p.id)).toContain(MEMORY_ID)
+      expect(memorySourceRegistry.list().map((s) => s.id)).toContain(`${MEMORY_ID}.claude-md`)
+    })
+    const marker = JSON.parse(await readFile(join(stateDir, 'app-plugins', 'default-installed.json'), 'utf8')) as { ids: string[] }
+    expect(marker.ids).toEqual(expect.arrayContaining([CLAUDE_ID, MEMORY_ID]))
+  })
+
+  it('gives a plugin added after a legacy marker its first install pass only', async () => {
+    await mkdir(join(stateDir, 'app-plugins'), { recursive: true })
+    await writeFile(join(stateDir, 'app-plugins', 'default-installed.json'), `${JSON.stringify({ at: 1 })}\n`, 'utf8')
+    const m = await manager()
+    await vi.waitFor(() => expect(m.list().map((p) => p.id)).toContain(MEMORY_ID))
+    // The legacy marker already covered the adoption plugin: it stays absent.
+    expect(m.list().map((p) => p.id)).not.toContain(CLAUDE_ID)
+  })
+
+  it('does not reinstall claude-memory after the user uninstalls it', async () => {
+    const first = await manager()
+    await vi.waitFor(() => expect(first.list().map((p) => p.id)).toContain(MEMORY_ID))
+    await first.uninstall(MEMORY_ID)
+    const second = await manager()
+    expect(second.list().map((p) => p.id)).not.toContain(MEMORY_ID)
   })
 
   it('does not reinstall after the user uninstalls it', async () => {

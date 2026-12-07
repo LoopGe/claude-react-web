@@ -21,6 +21,7 @@ import type { MentionsCandidatesParams, MentionsResolveParams } from '../../../s
 import type { StatGridPayload } from '../../../shared/app-plugins/widget.js'
 import type { SessionGitApi, GitCallOptions } from '../../../shared/git-api.js'
 import type { PluginTranscriptImporterHandler } from '../../../shared/transcript-importers.js'
+import type { PluginMemorySourceHandler } from '../../../shared/memory-sources.js'
 import type { z } from 'zod'
 import type {
   PluginToolDefinition,
@@ -119,6 +120,13 @@ export interface PluginCtx extends PluginEffectHost {
    *  same local id is rejected. */
   transcripts: {
     register(localId: string, handler: PluginTranscriptImporterHandler): { dispose(): void }
+  }
+  /** Register a memory source declared in `contributes.memorySources`
+   *  (needs `memory.files.read`). Its `read` runs at every turn start under a
+   *  host time box; the files it returns join the system prompt. The lease is
+   *  released automatically when the plugin deactivates. */
+  memory: {
+    register(localId: string, handler: PluginMemorySourceHandler): { dispose(): void }
   }
   /** Push a `stat-grid` payload for a widget this manifest declares
    *  (`contributes.widgets[]`). This replaces v1's `app.event` notification:

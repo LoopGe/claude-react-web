@@ -42,14 +42,18 @@ import type { SessionManager } from '../session-manager.js'
 
 const log = createLogger('app-plugins')
 
-/** Bundled plugins installed on first plugin-subsystem boot. The marker file
- *  makes uninstall a durable user decision: a missing plugin is NOT reinstalled
- *  after the first pass. */
+/** Bundled plugins installed by default. The marker file records which ids
+ *  have had their one install pass, so uninstall is a durable user decision
+ *  (a handled plugin is NOT reinstalled), while an id added to this list in a
+ *  later release still gets its first pass on an existing install. */
 const DEFAULT_INSTALLED_BUNDLED = [
   { id: 'claude-adoption.claude-react-web', pluginName: 'claude-adoption' },
   { id: 'git-panel.claude-react-web', pluginName: 'git-panel' },
+  { id: 'claude-memory.claude-react-web', pluginName: 'claude-memory' },
 ] as const
 const DEFAULTS_MARKER = 'default-installed.json'
+/** A marker written before the marker tracked ids covered exactly these. */
+const LEGACY_MARKER_IDS = ['claude-adoption.claude-react-web', 'git-panel.claude-react-web'] as const
 
 export interface AppPluginManagerOptions {
   store: AppPluginStore
@@ -257,27 +261,30 @@ export class AppPluginManager implements AppPluginBroadcaster {
     await this.activateStartupPlugins()
   }
 
-  /** First-run install of the official adoption plugin. The marker is written
-   *  even when the plugin was already present, so a later uninstall sticks. */
+  /** One install pass per default bundled plugin. An id is recorded in the
+   *  marker once handled (installed now, or already present), so a later
+   *  uninstall sticks; an id that could not be resolved is retried next boot. */
   private async installDefaultBundledPlugins(): Promise<void> {
     if (!this.marketplaceStore || this.safeMode) return
     const marker = resolvePath(this.stateDir, 'app-plugins', DEFAULTS_MARKER)
-    let alreadySeen = false
+    const handled = new Set<string>()
     try {
-      await fs.access(marker)
-      alreadySeen = true
-    } catch {
-      // First pass only.
+      const parsed = JSON.parse(await fs.readFile(marker, 'utf8')) as { ids?: unknown }
+      const ids = Array.isArray(parsed.ids) ? parsed.ids.filter((id): id is string => typeof id === 'string') : [...LEGACY_MARKER_IDS]
+      for (const id of ids) handled.add(id)
+    } catch (err) {
+      // Absent = first boot. Present but unreadable = legacy semantics.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') for (const id of LEGACY_MARKER_IDS) handled.add(id)
     }
-    if (alreadySeen) return
-    let unresolved = false
+    const before = handled.size
     for (const entry of DEFAULT_INSTALLED_BUNDLED) {
-      if (this.store.get(entry.id)) continue
-      const marketplace = this.marketplaceStore.get(BUILTIN_MARKETPLACE_ID)
-      if (!marketplace?.manifest.plugins.some((p) => p.name === entry.pluginName)) {
-        unresolved = true
+      if (handled.has(entry.id)) continue
+      if (this.store.get(entry.id)) {
+        handled.add(entry.id)
         continue
       }
+      const marketplace = this.marketplaceStore.get(BUILTIN_MARKETPLACE_ID)
+      if (!marketplace?.manifest.plugins.some((p) => p.name === entry.pluginName)) continue
       try {
         await this.install({
           type: 'marketplace',
@@ -285,16 +292,16 @@ export class AppPluginManager implements AppPluginBroadcaster {
           pluginName: entry.pluginName,
         })
         await this.enable(entry.id)
+        handled.add(entry.id)
         log.info(`installed default bundled plugin ${entry.id}`)
       } catch (err) {
-        unresolved = true
         log.warn(`default bundled plugin ${entry.id} install failed: ${(err as Error).message}`)
       }
     }
-    if (unresolved) return
+    if (handled.size === before) return
     try {
       await fs.mkdir(resolvePath(this.stateDir, 'app-plugins'), { recursive: true })
-      await fs.writeFile(marker, `${JSON.stringify({ at: Date.now() })}\n`, 'utf8')
+      await fs.writeFile(marker, `${JSON.stringify({ at: Date.now(), ids: [...handled].sort() })}\n`, 'utf8')
     } catch (err) {
       log.warn(`could not write default-plugin marker: ${(err as Error).message}`)
     }
@@ -1136,6 +1143,7 @@ function emptyContributions(): ResolvedPluginContributions {
     panels: [],
     headerChips: [],
     transcriptImporters: [],
+    memorySources: [],
     settingsPages: [],
     toolServers: [],
     diagnostics: [],

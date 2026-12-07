@@ -1,0 +1,55 @@
+# Agent Note: Move the CLAUDE.md memory chain reader into a plugin
+
+Status: implemented
+
+## Problem
+
+The native provider injects project memory into every turn's system prompt. The reader was host code: `server/providers/native-host-memory.ts`, wired through `server/compat/claude-compat.ts` (`createClaudeCompatMemoryReader`) into `NativeMemoryPort`. It read `<configDir>/CLAUDE.md`, then each ancestor directory's `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md`, with worktree-origin resolution and a per-file cache.
+
+That is Claude CLI compatibility, yet it lived in the host. Session import had already moved out: the bundled `claude-adoption` plugin contributes `transcriptImporters` ([native-only removal](../../implemented/architecture/2026-11-30-native-only-provider-removal.md), [adopt on resume](../../implemented/feature/2026-11-30-native-adopt-on-resume.md)). The memory reader was the remaining Claude-specific piece in the host, and the host had no way to read the project's own convention, `AGENTS.md`, without hard-coding another name.
+
+The reader's earlier shape is recorded in [native memory loading and behavior](../../implemented/feature/2026-11-27-native-memory-and-behavior.md) (the seventh host port). This note supersedes that note's memory-chain FILE SET; its port shape, worktree resolution, overlay and behavior guidance still hold. [Native auto-memory](../../implemented/feature/2026-11-27-native-auto-memory.md) is a separate subsystem and is untouched.
+
+## Decision
+
+### Contribution point and permission
+
+Plugin manifest v2 has a server-only contribution point `memorySources` (`shared/app-plugins/contributions.ts` `PluginMemorySourceContribution`: local slug `id`, `title`, optional `description`; qualified to `<pluginId>.<local>` by `resolvePluginContributions`). The validator requires `runtime.service` and the new permission `memory.files.read` (`shared/app-plugins/permissions.ts`); adding that permission on update is an escalation like any other.
+
+The handler contract is `shared/memory-sources.ts`: `read({ cwd }, { signal })` returns `{ files: [{ path, scope: 'user' | 'project' | 'local', content }], isGitRepo? }` — the same shape as `NativeMemoryReadResult`, so the host passes a validated result straight through.
+
+### Host side
+
+- `ctx.memory.register(localId, handler)` (`server/app-plugins/runtime-v2/memory.ts`) accepts only declared ids, asserts `memory.files.read` at registration, and stores an `assertAllowed` that re-checks it before every read, so a revoked grant stops the next turn. Leases are released on deactivate; a registration from a captured `ctx` after teardown is refused by the pool's teardown guard.
+- `MemorySourceRegistry` + `createHostMemoryPort` (`server/memory-sources/registry.ts`) is what `native-host-adapters.ts` installs as `NativeHostPorts.memory` (a test `deps.memory` override still wins). Per read it runs the built-in reader and every registered source concurrently. Each source is time-boxed at 3 s (the signal aborts, a late result is dropped), and its files are sanitized: an absolute path, a known scope and a string of at most 1 MiB, or the file is dropped with one warning. A throw, timeout or denial yields "no files". Merge order: built-in first, then sources in registration order, dedup by absolute path (first wins), then `user`-scope files moved to the front to keep the port's documented order. `isGitRepo` is the OR of every opinion.
+- The built-in reader (`server/providers/native-host-memory.ts`) now reads only `AGENTS.md` in each project ancestor (worktree-origin chain unchanged) and has no user file and no Claude config dir. `server/compat/claude-compat.ts` no longer exports a memory reader.
+- `host-free.test.ts` bans `server/memory-sources/registry` from the native core, like the other host service modules.
+
+### The plugin
+
+`plugins/claude-memory` (`claude-memory.claude-react-web`, permission `memory.files.read` only, `onStartup`) contributes the `claude-md` source. Its `dist/service.mjs` is a hand-written, host-import-free copy of the former chain: the user file `<CLAUDE_CONFIG_DIR or ~/.claude>/CLAUDE.md` (blank override = unset, resolved, NFC), then per directory `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` (`local` scope), with the same pointer-file worktree resolution, repo-relative dedup, 1 MiB cap and mtime/size cache. The former reader tests moved to `plugins/claude-memory/service.test.ts`.
+
+### Default install
+
+`DEFAULT_INSTALLED_BUNDLED` (`server/app-plugins/app-plugin-manager.ts`) lists `claude-memory`, and the marker `default-installed.json` now records handled ids (`{ at, ids }`). An id is handled once installed or found present; uninstall therefore sticks, while an id added in a later release still gets one pass on an existing install. A marker without `ids` (written by earlier releases) counts as covering exactly `claude-adoption` and `git-panel`.
+
+## Alternatives considered
+
+**Extend `claude-adoption` instead of a new plugin.** One fewer package, but it mixes transcript import with prompt injection. The two have different permissions and different failure effects: an import fault loses a session conversion, a memory fault changes every prompt. A separate plugin keeps each permission set small and lets a user keep one without the other.
+
+**Leave the reader in the host and only add `AGENTS.md` to its candidate list.** This was the first, smaller change. It is cheap and reversible, but the host keeps a Claude-named compat module and no convention can be swapped without editing host code.
+
+**Make the host reader configurable by a list of file names in settings.** Avoids a plugin API change. It cannot express per-convention scoping (`CLAUDE.local.md` as `local`, a user file under `CLAUDE_CONFIG_DIR`), and it leaves Claude naming in the host.
+
+## Consequences
+
+- The host no longer names `CLAUDE.md` in its memory path; Claude compatibility for memory is one removable plugin, matching transcript adoption.
+- A user who disables or uninstalls `claude-memory` loses every `CLAUDE.md` file from the prompt, including `~/.claude/CLAUDE.md`. `AGENTS.md` keeps loading. Default install limits this to a deliberate choice; there is no in-chat notice when a `CLAUDE.md` exists but no source reads it.
+- A slow or throwing plugin can delay turn start by at most the 3 s time box and cannot break it.
+- `memorySources` and `memory.files.read` are a published plugin API surface (`packages/plugin-api`, `plugin-testkit`) and must stay stable.
+- The plugin keeps its own copy of the config-dir and worktree logic; it can drift from the host's `claudeConfigDir()` and `AGENTS.md` reader. Both are pinned by their own tests.
+- `remaining-events.test.ts` (InstructionsLoaded) now loads `CLAUDE.md` through the plugin's reader.
+
+## Testing
+
+`server/memory-sources/registry.test.ts` (merge, dedup, user-first, timeout abort, malformed/denied sources), `server/app-plugins/runtime-v2/memory.test.ts` (declared-only, permission at register and per read, leases), `server/providers/native-host-memory.test.ts` (AGENTS.md chain, CLAUDE.md names ignored), `plugins/claude-memory/service.test.ts` (the full former CLAUDE.md chain suite plus config-dir and `activate`), `shared/app-plugins/manifest-validator.test.ts` (resolution, permission and service requirements), `server/app-plugins/default-install.test.ts` (fresh install, legacy-marker upgrade, uninstall sticks), and `manager-integration.test.ts` (late `ctx.memory` registration refused).

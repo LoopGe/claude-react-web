@@ -1,0 +1,23 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "claude-memory.claude-react-web",
+  "name": "Claude memory",
+  "description": "Load Claude CLI memory files into native sessions: the user file (<config dir>/CLAUDE.md, honouring CLAUDE_CONFIG_DIR) and, in each project directory from the root down to the working directory, CLAUDE.md, .claude/CLAUDE.md and CLAUDE.local.md. Files are only read, never written.",
+  "version": "1.0.0",
+  "publisher": "claude-react-web",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": ["memory.files.read"],
+  "contributes": {
+    "memorySources": [
+      {
+        "id": "claude-md",
+        "title": "CLAUDE.md",
+        "description": "The Claude CLI memory chain."
+      }
+    ]
+  }
+}

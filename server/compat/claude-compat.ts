@@ -6,8 +6,8 @@
 //   1. config dir     — `<home>/.claude` and its `.config.json`, used ONLY to
 //                       locate CLI artifacts (CLAUDE_CONFIG_DIR honoured).
 //   2. commands       — `<cwd>/.claude/commands/*.md` + `<userRoot>/commands`.
-//   3. memory         — the CLAUDE.md chain (`<configDir>/CLAUDE.md`,
-//                       `.claude/CLAUDE.md`, `CLAUDE.local.md`), read parity.
+//   3. memory         — moved to the bundled claude-memory plugin (the
+//                       CLAUDE.md chain is a `memorySources` contribution).
 //   4. transcripts    — CLI JSONL: locate, preview, delete. Parsing/adoption
 //                       moved to the bundled claude-adoption plugin (Phase B).
 //
@@ -30,8 +30,6 @@
 
 import { claudeConfigDir, claudeUserConfigPath, resolveClaudeUserConfigPath } from '../claude-config-dir.js'
 import { discoverCommands, type NativeCommand } from '../providers/native/commands.js'
-import { createMemoryReader } from '../providers/native-host-memory.js'
-import type { NativeMemoryPort } from '../providers/native/ports.js'
 import {
   deleteTranscriptFile,
   deleteTranscriptFiles,
@@ -46,8 +44,6 @@ import {
 export const CLAUDE_COMPAT_MODULES = [
   '../claude-config-dir.js',
   '../providers/native/commands.js',
-  '../providers/native-host-memory.js',
-  '../providers/native/ports.js',
   '../history-reader.js',
 ] as const
 
@@ -84,12 +80,10 @@ export async function discoverClaudeCompatCommands(cwd: string | undefined, user
   return discoverCommands(cwd, userRoot)
 }
 
-// ── 3. memory compat read ──────────────────────────────────────────
-
-/** CLAUDE.md chain reader as the native provider's memory port. */
-export function createClaudeCompatMemoryReader(deps?: { configDir?: string; fsRoot?: string }): NativeMemoryPort {
-  return createMemoryReader(deps)
-}
+// ── 3. memory ─────────────────────────────────────────────────────
+//
+// The CLAUDE.md chain moved to the bundled claude-memory plugin (a
+// `memorySources` contribution). The host keeps only its AGENTS.md reader.
 
 // ── 4. CLI transcript files ───────────────────────────────────────
 //

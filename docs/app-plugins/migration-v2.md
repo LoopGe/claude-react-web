@@ -21,9 +21,11 @@ validation error and points here. The v1 stdio subprocess runtime
 
 - `runtime.service` is a pre-built ESM module loaded **in-process**.
 - `runtime.client` is optional; add it only if the plugin contributes UI
-  (`panels`, `headerChips`, `transcriptImporters`, `settingsPages`, or a
-  command that renders a host surface).
-- v2-only contribution points require `runtime.client`.
+  (`panels`, `headerChips`, `settingsPages`, or a command that renders a
+  host surface).
+- v2-only contribution points require `runtime.client`, except the
+  server-only `transcriptImporters` and `memorySources`, which need only
+  `runtime.service`.
 
 ## 2. Service entry
 

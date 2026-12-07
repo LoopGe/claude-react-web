@@ -69,7 +69,7 @@ a plugin fails closed even while a live session still holds the old server.
 | `ctx.session` | `read`, `send`, `interrupt`, `list`, `contextUsage`, `compact` |
 | `ctx.workspace` | `read(sessionId, path)`, `write(sessionId, path, content)` |
 | `ctx.storage` / `ctx.secrets` / `ctx.config` / `ctx.ai` / `ctx.network` | Permission-gated host services |
-| `ctx.commands` / `ctx.mentions` / `ctx.transcripts` / `ctx.widgets` | Registration for manifest-declared contribution points |
+| `ctx.commands` / `ctx.mentions` / `ctx.transcripts` / `ctx.memory` / `ctx.widgets` | Registration for manifest-declared contribution points |
 
 Permissions are **consent + feature flags**, not a sandbox: a v2 plugin runs
 in the host process (see the Plugin Center design's trust model B). Install

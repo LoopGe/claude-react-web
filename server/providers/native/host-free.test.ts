@@ -41,6 +41,7 @@ const HOST_SERVICE_MODULES = [
   'server/subagent-transcripts',
   'server/agent-definition-store',
   'server/providers/native-host-memory',
+  'server/memory-sources/registry',
   'server/providers/native-host-auto-memory',
 ]
 

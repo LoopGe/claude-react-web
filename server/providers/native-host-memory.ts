@@ -1,11 +1,12 @@
-// Host-side CLAUDE.md chain reader — the implementation of the native
-// provider's memory port (native/ports.ts NativeMemoryPort). Lives OUTSIDE
-// native/ on purpose: fs reads, worktree origin resolution and per-file
-// caching are host concerns; the neutral core receives text only.
+// Host built-in AGENTS.md chain reader — the always-on part of the native
+// provider's memory port (native/ports.ts NativeMemoryPort). Plugin memory
+// sources (e.g. the bundled claude-memory plugin's CLAUDE.md chain) run
+// beside it through server/memory-sources/registry.ts createHostMemoryPort.
+// Lives OUTSIDE native/ on purpose: fs reads, worktree origin resolution and
+// per-file caching are host concerns; the neutral core receives text only.
 //
-// Chain shape (CLI parity): the user file (<configDir>/CLAUDE.md) first,
-// then project ancestors root→cwd, each directory contributing CLAUDE.md,
-// .claude/CLAUDE.md and CLAUDE.local.md in that order. A `.git` POINTER FILE
+// Chain shape: project ancestors root→cwd, each directory contributing
+// AGENTS.md. There is no user-level file. A `.git` POINTER FILE
 // marks a linked worktree: the physical ancestors above the worktree root
 // are not the repo's ancestors, so the reader parses the pointer's `gitdir:`
 // line (pure fs — no git subprocess), resolves the origin repo root and
@@ -15,7 +16,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { claudeConfigDir } from '../claude-config-dir.js'
 import { createLogger } from '../log.js'
 import type { NativeMemoryFile, NativeMemoryPort, NativeMemoryReadResult } from './native/ports.js'
 
@@ -25,7 +25,7 @@ const log = createLogger('native-memory')
  *  logged, never truncated into the prompt. */
 const MAX_FILE_BYTES = 1_048_576
 
-const PROJECT_CANDIDATES = ['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md'] as const
+const PROJECT_CANDIDATES = ['AGENTS.md'] as const
 
 /** Bound on nested worktree-pointer jumps in the origin chain; a visited-set
  *  guard stops cycles regardless of the budget. */
@@ -96,16 +96,16 @@ function originRootOf(gitdir: string): string {
 
 /** `fsRoot` is a host-factory test seam: it bounds both upward walks so
  *  fixture tests never read real ancestors above their tmpdirs. Absent =
- *  the real filesystem root (full CLI-parity ancestor coverage). The
+ *  the real filesystem root (full ancestor coverage). The
  *  neutral port shape is unchanged. */
-export function createMemoryReader(deps?: { configDir?: string; fsRoot?: string }): NativeMemoryPort {
+export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort {
   // Per-instance (path → mtimeMs+size+content) cache: a turn-boundary re-read
   // re-stats every candidate but only re-reads files that actually changed.
   const cache = new Map<string, CacheEntry>()
 
   /** Load one candidate into `out`; true when a file was loaded. Missing
    *  files (ENOENT/ENOTDIR/not-a-file) skip silently; other failures and
-   *  over-cap files warn and skip. stat (not lstat) so a symlinked CLAUDE.md
+   *  over-cap files warn and skip. stat (not lstat) so a symlinked AGENTS.md
    *  pointing at a regular file loads (DSH precedent). */
   async function loadOne(out: NativeMemoryFile[], path: string, scope: NativeMemoryFile['scope']): Promise<boolean> {
     let st: Stats
@@ -140,13 +140,11 @@ export function createMemoryReader(deps?: { configDir?: string; fsRoot?: string 
   return {
     async read(cwd: string): Promise<NativeMemoryReadResult> {
       const out: NativeMemoryFile[] = []
-      const configDir = deps?.configDir ?? claudeConfigDir()
       const fsRoot = deps?.fsRoot ? resolve(deps.fsRoot) : null
-      await loadOne(out, join(configDir, 'CLAUDE.md'), 'user')
 
       // Phase 1: cwd upward. A normal `.git` directory records the repo root
-      // but the walk continues (CLI parity — ancestors above the repo load
-      // too). A `.git` pointer file ends the walk at the worktree root.
+      // but the walk continues (ancestors above the repo load too). A `.git`
+      // pointer file ends the walk at the worktree root.
       const chain1: string[] = []
       let current = resolve(cwd)
       let worktreeRoot: string | null = null
@@ -208,8 +206,7 @@ export function createMemoryReader(deps?: { configDir?: string; fsRoot?: string 
             const path = join(dir, candidate)
             const key = base && isAtOrBelow(dir, base) ? relative(base, path) : path
             if (seen.has(key)) continue
-            const scope = candidate === 'CLAUDE.local.md' ? 'local' : 'project'
-            if (await loadOne(out, path, scope)) seen.add(key)
+            if (await loadOne(out, path, 'project')) seen.add(key)
           }
         }
       }

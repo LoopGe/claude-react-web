@@ -205,6 +205,16 @@ export interface PluginTranscriptImporterContribution {
   adoptOnResume?: boolean
 }
 
+/** A source of instruction files for the native provider's system prompt
+ *  (e.g. a CLAUDE.md chain). Server-only: the plugin registers a `read`
+ *  handler through `ctx.memory.register`; the host merges and time-boxes. */
+export interface PluginMemorySourceContribution {
+  /** Local id, e.g. `claude-md` → registered as `<pluginId>.claude-md`. */
+  id: string
+  title: LocalizedText
+  description?: LocalizedText
+}
+
 /** A per-plugin configuration page rendered by the host inside the Plugin
  *  Center (code, not the declarative `configuration` form). */
 export interface PluginSettingsPageContribution {
@@ -244,6 +254,7 @@ export interface PluginContributions {
   panels?: PluginPanelContribution[]
   headerChips?: PluginHeaderChipContribution[]
   transcriptImporters?: PluginTranscriptImporterContribution[]
+  memorySources?: PluginMemorySourceContribution[]
   settingsPages?: PluginSettingsPageContribution[]
   toolServers?: PluginToolServerContribution[]
 }
@@ -263,6 +274,7 @@ export interface ResolvedPluginContributions {
   panels: PluginPanelContribution[]
   headerChips: PluginHeaderChipContribution[]
   transcriptImporters: PluginTranscriptImporterContribution[]
+  memorySources: PluginMemorySourceContribution[]
   settingsPages: PluginSettingsPageContribution[]
   toolServers: PluginToolServerContribution[]
   /** Contribution-level diagnostics (unknown location, duplicate id, etc.)
