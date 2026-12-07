@@ -192,6 +192,12 @@ P2 和 P3 互不依赖，可以并行。
 
 ## P3 Git 与文件
 
+> **执行记录（P3 已做，`af45f8bf`）：**
+> - T3.1/T3.2：**没有新增插件位置 `session.side`**。宿主在宽屏下把 git-panel 的面板直接挂进 dock 的 Git 页（与 P2 同一 portal 机制，`PluginPanelHost` + 相同 services），header chip 打开的也是这个页。插件契约、schema、SDK 都不用动；第三方插件面板仍是浮层，等有第二个需要侧栏的插件再定契约。Worktree 分段未做：`WorktreeChanges` 自带浮层，嵌入要先拆出无浮层版本，暂留浮层。
+> - T3.3/T3.6：`GET /sessions/:id/fs/list`（`server/workspace-list.ts`，有单测：目录优先、隐藏 `.git`、`..` / 绝对路径 400、指向 cwd 外的符号链接 403、不存在 404、git 忽略项标记）+ Files 页（懒加载树、复用 composer 文件搜索、点文件开预览 Tab）。
+> - T3.5 **取消**：`git-snapshot` 帧对任何带 cwd 的 live 会话都会在变更类工具结果后推送（非仓库目录也推，`isRepo:false`），Files 页订阅它即可刷新，不需要新的 `fs-changed` 帧。
+> - T3.4 **暂缓**：live 会话的读文件走 `NativeSession.readFile`，里面是完整的 `decidePermission('Read')`——权限规则、hooks、模式，必要时还会弹授权卡；另有工具 profile 与 memory 额外根。休眠会话没有可弹卡的会话，在主机侧另写一份等价判定容易与 live 结果分叉，属于本记录列为最高风险的那一类。现状：休眠会话的 Files 页能浏览，点开文件显示已有的"读取失败"帧，恢复会话后可读。要做的话应先把 Read 判定抽成 live / dormant 共用的纯函数，再接路由。
+
 ### T3.1 插件位置 `session.side`
 
 **文件：** `shared/app-plugins/contributions.ts`、`schemas/app-plugin-v2.json`、`docs/plugin-api/`、`packages/plugin-api`（类型镜像）、`src/app-plugins/` 面板宿主

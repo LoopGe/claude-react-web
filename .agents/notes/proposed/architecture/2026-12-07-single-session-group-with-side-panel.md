@@ -86,6 +86,8 @@ Status: proposed
 
 3、4 的路径一律 `realpath` 后 `isPathInside`（cwd / repoRoot / worktree 根），复用插件 workspace adapter 的实现。
 
+实施中的调整（细节见实施计划的执行记录）：1 未加 `version` / `activeGroupId`（新字段可选，当前视图由 URL hash 恢复）；3 落在 `server/workspace-list.ts`，根集合只取 cwd，未返回 mtime；4 暂缓——live 读文件走 `NativeSession.readFile` 的完整 `decidePermission('Read')`（规则、hooks、模式、可能弹卡），主机侧另写一份易与之分叉，需先抽出共用判定；5 取消——`git-snapshot` 已对任何带 cwd 的 live 会话在变更后推送，Files 页订阅它刷新；6 不需要——`SessionInfo` 已有 `pendingPermissionCount`；7 未做——宿主在宽屏下直接把 git-panel 挂进 dock 的 Git 页，插件契约不变。
+
 ### 客户端改造点
 
 - 新增 `src/app/WorkspaceLayout.tsx`、`src/app/useActiveSession.ts`、`src/side-panel/`（`SidePanel`、`ActivityRail`、`pages/*`、`TerminalDock`）、`src/components/SessionTabStrip.tsx`（与 `DesktopTitlebarTabs` 共享部件）。
