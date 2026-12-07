@@ -1,0 +1,266 @@
+# 单会话视图 + 侧边活动面板 实施计划
+
+**目标：** Group 变成不限容量的纯 UI 分组，一次只看一个会话；会话 Tab 条横跨工作区顶部；右侧活动面板承载概览、Git、文件、任务、搜索、设置、资源预览和终端，取代所有面板内弹窗。
+
+**决策记录：** [`.agents/notes/proposed/architecture/2026-12-07-single-session-group-with-side-panel.md`](../../../.agents/notes/proposed/architecture/2026-12-07-single-session-group-with-side-panel.md)
+
+**设计草图：** [`docs/session-workspace-mockup.html`](../../session-workspace-mockup.html)
+
+## 全局约束
+
+- 每个阶段一个 PR，阶段内每个任务一个提交；只 `git add` 任务列出的文件。
+- 每个任务先跑相关测试（`npx vitest run <files>`）；阶段结束跑 `npm run typecheck`、`npm run test`、`npm run lint`、`npm run verify:agent-notes`。机器内存紧张时只跑相关测试，全量放到资源允许时。
+- 不新增运行时依赖。
+- `session-manager.ts` 保持 provider 无关；新帧只在 `shared/ws-protocol.ts` 定义一次。
+- 临时流（`fs-changed`）不进 history ring，不加进 `BROADCAST_SYSTEM_SUBTYPES`。
+- 路径类接口一律 `realpath` + `isPathInside`；复用插件 workspace adapter 的实现，不另写。
+- 每个阶段结束都能独立发布：中间状态不能让已有功能消失（入口迁走前旧入口保留）。
+
+## 阶段总览
+
+| 阶段 | 主题 | 主要产出 | 依赖 |
+|---|---|---|---|
+| P0 | 数据模型与单会话视图 | ui-state v2、会话 Tab 条、状态点、删多列 | — |
+| P1 | 侧边面板外壳 | 活动栏、停靠资源窗格、概览页、入口改道 | P0 |
+| P2 | 弹窗迁入面板 | 设置 / 任务 / 搜索页，`useAppOverlays` 退役 | P1 |
+| P3 | Git 与文件 | 插件 `session.side`、`fs/list`、dormant 读、`fs-changed`、文件树 | P1 |
+| P4 | 终端、响应式、收尾 | 终端停靠区、三档宽度、快捷键、文档与记录转 implemented | P2、P3 |
+
+P2 和 P3 互不依赖，可以并行。
+
+---
+
+## P0 数据模型与单会话视图
+
+> **执行记录（P0a 已做）：** 行为先落地、删代码后做，P0 拆成两个 PR。
+> - **P0a**：`maxOpen` 固定为 1、`maxGroupSize` 为无穷，复用现有（移动端已在用的）单面板路径；组记住 `activeSessionId`（`src/utils/group-active.ts`）；关闭视图不再把会话移出分组；标题栏 Tab 列出当前组成员，只有显示中的会话带 ×；"Max group panels" 设置行移除（值仍随保存往返）。
+> - 与原计划的偏差：`activeSessionId` 是可选的新增字段，旧数据无需迁移，所以**没有加 `version` 字段**，也没有 `activeGroupId`（当前视图已由 URL hash 恢复）。`SessionInfo` 已有 `pendingPermissionCount`，侧栏也已有未读点，T0.5 的服务端改动不需要。
+> - **P0b**：T0.4 的 `WorkspaceLayout`（与 P1 的侧边面板一起做更自然）和 T0.6 的多列代码删除。
+
+### T0.1 ui-state v2（服务端）
+
+**文件：** `server/ui-state-store.ts`、`server/ui-state-store.test.ts`、`server/routes/ui-state-routes.ts`
+
+- [ ] `UiState` 加 `version: 2`、`activeGroupId: string | null`；`StoredSessionGroup` 加 `activeSessionId?: string`，删 `panelRatios`。
+- [ ] `coerceUiState`：无 `version` 视为 v1，迁移为 `activeSessionId = sessionIds[0]`；丢弃 `panelRatios`；`activeSessionId` 不在 `sessionIds` 里时纠正为首个。
+- [ ] `importFromLegacy` 走同一迁移。
+- [ ] 测试：v1 文件迁移、损坏字段、空组、`activeSessionId` 越界、往返写读一致。
+
+### T0.2 ui-state v2（客户端）
+
+**文件：** `src/types.ts`、`src/hooks/useUiState.ts`（及其测试）
+
+- [ ] `SessionGroup` 同步字段；新增 `setActiveSession(groupId, sessionId)`、`setActiveGroup(groupId)`。
+- [ ] "未分组"作为隐式组：其 active 会话存在 `UiState` 的 `ungroupedActiveSessionId`（与 T0.1 一起加）。
+- [ ] 测试：切换、删除当前会话后回落、会话移组后 active 修正。
+
+### T0.3 `useActiveSession` 取代 `openIds`
+
+**文件：** 新增 `src/app/useActiveSession.ts`（+ 测试）；改 `src/App.tsx`、`src/utils/panel-cache.ts`、`src/utils/open-target.ts`
+
+- [ ] 当前视图 = `(activeGroupId, activeSessionId)`；所有"打开会话"路径（侧栏点击、命令面板、深链、新建、fork、`/clear` 换会话、服务端删除）改为调它。
+- [ ] `panel-cache` 的 cap 改为常量 5（删 `maxOpen + PANEL_CACHE_EXTRA`）；keep-alive 行为不变。
+- [ ] `open-target.ts` 删分组打开分支，只剩"选中会话 + 所在组"。
+- [ ] 测试：`open-target.test.ts`、`panel-cache.test.ts` 改写；新 hook 覆盖删除 / 移组 / 服务端移除。
+
+### T0.4 `WorkspaceLayout` + 会话 Tab 条
+
+**文件：** 新增 `src/app/WorkspaceLayout.tsx`、`src/components/SessionTabStrip.tsx`（+ 测试）；`src/components/DesktopTitlebarTabs.tsx` 抽共享部件；样式进 `src/styles/`
+
+- [ ] 布局：左栏 │ 工作区（顶行 Tab 条横跨；下行 Chat │ 活动栏占位 │ 侧边面板占位）。P0 先只渲染 Chat。
+- [ ] Tab 显示状态点、标题、`cwd · 分支` 标签；拖拽排序复用 `src/dnd/`；`+` 在当前组新建会话（默认 cwd = 当前会话 cwd）。
+- [ ] 测试：渲染、选中、排序回写 `sessionIds`。
+
+### T0.5 侧栏状态点与组操作
+
+**文件：** `src/components/SessionList.tsx`、`src/components/session-list/{SessionCard,groupMenuItems}.tsx`；服务端 `shared/session-info.ts`、`server/session-manager.ts`
+
+- [ ] 调查：现有 `SessionInfo` 是否已有"等待授权"信号（permission-broker 状态）；没有则加 `pendingPermission: boolean`，随 `session-update` 推送。
+- [ ] 加 `lastActivityAt`；未读由客户端按 `LAST_SEEN_TURN_KEY` 计算。
+- [ ] 组标题加"＋"；去掉组容量提示和满员禁用逻辑。
+- [ ] 测试：`SessionList.*.test.tsx`、`groupMenuItems.test.tsx`、session-update 帧携带新字段。
+
+### T0.6 删除多列
+
+**文件：** `src/App.tsx`、`src/components/PanelSlot.tsx`、`src/components/panel-transition.ts`、`src/constants/storageKeys.ts`、`server/config.ts`、`server/routes/config-routes.ts`、设置页对应项
+
+- [ ] 删 `openIds` 多元素逻辑、`panelRatios`、列宽拖拽、closing-ghost、多可见面板的 `snapshotPanelScrolls` 分支。
+- [ ] `maxGroupPanels` 仍可读、不生效；设置 UI 移除；`clampMaxOpen` 删除。
+- [ ] 测试：`App.default-session.test.tsx`、`PanelSlot.test.tsx`、`panel-transition.test.ts` 改写或删除；`streaming-render-isolation.test.tsx` 保持 0 次重渲染。
+- [ ] 浏览器 E2E：`tests/browser/panel-reshow.spec.ts`、`app-panel-reshow.spec.ts` 改为"切会话再切回，滚动与跟随不丢"。
+
+**P0 验收：** 组可放任意数量会话；中间只渲染一个 Chat；旧 `ui-state.json` 无损迁移；切换会话滚动 / 流式不丢；全量测试通过。
+
+---
+
+## P1 侧边面板外壳
+
+### T1.1 页面类型进 tab-store
+
+**文件：** `shared/resource-address.ts`（+ 测试）、`src/resources/tab-store.ts`（+ 测试）、`src/resources/registry.ts`
+
+- [ ] 页面地址 `crw-resource://page/<kind>`，kind ∈ `overview | git | files | tasks | search | settings`；插件页 `crw-resource://plugin/<qualifiedId>`。
+- [ ] 页面 Tab：`pinned`（overview、git 固定不可关）、按 kind 去重、导航参数照旧走 `params` + `revision`。
+- [ ] localStorage key 不变（`crw.resource-pane.v1.<sessionId>`），旧数据无页面 Tab 时补默认 `overview`。
+
+### T1.2 `SidePanel` + `ActivityRail`
+
+**文件：** 新增 `src/side-panel/{SidePanel,ActivityRail,SidePanelTabs,useSidePanelLayout}.tsx`（+ 测试）；接入 `WorkspaceLayout`
+
+- [ ] 活动栏图标：概览、Git、文件、任务、搜索、设置；底部终端（P4 接线）。再点当前图标收起。
+- [ ] 宽度 280–720px 拖拽，宽度 / 收起状态存 localStorage（全局）。
+- [ ] 面板内容从外部 store 按 selector 订阅，`Chat` 不因面板变化重渲染（扩展 `streaming-render-isolation.test.tsx` 断言）。
+
+### T1.3 资源窗格停靠宿主
+
+**文件：** `src/resources/ResourcePaneProvider.tsx`、`src/resources/ResourceModal.tsx`、新增 `src/side-panel/ResourceDock.tsx`
+
+- [ ] 同一个 `useResourcePaneStore`，宽屏由 `ResourceDock` 渲染、窄屏（<768px）由 `ResourceModal` 渲染；同一时刻只有一个宿主挂载 body。
+- [ ] 保留"只有活动 Tab 订阅"的内存规则；`hub-invalidations.ts` 照旧。
+- [ ] 测试：`ResourceModal.test.tsx` 按宿主拆分；切会话时面板切到该会话的 Tab 集。
+
+### T1.4 概览页
+
+**文件：** 新增 `src/side-panel/pages/OverviewPage.tsx` 及卡片组件
+
+- [ ] 卡片：环境、上下文、Todo、运行中、最近一轮改动、引用文件（数据源见决策记录）。Chat 内原位置保留。
+- [ ] 卡片折叠状态存 localStorage（全局）。
+
+### T1.5 入口改道
+
+**文件：** `src/utils/mention-resource.ts`、`src/components/message-list/MentionCardRow.tsx`、ToolCard 文件按钮、`src/components/TurnChangesPanel.tsx`、`src/components/UploadsManagerDialog.tsx`、`src/resources/ResourcePreviewButton.tsx`
+
+- [ ] 全部调用 `resourcePane.open(...)`，由 T1.3 决定宿主；`ResourcePreviewButton`（顶部眼睛）改为打开面板。
+- [ ] E2E：`file-reference.spec.ts`、`preview-polish.spec.ts`、`pdf-preview.spec.ts`、`turn-changes.spec.ts` 改为断言面板内渲染。
+
+**P1 验收：** 宽屏下文件 / diff / PDF / 上传 / 任务 / 子代理预览都在侧边面板，与对话并排；窄屏行为不变。
+
+---
+
+## P2 弹窗迁入面板
+
+### T2.1 设置页
+
+**文件：** 新增 `src/side-panel/pages/SettingsPage.tsx`；改 `src/components/SettingsPanel.tsx`、`src/components/SettingsTabNav.tsx`
+
+- [ ] `SettingsPanel` 拆出与容器无关的 body；面板宽度 < 400px 时子导航变下拉。
+- [ ] 审计 12 个子页：只属于全局的项（候选：appearance、diagnostics、performance）若 `GlobalSettingsModal` 已有则从会话设置移除，否则记入决策记录的待定项，不在本阶段搬。
+- [ ] `openSettingsTab(id, tab)` → `open(page/settings, { params: { tab } })`，靠 `revision` 重新应用。
+- [ ] 测试：`SettingsPanel.*.test.tsx` 迁移；header 上 model / mode chip 照旧直改。
+
+### T2.2 任务页、T2.3 搜索页
+
+**文件：** 新增 `src/side-panel/pages/{TasksPage,SearchPage}.tsx`；改 `src/components/TasksPanel.tsx`、`src/components/SessionSearchPanel.tsx`
+
+- [ ] 任务行点击开已有 task / subagent 资源 Tab。
+- [ ] 搜索结果点击滚动中间对话（复用现有跳转）。
+- [ ] 测试：`TasksPanel.test.tsx`、`SessionSearchPanel.test.tsx` 迁移。
+
+### T2.4 `useAppOverlays` 退役
+
+**文件：** `src/app/useAppOverlays.ts`（+ 测试）、`src/App.tsx`、`src/components/Chat.tsx`、`src/components/ChatPanel.tsx`、命令面板与快捷键注册
+
+- [ ] 删 `settings | tasks | worktree | search` 分支；`terminal` 留到 P4。帮助对话框状态保留。
+- [ ] `Chat.tsx` 移除 `SettingsPanel` / `TasksPanel` 懒挂载；header 齿轮改为打开设置页。
+- [ ] `layered-floating-surface` 的 Escape 栈：面板不是浮层，Esc 不关面板（与对话焦点规则一致）。
+
+**P2 验收：** 设置、任务、搜索都从活动栏打开且不遮挡对话；代码中不再有这三类面板内弹窗。
+
+---
+
+## P3 Git 与文件
+
+### T3.1 插件位置 `session.side`
+
+**文件：** `shared/app-plugins/contributions.ts`、`schemas/app-plugin-v2.json`、`docs/plugin-api/`、`packages/plugin-api`（类型镜像）、`src/app-plugins/` 面板宿主
+
+- [ ] `PluginPanelLocation = 'chat.overlay' | 'session.side'`；`session.side` 面板注册为 `crw-resource://plugin/<id>` 页面。
+- [ ] SDK 版本门：按 plugin-effect-scope 计划的版本常量规则递增 minor，并加测试钉住宿主 / SDK 一致。
+
+### T3.2 Git 页
+
+**文件：** `plugins/git-panel`（manifest + 客户端）、新增 `src/side-panel/pages/GitPage.tsx`
+
+- [ ] git-panel 声明 `session.side`；Worktree 分段由宿主渲染 `WorktreeChanges` body。
+- [ ] 删除 `useAppOverlays` 的 `worktree`（若 T2.4 未删）和 git header chip 的浮层入口。
+- [ ] 测试：插件面板宿主、Worktree 分段、`git-snapshot` 驱动刷新。
+
+### T3.3 `fs/list` 路由
+
+**文件：** 新增 `server/routes/workspace-fs.ts`（+ 测试）；`server/routes/index.ts` 注册；共享类型进 `shared/`
+
+- [ ] `GET /api/sessions/:id/fs/list?path=` → `{ entries: [{ name, type, size, mtime, ignored }], truncated }`，≤2000 项，目录优先排序。
+- [ ] cwd 由 `sm.get` 取（live / dormant）；根集合 = cwd、repoRoot、worktree 根。
+- [ ] `ignored` 优先用 git（`check-ignore` 批量），非仓库回退为无。
+- [ ] 安全测试：`..`、符号链接逃逸、Windows 盘符大小写、UNC、`\\?\` 前缀、不存在的路径。
+
+### T3.4 dormant 可读 `read-file`
+
+**文件：** `server/routes/sessions.ts`、`server/session-manager.ts`（`readFile`）、权限规则读取处
+
+- [ ] 调查：Read 权限规则在 dormant 时持久化在哪里（会话 meta / settings 文件），给出主机侧求值函数。
+- [ ] live 路径不变；dormant 路径主机直读，**先过同一套 Read 规则**，再做根集合包含检查。
+- [ ] 测试：dormant 读成功；被拒规则命中返回 `available:false`；规则与 live 结果一致的对照测试。
+
+### T3.5 `fs-changed` 帧
+
+**文件：** `shared/ws-protocol.ts`、`server/session-pump.ts`、`server/git-broadcast.ts`、`src/hooks/useWsHub.ts` 消费侧
+
+- [ ] 从 Edit / Write / NotebookEdit 的输入取路径（Bash 只发"未知路径"信号）；与 git 广播共用 repoGroup 去抖。
+- [ ] 不进 history ring；新订阅者不补发（文件树打开时自己拉一次）。
+- [ ] 测试：去抖合并、跨会话同仓库扇出、非仓库目录按 cwd 分组。
+
+### T3.6 文件页
+
+**文件：** 新增 `src/side-panel/pages/FilesPage.tsx`、`src/side-panel/FileTree.tsx`（+ 测试）
+
+- [ ] 懒加载目录；git 状态着色来自 `git-snapshot`；`fs-changed` 只刷新受影响目录。
+- [ ] 顶部搜索复用 `useFileSearch`；点击文件开 `file` 资源 Tab。
+- [ ] 测试：展开 / 折叠、刷新、搜索、dormant 会话可用。
+
+**P3 验收：** Git 和文件都在面板内；dormant 会话可浏览和预览；所有路径安全用例通过。
+
+---
+
+## P4 终端、响应式、收尾
+
+### T4.1 终端停靠区
+
+**文件：** `src/components/terminal/TerminalOverlay.tsx`（改为停靠容器）、新增 `src/side-panel/TerminalDock.tsx`、`src/app/terminal-shortcut.ts`、`src/app/useAppOverlays.ts`
+
+- [ ] 面板下格，可拖高，`keepMounted` 不变；从 `useAppOverlays` 删 `terminal`，该 hook 只剩帮助对话框状态（或整体删除）。
+- [ ] `Ctrl+\`` 切换停靠区；Esc 聚焦规则（`escapeRequiresFocus`）不变；面板收起时终端仍可单独展开（面板自动打开到上次的页）。
+- [ ] E2E：`tests/browser/terminal.spec.ts` 全流程改走停靠区。
+
+### T4.2 三档响应式
+
+- [ ] ≥1280px 并排；768–1280px 面板为覆盖抽屉（点外部收起）；<768px 全屏 sheet + `ResourceModal`。
+- [ ] 截图三档（明 / 暗）存 `docs/screenshots/`。
+
+### T4.3 快捷键
+
+**文件：** `src/hooks/useKeyboardShortcuts.ts`、`src/components/ShortcutHelp.tsx`、命令面板
+
+- [ ] `Ctrl+Tab` / `Ctrl+Shift+Tab` 组内切会话；`Mod+1..9` 跳第 N 个；`Mod+Alt+B` 收起面板；`Mod+Shift+E` / `G` 文件 / Git。
+- [ ] 检查与现有快捷键冲突，冲突项在本任务内决定并写进帮助页。
+
+### T4.4 文档与决策记录
+
+- [ ] `.agents/docs/client.md`、`git.md`、`terminal.md`、`ws-rest-protocol.md`（`fs-changed`、`fs/list`）、`plugins.md`（`session.side`）、`AGENTS.md` 架构表更新。
+- [ ] 决策记录从 `proposed/` 移到 `implemented/`：`## Proposal` 改写为现在时 `## Decision`，`## Acceptance criteria` / `## Risks` 并入 `## Consequences`。
+- [ ] 被部分取代的记录加交叉链接：嵌入式终端、文件引用、ResourceModal 高度动画、上传资源预览。
+- [ ] `npm run verify:agent-notes` 通过。
+
+**P4 验收：** 决策记录里的全部验收条件满足；三档截图齐全；文档与代码一致。
+
+---
+
+## 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| P0 改 `App.tsx` 面大，测试成批失效 | T0.3 / T0.6 先列失效清单再动；每删一块跑一次相关测试 |
+| dormant 读绕过 Read 拒绝规则 | T3.4 先调查规则来源，对照测试钉住 live / dormant 一致 |
+| 两个宿主同时挂载资源 body | T1.3 由断点单一决定宿主，测试钉住 |
+| 插件 API 变更破坏第三方 | `chat.overlay` 保留；SDK minor 版本门 |
+| 内存（keep-alive 5 + 面板） | 只活动 Tab 订阅；后台 Tab 只存地址；P1 末测一次常驻内存 |

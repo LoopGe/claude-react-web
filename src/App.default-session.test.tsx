@@ -696,38 +696,43 @@ describe('default session creation from the sidebar', () => {
     expect(visible.map((panel) => (panel as HTMLElement).dataset.sessionId)).toEqual(['ungrouped-b'])
   })
 
-  it('keeps the mobile drawer open when a full group cannot show the created session', async () => {
-    const ids = ['existing-1', 'existing-2', 'existing-3']
-    configureGroups([{ id: 'g1', name: 'Team', sessionIds: ids }])
-    renderApp()
-    const existing = ids.map((id) => session(id, { provider: 'claude' }))
-    emitSnapshot(existing)
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate group Team' }))
-    await screen.findAllByTestId('chat-panel')
-    h.isMobile = true
-    emitSnapshot(existing.map((item) => ({ ...item })))
-    fireEvent.click(await screen.findByRole('button', { name: 'Open sessions' }))
-    expect(document.querySelector('.app')?.classList.contains('drawer-open')).toBe(true)
+  const visibleIds = () =>
+    Array.from(document.querySelectorAll('.panel-slot:not(.panel-slot-cached) [data-testid="chat-panel"]'))
+      .map((panel) => (panel as HTMLElement).dataset.sessionId)
 
-    await clickDefaultCreate()
-
-    await waitFor(() => expect(h.create).toHaveBeenCalledOnce())
-    expect(document.querySelector('.app')?.classList.contains('drawer-open')).toBe(true)
-  })
-
-  it('does not disturb a full active group view', async () => {
-    const ids = ['existing-1', 'existing-2', 'existing-3']
+  it('a group of any size joins the default-created session and shows it alone', async () => {
+    const ids = ['existing-1', 'existing-2', 'existing-3', 'existing-4']
     configureGroups([{ id: 'g1', name: 'Team', sessionIds: ids }])
     renderApp()
     emitSnapshot(ids.map((id) => session(id, { provider: 'claude' })))
     fireEvent.click(await screen.findByRole('button', { name: 'Activate group Team' }))
-    await screen.findAllByTestId('chat-panel')
+    await waitFor(() => expect(visibleIds()).toEqual(['existing-1']))
 
     await clickDefaultCreate()
 
     await waitFor(() => expect(h.create).toHaveBeenCalledOnce())
-    const panels = screen.getAllByTestId('chat-panel')
-    expect(panels.map((panel) => panel.dataset.sessionId)).toEqual(ids)
+    // handleCreate opens a create made from a group view only when the new
+    // session joined that group, so showing it proves the join.
+    await waitFor(() => expect(visibleIds()).toEqual(['created-default']))
+  })
+
+  it('shows one group member at a time and returns to the last one viewed', async () => {
+    configureGroups([
+      { id: 'g1', name: 'Team', sessionIds: ['a1', 'a2', 'a3'] },
+      { id: 'g2', name: 'Other', sessionIds: ['b1'] },
+    ])
+    renderApp()
+    emitSnapshot(['a1', 'a2', 'a3', 'b1'].map((id) => session(id, { provider: 'claude' })))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Activate group Team' }))
+    await waitFor(() => expect(visibleIds()).toEqual(['a1']))
+    await clickSessionCard('a2')
+    await waitFor(() => expect(visibleIds()).toEqual(['a2']))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Activate group Other' }))
+    await waitFor(() => expect(visibleIds()).toEqual(['b1']))
+    fireEvent.click(screen.getByRole('button', { name: 'Activate group Team' }))
+    await waitFor(() => expect(visibleIds()).toEqual(['a2']))
   })
 })
 
@@ -788,14 +793,15 @@ describe('new session in group from the group context menu', () => {
     expect(dialog.getAttribute('data-initial-group-id')).toBe('a')
   })
 
-  it('disables the create row for a full group', async () => {
-    configureGroups([{ id: 'g1', name: 'Team', sessionIds: ['e1', 'e2', 'e3'] }])
+  it('keeps the create row enabled however many sessions a group holds', async () => {
+    const ids = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6']
+    configureGroups([{ id: 'g1', name: 'Team', sessionIds: ids }])
     renderApp()
-    emitSnapshot(['e1', 'e2', 'e3'].map((id) => session(id, { provider: 'claude' })))
+    emitSnapshot(ids.map((id) => session(id, { provider: 'claude' })))
 
     await openGroupMenu('Team')
-    const row = await screen.findByRole('menuitem', { name: 'New session in this group… (full 3/3)' })
-    expect((row as HTMLButtonElement).disabled).toBe(true)
+    const row = await screen.findByRole('menuitem', { name: 'New session in this group…' })
+    expect((row as HTMLButtonElement).disabled).toBe(false)
   })
 })
 

@@ -24,6 +24,9 @@ interface Props {
   focusedId: string | null
   onSelect: (id: string) => void
   onClose: (id: string) => void
+  /** Tabs that render a × (the shown session). Absent = every tab. A group
+   *  member that is listed but not shown has nothing to close. */
+  closableIds?: ReadonlySet<string>
   /** Create-menu actions (the + opens the menu first). */
   onNewSession: () => void
   /** Immediate create from server defaults — the same New Session (Default)
@@ -54,6 +57,7 @@ function TitlebarTab({
   selected,
   resuming,
   focusKey,
+  closable,
   onSelect,
   onClose,
 }: {
@@ -62,6 +66,7 @@ function TitlebarTab({
   resuming: boolean
   /** Focused session id: a change dismisses this tab's hover card. */
   focusKey: string | null
+  closable: boolean
   onSelect: (id: string) => void
   onClose: (id: string) => void
 }) {
@@ -94,18 +99,20 @@ function TitlebarTab({
         <span className="titlebar-tab-label">{label}</span>
         {working && <span className="titlebar-tab-dot" aria-hidden />}
         {!working && status && <span className={`session-status-dot status-${status}`} aria-hidden />}
-        <button
-          type="button"
-          className="titlebar-tab-close"
-          aria-label={`Close ${label}`}
-          title="Close panel"
-          onClick={(e) => {
-            e.stopPropagation()
-            onClose(session.id)
-          }}
-        >
-          ×
-        </button>
+        {closable && (
+          <button
+            type="button"
+            className="titlebar-tab-close"
+            aria-label={`Close ${label}`}
+            title="Close panel"
+            onClick={(e) => {
+              e.stopPropagation()
+              onClose(session.id)
+            }}
+          >
+            ×
+          </button>
+        )}
       </div>
       <HoverPopover triggerRef={tabRef} side="bottom" align="start" closeKey={focusKey}>
         <SessionHoverContent
@@ -145,6 +152,7 @@ export const DesktopTitlebarTabs = memo(function DesktopTitlebarTabs({
   focusedId,
   onSelect,
   onClose,
+  closableIds,
   onNewSession,
   onNewDefaultSession,
   onCreateGroup,
@@ -183,6 +191,7 @@ export const DesktopTitlebarTabs = memo(function DesktopTitlebarTabs({
           selected={s.id === focusedId}
           resuming={resumingIds?.has(s.id) ?? false}
           focusKey={focusedId}
+          closable={closableIds ? closableIds.has(s.id) : true}
           onSelect={onSelect}
           onClose={onClose}
         />

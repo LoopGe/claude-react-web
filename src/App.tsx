@@ -100,6 +100,7 @@ import { AnimatePresence } from 'motion/react'
 import { createCallbackRegistry, type CallbackRegistry } from './utils/callbackRegistry'
 import { shouldAutoResumeOnSelect } from './utils/select-resume'
 import { openTargetForSession } from './utils/open-target'
+import { groupActivationTarget, rememberActiveSession } from './utils/group-active'
 import { navStripMounted } from './utils/nav-strip-mount'
 import { navSurfaceEls } from './utils/nav-surfaces'
 
@@ -136,7 +137,6 @@ import {
   PANEL_MIN_RATIO_KEY,
   PANEL_MIN_RATIO_DEFAULT,
   LAST_SEEN_TURN_KEY,
-  clampMaxOpen,
 } from './constants/storageKeys'
 import type { Defaults, ConfigResponse, GlobalPrefs, DisplayPresetPrefs } from './types/config'
 import { DEFAULT_GLOBAL_PREFS, globalPrefsFromConfig, sameGlobalPrefs } from './types/config'
@@ -555,11 +555,6 @@ export function App() {
   const saveCurrentAsSnippet = useCallback((content: string) => {
     setPendingSnippetSave({ content })
   }, [])
-  /** Max sessions per group — and therefore max side-by-side panels, because
-   *  the grid is group-centric: it always shows either a single ungrouped
-   *  session or the members of one group (up to this many). Server-driven via
-   *  /api/config → config.json (`maxGroupPanels`). */
-  const [serverMaxOpen, setServerMaxOpen] = useState<number>(3)
   // True at/below the mobile breakpoint (<=768px). Drives single-panel mode
   // and the drawer sidebar.
   const isMobile = useIsMobile()
@@ -571,12 +566,14 @@ export function App() {
   // Track the visible viewport height on mobile so the on-screen keyboard
   // can't push the composer off-screen (writes the --app-vh CSS var).
   useVisualViewportHeight(isMobile)
-  // `maxGroupSize` is the per-group capacity (persisted to localStorage via
-  // group membership) and must NOT be squeezed by the viewport, or narrow
-  // screens would permanently evict group members. `maxOpen` is the number
-  // of panels shown at once — forced to 1 on mobile for single-panel mode.
-  const maxGroupSize = clampMaxOpen(serverMaxOpen)
-  const maxOpen = isMobile ? 1 : maxGroupSize
+  // Single-session view: the main area shows ONE session at a time on every
+  // viewport, and a group holds any number of sessions (it remembers which
+  // member it last showed — `SessionGroup.activeSessionId`). Both values stay
+  // named so the open/evict/capacity call sites keep one rule; the decision
+  // record is .agents/notes/proposed/architecture/
+  // 2026-12-07-single-session-group-with-side-panel.md.
+  const maxGroupSize = Number.POSITIVE_INFINITY
+  const maxOpen = 1
 
   // Configurable layout constraints — persisted in localStorage so
   // power users can tune sidebar limits and panel minimum ratio.
@@ -691,7 +688,6 @@ export function App() {
     // `?? []`: an omitted models field must clear, not leave the previous
     // profile's list next to a wiped sibling.
     setServerModels(r.models ?? [])
-    if (r.maxGroupPanels != null) setServerMaxOpen(r.maxGroupPanels)
     if (r.maxUploadBytes != null) setMaxUploadBytes(r.maxUploadBytes)
     if (r.maxPastedImageBytes != null) setMaxPastedImageBytes(r.maxPastedImageBytes)
     const nextPrefs = globalPrefsFromConfig(r)
@@ -1748,20 +1744,10 @@ export function App() {
       // never reach it here (the drawer unmounts as soon as its parent panel
       // closes, skipping the animation). Fire-and-forget guarantees cleanup.
       cleanupSideChat(id)
-      // A group is a synced workspace, so closing a group member's panel
-      // removes it from the group (it drops to the sidebar's "Ungrouped"
-      // section) rather than merely hiding it — keeping open panels in
-      // sync with membership. Ungrouped sessions just close. performDelete
-      // removes from the group separately too, so this is redundant-but-
-      // harmless there.
-      const owner = groupsRef.current.find((g) => g.sessionIds.includes(id))
-      if (owner) {
-        setGroups((prev) =>
-          prev.map((g) =>
-            g.id === owner.id ? { ...g, sessionIds: g.sessionIds.filter((sid) => sid !== id) } : g,
-          ),
-        )
-      }
+      // Closing the view never changes group membership: in the
+      // single-session view a group holds more sessions than are shown, so
+      // "close" hides this one and leaves it in its group (performDelete
+      // still removes a deleted session from its group).
       // Both state updates are derived from the fresh openIds snapshot
       // inside a single updater, avoiding the fragile cross-updater
       // side-effect pattern. The setFocusedId call is issued from
@@ -1789,7 +1775,7 @@ export function App() {
         return next
       })
     },
-    [cleanupSideChat, setGroups],
+    [cleanupSideChat],
   )
 
   /** Deactivate a group: close every open panel that belongs to it WITHOUT
@@ -1980,6 +1966,16 @@ export function App() {
   }, [openIds, groups])
   // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync (same pattern as openIdsRef etc.)
   activeGroupIdRef.current = activeGroupId
+
+  // Remember which member each group last showed, so activating the group
+  // (sidebar header, strip chip) returns to it instead of the first member.
+  // The updater returns `prev` when nothing changes, which useUiState treats
+  // as a no-op (no re-render, no server write).
+  const shownSessionId = openIds.length === 1 ? openIds[0] : null
+  useEffect(() => {
+    if (!shownSessionId || !activeGroupId) return
+    setGroups((prev) => rememberActiveSession(prev, activeGroupId, shownSessionId))
+  }, [shownSessionId, activeGroupId, setGroups])
 
   /** Validate a group name. Returns `{ ok: true, name }` (trimmed) on
    *  success or `{ ok: false, error }` with a user-facing message on
@@ -2472,13 +2468,14 @@ export function App() {
     [sessions, performDelete, toast, swapSession, tRuntime],
   )
 
-  /** Activate a group: replace main-area panels with the group's sessions. */
+  /** Activate a group: show the member it last showed (or its first live
+   *  member) in the main area. */
   const handleActivateGroup = useCallback(
     (groupId: string) => {
       const group = groups.find((g) => g.id === groupId)
       if (!group) return
-      const sessionSet = new Set(sessions.map((s) => s.id))
-      const valid = group.sessionIds.filter((id) => sessionSet.has(id)).slice(0, maxOpen)
+      const shown = groupActivationTarget(group, sessions.map((s) => s.id))
+      const valid = shown ? [shown] : []
       if (valid.length === 0) return
       setOpenIds(valid)
       setFocusedId(valid[0])
@@ -2513,7 +2510,7 @@ export function App() {
         }
       }
     },
-    [groups, sessions, maxOpen, setLastSeenTurn],
+    [groups, sessions, setLastSeenTurn],
   )
 
   /** Resume a dormant session. Handles the resuming-set bookkeeping,
@@ -2820,6 +2817,16 @@ export function App() {
     () => resolvedOpenIds.map((id) => sessions.find((s) => s.id === id)).filter((s): s is SessionInfo => !!s),
     [resolvedOpenIds, sessions],
   )
+  const resolvedOpenIdSet = useMemo(() => new Set(resolvedOpenIds), [resolvedOpenIds])
+
+  /** Titlebar session tabs: the live members of the shown session's group in
+   *  group order, or the open view itself when it is ungrouped / empty. */
+  const titlebarSessions = useMemo(() => {
+    const group = activeGroupId ? groups.find((g) => g.id === activeGroupId) : undefined
+    if (!group) return openSessions
+    const byId = new Map(sessions.map((s) => [s.id, s]))
+    return group.sessionIds.map((id) => byId.get(id)).filter((s): s is SessionInfo => !!s)
+  }, [activeGroupId, groups, sessions, openSessions])
 
   /** Sessions whose PanelSlot must render: the open view first, then cached
    *  (hidden) ids. Open ids first keeps the visible panels' DOM order — and
@@ -5479,22 +5486,25 @@ export function App() {
               />
             )
           })()}
-          {/* Open-panel tabs in the custom titlebar (desktop win/darwin).
-              Mirror openSessions — click focuses, × closes, + opens the
-              create menu (New session… / New Session (Default) / New group…).
-              Sits AFTER the left chrome cluster (☰ / sidebar / profile) so
-              the drag spacer below cannot shove those buttons to the right. */}
+          {/* Session tabs in the custom titlebar (desktop win/darwin): the
+              members of the shown session's group (just the shown session
+              when it is ungrouped) — click switches, × closes the view, +
+              opens the create menu (New session… / New Session (Default) /
+              New group…). Sits AFTER the left chrome cluster (☰ / sidebar /
+              profile) so the drag spacer below cannot shove those buttons to
+              the right. */}
           {hostCaps.customTitlebar && (
             <DesktopTitlebarTabs
-              sessions={openSessions}
+              sessions={titlebarSessions}
               focusedId={focusedId}
               onSelect={(id) => void handleSelect(id)}
               onClose={closeSession}
+              closableIds={resolvedOpenIdSet}
               onNewSession={openNewSessionDialog}
               onNewDefaultSession={handleCreateDefaultSession}
               onCreateGroup={handleCreateGroup}
               askPrompt={stripDialogs.askPrompt}
-              maxOpen={maxOpen}
+              maxOpen={maxGroupSize}
               resumingIds={resuming}
             />
           )}

@@ -13,6 +13,7 @@ import { IconTerminal } from '../icons/ToolIcons'
 import { OPEN_PATH_APP_LABELS, type OpenPathTarget } from '../../../shared/open-path'
 import type { SessionGroup, SessionInfo } from '../../types'
 import { sessionTitleOrFallback } from '../../utils/session-title'
+import { groupSizeLabel } from '../../utils/group-active'
 import { worktreeDeleteWarning } from './worktree-delete-warning'
 import { permanentDeleteMenuItem, type SessionDeleteHandler } from '../session-delete-menu'
 import {
@@ -238,7 +239,7 @@ export function SessionContextMenu({
           label: t('menu.moveToGroup'),
           icon: <IconLayers size={14} />,
           children: availableGroups.map((g) => ({
-            label: `${g.name} (${g.sessionIds.length}/${maxGroupSize})`,
+            label: `${g.name} (${groupSizeLabel(g.sessionIds.length, maxGroupSize)})`,
             onClick: () => onAddToGroup(anchor.id, g.id),
           })),
         })

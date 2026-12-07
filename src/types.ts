@@ -77,17 +77,18 @@ export interface ResumableSession {
   canRetryResume?: boolean
 }
 
-/** A name collection of sessions for quick group switching. Each session
- *  belongs to at most one group (exclusive membership). Sessions not in any
- *  group are "ungrouped" and appear in a separate sidebar section. Each
- *  group holds at most `maxOpen` sessions. Order of sessionIds determines
- *  activation priority (first MAX_OPEN are opened). */
+/** A named collection of sessions for quick switching. Each session belongs
+ *  to at most one group (exclusive membership). Sessions not in any group are
+ *  "ungrouped" and appear in a separate sidebar section. A group has no
+ *  capacity limit and the main area shows ONE session at a time; order of
+ *  sessionIds is the sidebar / tab order. */
 export interface SessionGroup {
   id: string
   name: string
   sessionIds: string[]
-  /** Remembered column ratios when the group was last active. */
-  panelRatios?: Record<string, number>
+  /** The member shown when the group is activated — the one last viewed.
+   *  Absent or stale (not a member) means the first live member. */
+  activeSessionId?: string
 }
 
 /** Discriminated union for sidebar section rendering. */

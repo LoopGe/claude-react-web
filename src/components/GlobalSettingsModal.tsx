@@ -30,7 +30,6 @@ import { useExitPresence, usePresenceValue } from '../hooks/useExitPresence'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
-import { Segmented } from './Segmented'
 import { DaemonSection } from './settings/DaemonSection'
 import { Overlay } from './Overlay'
 import { McpToolsList } from './McpToolsList'
@@ -414,13 +413,11 @@ export function GlobalSettingsModal({
                 <ServerTab
                   maxUploadBytes={maxUploadBytes}
                   historyCap={historyCap}
-                  maxGroupPanels={maxGroupPanels}
                   workingStuckMs={workingStuckMs}
                   allowSensitivePathEdits={allowSensitivePathEdits}
                   steering={steering}
                   onMaxUploadBytesChange={setMaxUploadBytes}
                   onHistoryCapChange={setHistoryCap}
-                  onMaxGroupPanelsChange={setMaxGroupPanels}
                   onWorkingStuckMsChange={setWorkingStuckMs}
                   onAllowSensitivePathEditsChange={setAllowSensitivePathEdits}
                   onSteeringChange={setSteering}
@@ -561,20 +558,18 @@ const MB = 1024 * 1024
 const MIN_MS = 60 * 1000
 
 function ServerTab({
-  maxUploadBytes, historyCap, maxGroupPanels, workingStuckMs, allowSensitivePathEdits,
+  maxUploadBytes, historyCap, workingStuckMs, allowSensitivePathEdits,
   steering,
-  onMaxUploadBytesChange, onHistoryCapChange, onMaxGroupPanelsChange,
+  onMaxUploadBytesChange, onHistoryCapChange,
   onWorkingStuckMsChange, onAllowSensitivePathEditsChange, onSteeringChange,
 }: {
   maxUploadBytes: number
   historyCap: number
-  maxGroupPanels: number
   workingStuckMs: number
   allowSensitivePathEdits: boolean
   steering: boolean
   onMaxUploadBytesChange: (v: number) => void
   onHistoryCapChange: (v: number) => void
-  onMaxGroupPanelsChange: (v: number) => void
   onWorkingStuckMsChange: (v: number) => void
   onAllowSensitivePathEditsChange: (v: boolean) => void
   onSteeringChange: (v: boolean) => void
@@ -630,17 +625,10 @@ function ServerTab({
             onChange={(min) => onWorkingStuckMsChange(min * MIN_MS)}
           />
         </SettingsRow>
-        <SettingsRow
-          title={t('global.server.panelsTitle')}
-          hint={t('global.server.panelsHint')}
-        >
-          <Segmented
-            ariaLabel={t('global.server.panelsAria')}
-            value={maxGroupPanels}
-            options={[2, 3, 4, 5]}
-            onChange={onMaxGroupPanelsChange}
-          />
-        </SettingsRow>
+        {/* No "Max group panels" row: the main area shows one session at a
+            time and groups are unbounded, so `maxGroupPanels` has no effect.
+            The loaded value still round-trips on Save so an older build
+            reading the same config.json keeps its setting. */}
       </section>
 
       <section className="settings-group">

@@ -35,6 +35,7 @@ import { ONE_M_CONTEXT_BETA } from '../../constants/contextSteps'
 import { NEW_SESSION_AUTO_COMPACT_WINDOW_KEY } from '../../constants/recentKeys'
 import { clamp } from '../../utils/clamp'
 import { groupNameIssue } from '../../utils/group-name'
+import { groupSizeLabel } from '../../utils/group-active'
 
 /** The form seeds its state (group pre-target, cwd, model, …) on MOUNT and
  *  does not reset on an `open` rising edge. A host that keeps the component
@@ -339,7 +340,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
         return {
           key: g.id,
           label: g.name,
-          sub: `${g.sessionIds.length}/${maxGroupSize}${full ? ' — full, will stay ungrouped' : ''}`,
+          sub: `${groupSizeLabel(g.sessionIds.length, maxGroupSize)}${full ? ' — full, will stay ungrouped' : ''}`,
           selected: groupId === g.id,
           onSelect: () => {
             setGroupId(g.id)
@@ -749,7 +750,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                   newGroupName
                     ? 'new group'
                     : activeGroup
-                      ? `${activeGroup.sessionIds.length}/${maxGroupSize}${
+                      ? `${groupSizeLabel(activeGroup.sessionIds.length, maxGroupSize)}${
                           activeGroup.sessionIds.length >= maxGroupSize ? ' — full, will stay ungrouped' : ''
                         }`
                       : undefined

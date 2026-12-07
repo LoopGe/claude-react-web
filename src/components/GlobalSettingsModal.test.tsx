@@ -102,12 +102,12 @@ describe('GlobalSettingsModal Server tab', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Server' })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Server' }))
     // Content is gated on the /config/full fetch — wait for a Server-only control.
-    await waitFor(() => expect(screen.getByRole('radiogroup', { name: 'Max group panels' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByLabelText('History cap')).toBeTruthy())
   }
 
   const save = () => fireEvent.click(screen.getByText('Save'))
 
-  it('renders human units, the segmented panel picker, and switch states from config', async () => {
+  it('renders human units and switch states from config, with no group-panels picker', async () => {
     await openServerTab({
       maxUploadBytes: 30 * 1024 * 1024,
       historyCap: 1000,
@@ -125,8 +125,8 @@ describe('GlobalSettingsModal Server tab', () => {
     expect((screen.getByLabelText('Working-stuck timeout, in minutes') as HTMLInputElement).value).toBe('60')
     expect(screen.getByText('min')).toBeTruthy()
 
-    // Max group panels is a segmented picker; the configured value is active.
-    expect(screen.getByRole('radio', { name: '4' }).getAttribute('aria-checked')).toBe('true')
+    // Single-session view: the group-panels picker is gone.
+    expect(screen.queryByRole('radiogroup', { name: 'Max group panels' })).toBeNull()
 
     // The one switch that stays on this tab reflects its loaded value. The
     // display-defaults switches now live on the Appearance tab (covered by
@@ -188,7 +188,7 @@ describe('GlobalSettingsModal Server tab', () => {
     expect(input.value).toBe('500')
   })
 
-  it('persists a segmented panel choice and a switch flip', async () => {
+  it('persists a switch flip and round-trips the unused maxGroupPanels value', async () => {
     await openServerTab({
       maxGroupPanels: 3,
       showPinnedUserMessage: true,
@@ -196,13 +196,12 @@ describe('GlobalSettingsModal Server tab', () => {
       allowSensitivePathEdits: false,
     })
 
-    fireEvent.click(screen.getByRole('radio', { name: '5' }))
     fireEvent.click(screen.getByRole('switch', { name: 'Allow editing sensitive paths in auto-approve modes' }))
 
     save()
     await waitFor(() => expect(api.put).toHaveBeenCalled())
     expect(vi.mocked(api.put)).toHaveBeenCalledWith('/config', expect.objectContaining({
-      maxGroupPanels: 5,
+      maxGroupPanels: 3,
       allowSensitivePathEdits: true,
     }))
   })
@@ -357,7 +356,7 @@ describe('GlobalSettingsModal Appearance tab', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Server' })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Server' }))
     // Prove the tab actually mounted before asserting absence.
-    await waitFor(() => expect(screen.getByRole('radiogroup', { name: 'Max group panels' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByLabelText('History cap')).toBeTruthy())
 
     // Moved, not duplicated — every relocated control, not a sample.
     for (const name of MOVED_SWITCHES) {

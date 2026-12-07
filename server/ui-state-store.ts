@@ -22,7 +22,9 @@ export interface StoredSessionGroup {
   id: string
   name: string
   sessionIds: string[]
-  panelRatios?: Record<string, number>
+  /** The member the group shows when activated (single-session view).
+   *  Always one of `sessionIds`; absent means "the first member". */
+  activeSessionId?: string
 }
 
 export interface UiState {
@@ -48,8 +50,11 @@ function coerceUiState(raw: unknown): UiState {
         if (typeof go.id === 'string' && typeof go.name === 'string' && Array.isArray(go.sessionIds)) {
           const sessionIds = go.sessionIds.filter((s): s is string => typeof s === 'string')
           const entry: StoredSessionGroup = { id: go.id, name: go.name, sessionIds }
-          if (go.panelRatios && typeof go.panelRatios === 'object' && !Array.isArray(go.panelRatios)) {
-            entry.panelRatios = go.panelRatios as Record<string, number>
+          // A stale pointer (member removed) is dropped rather than kept:
+          // readers fall back to the first member. The pre-single-view
+          // `panelRatios` field is discarded here (no reader remains).
+          if (typeof go.activeSessionId === 'string' && sessionIds.includes(go.activeSessionId)) {
+            entry.activeSessionId = go.activeSessionId
           }
           groups.push(entry)
         }
@@ -112,7 +117,7 @@ export class UiStateStore {
    *  debounced flush. Callers use functional updaters on the frontend;
    *  the backend receives the full merged object. */
   update(next: UiState): void {
-    this.state = next
+    this.state = coerceUiState(next)
     this.schedule()
   }
 

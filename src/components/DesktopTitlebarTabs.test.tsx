@@ -216,3 +216,25 @@ describe('DesktopTitlebarTabs status dots', () => {
     expect(document.querySelectorAll('.titlebar-tab .session-status-dot')).toHaveLength(0)
   })
 })
+
+describe('DesktopTitlebarTabs closableIds', () => {
+  it('renders × only on the tabs listed as closable (the shown session)', () => {
+    const a = makeSession({ id: 'a', title: 'Alpha' })
+    const b = makeSession({ id: 'b', title: 'Beta' })
+    render(
+      <DesktopTitlebarTabs
+        sessions={[a, b]}
+        focusedId="a"
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+        closableIds={new Set(['a'])}
+        onNewSession={vi.fn()}
+        onCreateGroup={vi.fn()}
+        askPrompt={vi.fn()}
+        maxOpen={Number.POSITIVE_INFINITY}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Close Alpha' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Close Beta' })).toBeNull()
+  })
+})
