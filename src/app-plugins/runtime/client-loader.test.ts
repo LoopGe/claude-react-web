@@ -169,7 +169,14 @@ describe('ClientPluginRuntimeLoader', () => {
           activate(host: PluginClientHostApi) {
             host.effect(() => effectCleanup)
             markStarted?.()
-            return new Promise<() => void>((resolve) => (release = () => resolve(returned)))
+            return new Promise<() => void>((resolve) => {
+              release = () => {
+                // Lands after the deactivate's own panel unregister ran; only
+                // the race lane's final unregister can clear it.
+                host.registerPanel('git', () => {})
+                resolve(returned)
+              }
+            })
           },
           deactivate,
         },
@@ -184,5 +191,71 @@ describe('ClientPluginRuntimeLoader', () => {
     expect(effectCleanup).toHaveBeenCalledTimes(1)
     expect(returned).toHaveBeenCalledTimes(1)
     expect(loader.isActive('p')).toBe(false)
+    // The race lane ends with the panel unregister too, despite the entry
+    // having been deleted by the deactivate that landed mid-activation.
+    expect(pluginPanelRegistry.get('p', 'git')).toBeNull()
+  })
+
+  it('keeps the panels of a re-enable that lands while the old teardown is still running', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const mounts: Array<() => void> = []
+    let activation = 0
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      teardownTimeoutMs: 10,
+      importBundle: async () => ({
+        default: {
+          activate(host: PluginClientHostApi) {
+            activation += 1
+            const mount = () => {}
+            mounts.push(mount)
+            host.registerPanel('git', mount)
+            if (activation === 1) return () => new Promise<void>(() => {})
+          },
+        },
+      }),
+    })
+    await loader.activate({ id: 'p', version: '1' })
+    const oldTeardown = loader.deactivate('p')
+    await loader.activate({ id: 'p', version: '1' })
+    await oldTeardown
+    expect(pluginPanelRegistry.get('p', 'git')).toBe(mounts[1])
+    await loader.deactivate('p')
+    expect(pluginPanelRegistry.get('p', 'git')).toBeNull()
+    warn.mockRestore()
+  })
+
+  it('keeps a newer activation when a stale activation fails during rollback', async () => {
+    let failFirst: (() => void) | undefined
+    let markStarted: (() => void) | undefined
+    const started = new Promise<void>((resolve) => (markStarted = resolve))
+    let activation = 0
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      importBundle: async () => ({
+        default: {
+          activate: (host: PluginClientHostApi) => {
+            activation += 1
+            if (activation === 1) {
+              markStarted?.()
+              return new Promise<void>((_, reject) => {
+                failFirst = () => reject(new Error('boom'))
+              })
+            }
+            host.registerPanel('git', () => {})
+          },
+        },
+      }),
+    })
+    const stale = loader.activate({ id: 'p', version: '1' })
+    await started
+    await loader.deactivate('p')
+    await loader.activate({ id: 'p', version: '1' })
+    failFirst?.()
+    await expect(stale).rejects.toThrow('boom')
+    // The failed attempt must not delete the newer activation or its panels.
+    expect(loader.isActive('p')).toBe(true)
+    expect(pluginPanelRegistry.get('p', 'git')).not.toBeNull()
+    await loader.deactivate('p')
   })
 })

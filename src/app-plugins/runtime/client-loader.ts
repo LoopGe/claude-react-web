@@ -110,6 +110,9 @@ export class ClientPluginRuntimeLoader {
       // Teardown race: disable/uninstall landed while activate() was running.
       if (this.shuttingDown || this.entries.get(info.id) !== entry) {
         await this.teardownRuntime(info.id, runtime, 'activation-race')
+        // Panels last; skip while a newer activation owns the id — it may have
+        // registered its own panels during the wait above.
+        if (this.entries.get(info.id) === undefined) pluginPanelRegistry.unregisterPlugin(info.id)
         return runtime
       }
       entry.runtime = runtime
@@ -121,8 +124,12 @@ export class ClientPluginRuntimeLoader {
       await activating
     } catch (err) {
       await this.runPhase(info.id, 'activation-failure', 'effect rollback', () => scope.dispose())
-      this.entries.delete(info.id)
-      pluginPanelRegistry.unregisterPlugin(info.id)
+      // Only clean up when this attempt still owns the id: a deactivate +
+      // re-enable that interleaved during the bounded rollback owns it now.
+      if (this.entries.get(info.id) === entry) {
+        this.entries.delete(info.id)
+        pluginPanelRegistry.unregisterPlugin(info.id)
+      }
       throw err
     } finally {
       entry.activating = null
@@ -140,8 +147,10 @@ export class ClientPluginRuntimeLoader {
     }
     this.entries.delete(id)
     if (entry.runtime) await this.teardownRuntime(id, entry.runtime, reason)
-    // Panels go last so the plugin's own cleanup can still touch its DOM.
-    pluginPanelRegistry.unregisterPlugin(id)
+    // Panels go last so the plugin's own cleanup can still touch its DOM; skip
+    // while a newer activation owns the id — a re-enable that landed during the
+    // teardown lane must keep the panels it registered.
+    if (this.entries.get(id) === undefined) pluginPanelRegistry.unregisterPlugin(id)
   }
 
   async shutdown(): Promise<void> {
