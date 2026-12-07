@@ -240,3 +240,4 @@ independent and resolves the panel's percentage cap against the parent.
   numbered-view wrap toggle adds a height-change source this animation covers.
 - [animation-speed-off](2026-11-09-animation-speed-off.md) — the motion gate the
   hook respects.
+- 部分被[单会话视图与侧边活动面板](../architecture/2026-12-07-single-session-group-with-side-panel.md)取代：宽屏下资源预览由侧边面板 dock 承载，本记录的高度动画只在窄屏的 ResourceModal 中生效。

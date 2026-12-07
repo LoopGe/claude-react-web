@@ -139,3 +139,7 @@ spill 定位符的第二条 user 消息），复杂度同终端，不是"加个�
   落定为空后 Enter 直接发送（钉住直通）。
 - live 探针：persona × guidance 合成（spawn 差分对照）+ resume 重注入（引文
   从未进入对话，排除历史回声）。
+
+## Related
+
+部分被[单会话视图与侧边活动面板](../architecture/2026-12-07-single-session-group-with-side-panel.md)取代：宽屏下 mention 点击的预览宿主改为侧边面板 dock，窄屏仍是 ResourceModal。

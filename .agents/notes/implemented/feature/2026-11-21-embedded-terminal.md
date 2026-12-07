@@ -237,3 +237,7 @@ SSH 服务、无 sudo）、运行中 sleep 409 blame、vim alternate screen + Es
 composer 按钮 spawn 出现/退出消失。**Node 20**（v20.20.2）：node-pty ConPTY 往返
 通过、built bundle 启动并终端往返通过。**Electron 33.4.11**（node 20.18.3）：
 node-pty 往返通过、桌面 UI（IPC host）终端 spawn + 命令往返通过。
+
+## Related
+
+部分被[单会话视图与侧边活动面板](../architecture/2026-12-07-single-session-group-with-side-panel.md)取代：宽屏下终端不再是 per-panel overlay，而是侧边面板的下格。

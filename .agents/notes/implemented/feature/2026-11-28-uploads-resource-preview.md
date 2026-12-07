@@ -114,3 +114,7 @@ eye→tab routing (address-exact), focus-not-duplicate on re-click, and both
 disable gates; the `pdf-preview` browser spec drives the real flow (manager
 eye → `.resource-modal` viewer pixels, over-cap refusal with zero content
 fetches).
+
+## Related
+
+部分被[单会话视图与侧边活动面板](../architecture/2026-12-07-single-session-group-with-side-panel.md)取代：宽屏下上传预览打开在侧边面板 dock，上传管理器随之关闭。
