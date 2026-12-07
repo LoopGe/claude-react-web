@@ -35,6 +35,7 @@ import { ONE_M_CONTEXT_BETA } from '../../constants/contextSteps'
 import { NEW_SESSION_AUTO_COMPACT_WINDOW_KEY } from '../../constants/recentKeys'
 import { clamp } from '../../utils/clamp'
 import { groupNameIssue } from '../../utils/group-name'
+import { groupSizeLabel } from '../../utils/group-active'
 
 /** The form seeds its state (group pre-target, cwd, model, …) on MOUNT and
  *  does not reset on an `open` rising edge. A host that keeps the component
@@ -342,7 +343,10 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
           label: g.name,
           sub: full
             ? t('newSession.groupFull', { count: g.sessionIds.length, max: maxGroupSize })
-            : t('newSession.groupCapacity', { count: g.sessionIds.length, max: maxGroupSize }),
+            : Number.isFinite(maxGroupSize)
+              ? t('newSession.groupCapacity', { count: g.sessionIds.length, max: maxGroupSize })
+              // Unbounded groups (single-session view): the count alone.
+              : groupSizeLabel(g.sessionIds.length, maxGroupSize),
           selected: groupId === g.id,
           onSelect: () => {
             setGroupId(g.id)
@@ -771,10 +775,12 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                             count: activeGroup.sessionIds.length,
                             max: maxGroupSize,
                           })
-                        : t('newSession.groupCapacity', {
-                            count: activeGroup.sessionIds.length,
-                            max: maxGroupSize,
-                          })
+                        : Number.isFinite(maxGroupSize)
+                          ? t('newSession.groupCapacity', {
+                              count: activeGroup.sessionIds.length,
+                              max: maxGroupSize,
+                            })
+                          : groupSizeLabel(activeGroup.sessionIds.length, maxGroupSize)
                       : undefined
                 }
                 placeholder={t('newSession.none')}
