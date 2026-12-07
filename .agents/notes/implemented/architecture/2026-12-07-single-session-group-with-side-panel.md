@@ -28,7 +28,7 @@ Status: implemented
 - **Tab 模型复用资源窗格**：`shared/resource-address.ts` 的 `crw-resource://` 地址与 `src/resources/tab-store.ts`（`(kind, address)` 身份、按会话持久化）。页面是 `crw-resource://page/<kind>`（`overview` 固定，用 `ensureLeading` 插到最前；`git` / `files` / `tasks` / `search` / `settings`），与 file / diff / task / subagent / upload 资源 Tab 同条。store 的 `expanded` 作为"揭示请求"：每次 `open()` 置位，dock 打开后清零。
 - **宿主切换**：`SidePanelDockContext`（App 根部）为真时 `ResourceModal` 不渲染，窄屏它仍是宿主。上传管理器在 dock 模式下"查看"后自动关闭，避免预览被模态挡住。dock 补上模态头部的 Download 与"在系统浏览器打开"。
 - **dock 自己渲染的页**：概览（环境、上下文、Todo、运行中、最近一轮改动、引用文件、已打开预览；读数在 `src/side-panel/overview-data.ts`）与文件（懒加载树，后端 `GET /sessions/:id/fs/list`，见 `server/workspace-list.ts`：只列名字 / 类型 / 大小，≤2000 项，`.git` 隐藏，git 忽略项标记，`..` / 绝对路径 400、realpath 逃出 cwd 403；收到 `git-snapshot` 帧刷新）。
-- **Chat 拥有、dock 承载的页**（`src/side-panel/page-slots.ts`）：Git（git-panel 插件面板）、任务、搜索、设置，以及终端下格。dock 只渲染空槽，**可见的** Chat 用 `createPortal` 把原有组件放进去，组件、数据、深链不变。`useAppOverlays({ routeToDock })` 把设置 / 任务 / 搜索 / 终端的所有打开入口改到 dock，并关掉当时开着的浮层；worktree 仍是浮层。终端以 `<TerminalOverlay docked>` 渲染裸面板，槽在隐藏时保持挂载，Esc 在面板根部截住，不触发应用级中断。
+- **Chat 拥有、dock 承载的页**（`src/side-panel/page-slots.ts`）：Git（git-panel 插件面板）、任务、搜索、设置，以及终端下格。dock 只渲染空槽，**可见的** Chat 用 `createPortal` 把原有组件放进去，组件、数据、深链不变。`useAppOverlays({ routeToDock })` 把设置 / 任务 / 搜索 / 终端的所有打开入口改到 dock，并关掉当时开着的浮层。worktree 视图在 Git 页里：agent 处于隔离 worktree 时 Git 页显示 `Repository | Worktree` 分段，Worktree 段渲染 `WorktreeChanges docked`（无浮层的裸面板）。终端以 `<TerminalOverlay docked>` 渲染裸面板，槽在隐藏时保持挂载，Esc 在面板根部截住，不触发应用级中断。
 - **子代理 / 工作流**：子代理卡片与工作栏 swarm 弹层打开 `subagent` Tab；工作流卡片按 toolUseId 找到任务记录后打开 `task` Tab，找不到仍走浮层。活动栏任务图标显示在飞计数。
 - **侧聊**：宽屏下新建的侧聊打开在 Side chat 页（Chat 拥有的页，由可见的 `ChatPanel` portal `SideChatDrawer docked`）。docked 头部显示来源会话而不是返回箭头，提供"隐藏"（离开该页，线程保留）与"删除"；没有侧聊时该页提供新建入口。窄屏仍是抽屉。
 - **动效**：面板滑入 / 滑出（退出由 `useExitPresence` 保留渲染）、页面与 Tab 切换淡入上移、终端下格升起、在飞徽标弹出、悬停与选中态渐变；全部使用共享 motion token，Off 预设与系统减少动态都会停掉。docked 的 `SettingsPanel` 不做高度补间（没有浮层上限可量）。
@@ -55,14 +55,13 @@ Status: implemented
 
 - 得到：组可放任意数量 session；对话与 Git、文件、设置、任务、搜索、终端、子代理可以并排看；资源 Tab、页面 Tab 共用一套身份与持久化规则；`App.tsx` 删掉了列宽和面板互换。
 - 放弃：不能同屏对比两个会话；组内 cwd 不同时文件树 / Git 不跨会话共享，切会话时面板整体切换。
+- 会话设置只留会话级子页。审计结果：`appearance`（本会话覆盖，可"继承全局"）、`diagnostics`（按 sessionId）、`skills`（本会话策略）、`usage`、`tools`、`mcp`、`plugins`、`hooks`、`context`、`general` 都是会话级，留在侧栏设置页；`agents`（全应用共用的定义库）与 `performance`（服务器级指标，组件不带 sessionId）移到 `GlobalSettingsModal`（Extensions / System 组）。没有深链指向这两页（`SettingsTabName` 不含它们）。
 - 页面切走后，portal 进来的设置 / 任务 / 搜索面板会卸载，不再保留浮层模式下的 keep-alive 状态。切换显示的会话会重挂终端主体，内容由服务端快照重新播种。
 - Git 入口收敛到侧栏 Git 页：git-panel 的 `headerChips` 已从清单删除，会话头部不再有 Git chip；窄屏没有侧栏，因此没有 Git UI（`PluginHeaderChipSlot` 的挂载点保留给第三方插件）。
-- Worktree 的头部指示也全部移除（隔离徽标与可点击的 agent-worktree chip，组件一并删除）。`WorktreeChanges` 浮层与 `ChatPanel → Chat` 的数据链、App 的 `handleOpenWorktree` 都保留，但暂时没有任何入口；将来加新入口时直接接上即可。
+- Worktree 的头部指示也全部移除（隔离徽标与可点击的 agent-worktree chip，组件一并删除）。`WorktreeChanges` 浮层与 `ChatPanel → Chat` 的数据链、App 的 `handleOpenWorktree` 都保留。宽屏的入口是 Git 页的 Worktree 分段；窄屏的浮层暂时没有入口。
 - 部分取代：[嵌入式终端](../feature/2026-11-21-embedded-terminal.md)的"per-panel overlay"落点（宽屏改为侧栏下格）、[文件引用](../feature/2026-11-23-file-reference.md)的"点击 → ResourceModal"（宽屏改为 dock）、[ResourceModal 高度动画](../feature/2026-11-24-resource-modal-height-animation.md)与[上传资源预览](../feature/2026-11-28-uploads-resource-preview.md)的宽屏宿主。窄屏下这些记录仍成立。
 
 ## Deferred
 
 - **休眠会话读文件内容。** live 读文件走 `NativeSession.readFile` 的完整 `decidePermission('Read')`（规则、hooks、模式、可能弹授权卡），另有工具 profile 与 memory 额外根。主机侧另写一份容易与之分叉而绕过拒绝规则。现状：休眠会话的文件页可浏览，点开文件显示"读取失败"，恢复会话后可读。要做应先把 Read 判定抽成 live / dormant 共用的纯函数。
-- Git 页的 Worktree 分段：`WorktreeChanges` 自带浮层，需先拆出无浮层版本。
-- 设置 12 个子页中全局项（如 appearance、diagnostics、performance）是否该移到 `GlobalSettingsModal`，未审计。
 - 浏览器 E2E：`file-reference` / `pdf-preview` / `preview-polish` 已改为断言 `.side-panel`，但尚未运行；三档宽度截图未做。

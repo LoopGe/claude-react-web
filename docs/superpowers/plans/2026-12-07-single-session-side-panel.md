@@ -159,7 +159,7 @@ P2 和 P3 互不依赖，可以并行。
 ## P2 弹窗迁入面板
 
 > **执行记录（P2 已做）：** 采用"Chat 拥有、dock 承载"：dock 为 `settings` / `tasks` / `search` 页渲染一个空槽（`src/side-panel/page-slots.ts`），**可见的** Chat 用 `createPortal` 把原有的 `SettingsPanel` / `TasksPanel` / `SessionSearchPanel` 放进去——组件、数据、深链（`settingsTabRequest`）都不变，只换宿主；窄屏仍走原浮层。`useAppOverlays` 新增 `routeToDock`：宽屏下这三类打开请求改为打开页 Tab，并关掉当时开着的浮层；`worktree`（P3 并入 Git 页）和 `terminal`（P4 停靠区）暂留在联合里，所以联合本身还没删。活动栏加了任务 / 搜索 / 设置图标，任务图标带在飞计数徽标。面板内的关闭按钮关闭对应页 Tab。
-> - 与原计划的偏差：没有把 `SettingsPanel` 拆成与容器无关的 body（portal 让它原样可用）；12 个子页里全局项的审计未做（仍是待定项）；页面切走后面板会卸载，不再保留浮层模式下的 keep-alive 状态。
+> - 与原计划的偏差：没有把 `SettingsPanel` 拆成与容器无关的 body（portal 让它原样可用）；12 个子页里全局项的审计当时未做（P5 完成，见 P5 记录）；页面切走后面板会卸载，不再保留浮层模式下的 keep-alive 状态。
 
 ### T2.1 设置页
 
@@ -193,7 +193,7 @@ P2 和 P3 互不依赖，可以并行。
 ## P3 Git 与文件
 
 > **执行记录（P3 已做，`af45f8bf`）：**
-> - T3.1/T3.2：**没有新增插件位置 `session.side`**。宿主在宽屏下把 git-panel 的面板直接挂进 dock 的 Git 页（与 P2 同一 portal 机制，`PluginPanelHost` + 相同 services），header chip 打开的也是这个页。插件契约、schema、SDK 都不用动；第三方插件面板仍是浮层，等有第二个需要侧栏的插件再定契约。Worktree 分段未做：`WorktreeChanges` 自带浮层，嵌入要先拆出无浮层版本，暂留浮层。
+> - T3.1/T3.2：**没有新增插件位置 `session.side`**。宿主在宽屏下把 git-panel 的面板直接挂进 dock 的 Git 页（与 P2 同一 portal 机制，`PluginPanelHost` + 相同 services），header chip 当时也打开这个页（之后 `ceb65617` 删掉了 Git / worktree 头部 chip，入口只剩活动栏 Git 图标）。插件契约、schema、SDK 都不用动；第三方插件面板仍是浮层，等有第二个需要侧栏的插件再定契约。Worktree 分段当时未做，P5 补上（`WorktreeChanges docked`，见 P5 记录）。
 > - T3.3/T3.6：`GET /sessions/:id/fs/list`（`server/workspace-list.ts`，有单测：目录优先、隐藏 `.git`、`..` / 绝对路径 400、指向 cwd 外的符号链接 403、不存在 404、git 忽略项标记）+ Files 页（懒加载树、复用 composer 文件搜索、点文件开预览 Tab）。
 > - T3.5 **取消**：`git-snapshot` 帧对任何带 cwd 的 live 会话都会在变更类工具结果后推送（非仓库目录也推，`isRepo:false`），Files 页订阅它即可刷新，不需要新的 `fs-changed` 帧。
 > - T3.4 **暂缓**：live 会话的读文件走 `NativeSession.readFile`，里面是完整的 `decidePermission('Read')`——权限规则、hooks、模式，必要时还会弹授权卡；另有工具 profile 与 memory 额外根。休眠会话没有可弹卡的会话，在主机侧另写一份等价判定容易与 live 结果分叉，属于本记录列为最高风险的那一类。现状：休眠会话的 Files 页能浏览，点开文件显示已有的"读取失败"帧，恢复会话后可读。要做的话应先把 Read 判定抽成 live / dormant 共用的纯函数，再接路由。
@@ -252,6 +252,12 @@ P2 和 P3 互不依赖，可以并行。
 
 ## P4 终端、响应式、收尾
 
+> **执行记录（P4 已做，`67252368`、`6a2a5c32`、`9812bd0d`、`25b678ad`）：**
+> - T4.1：终端是侧栏下格（不是 Tab），可拖高，开合与高度全局存储；活动栏开关、`Ctrl+\``、命令面板、composer 按钮都改到这里。下格在隐藏时保持挂载，xterm 不丢；面板内 Esc 留给 PTY，不触发应用级中断。
+> - T4.2：≥1280px 并排；768–1280px 面板浮在对话上作抽屉；<768px 保留浮层、`ResourceModal` 与抽屉。三档截图**未做**（内存不足）。
+> - T4.3 与计划的偏差：沿用已有的槽位快捷键，`Mod+1..3` 改为显示当前组第 N 个会话（已显示则聚焦 composer）；新增 `Mod+Alt+B` 开合面板。`Ctrl+Tab` 组内切换、`Mod+Shift+E` / `G` 没有做。
+> - T4.4：文档更新、决策记录转 implemented、被部分取代的记录加交叉链接。`fs-changed`（T3.5 已取消）与 `session.side`（T3.1 未做）没有对应文档。
+
 ### T4.1 终端停靠区
 
 **文件：** `src/components/terminal/TerminalOverlay.tsx`（改为停靠容器）、新增 `src/side-panel/TerminalDock.tsx`、`src/app/terminal-shortcut.ts`、`src/app/useAppOverlays.ts`
@@ -292,8 +298,10 @@ P2 和 P3 互不依赖，可以并行。
 > - 删除单面板下不再触发的 `animatePanels` FLIP 及其调用点、`handleReorderInGroup` 的 `animate` 选项、`openAtSlot` 的 `swapped` 标记（`fea1ef35`）。
 > - 动效：面板滑入 / 滑出、页面与 Tab 切换、终端下格、在飞徽标、悬停 / 选中态（`fea1ef35`）。
 > - 侧聊进侧边栏：Side chat 页 + `SideChatDrawer docked`，头部按并排场景重做（来源会话、隐藏、删除），空页提供新建（`3feca9cc`）。
+> - Git 页 Worktree 分段：agent 处于隔离 worktree 时 Git 页显示 `Repository | Worktree`，Worktree 段渲染 `WorktreeChanges docked`（`6f07953d`）。
+> - 设置子页审计：`agents`（全应用定义库）与 `performance`（服务器级指标）移到 `GlobalSettingsModal`；其余 10 个子页都按会话生效，留在侧栏设置页。
 >
-> **未做：** 休眠会话读文件内容（需先抽出 live / dormant 共用的 Read 判定）、Git 页的 Worktree 分段、设置子页的全局项审计、浏览器 E2E 与三档截图（内存不足）。
+> **未做：** 休眠会话读文件内容（需先抽出 live / dormant 共用的 Read 判定）、浏览器 E2E 与三档截图（内存不足）。
 
 ---
 
