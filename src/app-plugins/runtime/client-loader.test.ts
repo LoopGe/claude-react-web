@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ClientPluginRuntimeLoader } from './client-loader'
 import { pluginPanelRegistry } from '../panel-registry'
+import type { PluginClientHostApi } from '../plugin-api'
 
 function bundleFetch(code = 'export default { activate() {} }'): typeof fetch {
   return (async () => new Response(code, { status: 200, headers: { 'Content-Type': 'text/javascript' } })) as typeof fetch
@@ -57,17 +58,101 @@ describe('ClientPluginRuntimeLoader', () => {
 
   it('calls deactivate() once and forgets the runtime', async () => {
     const deactivate = vi.fn()
+    const effectCleanup = vi.fn()
+    const returned = vi.fn()
     const loader = new ClientPluginRuntimeLoader({
       fetcher: bundleFetch(),
-      importBundle: async () => ({ default: { activate() {}, deactivate } }),
+      importBundle: async () => ({
+        default: {
+          activate(host: PluginClientHostApi) {
+            host.effect(() => effectCleanup)
+            return returned
+          },
+          deactivate,
+        },
+      }),
     })
     await loader.activate({ id: 'p', version: '1' })
     pluginPanelRegistry.register('p', 'git', () => {})
     await loader.deactivate('p')
     await loader.deactivate('p')
     expect(deactivate).toHaveBeenCalledTimes(1)
+    expect(effectCleanup).toHaveBeenCalledTimes(1)
+    expect(returned).toHaveBeenCalledTimes(1)
     expect(loader.isActive('p')).toBe(false)
     expect(pluginPanelRegistry.get('p', 'git')).toBeNull()
+  })
+
+  it('runs signal abort, the returned teardown, module deactivate and effects in order', async () => {
+    const events: string[] = []
+    const panelLiveAtCleanup: boolean[] = []
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      importBundle: async () => ({
+        default: {
+          activate(host: PluginClientHostApi) {
+            host.registerPanel('git', () => {})
+            host.signal.addEventListener('abort', () => events.push('abort'))
+            host.effect(() => () => {
+              panelLiveAtCleanup.push(pluginPanelRegistry.get('p', 'git') !== null)
+              events.push('effect')
+            })
+            return () => {
+              events.push('returned')
+            }
+          },
+          deactivate() { events.push('module') },
+        },
+      }),
+    })
+    await loader.activate({ id: 'p', version: '1' })
+    await loader.deactivate('p')
+    expect(events).toEqual(['abort', 'returned', 'module', 'effect'])
+    // Panels unregister last, so plugin cleanup can still touch its own DOM.
+    expect(panelLiveAtCleanup).toEqual([true])
+    expect(pluginPanelRegistry.get('p', 'git')).toBeNull()
+  })
+
+  it('rolls back effects when activate throws', async () => {
+    const events: string[] = []
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      importBundle: async () => ({
+        default: {
+          activate(host: PluginClientHostApi) {
+            host.effect(() => () => {
+              events.push('rollback')
+            })
+            throw new Error('boom')
+          },
+        },
+      }),
+    })
+    await expect(loader.activate({ id: 'p', version: '1' })).rejects.toThrow('boom')
+    expect(events).toEqual(['rollback'])
+    expect(loader.isActive('p')).toBe(false)
+  })
+
+  it('ignores a non-function activate return', async () => {
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      importBundle: async () => ({ default: { activate: () => 42 } }),
+    })
+    await loader.activate({ id: 'p', version: '1' })
+    await expect(loader.deactivate('p')).resolves.toBeUndefined()
+  })
+
+  it('bounds a hanging teardown hook and still deactivates', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      teardownTimeoutMs: 10,
+      importBundle: async () => ({ default: { activate: () => () => new Promise<void>(() => {}) } }),
+    })
+    await loader.activate({ id: 'p', version: '1' })
+    await expect(loader.deactivate('p')).resolves.toBeUndefined()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('timed out after 10 ms'))
+    warn.mockRestore()
   })
 
   it('tears down a runtime whose activate() finished after a deactivate landed', async () => {
@@ -75,13 +160,16 @@ describe('ClientPluginRuntimeLoader', () => {
     let markStarted: (() => void) | undefined
     const started = new Promise<void>((resolve) => (markStarted = resolve))
     const deactivate = vi.fn()
+    const effectCleanup = vi.fn()
+    const returned = vi.fn()
     const loader = new ClientPluginRuntimeLoader({
       fetcher: bundleFetch(),
       importBundle: async () => ({
         default: {
-          activate: () => {
+          activate(host: PluginClientHostApi) {
+            host.effect(() => effectCleanup)
             markStarted?.()
-            return new Promise<void>((resolve) => (release = resolve))
+            return new Promise<() => void>((resolve) => (release = () => resolve(returned)))
           },
           deactivate,
         },
@@ -93,6 +181,8 @@ describe('ClientPluginRuntimeLoader', () => {
     release?.()
     await pending
     expect(deactivate).toHaveBeenCalledTimes(1)
+    expect(effectCleanup).toHaveBeenCalledTimes(1)
+    expect(returned).toHaveBeenCalledTimes(1)
     expect(loader.isActive('p')).toBe(false)
   })
 })

@@ -3,13 +3,18 @@
 //
 // Isolation: the bundle runs in the app's own realm, i.e. it is trusted code
 // (trust model B). What this loader adds is lifecycle discipline: one runtime
-// per pluginId, concurrent activate() dedupe, a failed activation leaving no
-// half-live runtime behind, and `deactivate()` on disable/uninstall. UI
-// surfaces are additionally wrapped in PluginSurfaceBoundary so a render
-// crash only kills that plugin's surface.
+// per pluginId, one effect scope per activation, concurrent activate() dedupe,
+// a failed activation leaving no half-live runtime behind, and a bounded
+// teardown lane on disable/uninstall that runs the hook activate() returns,
+// the module's `deactivate()`, and the scope's effects. UI surfaces are
+// additionally wrapped in PluginSurfaceBoundary so a render crash only kills
+// that plugin's surface.
 
+import { EffectScope, type PluginDisposable } from '../../../shared/app-plugins/effect-scope.js'
 import { createPluginHostApi, type PluginClientHostApi } from '../plugin-api'
 import { pluginPanelRegistry } from '../panel-registry'
+
+export const CLIENT_TEARDOWN_TIMEOUT_MS = 5_000
 
 export interface ClientBundleInfo {
   id: string
@@ -18,6 +23,8 @@ export interface ClientBundleInfo {
 
 export interface PluginClientRuntime {
   deactivate?(): void | Promise<void>
+  teardown?(): void | Promise<void>
+  scope: EffectScope
 }
 
 interface ModuleShape {
@@ -32,7 +39,9 @@ export interface ClientLoaderOptions {
   fetcher?: typeof fetch
   /** Test seam; production uses a blob-URL dynamic import. */
   importBundle?: (url: string) => Promise<unknown>
-  hostApi?: (info: ClientBundleInfo) => PluginClientHostApi
+  hostApi?: (info: ClientBundleInfo, scope: EffectScope) => PluginClientHostApi
+  /** Bounds each teardown phase (test seam). Defaults to CLIENT_TEARDOWN_TIMEOUT_MS. */
+  teardownTimeoutMs?: number
 }
 
 interface Entry {
@@ -73,6 +82,9 @@ export class ClientPluginRuntimeLoader {
       return
     }
     const entry: Entry = { runtime: null, activating: null }
+    const scope = new EffectScope({
+      onWarn: (message) => console.warn(`[plugin:${info.id}] ${message}`),
+    })
     const activating = (async () => {
       const baseUrl = this.opts.baseUrl ?? ''
       const fetcher = this.opts.fetcher ?? fetch
@@ -85,17 +97,19 @@ export class ClientPluginRuntimeLoader {
       if (!candidate || typeof candidate.activate !== 'function') {
         throw new Error(`client bundle for ${info.id} has no activate() export`)
       }
+      const hostApi = (this.opts.hostApi ?? ((i, s) => createPluginHostApi(i.id, i.version, { scope: s })))(info, scope)
+      const returned: unknown = await candidate.activate(hostApi)
       const runtime: PluginClientRuntime = {
         deactivate:
           typeof mod.default?.deactivate === 'function'
             ? (mod.default.deactivate as () => void | Promise<void>).bind(mod.default)
             : undefined,
+        teardown: typeof returned === 'function' ? (returned as PluginDisposable) : undefined,
+        scope,
       }
-      const hostApi = (this.opts.hostApi ?? ((i) => createPluginHostApi(i.id, i.version)))(info)
-      await candidate.activate(hostApi)
       // Teardown race: disable/uninstall landed while activate() was running.
       if (this.shuttingDown || this.entries.get(info.id) !== entry) {
-        await runtime.deactivate?.()
+        await this.teardownRuntime(info.id, runtime, 'activation-race')
         return runtime
       }
       entry.runtime = runtime
@@ -106,6 +120,7 @@ export class ClientPluginRuntimeLoader {
     try {
       await activating
     } catch (err) {
+      await this.runPhase(info.id, 'activation-failure', 'effect rollback', () => scope.dispose())
       this.entries.delete(info.id)
       pluginPanelRegistry.unregisterPlugin(info.id)
       throw err
@@ -114,7 +129,7 @@ export class ClientPluginRuntimeLoader {
     }
   }
 
-  /** Idempotent; a throwing deactivate() is logged and swallowed. */
+  /** Idempotent; every teardown phase is bounded, and a failing phase is logged and swallowed. */
   async deactivate(id: string, reason = 'disable'): Promise<void> {
     const entry = this.entries.get(id)
     if (!entry) {
@@ -124,13 +139,9 @@ export class ClientPluginRuntimeLoader {
       return
     }
     this.entries.delete(id)
+    if (entry.runtime) await this.teardownRuntime(id, entry.runtime, reason)
+    // Panels go last so the plugin's own cleanup can still touch its DOM.
     pluginPanelRegistry.unregisterPlugin(id)
-    if (!entry.runtime?.deactivate) return
-    try {
-      await entry.runtime.deactivate()
-    } catch (err) {
-      console.warn(`[plugin:${id}] client deactivate (${reason}) failed: ${(err as Error).message}`)
-    }
   }
 
   async shutdown(): Promise<void> {
@@ -138,4 +149,45 @@ export class ClientPluginRuntimeLoader {
     const ids = [...this.entries.keys()]
     for (const id of ids) await this.deactivate(id, 'shutdown')
   }
+
+  private async teardownRuntime(id: string, runtime: PluginClientRuntime, reason: string): Promise<void> {
+    runtime.scope.abort()
+    await this.runPhase(id, reason, 'teardown hook', () => runtime.teardown?.())
+    await this.runPhase(id, reason, 'module deactivate', () => runtime.deactivate?.())
+    await this.runPhase(id, reason, 'effect cleanup', () => runtime.scope.dispose())
+  }
+
+  private async runPhase(
+    id: string,
+    reason: string,
+    label: string,
+    work: () => void | Promise<void>,
+  ): Promise<void> {
+    const timeoutMs = this.opts.teardownTimeoutMs ?? CLIENT_TEARDOWN_TIMEOUT_MS
+    try {
+      await withTimeout(Promise.resolve().then(work), timeoutMs)
+    } catch (err) {
+      console.warn(`[plugin:${id}] client ${label} (${reason}) failed: ${errorMessage(err)}`)
+    }
+  }
+}
+
+function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs)
+    work.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
 }

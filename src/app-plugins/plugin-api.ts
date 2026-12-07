@@ -1,17 +1,19 @@
 // The host API handed to a runtime-v2 client bundle's `activate(hostApi)`.
 //
 // Phase 1 keeps this hand-written and deliberately small: commands, a
-// namespaced logger, and plugin identity. Everything that needs a server-side
-// capability still goes through a plugin command, so the server's
-// PermissionChecker remains the single gate. Phase 5 extracts this into the
-// `plugin-api` runtime package; until then, treat this file as the contract.
+// namespaced logger, plugin identity, and the activation's `effect`/`signal`
+// lifetime surface. Everything that needs a server-side capability still goes
+// through a plugin command, so the server's PermissionChecker remains the
+// single gate. Phase 5 extracts this into the `plugin-api` runtime package;
+// until then, treat this file as the contract.
 
 import type { PluginCommandContext } from '../../shared/app-plugins/command-context.js'
 import type { PluginCommandResult } from '../../shared/app-plugins/command-result.js'
+import type { EffectScope, PluginEffectHost } from '../../shared/app-plugins/effect-scope.js'
 import type { PluginPanelMount } from './panel-registry'
 import { pluginPanelRegistry } from './panel-registry'
 
-export interface PluginClientHostApi {
+export interface PluginClientHostApi extends PluginEffectHost {
   readonly pluginId: string
   readonly version: string
   /** Invoke one of this plugin's own server commands. `context` may be
@@ -33,15 +35,18 @@ export interface PluginApiOptions {
 export function createPluginHostApi(
   pluginId: string,
   version: string,
-  opts: PluginApiOptions = {},
+  opts: PluginApiOptions & { scope: EffectScope },
 ): PluginClientHostApi {
   const baseUrl = opts.baseUrl ?? ''
   const fetcher = opts.fetcher ?? fetch
   const log = opts.logger ?? console
+  const { scope } = opts
 
   return {
     pluginId,
     version,
+    signal: scope.signal,
+    effect: (execute, label) => scope.effect(execute, label),
     async executeCommand(commandId, context) {
       const url = `${baseUrl}/api/app-plugins/${encodeURIComponent(pluginId)}/commands/${encodeURIComponent(commandId)}`
       // A v2 client command uses local ids (`run`); accept both that and the

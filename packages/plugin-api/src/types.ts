@@ -396,7 +396,7 @@ export interface PluginPanelMount {
   dispose(): void
 }
 
-export interface PluginClientHostApi {
+export interface PluginClientHostApi extends PluginEffectHost {
   readonly pluginId: string
   readonly version: string
   executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
