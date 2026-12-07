@@ -243,7 +243,7 @@ export function ChatEmptyStateEnv({ mcpServerNames, enabledPlugins, sessionId, r
                     key={name}
                     type="button"
                     className="chat-empty-env-chip"
-                    title={`${name} — click for quick actions`}
+                    title={t('empty.actionsTitle', { name })}
                     onClick={(e) => {
                       // The one-shot status snapshot can be stale (the server
                       // may have been toggled from the SettingsPanel while this

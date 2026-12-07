@@ -397,9 +397,9 @@ export const SessionList = memo(function SessionList({
         renameOpenedRef.current = next
         renameOwnerRef.current = id
       }
-      toast.error(`Couldn't rename session: ${(err as Error).message}`)
+      toast.error(t('sessionList.renameFailed', { message: (err as Error).message }))
     }
-  }, [toast])
+  }, [toast, t])
 
   const cancelRename = useCallback(() => {
     setRenamingId(null)
@@ -449,7 +449,7 @@ export const SessionList = memo(function SessionList({
       setPrefilledCwd(res.cwd)
       setShowDialog(true)
     } catch (err) {
-      toast.error(`Couldn't use that folder: ${(err as Error).message}`)
+      toast.error(t('sessionList.folderFailed', { message: (err as Error).message }))
     }
   }
 
@@ -748,8 +748,10 @@ export const SessionList = memo(function SessionList({
                     tabIndex={0}
                     aria-label={
                       isMobile
-                        ? `${collapsed ? 'Expand' : 'Collapse'} group ${sec.group.name}`
-                        : `Activate group ${sec.group.name}`
+                        ? collapsed
+                          ? t('group.expand', { name: sec.group.name })
+                          : t('group.collapse', { name: sec.group.name })
+                        : t('group.activate', { name: sec.group.name })
                     }
                     {...listeners}
                     aria-controls={groupBodyId}
@@ -793,10 +795,18 @@ export const SessionList = memo(function SessionList({
                         // arrow toggles collapse only.
                         if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
                       }}
-                      title={collapsed ? 'Expand group' : 'Collapse group'}
+                      title={
+                        collapsed
+                          ? t('group.expand', { name: sec.group.name })
+                          : t('group.collapse', { name: sec.group.name })
+                      }
                       aria-expanded={!collapsed}
                       aria-controls={groupBodyId}
-                      aria-label={collapsed ? `Expand group ${sec.group.name}` : `Collapse group ${sec.group.name}`}
+                      aria-label={
+                        collapsed
+                          ? t('group.expand', { name: sec.group.name })
+                          : t('group.collapse', { name: sec.group.name })
+                      }
                     >
                       {collapsed ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                     </button>
@@ -805,7 +815,7 @@ export const SessionList = memo(function SessionList({
                     {collapsed && groupPending > 0 && (
                       <span
                         className="group-header-badge group-header-badge-pending"
-                        aria-label={`${groupPending} pending permission${groupPending === 1 ? '' : 's'}`}
+                        aria-label={t.plural('group.pendingBadge', groupPending)}
                       >
                         {groupPending}
                       </span>
@@ -813,7 +823,7 @@ export const SessionList = memo(function SessionList({
                     {collapsed && groupWaiting > 0 && (
                       <span
                         className="group-header-badge group-header-badge-waiting"
-                        aria-label={`${groupWaiting} waiting for background subagents`}
+                        aria-label={t('group.waitingBadge', { count: groupWaiting })}
                       >
                         {groupWaiting}
                       </span>
@@ -821,7 +831,7 @@ export const SessionList = memo(function SessionList({
                     {collapsed && groupUnread > 0 && (
                       <span
                         className="group-header-badge group-header-badge-unread"
-                        aria-label={`${groupUnread} unread`}
+                        aria-label={t('group.unreadBadge', { count: groupUnread })}
                       >
                         {groupUnread}
                       </span>
@@ -955,6 +965,7 @@ export const SessionList = memo(function SessionList({
               onRename: onRenameGroup,
               onDelete: onDeleteGroup,
               dialogs: { askConfirm, askPrompt },
+              t,
             })}
           />
         )

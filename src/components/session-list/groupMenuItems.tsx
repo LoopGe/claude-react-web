@@ -9,6 +9,7 @@
 
 import { ContextMenuItem } from '../ContextMenu'
 import { IconChevronUp, IconChevronDown, IconPencil, IconPlus, IconTrash } from '../icons/ToolIcons'
+import type { TFunction } from '../../i18n/useT'
 import type { SessionGroup } from '../../types'
 
 /** Dialog hosts the caller provides. Each opens the caller's dialog state;
@@ -53,48 +54,52 @@ export function buildGroupContextMenuItems(opts: {
   onRename: (groupId: string, name: string) => void
   onDelete: GroupDeleteHandler
   dialogs: GroupMenuDialogs
+  t: TFunction<'nav'>
 }): ContextMenuItem[] {
-  const { group, canMoveUp, canMoveDown, maxGroupSize, onMove, onNewSession, onRename, onDelete, dialogs } = opts
+  const { group, canMoveUp, canMoveDown, maxGroupSize, onMove, onNewSession, onRename, onDelete, dialogs, t } = opts
   const full = group.sessionIds.length >= maxGroupSize
   // Deleting a group never deletes its sessions by default — they fall back to
   // the sidebar's Ungrouped section. The opt-in checkbox is the ONE way to
   // take the members with it, so "Delete group" can mean either and the copy
   // says which. Hidden for an empty group (nothing to delete).
   const memberCount = group.sessionIds.length
-  const memberLabel = `${memberCount} session${memberCount === 1 ? '' : 's'}`
+  const memberLabel = `${memberCount} ${t.plural('group.sessionsSuffix', memberCount)}`
   return [
     {
       label: full
-        ? `New session in this group… (full ${group.sessionIds.length}/${maxGroupSize})`
-        : 'New session in this group…',
+        ? t('groupMenu.newSessionFull', {
+            count: group.sessionIds.length,
+            max: maxGroupSize,
+          })
+        : t('groupMenu.newSession'),
       icon: <IconPlus size={14} />,
       disabled: full,
       onClick: () => onNewSession(group.id),
     },
     { label: '' }, // separator (ContextMenu trims/merges)
     {
-      label: 'Move up',
+      label: t('menu.moveUp'),
       icon: <IconChevronUp size={14} />,
       disabled: !canMoveUp,
       onClick: () => onMove(group.id, 'up'),
     },
     {
-      label: 'Move down',
+      label: t('menu.moveDown'),
       icon: <IconChevronDown size={14} />,
       disabled: !canMoveDown,
       onClick: () => onMove(group.id, 'down'),
     },
     { label: '' }, // separator (ContextMenu trims/merges)
     {
-      label: 'Rename group…',
+      label: t('groupMenu.rename'),
       icon: <IconPencil size={14} />,
       onClick: () => {
         dialogs.askPrompt({
-          title: 'Rename group',
-          message: <p>Rename &ldquo;{group.name}&rdquo; to a new name.</p>,
+          title: t('groupMenu.renameTitle'),
+          message: <p>{t('groupMenu.renameMessage', { name: group.name })}</p>,
           defaultValue: group.name,
-          confirmLabel: 'Rename',
-          placeholder: 'Group name',
+          confirmLabel: t('groupMenu.renameConfirm'),
+          placeholder: t('groupMenu.groupName'),
           onConfirm: async (value) => {
             onRename(group.id, value)
           },
@@ -102,23 +107,28 @@ export function buildGroupContextMenuItems(opts: {
       },
     },
     {
-      label: 'Delete group',
+      label: t('groupMenu.delete'),
       icon: <IconTrash size={14} />,
       danger: true,
       onClick: () => {
         dialogs.askConfirm({
-          title: 'Delete group?',
+          title: t('groupMenu.deleteTitle'),
           message: (
             <p>
-              Delete &ldquo;{group.name}&rdquo;?
-              {memberCount > 0
-                ? ` Its ${memberLabel} will move to Ungrouped unless you delete them below.`
-                : ' The group is empty.'}
+              {t('groupMenu.deleteMessage', { name: group.name })}
+              {memberCount > 0 ? (
+                <> {t('groupMenu.deleteHasMembers', { members: memberLabel })}</>
+              ) : (
+                <> {t('groupMenu.deleteEmpty')}</>
+              )}
             </p>
           ),
-          confirmLabel: 'Delete',
+          confirmLabel: t('menu.delete.confirm'),
           destructive: true,
-          checkboxLabel: memberCount > 0 ? `Also delete the ${memberLabel} in this group` : undefined,
+          checkboxLabel:
+            memberCount > 0
+              ? t('groupMenu.alsoDelete', { members: memberLabel })
+              : undefined,
           checkboxDefaultChecked: false,
           onConfirm: async (alsoDeleteSessions) => {
             onDelete(group.id, { alsoDeleteSessions: !!alsoDeleteSessions })

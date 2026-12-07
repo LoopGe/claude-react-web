@@ -36,6 +36,7 @@ import { HoverHint } from './HoverHint'
 import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
 import { api } from '../hooks/useApi'
 import { useToast } from '../hooks/useToast'
+import { useT } from '../i18n/useT'
 import { usePastedImages } from '../hooks/usePastedImages'
 import { usePastedTexts } from '../hooks/usePastedTexts'
 import { usePastedTextEditing } from '../hooks/usePastedTextEditing'
@@ -111,6 +112,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   onClose,
   onCollapse,
 }: Props) {
+  const t = useT('chat')
   const [isExiting, setIsExiting] = useState(false)
   const [isCollapsing, setIsCollapsing] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -193,7 +195,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
     const { text } = composeOutgoing(input, expandPastedText)
     if (sending) return
     if (pastedImages.pending) {
-      toast.info('Images are still processing')
+      toast.info(t('sideChat.imagesProcessing'))
       return
     }
     if (!text && pastedImages.images.length === 0) return
@@ -220,7 +222,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
     } finally {
       setSending(false)
     }
-  }, [input, sending, session.id, session.working, insertUserMessage, ackUserMessage, rollbackUserMessage, pastedImages, expandPastedText, toast])
+  }, [input, sending, session.id, session.working, insertUserMessage, ackUserMessage, rollbackUserMessage, pastedImages, expandPastedText, toast, t])
 
   const handleInterrupt = useCallback(async () => {
     try { await api.post(`/sessions/${session.id}/interrupt`, {}) } catch { /* */ }
@@ -274,7 +276,10 @@ export const SideChatDrawer = memo(function SideChatDrawer({
     >
       <SideChatAutoScroll sessionId={session.id} bodyRef={bodyRef} />
       <div className="side-chat-drawer-header">
-        <HoverHint label={`Back to ${sessionTitleOrFallback(parentSession)}`} side="bottom">
+        <HoverHint
+          label={t('sideChat.backTo', { name: sessionTitleOrFallback(parentSession) })}
+          side="bottom"
+        >
           <button
             type="button"
             className="btn btn-sm side-chat-drawer-back"
@@ -286,14 +291,14 @@ export const SideChatDrawer = memo(function SideChatDrawer({
             </span>
           </button>
         </HoverHint>
-        <span className="side-chat-drawer-title">Side Chat</span>
-        <HoverHint label="Close (delete session)" side="bottom">
+        <span className="side-chat-drawer-title">{t('sideChat.title')}</span>
+        <HoverHint label={t('sideChat.closeDelete')} side="bottom">
           <button
             type="button"
             className="btn btn-icon"
             disabled={isExiting || isCollapsing}
             onClick={() => setIsExiting(true)}
-            aria-label="Close Side Chat"
+            aria-label={t('sideChat.closeAria')}
           >
             <IconX size={14} />
           </button>
@@ -325,10 +330,8 @@ export const SideChatDrawer = memo(function SideChatDrawer({
             // state is the natural place to teach that property before
             // they invest in a long thread.
             <div className="chat-messages-empty-side">
-              <div className="chat-messages-empty-title">Ask a quick question.</div>
-              <div className="chat-messages-empty-hint">
-                This side chat is ephemeral — closing it deletes the conversation.
-              </div>
+              <div className="chat-messages-empty-title">{t('sideChat.emptyTitle')}</div>
+              <div className="chat-messages-empty-hint">{t('sideChat.ephemeralHint')}</div>
             </div>
           )}
         />
@@ -394,9 +397,13 @@ export const SideChatDrawer = memo(function SideChatDrawer({
             editorRef={editorRef}
             value={input}
             onChange={setInput}
-            ariaLabel="Message"
+            ariaLabel={t('sideChat.messageAria')}
             className="side-chat-drawer-input"
-            placeholder={session.terminated ? 'Session ended' : 'Ask something...'}
+            placeholder={
+              session.terminated
+                ? t('sideChat.endedPlaceholder')
+                : t('sideChat.askPlaceholder')
+            }
             disabled={session.terminated || sending}
             onSubmit={() => void handleSend()}
             onPasteImages={(files) => void pastedImages.addImages(files)}
@@ -417,8 +424,8 @@ export const SideChatDrawer = memo(function SideChatDrawer({
               className="btn btn-icon"
               onClick={() => fileInputRef.current?.click()}
               disabled={session.terminated || sending}
-              title="Attach image"
-              aria-label="Attach image"
+              title={t('sideChat.attachImage')}
+              aria-label={t('sideChat.attachImage')}
             >
               <IconPaperclip size={16} />
             </button>
@@ -427,8 +434,20 @@ export const SideChatDrawer = memo(function SideChatDrawer({
               className={`btn btn-icon ${session.working ? 'btn-danger-solid' : 'btn-primary'}`}
               onClick={session.working ? handleInterrupt : handleSend}
               disabled={(!session.working && ((!input.trim() && pastedImages.images.length === 0) || pastedImages.pending)) || sending}
-              title={session.working ? 'Interrupt' : pastedImages.pending ? 'Images are still processing' : 'Send message (Enter)'}
-              aria-label={session.working ? 'Interrupt' : pastedImages.pending ? 'Images are still processing' : 'Send message'}
+              title={
+                session.working
+                  ? t('sideChat.interrupt')
+                  : pastedImages.pending
+                    ? t('sideChat.imagesProcessing')
+                    : t('sideChat.sendHint')
+              }
+              aria-label={
+                session.working
+                  ? t('sideChat.interrupt')
+                  : pastedImages.pending
+                    ? t('sideChat.imagesProcessing')
+                    : t('sideChat.sendAria')
+              }
             >
               {(sending || pastedImages.pending) && !session.working ? (
                 <IconLoader size={16} className="glyph-spin" />

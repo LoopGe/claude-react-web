@@ -13,6 +13,7 @@ import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { useMergedRef } from '../utils/mergedRef'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
+import { useT } from '../i18n/useT'
 import { formatCompactTimestamp } from '../utils/format'
 import type { SessionInfo } from '../types'
 import { formatCombo } from '../utils/format-combo'
@@ -42,11 +43,19 @@ type PaletteSection = 'Commands' | 'Sessions' | 'Messages'
 
 type PaletteFilter = 'all' | 'commands' | 'sessions' | 'messages'
 
-const FILTERS: Array<{ id: PaletteFilter; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'commands', label: 'Commands' },
-  { id: 'sessions', label: 'Conversations' },
-  { id: 'messages', label: 'Messages' },
+type PaletteLabelKey =
+  | 'palette.all'
+  | 'palette.commands'
+  | 'palette.conversations'
+  | 'palette.messages'
+  | 'palette.quickActions'
+  | 'palette.recentConversations'
+
+const FILTERS: Array<{ id: PaletteFilter; labelKey: PaletteLabelKey }> = [
+  { id: 'all', labelKey: 'palette.all' },
+  { id: 'commands', labelKey: 'palette.commands' },
+  { id: 'sessions', labelKey: 'palette.conversations' },
+  { id: 'messages', labelKey: 'palette.messages' },
 ]
 
 export interface PaletteItem {
@@ -84,23 +93,23 @@ function matchesQuery(item: PaletteItem, q: string): boolean {
  *  search result ("Quick actions" only names the curated idle set). */
 const SECTION_META: Record<
   PaletteSection,
-  { idleLabel: string; resultLabel: string; bubble: string; icon: () => ReactNode }
+  { idleLabelKey: PaletteLabelKey; resultLabelKey: PaletteLabelKey; bubble: string; icon: () => ReactNode }
 > = {
   Commands: {
-    idleLabel: 'Quick actions',
-    resultLabel: 'Commands',
+    idleLabelKey: 'palette.quickActions',
+    resultLabelKey: 'palette.commands',
     bubble: '',
     icon: () => <IconCommand size={14} />,
   },
   Sessions: {
-    idleLabel: 'Recent conversations',
-    resultLabel: 'Conversations',
+    idleLabelKey: 'palette.recentConversations',
+    resultLabelKey: 'palette.conversations',
     bubble: ' palette-item-icon-bubble',
     icon: () => <IconMessageCircle size={14} />,
   },
   Messages: {
-    idleLabel: 'Messages',
-    resultLabel: 'Messages',
+    idleLabelKey: 'palette.messages',
+    resultLabelKey: 'palette.messages',
     bubble: ' palette-item-icon-neutral',
     icon: () => <IconQuote size={14} />,
   },
@@ -112,6 +121,7 @@ function activityOf(session: SessionInfo): number {
 }
 
 export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSession, onSelectMessage, pluginCommands }: Props) {
+  const t = useT('nav')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<PaletteFilter>('all')
   const [messageHits, setMessageHits] = useState<MessageSearchHit[]>([])
@@ -241,7 +251,10 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
           id: `message:${hit.id}`,
           section: 'Messages',
           label: messageLabel(hit),
-          hint: hit.matchCount > 1 ? `${hit.matchCount} matches` : '1 match',
+          hint:
+            hit.matchCount > 1
+              ? t('palette.matches', { count: hit.matchCount })
+              : t('palette.oneMatch'),
           detail: hit.snippet,
           timestamp: hit.lastModified,
           action: () => onSelectMessage(hit, trimmedQuery),
@@ -249,7 +262,7 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
       )
     }
     return rows
-  }, [filter, commandItems, sessionItems, messageHits, onSelectMessage, trimmedQuery, q])
+  }, [filter, commandItems, sessionItems, messageHits, onSelectMessage, trimmedQuery, q, t])
 
   // Hover only moves the highlight; arrow keys and the open/query resets also
   // scroll the selected row into view (see useListSelection). Tab is left to
@@ -305,13 +318,13 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
   const showSearchError = messageSearchable && trimmedQuery.length >= 2 && messageSearchError && messageHits.length === 0
   const emptyHint =
     filter === 'messages' && trimmedQuery.length < 2
-      ? 'Type at least 2 characters to search messages'
-      : 'No matches'
+      ? t('palette.typeToSearch')
+      : t('palette.noMatches')
 
   return (
     <Overlay
       variant="palette"
-      ariaLabel="Command palette"
+      ariaLabel={t('palette.aria')}
       open={open}
       onClose={onClose}
       onKeyDown={handleKeyDown}
@@ -327,21 +340,25 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
               ref={inputRef}
               className="palette-input"
               type="text"
-              placeholder="Search commands, conversations, and messages..."
+              placeholder={t('palette.placeholder')}
               value={query}
               onChange={(e) => { setQuery(e.target.value); reset() }}
-              aria-label="Search"
+              aria-label={t('palette.searchAria')}
               aria-autocomplete="list"
               aria-controls="palette-list"
               aria-activedescendant={filtered[activeIndex] ? `palette-item-${activeIndex}` : undefined}
             />
           </div>
-          <button className="icon-btn" type="button" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" type="button" aria-label={t('action.close')} onClick={onClose}>
             <IconX size={16} />
           </button>
         </div>
-        <div className="palette-filters" role="group" aria-label="Filter results">
-          {FILTERS.map(({ id, label }) => (
+        <div
+          className="palette-filters"
+          role="group"
+          aria-label={t('palette.filterAria')}
+        >
+          {FILTERS.map(({ id, labelKey }) => (
             <button
               key={id}
               type="button"
@@ -349,7 +366,7 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
               className={`palette-filter${filter === id ? ' active' : ''}`}
               onClick={() => { setFilter(id); reset() }}
             >
-              {label}
+              {t(labelKey)}
             </button>
           ))}
         </div>
@@ -366,7 +383,7 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
               <div key={item.id}>
                 {showSection && (
                   <div className="palette-section-label">
-                    {idleView ? meta.idleLabel : meta.resultLabel}
+                    {t(idleView ? meta.idleLabelKey : meta.resultLabelKey)}
                   </div>
                 )}
                 <button
@@ -399,8 +416,12 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
               </div>
             )
           })}
-          {showSearching && <div className="palette-empty">Searching messages...</div>}
-          {showSearchError && <div className="palette-empty">Message search failed</div>}
+          {showSearching && (
+            <div className="palette-empty">{t('palette.searchingMessages')}</div>
+          )}
+          {showSearchError && (
+            <div className="palette-empty">{t('palette.messageSearchFailed')}</div>
+          )}
           </div>
         </div>
     </Overlay>

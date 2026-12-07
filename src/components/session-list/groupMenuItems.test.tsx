@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { buildGroupContextMenuItems } from './groupMenuItems'
+import { navT } from '../../test-utils/i18n'
 import type { SessionGroup } from '../../types'
 
 const group: SessionGroup = { id: 'g1', name: 'My Group', sessionIds: ['a', 'b'] }
@@ -41,6 +42,7 @@ function build(overrides?: Partial<Parameters<typeof buildGroupContextMenuItems>
     onDelete: (id, opts) => {
       calls.deleted = { groupId: id, alsoDeleteSessions: !!opts?.alsoDeleteSessions }
     },
+    t: navT,
     dialogs: {
       askPrompt: (cfg) => {
         calls.prompt = cfg

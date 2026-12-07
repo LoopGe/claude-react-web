@@ -13,6 +13,7 @@ import { toolResultTextRuns } from '../../shared/tool-result-text'
 import { createInitialServerMirror } from '../session-store/types'
 import { updateIndexesMirror, drainPendingResults } from '../session-store/index-pipeline'
 import { useMessagePreview, type MessagePreviewTarget } from '../hooks/useMessagePreview'
+import { useT, type TFunction } from '../i18n/useT'
 import type { TranscriptItem } from '../session-store/types'
 import type { SdkMessage } from '../types'
 
@@ -32,8 +33,12 @@ interface Props {
   backLabel?: string
 }
 
-function roleLabel(role: string): string {
-  return role === 'user' ? 'You' : role === 'tool_result' ? 'Tool' : 'Agent'
+function roleLabel(role: string, t: TFunction<'transcript'>): string {
+  return role === 'user'
+    ? t('search.role.you')
+    : role === 'tool_result'
+      ? t('search.role.tool')
+      : t('search.role.agent')
 }
 
 function formatTime(timestamp?: number): string {
@@ -56,9 +61,10 @@ export function SessionSearchPreview({
   toolGroupCards = true,
   autoExpandRunningGroups = true,
   cwd,
-  ariaLabel = 'Search result preview',
-  backLabel = 'Back to results',
+  ariaLabel,
+  backLabel,
 }: Props) {
+  const t = useT('transcript')
   const preview = useMessagePreview(sessionId, target)
   const [sidechainStack, setSidechainStack] = useState<string[]>([])
   const [lastTarget, setLastTarget] = useState(target)
@@ -180,12 +186,17 @@ export function SessionSearchPreview({
     return root
   }, [items, ownerItemIndex, targetInfo])
 
-  const title = target.kind === 'hit' ? `Turn ${target.hit.turnNo}` : 'Message'
+  const title =
+    target.kind === 'hit'
+      ? t('search.turnTitle', { no: target.hit.turnNo })
+      : t('search.messageTitle')
   const subtitle = target.kind === 'hit' ? target.hit.turnPrompt : ''
   const meta =
     target.kind === 'hit'
-      ? [roleLabel(target.hit.role), formatTime(target.hit.timestamp)].filter(Boolean).join(' · ')
-      : 'From the command palette'
+      ? [roleLabel(target.hit.role, t), formatTime(target.hit.timestamp)]
+          .filter(Boolean)
+          .join(' · ')
+      : t('search.fromPalette')
 
   const targetMatchOrdinal = target.kind === 'hit'
     ? target.hit.matchOrdinal ?? 0
@@ -244,7 +255,7 @@ export function SessionSearchPreview({
   const sidechainLabel =
     (sidechainRecord as { label?: string; name?: string } | undefined)?.label ??
     (sidechainRecord as { name?: string } | undefined)?.name ??
-    'Sidechain'
+    t('search.sidechain')
 
   const sidechainSkill = sidechainId ? lifecycle.activeSkills.get(sidechainId) : undefined
   const sidechainSubagent = sidechainId
@@ -294,7 +305,7 @@ export function SessionSearchPreview({
       searchActiveMatchInItem={sidechainTargetItemIndex >= 0 || sidechainTargetItemIndex === -1000 ? sidechainActiveOrdinal : undefined}
       replayReady
       emptyStateContent={
-        <div className="search-preview-state">No sidechain messages in this page</div>
+        <div className="search-preview-state">{t('search.noSidechainMessages')}</div>
       }
     />
   ) : (
@@ -302,12 +313,19 @@ export function SessionSearchPreview({
   )
 
   return (
-    <section className="search-preview" aria-label={ariaLabel}>
+    <section
+      className="search-preview"
+      aria-label={ariaLabel ?? t('search.previewAria')}
+    >
       <header className="search-preview-header">
         <button
           type="button"
           className="search-preview-back"
-          aria-label={sidechainId ? 'Back to preview' : backLabel}
+          aria-label={
+            sidechainId
+              ? t('search.backToPreview')
+              : (backLabel ?? t('search.backToResults'))
+          }
           onClick={sidechainId ? closeSidechain : onBack}
         >
           <IconArrowLeft size={14} />
@@ -315,7 +333,9 @@ export function SessionSearchPreview({
         <div className="search-preview-heading">
           <span className="search-preview-title">{sidechainId ? sidechainLabel : title}</span>
           {sidechainId ? (
-            <span className="search-preview-subtitle">Subagent conversation</span>
+            <span className="search-preview-subtitle">
+              {t('search.subagentConversation')}
+            </span>
           ) : (
             subtitle && <span className="search-preview-subtitle">{subtitle}</span>
           )}
@@ -325,20 +345,20 @@ export function SessionSearchPreview({
 
       <div className="search-preview-body">
         {preview.loading ? (
-          <div className="search-preview-state">Loading…</div>
+          <div className="search-preview-state">{t('search.loadingPreview')}</div>
         ) : preview.error === 'not-found' ? (
-          <div className="search-preview-state">This message is no longer available</div>
+          <div className="search-preview-state">{t('search.notFound')}</div>
         ) : preview.error === 'failed' ? (
           <div className="search-preview-state">
-            Could not load this message{' '}
+            {t('search.loadFailed')}{' '}
             <button type="button" className="search-preview-retry" onClick={preview.retry}>
-              Retry
+              {t('action.retry')}
             </button>
           </div>
         ) : items.length === 0 ? (
-          <div className="search-preview-state">No messages to preview</div>
+          <div className="search-preview-state">{t('search.noMessages')}</div>
         ) : targetItemIndex < 0 ? (
-          <div className="search-preview-state">This message is not shown in the transcript</div>
+          <div className="search-preview-state">{t('search.notShown')}</div>
         ) : (
           <SubagentProvider
             value={{ index: lifecycle.activeSubagents, messages, open: openSidechain }}

@@ -123,3 +123,50 @@ strings, several with shapes the P0 runtime could not express:
   component/i18n suites, and the wizard suites at 74. `npm run typecheck` was
   green when P1 was written and is red at hand-off on two other lines' files
   (`GitCommitRows.test.tsx`, `WorktreeChanges.tsx`).
+
+## Addendum (2026-12-07): chat shell and session list reach zero
+
+The rest of the P1 surface is migrated: `App.tsx` (shortcut descriptions,
+rename/snippet prompts, boot screens, toolbar/sidebar aria, empty state), the
+chat shell (`Chat`, `Composer`, `ChatPanel`, empty-state env, clipboard/message
+menus, discard/rewind/handoff dialogs), the small shell overlays (command
+palette, input history, queued messages, pinned header, side chat) and the
+whole session list (`NewSessionDialog`, resume/search dialogs, project picker,
+group menus, cards, delete warning). 25 files reached 0; the baseline dropped
+**1512 / 141 → 970 / 116**.
+
+Decisions worth carrying forward:
+
+- **Namespace ownership stayed where P1 put it.** `nav` owns the sidebar,
+  session dialogs, the command palette and App shell chrome (`newSession.*`,
+  `strip.*`, `sessionCard.*`, `groupMenu.*`, `projectPicker.*`, `resume.*`,
+  `palette.*`, `shell.*`, `shortcut.*`). `chat` owns composer/panel chips and
+  the chat-surface menus (`composer.*`, `panel.*`, `menu.*`, `discard.*`,
+  `rewind.*`, `sideChat.*`, `pinned.*`, `inputHistory.*`, `queued.*`).
+  Session-history search lives in `transcript.search.*` because it renders
+  transcript content, including the You/Tool/Agent role labels.
+- **Pure builders take a translator.** `buildGroupContextMenuItems(…, t)`,
+  `permanentDeleteMenuItem(session, onDelete, t, ask)` and
+  `worktreeDeleteWarning(session, t)` follow the status/runtime helper
+  convention; tests bind them through `navT` in `src/test-utils/i18n.ts`.
+- **`LOCAL_COMMANDS` stores keys, not prose.** Each command carries
+  `descriptionKey` (`chat.localCommand.*`); `Chat` resolves it when merging the
+  composer picker list, so the Help overlay also receives translated rows.
+- **Shortcut descriptions are keys.** `shortcut.*` feeds both the keyboard
+  dispatcher and the help overlay, so the cheat sheet follows the language
+  without a second copy table.
+- **Gate vocabulary, not looser rules.** `GitHub` and `stderr` joined
+  `NON_TRANSLATABLE`; the model-facing delegation prompt was renamed
+  `delegationInstruction` earlier so `…Message` naming does not classify wire
+  payload as UI copy.
+- **Concurrent side-panel WIP is deliberately excluded from the baseline.**
+  `src/side-panel/OverviewPage.tsx` and `SidePanel.tsx` were created by another
+  line while this batch ran and added 23 hard-coded strings. `--update`
+  absorbed them; they were removed by hand so the ratchet reports them instead
+  of legitimising them. The gate therefore fails on exactly those two files
+  until their owning change migrates or baselines them; every file in this
+  batch is at 0.
+- Tests: 269 session-list, 263 shell/App and 295 Chat/MessageList cases ran
+  green; `npm run typecheck` (six configs) and `eslint` on the touched files
+  are clean. Full-repo lint currently has one external error in
+  `src/side-panel/SidePanel.test.tsx` from the same WIP.

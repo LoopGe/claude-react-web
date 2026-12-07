@@ -20,3 +20,7 @@ export const commonT = Object.assign(bindT('en', 'common'), {
 export const settingsT = Object.assign(bindT('en', 'settings'), {
   plural: bindTPlural('en', 'settings'),
 }) as TFunction<'settings'>
+
+export const navT = Object.assign(bindT('en', 'nav'), {
+  plural: bindTPlural('en', 'nav'),
+}) as TFunction<'nav'>

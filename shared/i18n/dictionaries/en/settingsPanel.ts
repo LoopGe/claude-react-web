@@ -334,6 +334,13 @@ export const en = {
   'panel.usage.plan.enterprise': 'Enterprise',
 
   // ── Hooks tab ──
+  'panel.profile.title': 'Profile',
+  'panel.profile.hint': 'Credentials and model set for this session.',
+  'panel.profile.followGlobal': 'Follow global ({name})',
+  'panel.profile.restartNow': 'Restart now',
+  'panel.profile.applyNextRestart': 'Apply next restart',
+  'panel.profile.switchFailed': "Couldn't switch profile: {message}",
+
   'panel.hooks.category.tool': 'Tool',
   'panel.hooks.category.session': 'Session',
   'panel.hooks.category.agent': 'Agent',

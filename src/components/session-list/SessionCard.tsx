@@ -74,6 +74,7 @@ export const SessionCard = memo(function SessionCard({
   onStartRename,
 }: SessionCardProps) {
   const tStatus = useT('status')
+  const t = useT('nav')
   const renameInputRef = useRef<HTMLInputElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
 
@@ -237,9 +238,11 @@ export const SessionCard = memo(function SessionCard({
                 <span
                   className={`session-item-slot${slotMods}${slotIn ? ' slot-in' : ''}`}
                   aria-label={
-                    (isFocused ? `focused slot ${slotIdx + 1}` : `open slot ${slotIdx + 1}`)
-                    + (pendingCount > 0
-                      ? `, ${pendingCount} request${pendingCount === 1 ? '' : 's'} awaiting your response`
+                    (isFocused
+                      ? t('sessionCard.focusedSlot', { index: slotIdx + 1 })
+                      : t('sessionCard.openSlot', { index: slotIdx + 1 })) +
+                    (pendingCount > 0
+                      ? t.plural('sessionCard.pendingSuffix', pendingCount)
                       : '')
                   }
                 >
@@ -260,7 +263,7 @@ export const SessionCard = memo(function SessionCard({
               pendingCount > 0 && (
                 <span
                   className="session-item-perm-badge"
-                  aria-label={`${pendingCount} request${pendingCount === 1 ? '' : 's'} awaiting your response`}
+                  aria-label={t.plural('sessionCard.pendingAria', pendingCount)}
                 >
                   {pendingCount > 9 ? '9+' : pendingCount}
                 </span>

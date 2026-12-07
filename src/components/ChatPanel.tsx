@@ -507,6 +507,7 @@ export const ChatPanel = memo(function ChatPanel({
   const tRuntime = useT('runtime')
   const tStatus = useT('status')
   const tCommon = useT('common')
+  const t = useT('chat')
   // Options for the model picker. We only start fetching when the user
   // opens the picker — no need to ping /sessions/:id/models + /config for
   // every panel that happens to be open. The hook keeps recents from
@@ -761,11 +762,14 @@ export const ChatPanel = memo(function ChatPanel({
   // effective setting — Auto (model decides) unless the user pinned Off or a
   // token budget.
   const thinkingVisible = session.thinkingSupported !== false
-  const thinkingLabel = session.thinking == null || session.thinking.type === 'adaptive'
-    ? 'auto'
-    : session.thinking.type === 'disabled'
-      ? 'off'
-      : `${Math.round((session.thinking.budgetTokens ?? 0) / 1024)}k`
+  const thinkingLabel =
+    session.thinking == null || session.thinking.type === 'adaptive'
+      ? t('panel.thinking.auto')
+      : session.thinking.type === 'disabled'
+        ? t('panel.thinking.off')
+        : t('panel.thinking.budget', {
+            value: Math.round((session.thinking.budgetTokens ?? 0) / 1024),
+          })
   const THINKING_BUDGETS = [4096, 8192, 16384, 32768] as const
   // Effort chip gating from the model's reported capability (three-state):
   //   undefined → capability unknown → offer all 5 (fallback, chip visible)
@@ -820,7 +824,7 @@ export const ChatPanel = memo(function ChatPanel({
           off. */}
       {session.planMode === true && (
         <HoverHint
-          label="Planning — tools are not restricted. Click × to leave plan mode."
+          label={t('panel.plan.hint')}
           side="top"
         >
           <span className="chat-panel-plan-badge-wrap" onMouseDown={(e) => e.stopPropagation()}>
@@ -828,10 +832,10 @@ export const ChatPanel = memo(function ChatPanel({
               type="button"
               className="btn chat-panel-plan-badge"
               disabled={chipsDisabled}
-              aria-label="Planning — click to leave plan mode"
+              aria-label={t('panel.plan.aria')}
               onClick={() => commitPlanMode(false)}
             >
-              Planning
+              {t('panel.plan.label')}
               <span aria-hidden className="chat-panel-plan-badge-x">×</span>
             </button>
           </span>
@@ -880,8 +884,12 @@ export const ChatPanel = memo(function ChatPanel({
         <HoverHint
           label={
             fastCooldown
-              ? 'Fast mode: rate-limited (cooldown) · resumes automatically'
-              : `Fast mode: ${fastOn ? 'on' : 'off'} · Opus-only · faster output, premium pricing · click to toggle`
+              ? t('panel.fast.cooldown')
+              : t('panel.fast.hint', {
+                  state: fastOn
+                    ? t('panel.fast.stateOn')
+                    : t('panel.fast.stateOff'),
+                })
           }
           side="top"
         >
@@ -890,7 +898,14 @@ export const ChatPanel = memo(function ChatPanel({
             className={`btn btn-icon chat-panel-fast-badge${fastOn ? ' fast-on' : ''}${fastCooldown ? ' fast-cooldown' : ''}`}
             disabled={chipsDisabled || fastCooldown}
             aria-pressed={fastOn}
-            aria-label={`Fast mode: ${fastState} · click to toggle`}
+            aria-label={t('panel.fast.aria', {
+              state:
+                fastState === 'cooldown'
+                  ? t('panel.fast.cooldownState')
+                  : fastState === 'on'
+                    ? t('panel.fast.stateOn')
+                    : t('panel.fast.stateOff'),
+            })}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -909,7 +924,7 @@ export const ChatPanel = memo(function ChatPanel({
           defaulting to 'high'. */}
       {effortVisible && (
         <HoverHint
-          label={`Effort: ${effortLevel} · controls reasoning depth & token spend · click to change`}
+          label={t('panel.effort.hint', { level: effortLevel })}
           side="top"
         >
           <button
@@ -919,7 +934,7 @@ export const ChatPanel = memo(function ChatPanel({
             disabled={chipsDisabled}
             aria-haspopup="menu"
             aria-expanded={!!effortMenu}
-            aria-label={`Effort: ${effortLevel} · click to change`}
+            aria-label={t('panel.effort.aria', { level: effortLevel })}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -941,8 +956,8 @@ export const ChatPanel = memo(function ChatPanel({
         <HoverHint
           label={
             session.agent
-              ? `Persona: ${session.agent} · its prompt, model and tool limits drive the main thread · click to change`
-              : 'Persona: none · run the main thread as a custom agent · click to pick'
+              ? t('panel.persona.hint', { name: session.agent })
+              : t('panel.persona.noneHint')
           }
           side="top"
         >
@@ -953,7 +968,9 @@ export const ChatPanel = memo(function ChatPanel({
             disabled={chipsDisabled}
             aria-haspopup="menu"
             aria-expanded={!!personaMenu}
-            aria-label={`Persona: ${session.agent ?? 'none'} · click to change`}
+            aria-label={t('panel.persona.aria', {
+              name: session.agent ?? t('panel.persona.noneOption'),
+            })}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -963,7 +980,9 @@ export const ChatPanel = memo(function ChatPanel({
             }}
           >
             <IconMask size={13} aria-hidden />
-            <span className="chat-panel-persona-label"><span>{session.agent ?? 'persona'}</span></span>
+            <span className="chat-panel-persona-label">
+              <span>{session.agent ?? t('panel.persona.placeholder')}</span>
+            </span>
           </button>
         </HoverHint>
       )}
@@ -974,7 +993,11 @@ export const ChatPanel = memo(function ChatPanel({
           The chip label shows the effective setting. */}
       {thinkingVisible && (
         <HoverHint
-          label={`Thinking: ${thinkingLabel}${currentDisplay === 'omitted' ? ' · reasoning hidden' : ''} · extended reasoning budget · click to change`}
+          label={
+            currentDisplay === 'omitted'
+              ? t('panel.thinking.hintHidden', { label: thinkingLabel })
+              : t('panel.thinking.hint', { label: thinkingLabel })
+          }
           side="top"
         >
           <button
@@ -984,7 +1007,11 @@ export const ChatPanel = memo(function ChatPanel({
             disabled={chipsDisabled}
             aria-haspopup="menu"
             aria-expanded={!!thinkingMenu}
-            aria-label={`Thinking: ${thinkingLabel}${currentDisplay === 'omitted' ? ' · reasoning hidden' : ''} · click to change`}
+            aria-label={
+              currentDisplay === 'omitted'
+                ? t('panel.thinking.ariaHidden', { label: thinkingLabel })
+                : t('panel.thinking.aria', { label: thinkingLabel })
+            }
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -1017,6 +1044,7 @@ export const ChatPanel = memo(function ChatPanel({
     personaVisible,
     refreshAgentDefs,
     session,
+    t,
     tCommon,
     thinkingLabel,
     thinkingMenu,
@@ -1054,7 +1082,9 @@ export const ChatPanel = memo(function ChatPanel({
           drag announcements); positioned by .dnd-drop-pill in dnd.css. */}
       {dropHint && (
         <div className="dnd-drop-pill" aria-hidden>
-          {dropHint === 'swap' ? 'Release to swap panels' : 'Release to replace this panel'}
+          {dropHint === 'swap'
+            ? t('panel.drop.swap')
+            : t('panel.drop.replace')}
         </div>
       )}
       <div
@@ -1070,20 +1100,24 @@ export const ChatPanel = memo(function ChatPanel({
         {...(isMobile ? {} : pointerOnlyListeners(panelDrag.listeners))}
       >
         <div className="chat-panel-header-row1">
-        <HoverHint label={`Slot ${slot} · Ctrl/Cmd+${slot} to focus`} side="bottom" align="start">
+        <HoverHint
+          label={t('panel.slot.hint', { slot })}
+          side="bottom"
+          align="start"
+        >
           <span
             className={`chat-panel-slot ${focused ? 'focused' : ''} ${showSlotHints ? 'key-hint' : ''}`}
-            aria-label={`slot ${slot}`}
+            aria-label={t('panel.slot.aria', { slot })}
           >
             {slot}
           </span>
         </HoverHint>
         {hasUnread && !focused && (
-          <HoverHint label="New turn completed while this panel wasn't focused" side="bottom" align="start">
+          <HoverHint label={t('panel.unread.hint')} side="bottom" align="start">
             <span
               className="chat-panel-unread"
               role="img"
-              aria-label="unread"
+              aria-label={t('panel.unread.aria')}
             />
           </HoverHint>
         )}
@@ -1103,8 +1137,10 @@ export const ChatPanel = memo(function ChatPanel({
           <HoverHint
             label={
               modelSwitchLabel !== null
-                ? `Model: switching to ${modelSwitchLabel}…`
-                : `Model: ${session.model ?? 'default'} · click to change`
+                ? t('panel.model.switchHint', { model: modelSwitchLabel })
+                : t('panel.model.hint', {
+                    model: session.model ?? t('panel.model.default'),
+                  })
             }
             side="bottom"
             align="end"
@@ -1121,8 +1157,10 @@ export const ChatPanel = memo(function ChatPanel({
               aria-busy={modelSwitching}
               aria-label={
                 modelSwitchLabel !== null
-                  ? `Model: switching to ${modelSwitchLabel}`
-                  : `Model: ${session.model ?? 'default'} · click to change`
+                  ? t('panel.model.switchAria', { model: modelSwitchLabel })
+                  : t('panel.model.aria', {
+                      model: session.model ?? t('panel.model.default'),
+                    })
               }
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
@@ -1175,7 +1213,7 @@ export const ChatPanel = memo(function ChatPanel({
               onClose={() => setPersonaMenu(null)}
               items={[
                 {
-                  label: 'none',
+                  label: t('panel.persona.noneOption'),
                   icon: session.agent ? ' ' : <IconCheck size={14} />,
                   onClick: () => commitAgent(null),
                 },
@@ -1216,17 +1254,17 @@ export const ChatPanel = memo(function ChatPanel({
               onClose={() => setThinkingMenu(null)}
               items={[
                 {
-                  label: 'auto',
+                  label: t('panel.thinking.auto'),
                   icon: session.thinking == null || session.thinking.type === 'adaptive' ? <IconCheck size={14} /> : ' ',
                   onClick: () => { setThinkingMenu(null); commitThinking(preserveDisplay({ type: 'adaptive' })) },
                 },
                 {
-                  label: 'off',
+                  label: t('panel.thinking.off'),
                   icon: session.thinking?.type === 'disabled' ? <IconCheck size={14} /> : ' ',
                   onClick: () => { setThinkingMenu(null); commitThinking({ type: 'disabled' }) },
                 },
                 ...THINKING_BUDGETS.map((n) => ({
-                  label: `${Math.round(n / 1024)}k tokens`,
+                  label: t('panel.thinking.tokens', { value: Math.round(n / 1024) }),
                   icon: session.thinking?.type === 'enabled' && session.thinking.budgetTokens === n
                     ? <IconCheck size={14} />
                     : ' ',
@@ -1240,12 +1278,12 @@ export const ChatPanel = memo(function ChatPanel({
                 ...(session.thinking?.type !== 'disabled' && reasoningSwitchable ? [
                   {},
                   {
-                    label: 'reasoning: default',
+                    label: t('panel.thinking.reasoningDefault'),
                     icon: currentDisplay === undefined ? <IconCheck size={14} /> : ' ',
                     onClick: () => { setThinkingMenu(null); if (currentDisplay !== undefined) commitThinking(withoutDisplay(session.thinking ?? { type: 'adaptive' }), { clearDisplay: true }) },
                   },
                   {
-                    label: 'reasoning: summarized',
+                    label: t('panel.thinking.reasoningSummarized'),
                     icon: currentDisplay === 'summarized' ? <IconCheck size={14} /> : ' ',
                     onClick: () => { setThinkingMenu(null); commitThinking(withDisplay(session.thinking ?? { type: 'adaptive' }, 'summarized')) },
                   },
@@ -1255,12 +1293,12 @@ export const ChatPanel = memo(function ChatPanel({
                     // non-first-party providers / experimental betas off /
                     // Claude 3 — the error surfaces via the commit path's
                     // toast and the display stays as it was.
-                    label: 'reasoning: highlights',
+                    label: t('panel.thinking.reasoningHighlights'),
                     icon: currentDisplay === 'highlights' ? <IconCheck size={14} /> : ' ',
                     onClick: () => { setThinkingMenu(null); commitThinking(withDisplay(session.thinking ?? { type: 'adaptive' }, 'highlights')) },
                   },
                   {
-                    label: 'reasoning: hidden',
+                    label: t('panel.thinking.reasoningHidden'),
                     icon: currentDisplay === 'omitted' ? <IconCheck size={14} /> : ' ',
                     onClick: () => { setThinkingMenu(null); commitThinking(withDisplay(session.thinking ?? { type: 'adaptive' }, 'omitted')) },
                   },
@@ -1450,8 +1488,8 @@ export const ChatPanel = memo(function ChatPanel({
           />
         ) : (
           <div className="empty-state">
-            <h2>Session is dormant</h2>
-            <p>This session is dormant. Resume it to pick up where you left off.</p>
+            <h2>{t('errorCard.dormantTitle')}</h2>
+            <p>{t('panel.dormant.body')}</p>
             {onResume && (
               <button
                 type="button"
@@ -1461,7 +1499,7 @@ export const ChatPanel = memo(function ChatPanel({
                   onResume(session.id)
                 }}
               >
-                Resume session
+                {t('errorCard.resumeSession')}
               </button>
             )}
           </div>

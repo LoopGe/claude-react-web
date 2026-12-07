@@ -3,6 +3,7 @@ import type { ContextMenuItem } from './ContextMenu'
 import { IconTrash } from './icons/ToolIcons'
 import type { SessionInfo } from '../types'
 import { sessionTitleOrFallback } from '../utils/session-title'
+import type { TFunction } from '../i18n/useT'
 import { worktreeDeleteWarning } from './session-list/worktree-delete-warning'
 
 export interface SessionDeleteOptions {
@@ -24,25 +25,26 @@ type AskConfirm = (config: {
 export function permanentDeleteMenuItem(
   session: SessionInfo,
   onDelete: SessionDeleteHandler,
+  t: TFunction<'nav'>,
   onAskConfirm?: AskConfirm,
 ): ContextMenuItem {
   return {
-    label: 'Delete permanently',
+    label: t('deletePermanent.label'),
     icon: <IconTrash size={14} />,
     danger: true,
     onClick: async () => {
       const title = sessionTitleOrFallback(session)
       if (onAskConfirm) {
         onAskConfirm({
-          title: 'Permanently delete session?',
+          title: t('deletePermanent.title'),
           message: (
             <>
-              <p>Permanently delete &ldquo;{title}&rdquo;?</p>
-              <p>This deletes the local session log and all subagent transcripts. This cannot be undone.</p>
-              {await worktreeDeleteWarning(session)}
+              <p>{t('deletePermanent.message', { name: title })}</p>
+              <p>{t('deletePermanent.detail')}</p>
+              {await worktreeDeleteWarning(session, t)}
             </>
           ),
-          confirmLabel: 'Delete permanently',
+          confirmLabel: t('deletePermanent.label'),
           destructive: true,
           onConfirm: () => onDelete(session.id, { deleteTranscript: true }),
         })

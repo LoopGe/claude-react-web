@@ -10,6 +10,7 @@
 import { memo } from 'react'
 import type { TranscriptItem } from '../session-store/types'
 import type { SdkMessage } from '../types'
+import { useT } from '../i18n/useT'
 import { IconClock, IconImage, IconPaperclip } from './icons/ToolIcons'
 
 /** Raw text preview + attachment counts for a queued prompt. Deliberately NO
@@ -31,21 +32,25 @@ export function queuedPreviewOf(msg: SdkMessage): { text: string; images: number
   return { text: texts.join('\n'), images, files }
 }
 
-function plural(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? '' : 's'}`
-}
-
 export const QueuedMessages = memo(function QueuedMessages({ items }: { items: TranscriptItem[] }) {
+  const t = useT('chat')
   if (items.length === 0) return null
   return (
-    <div className="queued-messages" role="status" aria-label={`${items.length} queued message${items.length === 1 ? '' : 's'}`}>
+    <div
+      className="queued-messages"
+      role="status"
+      aria-label={t.plural('queued.count', items.length)}
+    >
       {items.map((item) => {
         const { text, images, files } = queuedPreviewOf(item.msg)
         // Attachment-only prompts get a summary label instead of an empty card;
         // the summary already names the attachments, so badges are omitted.
         const summary = text === ''
-          ? ([images > 0 ? plural(images, 'image') : null, files > 0 ? plural(files, 'file') : null]
-              .filter(Boolean).join(' · ') || 'Message')
+          ? ([
+                images > 0 ? t.plural('queued.images', images) : null,
+                files > 0 ? t.plural('queued.files', files) : null,
+              ]
+              .filter(Boolean).join(' · ') || t('queued.message'))
           : null
         return (
           <div className="queued-msg" key={item.id} title={text || summary || undefined}>
@@ -57,7 +62,7 @@ export const QueuedMessages = memo(function QueuedMessages({ items }: { items: T
             {summary === null && files > 0 && (
               <span className="queued-msg-badge"><IconPaperclip size={12} aria-hidden />{files}</span>
             )}
-            <span className="queued-msg-status">{item.sending ? 'Sending' : 'Queued'}</span>
+            <span className="queued-msg-status">{item.sending ? t('queued.sending') : t('queued.queued')}</span>
           </div>
         )
       })}

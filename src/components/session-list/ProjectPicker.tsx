@@ -13,6 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom'
 import { IconCheck, IconChevronDown, IconChevronUp, IconFolder, IconX } from '../icons/ToolIcons'
 import { SearchField } from '../SearchField'
+import { useT } from '../../i18n/useT'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { useSearchablePicker } from '../../hooks/useSearchablePicker'
 import { FloatingSurfaceProvider } from '../../hooks/useFloatingSurface'
@@ -55,6 +56,7 @@ export function ProjectPicker({
   onForget,
   onBrowse,
 }: ProjectPickerProps) {
+  const t = useT('nav')
   // Directories confirmed gone by /fs/resolve-cwd (404). Recents can point at
   // folders that were moved or deleted since they were remembered.
   const [missingPaths, setMissingPaths] = useState<ReadonlySet<string>>(() => new Set())
@@ -113,7 +115,7 @@ export function ProjectPicker({
     id: id ?? 'project-picker',
     rows: getRows,
     disabled,
-    menuLabel: 'Choose a project',
+    menuLabel: t('projectPicker.menuLabel'),
     listMaxVar: '--project-picker-list-max',
     enterOnButtons: 'native',
     onReset: resetValidation,
@@ -221,14 +223,14 @@ export function ProjectPicker({
         className="project-picker-trigger"
         aria-label={ariaLabel ? (value ? `${ariaLabel}: ${value}` : ariaLabel) : undefined}
         disabled={disabled}
-        title={value || 'Choose a project'}
+        title={value || t('projectPicker.title')}
         {...triggerProps}
       >
         <span className={`project-picker-avatar${value ? '' : ' empty'}`} aria-hidden>
           {value ? initialOf(value) : '?'}
         </span>
         <span className={`project-picker-name${value ? '' : ' placeholder'}`}>
-          {value ? basenameOf(value) : 'Choose a project'}
+          {value ? basenameOf(value) : t('projectPicker.title')}
         </span>
         {value && <span className="project-picker-path">{shortenPath(parentOf(value))}</span>}
         <span className="project-picker-chevron" aria-hidden>
@@ -243,8 +245,8 @@ export function ProjectPicker({
             <SearchField
               value={search}
               onChange={setSearchValue}
-              placeholder="Search projects…"
-              ariaLabel="Search projects"
+              placeholder={t('projectPicker.searchPlaceholder')}
+              ariaLabel={t('projectPicker.searchAria')}
               wrapperClassName="project-picker-search"
               inputRef={searchRef}
               ariaControls={listId}
@@ -256,9 +258,9 @@ export function ProjectPicker({
               id={listId}
               className="project-picker-list"
               role="listbox"
-              aria-label="Projects"
+              aria-label={t('projectPicker.aria')}
             >
-              {rows.length === 0 && <div className="project-picker-empty">No matching projects</div>}
+              {rows.length === 0 && <div className="project-picker-empty">{t('projectPicker.noMatches')}</div>}
               {rows.map((row, i) => (
                 <div
                   key={`${row.kind}:${row.path}`}
@@ -282,7 +284,7 @@ export function ProjectPicker({
                           ↵
                         </span>
                         <span className="project-picker-item-main">
-                          <span className="project-picker-item-name">Use this path</span>
+                          <span className="project-picker-item-name">{t('projectPicker.usePath')}</span>
                           <code className="project-picker-item-path">{row.path}</code>
                         </span>
                       </>
@@ -302,15 +304,15 @@ export function ProjectPicker({
                       </>
                     )}
                     {missingPaths.has(row.path) && (
-                      <span className="project-picker-missing">Directory not found</span>
+                      <span className="project-picker-missing">{t('projectPicker.notFound')}</span>
                     )}
                   </button>
                   {row.kind === 'project' && recents.includes(row.path) && (
                     <button
                       type="button"
                       className="project-picker-forget"
-                      title="Forget this path"
-                      aria-label={`Forget ${row.path}`}
+                      title={t('projectPicker.forgetTitle')}
+                      aria-label={t('projectPicker.forgetAria', { path: row.path })}
                       onClick={() => onForget(row.path)}
                     >
                       <IconX size={11} />
@@ -329,7 +331,7 @@ export function ProjectPicker({
                 }}
               >
                 <IconFolder size={13} aria-hidden />
-                Open project…
+                {t('projectPicker.open')}
               </button>
             </div>
           </div>,

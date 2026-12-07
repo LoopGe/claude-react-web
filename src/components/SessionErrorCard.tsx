@@ -14,6 +14,7 @@
 
 import { useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
+import { useT } from '../i18n/useT'
 import { ProjectPicker } from './session-list/ProjectPicker'
 
 type CardAction = () => void | Promise<void>
@@ -76,6 +77,7 @@ interface SessionBodyProps {
 }
 
 export function SessionBody({ session, onResume, onFork, resuming, stderrTail, workspace, children }: SessionBodyProps) {
+  const t = useT('chat')
   const state = errorCardState(session)
   // Spinner while a resume is in flight — shown wherever the old UI showed
   // it (the empty-state branch) plus over the error card, so the card's
@@ -85,7 +87,7 @@ export function SessionBody({ session, onResume, onFork, resuming, stderrTail, w
       <div className="empty-state">
         <div className="empty-state-loading">
           <div className="app-loading-spinner" />
-          <p>Resuming session...</p>
+          <p>{t('errorCard.resuming')}</p>
         </div>
       </div>
     )
@@ -121,6 +123,7 @@ function ErrorCard({
   stderrTail?: string[]
   workspace?: WorkspacePickerProps
 }) {
+  const t = useT('chat')
   // Dormant sessions are resumable by definition; terminated sessions only
   // offer the crash-recovery choice when the server marked them retryable
   // (the old Composer choice-banner contract).
@@ -148,29 +151,29 @@ function ErrorCard({
     <div className="empty-state">
       {state.kind === 'dormant' && (
         <>
-          <h2>Session is dormant</h2>
+          <h2>{t('errorCard.dormantTitle')}</h2>
           <p>
-            Last resume attempt failed: {errorSentence(state.error)}
-            {showResume && ' Use “Resume session” below to try again.'}
+            {t('errorCard.lastResumeFailed', { error: errorSentence(state.error) })}
+            {showResume && <> {t('errorCard.tryAgain')}</>}
           </p>
         </>
       )}
       {state.kind === 'terminated' && (
         <>
-          <h2>Session terminated</h2>
+          <h2>{t('errorCard.terminatedTitle')}</h2>
           <p>
             {errorSentence(state.error)}
-            {showResume && showFork && ' Resume to continue in place, or fork from your last completed turn.'}
-            {showResume && !showFork && ' Resume to continue in place.'}
-            {showFork && !showResume && ' Use “Fork from last completed turn” below to continue.'}
-            {!showResume && !showFork && ' Create a new session to continue.'}
+            {showResume && showFork && <> {t('errorCard.resumeOrFork')}</>}
+            {showResume && !showFork && <> {t('errorCard.resumeInPlace')}</>}
+            {showFork && !showResume && <> {t('errorCard.forkHint')}</>}
+            {!showResume && !showFork && <> {t('errorCard.newSessionHint')}</>}
           </p>
         </>
       )}
       {workspace && (
         <div className="empty-state-project">
           <ProjectPicker
-            ariaLabel="Project"
+            ariaLabel={t('errorCard.project')}
             value={cwd ?? ''}
             recents={workspace.recents}
             onSelect={workspace.onSelect}
@@ -194,7 +197,9 @@ function ErrorCard({
               disabled={fired}
               onClick={fire(onResume!)}
             >
-              {state.kind === 'dormant' ? 'Resume session' : 'Resume'}
+              {state.kind === 'dormant'
+                ? t('errorCard.resumeSession')
+                : t('errorCard.resume')}
             </button>
           )}
           {showFork && (
@@ -204,7 +209,7 @@ function ErrorCard({
               disabled={fired}
               onClick={fire(onFork!)}
             >
-              Fork from last completed turn
+              {t('errorCard.fork')}
             </button>
           )}
         </div>

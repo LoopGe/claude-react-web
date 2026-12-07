@@ -298,12 +298,12 @@ export function SessionContextMenu({
         const label =
           target === 'finder'
             ? isMacClient()
-              ? 'Reveal in Finder'
-              : 'Open in file manager'
+              ? t('menu.revealFinder')
+              : t('menu.openFileManager')
             : target === 'terminal'
               ? isMacClient()
-                ? 'Open in Terminal'
-                : 'Open in terminal'
+                ? t('menu.openTerminal')
+                : t('menu.openTerminalLower')
               : target === 'browser'
                 // `browser` is never in `apps` (OPEN_PATH_APP_TARGETS has no
                 // install probe for it) — unreachable, listed for narrowing.
@@ -359,7 +359,7 @@ export function SessionContextMenu({
               <>
                 <p>{t('menu.delete.message', { name: title })}</p>
                 <p>{t('menu.delete.hint')}</p>
-                {await worktreeDeleteWarning(session)}
+                {await worktreeDeleteWarning(session, t)}
               </>
             ),
             confirmLabel: t('menu.delete.confirm'),
@@ -372,7 +372,7 @@ export function SessionContextMenu({
       },
     },
     { label: '' },
-    permanentDeleteMenuItem(session, onDelete, onAskConfirm),
+    permanentDeleteMenuItem(session, onDelete, t, onAskConfirm),
   ]
 
   return <ContextMenu x={anchor.x} y={anchor.y} items={items} onClose={onClose} />

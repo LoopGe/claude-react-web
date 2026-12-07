@@ -9,6 +9,7 @@
 
 import type { ReactNode } from 'react'
 import { api } from '../../hooks/useApi'
+import type { TFunction } from '../../i18n/useT'
 import type { SessionInfo } from '../../types'
 
 /** Shape of GET /sessions/:id/worktree-status (server/routes/sessions.ts). */
@@ -27,6 +28,7 @@ interface WorktreeStatus {
  *  session is really gone). */
 export async function worktreeDeleteWarning(
   session: Pick<SessionInfo, 'id' | 'worktree'>,
+  t: TFunction<'nav'>,
 ): Promise<ReactNode> {
   if (!session.worktree) return null
   let st: WorktreeStatus
@@ -38,8 +40,8 @@ export async function worktreeDeleteWarning(
   if (!st.available || !st.dirty) return null
   return (
     <p>
-      ⚠ This session&apos;s worktree has uncommitted changes. Deleting loses them (branch{' '}
-      {st.branch ?? session.worktree.branch} is kept).
+      {t('delete.worktreePrefix')} {st.branch ?? session.worktree.branch}{' '}
+      {t('delete.worktreeSuffix')}
     </p>
   )
 }

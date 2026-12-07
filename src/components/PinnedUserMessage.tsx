@@ -23,6 +23,7 @@ import { useMergedRef } from '../utils/mergedRef'
 import { useExitPresence } from '../hooks/useExitPresence'
 import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
+import { useT } from '../i18n/useT'
 import type { PinnedMessageRow } from '../utils/outline-merge'
 
 /** The dropdown row shape lives in utils/outline-merge (outline + loaded
@@ -63,6 +64,7 @@ interface Props {
 }
 
 export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearing, userMessages, activeId, onJumpTo, onJump, onPreview, jumpingUuid, jumpLoaded, jumpError, omittedCount = 0, onClick }: Props) {
+  const t = useT('chat')
   // Under reduced motion, snap (duration:0) instead of fading — see
   // useMotionTransition.
   const { banner } = useTopBannerMotion()
@@ -227,7 +229,7 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
         >
           <span className="pinned-user-message-label">
             <IconUser size={12} />
-            You
+            {t('pinned.you')}
           </span>
           <span className="pinned-user-message-text">{text}</span>
         </button>
@@ -236,7 +238,7 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
             type="button"
             className={`pinned-user-message-dropdown-toggle${expanded ? ' open' : ''}`}
             onClick={handleToggle}
-            aria-label="Show all questions"
+            aria-label={t('pinned.showAll')}
             aria-expanded={expanded}
           >
             <IconChevronDown size={14} />
@@ -247,7 +249,7 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
         <div className="pinned-user-message-list" ref={wrapperRefMerged}>
           {omittedCount > 0 && (
             <div className="pinned-user-message-list-omitted">
-              {omittedCount} earlier {omittedCount === 1 ? 'question' : 'questions'} hidden
+              {t.plural('pinned.omitted', omittedCount)}
             </div>
           )}
           {userMessages!.map((m) => {
@@ -258,23 +260,23 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
                 <button
                   type="button"
                   className={`pinned-user-message-list-item${m.id === activeId ? ' active' : ''}`}
-                  title={m.loaded || m.uuid ? m.text : 'This question is no longer in the transcript'}
+                  title={m.loaded || m.uuid ? m.text : t('pinned.notInTranscript')}
                   disabled={!m.loaded && !m.uuid}
                   onClick={() => handleJump(m)}
                 >
-                  <span className="pinned-user-message-list-question">{m.text || '(empty)'}</span>
+                  <span className="pinned-user-message-list-question">{m.text || t('pinned.empty')}</span>
                   {m.response !== '' && (
                     <span className="pinned-user-message-list-response">{m.response}</span>
                   )}
                 </button>
                 {jumping ? (
-                  <span className="spinner pinned-user-message-list-spinner" role="status" aria-label="Loading earlier messages" />
+                  <span className="spinner pinned-user-message-list-spinner" role="status" aria-label={t('pinned.loadingEarlierAria')} />
                 ) : canPeek ? (
                   <button
                     type="button"
                     className="pinned-user-message-list-peek"
-                    aria-label="Preview question"
-                    title="Preview question"
+                    aria-label={t('pinned.previewAria')}
+                    title={t('pinned.previewAria')}
                     onClick={(e) => {
                       e.stopPropagation()
                       onPreview?.(m.uuid!)
@@ -288,7 +290,7 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
           })}
           {jumpLoaded != null && (
             <div className="pinned-user-message-list-status" role="status">
-              Loading {jumpLoaded.toLocaleString()} earlier messages…
+              {t('pinned.loadingEarlier', { count: jumpLoaded.toLocaleString() })}
             </div>
           )}
           {jumpError != null && (

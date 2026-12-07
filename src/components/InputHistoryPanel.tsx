@@ -23,6 +23,7 @@ import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { useMergedRef } from '../utils/mergedRef'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
+import { useT } from '../i18n/useT'
 import { PanelOverlay } from './PanelOverlay'
 
 interface Props {
@@ -36,6 +37,7 @@ interface Props {
 }
 
 export function InputHistoryPanel({ open, onClose, onSelect, currentSessionId }: Props) {
+  const t = useT('chat')
   const [query, setQuery] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -112,7 +114,7 @@ export function InputHistoryPanel({ open, onClose, onSelect, currentSessionId }:
       onMouseEnter={() => hover(flatIndex)}
       onClick={() => { onSelect(entry); onClose() }}
     >
-      <span className="palette-item-label truncate">{entry.text || '(image)'}</span>
+      <span className="palette-item-label truncate">{entry.text || t('inputHistory.image')}</span>
     </button>
   )
 
@@ -120,7 +122,7 @@ export function InputHistoryPanel({ open, onClose, onSelect, currentSessionId }:
     <PanelOverlay
       open={open}
       onClose={onClose}
-      ariaLabel="Input history"
+      ariaLabel={t('inputHistory.aria')}
       trapFocus={false}
       panelClassName="input-history-card"
       onKeyDown={handleKeyDown}
@@ -129,10 +131,10 @@ export function InputHistoryPanel({ open, onClose, onSelect, currentSessionId }:
         ref={inputRef}
         className="palette-input"
         type="text"
-        placeholder="Search input history…"
+        placeholder={t('inputHistory.placeholder')}
         value={query}
         onChange={(e) => { setQuery(e.target.value); reset() }}
-        aria-label="Search input history"
+        aria-label={t('inputHistory.searchAria')}
         aria-autocomplete="list"
         aria-controls="history-list"
         aria-activedescendant={flat[activeIndex] != null ? `history-item-${activeIndex}` : undefined}
@@ -140,15 +142,17 @@ export function InputHistoryPanel({ open, onClose, onSelect, currentSessionId }:
       <div className="palette-list" ref={listRefMerged} id="history-list" role="listbox">
         <div className="palette-list-content" ref={listContentRef} role="presentation">
           {flat.length === 0 && (
-            <div className="palette-empty">{totalCount === 0 ? 'No history yet' : 'No matches'}</div>
+            <div className="palette-empty">{totalCount === 0 ? t('inputHistory.noHistory') : t('inputHistory.noMatches')}</div>
           )}
           {sessionItems.length > 0 && currentSessionId != null && (
-            <div className="palette-section-label">This session</div>
+            <div className="palette-section-label">{t('inputHistory.thisSession')}</div>
           )}
           {sessionItems.map((entry, i) => renderItem(entry, i))}
           {otherItems.length > 0 && (
             <div className="palette-section-label">
-              {currentSessionId != null ? 'Other sessions' : 'All sessions'}
+              {currentSessionId != null
+                ? t('inputHistory.otherSessions')
+                : t('inputHistory.allSessions')}
             </div>
           )}
           {otherItems.map((entry, i) => renderItem(entry, sessionItems.length + i))}

@@ -891,6 +891,7 @@ export const Chat = memo(function Chat({
   // SettingsPanel (which uses the raw `commands` for the skills/plugins
   // catalog — a client command doesn't belong there).
   const tChat = useT('chat')
+  const tNav = useT('nav')
   const mergedCommands = useMemo<SlashCommand[]>(() => {
     const localNames = new Set(LOCAL_COMMANDS.flatMap((c) => [c.name, ...(c.aliases ?? [])]))
     return [
@@ -1413,10 +1414,11 @@ export const Chat = memo(function Chat({
         setRewindConfirm((prev) => (prev && prev.messageId === messageId ? { ...prev, dry: res.rewind } : prev))
       })
       .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : 'preview failed'
+        const message =
+          err instanceof Error ? err.message : tChat('rewind.previewFailedShort')
         setRewindConfirm((prev) => (prev && prev.messageId === messageId ? { ...prev, dryError: message } : prev))
       })
-  }, [session.id])
+  }, [session.id, tChat])
 
   // ── Turn-tail actions (turn-tail spec, 2026-11-30) ──────────────────
   const copyTextForTurn = useCallback((assistantUuid: string) => {
@@ -2244,7 +2246,7 @@ export const Chat = memo(function Chat({
             ...(exportMenuPos.selection.trim()
               ? [
                   {
-                    label: 'Copy',
+                    label: tChat('menu.copy'),
                     icon: <IconCopy size={14} />,
                     onClick: () => {
                       // The menu closes on click, so there is no inline
@@ -2266,18 +2268,18 @@ export const Chat = memo(function Chat({
               return pluginItems.length > 0 ? [...pluginItems, { label: '' } as ContextMenuItem] : []
             })(),
             {
-              label: 'Search messages',
+              label: tChat('menu.searchMessages'),
               icon: <IconSearch size={14} />,
               onClick: () => openSearch(exportMenuPos.selection),
             },
             { label: '' },
             {
-              label: 'Scroll to previous user message',
+              label: tChat('menu.prevUser'),
               icon: <IconArrowUp size={14} />,
               onClick: () => scrollNavRef.current?.prev(),
             },
             {
-              label: 'Scroll to next user message',
+              label: tChat('menu.nextUser'),
               icon: <IconArrowDown size={14} />,
               onClick: () => scrollNavRef.current?.next(),
             },
@@ -2286,12 +2288,12 @@ export const Chat = memo(function Chat({
               // away-state's way back. Always enabled: jumpToBottom no-ops
               // when the viewport is already at the bottom (the rAF loop
               // finds remaining ≈ 0 and finalizes).
-              label: 'Scroll to bottom',
+              label: tChat('menu.scrollBottom'),
               icon: <IconArrowDownToLine size={14} />,
               onClick: () => scrollNavRef.current?.toBottom(),
             },
             ...(onDiscard ? [{
-              label: 'Discard this message and after',
+              label: tChat('menu.discard'),
               icon: <IconScissors size={14} />,
               danger: true,
               // Legal cut point = the right-clicked message is an assistant
@@ -2299,7 +2301,7 @@ export const Chat = memo(function Chat({
               // turn's last reply). Otherwise grey out with a hint.
               disabled: !isDiscardableAnchor(exportMenuPos.targetId),
               title: !isDiscardableAnchor(exportMenuPos.targetId)
-                ? 'Can only discard after a completed reply' : undefined,
+                ? tChat('menu.discardDisabled') : undefined,
               onClick: () => {
                 if (exportMenuPos.targetId && isDiscardableAnchor(exportMenuPos.targetId)) {
                   openDiscardConfirm(exportMenuPos.targetId)
@@ -2311,16 +2313,16 @@ export const Chat = memo(function Chat({
             // snapshot anchor — the server re-guards phase on the real POST
             // (409 if working, 410/412 for terminated/dormant).
             {
-              label: 'Rewind files to this message',
+              label: tChat('menu.rewindFiles'),
               icon: <IconRotateCcw size={14} />,
               danger: true,
               disabled: !isRewindableWithSnapshot(exportMenuPos.targetId),
               title: !isRewindableUserMessage(exportMenuPos.targetId)
-                ? 'Can only rewind to a sent user message'
+                ? tChat('menu.rewindNotUser')
                 : !rewindAnchors.available
-                  ? 'File snapshots are not available for this session'
+                  ? tChat('menu.rewindNoSnapshots')
                   : !rewindAnchors.anchorIds.has(exportMenuPos.targetId ?? '')
-                    ? 'No snapshot recorded for this message'
+                    ? tChat('menu.rewindNoSnapshot')
                     : undefined,
               onClick: () => {
                 const mid = exportMenuPos.targetId
@@ -2331,7 +2333,7 @@ export const Chat = memo(function Chat({
             } as ContextMenuItem,
             { label: '' },
             {
-              label: 'Export as Markdown',
+              label: tChat('menu.exportMarkdown'),
               icon: <IconFileText size={14} />,
               onClick: () => {
                 exportConversation(fullMessages, sessionTitleOrFallback(session))
@@ -2339,7 +2341,7 @@ export const Chat = memo(function Chat({
               },
             },
             {
-              label: 'Export as JSON',
+              label: tChat('menu.exportJson'),
               icon: <IconFileCode size={14} />,
               onClick: () => {
                 exportConversationJson(fullMessages, sessionTitleOrFallback(session))
@@ -2350,7 +2352,7 @@ export const Chat = memo(function Chat({
             ...(onSideChat && session.messageCount > 0 && !session.parentId
               ? [
                   {
-                    label: 'Side Chat',
+                    label: tChat('menu.sideChat'),
                     icon: <IconMessageCircle size={14} />,
                     onClick: () => onSideChat(session.id),
                   },
@@ -2359,7 +2361,7 @@ export const Chat = memo(function Chat({
             ...(onOpenSettingsPanel
               ? [
                   {
-                    label: 'Settings',
+                    label: tChat('menu.settings'),
                     icon: <IconSettings size={14} />,
                     onClick: () => onOpenSettingsPanel(session.id),
                   },
@@ -2372,7 +2374,7 @@ export const Chat = memo(function Chat({
             ...(onCloseGroupPanels && groupLabel
               ? [
                   {
-                    label: `Close all panels in "${groupLabel}"`,
+                    label: tChat('menu.closeGroup', { name: groupLabel }),
                     icon: <IconX size={14} />,
                     onClick: () => onCloseGroupPanels(),
                   },
@@ -2381,7 +2383,9 @@ export const Chat = memo(function Chat({
             ...(onClosePanel
               ? [
                   {
-                    label: groupLabel ? `Remove from "${groupLabel}"` : 'Close panel',
+                    label: groupLabel
+                      ? tChat('menu.removeFromGroup', { name: groupLabel })
+                      : tChat('menu.closePanel'),
                     icon: <IconX size={14} />,
                     onClick: () => onClosePanel(session.id),
                   },
@@ -2394,21 +2398,21 @@ export const Chat = memo(function Chat({
               ? [
                   { label: '' },
                   {
-                    label: 'Delete session',
+                    label: tChat('menu.delete'),
                     icon: <IconTrash size={14} />,
                     danger: true,
                     onClick: () => {
                       const title = sessionTitleOrFallback(session)
                       if (onAskConfirm) {
                         onAskConfirm({
-                          title: 'Delete session?',
+                          title: tChat('menu.deleteTitle'),
                           message: (
                             <>
-                              <p>Delete &ldquo;{title}&rdquo;?</p>
-                              <p>This permanently removes the conversation from disk.</p>
+                              <p>{tChat('menu.deleteMessage', { name: title })}</p>
+                              <p>{tChat('menu.deleteDetail')}</p>
                             </>
                           ),
-                          confirmLabel: 'Delete',
+                          confirmLabel: tChat('action.delete'),
                           destructive: true,
                           onConfirm: () => onDelete(session.id),
                         })
@@ -2418,7 +2422,7 @@ export const Chat = memo(function Chat({
                     },
                   },
                   { label: '' },
-                  permanentDeleteMenuItem(session, onDelete, onAskConfirm),
+                  permanentDeleteMenuItem(session, onDelete, tNav, onAskConfirm),
                 ]
               : []),
           ]}
@@ -2510,30 +2514,48 @@ export const Chat = memo(function Chat({
             counter and the button's disabled state. */}
         {(effectiveClearing || !!handoffing) ? (
           <ResetOverlay
-            label={handoffing ? 'Handing off…' : 'Clearing…'}
+            label={handoffing ? tChat('handoff.handingOff') : tChat('handoff.clearing')}
             onCancel={handoffing ? () => onCancelHandoff(session.id) : undefined}
-            cancelLabel={handoffing ? 'Cancel handoff' : undefined}
+            cancelLabel={handoffing ? tChat('handoff.cancel') : undefined}
           />
         ) : null}
         </div>
         {discardConfirm && (
           <ConfirmDialog
-            title="Discard messages after this point?"
+            title={tChat('discard.title')}
             message={
               <>
-                <p>Messages after {discardConfirm.preview ? `「${discardConfirm.preview}」` : 'this reply'}{' '}
-                will be discarded. The conversation continues from here in a new session.</p>
+                <p>
+                  {tChat('discard.message', {
+                    target: discardConfirm.preview
+                      ? `「${discardConfirm.preview}」`
+                      : tChat('discard.thisReply'),
+                  })}
+                </p>
                 <p className="confirm-dialog-hint">
-                  {discardConfirm.deleteOriginal
-                    ? <>The original conversation will be <strong>permanently deleted</strong> — it cannot be recovered.</>
-                    : <>The original is kept on disk and can be recovered via <code>/resume</code>.</>}
+                  {discardConfirm.deleteOriginal ? (
+                    <>
+                      {tChat('discard.deletePrefix')}{' '}
+                      <strong>{tChat('discard.deleteStrong')}</strong>{' '}
+                      {tChat('discard.deleteSuffix')}
+                    </>
+                  ) : (
+                    <>
+                      {tChat('discard.keepPrefix')} <code>/resume</code>
+                      {tChat('discard.period')}
+                    </>
+                  )}
                 </p>
               </>
             }
-            confirmLabel={discardConfirm.deleteOriginal ? 'Discard and delete' : 'Discard'}
+            confirmLabel={
+              discardConfirm.deleteOriginal
+                ? tChat('discard.confirmDelete')
+                : tChat('discard.confirm')
+            }
             destructive
             busy={discardConfirm.busy}
-            checkboxLabel="Also delete the original conversation (irreversible)"
+            checkboxLabel={tChat('discard.checkbox')}
             checkboxChecked={discardConfirm.deleteOriginal}
             onCheckboxChange={(checked) => setDiscardConfirm((prev) => prev && { ...prev, deleteOriginal: checked })}
             onConfirm={async () => {
@@ -2556,19 +2578,23 @@ export const Chat = memo(function Chat({
         )}
         {rewindConfirm && (
           <ConfirmDialog
-            title="Rewind files to this message?"
+            title={tChat('rewind.title')}
             message={
               <>
-                <p>Files created after this message will be deleted (except gitignored or very large untracked files) and existing files will be restored to their state when this message was sent. The conversation is not truncated.</p>
+                <p>{tChat('rewind.body')}</p>
                 {rewindConfirm.dryError && (
-                  <p className="confirm-dialog-hint">Preview failed: {rewindConfirm.dryError}</p>
+                  <p className="confirm-dialog-hint">
+                    {tChat('rewind.previewFailed', { error: rewindConfirm.dryError })}
+                  </p>
                 )}
                 {!rewindConfirm.dryError && !rewindConfirm.dry && (
-                  <p className="confirm-dialog-hint">Loading diff preview…</p>
+                  <p className="confirm-dialog-hint">{tChat('rewind.previewLoading')}</p>
                 )}
                 {rewindConfirm.dry && !rewindConfirm.dry.canRewind && (
                   <p className="confirm-dialog-hint">
-                    Cannot rewind: {rewindConfirm.dry.error ?? 'unknown reason'}.
+                    {tChat('rewind.cannot', {
+                      reason: rewindConfirm.dry.error ?? tChat('rewind.unknownReason'),
+                    })}
                   </p>
                 )}
                 {rewindConfirm.dry?.canRewind && (() => {
@@ -2578,9 +2604,17 @@ export const Chat = memo(function Chat({
                   return (
                     <p className="confirm-dialog-hint">
                       {files.length > 0
-                        ? <>Affects {files.length} file{files.length > 1 ? 's' : ''} ({files.slice(0, 3).join(', ')}
-                          {files.length > 3 ? ', …' : ''}) — +{ins} / −{del} lines.</>
-                        : <>No file changes needed (+{ins} / −{del} lines).</>}
+                        ? (
+                          <>
+                            {tChat.plural('rewind.affects', files.length, {
+                              files: files.slice(0, 3).join(', ') + (files.length > 3 ? ', …' : ''),
+                              ins,
+                              del,
+                            })}
+                          </>
+                        ) : (
+                          <>{tChat('rewind.noChanges', { ins, del })}</>
+                        )}
                     </p>
                   )
                 })()}
@@ -2599,17 +2633,19 @@ export const Chat = memo(function Chat({
                           )
                         }
                       >
-                        View changes
+                        {tChat('rewind.viewChanges')}
                       </button>
                     </p>
                   )}
               </>
             }
-            confirmLabel="Rewind files"
+            confirmLabel={tChat('rewind.confirm')}
             destructive
             busy={rewindConfirm.busy}
             confirmDisabled={session.working}
-            confirmDisabledHint={session.working ? 'Wait for the current turn to finish before rewinding.' : undefined}
+            confirmDisabledHint={
+              session.working ? tChat('rewind.busyHint') : undefined
+            }
             onConfirm={async () => {
               setRewindConfirm((prev) => prev && { ...prev, busy: true })
               try {
@@ -2879,7 +2915,7 @@ export const Chat = memo(function Chat({
 
       <Overlay
         variant="settings"
-        ariaLabel="Session settings"
+        ariaLabel={tChat('panel.settingsAria')}
         open={settingsOpen}
         onClose={() => onCloseSettings?.()}
         renderCard={false}
@@ -2913,7 +2949,7 @@ export const Chat = memo(function Chat({
 
       <Overlay
         variant="git"
-        ariaLabel="Plugin panel"
+        ariaLabel={tChat('panel.pluginAria')}
         open={!!pluginPanel}
         onClose={() => onClosePluginPanel?.()}
         renderCard={false}
@@ -2953,7 +2989,7 @@ export const Chat = memo(function Chat({
 
       <Overlay
         variant="git"
-        ariaLabel="Turn changes"
+        ariaLabel={tChat('panel.turnChangesAria')}
         open={turnReview !== null}
         onClose={() => { setTurnReview(null) }}
         renderCard={false}
@@ -2994,7 +3030,7 @@ export const Chat = memo(function Chat({
 
       <Overlay
         variant="tasks"
-        ariaLabel="Tasks"
+        ariaLabel={tChat('panel.tasksAria')}
         open={tasksPanelOpen}
         onClose={() => onCloseTasksPanel?.()}
         renderCard={false}
@@ -3017,7 +3053,7 @@ export const Chat = memo(function Chat({
 
       <Overlay
         variant="search"
-        ariaLabel="Search session history"
+        ariaLabel={tChat('panel.searchAria')}
         open={searchOpen}
         onClose={() => onCloseSearch()}
         renderCard={false}
@@ -3042,15 +3078,15 @@ export const Chat = memo(function Chat({
       {outlinePreviewPresence.value && (
         <Overlay
           variant="panel"
-          ariaLabel="Question preview"
+          ariaLabel={tChat('panel.questionPreviewAria')}
           open={!outlinePreviewPresence.isExiting}
           onClose={() => setOutlinePreviewUuid(null)}
         >
           {outlinePreviewTarget && (
             <SessionSearchPreview
               sessionId={session.id}
-              ariaLabel="Question preview"
-              backLabel="Close preview"
+              ariaLabel={tChat('panel.questionPreviewAria')}
+              backLabel={tChat('panel.closePreview')}
               target={outlinePreviewTarget}
               toolGroupCards={effectiveToolGroupCards}
               autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
@@ -3229,8 +3265,16 @@ export const Chat = memo(function Chat({
         <button
           type="button"
           className={`side-chat-expand-tab${sideChatWorking ? ' working' : ''}`}
-          aria-label={sideChatWorking ? 'Expand Side Chat (working)' : 'Expand Side Chat'}
-          title={sideChatWorking ? 'Side Chat is working — click to view' : 'Expand Side Chat'}
+          aria-label={
+            sideChatWorking
+              ? tChat('panel.expandSideChatWorking')
+              : tChat('panel.expandSideChat')
+          }
+          title={
+            sideChatWorking
+              ? tChat('panel.sideChatWorkingTitle')
+              : tChat('panel.expandSideChatTitle')
+          }
           onClick={onToggleCollapseSideChat}
         >
           <IconArrowLeft size={14} />

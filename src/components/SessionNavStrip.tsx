@@ -529,7 +529,11 @@ export const SessionNavStrip = memo(function SessionNavStrip({
                 >
                   {({ isDragging, setActivatorNodeRef, listeners }) => (
                     <HoverHint
-                      label={`Activate ${sec.group.name} · ${sec.sessions.length} session${sec.sessions.length === 1 ? '' : 's'}`}
+                      label={t('strip.activate', {
+                        name: sec.group.name,
+                        count: sec.sessions.length,
+                        sessions: t.plural('group.sessionsSuffix', sec.sessions.length),
+                      })}
                       side="bottom"
                       align="start"
                     >

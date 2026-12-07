@@ -17,6 +17,7 @@ import { useOpenPathApps } from '../hooks/useOpenPathApps'
 import { useOpenPath } from '../hooks/useOpenPath'
 import { useCopy } from '../hooks/useCopy'
 import { isMacClient } from '../utils/client-platform'
+import { useT } from '../i18n/useT'
 import { AnchoredPopover } from './AnchoredPopover'
 import { basenameOf, initialOf } from '../utils/paths'
 import { OPEN_PATH_APP_LABELS, type OpenPathTarget } from '../../shared/open-path'
@@ -38,6 +39,7 @@ export const ProjectPopover = memo(function ProjectPopover({
   triggerRef,
   onClose,
 }: ProjectPopoverProps) {
+  const t = useT('nav')
   const local = useOpenPathCapability()
   const apps = useOpenPathApps()
   const { copied, copy } = useCopy()
@@ -51,14 +53,14 @@ export const ProjectPopover = memo(function ProjectPopover({
     if (pendingTarget) return
     setOpenError(null)
     void open(target, path).then((outcome) => {
-      if (!outcome.ok) setOpenError(outcome.message ?? 'open failed')
+      if (!outcome.ok) setOpenError(outcome.message ?? t('projectPopover.openFailed'))
     })
   }
 
   return (
     <AnchoredPopover
       className="project-pop"
-      ariaLabel={`Project: ${basenameOf(path)}`}
+      ariaLabel={t('projectPopover.aria', { name: basenameOf(path) })}
       triggerRef={triggerRef}
       placement="below"
       onClose={onClose}
@@ -75,7 +77,7 @@ export const ProjectPopover = memo(function ProjectPopover({
       <div className="project-pop-actions">
         <button type="button" className="project-pop-action" onClick={() => void copy(() => path)}>
           {copied ? <IconCheck /> : <IconCopy aria-hidden />}
-          {copied ? 'Copied' : 'Copy path'}
+          {copied ? t('projectPopover.copied') : t('projectPopover.copyPath')}
         </button>
         {local && (
           <>
@@ -86,7 +88,7 @@ export const ProjectPopover = memo(function ProjectPopover({
               onClick={() => openOnServer('finder')}
             >
               <OpenPathIcon target="finder" fallback={<IconFolder size={14} />} />
-              {isMacClient() ? 'Reveal in Finder' : 'Open in file manager'}
+              {isMacClient() ? t('menu.revealFinder') : t('menu.openFileManager')}
             </button>
             <button
               type="button"
@@ -95,7 +97,7 @@ export const ProjectPopover = memo(function ProjectPopover({
               onClick={() => openOnServer('terminal')}
             >
               <OpenPathIcon target="terminal" fallback={<IconTerminal size={14} />} />
-              {isMacClient() ? 'Open in Terminal' : 'Open in terminal'}
+              {isMacClient() ? t('menu.openTerminal') : t('menu.openTerminalLower')}
             </button>
             {/* Brand "Open in …" buttons — the targets the /apps probe
                 reports installed on the server machine, rendered with their

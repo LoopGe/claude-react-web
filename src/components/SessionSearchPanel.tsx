@@ -8,6 +8,7 @@ import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { useMergedRef } from '../utils/mergedRef'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
+import { useT, type TFunction } from '../i18n/useT'
 import type { MessagePreviewTarget } from '../hooks/useMessagePreview'
 import { renderMatchMarks } from '../utils/highlight-matches'
 import type { SessionSearchHit, SessionSearchRole } from '../../shared/session-search'
@@ -25,8 +26,12 @@ interface Props {
   onClose: () => void
 }
 
-function roleLabel(role: SessionSearchRole): string {
-  return role === 'user' ? 'You' : role === 'tool_result' ? 'Tool' : 'Agent'
+function roleLabel(role: SessionSearchRole, t: TFunction<'transcript'>): string {
+  return role === 'user'
+    ? t('search.role.you')
+    : role === 'tool_result'
+      ? t('search.role.tool')
+      : t('search.role.agent')
 }
 
 function formatTime(timestamp?: number): string {
@@ -50,6 +55,7 @@ export function SessionSearchPanel({
   cwd,
   onClose,
 }: Props) {
+  const t = useT('transcript')
   const [query, setQuery] = useState(initialTarget?.query ?? initialQuery ?? '')
   const [preview, setPreview] = useState<MessagePreviewTarget | null>(initialTarget ?? null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -141,25 +147,25 @@ export function SessionSearchPanel({
     <aside
       className={`search-panel${preview ? ' has-preview' : ''}`}
       role="region"
-      aria-label="Search session history"
+      aria-label={t('search.panelAria')}
       onKeyDown={preview ? undefined : handleKeyDown}
     >
       <header className="search-panel-header">
-        <span className="search-panel-title">Search</span>
+        <span className="search-panel-title">{t('search.title')}</span>
         <span className="search-panel-meta">
           {preview ? (
-            <span>Preview</span>
+            <span>{t('search.previewTab')}</span>
           ) : showLoading ? (
             <span className="search-panel-spinner" aria-hidden="true" />
           ) : (
             <span>
-              <b>{search.totalHits}</b> results
-              {search.truncated ? ' · Showing the first 100' : ''}
+              <b>{search.totalHits}</b> {t.plural('search.results', search.totalHits)}
+              {search.truncated ? <> · {t('search.truncated')}</> : ''}
             </span>
           )}
         </span>
         <span className="search-panel-spacer" />
-        <button type="button" className="search-panel-icon-btn" onClick={onClose} aria-label="Close">
+        <button type="button" className="search-panel-icon-btn" onClick={onClose} aria-label={t('action.close')}>
           <IconX size={14} />
         </button>
       </header>
@@ -181,8 +187,8 @@ export function SessionSearchPanel({
               setQuery(value)
               reset()
             }}
-            placeholder="Search this session's history…"
-            ariaLabel="Search session history"
+            placeholder={t('search.placeholder')}
+            ariaLabel={t('search.searchAria')}
             wrapperClassName="search-panel-input-row"
             inputClassName="search-panel-input"
             inputRef={inputRef}
@@ -192,34 +198,38 @@ export function SessionSearchPanel({
             ariaActiveDescendant={hits.length > 0 ? `session-search-hit-${activeIndex}` : undefined}
           />
 
-          <div className="search-panel-list" ref={listRefMerged} id="session-search-list" role="listbox" aria-label="Search results">
+          <div className="search-panel-list" ref={listRefMerged} id="session-search-list" role="listbox" aria-label={t('search.resultsAria')}>
             <div className="search-panel-list-content" ref={listContentRef} role="presentation">
             {!trimmed ? (
               <div className="search-panel-empty">
-                <b>Search full history</b>
-                Enter a query to search loaded and unloaded messages.
+                <b>{t('search.fullHistoryTitle')}</b>
+                {t('search.fullHistoryHint')}
               </div>
             ) : showLoading ? (
               <div className="search-panel-empty">
                 <span className="search-panel-loading">
                   <span className="search-panel-spinner" aria-hidden="true" />
-                  Searching…
+                  {t('search.searching')}
                 </span>
               </div>
             ) : showError ? (
               <div className="search-panel-empty">
-                <b>Search failed</b>
-                <button type="button" className="search-panel-retry" onClick={search.retry}>Retry</button>
+                <b>{t('search.failed')}</b>
+                <button type="button" className="search-panel-retry" onClick={search.retry}>
+                  {t('action.retry')}
+                </button>
               </div>
             ) : showDegraded ? (
-              <div className="search-panel-empty">This session's history is temporarily unavailable</div>
+              <div className="search-panel-empty">{t('search.degraded')}</div>
             ) : showEmpty ? (
-              <div className="search-panel-empty">No matches</div>
+              <div className="search-panel-empty">{t('search.noMatches')}</div>
             ) : (
               groups.map((group) => (
                 <div className="search-panel-group" key={group.turnNo}>
                   <div className="search-panel-group-head">
-                    <span className="search-panel-turn-no">Turn {group.turnNo}</span>
+                    <span className="search-panel-turn-no">
+                      {t('search.turn', { no: group.turnNo })}
+                    </span>
                     <span className="search-panel-turn-prompt">{group.turnPrompt}</span>
                   </div>
                   {group.rows.map(({ hit, index }) => (
@@ -234,7 +244,7 @@ export function SessionSearchPanel({
                       onMouseEnter={() => hover(index)}
                       onClick={() => setPreview({ kind: 'hit', hit, query: search.query })}
                     >
-                      <span className={`search-panel-role ${hit.role}`}>{roleLabel(hit.role)}</span>
+                      <span className={`search-panel-role ${hit.role}`}>{roleLabel(hit.role, t)}</span>
                       <span className="search-panel-snippet">{renderMatchMarks(hit.snippet, search.query)}</span>
                       <span className="search-panel-time">{formatTime(hit.timestamp)}</span>
                     </button>
@@ -247,7 +257,9 @@ export function SessionSearchPanel({
 
           <footer className="search-panel-footer">
             <span className="search-panel-key">↑</span>
-            <span className="search-panel-key">↓</span> select · <span className="search-panel-key">↵</span> preview · <span className="search-panel-key">Esc</span> close
+            <span className="search-panel-key">↓</span> {t('search.select')} ·{' '}
+            <span className="search-panel-key">↵</span> {t('search.preview')} ·{' '}
+            <span className="search-panel-key">Esc</span> {t('search.close')}
           </footer>
         </>
       )}

@@ -303,6 +303,13 @@ export const zh = {
   'panel.usage.plan.team': '团队版',
   'panel.usage.plan.enterprise': '企业版',
 
+  'panel.profile.title': '配置档',
+  'panel.profile.hint': '本会话使用的凭证与模型集。',
+  'panel.profile.followGlobal': '跟随全局（{name}）',
+  'panel.profile.restartNow': '立即重启',
+  'panel.profile.applyNextRestart': '下次重启时应用',
+  'panel.profile.switchFailed': '无法切换配置档：{message}',
+
   'panel.hooks.category.tool': '工具',
   'panel.hooks.category.session': '会话',
   'panel.hooks.category.agent': '智能体',

@@ -18,6 +18,7 @@ import { useMergedRef } from '../../utils/mergedRef'
 import { measureCappedContentHeight } from '../../utils/capped-height-measure'
 import { shortenPath } from '../../utils/paths'
 import { useLocalizedText } from '../../i18n/localizedText'
+import { useT } from '../../i18n/useT'
 import type { LocalizedText } from '../../../shared/app-plugins/localized-text'
 import type { ResumableSession } from '../../types'
 import type {
@@ -107,6 +108,7 @@ export interface ResumeSessionDialogProps {
 }
 
 export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCancel, variant = 'modal' }: ResumeSessionDialogProps) {
+  const t = useT('nav')
   const text = useLocalizedText()
   const importerLabel = useCallback(
     (row: { importerTitle: LocalizedText; importerId: string }) => text(row.importerTitle) ?? row.importerId,
@@ -356,8 +358,12 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
   const content = (
     <>
       <div className="modal-header">
-        <h3>Resume session</h3>
-        <button className="btn btn-icon-sm" onClick={onCancel} aria-label="Close dialog">
+        <h3>{t('resume.title')}</h3>
+        <button
+          className="btn btn-icon-sm"
+          onClick={onCancel}
+          aria-label={t('resume.closeAria')}
+        >
           <IconX size={14} />
         </button>
       </div>
@@ -367,7 +373,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
           ref={inputRef}
           className="input"
           type="text"
-          placeholder="Search sessions by title, prompt, or path..."
+          placeholder={t('resume.searchPlaceholder')}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value)
@@ -375,7 +381,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
             setImportError(null)
             reset()
           }}
-          aria-label="Search resumable sessions"
+          aria-label={t('resume.searchAria')}
         />
 
         {defaultCwd && (
@@ -395,14 +401,15 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
               checked={allProjects}
               onChange={(e) => setAllProjects(e.target.checked)}
             />
-            All projects {allProjects ? '' : `(showing ${shortenPath(defaultCwd)})`}
+            {t('resume.allProjects')}
+            {allProjects ? '' : <> {t('resume.showing', { path: shortenPath(defaultCwd) })}</>}
           </label>
         )}
 
         {pendingImport && (
           <div
             role="alertdialog"
-            aria-label="Confirm transcript import"
+            aria-label={t('resume.importConfirmAria')}
             style={{
               marginTop: 10,
               padding: 12,
@@ -411,7 +418,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
               background: 'var(--bg-elev-2)',
             }}
           >
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>Import transcript?</div>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>{t('resume.importTitle')}</div>
             <div className="truncate" title={pendingImport.title || pendingImport.preview}>
               {pendingImport.title || pendingImport.preview || pendingImport.sourceId}
             </div>
@@ -429,7 +436,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
             )}
             {importError && (
               <div className="palette-empty" style={{ padding: '6px 0 0', textAlign: 'left', color: 'var(--danger)' }}>
-                Import failed: {importError}
+                {t('resume.importFailed', { error: importError })}
               </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
@@ -443,7 +450,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                 disabled={importing}
                 autoFocus
               >
-                Cancel
+                {t('action.cancel')}
               </button>
               <button
                 type="button"
@@ -451,7 +458,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                 onClick={() => { void importTranscript(pendingImport) }}
                 disabled={importing}
               >
-                {importing ? 'Importing...' : 'Import & resume'}
+                {importing ? t('resume.importing') : t('resume.importResume')}
               </button>
             </div>
           </div>
@@ -461,16 +468,20 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
           className="palette-list"
           ref={listRefMerged}
           role="listbox"
-          aria-label="Resumable sessions"
+          aria-label={t('resume.listAria')}
           style={{ marginTop: 10, overflowY: 'auto' }}
         >
           <div className="resume-list-content" ref={listContentRef} role="presentation">
-          {loading && <div className="palette-empty">Loading...</div>}
+          {loading && <div className="palette-empty">{t('resume.loading')}</div>}
           {!loading && error && (
-            <div className="palette-empty">Couldn't load sessions: {error}</div>
+            <div className="palette-empty">
+              {t('resume.loadSessionsFailed', { error })}
+            </div>
           )}
           {!importLoading && importLoadError && (
-            <div className="palette-empty">Couldn't load plugin transcripts: {importLoadError}</div>
+            <div className="palette-empty">
+              {t('resume.loadTranscriptsFailed', { error: importLoadError })}
+            </div>
           )}
           {visibleRows.map((row, i) => {
             if (row.kind === 'import') {
@@ -488,7 +499,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                     hover(i)
                     activateRow(row)
                   }}
-                  title={`Import from ${s.importerTitle}`}
+                  title={t('resume.importFrom', { name: importerLabel(s) })}
                   style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2, width: '100%' }}
                 >
                   <span
@@ -551,11 +562,13 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                   >
                     {label}
                   </span>
-                  {s.running && <span className="resume-badge resume-badge-running">running</span>}
-                  {s.terminated && !s.canRetryResume && <span className="resume-badge">ended</span>}
-                  {s.terminated && s.canRetryResume && <span className="resume-badge">retry</span>}
+                  {s.running && <span className="resume-badge resume-badge-running">
+                    {t('resume.statusRunning')}
+                  </span>}
+                  {s.terminated && !s.canRetryResume && <span className="resume-badge">{t('resume.statusEnded')}</span>}
+                  {s.terminated && s.canRetryResume && <span className="resume-badge">{t('resume.statusRetry')}</span>}
                   {!s.known && !s.terminated && (
-                    <span className="resume-badge">{s.provider === 'native' ? 'native' : 'CLI'}</span>
+                    <span className="resume-badge">{s.provider === 'native' ? t('resume.native') : 'CLI'}</span>
                   )}
                 </span>
                 {/* First / last user prompt previews (display-only). The
@@ -607,9 +620,11 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
             )
           })}
           {!loading && !importLoading && !error && !importLoadError && visibleRows.length === 0 && (
-            <div className="palette-empty">No resumable sessions found</div>
+            <div className="palette-empty">{t('resume.noResults')}</div>
           )}
-          {importLoading && <div className="palette-empty">Loading plugin transcripts...</div>}
+          {importLoading && (
+            <div className="palette-empty">{t('resume.loadingTranscripts')}</div>
+          )}
           {importDiagnostics.map((d) => (
             <div key={`${d.importerId}:${d.message}`} className="palette-item-hint" style={{ padding: '2px 12px' }}>
               {d.importerId}: {d.message}
@@ -621,9 +636,9 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
 
       <div className="modal-footer">
         <span className="hint hint-keys">
-          <span>↑↓ to navigate</span>
-          <span>Enter to resume</span>
-          <span>Esc to close</span>
+          <span>{t('resume.hintNavigate')}</span>
+          <span>{t('resume.hintEnter')}</span>
+          <span>{t('resume.hintEscape')}</span>
         </span>
       </div>
     </>
@@ -634,7 +649,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
       <PanelOverlay
         open={open}
         onClose={onCancel}
-        ariaLabel="Resume session"
+        ariaLabel={t('resume.aria')}
         panelClassName="resume-overlay-panel"
         onKeyDown={handleDialogKeyDown}
         onEscape={handleEscape}
@@ -648,7 +663,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
     <Overlay
       variant="modal"
       cardClassName="modal-resume-session"
-      ariaLabel="Resume session"
+      ariaLabel={t('resume.aria')}
       open={open}
       onClose={onCancel}
       onKeyDown={handleDialogKeyDown}

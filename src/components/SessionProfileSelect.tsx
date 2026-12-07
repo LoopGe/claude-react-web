@@ -3,6 +3,7 @@ import { api } from '../hooks/useApi'
 import { useProfiles } from '../hooks/useProfiles'
 import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { SettingsRow } from './SettingsRow'
+import { useT } from '../i18n/useT'
 import type { SessionInfo } from '../types'
 
 export function SessionProfileSelect({
@@ -12,6 +13,7 @@ export function SessionProfileSelect({
   session: SessionInfo
   onSessionUpdate: (s: SessionInfo) => void
 }) {
+  const t = useT('settingsPanel')
   const { profiles, activeProfileId } = useProfiles()
   const [value, setValue] = useState(session.profileId ?? '')
   // True while a switch POST is in flight — 'now' drives a server-side
@@ -34,7 +36,10 @@ export function SessionProfileSelect({
     } catch (e) {
       // Surface the failure — a swallowed rejection here reads as a dead
       // button (the server's 502 means the pin/restart did NOT apply).
-      toast.error(`Couldn't switch profile: ${(e as Error).message}`, apiErrorToastOpts(e))
+      toast.error(
+        t('panel.profile.switchFailed', { message: (e as Error).message }),
+        apiErrorToastOpts(e),
+      )
     } finally {
       setBusy(false)
     }
@@ -43,8 +48,8 @@ export function SessionProfileSelect({
   return (
     <SettingsRow
       stack
-      title={<label htmlFor={uid}>Profile</label>}
-      hint="Credentials and model set for this session."
+      title={<label htmlFor={uid}>{t('panel.profile.title')}</label>}
+      hint={t('panel.profile.hint')}
     >
       <select
         id={uid}
@@ -53,15 +58,23 @@ export function SessionProfileSelect({
         onChange={(e) => setValue(e.target.value)}
         disabled={profiles.length === 0 || busy}
       >
-        <option value="">Follow global ({profiles.find((p) => p.id === activeProfileId)?.name ?? activeProfileId})</option>
+        <option value="">
+          {t('panel.profile.followGlobal', {
+            name: profiles.find((p) => p.id === activeProfileId)?.name ?? activeProfileId ?? '',
+          })}
+        </option>
         {profiles.map((p) => (
           <option key={p.id} value={p.id}>{p.name}</option>
         ))}
       </select>
       {value && value !== session.profileId && (
         <div className="session-profile-select__actions">
-          <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void choose(value, 'now')}>Restart now</button>
-          <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void choose(value, 'deferred')}>Apply next restart</button>
+          <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void choose(value, 'now')}>
+            {t('panel.profile.restartNow')}
+          </button>
+          <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void choose(value, 'deferred')}>
+            {t('panel.profile.applyNextRestart')}
+          </button>
         </div>
       )}
     </SettingsRow>

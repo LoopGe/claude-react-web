@@ -255,6 +255,20 @@ interface Props {
   terminalRunning?: boolean
 }
 
+const TERMINATED_REASON_KEYS = {
+  query_error: 'composer.reason.queryError',
+  query_ended: 'composer.reason.queryEnded',
+  process_killed: 'composer.reason.processKilled',
+  process_exited: 'composer.reason.processExited',
+  spawn_failed: 'composer.reason.spawnFailed',
+  init_stuck: 'composer.reason.initStuck',
+  stuck: 'composer.reason.stuck',
+  deleted: 'composer.reason.deleted',
+  transcript_missing: 'composer.reason.transcriptMissing',
+  no_data: 'composer.reason.noData',
+  crash_recovered_fork: 'composer.reason.crashRecoveredFork',
+} as const
+
 export const Composer = memo(function Composer({
   input,
   setInput,
@@ -318,6 +332,7 @@ export const Composer = memo(function Composer({
   onOpenTerminal,
   terminalRunning,
 }: Props) {
+  const t = useT('chat')
   // RichPromptInput monkey-patches the RichPromptHandle methods onto this
   // div in a useLayoutEffect (deps: [value, ref, onChange]).  The ref's
   // type already carries the `& RichPromptHandle` intersection, so the
@@ -339,7 +354,7 @@ export const Composer = memo(function Composer({
    *  withdraw — interpolated into both the tooltip and the aria-label so the
    *  pluralization can't drift between them. Empty when nothing is queued. */
   const queueNote = queuedCount
-    ? ` and remove ${queuedCount} queued message${queuedCount === 1 ? '' : 's'}`
+    ? ` ${t.plural('composer.queueNote', queuedCount)}`
     : ''
 
   // ── Tasks button (TasksPanel entry) ─────────────────────────────
@@ -366,15 +381,15 @@ export const Composer = memo(function Composer({
   // tasks exist: the digit may never contradict the lit state.
   const shownCount = Math.max(1, countTasks)
   const tasksLabel = tasksIdle
-    ? 'Background tasks'
+    ? t('composer.tasks.label')
     : tasksAmbientOnly
-      ? `${tasksTotal} background housekeeping task${tasksTotal === 1 ? '' : 's'}`
-      : `${tasksIndicator} background task${tasksIndicator === 1 ? '' : 's'} running`
+      ? t.plural('composer.tasks.housekeeping', tasksTotal)
+      : t.plural('composer.tasks.running', tasksIndicator)
   const tasksTitle = tasksIdle
-    ? 'Open Tasks'
+    ? t('composer.tasks.open')
     : tasksAmbientOnly
-      ? `${tasksTotal} background housekeeping task${tasksTotal === 1 ? '' : 's'} — click to open Tasks`
-      : `${tasksIndicator} background task${tasksIndicator === 1 ? '' : 's'} running — click to open Tasks`
+      ? t.plural('composer.tasks.housekeepingTitle', tasksTotal)
+      : t.plural('composer.tasks.runningTitle', tasksIndicator)
 
   // ── Right-click context menu state ─────────────────────────────
   //
@@ -540,9 +555,9 @@ export const Composer = memo(function Composer({
     if (atQuoted && !atQuery.endsWith('/')) return []
     const q = atQuery.trim().toLowerCase()
     const hint = (action: 'agent' | 'skill' | 'plugin', name: string): string => {
-      if (action === 'agent') return 'starts a subagent (another round)'
+      if (action === 'agent') return t('composer.at.agentHint')
       if (action === 'skill') {
-        return mentionCatalog.skillDescriptions?.[name] ?? 'injects the skill body into this turn'
+        return mentionCatalog.skillDescriptions?.[name] ?? t('composer.at.skillHint')
       }
       const parts: string[] = []
       const description = mentionCatalog.pluginDescriptions?.[name]
@@ -550,8 +565,10 @@ export const Composer = memo(function Composer({
       // Names only: what the plugin's tools are, never how the host launches
       // them (that stays server-side).
       const servers = mentionCatalog.pluginMcpServers?.[name]
-      if (servers !== undefined && servers.length > 0) parts.push(`mcp: ${servers.join(', ')}`)
-      return parts.length === 0 ? 'commands, agents and MCP tools' : parts.join(' · ')
+      if (servers !== undefined && servers.length > 0) {
+        parts.push(t('composer.at.mcp', { servers: servers.join(', ') }))
+      }
+      return parts.length === 0 ? t('composer.at.pluginHint') : parts.join(' · ')
     }
     const pick = (action: 'agent' | 'skill' | 'plugin', names: string[], prefix: string | null): AtPickerRow[] => {
       const otherPrefix =
@@ -568,7 +585,7 @@ export const Composer = memo(function Composer({
       ...pick('skill', mentionCatalog.skills, null),
       ...pick('plugin', mentionCatalog.plugins, 'plugin:'),
     ]
-  }, [atQuery, atQuoted, mentionCatalog])
+  }, [atQuery, atQuoted, mentionCatalog, t])
 
   /** Which plugin source (if any) the query addresses: `@jira:PRO` is the
    *  `jira:` source with the query `PRO`. A quoted span stays file-only, same
@@ -999,15 +1016,15 @@ export const Composer = memo(function Composer({
   const menuItems = useMemo<ContextMenuItem[]>(() => {
     const hasSelection = savedSelection.start !== savedSelection.end
     const items: ContextMenuItem[] = [
-      { label: 'Cut', icon: <IconScissors size={14} />, onClick: () => void handleCut(), disabled: !hasSelection || disabled },
-      { label: 'Copy', icon: <IconCopy size={14} />, onClick: () => void handleCopy(), disabled: !hasSelection },
-      { label: 'Paste', icon: <IconDownload size={14} />, onClick: () => void handlePaste(), disabled: disabled },
-      { label: 'Select all', onClick: handleSelectAll, disabled: input.length === 0 },
+      { label: t('composer.menu.cut'), icon: <IconScissors size={14} />, onClick: () => void handleCut(), disabled: !hasSelection || disabled },
+      { label: t('composer.menu.copy'), icon: <IconCopy size={14} />, onClick: () => void handleCopy(), disabled: !hasSelection },
+      { label: t('composer.menu.paste'), icon: <IconDownload size={14} />, onClick: () => void handlePaste(), disabled: disabled },
+      { label: t('composer.menu.selectAll'), onClick: handleSelectAll, disabled: input.length === 0 },
     ]
     if (onRecap) {
       items.push({})
       items.push({
-        label: 'Generate recap',
+        label: t('composer.menu.recap'),
         icon: <IconPencil size={14} />,
         onClick: onRecap,
         disabled: !canRecap,
@@ -1023,13 +1040,13 @@ export const Composer = memo(function Composer({
     }
     if (snippets.snippets.length > 0) items.push({})
     items.push({
-      label: 'Save current input as snippet…',
+      label: t('composer.menu.saveSnippet'),
       icon: '+',
       onClick: handleSaveCurrentAsSnippet,
       disabled: input.trim() === '',
     })
     items.push({
-      label: 'Manage snippets…',
+      label: t('composer.menu.manageSnippets'),
       icon: <IconSettings size={14} />,
       onClick: onOpenSnippetsManager,
     })
@@ -1049,6 +1066,7 @@ export const Composer = memo(function Composer({
     handleInsertSnippet,
     handleSaveCurrentAsSnippet,
     onOpenSnippetsManager,
+    t,
   ])
 
   // ── Scheduled send popover state ─────────────────────────────
@@ -1097,17 +1115,19 @@ export const Composer = memo(function Composer({
   const blockedReason = canInterrupt
     ? null
     : attachmentsPending
-      ? 'Attachments are still processing'
+      ? t('composer.attachments.processing')
       : filesFailed && !commandLike
-        ? 'Some attachments failed to upload'
+        ? t('composer.attachments.failed')
         : null
   /** Hover copy for the shared send/interrupt control. The scheduling hint
    *  applies in BOTH states: right-click schedules the draft even mid-turn. */
   const sendControlHint =
     (canInterrupt
-      ? `Interrupt the current turn${queueNote}${backgroundTasksSupported ? ' (Alt+B backgrounds it)' : ''}`
-      : blockedReason ?? 'Send message (Enter)')
-    + (canSchedule ? ' · right-click to schedule' : '')
+      ? t('composer.send.interrupt') +
+        queueNote +
+        (backgroundTasksSupported ? ` ${t('composer.send.background')}` : '')
+      : blockedReason ?? t('composer.send.send')) +
+    (canSchedule ? ` · ${t('composer.send.schedule')}` : '')
 
   // Degraded transcript (spec §10): a read-only snapshot replaces the editor
   // with a Retry rebuild banner (the host also disables send). Takes
@@ -1117,12 +1137,12 @@ export const Composer = memo(function Composer({
   if (recovery?.kind === 'degraded') {
     return (
       <div className="session-ended transcript-recovery">
-        <span>Transcript rebuild failed — history may be incomplete. Sending is disabled.</span>
+        <span>{t('composer.rebuild.failed')}</span>
         {recovery.message && <span className="session-ended-hint">{recovery.message}</span>}
         {onRetryReconcile && (
           <div className="session-ended-actions">
             <button type="button" className="chat-panel-resume-btn" onClick={onRetryReconcile}>
-              Retry rebuild
+              {t('composer.rebuild.retry')}
             </button>
           </div>
         )}
@@ -1132,34 +1152,26 @@ export const Composer = memo(function Composer({
   }
 
   if (terminated) {
-    const reasonText =
-      terminatedReason === 'query_error' ? 'Upstream error'
-      : terminatedReason === 'query_ended' ? 'Connection closed'
-      : terminatedReason === 'process_killed' ? 'Process killed'
-      : terminatedReason === 'process_exited' ? 'Process exited'
-      : terminatedReason === 'spawn_failed' ? 'CLI failed to start'
-      : terminatedReason === 'init_stuck' ? 'Init timed out'
-      : terminatedReason === 'stuck' ? 'Session unresponsive'
-      : terminatedReason === 'deleted' ? 'Session deleted'
-      : terminatedReason === 'transcript_missing' ? 'Transcript file missing'
-      : terminatedReason === 'no_data' ? 'No conversation data on disk'
-      : terminatedReason === 'crash_recovered_fork' ? 'Recovered to a fork'
-      : null
+    const reasonKey = terminatedReason
+      ? TERMINATED_REASON_KEYS[terminatedReason as keyof typeof TERMINATED_REASON_KEYS]
+      : undefined
+    const reasonText = reasonKey ? t(reasonKey) : null
     // Recoverable (transient) crash: the input is disabled (terminated
     // branch), so offer the user the choice instead of a dead-end message.
     if (canRetryResume) {
       return (
         <div className="session-ended">
-          <span>This session ended unexpectedly{reasonText ? `: ${reasonText}` : error ? `: ${error}` : ''}.</span>
-          <span className="session-ended-hint">
-            Resume to continue in place, or fork from your last completed turn.
+          <span>
+            {t('composer.ended.unexpected')}
+            {reasonText ? `: ${reasonText}` : error ? `: ${error}` : ''}.
           </span>
+          <span className="session-ended-hint">{t('errorCard.resumeOrFork')}</span>
           <div className="session-ended-actions">
             <button type="button" className="chat-panel-resume-btn" onClick={onResume}>
-              Resume
+              {t('errorCard.resume')}
             </button>
             <button type="button" className="chat-panel-resume-btn" onClick={onForkFromLastCompleted}>
-              Fork from last completed turn
+              {t('errorCard.fork')}
             </button>
           </div>
           {/* Keep the orb slot mounted so Chat can still portal ContextOrb
@@ -1171,8 +1183,11 @@ export const Composer = memo(function Composer({
     }
     return (
       <div className="session-ended">
-        <span>This session has ended{reasonText ? `: ${reasonText}` : ''}.</span>
-        <span className="session-ended-hint">Create a new session to continue.</span>
+        <span>
+          {t('composer.ended.ended')}
+          {reasonText ? `: ${reasonText}` : ''}.
+        </span>
+        <span className="session-ended-hint">{t('errorCard.newSessionHint')}</span>
         <span ref={contextOrbSlotRef} className="ctx-orb-slot session-ended-orb" />
       </div>
     )
@@ -1189,34 +1204,44 @@ export const Composer = memo(function Composer({
   // The editor stays rendered (the host keeps send enabled; a send while admission
   // is closed surfaces REBUILD_REQUIRED). Precedes the passive blocked notice.
   if (rebuildWaiting && rebuildWaiting.blockers.length > 0) {
-    const blockerText = rebuildWaiting.blockers.map((b) =>
-      b === 'background-task' ? 'a running background task'
-      : b === 'plugin-invocation' ? 'a plugin command'
-      : b === 'turn' ? 'the current turn'
-      : 'an older tab to reload',
-    ).join(', ')
+    const blockerText = rebuildWaiting.blockers
+      .map((b) =>
+        b === 'background-task'
+          ? t('composer.rebuild.blocker.background')
+          : b === 'plugin-invocation'
+            ? t('composer.rebuild.blocker.plugin')
+            : b === 'turn'
+              ? t('composer.rebuild.blocker.turn')
+              : t('composer.rebuild.blocker.olderTab'),
+      )
+      .join(', ')
     const hasBackgroundBlocker = rebuildWaiting.blockers.includes('background-task')
     composerRows.push(
       <div className="transcript-recovery transcript-recovery-waiting" key="rebuild-waiting" role="status">
         <IconAlertTriangle size={12} aria-hidden />
         <span>
-          Transcript rebuild is waiting for {blockerText}
-          {rebuildWaiting.pendingOperationCount > 1 ? ` (${rebuildWaiting.pendingOperationCount} operations pending)` : ''}.
+          {t('composer.rebuild.waitingFor', { blockers: blockerText })}
+          {rebuildWaiting.pendingOperationCount > 1
+            ? ` ${t('composer.rebuild.pendingOps', {
+                count: rebuildWaiting.pendingOperationCount,
+              })}`
+            : ''}
+          .
         </span>
         <div className="session-ended-actions">
           {hasBackgroundBlocker && onStopBackgroundTasks && (
             <button type="button" className="chat-panel-resume-btn" onClick={onStopBackgroundTasks}>
-              Stop tasks
+              {t('composer.rebuild.stopTasks')}
             </button>
           )}
           {onRetryReconcile && (
             <button type="button" className="chat-panel-resume-btn" onClick={onRetryReconcile}>
-              Retry rebuild
+              {t('composer.rebuild.retry')}
             </button>
           )}
           {onDeferRebuild && (
             <button type="button" className="chat-panel-resume-btn" onClick={onDeferRebuild}>
-              Defer
+              {t('composer.rebuild.defer')}
             </button>
           )}
         </div>
@@ -1230,7 +1255,7 @@ export const Composer = memo(function Composer({
     composerRows.push(
       <div className="transcript-recovery transcript-recovery-blocked" key="transcript-recovery" role="status">
         <IconAlertTriangle size={12} aria-hidden />
-        <span>{recovery.message ?? 'Transcript rebuild is waiting for an older tab to reload.'}</span>
+        <span>{recovery.message ?? t('composer.rebuild.waitingOlderTab')}</span>
       </div>,
     )
   }
@@ -1244,7 +1269,7 @@ export const Composer = memo(function Composer({
             <button
               type="button"
               className="scheduled-chip-cancel"
-              aria-label={`Cancel scheduled message ${s.id}`}
+              aria-label={t('composer.schedule.cancelAria', { id: s.id })}
               onClick={() => void scheduled.cancel(s.id)}
             >
               <IconX size={12} />
@@ -1255,14 +1280,16 @@ export const Composer = memo(function Composer({
           <span
             key={s.id}
             className="scheduled-chip scheduled-chip-deferred"
-            title={`Scheduled for ${formatScheduledExact(s.fireAt)} — waiting for transcript rebuild`}
+            title={t('composer.schedule.deferredTitle', {
+              time: formatScheduledExact(s.fireAt),
+            })}
           >
             <IconClock size={12} aria-hidden />
-            <span>Waiting for transcript rebuild</span>
+            <span>{t('composer.schedule.waiting')}</span>
             <button
               type="button"
               className="scheduled-chip-cancel"
-              aria-label={`Cancel scheduled message ${s.id}`}
+              aria-label={t('composer.schedule.cancelAria', { id: s.id })}
               onClick={() => void scheduled.cancel(s.id)}
             >
               <IconX size={12} />
@@ -1272,11 +1299,11 @@ export const Composer = memo(function Composer({
         {failedScheduled.map((s) => (
           <span key={s.id} className="scheduled-chip scheduled-chip-failed" title={s.error}>
             <IconAlertTriangle size={12} aria-hidden />
-            <span className="scheduled-chip-failed-reason truncate">{s.error ?? 'Scheduled send failed'}</span>
+            <span className="scheduled-chip-failed-reason truncate">{s.error ?? t('composer.schedule.failed')}</span>
             <button
               type="button"
               className="scheduled-chip-dismiss"
-              aria-label={`Dismiss failed schedule ${s.id}`}
+              aria-label={t('composer.schedule.dismissAria', { id: s.id })}
               onClick={() => void scheduled.dismiss(s.id)}
             >
               <IconX size={12} />
@@ -1303,12 +1330,16 @@ export const Composer = memo(function Composer({
   }
   if (bashMode) {
     composerRows.push(
-      <div className="composer-bash-indicator" aria-label="Bash mode" key="bash-indicator">
+      <div
+        className="composer-bash-indicator"
+        aria-label={t('composer.bash.aria')}
+        key="bash-indicator"
+      >
         <span className="composer-bash-badge" aria-hidden>{sharedMode ? '!!' : '!'}</span>
         <span className="composer-bash-label">
           {sharedMode
-            ? 'bash mode (shared) — command runs locally AND its output is shared with the model'
-            : 'bash mode — command runs in the session cwd, not sent to the model'}
+            ? t('composer.bash.shared')
+            : t('composer.bash.plain')}
         </span>
       </div>,
     )
@@ -1322,7 +1353,7 @@ export const Composer = memo(function Composer({
           onClick={() => setPreviewMode(false)}
         >
           <IconPencil size={12} />
-          Edit
+          {t('composer.expanded.edit')}
         </button>
         <button
           type="button"
@@ -1330,13 +1361,13 @@ export const Composer = memo(function Composer({
           onClick={() => setPreviewMode(true)}
         >
           <IconFileText size={12} />
-          Preview
+          {t('composer.expanded.preview')}
         </button>
         <button
           type="button"
           className="composer-expanded-close"
           onClick={() => { setExpanded(false); setPreviewMode(false) }}
-          aria-label="Exit expanded mode"
+          aria-label={t('composer.expanded.exitAria')}
         >
           <IconX size={14} />
         </button>
@@ -1380,7 +1411,7 @@ export const Composer = memo(function Composer({
             {input.trim() ? (
               <Markdown text={input} />
             ) : (
-              <div className="composer-preview-empty">Nothing to preview yet.</div>
+              <div className="composer-preview-empty">{t('composer.preview.empty')}</div>
             )}
           </div>
         ) : (
@@ -1427,16 +1458,16 @@ export const Composer = memo(function Composer({
                 setAtPickerOpen(false)
               }
             }}
-            ariaLabel="Message input"
+            ariaLabel={t('composer.input.aria')}
             className={`textarea${expanded ? ' textarea-expanded' : ''} rich-prompt`}
             placeholder={
               dragOver
-                ? 'Drop files to attach…'
+                ? t('composer.input.drop')
                 : bashMode
-                  ? 'Run a shell command in the session cwd (Enter = run)'
+                  ? t('composer.input.bash')
                   : suggestion && input === ''
                     ? suggestion
-                    : 'Send a message (Enter = send, Shift/Ctrl+Enter = newline, ↑/↓ or scroll history)'
+                    : t('composer.input.send')
             }
             disabled={disabled}
             onSubmit={onSend}
@@ -1639,13 +1670,13 @@ export const Composer = memo(function Composer({
           circular control on the right. Same buttons, same titles — only the
           axis and the send chrome changed. */}
       <div className="composer-bar">
-        <HoverHint label="Attach files" side="top">
+        <HoverHint label={t('composer.attach')} side="top">
           <button
             className="btn btn-icon"
             type="button"
             onClick={openFilePicker}
             disabled={disabled}
-            aria-label="Attach files"
+            aria-label={t('composer.attach')}
           >
             <IconPaperclip size={18} />
           </button>
@@ -1688,12 +1719,12 @@ export const Composer = memo(function Composer({
           </HoverHint>
         )}
         {onOpenTerminal && terminalRunning && (
-          <HoverHint label="Terminal running — click to open" side="top">
+          <HoverHint label={t('composer.terminal.running')} side="top">
             <button
               type="button"
               className="btn btn-icon composer-terminal"
               onClick={onOpenTerminal}
-              aria-label="Open terminal"
+              aria-label={t('composer.terminal.openAria')}
             >
               <IconTerminal size={18} />
             </button>
@@ -1726,8 +1757,8 @@ export const Composer = memo(function Composer({
             disabled={!canInterrupt && !canSend}
             aria-label={
             canInterrupt
-              ? `Interrupt the current turn${queueNote}`
-              : blockedReason ?? 'Send message'
+              ? t('composer.send.interrupt') + queueNote
+              : blockedReason ?? t('composer.sendAria')
           }
         >
           {(sending || attachmentsPending) && !canInterrupt ? (

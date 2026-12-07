@@ -227,6 +227,7 @@ function MainGridDropZone({ bodyRef, className, style, panelCount, dropHintArmed
   dropHintArmed: boolean
   children: React.ReactNode
 }) {
+  const t = useT('nav')
   const { setNodeRef, isOver } = useDroppable({ id: 'main-grid', data: dndData({ kind: 'main-grid' }) })
   // Stable merged ref — an inline arrow would detach/re-register the
   // droppable on every App render (and App re-renders on every WS frame).
@@ -242,7 +243,7 @@ function MainGridDropZone({ bodyRef, className, style, panelCount, dropHintArmed
       data-panel-count={panelCount}
       style={style}
     >
-      {showHint && <div className="dnd-drop-pill" aria-hidden>Release to open</div>}
+      {showHint && <div className="dnd-drop-pill" aria-hidden>{t('shell.dropOpen')}</div>}
       {children}
     </div>
   )
@@ -1346,10 +1347,10 @@ export function App() {
           const r = frame.request
           const label =
             r.kind === 'question'
-              ? 'a question'
+              ? tNav('shell.activity.question')
               : (('displayName' in r && r.displayName) ||
                   ('toolName' in r && r.toolName) ||
-                  'a tool')
+                  tNav('shell.activity.tool'))
           const toolInput = r.kind === 'permission' ? r.input as Record<string, unknown> : undefined
           maybePermissionNotify(frame.sessionId, label as string, r.kind, r.id, toolInput)
           break
@@ -1372,7 +1373,7 @@ export function App() {
       }
     })
     return off
-  }, [hub, maybeNotify, maybePermissionNotify, maybeCliNotify, seedWorkingState, pruneSession, dismissPermissionToast, setLastSeenTurn, setSidebarOrder, setGroups])
+  }, [hub, maybeNotify, maybePermissionNotify, maybeCliNotify, seedWorkingState, pruneSession, dismissPermissionToast, setLastSeenTurn, setSidebarOrder, setGroups, tNav])
 
   // When the window regains focus, bump the currently-focused session's
   // lastSeenTurn to its latest lastTurnAt. Without this, a turn that
@@ -3219,7 +3220,7 @@ export function App() {
           const g = groupsRef.current[i]
           if (g) handleActivateGroup(g.id)
         },
-        description: `Activate group ${i + 1}`,
+        description: tNav('shortcut.activateGroup', { index: i + 1 }),
       })),
       // Alt+Shift+ArrowUp/Down move the active group within the sidebar
       // order — keyboard parallel to the pill context-menu items.
@@ -3238,7 +3239,7 @@ export function App() {
             const gid = activeGroupIdRef.current
             if (gid) handleMoveGroup(gid, 'up')
           },
-          description: 'Move active group up',
+          description: tNav('shortcut.moveGroupUp'),
         },
         {
           combo: 'alt+shift+arrowdown',
@@ -3247,7 +3248,7 @@ export function App() {
             const gid = activeGroupIdRef.current
             if (gid) handleMoveGroup(gid, 'down')
           },
-          description: 'Move active group down',
+          description: tNav('shortcut.moveGroupDown'),
         },
         {
           combo: 'mod+1',
@@ -3261,7 +3262,7 @@ export function App() {
             setFocusedId(id)
             setPanelFocusSignals((s) => [s[0] + 1, s[1], s[2]] as [number, number, number])
           },
-          description: 'Focus slot 1',
+          description: tNav('shortcut.focusSlot', { index: 1 }),
         },
         {
           combo: 'mod+2',
@@ -3272,7 +3273,7 @@ export function App() {
             setFocusedId(id)
             setPanelFocusSignals((s) => [s[0], s[1] + 1, s[2]] as [number, number, number])
           },
-          description: 'Focus slot 2',
+          description: tNav('shortcut.focusSlot', { index: 2 }),
         },
         {
           combo: 'mod+3',
@@ -3283,14 +3284,14 @@ export function App() {
             setFocusedId(id)
             setPanelFocusSignals((s) => [s[0], s[1], s[2] + 1] as [number, number, number])
           },
-          description: 'Focus slot 3',
+          description: tNav('shortcut.focusSlot', { index: 3 }),
         },
         {
           combo: 'alt+w',
           handler: () => {
             if (focusedIdRef.current) closeSession(focusedIdRef.current)
           },
-          description: 'Close focused panel',
+          description: tNav('shortcut.closePanel'),
         },
         // Alt+N is the web-safe New Session combo (browsers hard-bind Ctrl+N).
         // Windows desktop additionally registers mod+n below — skip alt+n
@@ -3301,7 +3302,7 @@ export function App() {
               {
                 combo: 'alt+n',
                 handler: () => setNewSessionDialogOpen(true),
-                description: 'New session',
+                description: tNav('shortcut.newSession'),
                 palettePrimary: true,
               } satisfies Shortcut,
             ]),
@@ -3316,57 +3317,57 @@ export function App() {
                 combo: 'mod+n',
                 handler: () => setNewSessionDialogOpen(true),
                 allowInInput: true,
-                description: 'New session',
+                description: tNav('shortcut.newSession'),
                 palettePrimary: true,
               } satisfies Shortcut,
               {
                 combo: 'mod+,',
                 handler: () => setGlobalSettingsOpen(true),
                 allowInInput: true,
-                description: 'Settings',
+                description: tNav('shortcut.settings'),
               } satisfies Shortcut,
               {
                 combo: 'mod+r',
                 handler: () => window.__CRW_DESKTOP__?.viewAction?.('reload'),
                 allowInInput: true,
-                description: 'Reload',
+                description: tNav('shortcut.reload'),
               } satisfies Shortcut,
               {
                 combo: 'mod+shift+i',
                 handler: () => window.__CRW_DESKTOP__?.viewAction?.('toggle-devtools'),
                 allowInInput: true,
-                description: 'Toggle Developer Tools',
+                description: tNav('shortcut.devtools'),
               } satisfies Shortcut,
               {
                 combo: 'mod+=',
                 handler: () => window.__CRW_DESKTOP__?.viewAction?.('zoom-in'),
                 allowInInput: true,
-                description: 'Zoom in',
+                description: tNav('shortcut.zoomIn'),
               } satisfies Shortcut,
               {
                 combo: 'f11',
                 handler: () => window.__CRW_DESKTOP__?.viewAction?.('toggle-fullscreen'),
                 allowInInput: true,
-                description: 'Toggle full screen',
+                description: tNav('shortcut.fullscreen'),
               } satisfies Shortcut,
               {
                 combo: 'mod+-',
                 handler: () => window.__CRW_DESKTOP__?.viewAction?.('zoom-out'),
                 allowInInput: true,
-                description: 'Zoom out',
+                description: tNav('shortcut.zoomOut'),
               } satisfies Shortcut,
               {
                 combo: 'mod+0',
                 handler: () => window.__CRW_DESKTOP__?.viewAction?.('zoom-reset'),
                 allowInInput: true,
-                description: 'Reset zoom',
+                description: tNav('shortcut.resetZoom'),
               } satisfies Shortcut,
             ]
           : []),
         {
           combo: 'mod+shift+x',
           handler: () => setStructuredOpen(true),
-          description: 'Structured output',
+          description: tNav('shortcut.structuredOutput'),
         },
         {
           // NOT mod+shift+r: that's the browser hard-reload combo on
@@ -3389,18 +3390,18 @@ export function App() {
             setResumeTargetPanelId(fid ?? null)
             setResumeDialogOpen(true)
           },
-          description: 'Resume session into focused panel...',
+          description: tNav('shortcut.resumeIntoPanel'),
           palettePrimary: true,
         },
         {
           combo: 'mod+k',
           handler: () => setPaletteOpen((v) => !v),
-          description: 'Command palette',
+          description: tNav('shortcut.commandPalette'),
         },
         {
           combo: 'mod+b',
           handler: toggleSidebarCollapsed,
-          description: 'Toggle sidebar',
+          description: tNav('shortcut.toggleSidebar'),
         },
         {
           combo: 'mod+shift+h',
@@ -3414,13 +3415,13 @@ export function App() {
             setHistoryPanelOpen((v) => !v)
           },
           allowInInput: true,
-          description: 'Browse input history',
+          description: tNav('shortcut.inputHistory'),
         },
         {
           combo: 'mod+?',
           handler: () => toggleShortcutHelp(helpOpenRef.current),
           allowInInput: true,
-          description: 'Keyboard shortcuts',
+          description: tNav('shortcut.keyboardShortcuts'),
           palettePrimary: true,
         },
         {
@@ -3435,7 +3436,7 @@ export function App() {
             const next = idx >= 0 ? PERMISSION_MODE_CYCLE[(idx + 1) % PERMISSION_MODE_CYCLE.length] : 'default'
             void api.post(`/sessions/${fid}/permission-mode`, { mode: next })
           },
-          description: 'Cycle permission mode',
+          description: tNav('shortcut.cyclePermission'),
         },
         {
           combo: 'alt+r',
@@ -3443,7 +3444,7 @@ export function App() {
             if (focusedIdRef.current) recapFnsRef.current.get(focusedIdRef.current)?.()
           },
           allowInInput: true,
-          description: 'Refresh session recap',
+          description: tNav('shortcut.refreshRecap'),
         },
         ...(focusedTaskControlSupported ? [{
           // Background in-flight tasks for the focused session (Ctrl+B
@@ -3472,7 +3473,7 @@ export function App() {
             backgroundFnsRef.current.get(fid)?.()
           },
           allowInInput: true,
-          description: 'Background current tasks',
+          description: tNav('shortcut.backgroundTasks'),
         }] : []),
         // Jump the focused panel's transcript to the previous / next user
         // message. Built by the tested factory; both args are plain values
@@ -3563,7 +3564,7 @@ export function App() {
             if (action === 'resume') requestResumeForPanel(fid)
           },
           allowInInput: true, // Esc inside textarea should still close modals / interrupt
-          description: 'Close overlay / Interrupt (or resume picker when idle)',
+          description: tNav('shortcut.escape'),
         },
       ],
       // handleMoveGroup (Alt+Shift+Arrow) and requestResumeForPanel (Esc-idle)
@@ -3574,7 +3575,7 @@ export function App() {
       // [handleCloseSettings, handleCloseWorktree]), so the omission only
       // affects eslint's static analysis, not runtime behaviour.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, terminalOpenFor, terminalModalOpen, handleOpenTerminal, handleCloseTerminal, notifyTerminalUnsupported],
+      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, terminalOpenFor, terminalModalOpen, handleOpenTerminal, handleCloseTerminal, notifyTerminalUnsupported, tNav],
     )
   useKeyboardShortcuts(shortcuts)
 
@@ -4091,11 +4092,13 @@ export function App() {
    *  PATCH. */
   const handleStripRename = useCallback((s: SessionInfo) => {
     stripDialogs.askPrompt({
-      title: 'Rename session',
-      message: <p>Rename &ldquo;{sessionTitleOrFallback(s)}&rdquo;.</p>,
+      title: tNav('shell.renameTitle'),
+      message: (
+        <p>{tNav('shell.renameMessage', { name: sessionTitleOrFallback(s) })}</p>
+      ),
       defaultValue: s.title ?? '',
-      confirmLabel: 'Rename',
-      placeholder: 'Session name',
+      confirmLabel: tNav('shell.renameConfirm'),
+      placeholder: tNav('shell.renamePlaceholder'),
       onConfirm: async (value) => {
         const title = value.trim()
         if (!title) return
@@ -4106,7 +4109,7 @@ export function App() {
         }
       },
     })
-  }, [stripDialogs, toast, tRuntime])
+  }, [stripDialogs, toast, tRuntime, tNav])
 
   /** Swap two open panels' slots. If both panels belong to the same group,
    *  the group's `sessionIds` order is synced to match. NOTE: this is a true
@@ -5162,7 +5165,7 @@ export function App() {
           <span className="brand-dot app-loading-dot" aria-hidden />
           <div className="app-loading-copy">
             <p className="app-loading-title">Claude Web</p>
-            <p className="app-loading-subtitle">Loading workspace...</p>
+            <p className="app-loading-subtitle">{tNav('shell.loadingWorkspace')}</p>
           </div>
           <div className="app-loading-spinner" aria-hidden />
         </div>
@@ -5178,7 +5181,7 @@ export function App() {
               <span className="brand-dot app-loading-dot" aria-hidden />
               <div className="app-loading-copy">
                 <p className="app-loading-title">Claude Web</p>
-                <p className="app-loading-subtitle">Preparing setup...</p>
+                <p className="app-loading-subtitle">{tNav('shell.preparingSetup')}</p>
               </div>
               <div className="app-loading-spinner" aria-hidden />
             </div>
@@ -5231,12 +5234,12 @@ export function App() {
           it slides into view. Sends focus to the chat panels region so
           a Tab-only user doesn't have to walk through the entire
           sidebar to reach the conversation. */}
-      <a className="skip-link" href="#main">Skip to chat</a>
+      <a className="skip-link" href="#main">{tNav('shell.skipToChat')}</a>
       {/* Desktop-only: a persisted `sidebarCollapsed` must not inert the mobile
           drawer (the user may collapse on desktop, then resize to mobile). */}
       <aside
         className="sidebar"
-        aria-label="Sessions"
+        aria-label={tNav('shell.sessionsAria')}
         inert={!isMobile && sidebarCollapsed}
         aria-hidden={!isMobile && sidebarCollapsed}
         {...drawerSwipe}
@@ -5306,12 +5309,12 @@ export function App() {
           className={`sidebar-resizer ${sidebarResize.dragging ? 'dragging' : ''}`}
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize sidebar"
+          aria-label={tNav('shell.resizeSidebarAria')}
           onMouseDown={sidebarResize.startDrag}
           onKeyDown={onSidebarResizerKeyDown}
           // Double-click resets to default.
           onDoubleClick={() => setSidebarWidth(280)}
-          title="Drag to resize · double-click to reset"
+          title={tNav('shell.resizeSidebarTitle')}
           tabIndex={0}
         />
       </aside>
@@ -5331,13 +5334,13 @@ export function App() {
           activating the skip-link (`href="#main"`) actually moves focus
           here. Without it, the browser scrolls into view but focus stays
           at the link, and the next Tab walks back through the sidebar ?           defeating the whole point of the skip-link. */}
-      <main className="main" id="main" tabIndex={-1} aria-label="Chat panels">
+      <main className="main" id="main" tabIndex={-1} aria-label={tNav('shell.chatPanelsAria')}>
         {/* Visually-hidden page heading so the landmark has a top-level
             <h1> for screen-reader orientation. Without it the first heading
             a SR user meets inside <main> is a per-panel header or the
             empty-state <h2> — there's no "you are in the chat area" h1.
             The aria-label on <main> names the region; this names the page. */}
-        <h1 className="sr-only">Chat</h1>
+        <h1 className="sr-only">{tNav('shell.chatHeading')}</h1>
         <header className="main-header">
           {/* Windows custom titlebar: ☰ app menu replaces the native File/Edit
               bar. macOS keeps the native menu (no ☰). */}
@@ -5351,7 +5354,7 @@ export function App() {
             <button
               className="btn btn-icon drawer-toggle"
               onClick={() => setDrawerOpen((v) => !v)}
-              aria-label="Open sessions"
+              aria-label={tNav('shell.openSessionsAria')}
               aria-expanded={drawerOpen}
             >
               <IconMenu size={18} />
@@ -5361,7 +5364,9 @@ export function App() {
               the sidebar is a drawer controlled by the hamburger (drawer-toggle). */}
           {!isMobile && (
             <HoverHint
-              label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+              label={sidebarCollapsed
+                  ? tNav('shell.showSidebar')
+                  : tNav('shell.hideSidebar')}
               side="bottom"
               align="start"
             >
@@ -5369,7 +5374,11 @@ export function App() {
                 className="btn btn-icon"
                 onClick={toggleSidebarCollapsed}
                 aria-pressed={!sidebarCollapsed}
-                aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+                aria-label={
+                  sidebarCollapsed
+                    ? tNav('shell.showSidebar')
+                    : tNav('shell.hideSidebar')
+                }
               >
                 <IconSidebar size={16} />
               </button>
@@ -5493,7 +5502,7 @@ export function App() {
               Group preserves the labelled-region semantics so a screen
               reader still announces "App actions" without making a
               keyboard promise we don't keep. */}
-          <div className="main-toolbar" role="group" aria-label="App actions">
+          <div className="main-toolbar" role="group" aria-label={tNav('shell.appActionsAria')}>
             {import.meta.env.DEV && <DevTraceButton />}
             <HoverHint
               label={notificationTooltip(notifications.permission, notifications.enabled, tRuntime)}
@@ -5504,7 +5513,7 @@ export function App() {
                 className={`btn btn-icon ${notifications.enabled ? 'active' : ''}`}
                 onClick={() => void notifications.toggle()}
                 disabled={notifications.permission === 'unsupported'}
-                aria-label="Toggle desktop notifications"
+                aria-label={tNav('shell.notificationsAria')}
               >
                 <span className={`notification-icon ${notifications.enabled ? 'enabled' : 'disabled'}`}>
                   <IconBell size={16} className="slot-morph notification-icon-bell" />
@@ -5527,11 +5536,11 @@ export function App() {
               onDisplayPrefChange={handleDisplayPrefChange}
               className="btn btn-icon"
             />
-            <HoverHint label="Uploaded files" side="bottom" align="end">
+            <HoverHint label={tNav('shell.uploadedFiles')} side="bottom" align="end">
               <button
                 className="btn btn-icon"
                 onClick={() => setUploadsDialogOpen(true)}
-                aria-label="Uploaded files"
+                aria-label={tNav('shell.uploadedFiles')}
               >
                 <IconFolderSearch size={16} />
               </button>
@@ -5543,11 +5552,11 @@ export function App() {
             {/* Narrow viewports only: on wide ones the side panel hosts the
                 previews and its rail carries the toggle. */}
             {!sidePanelDocked && <ResourcePreviewButton sessionId={focusedId ?? openIds[0] ?? null} />}
-            <HoverHint label="Global Settings" side="bottom" align="end">
+            <HoverHint label={tNav('shell.globalSettings')} side="bottom" align="end">
               <button
                 className="btn btn-icon"
                 onClick={() => setGlobalSettingsOpen(true)}
-                aria-label="Global Settings"
+                aria-label={tNav('shell.globalSettings')}
               >
                 <IconSettings size={16} />
               </button>
@@ -5573,25 +5582,30 @@ export function App() {
         >
           {openSessions.length === 0 && (
             <div className="empty-state app-empty-state">
-              <h2>{sessions.length > 0 ? 'No session open' : 'Start a new session'}</h2>
+              <h2>
+                {sessions.length > 0
+                  ? tNav('shell.noSessionOpen')
+                  : tNav('shell.startNewSession')}
+              </h2>
               <p>
                 {sessions.length > 0
-                  ? 'Pick a session from the sidebar, resume one from history, or start fresh.'
-                  : 'Start a conversation in this workspace. Group related sessions to switch between them quickly.'}
+                  ? tNav('shell.emptyPick')
+                  : tNav('shell.emptyStart')}
               </p>
               <div className="app-empty-state-actions">
                 <button
                   className="btn btn-primary empty-state-cta"
                   onClick={() => setNewSessionDialogOpen(true)}
                 >
-                  New session
+                  {tNav('shell.newSession')}
                 </button>
                 <button className="btn empty-state-cta" onClick={() => setPaletteOpen(true)}>
-                  Command palette
+                  {tNav('shell.commandPalette')}
                 </button>
               </div>
               <p className="empty-state-hint">
-                Tip: press <kbd>Ctrl</kbd>+<kbd>K</kbd> anytime to jump to actions.
+                {tNav('shell.tipPrefix')} <kbd>Ctrl</kbd>+<kbd>K</kbd>{' '}
+                {tNav('shell.tipSuffix')}
               </p>
             </div>
           )}
@@ -5918,16 +5932,16 @@ export function App() {
           <Suspense fallback={null}>
             <PromptDialog
               key="snippet-save"
-              title="Save snippet"
+              title={tNav('shell.saveSnippetTitle')}
               message={
                 <>
-                  <p>Pick a label for this snippet. The current composer text will be saved as its content.</p>
+                  <p>{tNav('shell.saveSnippetMessage')}</p>
                   <pre className="snippet-save-preview">{pendingSnippetSave.content}</pre>
                 </>
               }
               defaultValue=""
-              confirmLabel="Save"
-              placeholder="Snippet label"
+              confirmLabel={tNav('shell.saveSnippetConfirm')}
+              placeholder={tNav('shell.snippetLabel')}
               onConfirm={(label) => {
                 snippets.add(label, pendingSnippetSave.content)
                 setPendingSnippetSave(null)

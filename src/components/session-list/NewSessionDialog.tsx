@@ -75,6 +75,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   const uid = useId()
   const tRuntime = useT('runtime')
   const tCommon = useT('common')
+  const t = useT('nav')
   // Declared before `cwd` so its lazy initializer can prefer the most recent
   // project: the last-used directory is the dialog's de facto default, with
   // the drag-and-drop prefill and the server-provided defaults.cwd as
@@ -235,8 +236,8 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       // Sub must NOT be a model id — FieldPicker filters on sub too, and a
       // model id here would make "Default" win the Enter key on a search
       // that was meant for that model.
-      label: 'Default',
-      sub: 'use server default',
+      label: t('newSession.defaultModel'),
+      sub: t('newSession.serverDefault'),
       selected: model === '',
       onSelect: () => setModel(''),
     })
@@ -248,7 +249,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       modelRows.push({
         key: extra.key ?? `m:${m}`,
         label: m,
-        heading: 'Models',
+        heading: t('newSession.modelsHeading'),
         selected: model === m,
         onSelect: () => setModel(m),
         ...extra,
@@ -259,7 +260,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       addModelRow(m, {
         key: `recent:${m}`,
         onForget: () => forgetModel(m),
-        forgetLabel: `Forget ${m}`,
+        forgetLabel: t('newSession.forget', { model: m }),
       })
     }
     if (model && !seen.has(model)) {
@@ -267,7 +268,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     }
     if (modelRows.length > 0) rows.push(...modelRows)
     return rows
-  }, [serverModels, recentModels, model, forgetModel])
+  }, [serverModels, recentModels, model, forgetModel, t])
 
   // Free-text model ids (proxy models the server list doesn't advertise) get
   // their own LAST row while typing — same contract as ModelPicker, so Enter
@@ -280,13 +281,13 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     if (known) return null
     return {
       key: 'custom',
-      label: `Use “${raw}”`,
-      sub: 'custom',
+      label: t('newSession.useModel', { model: raw }),
+      sub: t('newSession.custom'),
       onSelect: () => {
         setModel(raw)
       },
     }
-  }, [serverModels, recentModels, model])
+  }, [serverModels, recentModels, model, t])
 
   // Derived, not raw state: a group deleted while the dialog is open must not
   // show as selected on the trigger yet still submit. Submit reads this too.
@@ -309,7 +310,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     const rows: FieldPickerOption[] = [
       {
         key: '',
-        label: 'None (Ungrouped)',
+        label: t('newSession.noneUngrouped'),
         selected: !activeGroup && !newGroupName,
         onSelect: () => {
           setGroupId('')
@@ -325,7 +326,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       rows.push({
         key: 'pending-new-group',
         label: newGroupName,
-        sub: 'new group',
+        sub: t('newSession.newGroup'),
         selected: true,
         onSelect: () => {
           setGroupId('')
@@ -339,7 +340,9 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
         return {
           key: g.id,
           label: g.name,
-          sub: `${g.sessionIds.length}/${maxGroupSize}${full ? ' — full, will stay ungrouped' : ''}`,
+          sub: full
+            ? t('newSession.groupFull', { count: g.sessionIds.length, max: maxGroupSize })
+            : t('newSession.groupCapacity', { count: g.sessionIds.length, max: maxGroupSize }),
           selected: groupId === g.id,
           onSelect: () => {
             setGroupId(g.id)
@@ -349,7 +352,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       }),
     )
     return rows
-  }, [groups, groupId, activeGroup, newGroupName, maxGroupSize])
+  }, [groups, groupId, activeGroup, newGroupName, maxGroupSize, t])
 
   // Free-text group names (no matching group exists yet) get a trailing
   // "Create group «name»" row — the same contract as the Model picker's
@@ -364,14 +367,14 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     if (groupNameIssue(raw, tRuntime)) return null
     return {
       key: 'new-group',
-      label: `Create group “${raw}”`,
-      sub: 'new group',
+      label: t('newSession.createGroup', { name: raw }),
+      sub: t('newSession.newGroup'),
       onSelect: () => {
         setGroupId('')
         setNewGroupName(raw)
       },
     }
-  }, [tRuntime])
+  }, [tRuntime, t])
 
   // Tiny static lists — left un-memoized on purpose so the React Compiler can
   // infer deps. Manual useMemo here made the compiler skip optimizing the
@@ -379,7 +382,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   const agentOptions: FieldPickerOption[] = [
     {
       key: '',
-      label: 'None',
+      label: t('newSession.none'),
       selected: selectedAgent === '',
       onSelect: () => handleAgentChange(''),
     },
@@ -393,7 +396,12 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   ]
 
   const effortOptions: FieldPickerOption[] = [
-    { key: '', label: '(default)', selected: effort === '', onSelect: () => setEffort('') },
+    {
+      key: '',
+      label: t('newSession.defaultOption'),
+      selected: effort === '',
+      onSelect: () => setEffort(''),
+    },
     ...EFFORT_LEVELS.map((e) => ({
       key: e,
       label: e,
@@ -403,7 +411,12 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   ]
 
   const thinkingOptions: FieldPickerOption[] = [
-    { key: '', label: '(default)', selected: thinkingMode === '', onSelect: () => setThinkingMode('') },
+    {
+      key: '',
+      label: t('newSession.defaultOption'),
+      selected: thinkingMode === '',
+      onSelect: () => setThinkingMode(''),
+    },
     ...(['adaptive', 'enabled', 'disabled'] as const).map((t) => ({
       key: t,
       label: t,
@@ -621,7 +634,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       <Overlay
         variant="modal"
         cardClassName="modal-new-session"
-        ariaLabel="New session"
+        ariaLabel={t('newSession.aria')}
         open={open}
         onClose={onCancel}
         // Esc closes the dialog, but not when the directory picker OR the MCP
@@ -632,8 +645,12 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
         canCloseOnEscape={() => !showPicker && !showMcpInstaller}
       >
           <div className="modal-header">
-            <h3>New session</h3>
-            <button className="btn btn-icon-sm" onClick={onCancel} aria-label="Close dialog">
+            <h3>{t('newSession.title')}</h3>
+            <button
+              className="btn btn-icon-sm"
+              onClick={onCancel}
+              aria-label={t('newSession.closeAria')}
+            >
               <IconX size={14} />
             </button>
           </div>
@@ -641,7 +658,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
           <div className="modal-section" ref={bodyRefMerged}>
             <div className="new-session-content" ref={bodyContentRef}>
             <div className="settings-field">
-              <label htmlFor={uid + '-project'}>Project</label>
+              <label htmlFor={uid + '-project'}>{t('newSession.project')}</label>
               <ProjectPicker
                 id={uid + '-project'}
                 value={cwd}
@@ -672,103 +689,109 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                   style={{ marginTop: 2 }}
                 />
                 <span>
-                  Isolate in its own worktree
+                  {t('newSession.isolate')}
                   <span style={{ display: 'block', color: 'var(--fg-muted)' }}>
-                    Changes go to a dedicated branch (crw/…) and never touch the main checkout. The
-                    worktree is a clean checkout of HEAD and does not include gitignored files
-                    (e.g. .env, node_modules).
+                    {t('newSession.isolateHint')}
                   </span>
                 </span>
               </label>
             </div>
 
             <div className="settings-field">
-              <label htmlFor={uid + '-title'}>Title (optional)</label>
+              <label htmlFor={uid + '-title'}>{t('newSession.titleField')}</label>
               <input
                 className="input"
                 id={uid + '-title'}
-                placeholder="My session"
+                placeholder={t('newSession.titlePlaceholder')}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
             </div>
 
             <div className="settings-field">
-              <label htmlFor={uid + '-agent'}>Agent</label>
+              <label htmlFor={uid + '-agent'}>{t('newSession.agent')}</label>
               <FieldPicker
                 id={uid + '-agent'}
                 label={selectedAgent}
-                placeholder="None"
-                menuLabel="Agents"
-                searchLabel="Search agents"
-                searchPlaceholder="Search agents…"
+                placeholder={t('newSession.none')}
+                menuLabel={t('newSession.agentsMenu')}
+                searchLabel={t('newSession.searchAgents')}
+                searchPlaceholder={t('newSession.searchAgentsPlaceholder')}
                 options={agentOptions}
               />
             </div>
 
             <div className="settings-field">
-              <label htmlFor={uid + '-model'}>Model</label>
+              <label htmlFor={uid + '-model'}>{t('newSession.model')}</label>
               <FieldPicker
                 id={uid + '-model'}
                 // Empty selection reads as "Default" (the chosen state), with
                 // the effective model as the muted sub so the user still sees
                 // what will run — not a concrete id that looks selected.
-                label={model || 'Default'}
+                label={model || t('newSession.defaultModel')}
                 sub={
                   model
                     ? undefined
                     : (serverModels?.[0] ?? defaults.model)
                 }
-                placeholder={serverModels?.[0] ?? defaults.model ?? 'Default'}
-                menuLabel="Models"
-                searchLabel="Search models"
-                searchPlaceholder="Search or type a model id…"
+                placeholder={
+                  serverModels?.[0] ?? defaults.model ?? t('newSession.modelPlaceholder')
+                }
+                menuLabel={t('newSession.modelsMenu')}
+                searchLabel={t('newSession.searchModels')}
+                searchPlaceholder={t('newSession.searchModelsPlaceholder')}
                 options={modelOptions}
                 customOption={modelCustomOption}
               />
             </div>
 
             <div className="settings-field">
-              <label htmlFor={uid + '-permission-mode'}>Permission mode</label>
+              <label htmlFor={uid + '-permission-mode'}>{t('newSession.permissionMode')}</label>
               <FieldPicker
                 id={uid + '-permission-mode'}
                 label={permissionModeLabel(permissionMode, tCommon)}
                 icon={<PermissionModeIcon mode={permissionMode} size={14} />}
-                menuLabel="Permission modes"
+                menuLabel={t('newSession.permissionModesMenu')}
                 searchable={false}
                 options={permissionOptions}
               />
             </div>
 
             <div className="settings-field">
-              <label htmlFor={uid + '-group'}>Group</label>
+              <label htmlFor={uid + '-group'}>{t('newSession.group')}</label>
               <FieldPicker
                 id={uid + '-group'}
                 label={newGroupName || activeGroup?.name || ''}
                 sub={
                   newGroupName
-                    ? 'new group'
+                    ? t('newSession.newGroup')
                     : activeGroup
-                      ? `${activeGroup.sessionIds.length}/${maxGroupSize}${
-                          activeGroup.sessionIds.length >= maxGroupSize ? ' — full, will stay ungrouped' : ''
-                        }`
+                      ? activeGroup.sessionIds.length >= maxGroupSize
+                        ? t('newSession.groupFull', {
+                            count: activeGroup.sessionIds.length,
+                            max: maxGroupSize,
+                          })
+                        : t('newSession.groupCapacity', {
+                            count: activeGroup.sessionIds.length,
+                            max: maxGroupSize,
+                          })
                       : undefined
                 }
-                placeholder="None"
-                menuLabel="Groups"
-                searchLabel="Search groups"
-                searchPlaceholder="Search groups…"
+                placeholder={t('newSession.none')}
+                menuLabel={t('newSession.groupsMenu')}
+                searchLabel={t('newSession.searchGroups')}
+                searchPlaceholder={t('newSession.searchGroupsPlaceholder')}
                 options={groupOptions}
                 customOption={groupCustomOption}
               />
             </div>
 
             <div className="settings-field">
-              <label htmlFor={uid + '-system-prompt'}>System prompt (optional)</label>
+              <label htmlFor={uid + '-system-prompt'}>{t('newSession.systemPrompt')}</label>
               <textarea
                 className="textarea"
                 id={uid + '-system-prompt'}
-                placeholder="You are a helpful assistant..."
+                placeholder={t('newSession.systemPromptPlaceholder')}
                 value={systemPrompt}
                 onChange={(e) => setSystemPrompt(e.target.value)}
                 rows={3}
@@ -777,28 +800,28 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
 
             <details style={{ marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontSize: 'var(--fs-base)', color: 'var(--fg-muted)', userSelect: 'none' }}>
-                Advanced options
+                {t('newSession.advanced')}
               </summary>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <div className="settings-field">
-                    <label htmlFor={uid + '-effort'}>Effort</label>
+                    <label htmlFor={uid + '-effort'}>{t('newSession.effort')}</label>
                     <FieldPicker
                       id={uid + '-effort'}
                       label={effort}
-                      placeholder="(default)"
-                      menuLabel="Effort levels"
+                      placeholder={t('newSession.defaultOption')}
+                      menuLabel={t('newSession.effortMenu')}
                       searchable={false}
                       options={effortOptions}
                     />
                   </div>
                   <div className="settings-field">
-                    <label htmlFor={uid + '-thinking'}>Thinking</label>
+                    <label htmlFor={uid + '-thinking'}>{t('newSession.thinking')}</label>
                     <FieldPicker
                       id={uid + '-thinking'}
                       label={thinkingMode}
-                      placeholder="(default)"
-                      menuLabel="Thinking modes"
+                      placeholder={t('newSession.defaultOption')}
+                      menuLabel={t('newSession.thinkingMenu')}
                       searchable={false}
                       options={thinkingOptions}
                     />
@@ -806,7 +829,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                 </div>
                 {thinkingMode === 'enabled' && (
                   <div className="settings-field">
-                    <label htmlFor={uid + '-thinking-budget'}>Thinking budget (tokens)</label>
+                    <label htmlFor={uid + '-thinking-budget'}>{t('newSession.thinkingBudget')}</label>
                     <input
                       className="input"
                       id={uid + '-thinking-budget'}
@@ -818,50 +841,50 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                   </div>
                 )}
                 <div className="settings-field">
-                  <label htmlFor={uid + '-max-turns'}>Max turns</label>
+                  <label htmlFor={uid + '-max-turns'}>{t('newSession.maxTurns')}</label>
                   <input
                     className="input"
                     id={uid + '-max-turns'}
                     type="number"
-                    placeholder="unlimited"
+                    placeholder={t('newSession.unlimited')}
                     value={maxTurns}
                     onChange={(e) => setMaxTurns(e.target.value)}
                   />
                 </div>
                 <div className="settings-field">
-                  <label htmlFor={uid + '-task-budget'}>Task budget (tokens)</label>
+                  <label htmlFor={uid + '-task-budget'}>{t('newSession.taskBudget')}</label>
                   <input
                     className="input"
                     id={uid + '-task-budget'}
                     type="number"
-                    placeholder="unlimited"
+                    placeholder={t('newSession.unlimited')}
                     value={taskBudget}
                     onChange={(e) => setTaskBudget(e.target.value)}
                   />
                 </div>
                 <div className="settings-field">
-                  <label htmlFor={uid + '-auto-compact-window'}>Auto-compact window (tokens)</label>
+                  <label htmlFor={uid + '-auto-compact-window'}>{t('newSession.autoCompact')}</label>
                   <input
                     className="input"
                     id={uid + '-auto-compact-window'}
                     type="number"
-                    placeholder="auto"
+                    placeholder={t('newSession.auto')}
                     value={autoCompactWindow}
                     onChange={(e) => setAutoCompactWindow(e.target.value)}
                   />
                 </div>
                 <div className="settings-field">
-                  <label htmlFor={uid + '-fallback-model'}>Fallback model</label>
+                  <label htmlFor={uid + '-fallback-model'}>{t('newSession.fallbackModel')}</label>
                   <input
                     className="input"
                     id={uid + '-fallback-model'}
-                    placeholder="model to use if primary fails"
+                    placeholder={t('newSession.fallbackPlaceholder')}
                     value={fallbackModel}
                     onChange={(e) => setFallbackModel(e.target.value)}
                   />
                 </div>
                 <div className="settings-field">
-                  <label htmlFor={uid + '-additional-dirs'}>Additional directories (comma-separated)</label>
+                  <label htmlFor={uid + '-additional-dirs'}>{t('newSession.additionalDirs')}</label>
                   <input
                     className="input"
                     id={uid + '-additional-dirs'}
@@ -869,51 +892,48 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                     value={additionalDirs}
                     onChange={(e) => setAdditionalDirs(e.target.value)}
                   />
-                  <span className="hint">
-                    Extra absolute paths the agent may read/write outside the working directory
-                    (like the CLI&apos;s --add-dir). Persisted with the session across restarts.
-                  </span>
+                  <span className="hint">{t('newSession.additionalDirsHint')}</span>
                 </div>
                 <div className="settings-field">
-                  <label htmlFor={uid + '-allowed-tools'}>Allowed tools (comma-separated)</label>
+                  <label htmlFor={uid + '-allowed-tools'}>{t('newSession.allowedTools')}</label>
                   <input
                     className="input"
                     id={uid + '-allowed-tools'}
-                    placeholder="Read, Write, Bash"
+                    placeholder={t('newSession.allowedToolsPlaceholder')}
                     value={allowedToolsStr}
                     onChange={(e) => setAllowedToolsStr(e.target.value)}
                   />
                 </div>
                 <div className="settings-field">
-                  <label htmlFor={uid + '-disallowed-tools'}>Disallowed tools (comma-separated)</label>
+                  <label htmlFor={uid + '-disallowed-tools'}>{t('newSession.disallowedTools')}</label>
                   <input
                     className="input"
                     id={uid + '-disallowed-tools'}
-                    placeholder="WebFetch, Agent"
+                    placeholder={t('newSession.disallowedToolsPlaceholder')}
                     value={disallowedToolsStr}
                     onChange={(e) => setDisallowedToolsStr(e.target.value)}
                   />
                 </div>
                 <div className="settings-field">
-                  <label htmlFor={uid + '-tools'}>Tools (comma-separated)</label>
+                  <label htmlFor={uid + '-tools'}>{t('newSession.tools')}</label>
                   <input
                     className="input"
                     id={uid + '-tools'}
-                    placeholder="leave empty for defaults"
+                    placeholder={t('newSession.toolsPlaceholder')}
                     value={toolsStr}
                     onChange={(e) => setToolsStr(e.target.value)}
                   />
-                  <span className="hint">Override the built-in tool set. Leave empty to use defaults.</span>
+                  <span className="hint">{t('newSession.toolsHint')}</span>
                 </div>
                 <div className="settings-field">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <label style={{ margin: 0 }}>MCP servers</label>
+                    <label style={{ margin: 0 }}>{t('newSession.mcpServers')}</label>
                     <button
                       className="btn"
                       style={{ fontSize: 'var(--fs-xs)', padding: '2px 8px' }}
                       onClick={() => { setMcpInstallerEdit(undefined); setShowMcpInstaller(true) }}
                     >
-                      + Add server
+                      {t('newSession.addServer')}
                     </button>
                   </div>
                   {globalMcpServers.length > 0 && (
@@ -937,16 +957,16 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                             />
                             <span style={{ flex: 1 }}>{srv.name}</span>
                             {globallyOff && (
-                              <HoverHint label="Globally disabled — opt in by checking the box" side="top">
+                              <HoverHint label={t('newSession.globallyDisabled')} side="top">
                                 <span
                                   style={{ fontSize: 'var(--fs-2xs)', color: 'var(--fg-muted)' }}
                                 >
-                                  off
+                                  {t('newSession.off')}
                                 </span>
                               </HoverHint>
                             )}
                             <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--fg-muted)' }}>{srv.type}</span>
-                            <HoverHint label="Edit server" side="top">
+                            <HoverHint label={t('newSession.editServer')} side="top">
                               <button
                                 className="btn"
                                 style={{ fontSize: 'var(--fs-2xs)', padding: '1px 5px' }}
@@ -956,7 +976,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                                   setMcpInstallerEdit(srv)
                                   setShowMcpInstaller(true)
                                 }}
-                                aria-label="Edit server"
+                                aria-label={t('newSession.editServer')}
                               >
                                 <IconPencil size={12} />
                               </button>
@@ -968,15 +988,15 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                   )}
                   {globalMcpServers.length === 0 && (
                     <span className="hint" style={{ marginTop: 4, display: 'block' }}>
-                      No global MCP servers configured. Click "+ Add server" to create one.
+                      {t('newSession.noMcpServers')}
                     </span>
                   )}
                 </div>
                 {firstPartyTools && Object.keys(firstPartyTools).length > 0 && (
                   <div className="settings-field" style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
-                    <label style={{ margin: 0 }}>First-party tools</label>
+                    <label style={{ margin: 0 }}>{t('newSession.firstPartyTools')}</label>
                     <span className="hint" style={{ marginTop: 4, display: 'block' }}>
-                      Built-in tools this app injects into the session. Unchecked = not injected.
+                      {t('newSession.firstPartyHint')}
                     </span>
                     {Object.entries(firstPartyTools).map(([name, def]) => {
                       const checked = firstPartyDiffs[name] ?? def.enabled
@@ -998,9 +1018,9 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                 )}
                 {allPluginKeys.length > 0 && (
                   <div className="settings-field" style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
-                    <label style={{ margin: 0 }}>Plugins</label>
+                    <label style={{ margin: 0 }}>{t('newSession.plugins')}</label>
                     <span className="hint" style={{ marginTop: 4, display: 'block' }}>
-                      Choose the starting set here — plugins can be toggled live in the session's Plugins settings.
+                      {t('newSession.pluginsHint')}
                     </span>
                     {allPluginKeys.map((key) => {
                       // Compound key is "<plugin>@<marketplace>"; neither
@@ -1025,27 +1045,27 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                   </div>
                 )}
                 <div className="settings-field">
-                  <label htmlFor={uid + '-mcp-overrides'}>Session MCP overrides (JSON)</label>
+                  <label htmlFor={uid + '-mcp-overrides'}>{t('newSession.mcpOverrides')}</label>
                   <textarea
                     className="textarea"
                     id={uid + '-mcp-overrides'}
                     rows={2}
-                    placeholder='Optional — add session-only MCP servers as JSON'
+                    placeholder={t('newSession.mcpOverridesPlaceholder')}
                     value={mcpServersJson}
                     onChange={(e) => setMcpServersJson(e.target.value)}
                   />
-                  <span className="hint">Additional MCP servers for this session only (merged with selected global servers).</span>
+                  <span className="hint">{t('newSession.mcpOverridesHint')}</span>
                 </div>
                 <div className="settings-field">
-                  <label>Environment variables</label>
+                  <label>{t('newSession.envVars')}</label>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {envRows.map((row) => (
                       <div key={row.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                         <input
                           className="input"
                           style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
-                          aria-label="Environment variable key"
-                          placeholder="key"
+                          aria-label={t('newSession.envKeyAria')}
+                          placeholder={t('newSession.envKeyPlaceholder')}
                           value={row.key}
                           onChange={(e) => {
                             const next = envRows.map((r) => (r.id === row.id ? { ...r, key: e.target.value } : r))
@@ -1055,15 +1075,15 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                         <input
                           className="input"
                           style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
-                          aria-label="Environment variable value"
-                          placeholder="value"
+                          aria-label={t('newSession.envValueAria')}
+                          placeholder={t('newSession.envValuePlaceholder')}
                           value={row.value}
                           onChange={(e) => {
                             const next = envRows.map((r) => (r.id === row.id ? { ...r, value: e.target.value } : r))
                             setEnvRows(next)
                           }}
                         />
-                        <HoverHint label="Remove variable" side="top">
+                        <HoverHint label={t('newSession.removeVariable')} side="top">
                           <button
                             type="button"
                             className="btn btn-icon"
@@ -1072,7 +1092,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                               const next = envRows.filter((r) => r.id !== row.id)
                               setEnvRows(next)
                             }}
-                            aria-label="Remove variable"
+                            aria-label={t('newSession.removeVariable')}
                           >
                             <IconX size={12} />
                           </button>
@@ -1086,9 +1106,9 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                     style={{ marginTop: 6, fontSize: 'var(--fs-sm)', padding: '2px 8px' }}
                     onClick={() => setEnvRows((prev) => [...prev, { id: `env-${Date.now()}-${prev.length}`, key: '', value: '' }])}
                   >
-                    + Add variable
+                    {t('newSession.addVariable')}
                   </button>
-                  <span className="hint">Custom env vars merged into the subprocess environment.</span>
+                  <span className="hint">{t('newSession.envHint')}</span>
                 </div>
               </div>
             </details>
@@ -1096,13 +1116,13 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
           </div>
 
           <div className="modal-footer">
-            <span className="hint">Press Esc or click outside to cancel.</span>
+            <span className="hint">{t('newSession.escHint')}</span>
             <div className="modal-footer-actions">
               <button className="btn" onClick={onCancel} disabled={submitting}>
-                Cancel
+                {t('action.cancel')}
               </button>
               <button className="btn btn-primary" onClick={submit} disabled={submitting}>
-                {submitting ? 'Creating…' : 'Create'}
+                {submitting ? t('newSession.creating') : t('action.create')}
               </button>
             </div>
           </div>
