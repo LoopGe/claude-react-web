@@ -8,7 +8,7 @@
 // new rules flag as a cascading-render hazard. Re-mount is cheap because
 // the sessions themselves are long-lived on the server.
 
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { sessionTitleOrFallback } from '../utils/session-title'
 import { shouldMountRecapWindow } from '../utils/recap-visibility'
@@ -47,7 +47,8 @@ const QuoteSelectionToolbar = lazy(() =>
 import { RecapWindow } from './RecapWindow'
 import { ResourceModal } from '../resources/ResourceModal'
 import { useOptionalOpenResource } from '../resources/context'
-import { snapshotDiffResource } from '../../shared/resource-address'
+import { snapshotDiffResource, subagentResource } from '../../shared/resource-address'
+import { SidePanelDockContext } from '../side-panel/dock-context'
 import { openMentionResource } from '../utils/mention-resource'
 import { PinnedUserMessageHeader } from './PinnedUserMessageHeader'
 import { SessionSearchPreview } from './SessionSearchPreview'
@@ -1136,11 +1137,23 @@ export const Chat = memo(function Chat({
     setSubagentStack([])
     setSubagentTransitionDirection(null)
   }, [])
+  // With the side panel docked (wide viewports), a subagent opens as a
+  // `subagent` resource tab beside the chat instead of the overlay; reopening
+  // the same agent focuses its tab. Narrow viewports keep the overlay. Skill
+  // drill-in below stays on the overlay stack (its records are not agents).
+  const sidePanelDocked = useContext(SidePanelDockContext)
+  const openAgent = useCallback((toolUseId: string) => {
+    if (sidePanelDocked && openResource) {
+      const result = openResource(session.id, subagentResource(session.id, toolUseId))
+      if (result.status !== 'none') return
+    }
+    openSubagent(toolUseId)
+  }, [sidePanelDocked, openResource, session.id, openSubagent])
   // Memoize the provider value so SubagentCard's `memo()` survives
   // unrelated Chat re-renders. Both providers below share this object.
   const subagentCtxValue = useMemo(
-    () => ({ index: subagentIndex, messages, open: openSubagent }),
-    [subagentIndex, messages, openSubagent],
+    () => ({ index: subagentIndex, messages, open: openAgent }),
+    [subagentIndex, messages, openAgent],
   )
 
   // 鈹€鈹€ Workflow overlay state 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
@@ -2757,7 +2770,7 @@ export const Chat = memo(function Chat({
                   startedAt={turnStartedAt}
                   recapping={session.compacting ?? false}
                   waiting={waiting}
-                  onOpenSubagent={openSubagent}
+                  onOpenSubagent={openAgent}
                 />
               </BottomCardMotion>
             )}
