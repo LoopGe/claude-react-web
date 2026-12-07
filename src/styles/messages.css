@@ -229,7 +229,6 @@
    (header/copy come from .tool-card). The body is assistant-style Markdown
    at readable size so tables / lists in /usage output land properly. */
 .tool-card-local-command .tool-card-body,
-.tool-card-memory-recall .tool-card-body,
 .tool-card-synthetic .tool-card-body { padding: var(--space-2) var(--space-2-5); }
 .local-command-output-body,
 .synthetic-message-body {
@@ -263,23 +262,29 @@
 }
 
 /* system/memory_recall: auto-memory recall card — ToolCard anatomy (the
-   mode rides a tool-chip). File-backed entries list filename + scope badge
-   (no body — the CLI lazy-loads content); synthesized summaries and
-   organization-scope entries render their body as Markdown. */
+   mode rides a tool-chip). Entries are hairline-separated rows on the body's
+   own ground: one containment layer, never a card inside a card. File-backed
+   entries list filename + scope badge (no body — the CLI lazy-loads content);
+   synthesized summaries and organization-scope entries render their body as
+   Markdown in the same row. The fold footer mirrors the family's list-foot
+   toggle (TurnChangesCard): full-width, hairline-top, one hover signal, a
+   rotating chevron. */
+.tool-card-memory-recall .tool-card-body { padding: 0; }
 .memory-recall-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
 }
 .memory-recall-entry {
-  padding: var(--space-1) var(--space-1-5);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-elev-2);
+  padding: var(--space-2) var(--space-2-5);
+  border-top: 1px solid var(--border);
   font-size: var(--fs-sm);
+}
+/* Only the HEAD list leads the card body and sheds its first divider. The
+   direct-child combinator is load-bearing: the folded tail's list is the
+   first child of the collapse wrapper too, and must keep every divider. */
+.memory-recall-rows > .memory-recall-list > .memory-recall-entry:first-child {
+  border-top: none;
 }
 .memory-recall-entry-head {
   display: flex;
@@ -314,16 +319,35 @@
   word-wrap: break-word;
 }
 .memory-recall-more {
-  margin-top: var(--space-1);
-  font-size: var(--fs-xs);
-  font-family: var(--mono);
-  color: var(--fg-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-1-5);
+  border: 0;
+  border-top: 1px solid var(--border);
   background: none;
-  border: none;
-  padding: 0;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
-.memory-recall-more:hover { color: var(--fg); text-decoration: underline; }
+.memory-recall-more:hover,
+.memory-recall-more:active { background: var(--btn-hover-bg); }
+/* The footer spans the card edge-to-edge, so the global 2px-offset ring is
+   clipped by .tool-card's overflow on three sides. Draw this one inset (the
+   input precedent) so the whole ring paints. */
+.memory-recall-more:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.memory-recall-more-chev { transition: transform 150ms ease; }
+.memory-recall-more-chev.open { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .memory-recall-more-chev { transition: none; }
+}
 
 
 /* system/informational: loop text banner (hook block reason, slash-command

@@ -32,9 +32,11 @@ chips + copy, `hideStatus` — none carries a tool lifecycle):
   unreachable and it was removed).
 - **Memory recall** → `tool-card-memory-recall`, `IconBrain`, title
   "Recalled from memory", the mode (`selected files` / `synthesized`)
-  rides a `pill tool-chip`; entry list, +N-more toggle and hover cards are
-  unchanged. The per-entry scope badge composes `.pill` and keeps only
-  color/case deltas (registered in pill-anatomy's T2 set). An empty recall
+  rides a `pill tool-chip`; entry list and hover cards were unchanged at
+  the time (the list and toggle were later realigned — see
+  [memory-recall list alignment](2026-12-03-memory-recall-list-alignment.md)).
+  The per-entry scope badge composes `.pill` and keeps only
+  color deltas (registered in pill-anatomy's T2 set). An empty recall
   renders header-only (children null), matching the old card.
 
 The three `.msg` shells and their header rules are deleted; the shared

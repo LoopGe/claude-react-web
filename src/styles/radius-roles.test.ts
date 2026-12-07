@@ -179,7 +179,6 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       '.report-card',
       '.hooks-activity-card',
       '.hooks-config-card',
-      '.memory-recall-entry',
       '.marketplace-card',
       '.file-preview-card',
       '.image-preview-card',

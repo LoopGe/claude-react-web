@@ -9,16 +9,16 @@
 
 import { useT } from '../../../i18n/useT'
 import type { TranscriptKey } from '../../../../shared/i18n/dictionaries/en/transcript'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Markdown } from '../../Markdown'
 import { AnsiText } from '../../AnsiText'
 import { HoverHint } from '../../HoverHint'
 import { StatusRow } from '../StatusRow'
 import type { SdkMessage } from '../../../types'
 import { formatClockTime, formatTokens } from '../../../utils/format'
-import { IconBrain, IconCircleDot, IconScissors, IconSquare, IconTerminal } from '../../icons/ToolIcons'
+import { IconBrain, IconChevronDown, IconCircleDot, IconScissors, IconSquare, IconTerminal } from '../../icons/ToolIcons'
 import { ToolCard } from '../../ToolCard'
-import { AnimatedDetails } from '../../AnimatedCollapse'
+import { AnimatedCollapse, AnimatedDetails } from '../../AnimatedCollapse'
 import { countMatches } from '../../../search'
 import { renderMatchMarks } from '../../../utils/highlight-matches'
 import { monitorEventTitle, type MonitorEventBatch } from '../../../../shared/user-frames.js'
@@ -482,6 +482,10 @@ export function ToolUseSummaryView({ msg }: { msg: SdkMessage }) {
  *  "Recalled from memory" attachment so users can see what context was
  *  injected.
  *
+ *  Entries are hairline-separated rows on the card body's own ground (one
+ *  containment layer, never a card inside a card), so the list speaks the
+ *  same language as the other in-card lists (FindingsCard, TurnChangesCard).
+ *
  *  Select-mode file-backed entries carry only a path (the CLI lazy-loads
  *  bodies); this app deliberately has no memory-file read API, so those
  *  render as filename + scope badge with the full path on hover.
@@ -489,8 +493,7 @@ export function ToolUseSummaryView({ msg }: { msg: SdkMessage }) {
  *  which renders as markdown. The `<synthesis:DIR>` sentinel path is shown
  *  as a "Synthesized summary" card with DIR as the source — never as a
  *  path. */
-const MEMORY_RECALL_COLLAPSE_LIMIT = 4
-const MEMORY_RECALL_PEEK = 3
+const MEMORY_RECALL_HEAD_ROWS = 4
 const SYNTHESIS_PATH_RE = /^<synthesis:(.+)>$/
 
 function memoryRecallPathLabel(path: string): { label: string; synthesisDir?: string } {
@@ -517,7 +520,7 @@ function MemoryRecallEntry({ entry }: { entry: { path: string; scope: string; co
   const content = typeof entry?.content === 'string' && entry.content ? entry.content : undefined
   if (synthesisDir !== undefined) {
     return (
-      <li className="memory-recall-entry memory-recall-entry--synthesis">
+      <li className="memory-recall-entry memory-recall-entry--synthesis" role="listitem">
         <div className="memory-recall-entry-head">
           <span className="memory-recall-name">{t('memory.synthesizedSummary')}</span>
           {scope && <span className={`pill memory-recall-scope memory-recall-scope--${scope}`}>{scope}</span>}
@@ -533,7 +536,7 @@ function MemoryRecallEntry({ entry }: { entry: { path: string; scope: string; co
   }
   return (
     <HoverHint label={path} side="top" align="start">
-      <li className="memory-recall-entry">
+      <li className="memory-recall-entry" role="listitem">
       <div className="memory-recall-entry-head">
         <span className="memory-recall-name">{label || path}</span>
         {scope && <span className={`pill memory-recall-scope memory-recall-scope--${scope}`}>{scope}</span>}
@@ -548,12 +551,26 @@ function MemoryRecallEntry({ entry }: { entry: { path: string; scope: string; co
   )
 }
 
+/** Stable row key across the fold split: the path when present, else the
+ *  row's index in the FULL recall (the tail offsets its own indices). */
+function memoryRecallRowKey(entry: { path?: unknown } | null | undefined, index: number): string {
+  return `${index}-${typeof entry?.path === 'string' ? entry.path : index}`
+}
+
 export function MemoryRecallView({ msg }: { msg: SdkMessage }) {
   const t = useT('transcript')
   const memories = Array.isArray(msg.memories) ? msg.memories : []
   const [expanded, setExpanded] = useState(false)
-  const collapsible = memories.length > MEMORY_RECALL_COLLAPSE_LIMIT
-  const visible = collapsible && !expanded ? memories.slice(0, MEMORY_RECALL_PEEK) : memories
+  // The tail mounts on the first expand and unmounts again once the close
+  // tween settles (TurnChangesCard's contract), so a folded recall keeps only
+  // its visible rows in the DOM. unmountOnExit=false leaves the body's 0px
+  // pin in place, so a second open still tweens from 0 instead of snapping.
+  const [revealed, setRevealed] = useState(false)
+  const hideRevealed = useCallback(() => { setRevealed(false) }, [])
+  const listId = useId()
+  const foldable = memories.length > MEMORY_RECALL_HEAD_ROWS
+  const head = foldable ? memories.slice(0, MEMORY_RECALL_HEAD_ROWS) : memories
+  const tail = foldable ? memories.slice(MEMORY_RECALL_HEAD_ROWS) : []
   const modeLabel = msg.mode === 'synthesize' ? t('memory.modeSynthesized') : t('memory.modeSelected')
   return (
     <ToolCard
@@ -563,23 +580,44 @@ export function MemoryRecallView({ msg }: { msg: SdkMessage }) {
       hideStatus
       className="tool-card-memory-recall"
     >
-      {visible.length > 0 || collapsible ? (
+      {memories.length > 0 ? (
         <>
-          {visible.length > 0 && (
-            <ul className="memory-recall-list">
-              {visible.map((entry, i) => (
-                <MemoryRecallEntry key={`${i}-${typeof entry?.path === 'string' ? entry.path : i}`} entry={entry} />
+          {/* One logical list across the fold boundary: the two <ul>s are
+              presentation-only partitions, so AT still hears a single list. */}
+          <div role="list" className="memory-recall-rows">
+            <ul role="presentation" className="memory-recall-list">
+              {head.map((entry, i) => (
+                <MemoryRecallEntry key={memoryRecallRowKey(entry, i)} entry={entry} />
               ))}
             </ul>
-          )}
-          {collapsible && (
+            {foldable && (
+              <AnimatedCollapse open={expanded} unmountOnExit={false} id={listId} onExitComplete={hideRevealed}>
+                {revealed && (
+                  <ul role="presentation" className="memory-recall-list" inert={!expanded}>
+                    {tail.map((entry, i) => (
+                      <MemoryRecallEntry
+                        key={memoryRecallRowKey(entry, MEMORY_RECALL_HEAD_ROWS + i)}
+                        entry={entry}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </AnimatedCollapse>
+            )}
+          </div>
+          {foldable && (
             <button
               type="button"
               className="memory-recall-more"
               aria-expanded={expanded}
-              onClick={() => setExpanded((v) => !v)}
+              aria-controls={listId}
+              onClick={() => { setRevealed(true); setExpanded((v) => !v) }}
             >
-              {expanded ? t('memory.showLess') : t('memory.more', { count: memories.length - MEMORY_RECALL_PEEK })}
+              <IconChevronDown
+                size={12}
+                className={expanded ? 'memory-recall-more-chev open' : 'memory-recall-more-chev'}
+              />
+              {expanded ? t('memory.showLess') : t('memory.showAll', { count: memories.length })}
             </button>
           )}
         </>

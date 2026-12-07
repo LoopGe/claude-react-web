@@ -5333,18 +5333,33 @@ describe('memory_recall rendering', () => {
     expect(card?.querySelector('.memory-recall-body')?.textContent).toContain('Org memory body')
   })
 
-  it('collapses entries beyond 4 behind a "+N more" toggle and expands on click', async () => {
+  it('folds entries beyond 4 rows behind a footer toggle and expands on click', async () => {
     const memories = Array.from({ length: 7 }, (_, i) => ({ path: `/mem/file-${i}.md`, scope: 'personal' as const }))
     const items = toItems([makeMsg('system', { subtype: 'memory_recall', mode: 'select', memories })])
     const { container } = render(<MessageList items={items} />)
     const card = container.querySelector('.tool-card-memory-recall')
-    expect(card?.querySelectorAll('.memory-recall-entry')).toHaveLength(3)
+    // A folded recall mounts only the four visible rows, never the hidden tail.
+    expect(card?.querySelectorAll('.memory-recall-entry')).toHaveLength(4)
     const toggle = card?.querySelector('.memory-recall-more')
-    expect(toggle?.textContent).toBe('+4 more')
+    expect(toggle?.textContent).toBe('Show all 7')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    // The disclosure control points at the fold's content box.
+    const controls = toggle?.getAttribute('aria-controls')
+    expect(controls).toBeTruthy()
+    expect(container.querySelector(`[id="${controls}"]`)).not.toBeNull()
     await act(async () => {
       toggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(card?.querySelectorAll('.memory-recall-entry')).toHaveLength(7)
+    expect(toggle?.textContent).toBe('Show fewer')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => {
+      toggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle?.textContent).toBe('Show all 7')
+    // The settled close drops the tail again (TurnChangesCard's contract).
+    expect(card?.querySelectorAll('.memory-recall-entry')).toHaveLength(4)
   })
 
   it('renders a header-only card for missing/empty memories (defensive)', () => {
