@@ -30,6 +30,8 @@ Status: implemented
 - **dock 自己渲染的页**：概览（环境、上下文、Todo、运行中、最近一轮改动、引用文件、已打开预览；读数在 `src/side-panel/overview-data.ts`）与文件（懒加载树，后端 `GET /sessions/:id/fs/list`，见 `server/workspace-list.ts`：只列名字 / 类型 / 大小，≤2000 项，`.git` 隐藏，git 忽略项标记，`..` / 绝对路径 400、realpath 逃出 cwd 403；收到 `git-snapshot` 帧刷新）。
 - **Chat 拥有、dock 承载的页**（`src/side-panel/page-slots.ts`）：Git（git-panel 插件面板）、任务、搜索、设置，以及终端下格。dock 只渲染空槽，**可见的** Chat 用 `createPortal` 把原有组件放进去，组件、数据、深链不变。`useAppOverlays({ routeToDock })` 把设置 / 任务 / 搜索 / 终端的所有打开入口改到 dock，并关掉当时开着的浮层；worktree 仍是浮层。终端以 `<TerminalOverlay docked>` 渲染裸面板，槽在隐藏时保持挂载，Esc 在面板根部截住，不触发应用级中断。
 - **子代理 / 工作流**：子代理卡片与工作栏 swarm 弹层打开 `subagent` Tab；工作流卡片按 toolUseId 找到任务记录后打开 `task` Tab，找不到仍走浮层。活动栏任务图标显示在飞计数。
+- **侧聊**：宽屏下新建的侧聊打开在 Side chat 页（Chat 拥有的页，由可见的 `ChatPanel` portal `SideChatDrawer docked`）。docked 头部显示来源会话而不是返回箭头，提供"隐藏"（离开该页，线程保留）与"删除"；没有侧聊时该页提供新建入口。窄屏仍是抽屉。
+- **动效**：面板滑入 / 滑出（退出由 `useExitPresence` 保留渲染）、页面与 Tab 切换淡入上移、终端下格升起、在飞徽标弹出、悬停与选中态渐变；全部使用共享 motion token，Off 预设与系统减少动态都会停掉。docked 的 `SettingsPanel` 不做高度补间（没有浮层上限可量）。
 
 ## Alternatives considered
 
@@ -60,6 +62,5 @@ Status: implemented
 
 - **休眠会话读文件内容。** live 读文件走 `NativeSession.readFile` 的完整 `decidePermission('Read')`（规则、hooks、模式、可能弹授权卡），另有工具 profile 与 memory 额外根。主机侧另写一份容易与之分叉而绕过拒绝规则。现状：休眠会话的文件页可浏览，点开文件显示"读取失败"，恢复会话后可读。要做应先把 Read 判定抽成 live / dormant 共用的纯函数。
 - Git 页的 Worktree 分段：`WorktreeChanges` 自带浮层，需先拆出无浮层版本。
-- 单面板下不再触发的 `animatePanels` FLIP 与 `openAtSlot` 互换分支：调用点都有守卫，尚未删除。
 - 设置 12 个子页中全局项（如 appearance、diagnostics、performance）是否该移到 `GlobalSettingsModal`，未审计。
 - 浏览器 E2E：`file-reference` / `pdf-preview` / `preview-polish` 已改为断言 `.side-panel`，但尚未运行；三档宽度截图未做。

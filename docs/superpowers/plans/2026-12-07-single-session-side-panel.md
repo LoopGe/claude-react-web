@@ -283,6 +283,20 @@ P2 和 P3 互不依赖，可以并行。
 
 ---
 
+## P5 收尾（追加）
+
+原计划没有 P5；这里收拢 P4 之后的追加需求与决策记录 Deferred 里的项。
+
+> **执行记录（已做）：**
+> - 修复：宽屏 Settings 页抛出 `measureSettingsPanelBodyHeight: body is not inside a .settings-overlay > .settings-panel layout`——高度补间按浮层布局测量，portal 进 dock 后没有 `.settings-overlay`；docked 时跳过补间（`fea1ef35`）。
+> - 删除单面板下不再触发的 `animatePanels` FLIP 及其调用点、`handleReorderInGroup` 的 `animate` 选项、`openAtSlot` 的 `swapped` 标记（`fea1ef35`）。
+> - 动效：面板滑入 / 滑出、页面与 Tab 切换、终端下格、在飞徽标、悬停 / 选中态（`fea1ef35`）。
+> - 侧聊进侧边栏：Side chat 页 + `SideChatDrawer docked`，头部按并排场景重做（来源会话、隐藏、删除），空页提供新建（`3feca9cc`）。
+>
+> **未做：** 休眠会话读文件内容（需先抽出 live / dormant 共用的 Read 判定）、Git 页的 Worktree 分段、设置子页的全局项审计、浏览器 E2E 与三档截图（内存不足）。
+
+---
+
 ## 风险与对策
 
 | 风险 | 对策 |
