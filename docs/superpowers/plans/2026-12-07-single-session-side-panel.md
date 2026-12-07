@@ -158,6 +158,9 @@ P2 和 P3 互不依赖，可以并行。
 
 ## P2 弹窗迁入面板
 
+> **执行记录（P2 已做）：** 采用"Chat 拥有、dock 承载"：dock 为 `settings` / `tasks` / `search` 页渲染一个空槽（`src/side-panel/page-slots.ts`），**可见的** Chat 用 `createPortal` 把原有的 `SettingsPanel` / `TasksPanel` / `SessionSearchPanel` 放进去——组件、数据、深链（`settingsTabRequest`）都不变，只换宿主；窄屏仍走原浮层。`useAppOverlays` 新增 `routeToDock`：宽屏下这三类打开请求改为打开页 Tab，并关掉当时开着的浮层；`worktree`（P3 并入 Git 页）和 `terminal`（P4 停靠区）暂留在联合里，所以联合本身还没删。活动栏加了任务 / 搜索 / 设置图标，任务图标带在飞计数徽标。面板内的关闭按钮关闭对应页 Tab。
+> - 与原计划的偏差：没有把 `SettingsPanel` 拆成与容器无关的 body（portal 让它原样可用）；12 个子页里全局项的审计未做（仍是待定项）；页面切走后面板会卸载，不再保留浮层模式下的 keep-alive 状态。
+
 ### T2.1 设置页
 
 **文件：** 新增 `src/side-panel/pages/SettingsPage.tsx`；改 `src/components/SettingsPanel.tsx`、`src/components/SettingsTabNav.tsx`

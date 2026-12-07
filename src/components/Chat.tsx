@@ -49,6 +49,8 @@ import { ResourceModal } from '../resources/ResourceModal'
 import { useOptionalOpenResource } from '../resources/context'
 import { snapshotDiffResource, subagentResource, taskResource } from '../../shared/resource-address'
 import { SidePanelDockContext } from '../side-panel/dock-context'
+import { closeSidePage, usePageSlot, type ChatOwnedPage } from '../side-panel/page-slots'
+import { ResourcePaneContext } from '../resources/context'
 import { openMentionResource } from '../utils/mention-resource'
 import { PinnedUserMessageHeader } from './PinnedUserMessageHeader'
 import { SessionSearchPreview } from './SessionSearchPreview'
@@ -2245,6 +2247,56 @@ export const Chat = memo(function Chat({
     [mcpNamesSig, pluginsSig, firstPartyRevision, session.id, session.running],
   )
 
+  // ── Side-panel pages (wide viewports) ───────────────────────────────
+  // Settings / Tasks / Search render the same panels either in their
+  // overlay (narrow) or portaled into the dock's page slot. Only the VISIBLE
+  // Chat portals; the slot exists only while the dock shows that page.
+  const dockSlotsEnabled = sidePanelDocked && panelVisible !== false
+  const settingsSlot = usePageSlot('settings', dockSlotsEnabled)
+  const tasksSlot = usePageSlot('tasks', dockSlotsEnabled)
+  const searchSlot = usePageSlot('search', dockSlotsEnabled)
+  const resourcePane = useContext(ResourcePaneContext)
+  const closeDockedPage = (page: ChatOwnedPage) => {
+    if (resourcePane) closeSidePage(resourcePane.store, session.id, page)
+  }
+  const renderSettingsPanel = (onClose: () => void) => (
+    <SettingsPanel
+      key={session.id}
+      session={session}
+      globalPrefs={globalPrefs}
+      onClose={onClose}
+      onSessionUpdate={onSessionUpdate}
+      commands={commands}
+      agents={agents}
+      contextUsage={contextUsage}
+      tabRequest={settingsTabRequest}
+      onPluginsReloaded={() => { refreshCommands(); refreshAgents() }}
+      onSkillsReloaded={() => { refreshCommands() }}
+    />
+  )
+  const renderTasksPanel = (onClose: () => void) => (
+    <TasksPanel
+      key={session.id}
+      sessionId={session.id}
+      cwd={session.cwd}
+      panelVisible={panelVisible !== false}
+      liveOutputSupported={session.taskOutputStreamSupported !== false}
+      onClose={onClose}
+    />
+  )
+  const renderSearchPanel = (onClose: () => void) => (
+    <SessionSearchPanel
+      key={messageJumpTarget?.nonce ?? 'search'}
+      sessionId={session.id}
+      initialQuery={searchSeed}
+      initialTarget={initialSearchTarget}
+      toolGroupCards={effectiveToolGroupCards}
+      autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
+      cwd={session.cwd}
+      onClose={onClose}
+    />
+  )
+
   return (
     <div className="chat">
       {exportMenuPos && (
@@ -2923,6 +2975,16 @@ export const Chat = memo(function Chat({
         )
       })()}
 
+      {settingsSlot ? createPortal(
+        // Docked (wide viewport): the side panel's Settings page hosts the
+        // same panel. Its close button closes that page tab.
+        <Suspense fallback={null}>
+          <ErrorBoundary resetKey={session.id}>
+            {renderSettingsPanel(() => closeDockedPage('settings'))}
+          </ErrorBoundary>
+        </Suspense>,
+        settingsSlot,
+      ) : (
       <Overlay
         variant="settings"
         ariaLabel={tChat('panel.settingsAria')}
@@ -2939,23 +3001,12 @@ export const Chat = memo(function Chat({
                 (not the legacy children heuristic) so a chat re-render can't
                 retry the crashed subtree. */}
             <ErrorBoundary resetKey={session.id}>
-            <SettingsPanel
-              key={session.id}
-              session={session}
-              globalPrefs={globalPrefs}
-              onClose={() => onCloseSettings?.()}
-              onSessionUpdate={onSessionUpdate}
-              commands={commands}
-              agents={agents}
-              contextUsage={contextUsage}
-              tabRequest={settingsTabRequest}
-              onPluginsReloaded={() => { refreshCommands(); refreshAgents() }}
-              onSkillsReloaded={() => { refreshCommands() }}
-            />
+            {renderSettingsPanel(() => onCloseSettings?.())}
             </ErrorBoundary>
           </Suspense>
         )}
       </Overlay>
+      )}
 
       <Overlay
         variant="git"
@@ -3038,6 +3089,14 @@ export const Chat = memo(function Chat({
         />
       )}
 
+      {tasksSlot ? createPortal(
+        <Suspense fallback={null}>
+          <ErrorBoundary resetKey={session.id}>
+            {renderTasksPanel(() => closeDockedPage('tasks'))}
+          </ErrorBoundary>
+        </Suspense>,
+        tasksSlot,
+      ) : (
       <Overlay
         variant="tasks"
         ariaLabel={tChat('panel.tasksAria')}
@@ -3049,18 +3108,16 @@ export const Chat = memo(function Chat({
       >
         <Suspense fallback={null}>
           <ErrorBoundary resetKey={session.id}>
-          <TasksPanel
-            key={session.id}
-            sessionId={session.id}
-            cwd={session.cwd}
-            panelVisible={panelVisible !== false}
-            liveOutputSupported={session.taskOutputStreamSupported !== false}
-            onClose={() => onCloseTasksPanel?.()}
-          />
+          {renderTasksPanel(() => onCloseTasksPanel?.())}
           </ErrorBoundary>
         </Suspense>
       </Overlay>
+      )}
 
+      {searchSlot ? createPortal(
+        renderSearchPanel(() => closeDockedPage('search')),
+        searchSlot,
+      ) : (
       <Overlay
         variant="search"
         ariaLabel={tChat('panel.searchAria')}
@@ -3070,17 +3127,9 @@ export const Chat = memo(function Chat({
         trapRefTarget="backdrop"
         focusEscapeSelector=".chat-panel"
       >
-        <SessionSearchPanel
-          key={messageJumpTarget?.nonce ?? 'search'}
-          sessionId={session.id}
-          initialQuery={searchSeed}
-          initialTarget={initialSearchTarget}
-          toolGroupCards={effectiveToolGroupCards}
-          autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
-          cwd={session.cwd}
-          onClose={() => onCloseSearch()}
-        />
+        {renderSearchPanel(() => onCloseSearch())}
       </Overlay>
+      )}
 
       {/* Question preview (variant="panel"): a read-only snapshot around an
           outline row, loaded or not. Column-scoped like the settings/git

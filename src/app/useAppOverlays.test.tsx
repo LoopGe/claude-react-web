@@ -307,3 +307,37 @@ describe('useAppOverlays — non-union state stays outside', () => {
     expect(result.current.settingsTabRequest).not.toBeNull()
   })
 })
+
+describe('useAppOverlays routeToDock', () => {
+  it('opens no overlay for a kind the dock takes, and closes the one that was open', () => {
+    const routed: Array<[PanelOverlayKind, string]> = []
+    const { result } = renderHook(() =>
+      useAppOverlays({
+        routeToDock: (kind, sessionId) => {
+          if (kind !== 'settings') return false
+          routed.push([kind, sessionId])
+          return true
+        },
+      }),
+    )
+    act(() => result.current.handleOpenWorktree('s1'))
+    expect(result.current.panelOverlay).toEqual({ kind: 'worktree', sessionId: 's1' })
+
+    act(() => result.current.handleOpenSettings('s1'))
+    expect(routed).toEqual([['settings', 's1']])
+    expect(result.current.panelOverlay).toBeNull()
+  })
+
+  it('still issues the settings deep-link request when the dock takes the page', () => {
+    const { result } = renderHook(() => useAppOverlays({ routeToDock: () => true }))
+    act(() => result.current.openSettingsTab('s1', 'hooks'))
+    expect(result.current.panelOverlay).toBeNull()
+    expect(result.current.settingsTabRequest).toMatchObject({ sessionId: 's1', tab: 'hooks' })
+  })
+
+  it('keeps overlays for kinds the dock declines', () => {
+    const { result } = renderHook(() => useAppOverlays({ routeToDock: () => false }))
+    act(() => result.current.handleOpenTerminal('s1'))
+    expect(result.current.panelOverlay).toEqual({ kind: 'terminal', sessionId: 's1' })
+  })
+})

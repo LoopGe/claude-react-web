@@ -89,7 +89,7 @@ import { TITLEBAR_HEIGHT_PX } from '../shared/desktop-bridge'
 import { useUiState } from './hooks/useUiState'
 import { sessionStoreRegistry } from './session-store/registry'
 import { deleteDraftImagesForRemovedSession } from './state/inputHistoryImages'
-import { useAppOverlays } from './app/useAppOverlays'
+import { useAppOverlays, type PanelOverlayKind } from './app/useAppOverlays'
 import { useAppScrollRestoration } from './app/useAppScrollRestoration'
 import { scrollNavShortcuts } from './app/scroll-nav-shortcuts'
 import { terminalToggleShortcut } from './app/terminal-shortcut'
@@ -103,6 +103,16 @@ import { groupActivationTarget, rememberActiveSession } from './utils/group-acti
 import { SidePanel } from './side-panel/SidePanel'
 import { SidePanelDockContext } from './side-panel/dock-context'
 import { useSidePanelLayout } from './side-panel/useSidePanelLayout'
+import { pageResource, type SidePanelPage } from '../shared/resource-address'
+
+/** Panel overlays that become side-panel pages on wide viewports. Worktree
+ *  (joins the Git page, P3) and terminal (the dock's lower pane, P4) stay
+ *  overlays for now. */
+const DOCKED_OVERLAY_PAGES: Partial<Record<PanelOverlayKind, SidePanelPage>> = {
+  settings: 'settings',
+  tasks: 'tasks',
+  search: 'search',
+}
 import { navStripMounted } from './utils/nav-strip-mount'
 import { navSurfaceEls } from './utils/nav-surfaces'
 
@@ -429,6 +439,9 @@ export function App() {
     applyAnimationSpeedToDocument(globalPrefs.animationSpeed)
   }, [globalPrefs.animationSpeed, osReducedMotion])
 
+  /** Wide viewports open settings / tasks / search as side-panel pages
+   *  (assigned below, once the pane store and dock state exist). */
+  const routeOverlayToDockRef = useRef<(kind: PanelOverlayKind, sessionId: string) => boolean>(() => false)
   const {
     settingsOpenFor,
     settingsTabRequest,
@@ -452,7 +465,7 @@ export function App() {
     openSettingsTab,
     showHelpWithCommands,
     toggleShortcutHelp,
-  } = useAppOverlays()
+  } = useAppOverlays({ routeToDock: (kind, sessionId) => routeOverlayToDockRef.current(kind, sessionId) })
   const [newSessionDialogOpen, setNewSessionDialogOpen] = useState(false)
   /** Group pre-targeted by the group context menu's "New session in this
    *  group…" row. Owned here (not in SessionList) because the nav-strip
@@ -1044,6 +1057,14 @@ export function App() {
   // Resource-pane state at App level (provider lives in main.tsx, above App),
   // so a deleted session's persisted tab layout can be purged here.
   const resourcePaneStore = useResourcePaneStore()
+  // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync: useAppOverlays' stable openers call through this ref
+  routeOverlayToDockRef.current = (kind, sessionId) => {
+    if (!sidePanelDocked) return false
+    const page = DOCKED_OVERLAY_PAGES[kind]
+    if (!page) return false
+    resourcePaneStore.open(sessionId, pageResource(page))
+    return true
+  }
 
   useEffect(() => {
     const off = hub.addListener((frame: WsServerFrame) => {

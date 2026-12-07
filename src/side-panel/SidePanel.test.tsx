@@ -96,6 +96,15 @@ describe('SidePanel', () => {
     )
   })
 
+  it('opens chat-owned pages as closable tabs with a portal slot', () => {
+    const { container } = renderPanel(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('tab', { name: 'Settings' }).getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('[data-side-page="settings"]')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Close Settings' }))
+    expect(container.querySelector('[data-side-page="settings"]')).toBeNull()
+  })
+
   it('clicking the active rail page closes the panel', () => {
     const { onOpenChange } = renderPanel(true)
     fireEvent.click(screen.getByRole('button', { name: 'Overview' }))

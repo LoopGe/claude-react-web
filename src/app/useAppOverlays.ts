@@ -12,7 +12,18 @@ export type PanelOverlayKind = 'settings' | 'tasks' | 'worktree' | 'search' | 't
  *  overlay is anchored to. */
 export type PanelOverlay = { kind: PanelOverlayKind; sessionId: string } | null
 
-export function useAppOverlays() {
+export interface AppOverlaysOptions {
+  /** Wide viewports host settings / tasks / search as side-panel pages.
+   *  Return true when `kind` was opened there instead: the overlay union
+   *  then closes whatever it had open (the panel's body is no longer
+   *  covered) and does not open an overlay. Read at call time. */
+  routeToDock?: (kind: PanelOverlayKind, sessionId: string) => boolean
+}
+
+export function useAppOverlays(options: AppOverlaysOptions = {}) {
+  const routeToDockRef = useRef(options.routeToDock)
+  // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync so the stable openers read the latest router
+  routeToDockRef.current = options.routeToDock
   /** The active panel overlay, or null. Replaces the independent
    *  `settingsOpenFor` / `tasksPanelOpenFor` / `worktreeOpenFor` states that
    *  previously each had to manually clear the others on open. */
@@ -38,6 +49,10 @@ export function useAppOverlays() {
    *  story — no manual "clear the other three" bookkeeping. */
   const openPanelOverlay = useCallback(
     (kind: PanelOverlayKind, sessionId: string) => {
+      if (routeToDockRef.current?.(kind, sessionId)) {
+        setPanelOverlay(null)
+        return
+      }
       setPanelOverlay({ kind, sessionId })
     },
     [],

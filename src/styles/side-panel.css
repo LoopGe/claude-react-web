@@ -55,6 +55,21 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
+.side-rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+
 .side-rail-btn:disabled {
   opacity: 0.4;
   cursor: default;
@@ -186,6 +201,36 @@
 .side-resource {
   min-height: 100%;
   padding: var(--space-2);
+}
+
+/* Chat-owned pages (settings / tasks / search) portal their existing panel
+   into this slot; it fills the body and the panel drops its overlay-card
+   chrome (border, radius, shadow come from the `.X-overlay > .X-panel`
+   rules, which do not match here). */
+.side-page-slot {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.side-page-slot > .settings-panel,
+.side-page-slot > .tasks-panel,
+.side-page-slot > .search-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+}
+
+/* The search hit preview embeds a MessageList that needs a definite height —
+   the slot provides it, so the panel always fills. */
+.side-page-slot > .search-panel.has-preview {
+  height: 100%;
 }
 
 /* ── Pages ─────────────────────────────────────────────────────── */

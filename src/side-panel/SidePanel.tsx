@@ -6,7 +6,7 @@
 // key. Decision record: .agents/notes/proposed/architecture/
 // 2026-12-07-single-session-group-with-side-panel.md.
 
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { SessionInfo } from '../types'
 import { pageResource, parseFileResource, parsePageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
 import { useResourcePaneStore } from '../resources/context'
@@ -17,16 +17,27 @@ import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { formatError } from '../utils/format-error'
 import { resourceTabLabels } from '../resources/tab-labels'
 import type { ResourceTab } from '../resources/tab-store'
-import { IconDownload, IconLayers, IconSidebar, IconX } from '../components/icons/ToolIcons'
+import { IconDownload, IconLayers, IconListTodo, IconSearch, IconSettings, IconSidebar, IconX } from '../components/icons/ToolIcons'
 import { OverviewPage } from './OverviewPage'
+import { isChatOwnedPage, registerPageSlot, type ChatOwnedPage } from './page-slots'
+import { runningItems } from './overview-data'
+import { useSessionField } from '../session-store/selectors'
 import { SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH } from './useSidePanelLayout'
 
-const PAGE_LABELS: Record<SidePanelPage, string> = { overview: 'Overview' }
+const PAGE_LABELS: Record<SidePanelPage, string> = {
+  overview: 'Overview',
+  tasks: 'Tasks',
+  search: 'Search',
+  settings: 'Settings',
+}
 /** Pages that always keep a tab (no close button). */
 const PINNED_PAGES: ReadonlySet<SidePanelPage> = new Set<SidePanelPage>(['overview'])
 
 const RAIL: Array<{ page: SidePanelPage; label: string; icon: React.ReactNode }> = [
   { page: 'overview', label: 'Overview', icon: <IconLayers size={18} /> },
+  { page: 'tasks', label: 'Tasks', icon: <IconListTodo size={18} /> },
+  { page: 'search', label: 'Search', icon: <IconSearch size={18} /> },
+  { page: 'settings', label: 'Settings', icon: <IconSettings size={18} /> },
 ]
 
 export interface SidePanelProps {
@@ -87,6 +98,7 @@ export function SidePanel(props: SidePanelProps) {
       <nav className="side-rail" aria-label="Side panel">
         {RAIL.map((item) => {
           const on = open && activePage === item.page
+          const badge = item.page === 'tasks' && sessionId ? <RunningBadge sessionId={sessionId} /> : null
           return (
             <button
               key={item.page}
@@ -99,6 +111,7 @@ export function SidePanel(props: SidePanelProps) {
               onClick={() => onRail(item.page)}
             >
               {item.icon}
+              {badge}
             </button>
           )
         })}
@@ -251,6 +264,9 @@ function SidePanelTabs({
       <div id={panelId} role="tabpanel" aria-labelledby={tabIdOf(active.id)} className="side-body">
         {page === 'overview' ? (
           <OverviewPage session={session} />
+        ) : isChatOwnedPage(page) ? (
+          // The shown session's Chat portals its own panel in here.
+          <PageSlot key={page} page={page} />
         ) : (
           <div className="side-resource file-viewer-body">
             <ResourceBody
@@ -282,4 +298,26 @@ function BrowserAction({ path }: { path: string }) {
       .finally(() => setPending(false))
   }
   return <OpenInSystemBrowserButton path={path} pending={pending} onOpen={open} />
+}
+
+/** Empty mount point a Chat-owned page portals into (see page-slots.ts).
+ *  The ref callback is stable per page so a re-render does not
+ *  unregister/re-register the slot. */
+function PageSlot({ page }: { page: ChatOwnedPage }) {
+  const ref = useCallback((el: HTMLDivElement | null) => registerPageSlot(page, el), [page])
+  return <div className="side-page-slot" data-side-page={page} ref={ref} />
+}
+
+/** In-flight task / subagent count on the Tasks rail button. Its own
+ *  component so task churn re-renders the badge, not the whole panel. */
+function RunningBadge({ sessionId }: { sessionId: string }) {
+  const tasks = useSessionField(sessionId, 'tasks')
+  const subagents = useSessionField(sessionId, 'activeSubagents')
+  const count = useMemo(() => runningItems(tasks, subagents).length, [tasks, subagents])
+  if (count === 0) return null
+  return (
+    <span className="side-rail-badge" aria-label={`${count} running`}>
+      {count > 9 ? '9+' : count}
+    </span>
+  )
 }
