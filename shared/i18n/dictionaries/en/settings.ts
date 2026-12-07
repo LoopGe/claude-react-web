@@ -407,8 +407,8 @@ export const en = {
   'global.skills.sessionLoading': 'Session Skill Loading',
   'global.skills.sessionLoadingDesc':
     'Applies when a session starts. File edits hot-reload active sessions when the SDK supports it.',
-  'global.skills.modeDefault': 'SDK default',
-  'global.skills.modeDefaultDesc': 'Leave skill discovery to the SDK.',
+  'global.skills.modeDefault': 'Default (name-only)',
+  'global.skills.modeDefaultDesc': 'Discover skills automatically (name-only surfacing).',
   'global.skills.modeAll': 'Enable all discovered skills',
   'global.skills.modeAllDesc': 'Load every filesystem skill the SDK can discover.',
   'global.skills.modeAllowlist': 'Enable selected skills only',
