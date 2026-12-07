@@ -65,6 +65,8 @@ interface Props {
   /** Human label for the header (the worktree name). */
   displayName: string
   onClose: () => void
+  /** Render the bare panel (no Overlay) inside the side panel's Git page. */
+  docked?: boolean
 }
 
 const TABS: Array<{ id: Tab; label: string }> = [
@@ -80,7 +82,7 @@ function diffTitle(files: RangeRow[] | undefined): string {
   return `+${ins} −${del} across ${files.length} file${files.length === 1 ? '' : 's'}`
 }
 
-export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayName, onClose }: Props) {
+export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayName, onClose, docked = false }: Props) {
   const [tab, setTab] = useState<Tab>('uncommitted')
   const [expanded, setExpanded] = useState<string | null>(null)
   const openResource = useOpenResource()
@@ -176,9 +178,8 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
     observe: scrollContentRef,
   })
 
-  return (
-    <Overlay variant="git" ariaLabel="Worktree changes" open onClose={onClose} renderCard={false} trapRefTarget="backdrop" focusEscapeSelector=".chat-panel">
-      <div className="git-panel" role="region" aria-label="Worktree changes">
+  const panel = (
+      <div className={cx('git-panel', docked ? 'git-panel-docked' : '')} role="region" aria-label="Worktree changes">
         <header className="git-panel-header">
           <span className="git-panel-branch">
             <IconGitFork size={14} />
@@ -287,6 +288,14 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
         </div>
 
         </div>
+  )
+
+  // Docked: the Git page's Worktree segment hosts the bare panel.
+  if (docked) return panel
+
+  return (
+    <Overlay variant="git" ariaLabel="Worktree changes" open onClose={onClose} renderCard={false} trapRefTarget="backdrop" focusEscapeSelector=".chat-panel">
+      {panel}
     </Overlay>
   )
 }

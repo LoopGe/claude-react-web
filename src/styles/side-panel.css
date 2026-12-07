@@ -295,6 +295,68 @@
   color: var(--fg-muted);
 }
 
+/* ── Git page ───────────────────────────────────────────────────── */
+.side-git-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.side-git-segments {
+  flex: none;
+  display: inline-flex;
+  align-self: flex-start;
+  margin: var(--space-2) var(--space-2) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.side-git-segment {
+  padding: var(--space-0-5) var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.side-git-segment.on {
+  background: var(--bg-elev-2);
+  color: var(--fg);
+}
+
+.side-git-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: side-body-in var(--motion-duration-base) var(--motion-ease-enter) both;
+}
+
+/* The docked worktree view drops the overlay card chrome and fills. */
+.side-git-body > .git-panel-docked {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-git-body {
+    animation: none;
+  }
+}
+
 /* ── Side chat page ─────────────────────────────────────────────────
    The drawer drops its overlay geometry (absolute, half-width, shadow,
    slide-in) and fills the slot; the panel's own page motion covers entry. */

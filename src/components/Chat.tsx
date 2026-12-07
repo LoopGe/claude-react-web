@@ -50,6 +50,7 @@ import { useOptionalOpenResource } from '../resources/context'
 import { snapshotDiffResource, subagentResource, taskResource } from '../../shared/resource-address'
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { closeSidePage, usePageSlot, type ChatOwnedPage } from '../side-panel/page-slots'
+import { GitPage } from '../side-panel/GitPage'
 import { ResourcePaneContext } from '../resources/context'
 import { openMentionResource } from '../utils/mention-resource'
 import { PinnedUserMessageHeader } from './PinnedUserMessageHeader'
@@ -3092,16 +3093,20 @@ export const Chat = memo(function Chat({
       {/* Docked Git page: the git-panel plugin's surface, same host and
           services as its overlay, mounted into the side panel's slot. */}
       {gitSlot && createPortal(
-        <PluginSurfaceBoundary pluginId={GIT_PANEL_PLUGIN_ID}>
-          <PluginPanelHost
-            pluginId={GIT_PANEL_PLUGIN_ID}
-            panelId={GIT_PANEL_PANEL_ID}
-            sessionId={session.id}
-            cwd={session.cwd}
-            onClose={() => closeDockedPage('git')}
-            services={pluginPanelServices}
-          />
-        </PluginSurfaceBoundary>,
+        // The Worktree segment appears while the agent works in an isolated
+        // worktree — the docked entry to WorktreeChanges.
+        <GitPage sessionId={session.id} worktree={worktreeView ?? null}>
+          <PluginSurfaceBoundary pluginId={GIT_PANEL_PLUGIN_ID}>
+            <PluginPanelHost
+              pluginId={GIT_PANEL_PLUGIN_ID}
+              panelId={GIT_PANEL_PANEL_ID}
+              sessionId={session.id}
+              cwd={session.cwd}
+              onClose={() => closeDockedPage('git')}
+              services={pluginPanelServices}
+            />
+          </PluginSurfaceBoundary>
+        </GitPage>,
         gitSlot,
       )}
 
