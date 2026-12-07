@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { pluginToolCtx } from '../__test-utils__/index.js'
 import { buildMcpTools, createMcpTools, MCP_READ_ONLY_TOOLS } from './mcp-tools.js'
 
 const host = {
@@ -13,10 +14,10 @@ const host = {
   test: vi.fn(),
 }
 
-function call(name: string, input: unknown, sessionId?: string) {
-  const def = buildMcpTools(host, { sessionId }).find((t) => t.name === name)
+function call(name: string, input: unknown, sessionId = 's1') {
+  const def = buildMcpTools(host).find((t) => t.name === name)
   if (!def) throw new Error(`no tool ${name}`)
-  return def.handler(input as never, undefined)
+  return def.handler(input as never, pluginToolCtx({ sessionId }))
 }
 const text = (r: { content: Array<{ type: string; text?: string }> }) => r.content.find((c) => c.type === 'text')?.text ?? ''
 
@@ -39,10 +40,12 @@ describe('mcp-tools', () => {
     }
   })
 
-  it('add requires a session id', async () => {
-    const res = await call('add', { name: 'pw', command: 'node' })
-    expect(res.isError).toBe(true)
-    expect(text(res)).toMatch(/session/i)
+  it('keeps the annotation-derived read-only set equal to the legacy set', () => {
+    // FQNs are derived from readOnlyHint by the generic registry; the exported
+    // set is the migration authority.
+    const tools = buildMcpTools(host)
+    const annotatedReadOnly = new Set(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name))
+    expect(annotatedReadOnly).toEqual(MCP_READ_ONLY_TOOLS)
   })
 
   it('add creates then attaches to the calling session', async () => {

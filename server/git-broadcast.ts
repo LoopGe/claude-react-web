@@ -26,7 +26,6 @@
 // re-points to the peer; otherwise the timer is cleared.
 
 import type { SessionBroadcaster } from './session-types.js'
-import { firstPartyRegistry } from './sdk-tools/registry.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
 import { isReadOnlyBash } from './readonly-bash.js'
 import { DEBOUNCE_MS, GIT_BROADCAST_MAX_WAIT_MS } from './constants.js'
@@ -124,9 +123,11 @@ export const MUTATING_TOOL_NAMES: ReadonlySet<string> = new Set([
   'PowerShell',
 ])
 
-/** Built-in mutating tools ∪ first-party mutating tools (FQNs like
+/** Built-in mutating tools ∪ registry mutating tools (FQNs like
  *  `mcp__git-tools__git_stage`). The pump matches tool_use block names against
- *  this — FQN form, matching what the SDK reports for in-process MCP tools. */
+ *  this — FQN form, matching what the SDK reports for in-process MCP tools.
+ *  The generic registry derives the set from the servers' `readOnlyHint`
+ *  annotations. */
 /** Worktree entry/exit tools. EnterWorktree creates a linked worktree (a
  *  real filesystem + git mutation); ExitWorktree removes one (action
  *  'remove') or leaves it in place ('keep'). Either way the repo's
@@ -138,11 +139,11 @@ const WORKTREE_CHANGE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'ExitWorktree',
 ])
 
-/** Built-in ∪ worktree ∪ first-party FQNs, computed per call: servers register
- *  at bootstrap, after this module is imported, so a module-load snapshot
- *  would miss them. */
+/** Built-in ∪ worktree ∪ registry mutating FQNs, computed per call: servers
+ *  register at bootstrap, after this module is imported, so a module-load
+ *  snapshot would miss them. */
 function allMutatingToolNames(): ReadonlySet<string> {
-  return new Set([...MUTATING_TOOL_NAMES, ...WORKTREE_CHANGE_TOOL_NAMES, ...firstPartyRegistry.mutatingToolFqns(), ...toolServerRegistry.mutatingToolFqns()])
+  return new Set([...MUTATING_TOOL_NAMES, ...WORKTREE_CHANGE_TOOL_NAMES, ...toolServerRegistry.mutatingToolFqns()])
 }
 
 interface ToolUseLike {

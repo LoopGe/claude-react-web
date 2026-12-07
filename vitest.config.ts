@@ -97,6 +97,15 @@ export default defineConfig({
   // Resolves `virtual:pdfjs-assets` for src/utils/pdf-assets.ts (same plugin
   // the client build uses, so tests exercise the real inlined asset map).
   plugins: [pdfjsAssetsPlugin()],
+  // The git-panel plugin consumes the authoring package by name; resolve it to
+  // the repo source (the same mapping the plugin's esbuild build uses).
+  resolve: {
+    alias: {
+      '@claude-react-web/plugin-client': fileURLToPath(
+        new URL('./packages/plugin-client/src/index.ts', import.meta.url),
+      ),
+    },
+  },
   test: {
     reporters: ['default', durationReporter()],
     // Client tests need explicit RTL cleanup: `globals: false` below means RTL's

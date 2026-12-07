@@ -6,6 +6,9 @@
 // calling session's live MCP attachment, so this module holds no policy of its
 // own — it only shapes the tool surface and the two tool-only flags.
 //
+// The calling session id arrives per call as `ctx.sessionId` from the generic
+// ToolServerRegistry, so attach/detach always targets the invoking session.
+//
 // Two flags exist only here and must never reach the stored record:
 //   - `overwrite`: `add` replaces an existing name only when it is true.
 //   - `attachToSession`: default true for `add` / `set_enabled(true)`; set it
@@ -16,8 +19,9 @@
 // connects to the server.
 
 import { z } from 'zod'
-import { tool } from './inprocess-server.js'
-import type { FirstPartyToolBuildContext, FirstPartyToolServer, InProcessToolDefinition } from './types.js'
+import { pluginTool } from './plugin-tool.js'
+import type { HostBuiltinToolServer } from './types.js'
+import type { PluginToolDefinition } from '../tool-servers/types.js'
 import { guard, json } from './call-result.js'
 import type { MaskedMcpServer, McpServerInput, TestConnectionResult } from '../mcp-config.js'
 
@@ -52,8 +56,6 @@ export interface McpToolsHost {
   test(name: string): Promise<TestConnectionResult>
 }
 
-const NO_SESSION_ERROR = 'this tool requires a live session context'
-
 const TYPE = z
   .enum(['stdio', 'sse', 'http'])
   .describe("transport; defaults to 'stdio'. stdio uses command/args/env, sse/http use url/headers")
@@ -71,34 +73,30 @@ const SERVER_FIELDS = {
   enabled: z.boolean().optional().describe('global default; omitted means true on create'),
 }
 
-/** The tool definitions for the mcp-tools server bound to the host and the
- *  calling session (absent for metadata listing — session sync then fails
- *  loudly on `add` and is skipped elsewhere). Exported separately from the
- *  server builder so tests can invoke handlers without owning an McpServer. */
-export function buildMcpTools(host: McpToolsHost, ctx?: FirstPartyToolBuildContext): InProcessToolDefinition<any>[] {
+/** The tool definitions for the mcp-tools server bound to the host. The
+ *  calling session id arrives per call as `ctx.sessionId`, so add /
+ *  set_enabled / remove can sync the invoking session's live MCP set. Exported
+ *  separately from the server builder so tests can invoke handlers without
+ *  owning an McpServer. */
+export function buildMcpTools(host: McpToolsHost): PluginToolDefinition<any>[] {
   const readOnly = { readOnlyHint: true }
-  const sessionId = ctx?.sessionId
-
-  /** Attach/detach against the calling session when there is one. */
-  const syncSession = async (mode: 'attach' | 'detach', name: string): Promise<McpSessionSyncResult | null> =>
-    sessionId ? host[mode](sessionId, name) : null
 
   return [
-    tool(
+    pluginTool(
       'list',
       'List global MCP servers with their transport, tool-relevant settings and env/header KEY names (values are never returned).',
       {},
       async () => guard(async () => json({ servers: host.list() })),
       { annotations: readOnly },
     ),
-    tool(
+    pluginTool(
       'get',
       'Read one global MCP server by name. Secrets stay masked; env/header values are never returned.',
       { name: z.string() },
       async (a) => guard(async () => json({ server: host.get(a.name) })),
       { annotations: readOnly },
     ),
-    tool(
+    pluginTool(
       'add',
       'Create a global MCP server and attach it to this session by default. Fails if the name already exists unless overwrite is true (then the stored config is merged, not replaced). Set attachToSession false to only save the config.',
       {
@@ -106,9 +104,8 @@ export function buildMcpTools(host: McpToolsHost, ctx?: FirstPartyToolBuildConte
         overwrite: z.boolean().optional().describe("update an existing server's config (merge semantics)"),
         attachToSession: z.boolean().optional().describe('attach to the calling session; defaults to true'),
       },
-      async (a) =>
+      async (a, ctx) =>
         guard(async () => {
-          if (!sessionId) throw new Error(NO_SESSION_ERROR)
           const { overwrite, attachToSession, ...fields } = a
           // The store trims names, so normalize once here: every host call and
           // the result must address the same key regardless of whitespace.
@@ -121,11 +118,11 @@ export function buildMcpTools(host: McpToolsHost, ctx?: FirstPartyToolBuildConte
             )
           }
           const saved = existing ? host.update(name, input) : host.create(input)
-          const attach = attachToSession === false ? null : await host.attach(sessionId, name)
+          const attach = attachToSession === false ? null : await host.attach(ctx.sessionId, name)
           return json({ saved, attach })
         }),
     ),
-    tool(
+    pluginTool(
       'update',
       'Merge changes into an existing global MCP server (env and headers are merged key-by-key, not replaced). Use add with overwrite to create-or-update.',
       SERVER_FIELDS,
@@ -135,25 +132,23 @@ export function buildMcpTools(host: McpToolsHost, ctx?: FirstPartyToolBuildConte
           return json({ server: host.update(name, patch) })
         }),
     ),
-    tool(
+    pluginTool(
       'remove',
       'Delete a global MCP server and detach it from this session. The global removal succeeds even if the session detach fails; the detach outcome (or error) is reported.',
       { name: z.string() },
-      async (a) =>
+      async (a, ctx) =>
         guard(async () => {
           host.remove(a.name)
           let detach: McpSessionSyncResult | { error: string } | null = null
-          if (sessionId) {
-            try {
-              detach = await host.detach(sessionId, a.name)
-            } catch (e) {
-              detach = { error: e instanceof Error ? e.message : String(e) }
-            }
+          try {
+            detach = await host.detach(ctx.sessionId, a.name)
+          } catch (e) {
+            detach = { error: e instanceof Error ? e.message : String(e) }
           }
           return json({ removed: true, detach })
         }),
     ),
-    tool(
+    pluginTool(
       'set_enabled',
       "Enable or disable a global MCP server. Enabling attaches it to this session (unless attachToSession is false); disabling detaches it.",
       {
@@ -161,18 +156,18 @@ export function buildMcpTools(host: McpToolsHost, ctx?: FirstPartyToolBuildConte
         enabled: z.boolean(),
         attachToSession: z.boolean().optional().describe('attach to the calling session when enabling; defaults to true'),
       },
-      async (a) =>
+      async (a, ctx) =>
         guard(async () => {
           const server = host.setEnabled(a.name, a.enabled)
           const attach = a.enabled
             ? a.attachToSession === false
               ? null
-              : await syncSession('attach', a.name)
-            : await syncSession('detach', a.name)
+              : await host.attach(ctx.sessionId, a.name)
+            : await host.detach(ctx.sessionId, a.name)
           return json({ server, attach })
         }),
     ),
-    tool(
+    pluginTool(
       'test',
       'Test a global MCP server connection: spawns/connects to it and reports status, tools and any error. Not read-only — it starts the server process.',
       { name: z.string() },
@@ -181,15 +176,14 @@ export function buildMcpTools(host: McpToolsHost, ctx?: FirstPartyToolBuildConte
   ]
 }
 
-/** Build the mcp-tools first-party server bound to a host. requiresCwd is
- *  false — global MCP config is cwd-independent. */
-export function createMcpTools(host: McpToolsHost): FirstPartyToolServer {
+/** The mcp-tools host built-in. requiresCwd is false — global MCP config is
+ *  cwd-independent. */
+export function createMcpTools(host: McpToolsHost): HostBuiltinToolServer {
   return {
     name: MCP_TOOLS_SERVER_NAME,
     description: 'List, inspect, create, update and remove global MCP servers, and attach them to this session',
     defaultEnabled: true,
     requiresCwd: false,
-    buildTools: (_cwd, ctx) => buildMcpTools(host, ctx),
-    readOnlyToolNames: MCP_READ_ONLY_TOOLS,
+    tools: buildMcpTools(host),
   }
 }

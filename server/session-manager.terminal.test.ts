@@ -56,22 +56,48 @@ vi.mock('./providers/default-providers.js', async () => {
   }
 })
 
-// First-party in-process servers: mock the registry so no real MCP server is
+// In-process tool servers: mock the generic registry so no real MCP server is
 // constructed at spawn (same mock as session-manager.test.ts).
 const { mockInjectAll } = vi.hoisted(() => ({ mockInjectAll: vi.fn() }))
-mockInjectAll.mockImplementation((cwd: string | null, enabled: (name: string) => boolean) => {
+mockInjectAll.mockImplementation((cwd: string | null, _sessionId: string, enabled: (name: string) => boolean) => {
   if (enabled('git-tools') && cwd) return { 'git-tools': { type: 'sdk', name: 'git-tools' } }
   return undefined
 })
-vi.mock('./sdk-tools/registry.js', () => ({
-  firstPartyRegistry: {
-    injectAll: mockInjectAll,
-    readOnlyToolFqns: () => new Set(['mcp__git-tools__git_status']),
-    mutatingToolFqns: () => new Set(['mcp__git-tools__git_stage']),
-    list: () => [{ name: 'git-tools', description: '', defaultEnabled: true, requiresCwd: true, buildTools: () => [] }],
-    listToolDefs: () => [{ name: 'git-tools', description: '', tools: [{ name: 'stub_tool', description: 'stub', readOnly: true }] }],
-  },
-}))
+vi.mock('./tool-servers/registry.js', () => {
+  const server = {
+    serverId: 'git-tools',
+    pluginId: 'claude-react-web',
+    source: 'bundled',
+    title: 'git-tools',
+    description: '',
+    defaultEnabled: true,
+    requiresCwd: true,
+    active: true,
+    leaseId: 'test-lease',
+    tools: [],
+    createContext: () => ({}),
+  }
+  return {
+    toolServerRegistry: {
+      injectAll: mockInjectAll,
+      readOnlyToolFqns: () => new Set(['mcp__git-tools__git_status']),
+      mutatingToolFqns: () => new Set(['mcp__git-tools__git_stage']),
+      get: (name: string) => (name === 'git-tools' ? server : undefined),
+      list: () => [server],
+      listToolDefs: () => [{
+        id: 'git-tools',
+        pluginId: 'claude-react-web',
+        source: 'bundled',
+        title: 'git-tools',
+        description: '',
+        defaultEnabled: true,
+        requiresCwd: true,
+        active: true,
+        tools: [{ name: 'stub_tool', description: 'stub', readOnly: true, destructive: false }],
+      }],
+    },
+  }
+})
 vi.mock('./sdk-tools/app-tools.js', () => ({
   APP_TOOLS_SERVER_NAME: 'git-tools',
   buildAppToolsServer: vi.fn((cwd: string) => ({ type: 'sdk', name: 'git-tools', instance: { cwd } })),

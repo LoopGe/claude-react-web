@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { metrics } from '../metrics.js'
 import { createLogger, disableLogRing, enableLogRing, setLogConfig } from '../log.js'
 import type { DebugSessionDetail, DebugSessionSummary } from '../session-types.js'
+import { pluginToolCtx } from '../__test-utils__/index.js'
 import {
   DEBUG_READ_ONLY_TOOLS,
   DEBUG_TOOLS_SERVER_NAME,
@@ -37,12 +38,12 @@ const host = vi.hoisted(() => ({
   clientDebugRequest: vi.fn(),
 }))
 
-// Resolve the tool by bare name, then call its handler. The arity matches
-// server/sdk-tools/app-tools.test.ts: `handler(input, undefined)`.
+// Resolve the tool by bare name, then call its handler with the registry's
+// per-call context (the debug tools read no context fields).
 function callTool(name: string, input: unknown) {
   const def = buildDebugTools(host as unknown as DebugHost).find((t) => t.name === name)
   if (!def) throw new Error(`no such tool: ${name}`)
-  return def.handler(input as never, undefined)
+  return def.handler(input as never, pluginToolCtx())
 }
 
 const firstText = (r: { content?: Array<{ type: string; text?: string }> }) =>
@@ -81,13 +82,14 @@ describe('appdebug tool surface', () => {
     }
   })
 
-  it('builds a cwd-independent server that has no mutating tools', () => {
+  it('builds a cwd-independent server whose write tools are not read-only', () => {
     const server = createDebugAppTools(host as unknown as DebugHost)
     expect(server.name).toBe(DEBUG_TOOLS_SERVER_NAME)
     expect(server.requiresCwd).toBe(false)
     expect(server.defaultEnabled).toBe(true)
-    expect(server.mutatingToolNames).toBeUndefined()
-    expect(server.buildTools(null).map((t) => t.name)).toHaveLength(12)
+    expect(server.tools.map((t) => t.name)).toHaveLength(12)
+    const annotatedReadOnly = new Set(server.tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name))
+    expect(annotatedReadOnly).toEqual(DEBUG_READ_ONLY_TOOLS)
   })
 })
 

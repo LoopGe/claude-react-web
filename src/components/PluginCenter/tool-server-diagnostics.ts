@@ -6,13 +6,17 @@
 // agent sees.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../hooks/useApi'
+import type { LocalizedText } from '../../../shared/app-plugins/localized-text.js'
 
 export interface ToolServerDiagnostic {
   id: string
   pluginId: string
   source: 'bundled' | 'installed'
-  title: string
-  description?: string
+  /** `ToolServerInfo.title/description` are LocalizedText — a manifest may
+   *  declare a language map. Render sites resolve them with
+   *  `useLocalizedText` (plain strings pass through untouched). */
+  title: LocalizedText
+  description?: LocalizedText
   defaultEnabled: boolean
   requiresCwd: boolean
   active: boolean

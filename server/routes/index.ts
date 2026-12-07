@@ -199,7 +199,7 @@ export function buildApiRouter(
   // Update checker — exposes GET /update-info for the in-app upgrade
   // prompt. Stateless, so no SessionManager or store dependency.
   app.route('/', buildUpdateRouter(host))
-  // Static first-party tool-server listing (GET /first-party-tools) — the
+  // Live in-process tool-server diagnostics (GET /tool-servers) — the
   // in-process analog of the normal MCP "List tools" probe. Stateless, like
   // the update router: serves the code-registered registry directly.
   app.route('/', buildFirstPartyRouter())

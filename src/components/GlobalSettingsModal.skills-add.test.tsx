@@ -3,7 +3,7 @@ import { createEvent, fireEvent, render, screen, waitFor, within } from '@testin
 import { ToastProvider } from './ToastProvider'
 import { GlobalSettingsModal } from './GlobalSettingsModal'
 import { api } from '../hooks/useApi'
-import { gitToolsInfo, mockGet } from '../test-utils/settings-fixtures'
+import { mockGet } from '../test-utils/settings-fixtures'
 import type { RemoteSearchHit } from '../../shared/skills'
 
 vi.mock('../hooks/useApi', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }))
@@ -60,7 +60,7 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     searchSkills: RemoteSearchHit[] = [],
     getOverride?: (base: (url: string) => Promise<unknown>) => (url: string) => Promise<unknown>,
   ) => {
-    mockGet(config, [gitToolsInfo], searchSkills)
+    mockGet(config, searchSkills)
     if (getOverride) {
       const base = vi.mocked(api.get).getMockImplementation()!
       vi.mocked(api.get).mockImplementation(getOverride(base))

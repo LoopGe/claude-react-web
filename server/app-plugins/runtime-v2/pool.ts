@@ -12,6 +12,7 @@ import { mkdir } from 'node:fs/promises'
 import { resolve as resolvePath } from 'node:path'
 import { createLogger } from '../../log.js'
 import { createHostServices } from './host-services.js'
+import { buildHostToolContext } from './host-tool-context.js'
 import { createTranscriptsService } from './transcripts.js'
 import { InProcessPluginRuntime } from './runner.js'
 import { toolServerRegistry, defineTool } from '../../tool-servers/registry.js'
@@ -149,32 +150,14 @@ export class InProcessRuntimePool {
             tools: provider.tools,
             createContext: ({ sessionId, signal, toolCallId }) => {
               const session = this.opts.sm.get(sessionId) as { cwd?: string } | undefined
-              return {
+              return buildHostToolContext({
                 pluginId: record.id,
                 sessionId,
                 cwd: session?.cwd ?? null,
-                toolCallId,
                 signal,
-                log: services.log,
-                git: services.git.forSession(sessionId, { signal }),
-                ai: services.ai,
-                storage: services.storage,
-                secrets: services.secrets,
-                config: services.config,
-                workspace: {
-                  read: (path) => services.workspace.read(sessionId, path),
-                  write: (path, body) => services.workspace.write(sessionId, path, body),
-                },
-                session: {
-                  read: () => services.session.read(sessionId),
-                  send: (text) => services.session.send(sessionId, text),
-                  interrupt: () => services.session.interrupt(sessionId),
-                  list: () => services.session.list(),
-                  contextUsage: () => services.session.contextUsage(sessionId),
-                  compact: () => services.session.compact(sessionId),
-                },
-                network: services.network,
-              }
+                toolCallId,
+                services,
+              })
             },
           })
           leases.push(lease)

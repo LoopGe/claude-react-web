@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { pluginToolCtx } from '../__test-utils__/index.js'
 import {
   buildMarketplaceTools,
   createMarketplaceTools,
@@ -22,7 +23,7 @@ const asHost = host as unknown as MarketplaceToolsHost
 function call(name: string, input: unknown) {
   const def = buildMarketplaceTools(asHost).find((t) => t.name === name)
   if (!def) throw new Error(`no tool ${name}`)
-  return def.handler(input as never, undefined)
+  return def.handler(input as never, pluginToolCtx())
 }
 const text = (r: { content: Array<{ type: string; text?: string }> }) => r.content.find((c) => c.type === 'text')?.text ?? ''
 
@@ -43,6 +44,12 @@ describe('marketplace-tools', () => {
     for (const name of ['add', 'set_plugin_enabled', 'remove']) {
       expect(readOnlyHintOf(name) ?? false).toBe(false)
     }
+  })
+
+  it('keeps the annotation-derived read-only set equal to the legacy set', () => {
+    const tools = buildMarketplaceTools(asHost)
+    const annotatedReadOnly = new Set(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name))
+    expect(annotatedReadOnly).toEqual(MARKETPLACE_READ_ONLY_TOOLS)
   })
 
   it('remove forwards the id when confirm is true', async () => {

@@ -1,14 +1,19 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { isDevRuntime, enableDevMode } from './dev-mode.js'
-import { FirstPartyToolRegistry } from './sdk-tools/registry.js'
-import { DEBUG_TOOLS_SERVER_NAME, type DebugHost } from './sdk-tools/app-debug.js'
+import { ToolServerRegistry } from './tool-servers/registry.js'
+import { DEBUG_TOOLS_SERVER_NAME } from './sdk-tools/app-debug.js'
 import { HISTORY_TOOLS_SERVER_NAME } from './sdk-tools/history-tools.js'
-import type { HistoryHost } from './sdk-tools/history-tools.js'
 import { disableLogRing, isLogRingEnabled } from './log.js'
+import { tempDir, rmRf } from './__test-utils__/index.js'
+import type { SessionManager } from './session-manager.js'
 
-/** A DebugHost & HistoryHost whose methods are never called by these
- *  assertions. */
-function fakeHost(): DebugHost & HistoryHost {
+const stateDir = tempDir('dev-mode')
+afterAll(() => rmRf(stateDir))
+
+/** A SessionManager double: the narrow DebugHost / HistoryHost slices are
+ *  never invoked by these assertions, and `get` satisfies the host built-in
+ *  context factory during injection. */
+function fakeHost(): SessionManager {
   return {
     debugSessions: vi.fn(() => []),
     debugSession: vi.fn(async () => ({}) as never),
@@ -18,7 +23,15 @@ function fakeHost(): DebugHost & HistoryHost {
     list: vi.fn(() => []),
     searchMessages: vi.fn(async () => []),
     getHistoryPage: vi.fn(async () => ({ messages: [], totalCount: 0, startIndex: 0, hasMore: false })),
-  }
+    get: vi.fn((id: string) => ({ id, cwd: null })),
+  } as unknown as SessionManager
+}
+
+function readOnlyNames(registry: ToolServerRegistry, serverId: string): string[] {
+  return registry.get(serverId)!.tools
+    .filter((t) => t.annotations?.readOnlyHint === true)
+    .map((t) => t.name)
+    .sort()
 }
 
 describe('isDevRuntime', () => {
@@ -63,43 +76,41 @@ describe('enableDevMode', () => {
   afterEach(() => disableLogRing())
 
   it('enables the ring and registers the appdebug + history-tools servers', () => {
-    const registry = new FirstPartyToolRegistry()
-    enableDevMode({ registry, sm: fakeHost(), ringCapacity: 7 })
+    const registry = new ToolServerRegistry()
+    enableDevMode({ registry, sm: fakeHost(), stateDir, ringCapacity: 7 })
     expect(isLogRingEnabled()).toBe(true)
-    expect(registry.get(DEBUG_TOOLS_SERVER_NAME)?.name).toBe(DEBUG_TOOLS_SERVER_NAME)
-    expect(registry.get(HISTORY_TOOLS_SERVER_NAME)?.name).toBe(HISTORY_TOOLS_SERVER_NAME)
+    expect(registry.get(DEBUG_TOOLS_SERVER_NAME)?.serverId).toBe(DEBUG_TOOLS_SERVER_NAME)
+    expect(registry.get(HISTORY_TOOLS_SERVER_NAME)?.serverId).toBe(HISTORY_TOOLS_SERVER_NAME)
     expect(registry.list()).toHaveLength(2)
   })
 
   it('registers the 8 read tools as read-only and injects with no cwd', () => {
-    const registry = new FirstPartyToolRegistry()
-    enableDevMode({ registry, sm: fakeHost() })
-    const server = registry.get(DEBUG_TOOLS_SERVER_NAME)!
-    expect([...server.readOnlyToolNames!].sort()).toEqual([
+    const registry = new ToolServerRegistry()
+    enableDevMode({ registry, sm: fakeHost(), stateDir })
+    expect(readOnlyNames(registry, DEBUG_TOOLS_SERVER_NAME)).toEqual([
       'console_read', 'dom_computed_styles', 'dom_query', 'dom_screenshot', 'logs', 'metrics', 'session', 'sessions',
     ])
     // requiresCwd:false → injected even without a cwd.
-    const injected = registry.injectAll(null, (n) => n === DEBUG_TOOLS_SERVER_NAME)
+    const injected = registry.injectAll(null, 's1', (n) => n === DEBUG_TOOLS_SERVER_NAME)
     expect(Object.keys(injected ?? {})).toEqual([DEBUG_TOOLS_SERVER_NAME])
   })
 
   it('is idempotent — a second call does not re-register', () => {
-    const registry = new FirstPartyToolRegistry()
-    enableDevMode({ registry, sm: fakeHost() })
-    expect(() => enableDevMode({ registry, sm: fakeHost() })).not.toThrow()
+    const registry = new ToolServerRegistry()
+    enableDevMode({ registry, sm: fakeHost(), stateDir })
+    expect(() => enableDevMode({ registry, sm: fakeHost(), stateDir })).not.toThrow()
     expect(registry.list()).toHaveLength(2)
     expect(isLogRingEnabled()).toBe(true)
   })
 
   it('registers the 3 history tools as read-only and injects with no cwd', () => {
-    const registry = new FirstPartyToolRegistry()
-    enableDevMode({ registry, sm: fakeHost() })
-    const server = registry.get(HISTORY_TOOLS_SERVER_NAME)!
-    expect([...server.readOnlyToolNames!].sort()).toEqual([
+    const registry = new ToolServerRegistry()
+    enableDevMode({ registry, sm: fakeHost(), stateDir })
+    expect(readOnlyNames(registry, HISTORY_TOOLS_SERVER_NAME)).toEqual([
       'history_list_sessions', 'history_read_context', 'history_search',
     ])
     // requiresCwd:false → injected even without a cwd.
-    const injected = registry.injectAll(null, (n) => n === HISTORY_TOOLS_SERVER_NAME)
+    const injected = registry.injectAll(null, 's1', (n) => n === HISTORY_TOOLS_SERVER_NAME)
     expect(Object.keys(injected ?? {})).toEqual([HISTORY_TOOLS_SERVER_NAME])
   })
 })

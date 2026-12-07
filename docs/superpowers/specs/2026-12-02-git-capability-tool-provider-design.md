@@ -1,6 +1,6 @@
 # Git 能力层与 Tool Provider 插件架构
 
-> 状态：Phase A–G 已实现；Phase F 默认入口已切到 `git-panel` 插件、核心 GitPanel 已删除；Phase G 的开发者 SDK / schema / 文档 / 诊断已落地（含 `@claude-react-web/plugin-client`）；Phase H 剩余清理见文末
+> 状态：Phase A–H 已实现（Phase H 于 2026-12-07 收口，见文末实现记录）；Phase F 默认入口已切到 `git-panel` 插件、核心 GitPanel 已删除；Phase G 的开发者 SDK / schema / 文档 / 诊断已落地（含 `@claude-react-web/plugin-client`）
 > 日期：2026-12-02
 > 范围：Git 服务拆分、完整 Host API、通用 Tool Provider 插件、`git-tools` 插件化、GitPanel 独立化
 > 非目标：把 Git 执行本身搬进插件；给插件暴露 `runGit`；本期实现所有代码
@@ -1313,15 +1313,58 @@ F.1 列出的 parity 缺口已收口；默认入口仍保留核心面板（待�
   WorktreeChanges、diff provider、plugin SDK、testkit）；
 - `npm run typecheck` 五套 tsconfig 全部通过。
 
-**仍未完成**
+**仍未完成（2026-12-07 已全部收口，见下方 Phase H 收口记录）**
 
-- `@claude-react-web/plugin-client` 已建立（v2.0.0，覆盖全部 session-scoped
-  Git HTTP 读写与快照桥）；`git-panel` 仍自带 HTTP 类型与 fetch 封装，
-  迁移待其 i18n 改动落地后做。
-- `FirstPartyToolRegistry` 整体未删除；`McpTab` 的 first-party tools 开关
-  迁到插件详情尚未做。
-- GitPanel 插件与核心面板的完整 parity 已收口（见 Phase F.2 实现记录）；默认入口已切到插件、核心面板已删除（见 Phase F.3 实现记录）。
-- Plugin Center 全页 UI 重构见
-  `docs/superpowers/plans/2026-12-03-plugin-center-ui-refactor.md`，尚未实施。
+- ~~`@claude-react-web/plugin-client` 已建立…`git-panel` 仍自带 HTTP 类型与 fetch 封装~~
+- ~~`FirstPartyToolRegistry` 整体未删除；`McpTab` 的 first-party tools 开关迁到插件详情尚未做~~
+- ~~Plugin Center 全页 UI 重构…尚未实施~~（全页 `PluginCenterPage` 已落地）
+
+### Phase H 收口实现记录（2026-12-07）
+
+**git-panel 迁移到 `@claude-react-web/plugin-client`**
+
+- `plugins/git-panel/src/client.ts` 改用 `createGitClient` / `watchGitSnapshots`
+  与包内 wire 类型；手写 `request()` 与重复接口删除。解析只发生在构建期：
+  插件 esbuild 脚本 alias 到 `packages/plugin-client/src/index.ts`，
+  `vitest.config.ts` 镜像同一 alias，根 `tsconfig.json` `paths` 供类型检查；
+  `dist/client.mjs` 仍是自包含产物。插件独立重构建需要宿主仓库。
+- 唯一行为差异：非 JSON 错误体时兜底文案变为包内英文；`error.requestFailed`
+  键不再使用（保留）。
+
+**统一 ToolServerRegistry，删除 FirstPartyToolRegistry**
+
+- 宿主内置服务器（`skills-tools` / `mcp-tools` / `marketplace-tools`，以及
+  dev 的 `history-tools` / `appdebug`）经
+  `server/tool-servers/builtin-servers.ts` 以合成 owner
+  `HOST_TOOL_PLUGIN_ID = 'claude-react-web'`（`source: 'bundled'`）注册进同一
+  registry；工具改为 `PluginToolDefinition`，会话 cwd / sessionId 从每次调用的
+  `PluginToolContext` 读取。上下文由 `createHostServices` + 完整权限目录构建
+  （host 为受信进程；`network.fetch` 的空 host 列表是惰性项，已在模块注释说明）。
+- `FirstPartyToolRegistry` 与其单例删除；session 注入、permission-broker 只读
+  豁免、git-broadcast mutating 集合全部读同一 registry。`/first-party-tools`
+  别名随 Settings 卡片的移除一并删除（无消费者），`/tool-servers` 是唯一的
+  列表接口。会话/全局 legacy 开关（`firstPartyTools`、`appToolsGit`）保留用于
+  已存会话与配置迁移。
+- 接受的差异：mutating 集合按 `readOnlyHint !== true` 推导，mcp/marketplace/
+  appdebug 的写工具因此也会触发一次 debounced git-snapshot 广播；插件声明与
+  内置同名的 server id 现在会让插件激活失败（单 registry 重复守卫），生产无
+  冲突实例。
+
+**first-party 开关迁到 Plugin Center**
+
+- Settings 会话面板与全局设置里的 first-party 工具卡删除；Plugin Center 的
+  Tool servers 面板与每个插件详情渲染逐 server 的全局默认开关（写
+  `config.firstPartyTools`，成功后 `onConfigChanged` 让 App 的 `globalPrefs`
+  重取）。内置服务器以“内置 / Built-in”分组展示。会话级 override 仍可在
+  新建会话时设置，或走 `POST /sessions/:id/tools/:name/toggle`。
+- 清理：无消费者的 `useGitWrite` 删除；Plugin Center 全页重构计划标记为已实现。
+
+**验证**：`npm run typecheck`（六套 tsconfig）、`npm run lint`、
+`npm run verify:agent-notes`、定向套件（Plugin Center / Settings / git-panel /
+tool-servers / session-manager / permission-broker / git-broadcast / i18n copy）
+全绿。全量 `npm test` 的剩余失败均为 Windows 环境类（win32 进程树终止计时、
+Git Bash 路径转义、临时目录 EBUSY、worktree 工具测试的 POSIX/Windows 路径断言），
+位于本次未触碰的文件。决策记录：
+`.agents/notes/implemented/architecture/2026-12-07-phase-h-tool-registry-unification.md`。
 
 

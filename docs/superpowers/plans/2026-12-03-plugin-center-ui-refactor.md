@@ -1,5 +1,10 @@
 # Plugin Center UI 重构计划
 
+> **状态：已实现（2026-12-07）。** 全页 `PluginCenterPage`（Installed / Discover /
+> Tool servers 三 pane、插件详情页、分区保存）已落地；本文的“结论与现状”
+> 记录的是动工前的旧弹窗形态，保留作背景。Phase H 收口时又在 Tool servers
+> 面板/详情里加了工具服务器的全局默认开关。
+>
 > 2026-12-03。目标：把插件入口从 Settings 中彻底移出，把现有“弹窗 + 内嵌
 > Settings 列表”改成 **DSH 语义的全页插件管理界面**；视觉与交互参考 DSH，
 > 但开关、标签、分组、按钮全部复用 CRW 现有组件，不自创控件。

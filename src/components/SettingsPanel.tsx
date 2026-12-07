@@ -29,7 +29,7 @@ import { GIT_TOOLS_SERVER_NAME } from '../../shared/first-party'
 import { classifyControlError } from '../../shared/control-errors'
 import { useControlErrorText } from '../i18n/errorText'
 import { mcpDiagnostic } from '../../shared/mcp-types'
-import { McpToolRow, firstPartyToolDefsAsMcpTools } from './McpToolsList'
+import { McpToolRow } from './McpToolsList'
 import { CopyButton } from './ToolCard'
 import { FlagSettingsEditor } from './FlagSettingsEditor'
 import { ContextBar } from './ContextBar'
@@ -50,7 +50,7 @@ import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
 import { useT } from '../i18n/useT'
 import type { TFunction } from '../i18n/useT'
-import { BUILTIN_PLUGIN_NAME, CAN_USE_TOOL_CALLBACK, CLAUDE_REACT_WEB_NAME, MEMORY_DIR_PLACEHOLDER, TILDE_HOME_DIR } from './settings/settings-copy'
+import { BUILTIN_PLUGIN_NAME, CAN_USE_TOOL_CALLBACK, MEMORY_DIR_PLACEHOLDER, TILDE_HOME_DIR } from './settings/settings-copy'
 import { Overlay } from './Overlay'
 import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
@@ -89,9 +89,7 @@ interface Props {
   session: SessionInfo
   /** Global UI-pref defaults (server-backed). Used to compute the effective
    *  value shown by each pref checkbox (`session.<field> ?? global`) and to
-   *  label the "Inheriting global (ON/OFF)" hint when no override is set.
-   *  `firstPartyTools` is the structured global-default map (from GET
-   *  /config) consulted when a session has no per-server override. */
+   *  label the "Inheriting global (ON/OFF)" hint when no override is set. */
   globalPrefs: GlobalPrefs
   onClose: () => void
   onSessionUpdate: (s: SessionInfo) => void
@@ -110,11 +108,6 @@ interface Props {
   tabRequest?: { tab: SettingsTab; nonce: number } | null
   onPluginsReloaded?: () => void
   onSkillsReloaded?: () => void
-}
-
-/** Wire shape of `POST /sessions/:id/tools/:name/toggle`. */
-interface ToolsToggleResponse {
-  session: SessionInfo
 }
 
 // --- SettingsPanel component -------------------------------------------------
@@ -199,9 +192,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // toggleMcp. Ref, not state: bumping it must not re-render, only
   // invalidate stale async clears.
   const mcpToggleEpochs = useRef(new Map<string, number>())
-  // In-flight first-party toggle names (mirror of pendingMcp for the
-  // first-party section) so the card shows the same spinner the MCP cards do.
-  const [pendingFirstParty, setPendingFirstParty] = useState<Set<string>>(new Set())
   const [mcpOverride, setMcpOverride] = useState<Record<string, Partial<McpServerStatus>>>({})
   const clearMcpOverride = useCallback((name: string) => {
     setMcpOverride((o) => {
@@ -271,8 +261,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 
   // Effective UI prefs: a per-session override wins, else the global default.
   // Resolved via the shared resolver so the override UI hints stay in sync
-  // with Chat/ChatPanel. `firstPartyTools` is read directly off globalPrefs
-  // in the first-party display chain (no per-session session-prefs field).
+  // with Chat/ChatPanel.
   const sessionPrefs = resolveSessionPrefs(session, globalPrefs)
   const effShowPinned = sessionPrefs.showPinnedUserMessage
   const effAutoRecap = sessionPrefs.autoRecap
@@ -297,28 +286,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       onSessionUpdate(r.session)
     } catch (e) {
       toast.error(tRuntime('settings.updatePreferenceFailed', { message: (e as Error).message }))
-    }
-  }
-
-  /** Per-session first-party tool server override (e.g. the `git-tools` git
-   *  server). `null` clears the override to re-inherit the global default.
-   *  Immediate on live sessions (the server re-injects via setMcpServers). */
-  const toggleFirstParty = async (name: string, enabled: boolean | null) => {
-    setPendingFirstParty((s) => new Set(s).add(name))
-    try {
-      const r = await api.post<ToolsToggleResponse>(
-        `/sessions/${session.id}/tools/${encodeURIComponent(name)}/toggle`,
-        { enabled },
-      )
-      onSessionUpdate(r.session)
-    } catch (e) {
-      toast.error(tRuntime('settings.updateFieldFailed', { field: name, message: (e as Error).message }))
-    } finally {
-      setPendingFirstParty((s) => {
-        const n = new Set(s)
-        n.delete(name)
-        return n
-      })
     }
   }
 
@@ -839,11 +806,11 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // Global MCP servers not yet connected to this session.
   // Prefer the snapshot-derived mcpServerNames (reliable, arrives via WS)
   // over the mcp-status result (flaky SDK control request that may fail).
-  // First-party in-process servers (e.g. `git-tools`) are managed by their own
-  // section below, not the MCP server management list — exclude them from the
-  // SDK-reported status so they never render a reconnect/toggle card. Names
-  // come from GET /sessions/:id/tools; fall back to the known git-tools name
-  // before that fetch lands.
+  // In-process tool servers (built-ins and plugin tool providers) are managed
+  // in the Plugin Center's Tool servers surface, not this MCP server list —
+  // exclude them from the SDK-reported status so they never render a
+  // reconnect/toggle card. Names come from GET /sessions/:id/tools; fall back
+  // to the known git-tools name before that fetch lands.
   const firstPartyNames = useMemo(
     () => new Set(firstPartyTools.length > 0 ? firstPartyTools.map((t) => t.name) : [GIT_TOOLS_SERVER_NAME]),
     [firstPartyTools],
@@ -1768,39 +1735,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             membership unknown). The read is a local store fetch bounded at
             3s — normally milliseconds; a wedged backend degrades to the
             error fallback box, never an unbounded skeleton. */}
-        {firstPartyTools.length > 0 && (
-          <section className="settings-group">
-            <div className="settings-group-head">
-              <h4>{t('panel.mcp.builtinTitle')}</h4>
-              <span className="settings-group-desc">
-                {t('panel.mcp.builtinDesc', { product: CLAUDE_REACT_WEB_NAME })}
-              </span>
-            </div>
-            <div className="settings-group-body settings-carded-group-body">
-              {firstPartyTools.map((tool) => {
-                const override = session.firstPartyTools?.[tool.name]
-                // Display chain mirrors the server's firstPartyEnabled:
-                // session override → global structured default → the live
-                // tool status (last known injection state). The global map is
-                // read straight off globalPrefs, so a global-settings save
-                // updates open panels in place — no /tools refetch needed.
-                const enabled = override ?? globalPrefs.firstPartyTools?.[tool.name]?.enabled ?? tool.enabled
-                return (
-                  <FirstPartyStatusCard
-                    key={tool.name}
-                    tool={tool}
-                    enabled={enabled}
-                    hasOverride={override !== undefined}
-                    disabled={busy || session.terminated}
-                    pending={pendingFirstParty.has(tool.name)}
-                    onToggle={(next) => void toggleFirstParty(tool.name, next)}
-                    onReset={() => void toggleFirstParty(tool.name, null)}
-                  />
-                )
-              })}
-            </div>
-          </section>
-        )}
         {(!globalNamesSettled || (mcpStatusLoading && effectiveMcpWithOverride.length === 0)) && <Skeleton rows={2} />}
         {globalNamesSettled && !mcpStatusLoading && effectiveMcpWithOverride.length === 0 && <EmptyState icon={<IconTerminal size={16} />} title={t('panel.mcp.noServers')} />}
         {globalNamesSettled && !globalNamesError && mcpBoxes.filter((box) => box.servers.length > 0).map((box) => (
@@ -2347,8 +2281,8 @@ const STATUS_COLORS: Record<string, string> = {
 
 /** Provenance badge for one MCP server card: tone class + tooltip. The boxed
  *  groups on the tab are the primary distinction; this badge marks a
- *  host-registered in-process server (`source: 'sdk'` — the same family as the
- *  first-party cards, so it shares their green tone). Null for a spawned or
+ *  host-registered in-process server (`source: 'sdk'`) with the same green
+ *  tone the built-in tool servers use elsewhere. Null for a spawned or
  *  remote server, which carries no source marker. */
 function sourceBadgeOf(
   server: McpServerStatus,
@@ -2360,88 +2294,6 @@ function sourceBadgeOf(
     text: t('panel.mcp.inProcess'),
     title: t('panel.mcp.inProcessTitle'),
   }
-}
-
-/** Per-session first-party server card. Mirrors the MCP server card's
- *  controls: Enable/Disable at .btn-xs with an in-flight spinner, and an
- *  inline chevron expansion of the tool listing (no overlay). The toggle
- *  applies immediately (server re-injects via setMcpServers) instead of
- *  staging for a Save. Tool listings come embedded in the /tools payload
- *  (static registry metadata), so expansion needs no extra fetch. */
-function FirstPartyStatusCard({
-  tool,
-  enabled,
-  hasOverride,
-  disabled,
-  pending,
-  onToggle,
-  onReset,
-}: {
-  tool: FirstPartyToolStatus
-  enabled: boolean
-  hasOverride: boolean
-  disabled: boolean
-  pending: boolean
-  onToggle: (enabled: boolean) => void
-  onReset: () => void
-}) {
-  const t = useT('settingsPanel')
-  const [toolsOpen, setToolsOpen] = useState(false)
-  const inert = disabled || pending
-  return (
-    <div className="settings-card settings-mcp-card settings-first-party-card">
-      <div className="settings-card-head">
-        <span className="settings-card-dot" style={{ '--dot': enabled ? 'var(--plugin-active)' : 'var(--plugin-inactive)' } as CSSProperties} />
-        <span className="settings-card-name">{tool.name}</span>
-        <span className="settings-card-badge built-in">{t('panel.mcp.builtIn')}</span>
-        {tool.tools.length > 0 && (
-          <span className="settings-card-meta">{tool.tools.length} {t.plural('panel.plugins.toolSuffix', tool.tools.length)}</span>
-        )}
-        {pending ? (
-          <span className="settings-card-pending" aria-label={t('panel.updating')}>
-            <IconLoader size={12} className="settings-card-spin" />
-          </span>
-        ) : (
-          <HoverHint label={enabled ? t('panel.mcp.disable') : t('panel.mcp.enable')} side="top">
-            <button
-              className="btn btn-xs"
-              onClick={() => onToggle(!enabled)}
-              disabled={inert}
-            >
-              {enabled ? t('panel.mcp.disable') : t('panel.mcp.enable')}
-            </button>
-          </HoverHint>
-        )}
-        {tool.tools.length > 0 && (
-          <button
-            className="btn btn-xs"
-            onClick={() => setToolsOpen(!toolsOpen)}
-            aria-label={toolsOpen ? t('panel.collapse') : t('panel.expand')}
-            aria-expanded={toolsOpen}
-          >
-            {toolsOpen ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
-          </button>
-        )}
-      </div>
-      {tool.description && <div className="settings-card-note">{tool.description}</div>}
-      {tool.error !== undefined && <div className="settings-first-party-error">{tool.error || t('panel.mcp.registrationFailed')}</div>}
-      {!tool.hasCwd && tool.requiresCwd && <div className="settings-card-note">{t('panel.mcp.noCwd')}</div>}
-      {hasOverride && (
-        <div className="settings-card-note">
-          <button type="button" className="settings-reset-link" disabled={inert} onClick={onReset}>
-            {t('panel.display.resetInherit')}
-          </button>
-        </div>
-      )}
-      <AnimatedCollapse open={toolsOpen && tool.tools.length > 0}>
-        <div className="settings-card-body">
-          {firstPartyToolDefsAsMcpTools(tool.tools).map((t) => (
-            <McpToolRow key={t.name} tool={t} />
-          ))}
-        </div>
-      </AnimatedCollapse>
-    </div>
-  )
 }
 
 /** Failed-state panel for McpServerCard. Layers three kinds of guidance over

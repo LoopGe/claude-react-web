@@ -5860,6 +5860,14 @@ export function App() {
           <PluginCenterPage
             open={pluginCenterOpen}
             onClose={() => setPluginCenterOpen(false)}
+            // Surface failures — a silent void would leave globalPrefs (read by
+            // the new-session dialog) stale after a tool-server default change
+            // (same policy as handleGlobalSettingsSaved / onProfilesChanged).
+            onConfigChanged={() => {
+              refreshConfigResponse().catch((err) => {
+                console.error('Post-tool-server-default /config refresh failed:', err)
+              })
+            }}
           />
         </Suspense>
       )}

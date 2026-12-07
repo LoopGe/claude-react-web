@@ -60,27 +60,54 @@ const mockListSessions = fakeSdkMocks.listSessions
 const mockListSubagents = fakeSdkMocks.listSubagents
 const mockRenameSession = fakeSdkMocks.renameSession
 
-// First-party in-process servers are injected into every session's
-// mcpServers map at spawn / live setMcpServers. Mock the registry so no real
-// in-process McpServer is constructed; mockInjectAll mirrors the real logic
-// (inject the `git-tools` server when the resolver enables it and a cwd is
-// present), letting tests assert on the injected entry.
+// In-process tool servers (host built-ins + plugin providers) are injected
+// into every session's mcpServers map at spawn / live setMcpServers through
+// the one generic ToolServerRegistry. Mock that module so no real in-process
+// McpServer is constructed; mockInjectAll mirrors the real signature and
+// logic (inject the `git-tools` server when the resolver enables it and a cwd
+// is present), letting tests assert on the injected entry.
 const { mockInjectAll } = vi.hoisted(() => ({ mockInjectAll: vi.fn() }))
-mockInjectAll.mockImplementation((cwd: string | null, enabled: (name: string) => boolean) => {
+mockInjectAll.mockImplementation((cwd: string | null, _sessionId: string, enabled: (name: string) => boolean) => {
   if (enabled('git-tools') && cwd) return { 'git-tools': { type: 'sdk', name: 'git-tools' } }
   return undefined
 })
-vi.mock('./sdk-tools/registry.js', () => ({
-  firstPartyRegistry: {
-    injectAll: mockInjectAll,
-    readOnlyToolFqns: () => new Set(['mcp__git-tools__git_status', 'mcp__git-tools__git_branches']),
-    mutatingToolFqns: () => new Set(['mcp__git-tools__git_stage']),
-    list: () => [{ name: 'git-tools', description: '', defaultEnabled: true, requiresCwd: true, buildTools: () => [] }],
-    // toolServerStatus embeds this listing verbatim — the real registry's
-    // listToolDefs content is pinned in sdk-tools/registry.test.ts.
-    listToolDefs: () => [{ name: 'git-tools', description: '', tools: [{ name: 'stub_tool', description: 'stub', readOnly: true }] }],
-  },
-}))
+vi.mock('./tool-servers/registry.js', () => {
+  const server = {
+    serverId: 'git-tools',
+    pluginId: 'claude-react-web',
+    source: 'bundled',
+    title: 'git-tools',
+    description: '',
+    defaultEnabled: true,
+    requiresCwd: true,
+    active: true,
+    leaseId: 'test-lease',
+    tools: [],
+    createContext: () => ({}),
+  }
+  return {
+    toolServerRegistry: {
+      injectAll: mockInjectAll,
+      readOnlyToolFqns: () => new Set(['mcp__git-tools__git_status', 'mcp__git-tools__git_branches']),
+      mutatingToolFqns: () => new Set(['mcp__git-tools__git_stage']),
+      get: (name: string) => (name === 'git-tools' ? server : undefined),
+      list: () => [server],
+      // toolServerStatus embeds this listing verbatim — the real registry's
+      // listToolDefs content is pinned in tool-servers/registry.test.ts.
+      listToolDefs: () => [{
+        id: 'git-tools',
+        pluginId: 'claude-react-web',
+        source: 'bundled',
+        title: 'git-tools',
+        description: '',
+        defaultEnabled: true,
+        requiresCwd: true,
+        active: true,
+        tools: [{ name: 'stub_tool', description: 'stub', readOnly: true, destructive: false }],
+      }],
+    },
+  }
+})
 vi.mock('./sdk-tools/app-tools.js', () => ({
   APP_TOOLS_SERVER_NAME: 'git-tools',
   buildAppToolsServer: vi.fn((cwd: string) => ({ type: 'sdk', name: 'git-tools', instance: { cwd } })),
@@ -14933,9 +14960,9 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     expect(mcpServers['git-tools']).toBeDefined()
     expect(mockInjectAll).toHaveBeenCalledWith(
       TEST_CWD,
+      info.id,
       expect.any(Function),
       expect.any(Function),
-      { sessionId: info.id },
     )
     expect(info.mcpServerNames ?? []).not.toContain('git-tools')
   })
@@ -15045,6 +15072,46 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     expect(mcp.firstPartyEnabled(session, 'git-tools')).toBe(false)
   })
 
+  describe('firstPartyEnabled resolution chain', () => {
+    // session override → legacy session appToolsGit → global config →
+    // legacy global appToolsGit → the registry server's default.
+    const beforeFirstPartyTools = defaultConfig.firstPartyTools
+    const beforeAppToolsGit = defaultConfig.appToolsGit
+    afterEach(() => __setConfigForTest({ firstPartyTools: beforeFirstPartyTools, appToolsGit: beforeAppToolsGit }))
+
+    const resolve = (session: Session, name: string): boolean =>
+      (sm as unknown as { mcp: { firstPartyEnabled(s: Session, n: string): boolean } }).mcp
+        .firstPartyEnabled(session, name)
+    const sessionWith = (over: Partial<Session>): Session => ({ id: 'chain', ...over }) as unknown as Session
+
+    it('a session override wins over every lower layer', () => {
+      __setConfigForTest({ firstPartyTools: { 'git-tools': { enabled: true } }, appToolsGit: true })
+      expect(resolve(sessionWith({ firstPartyTools: { 'git-tools': false }, appToolsGit: true }), 'git-tools')).toBe(false)
+    })
+
+    it('a null session override falls through to the legacy session appToolsGit', () => {
+      expect(resolve(sessionWith({ firstPartyTools: { 'git-tools': null }, appToolsGit: false }), 'git-tools')).toBe(false)
+    })
+
+    it('the global structured config beats the legacy global appToolsGit', () => {
+      __setConfigForTest({ firstPartyTools: { 'git-tools': { enabled: false } }, appToolsGit: true })
+      expect(resolve(sessionWith({}), 'git-tools')).toBe(false)
+    })
+
+    it('a legacy-only global appToolsGit still resolves when no structured entry exists', () => {
+      __setConfigForTest({ firstPartyTools: {}, appToolsGit: false })
+      expect(resolve(sessionWith({}), 'git-tools')).toBe(false)
+    })
+
+    it('falls back to the registry server default when no config layer decides', () => {
+      __setConfigForTest({ firstPartyTools: undefined, appToolsGit: undefined })
+      // The mocked registry reports defaultEnabled: true for git-tools.
+      expect(resolve(sessionWith({}), 'git-tools')).toBe(true)
+      // An unregistered server has no default.
+      expect(resolve(sessionWith({}), 'unknown-tools')).toBe(false)
+    })
+  })
+
   it('setFirstPartyTool reverts the override when the live re-injection fails', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
     mockHandles[0].setMcpServers.mockRejectedValueOnce(new Error('sdk down'))
@@ -15077,6 +15144,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
   it('clears a previous first-party build error after successful re-injection', async () => {
     mockInjectAll.mockImplementationOnce((
       _cwd: string | null,
+      _sessionId: string,
       _enabled: (name: string) => boolean,
       onError: (name: string, message: string) => void,
     ) => {
@@ -15109,6 +15177,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
   it('restores first-party status when SDK re-injection fails', async () => {
     mockInjectAll.mockImplementationOnce((
       _cwd: string | null,
+      _sessionId: string,
       _enabled: (name: string) => boolean,
       onError: (name: string, message: string) => void,
     ) => {

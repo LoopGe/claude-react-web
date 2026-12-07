@@ -1006,16 +1006,6 @@
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 
-/* First-party server cards reuse the shared .settings-card system — only the
-   per-server error line remains specific here. (The old `.settings-toggle`
-   custom-checkbox rules were removed once the session Settings panel moved
-   its boolean rows onto the shared <Switch>; the global input[type="checkbox"]
-   rule in utilities.css draws the boxes those cards still use.) */
-.settings-first-party-error {
-  color: var(--danger-text);
-  font-size: var(--fs-sm);
-}
-
 /* "Reset (inherit global)" link inside a Preferences .hint — clears the
    per-session override so the session re-inherits the global default. */
 .settings-reset-link {

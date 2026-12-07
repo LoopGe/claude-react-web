@@ -143,6 +143,8 @@ export const en = {
   'toolServer.readOnly': 'read-only',
   'toolServer.destructive': 'destructive',
   'toolServer.none': 'No tools exposed.',
+  'toolServer.builtinGroup': 'Built-in',
+  'toolServer.toggleDefault': 'Enable {name} by default',
   'worktree.title': 'Agent isolated in worktree',
   'worktree.path': 'Worktree',
   'worktree.branch': 'Branch',

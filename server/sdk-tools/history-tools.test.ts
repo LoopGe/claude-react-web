@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MessageSearchHit } from '../../shared/search-results.js'
 import type { HistoryPage } from '../history-reader.js'
+import { pluginToolCtx } from '../__test-utils__/index.js'
 import {
   HISTORY_READ_ONLY_TOOLS,
   HISTORY_TOOLS_SERVER_NAME,
@@ -16,14 +17,14 @@ const host = vi.hoisted(() => ({
   getHistoryPage: vi.fn(),
 }))
 
-function buildDefs(cwd: string | null = '/repo') {
-  return buildHistoryToolDefs(host as unknown as HistoryHost, cwd)
+function buildDefs() {
+  return buildHistoryToolDefs(host as unknown as HistoryHost)
 }
 
 function callTool(name: string, input: unknown, cwd: string | null = '/repo') {
-  const def = buildDefs(cwd).find((t) => t.name === name)
+  const def = buildDefs().find((t) => t.name === name)
   if (!def) throw new Error(`no such tool: ${name}`)
-  return def.handler(input as never, undefined)
+  return def.handler(input as never, pluginToolCtx({ cwd }))
 }
 
 const firstText = (r: { content?: Array<{ type: string; text?: string }> }) =>
@@ -227,10 +228,15 @@ describe('server surface', () => {
     expect(server.name).toBe(HISTORY_TOOLS_SERVER_NAME)
     expect(server.requiresCwd).toBe(false)
     expect(server.defaultEnabled).toBe(true)
-    const tools = buildHistoryToolDefs(host as unknown as HistoryHost, null)
-    expect(tools.map((t) => t.name)).toEqual(['history_search', 'history_read_context', 'history_list_sessions'])
-    for (const t of tools) expect(t.annotations?.readOnlyHint).toBe(true)
-    // metadata path (listToolDefs) builds with cwd=null without touching handlers
-    expect(tools).toHaveLength(3)
+    expect(server.tools.map((t) => t.name)).toEqual(['history_search', 'history_read_context', 'history_list_sessions'])
+    for (const t of server.tools) expect(t.annotations?.readOnlyHint).toBe(true)
+    expect(server.tools).toHaveLength(3)
+  })
+
+  it('keeps the annotation-derived read-only set equal to the legacy set', () => {
+    const annotatedReadOnly = new Set(
+      buildDefs().filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name),
+    )
+    expect(annotatedReadOnly).toEqual(HISTORY_READ_ONLY_TOOLS)
   })
 })

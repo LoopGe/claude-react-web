@@ -1,32 +1,71 @@
 // One server row shared by the global Tool servers tab and each plugin detail.
 import { StatusBadge } from '../StatusBadge'
+import { Switch } from '../Switch'
+import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
 import type { ToolServerDiagnostic } from './tool-server-diagnostics'
 import { toolServerFqn } from './tool-server-diagnostics'
 
+/** The global-default enable map read from `/config` (`firstPartyTools`). A
+ *  server absent from the map falls back to its registry `defaultEnabled`;
+ *  per-session overrides live in the session and are not edited here. */
+export type ToolServerDefaults = Record<string, { enabled: boolean }>
+
 export function ToolServerList({
   servers,
   emptyText,
+  defaults,
+  onToggleDefault,
+  busyServerId,
 }: {
   servers: ToolServerDiagnostic[]
   emptyText: string
+  defaults?: ToolServerDefaults
+  onToggleDefault?: (serverId: string, enabled: boolean) => void
+  busyServerId?: string | null
 }) {
   if (servers.length === 0) return <p className="app-plugins-empty">{emptyText}</p>
+  // Every switch locks while ANY default write is in flight: the write carries
+  // the whole map, so two overlapping writes could drop one of the changes.
+  const busy = busyServerId != null
   return (
     <ul className="app-plugins-list">
-      {servers.map((server) => <ToolServerRow key={server.id} server={server} />)}
+      {servers.map((server) => (
+        <ToolServerRow
+          key={server.id}
+          server={server}
+          defaultEnabled={defaults?.[server.id]?.enabled}
+          onToggleDefault={onToggleDefault}
+          busy={busy}
+        />
+      ))}
     </ul>
   )
 }
 
-export function ToolServerRow({ server }: { server: ToolServerDiagnostic }) {
+export function ToolServerRow({
+  server,
+  defaultEnabled,
+  onToggleDefault,
+  busy,
+}: {
+  server: ToolServerDiagnostic
+  /** Global default the host will use when a session carries no override. */
+  defaultEnabled?: boolean
+  onToggleDefault?: (serverId: string, enabled: boolean) => void
+  busy?: boolean
+}) {
   const tStatus = useT('status')
+  const text = useLocalizedText()
+  const title = text(server.title) ?? server.id
+  const description = text(server.description)
+  const enabled = defaultEnabled ?? server.defaultEnabled
   return (
     <li className="app-plugins-row">
       <div className="app-plugins-card">
         <div className="app-plugins-card-main">
           <div className="app-plugins-row-head">
-            <span className="app-plugins-name">{server.title}</span>
+            <span className="app-plugins-name">{title}</span>
             <StatusBadge tone="muted">
               {server.source === 'bundled' ? tStatus('toolServer.bundled') : tStatus('toolServer.installed')}
             </StatusBadge>
@@ -34,10 +73,20 @@ export function ToolServerRow({ server }: { server: ToolServerDiagnostic }) {
               {server.active ? tStatus('toolServer.active') : tStatus('toolServer.inactive')}
             </StatusBadge>
             {server.requiresCwd && <StatusBadge tone="warn">{tStatus('toolServer.requiresCwd')}</StatusBadge>}
+            {onToggleDefault && (
+              <span className="app-tool-server-switch">
+                <Switch
+                  checked={enabled}
+                  onChange={(next) => onToggleDefault(server.id, next)}
+                  label={tStatus('toolServer.toggleDefault', { name: title })}
+                  disabled={busy}
+                />
+              </span>
+            )}
           </div>
           <div className="app-plugins-meta">
             <code>{server.id}</code>
-            {server.description && <span>— {server.description}</span>}
+            {description && <span>— {description}</span>}
           </div>
           <ul className="app-tool-server-tools">
             {server.tools.map((tool) => (

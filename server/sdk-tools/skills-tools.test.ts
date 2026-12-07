@@ -1,8 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { tempDir, rmRf } from '../__test-utils__/index.js'
-import { buildSkillsTools, createSkillsTools, SKILLS_READ_ONLY_TOOLS } from './skills-tools.js'
+import { tempDir, rmRf, pluginToolCtx } from '../__test-utils__/index.js'
+import {
+  buildSkillsTools,
+  createSkillsTools,
+  SKILLS_MUTATING_TOOLS,
+  SKILLS_READ_ONLY_TOOLS,
+} from './skills-tools.js'
 
 const host = { reloadSkillsForCwd: vi.fn(async () => ({})) }
 const userDir = tempDir('skills-user')
@@ -13,9 +18,9 @@ const prevHome = process.env.HOME
 const prevProfile = process.env.USERPROFILE
 
 function call(name: string, input: unknown, cwd: string | null) {
-  const def = buildSkillsTools(host, cwd).find((t) => t.name === name)
+  const def = buildSkillsTools(host).find((t) => t.name === name)
   if (!def) throw new Error(`no tool ${name}`)
-  return def.handler(input as never, undefined)
+  return def.handler(input as never, pluginToolCtx({ cwd }))
 }
 const text = (r: { content: Array<{ type: string; text?: string }> }) => r.content.find((c) => c.type === 'text')?.text ?? ''
 
@@ -43,7 +48,7 @@ afterEach(() => {
 describe('skills-tools', () => {
   it('pins the read-only set and the per-tool annotations exactly', () => {
     expect([...SKILLS_READ_ONLY_TOOLS].sort()).toEqual(['get', 'list', 'validate'])
-    const tools = buildSkillsTools(host, projectDir)
+    const tools = buildSkillsTools(host)
     const readOnlyHintOf = (name: string) => {
       const def = tools.find((t) => t.name === name)
       if (!def) throw new Error(`no tool ${name}`)
@@ -55,6 +60,16 @@ describe('skills-tools', () => {
     for (const name of ['create', 'update', 'delete']) {
       expect(readOnlyHintOf(name) ?? false).toBe(false)
     }
+  })
+
+  it('keeps the annotation-derived sets equal to the legacy read-only / mutating sets', () => {
+    // The generic ToolServerRegistry derives FQNs from readOnlyHint; these
+    // sets are the migration authority, so they must not drift.
+    const tools = buildSkillsTools(host)
+    const annotatedReadOnly = new Set(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name))
+    const annotatedMutating = new Set(tools.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name))
+    expect(annotatedReadOnly).toEqual(SKILLS_READ_ONLY_TOOLS)
+    expect(annotatedMutating).toEqual(SKILLS_MUTATING_TOOLS)
   })
 
   it('creates a project skill and reloads the project cwd', async () => {

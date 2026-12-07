@@ -11,14 +11,15 @@
 // function or store at construction, so a host stays valid when a dependency
 // is swapped after registration (tests do this; nothing in production does).
 //
-// Registration is idempotent by server name: `FirstPartyToolRegistry.register`
-// throws on a duplicate, and bootstrap may run this more than once in a
-// re-entered process.
+// Registration goes through the generic ToolServerRegistry under the synthetic
+// host identity; `registerHostBuiltinToolServer` is idempotent by server id, so
+// bootstrap may run this more than once in a re-entered process.
 
 import type { SessionManager } from '../session-manager.js'
 import type { McpConfigStore } from '../mcp-config.js'
 import type { MpStore } from '../mp-store.js'
-import type { FirstPartyToolRegistry } from './registry.js'
+import type { ToolServerRegistry } from '../tool-servers/registry.js'
+import { registerHostBuiltinToolServer } from '../tool-servers/builtin-servers.js'
 import { maskSecrets, testMcpConnection } from '../mcp-config.js'
 import {
   createMcpServer,
@@ -40,10 +41,13 @@ import { createMcpTools, type McpToolsHost } from './mcp-tools.js'
 import { createMarketplaceTools, type MarketplaceToolsHost } from './marketplace-tools.js'
 
 export interface ConfigToolsDeps {
-  registry: FirstPartyToolRegistry
+  /** The process-wide generic registry (or a fresh one in tests). */
+  registry: ToolServerRegistry
   sm: SessionManager
   mcpStore: McpConfigStore
   mpStore: MpStore
+  /** State dir for the host identity's plugin data dir / secrets root. */
+  stateDir: string
 }
 
 export function registerConfigToolServers(deps: ConfigToolsDeps): void {
@@ -93,7 +97,6 @@ export function registerConfigToolServers(deps: ConfigToolsDeps): void {
     createMcpTools(mcpHost),
     createMarketplaceTools(marketplaceHost),
   ]) {
-    if (deps.registry.get(server.name) !== undefined) continue
-    deps.registry.register(server)
+    registerHostBuiltinToolServer(deps, server)
   }
 }

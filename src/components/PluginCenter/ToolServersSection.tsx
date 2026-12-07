@@ -2,20 +2,28 @@
 //
 // The global tab reads every registered server; this section narrows the same
 // `/tool-servers` snapshot to the plugin whose detail page is open. It keeps
-// the loading/error/empty wording aligned with ToolServersPane.
+// the loading/error/empty wording aligned with ToolServersPane. The per-server
+// switch edits the GLOBAL default (`config.firstPartyTools`); a session
+// override, where one exists, still wins for that session.
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import type { ToolServersState } from './tool-server-diagnostics'
-import { ToolServerList } from './ToolServerRow'
+import { ToolServerList, type ToolServerDefaults } from './ToolServerRow'
 import { ToolServersError, ToolServersLoading } from './ToolServersPane'
 
 export function ToolServersSection({
   plugin,
   state,
   onRetry,
+  defaults,
+  onToggleDefault,
+  busyServerId,
 }: {
   plugin: AppPluginClientInfo
   state: ToolServersState
   onRetry?: () => void
+  defaults?: ToolServerDefaults
+  onToggleDefault?: (serverId: string, enabled: boolean) => void
+  busyServerId?: string | null
 }) {
   const declared = plugin.contributions.toolServers
   const live = state.status === 'ready'
@@ -42,7 +50,15 @@ export function ToolServersSection({
         {state.status === 'error' && (
           <ToolServersError message={state.message} onRetry={onRetry} />
         )}
-        {state.status === 'ready' && <ToolServerList servers={live} emptyText={emptyText} />}
+        {state.status === 'ready' && (
+          <ToolServerList
+            servers={live}
+            emptyText={emptyText}
+            defaults={defaults}
+            onToggleDefault={onToggleDefault}
+            busyServerId={busyServerId}
+          />
+        )}
       </div>
     </section>
   )

@@ -19,6 +19,9 @@ export function PluginDetail({
   busy,
   toolServers,
   onReloadToolServers,
+  defaults,
+  onToggleToolDefault,
+  busyServerId,
   onBack,
   onToggleEnabled,
   onRequestRemove,
@@ -27,6 +30,9 @@ export function PluginDetail({
   busy: boolean
   toolServers: ToolServersState
   onReloadToolServers: () => void
+  defaults?: Record<string, { enabled: boolean }>
+  onToggleToolDefault?: (serverId: string, enabled: boolean) => void
+  busyServerId?: string | null
   onBack: () => void
   onToggleEnabled: (enabled: boolean) => void
   onRequestRemove: () => void
@@ -102,7 +108,14 @@ export function PluginDetail({
 
       <div className="settings-stack">
         <ComponentsSection plugin={plugin} />
-        <ToolServersSection plugin={plugin} state={toolServers} onRetry={onReloadToolServers} />
+        <ToolServersSection
+          plugin={plugin}
+          state={toolServers}
+          onRetry={onReloadToolServers}
+          defaults={defaults}
+          onToggleDefault={onToggleToolDefault}
+          busyServerId={busyServerId}
+        />
 
         <PermissionsSection
           key={`${plugin.id}:${plugin.grantedPermissions.map((grant) => grant.permission).join(',')}`}

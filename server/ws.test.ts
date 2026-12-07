@@ -19,20 +19,21 @@ import { tmpdir } from 'node:os'
 
 import { mockHandles } from './__test-utils__/fake-test-provider.js'
 
-// First-party in-process servers are injected at spawn; mock the registry so
-// no real McpServer is constructed (the SDK mock above has no
-// createSdkMcpServer) and spawn stays cheap.
+// In-process tool servers are injected at spawn; mock the generic registry so
+// no real McpServer is constructed and spawn stays cheap.
 const { mockInjectAll } = vi.hoisted(() => ({ mockInjectAll: vi.fn() }))
-mockInjectAll.mockImplementation((cwd: string | null, enabled: (name: string) => boolean) => {
+mockInjectAll.mockImplementation((cwd: string | null, _sessionId: string, enabled: (name: string) => boolean) => {
   if (enabled('git-tools') && cwd) return { 'git-tools': { type: 'sdk', name: 'git-tools' } }
   return undefined
 })
-vi.mock('./sdk-tools/registry.js', () => ({
-  firstPartyRegistry: {
+vi.mock('./tool-servers/registry.js', () => ({
+  toolServerRegistry: {
     injectAll: mockInjectAll,
     readOnlyToolFqns: () => new Set(),
     mutatingToolFqns: () => new Set(),
+    get: () => undefined,
     list: () => [],
+    listToolDefs: () => [],
   },
 }))
 vi.mock('./sdk-tools/app-tools.js', () => ({

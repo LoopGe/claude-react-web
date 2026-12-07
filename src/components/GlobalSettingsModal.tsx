@@ -33,8 +33,7 @@ import { SettingsRow } from './SettingsRow'
 import { Segmented } from './Segmented'
 import { DaemonSection } from './settings/DaemonSection'
 import { Overlay } from './Overlay'
-import { McpToolsList, firstPartyToolDefsAsMcpTools } from './McpToolsList'
-import type { FirstPartyToolServerInfo } from '../../shared/first-party'
+import { McpToolsList } from './McpToolsList'
 import type { PublishedVersions, UpdateActionResult, UpdateInfo } from '../../shared/update-info'
 import { isStableVersion, isUpdateNagNeeded, isVersionNewer } from '../../shared/update-info'
 import { reportUpdateResult } from '../utils/update-action'
@@ -183,11 +182,6 @@ export function GlobalSettingsModal({
   const [showMcpImport, setShowMcpImport] = useState(false)
   const [mcpImportFile, setMcpImportFile] = useState<File | null>(null)
   const mcpImportInputRef = useRef<HTMLInputElement>(null)
-  // Global first-party tool defaults (MCP tab). Staged like every other
-  // field: edited locally, persisted as the structured `firstPartyTools`
-  // key by the unified Save (the server derives the legacy `appToolsGit`
-  // boolean from it at load — only the structured form is ever written).
-  const [firstPartyTools, setFirstPartyTools] = useState<Record<string, { enabled: boolean }>>({})
   const mcpInstallerPresence = useExitPresence(showMcpInstaller)
   const [showResetConfig, setShowResetConfig] = useState(false)
   const resetConfigPresence = useExitPresence(showResetConfig)
@@ -209,7 +203,6 @@ export function GlobalSettingsModal({
         setAppearance(appearanceFromFullConfig(cfg))
         setAllowSensitivePathEdits(cfg.allowSensitivePathEdits ?? false)
         setSteering(cfg.steering ?? true)
-        setFirstPartyTools(cfg.firstPartyTools ?? {})
       } catch (e) {
         if ((e as Error).name !== 'AbortError') setErr((e as Error).message)
       } finally {
@@ -252,12 +245,6 @@ export function GlobalSettingsModal({
     }
   }, [refreshMcp])
 
-  /** Stage a first-party default toggle. Local only — persisted by the
-   *  unified Save as the structured `firstPartyTools` key. */
-  const toggleFirstPartyDefault = (name: string, enabled: boolean) => {
-    setFirstPartyTools((prev) => ({ ...prev, [name]: { enabled } }))
-  }
-
   const handleSave = async () => {
     setSaving(true)
     setErr(null)
@@ -289,12 +276,6 @@ export function GlobalSettingsModal({
         ...appearance,
         allowSensitivePathEdits,
         steering,
-      }
-      // Structured first-party defaults — written verbatim as the single
-      // source of truth (legacy `appToolsGit` is never written; the server
-      // derives it). An empty map is omitted rather than persisted.
-      if (Object.keys(firstPartyTools).length > 0) {
-        updates.firstPartyTools = { ...firstPartyTools }
       }
       await api.put('/config', updates)
       onSaved?.()
@@ -463,8 +444,6 @@ export function GlobalSettingsModal({
               {tab === 'mcp' && (
                 <McpTab
                   servers={mcpServers}
-                  firstPartyTools={firstPartyTools}
-                  onToggleFirstParty={toggleFirstPartyDefault}
                   onAdd={() => { setMcpInstallerEdit(undefined); setShowMcpInstaller(true) }}
                   onEdit={(s) => { setMcpInstallerEdit(s); setShowMcpInstaller(true) }}
                   onDelete={deleteMcpServer}
@@ -1212,13 +1191,9 @@ function SkillsTab({
   )
 }
 function McpTab({
-  servers, firstPartyTools, onToggleFirstParty, onAdd, onEdit, onDelete, onToggle, onRefresh, onImport, onExport,
+  servers, onAdd, onEdit, onDelete, onToggle, onRefresh, onImport, onExport,
 }: {
   servers: McpServerConfigMeta[]
-  /** Global first-party tool defaults, staged in the modal and persisted by
-   *  the unified Save (NOT saved on toggle). Hidden when the map is empty. */
-  firstPartyTools: Record<string, { enabled: boolean }>
-  onToggleFirstParty: (name: string, enabled: boolean) => void
   onAdd: () => void
   onEdit: (s: McpServerConfigMeta) => void
   onDelete: (name: string) => void
@@ -1228,23 +1203,6 @@ function McpTab({
   onExport: () => void
 }) {
   const t = useT('settings')
-  const firstPartyEntries = Object.entries(firstPartyTools)
-  // Static registry listing (names/descriptions/tools) — the first-party
-  // analog of the live listTools() probe the cards above use. One fetch per
-  // tab mount; cards render from the staged map even before it lands.
-  const [fpInfo, setFpInfo] = useState<Record<string, FirstPartyToolServerInfo>>({})
-  const [fpError, setFpError] = useState<string | null>(null)
-  useEffect(() => {
-    let live = true
-    api.get<{ servers: FirstPartyToolServerInfo[] }>('/first-party-tools')
-      .then((r) => {
-        if (live) setFpInfo(Object.fromEntries(r.servers.map((s) => [s.name, s])))
-      })
-      .catch((e) => {
-        if (live) setFpError((e as Error).message)
-      })
-    return () => { live = false }
-  }, [])
   return (
     <div className="settings-stack">
       <div className="settings-tab-head">
@@ -1275,73 +1233,6 @@ function McpTab({
           ))}
         </div>
       </section>
-      {firstPartyEntries.length > 0 && (
-        <section className="settings-group">
-          <div className="settings-group-head">
-            <h4>{t('global.mcp.firstPartyTitle')}</h4>
-            <span className="settings-group-desc">
-              {t('global.mcp.firstPartyDesc')}
-            </span>
-          </div>
-          <div className="settings-group-body settings-carded-group-body">
-            {fpError && <div className="settings-mcp-tools-error">{t('global.mcp.toolsUnavailable', { error: fpError })}</div>}
-            {firstPartyEntries.map(([name, def]) => (
-              <FirstPartyCard
-                key={name}
-                info={fpInfo[name] ?? { name, description: '', tools: [] }}
-                enabled={def.enabled}
-                onToggle={onToggleFirstParty}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-    </div>
-  )
-}
-
-/** One first-party tool server as a settings card — same card system as the
- *  MCP server cards above it (dot / name / badge / meta / .btn actions), so
- *  the two lists align. `onToggle` STAGES the new value; persistence happens
- *  on the modal's Save. The static tool listing expands via the shared
- *  McpToolsList, exactly like a normal MCP server's "List tools". */
-function FirstPartyCard({ info, enabled, onToggle }: {
-  info: FirstPartyToolServerInfo
-  enabled: boolean
-  onToggle: (name: string, enabled: boolean) => void
-}) {
-  const t = useT('settings')
-  const [toolsOpen, setToolsOpen] = useState(false)
-  return (
-    <div className="settings-card settings-mcp-card settings-first-party-card">
-      <div className="settings-card-head settings-mcp-card-head">
-        <span className="settings-card-dot" style={{ '--dot': enabled ? 'var(--plugin-active)' : 'var(--plugin-inactive)' } as CSSProperties} />
-        <span className="settings-card-name">
-          {info.name}
-        </span>
-        <span className="settings-card-badge built-in">{t('global.mcp.builtIn')}</span>
-        {info.tools.length > 0 && (
-          <span className="settings-card-meta">{info.tools.length} {t.plural('global.mcp.toolSuffix', info.tools.length)}</span>
-        )}
-        <div className="settings-mcp-actions">
-          <button className="btn" onClick={() => setToolsOpen(!toolsOpen)} disabled={info.tools.length === 0}>
-            {t('global.mcp.listTools')}
-          </button>
-          <HoverHint label={enabled ? t('global.mcp.disable') : t('global.mcp.enable')} side="top">
-            <button
-              className="btn settings-first-party-toggle"
-              onClick={() => onToggle(info.name, !enabled)}
-            >
-              {enabled ? 'ON' : 'OFF'}
-            </button>
-          </HoverHint>
-        </div>
-      </div>
-      {info.description && <div className="settings-card-note">{info.description}</div>}
-      {info.error && <div className="settings-first-party-error">{info.error}</div>}
-      {toolsOpen && (
-        <McpToolsList tools={firstPartyToolDefsAsMcpTools(info.tools)} loading={false} onClose={() => setToolsOpen(false)} />
-      )}
     </div>
   )
 }

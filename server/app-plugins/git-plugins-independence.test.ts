@@ -58,8 +58,15 @@ describe('git plugins are independent', () => {
   it('the git-panel talks to the canonical session-scoped git gateway', async () => {
     const files = await sourceFiles(PANEL_SRC)
     const text = files.map((f) => f.text).join('\n')
-    // Same HTTP surface the core panel and the agent tools share — no private
-    // route, no cwd-query legacy endpoint.
-    expect(text).toMatch(/\/api\/sessions\/[^\n]*ctx\.sessionId[^\n]*\/git/)
+    // The panel reaches the same session-scoped HTTP surface the core panel
+    // and the agent tools share through the published typed client — never a
+    // private route, never the legacy cwd-query endpoint.
+    expect(text).toMatch(/from\s*['"]@claude-react-web\/plugin-client['"]/)
+    expect(text).toMatch(/createGitClient\(\s*\{\s*sessionId:\s*ctx\.sessionId/)
+    const clientPkg = await readFile(
+      new URL('../../packages/plugin-client/src/index.ts', import.meta.url),
+      'utf8',
+    )
+    expect(clientPkg).toMatch(/\/api\/sessions\/\$\{encodeURIComponent\(sessionId\)\}\/git/)
   })
 })

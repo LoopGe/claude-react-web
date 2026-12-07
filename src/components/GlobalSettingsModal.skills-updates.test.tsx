@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ToastProvider } from './ToastProvider'
 import { GlobalSettingsModal } from './GlobalSettingsModal'
 import { api } from '../hooks/useApi'
-import { gitToolsInfo, mockGet } from '../test-utils/settings-fixtures'
+import { mockGet } from '../test-utils/settings-fixtures'
 import type { SkillRecord, SkillScope } from '../../shared/skills'
 
 vi.mock('../hooks/useApi', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }))
@@ -49,7 +49,7 @@ async function openSkillsWithInstalled(
   installed: SkillRecord[],
   postImpl?: (path: string, body?: unknown) => Promise<unknown>,
 ) {
-  mockGet({ defaults: { cwd: '/work/proj' } }, [gitToolsInfo])
+  mockGet({ defaults: { cwd: '/work/proj' } })
   const baseGet = vi.mocked(api.get).getMockImplementation()!
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/skills' || url.startsWith('/skills?')) return Promise.resolve({ skills: installed })

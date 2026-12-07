@@ -18,9 +18,11 @@
 // reading it would be a fake interface.
 
 import { createLogger, enableLogRing } from './log.js'
-import { createDebugAppTools, type DebugHost } from './sdk-tools/app-debug.js'
-import { createHistoryTools, type HistoryHost } from './sdk-tools/history-tools.js'
-import type { FirstPartyToolRegistry } from './sdk-tools/registry.js'
+import { createDebugAppTools } from './sdk-tools/app-debug.js'
+import { createHistoryTools } from './sdk-tools/history-tools.js'
+import type { SessionManager } from './session-manager.js'
+import type { ToolServerRegistry } from './tool-servers/registry.js'
+import { registerHostBuiltinToolServer } from './tool-servers/builtin-servers.js'
 
 const log = createLogger('dev-mode')
 
@@ -47,17 +49,21 @@ export function isDevRuntime(
 export interface DevModeDeps {
   /** Injected rather than importing the singleton so tests can pass a fresh
    *  registry — that avoids adding a test-only `unregister` to production. */
-  registry: FirstPartyToolRegistry
-  /** Both first-party dev servers take a narrow structural slice of
-   *  SessionManager; the real manager satisfies both. */
-  sm: DebugHost & HistoryHost
+  registry: ToolServerRegistry
+  /** The built-in registration builds its per-call context from the real
+   *  SessionManager (createHostServices + the session lookup), so this dep is
+   *  the manager itself rather than a structural slice; the dev servers only
+   *  touch their own narrow host methods. */
+  sm: SessionManager
+  /** State dir for the host identity's plugin data dir / secrets root. */
+  stateDir: string
   /** Log-ring capacity; defaults to 1000 lines. */
   ringCapacity?: number
 }
 
 /** Turn on dev mode: start the log ring and register the dev-only first-party
- *  servers (`appdebug`, `history-tools`). Idempotent — the registry rejects
- *  duplicate names, so re-entry is guarded per server.
+ *  servers (`appdebug`, `history-tools`) under the synthetic host identity.
+ *  Registration is idempotent by server id, so re-entry is guarded per server.
  *
  *  Call this BEFORE any session spawns; sessions already running pick the
  *  servers up through the existing per-session first-party toggle (which
@@ -65,11 +71,11 @@ export interface DevModeDeps {
 export function enableDevMode(deps: DevModeDeps): void {
   enableLogRing(deps.ringCapacity ?? 1000)
   for (const server of [createDebugAppTools(deps.sm), createHistoryTools(deps.sm)]) {
-    if (deps.registry.get(server.name) !== undefined) continue
-    deps.registry.register(server)
-    log.info(
-      `registered ${server.name} (dev runtime) — read-only: ` +
-        [...(server.readOnlyToolNames ?? [])].sort().join(', '),
-    )
+    if (!registerHostBuiltinToolServer(deps, server)) continue
+    const readOnly = server.tools
+      .filter((t) => t.annotations?.readOnlyHint === true)
+      .map((t) => t.name)
+      .sort()
+    log.info(`registered ${server.name} (dev runtime) — read-only: ${readOnly.join(', ')}`)
   }
 }

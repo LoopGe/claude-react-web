@@ -1,22 +1,57 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { buildFirstPartyRouter } from './first-party.js'
+import { toolServerRegistry } from '../tool-servers/registry.js'
+import { HOST_TOOL_PLUGIN_ID } from '../../shared/first-party.js'
+import type {
+  PluginToolContext,
+  PluginToolDefinition,
+  PluginToolServerLease,
+} from '../tool-servers/types.js'
 
-describe('GET /first-party-tools', () => {
-  it('serves the registry listing without the retired static git-tools server', async () => {
-    const res = await buildFirstPartyRouter().request('/first-party-tools')
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as {
-      servers: Array<{ name: string; description: string; tools: Array<{ name: string; description: string; readOnly: boolean }> }>
-    }
-    // git-tools is a bundled tool-provider plugin now; the static registry
-    // must not keep a second, stale copy of its tool catalog.
-    expect(body.servers.some((s) => s.name === 'git-tools')).toBe(false)
+let lease: PluginToolServerLease | undefined
+afterEach(() => {
+  lease?.dispose()
+  lease = undefined
+})
+
+const tool = (name: string, description: string, readOnly: boolean): PluginToolDefinition => ({
+  name,
+  description,
+  input: {},
+  annotations: readOnly ? { readOnlyHint: true } : undefined,
+  handler: async () => ({ content: [] }),
+})
+
+/** Register one host-style built-in into the real singleton for this test. */
+function registerBuiltin(): void {
+  lease = toolServerRegistry.register({
+    serverId: 'skills-tools',
+    pluginId: HOST_TOOL_PLUGIN_ID,
+    source: 'bundled',
+    title: 'skills-tools',
+    description: 'Skill management',
+    defaultEnabled: true,
+    requiresCwd: false,
+    tools: [tool('list', 'List skills', true), tool('create', 'Create a skill', false)],
+    createContext: () => ({}) as unknown as PluginToolContext,
   })
+}
 
-  it('serves live Tool Provider diagnostics separately', async () => {
+describe('GET /tool-servers', () => {
+  it('serves live Tool Provider diagnostics for every registered server', async () => {
+    registerBuiltin()
     const res = await buildFirstPartyRouter().request('/tool-servers')
     expect(res.status).toBe(200)
     const body = (await res.json()) as { servers: Array<{ id: string; pluginId: string; active: boolean }> }
-    expect(Array.isArray(body.servers)).toBe(true)
+    expect(body.servers).toMatchObject([
+      { id: 'skills-tools', pluginId: HOST_TOOL_PLUGIN_ID, active: true },
+    ])
+  })
+
+  it('does not serve the retired static git-tools server', async () => {
+    const res = await buildFirstPartyRouter().request('/tool-servers')
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { servers: Array<{ id: string }> }
+    expect(body.servers.some((s) => s.id === 'git-tools')).toBe(false)
   })
 })

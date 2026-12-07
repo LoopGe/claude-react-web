@@ -29,13 +29,13 @@ import { createAsyncSubscription } from './async-subscription.js'
 import { createLogger } from './log.js'
 import { isAutoApprovableEditBash, isInScopeEditTool } from './accept-edits-bash.js'
 import { isMemoryRootWrite, isMemoryRootRead, type MemoryRoots } from './memory-permission.js'
-import { firstPartyRegistry } from './sdk-tools/registry.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
 
-/** First-party read-only tool FQNs (e.g. `mcp__git-tools__git_status`).
- *  These are safe in every permission mode the way the built-in read tools
- *  are — the SDK's own `readOnlyHint` annotation is not surfaced through the
- *  canUseTool options, so the registry's declared set is the single source.
+/** In-process tool FQNs declared read-only (e.g. `mcp__git-tools__git_status`,
+ *  `mcp__appdebug__logs`). These are safe in every permission mode the way the
+ *  built-in read tools are — the SDK's own `readOnlyHint` annotation is not
+ *  surfaced through the canUseTool options, so the generic ToolServerRegistry's
+ *  annotation-derived FQN set is the single source.
  *
  *  LOOKED UP PER CALL, deliberately NOT a module-level snapshot: `appdebug`
  *  is registered at RUNTIME (enableDevMode, called from runServer after this
@@ -43,7 +43,7 @@ import { toolServerRegistry } from './tool-servers/registry.js'
  *  and deny/prompt for tools the spec requires to auto-approve. The registry
  *  holds a handful of servers, so rebuilding the Set is cheap. */
 export function firstPartyReadOnlyTools(): ReadonlySet<string> {
-  return new Set([...firstPartyRegistry.readOnlyToolFqns(), ...toolServerRegistry.readOnlyToolFqns()])
+  return toolServerRegistry.readOnlyToolFqns()
 }
 import { isAutoApprovableEditPowerShell } from './accept-edits-powershell.js'
 import { config as serverConfig } from './config.js'

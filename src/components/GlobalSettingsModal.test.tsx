@@ -87,81 +87,6 @@ describe('GlobalSettingsModal host-capability gating', () => {
   })
 })
 
-describe('GlobalSettingsModal first-party tools section', () => {
-  beforeEach(() => {
-    vi.mocked(api.put).mockResolvedValue({})
-  })
-
-  const openMcpTab = async (config: Record<string, unknown>, fpServers?: unknown[]) => {
-    mockGet(config, fpServers)
-    render(
-      <ToastProvider>
-        <GlobalSettingsModal open onClose={() => {}} onSaved={() => {}} />
-      </ToastProvider>,
-    )
-    await waitFor(() => expect(screen.getByText('Extensions')).toBeTruthy())
-    fireEvent.click(screen.getByText('Extensions'))
-    await waitFor(() => expect(screen.getByText('MCP Servers')).toBeTruthy())
-    fireEvent.click(screen.getByText('MCP Servers'))
-  }
-
-  /** The git-tools card + its staged ON/OFF toggle, once the section renders.
-   *  Queried through `screen` / document because the modal portals to body
-   *  (Overlay's fixed-backdrop variants always portal — see Overlay.tsx). */
-  const gitToolsCard = async () => {
-    await waitFor(() => expect(screen.getByText('First-party tools')).toBeTruthy())
-    const card = document.querySelector('.settings-first-party-card')
-    expect(card, 'first-party card').toBeDefined()
-    const toggle = card!.querySelector('.settings-first-party-toggle') as HTMLButtonElement
-    expect(toggle, 'first-party ON/OFF toggle').toBeDefined()
-    return { card: card!, toggle }
-  }
-
-  it('renders one card per first-party server from the config map', async () => {
-    await openMcpTab({ firstPartyTools: { 'git-tools': { enabled: true } } })
-    const { toggle } = await gitToolsCard()
-    expect(screen.getByText('git-tools')).toBeTruthy()
-    expect(toggle.textContent).toBe('ON')
-  })
-
-  it('stages toggles locally and saves the structured key on Save', async () => {
-    await openMcpTab({ firstPartyTools: { 'git-tools': { enabled: true } } })
-    const { toggle } = await gitToolsCard()
-
-    fireEvent.click(toggle)
-    // Staged — nothing hits the network until Save.
-    expect(api.put).not.toHaveBeenCalled()
-    expect(toggle.textContent).toBe('OFF')
-
-    fireEvent.click(screen.getByText('Save'))
-    await waitFor(() => expect(api.put).toHaveBeenCalled())
-    expect(vi.mocked(api.put)).toHaveBeenCalledWith(
-      '/config',
-      expect.objectContaining({ firstPartyTools: { 'git-tools': { enabled: false } } }),
-    )
-  })
-
-  it('expands the static tool listing on "List tools" (read-only badge on git_status)', async () => {
-    await openMcpTab({ firstPartyTools: { 'git-tools': { enabled: true } } })
-    const { card } = await gitToolsCard()
-    expect(screen.queryByText('git_status')).toBeNull()
-
-    const listBtn = [...card.querySelectorAll('button')].find((b) => b.textContent === 'List tools')
-    expect(listBtn, 'List tools button').toBeDefined()
-    fireEvent.click(listBtn!)
-
-    await waitFor(() => expect(screen.getByText('git_status')).toBeTruthy())
-    expect(screen.getByText('git_stage')).toBeTruthy()
-    expect(card.querySelector('.settings-tag.readonly')).toBeDefined()
-  })
-
-  it('hides the section when the global map is empty', async () => {
-    await openMcpTab({ firstPartyTools: {} })
-    await waitFor(() => expect(screen.getByText('MCP Servers')).toBeTruthy())
-    expect(screen.queryByText('First-party tools')).toBeNull()
-  })
-})
-
 describe('GlobalSettingsModal Server tab', () => {
   beforeEach(() => {
     vi.mocked(api.put).mockResolvedValue({})
@@ -574,7 +499,6 @@ describe('GlobalSettingsModal Skills preview modal', () => {
   const openPreview = async () => {
     vi.mocked(api.get).mockImplementation((url: string) => {
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      if (url === '/first-party-tools') return Promise.resolve({ servers: [] })
       if (url === '/log') return Promise.resolve({ level: 'info', availableLevels: ['error', 'warn', 'info', 'debug', 'trace'] })
       if (url === '/log/file') return Promise.resolve({ enabled: false, path: null })
       if (url.startsWith('/skills/search')) return Promise.resolve({ skills: [] })

@@ -24,8 +24,10 @@ node plugins/git-panel/build.mjs
 ```
 
 `build.mjs` bundles `src/client.ts` with esbuild into `dist/client.mjs` (ESM,
-browser platform, no externals). Commit the built bundle: the app serves exactly
-that file from `/api/app-plugins/git-panel.claude-react-web/client.js`.
+browser platform, no externals) and resolves the typed
+`@claude-react-web/plugin-client` dependency from the host repo's
+`packages/plugin-client/src/index.ts`. Commit the built bundle: the app serves
+exactly that file from `/api/app-plugins/git-panel.claude-react-web/client.js`.
 
 ## Data and lifecycle
 

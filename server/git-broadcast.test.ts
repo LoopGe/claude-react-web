@@ -5,24 +5,36 @@ import {
   cancelGitBroadcast,
 } from './git-broadcast.js'
 import type { SessionBroadcaster } from './session-types.js'
-import { firstPartyRegistry } from './sdk-tools/registry.js'
+import { toolServerRegistry } from './tool-servers/registry.js'
+import type { PluginToolContext, PluginToolDefinition } from './tool-servers/types.js'
 import { GIT_BROADCAST_MAX_WAIT_MS } from './constants.js'
 
 // Fixture: git tools are a bundled Tool Provider plugin in production; these
-// FQN tests exercise the registry seam with the tool names the plugin exposes.
-// The production static server was retired in Phase H.
-firstPartyRegistry.register({
-  name: 'git-tools',
-  description: 'test fixture',
+// FQN tests exercise the generic registry seam with the tool names the plugin
+// exposes. Mutating-ness is derived from `readOnlyHint` annotations.
+const fixtureTool = (name: string, readOnly: boolean): PluginToolDefinition => ({
+  name,
+  description: name,
+  input: {},
+  annotations: readOnly ? { readOnlyHint: true } : undefined,
+  handler: async () => ({ content: [] }),
+})
+toolServerRegistry.register({
+  serverId: 'git-tools',
+  pluginId: 'git-tools.claude-react-web',
+  source: 'bundled',
+  title: 'Git',
   defaultEnabled: true,
   requiresCwd: true,
-  buildTools: () => [],
-  readOnlyToolNames: new Set(['git_status', 'git_branches', 'git_stashes', 'git_log']),
-  mutatingToolNames: new Set([
-    'git_stage', 'git_unstage', 'git_discard', 'git_commit',
-    'git_stash', 'git_stash_pop', 'git_stash_drop',
-    'git_create_branch', 'git_checkout_branch', 'git_abort_merge', 'git_abort_rebase',
-  ]),
+  tools: [
+    ...['git_status', 'git_branches', 'git_stashes', 'git_log'].map((n) => fixtureTool(n, true)),
+    ...[
+      'git_stage', 'git_unstage', 'git_discard', 'git_commit',
+      'git_stash', 'git_stash_pop', 'git_stash_drop',
+      'git_create_branch', 'git_checkout_branch', 'git_abort_merge', 'git_abort_rebase',
+    ].map((n) => fixtureTool(n, false)),
+  ],
+  createContext: () => ({}) as unknown as PluginToolContext,
 })
 
 // ── Pure detection helper ────────────────────────────────────────────
@@ -54,13 +66,15 @@ describe('mutatingToolUseId', () => {
     // Bootstrap registers the config tool servers long after this module is
     // imported, so the mutating set must be computed per call, not at load.
     const server = 'late-registered-test-server'
-    firstPartyRegistry.register({
-      name: server,
-      description: 'test fixture',
+    toolServerRegistry.register({
+      serverId: server,
+      pluginId: `${server}.claude-react-web`,
+      source: 'installed',
+      title: 'Late',
       defaultEnabled: false,
       requiresCwd: false,
-      buildTools: () => [],
-      mutatingToolNames: new Set(['touch']),
+      tools: [fixtureTool('touch', false)],
+      createContext: () => ({}) as unknown as PluginToolContext,
     })
     expect(mutatingToolUseId({ type: 'tool_use', name: `mcp__${server}__touch`, id: 'x' })).toBe('x')
   })

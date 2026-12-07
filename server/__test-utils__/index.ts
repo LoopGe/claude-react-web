@@ -6,6 +6,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import type { PluginToolContext } from '../tool-servers/types.js'
 
 /** Create a temporary directory for test isolation.
  *  Each caller should pass a unique `suffix` so parallel tests don't collide. */
@@ -53,4 +54,34 @@ export function rmRf(path: string): void {
  *  everywhere in test assertions. */
 export async function json(res: Response): Promise<Record<string, unknown>> {
   return (await res.json()) as Record<string, unknown>
+}
+
+/** The per-call context the generic registry builds for a tool handler,
+ *  stubbed for direct-handler tests. Callers override the fields their tool
+ *  reads (`cwd`, `sessionId`); everything else is a no-op service. */
+export function pluginToolCtx(overrides: Partial<PluginToolContext> = {}): PluginToolContext {
+  return {
+    pluginId: 'claude-react-web',
+    sessionId: 's1',
+    cwd: null,
+    toolCallId: 'call-1',
+    signal: new AbortController().signal,
+    log: { info() {}, warn() {}, error() {}, debug() {} },
+    git: {} as PluginToolContext['git'],
+    ai: { request: async () => ({}) },
+    storage: { get: async () => undefined, set: async () => undefined, delete: async () => undefined },
+    secrets: { get: async () => undefined, set: async () => undefined },
+    config: { get: async () => ({}) },
+    workspace: { read: async () => '', write: async () => {} },
+    session: {
+      read: async () => null,
+      send: async () => {},
+      interrupt: async () => {},
+      list: async () => [],
+      contextUsage: async () => null,
+      compact: async () => ({ ok: true, sessionId: 's1' }),
+    },
+    network: { fetch: async () => ({}) },
+    ...overrides,
+  }
 }

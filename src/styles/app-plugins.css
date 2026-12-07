@@ -644,3 +644,10 @@
   flex-wrap: wrap;
   gap: var(--space-1-5);
 }
+/* The global-default enable switch on a tool-server row: pinned to the row's
+   trailing edge, matching the badge cluster's rhythm. */
+.app-tool-server-switch {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}

@@ -129,6 +129,8 @@ export const zh = {
   'toolServer.readOnly': '只读',
   'toolServer.destructive': '破坏性',
   'toolServer.none': '未暴露工具。',
+  'toolServer.builtinGroup': '内置',
+  'toolServer.toggleDefault': '默认启用 {name}',
   'worktree.title': '智能体已在工作树中隔离',
   'worktree.path': '工作树',
   'worktree.branch': '分支',

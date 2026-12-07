@@ -28,7 +28,6 @@ import { APP_TOOLS_SERVER_NAME } from './sdk-tools/app-tools.js'
 import { LEGACY_GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from '../shared/first-party.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
 import { resolveHostText } from '../shared/app-plugins/localized-text.js'
-import { firstPartyRegistry } from './sdk-tools/registry.js'
 import { config as defaultConfig } from './config.js'
 import type { McpConfigStore } from './mcp-config.js'
 import type { GlobalSessionEvent, Session, SessionInfo, FirstPartyToolServerStatus } from './session-types.js'
@@ -269,7 +268,9 @@ export class SessionMcpManager {
 
   /** Effective first-party server enabled state: per-session override (null =
    *  inherit), legacy session `appToolsGit`, global structured config, legacy
-   *  global `appToolsGit`, then the server's own default. */
+   *  global `appToolsGit`, then the server's own default. Every in-process
+   *  server (host built-ins and plugin tool servers alike) lives in the one
+   *  generic registry. */
   firstPartyEnabled(s: Session, name: string): boolean {
     let so = s.firstPartyTools?.[name]
     // Live-map fallback for an unmigrated pre-rename key (create body or a
@@ -282,7 +283,7 @@ export class SessionMcpManager {
     const go = defaultConfig.firstPartyTools?.[name]?.enabled
     if (go !== undefined) return go
     if (name === APP_TOOLS_SERVER_NAME && defaultConfig.appToolsGit !== undefined) return defaultConfig.appToolsGit
-    return (toolServerRegistry.get(name) ?? firstPartyRegistry.get(name))?.defaultEnabled ?? false
+    return toolServerRegistry.get(name)?.defaultEnabled ?? false
   }
 
   /** Build first-party servers and collect their errors without mutating the
@@ -293,7 +294,7 @@ export class SessionMcpManager {
     s: Session,
   ): { servers: Record<string, unknown> | undefined; errors: Record<string, string>; injectedNames: string[] } {
     const errors: Record<string, string> = {}
-    const injected = toolServerRegistry.injectAll(
+    const merged = toolServerRegistry.injectAll(
       s.cwd ?? null,
       s.id,
       (name) => this.firstPartyEnabled(s, name),
@@ -301,29 +302,7 @@ export class SessionMcpManager {
         errors[name] = message
         log.error(`[session ${s.id}] tool server ${name} build failed: ${message}`)
       },
-    )
-    // Internal config tools still use the legacy per-session builder until
-    // their migration lands. They share the same collision rules.
-    const legacy = firstPartyRegistry.injectAll(
-      s.cwd ?? null,
-      (name) => this.firstPartyEnabled(s, name),
-      (name, message) => {
-        errors[name] = message
-        log.error(`[session ${s.id}] first-party server ${name} build failed: ${message}`)
-      },
-      { sessionId: s.id },
-    )
-    const merged: Record<string, unknown> = {}
-    for (const [name, server] of Object.entries(legacy ?? {})) merged[name] = server
-    for (const [name, server] of Object.entries(injected ?? {})) {
-      if (Object.prototype.hasOwnProperty.call(merged, name)) {
-        const message = `tool server '${name}' is already provided by another internal source; not injected`
-        errors[name] = message
-        log.error(`[session ${s.id}] ${message}`)
-        continue
-      }
-      merged[name] = server
-    }
+    ) ?? {}
     // A user-configured MCP server with the same id wins the namespace; never
     // silently shadow it with an in-process provider.
     for (const name of Object.keys(merged)) {
@@ -358,7 +337,8 @@ export class SessionMcpManager {
    *  servers). `injected` = would be injected under the current effective
    *  state; `error` = last build/registration failure. Each entry also
    *  embeds the server's static tool definitions (the registry's listToolDefs
-   *  output for that server) so one fetch paints status AND the tool list. */
+   *  output for that server) so one fetch paints status AND the tool list.
+   *  Host built-ins and plugin tool servers share the one registry. */
   toolServerStatus(id: string, opts?: { includeTools?: boolean }): FirstPartyToolServerStatus[] {
     const s = this.deps.require(id)
     const toolDefs = opts?.includeTools === false
@@ -383,24 +363,6 @@ export class SessionMcpManager {
           readOnly: tool.readOnly,
         })),
         error: s.firstPartyErrors?.[server.serverId],
-      })
-    }
-    const legacyDefs = opts?.includeTools === false
-      ? null
-      : new Map(firstPartyRegistry.listToolDefs().map((info) => [info.name, info]))
-    for (const server of firstPartyRegistry.list()) {
-      const enabled = this.firstPartyEnabled(s, server.name)
-      const hasCwd = !!s.cwd
-      const injected = enabled && (!server.requiresCwd || hasCwd)
-      out.push({
-        name: server.name,
-        description: server.description,
-        enabled,
-        injected,
-        requiresCwd: server.requiresCwd,
-        hasCwd,
-        tools: legacyDefs?.get(server.name)?.tools ?? [],
-        error: s.firstPartyErrors?.[server.name],
       })
     }
     return out

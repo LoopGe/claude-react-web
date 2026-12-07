@@ -5,21 +5,11 @@ import { vi } from 'vitest'
 import { api } from '../hooks/useApi'
 import type { RemoteSearchHit } from '../../shared/skills'
 
-// Static registry listing as GET /first-party-tools serves it.
-export const gitToolsInfo = {
-  name: 'git-tools',
-  description: 'First-party git tools bound to the session cwd',
-  tools: [
-    { name: 'git_status', description: 'Show git working-tree status.', readOnly: true },
-    { name: 'git_stage', description: 'Stage files into the index.', readOnly: false },
-  ],
-}
-
-// api.get is called for /config/full, /mcp-config and /first-party-tools — route by URL.
-export function mockGet(config: Record<string, unknown>, fpServers: unknown[] = [gitToolsInfo], searchSkills: RemoteSearchHit[] = []) {
+// api.get is called for /config/full, /mcp-config and the skill-search probe —
+// route by URL.
+export function mockGet(config: Record<string, unknown>, searchSkills: RemoteSearchHit[] = []) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-    if (url === '/first-party-tools') return Promise.resolve({ servers: fpServers })
     // LogsTab is reachable by landing on the System group's first leaf, so
     // the /log shape it reads at mount must always be present.
     if (url === '/log') return Promise.resolve({ level: 'info', availableLevels: ['error', 'warn', 'info', 'debug', 'trace'] })

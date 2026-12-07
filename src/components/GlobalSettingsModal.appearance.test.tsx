@@ -174,29 +174,6 @@ describe('GlobalSettingsModal staged appearance state', () => {
     expect(body.toolGroupCards).toBe(false)
   })
 
-  // ── firstPartyTools independence ────────────────────────────────────
-
-  it('firstPartyTools stays independent of the appearance patch path', async () => {
-    // firstPartyTools has its own staged state and save path — it must NOT be
-    // folded into the appearance object. Toggling an appearance control must
-    // not disturb it, and a non-empty map must still appear in the payload as
-    // its own key.
-    await openAppearanceTab({
-      ...ALL_NON_DEFAULT,
-      firstPartyTools: { 'git-tools': { enabled: true } },
-    })
-
-    fireEvent.click(screen.getByRole('switch', { name: 'Show pinned “current question” header' }))
-
-    save()
-    const body = await savedPayload()
-
-    // The appearance field flipped.
-    expect(body.showPinnedUserMessage).toBe(true)
-    // firstPartyTools is carried by its own save path, untouched by the patch.
-    expect(body.firstPartyTools).toEqual({ 'git-tools': { enabled: true } })
-  })
-
   // ── Integration controls: deep-link + open/close ────────────────────
 
   it('opening the modal and navigating to the Appearance tab renders the staged controls', async () => {

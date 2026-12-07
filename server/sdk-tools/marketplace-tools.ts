@@ -16,8 +16,9 @@
 // model reads, never a rejected MCP call.
 
 import { z } from 'zod'
-import { tool } from './inprocess-server.js'
-import type { FirstPartyToolServer, InProcessToolDefinition } from './types.js'
+import { pluginTool } from './plugin-tool.js'
+import type { HostBuiltinToolServer } from './types.js'
+import type { PluginToolDefinition } from '../tool-servers/types.js'
 import { guard, json } from './call-result.js'
 import type { MpListItem, MpUpdateStatusItem, PluginListItem } from '../mp-ops.js'
 
@@ -52,25 +53,25 @@ export interface MarketplaceToolsHost {
 /** The tool definitions for the marketplace-tools server bound to the host.
  *  Exported separately from the server builder so tests can assert the tool
  *  set / annotations and invoke handlers without owning an McpServer. */
-export function buildMarketplaceTools(host: MarketplaceToolsHost): InProcessToolDefinition<any>[] {
+export function buildMarketplaceTools(host: MarketplaceToolsHost): PluginToolDefinition<any>[] {
   const readOnly = { readOnlyHint: true }
 
   return [
-    tool(
+    pluginTool(
       'list',
       "List the installed plugin marketplaces with their source URL, plugin counts and last-refreshed metadata. Enabling a plugin IS installing it, so enabledCount is how many of the marketplace's plugins are installed.",
       {},
       async () => guard(async () => json({ marketplaces: host.list() })),
       { annotations: readOnly },
     ),
-    tool(
+    pluginTool(
       'plugins',
       "List one marketplace's plugins with their description, version, author, category, tags and whether each is enabled (installed). id is the marketplace id from list.",
       { id: z.string().describe('marketplace id (from list)') },
       async (a) => guard(async () => json({ plugins: host.plugins(a.id) })),
       { annotations: readOnly },
     ),
-    tool(
+    pluginTool(
       'add',
       'Install a plugin marketplace by cloning its git repository and parsing the manifest. url must be an HTTPS git URL; ref is an optional branch/tag. Returns the new marketplace id, its plugins and any manifest parse warnings.',
       {
@@ -79,14 +80,14 @@ export function buildMarketplaceTools(host: MarketplaceToolsHost): InProcessTool
       },
       async (a) => guard(async () => json(await host.add(a.url, a.ref))),
     ),
-    tool(
+    pluginTool(
       'check_updates',
       'Check every marketplace upstream for new commits (git ls-remote against the stored SHA). Per-marketplace failures are isolated and reported on that entry. Read-only: no store or disk writes; only `git ls-remote`.',
       {},
       async () => guard(async () => json({ updates: await host.checkUpdates() })),
       { annotations: readOnly },
     ),
-    tool(
+    pluginTool(
       'set_plugin_enabled',
       "Enable or disable a plugin in a marketplace. Enabling installs it for subsequent sessions; disabling removes it. Returns the plugin's updated record.",
       {
@@ -96,7 +97,7 @@ export function buildMarketplaceTools(host: MarketplaceToolsHost): InProcessTool
       },
       async (a) => guard(async () => json({ plugin: await host.setPluginEnabled(a.id, a.plugin, a.enabled) })),
     ),
-    tool(
+    pluginTool(
       'remove',
       'Hard-remove a plugin marketplace: disables its enabled plugins on every live session, then deletes the entry, its enabled-plugin flags and its clone directory. Destructive — requires confirm: true.',
       {
@@ -113,15 +114,14 @@ export function buildMarketplaceTools(host: MarketplaceToolsHost): InProcessTool
   ]
 }
 
-/** Build the marketplace-tools first-party server bound to a host. requiresCwd
- *  is false — the marketplace store is global, not project-scoped. */
-export function createMarketplaceTools(host: MarketplaceToolsHost): FirstPartyToolServer {
+/** The marketplace-tools host built-in. requiresCwd is false — the
+ *  marketplace store is global, not project-scoped. */
+export function createMarketplaceTools(host: MarketplaceToolsHost): HostBuiltinToolServer {
   return {
     name: MARKETPLACE_TOOLS_SERVER_NAME,
     description: 'List, add, inspect and remove plugin marketplaces and enable or disable their plugins',
     defaultEnabled: true,
     requiresCwd: false,
-    buildTools: () => buildMarketplaceTools(host),
-    readOnlyToolNames: MARKETPLACE_READ_ONLY_TOOLS,
+    tools: buildMarketplaceTools(host),
   }
 }

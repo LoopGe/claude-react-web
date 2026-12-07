@@ -12,6 +12,12 @@ export const GIT_TOOLS_SERVER_NAME = 'git-tools'
 /** Pre-rename server name kept only for config/session migration. */
 export const LEGACY_GIT_TOOLS_SERVER_NAME = 'apptools'
 
+/** Synthetic plugin owner of host-registered built-in tool servers
+ *  (skills / mcp / marketplace tools and the dev-only servers). They register
+ *  through the same ToolServerRegistry as plugin contributions, under this
+ *  owner id rather than a marketed plugin. */
+export const HOST_TOOL_PLUGIN_ID = 'claude-react-web'
+
 /** Rename a legacy `apptools` key to `git-tools` in a first-party-tools map.
  *  When both keys are present the new key wins — including an explicit
  *  `null` (the live-session inherit/clear marker), which must not be treated
@@ -32,25 +38,23 @@ export function migrateLegacyGitToolsKey<T>(
   }
 }
 
-/** Static metadata for one first-party tool (cwd-independent — handlers are
- *  bound per session at spawn; only name/description are listed here). */
+/** Static metadata for one in-process tool (cwd-independent; per-call state
+ *  rides the registry's PluginToolContext, not this listing). */
 export interface FirstPartyToolDef {
   name: string
   description: string
-  /** True when the tool only reads workspace state (registry readOnlyToolNames
-   *  set — the same source the permission-broker read-only exemption uses). */
+  /** True when the tool only reads workspace state (`annotations.readOnlyHint`
+   *  — the same source the permission-broker read-only exemption uses). */
   readOnly: boolean
 }
 
-/** One registered first-party tool server with its static tool listing.
- *  Served by `GET /api/first-party-tools` and embedded per server in the
- *  `GET /api/sessions/:id/tools` status entries. */
+/** One registered in-process tool server with its static tool listing.
+ *  Embedded per server in the `GET /api/sessions/:id/tools` status entries. */
 export interface FirstPartyToolServerInfo {
   name: string
   description: string
   tools: FirstPartyToolDef[]
-  /** Present when listing this server's tools failed (buildTools threw);
-   *  `tools` is empty in that case. */
+  /** Present when listing this server's tools failed; `tools` is empty. */
   error?: string
 }
 
@@ -63,8 +67,8 @@ export interface FirstPartyToolStatus {
   injected: boolean
   requiresCwd: boolean
   hasCwd: boolean
-  /** Static tool listing used by Settings; status-only consumers may project
-   *  this payload down to the fields they render. */
+  /** Static tool listing for status consumers; a status-only surface may
+   *  project this payload down to the fields it renders. */
   tools: FirstPartyToolDef[]
   /** Last injection/registration error. Presence (including an empty message)
    *  means the latest attempt failed. */

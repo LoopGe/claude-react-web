@@ -1,10 +1,10 @@
-// Guarded query core shared by the nine git read-only adapters.
+// Guarded query core shared by the session-scoped git read hooks.
 //
 // Owns the HTTP lifecycle (load / abort / token) and the external-snapshot
 // application protocol (accept guard + equality + token invalidation) that
-// the status / branches / stashes snapshot sinks need. The nine public
-// adapters wrap this hook and are the only callers; no global cache, no WS
-// subscription, no staleTime — those concerns stay in the adapters.
+// the status snapshot sink needs. `useGitStatus` and the diff-family hooks
+// wrap this core; no global cache, no WS subscription, no staleTime — those
+// concerns stay in the adapters.
 //
 // Key invariants (see docs/superpowers/specs/2026-11-03-git-query-design.md):
 //

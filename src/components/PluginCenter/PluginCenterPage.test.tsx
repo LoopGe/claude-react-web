@@ -306,8 +306,90 @@ describe('PluginCenterPage', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/tool-servers'))
     fireEvent.click(screen.getByRole('switch', { name: 'Disable Example Plugin' }))
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/app-plugins/example.plugin/disable'))
-    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(
+        (api.get as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) => url === '/tool-servers'),
+      ).toHaveLength(2),
+    )
     expect(api.get).toHaveBeenLastCalledWith('/tool-servers')
+  })
+
+  it('edits a tool server global default from the Tool servers tab', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
+      if (url === '/tool-servers') {
+        return {
+          servers: [{
+            id: 'skills-tools',
+            pluginId: 'claude-react-web',
+            source: 'bundled',
+            title: 'Skills tools',
+            defaultEnabled: true,
+            requiresCwd: false,
+            active: true,
+            tools: [],
+          }],
+        }
+      }
+      if (url === '/config') return { firstPartyTools: { 'skills-tools': { enabled: false } } }
+      return {}
+    })
+    ;(api.put as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    render(<PluginCenterPage open onClose={() => {}} />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Tool servers' }))
+
+    const sw = await screen.findByRole('switch', { name: 'Enable Skills tools by default' })
+    // The stored global default wins over the registry's defaultEnabled.
+    expect(sw.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(sw)
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/config', {
+        firstPartyTools: { 'skills-tools': { enabled: true } },
+      }),
+    )
+    expect(screen.getByText('Built-in')).toBeTruthy()
+  })
+
+  it('edits a plugin tool server default from its detail and refreshes config consumers', async () => {
+    mockRegistry.plugins = [
+      makePlugin({
+        contributions: {
+          ...makePlugin().contributions,
+          toolServers: [{ id: 'acme-tools', title: 'Acme tools', defaultEnabled: true, requiresCwd: false }],
+        },
+      }),
+    ]
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
+      if (url === '/tool-servers') {
+        return {
+          servers: [{
+            id: 'acme-tools',
+            pluginId: 'example.plugin',
+            source: 'installed',
+            title: 'Acme tools',
+            defaultEnabled: true,
+            requiresCwd: false,
+            active: true,
+            tools: [],
+          }],
+        }
+      }
+      if (url === '/config') return { firstPartyTools: { 'acme-tools': { enabled: true } } }
+      return {}
+    })
+    ;(api.put as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    const onConfigChanged = vi.fn()
+    render(<PluginCenterPage open onClose={() => {}} onConfigChanged={onConfigChanged} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
+    const sw = await screen.findByRole('switch', { name: 'Enable Acme tools by default' })
+    expect(sw.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(sw)
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/config', {
+        firstPartyTools: { 'acme-tools': { enabled: false } },
+      }),
+    )
+    await waitFor(() => expect(onConfigChanged).toHaveBeenCalled())
   })
 
   it('closes from the header button', () => {

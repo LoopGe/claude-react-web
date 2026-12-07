@@ -30,10 +30,13 @@ const PANE_LABEL: Record<Pane, string> = {
   toolServers: 'Tool servers',
 }
 
-export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
+export function PluginCenterPage({ open, onClose, initialPane = 'installed', onConfigChanged }: {
   open: boolean
   onClose: () => void
   initialPane?: Pane
+  /** Called after a global-default write so host-level caches (App's
+   *  `globalPrefs`, read by the new-session dialog) refetch `/config`. */
+  onConfigChanged?: () => void
 }) {
   const { plugins, refresh } = usePluginRegistry()
   const text = useLocalizedText()
@@ -46,6 +49,12 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
   const [refreshing, setRefreshing] = useState(false)
   const [pendingRemove, setPendingRemove] = useState<AppPluginClientInfo | null>(null)
   const [highlightId, setHighlightId] = useState<string | null>(null)
+  // Global tool-server defaults (`config.firstPartyTools`). A session override
+  // still wins for that session; this surface edits the default a session
+  // without an override inherits. `null` = not read yet (switches stay hidden:
+  // a write must never be based on a map we failed to read).
+  const [toolDefaults, setToolDefaults] = useState<Record<string, { enabled: boolean }> | null>(null)
+  const [busyServerId, setBusyServerId] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const bodyContentRef = useRef<HTMLDivElement>(null)
   const listScrollTop = useRef(0)
@@ -90,6 +99,43 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
     const timer = setTimeout(() => setHighlightId(null), 2800)
     return () => clearTimeout(timer)
   }, [highlightId])
+
+  // Read the global tool-server defaults once per open. A read failure surfaces
+// and leaves the map null: the switches stay hidden rather than letting a
+// write start from an empty map (which would wipe other servers' defaults).
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    api.get<{ firstPartyTools?: Record<string, { enabled: boolean }> }>('/config')
+      .then((cfg) => {
+        if (alive) setToolDefaults(cfg.firstPartyTools ?? {})
+      })
+      .catch((e) => {
+        if (alive) setError(e instanceof Error ? e.message : String(e))
+      })
+    return () => { alive = false }
+  }, [open])
+
+  const toggleToolDefault = useCallback(async (serverId: string, enabled: boolean) => {
+    // Single-flight: a second write before the first response would build its
+    // map from the pre-write snapshot and drop the first change. The rows
+    // render disabled while `busyServerId` is set.
+    if (toolDefaults === null || busyServerId !== null) return
+    const next = { ...toolDefaults, [serverId]: { enabled } }
+    setBusyServerId(serverId)
+    try {
+      await api.put('/config', { firstPartyTools: next })
+      // Re-read rather than trusting the optimistic map: another surface may
+      // have written between our read and this PUT.
+      const cfg = await api.get<{ firstPartyTools?: Record<string, { enabled: boolean }> }>('/config')
+      setToolDefaults(cfg.firstPartyTools ?? next)
+      onConfigChanged?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusyServerId(null)
+    }
+  }, [toolDefaults, busyServerId, onConfigChanged])
 
   const selectPane = (next: Pane) => {
     // Clicking the active tab while the list already owns the tab only clears
@@ -283,6 +329,9 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
                   busy={busyId !== null}
                   toolServers={toolServers}
                   onReloadToolServers={() => void reloadToolServers()}
+                  defaults={toolDefaults ?? undefined}
+                  onToggleToolDefault={toolDefaults ? (serverId, enabled) => void toggleToolDefault(serverId, enabled) : undefined}
+                  busyServerId={busyServerId}
                   onBack={backToList}
                   onToggleEnabled={(enabled) => void setEnabled(selectedPlugin, enabled)}
                   onRequestRemove={() => setPendingRemove(selectedPlugin)}
@@ -301,7 +350,15 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed' }: {
                 )
               : pane === 'discover'
                 ? <AppPluginMarketplaceSection />
-                : <ToolServersPane state={toolServers} onRetry={() => void reloadToolServers()} />}
+                : (
+                    <ToolServersPane
+                      state={toolServers}
+                      onRetry={() => void reloadToolServers()}
+                      defaults={toolDefaults ?? undefined}
+                      onToggleDefault={toolDefaults ? (serverId, enabled) => void toggleToolDefault(serverId, enabled) : undefined}
+                      busyServerId={busyServerId}
+                    />
+                  )}
         </div>
       </div>
 

@@ -56,6 +56,21 @@ describe('ToolServerRegistry', () => {
     expect(r.mutatingToolFqns().has('mcp__demo-tools__read_thing')).toBe(false)
   })
 
+  it('derives mutating as the exact complement of read-only annotations', () => {
+    const r = new ToolServerRegistry()
+    r.register(registration({ tools: [tool('ro', true), tool('rw', false)] }))
+    expect([...r.readOnlyToolFqns()]).toEqual(['mcp__demo-tools__ro'])
+    expect([...r.mutatingToolFqns()]).toEqual(['mcp__demo-tools__rw'])
+  })
+
+  it('gets and lists registered servers; unknown ids resolve to undefined', () => {
+    const r = new ToolServerRegistry()
+    r.register(registration())
+    expect(r.get('demo-tools')?.serverId).toBe('demo-tools')
+    expect(r.get('nope')).toBeUndefined()
+    expect(r.list().map((s) => s.serverId)).toEqual(['demo-tools'])
+  })
+
   it('rejects duplicate server ids and undeclared registration is enforced by the caller', () => {
     const r = new ToolServerRegistry()
     r.register(registration())
@@ -83,6 +98,17 @@ describe('ToolServerRegistry', () => {
     const r = new ToolServerRegistry()
     r.register(registration())
     expect(r.injectAll('/repo', 's1', () => false)).toBeUndefined()
+
+    // A duplicate tool name makes createInProcessMcpServer throw at build
+    // time; only that server is skipped, the failure is reported via onError.
+    r.register(registration({
+      serverId: 'broken-tools',
+      tools: [tool('dup', true), tool('dup', false)],
+    }))
+    const onError = vi.fn()
+    const injected = r.injectAll('/repo', 's1', () => true, onError)
+    expect(onError).toHaveBeenCalledWith('broken-tools', expect.stringMatching(/already registered/i))
+    expect(Object.keys(injected ?? {})).toEqual(['demo-tools'])
   })
 })
 

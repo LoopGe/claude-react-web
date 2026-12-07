@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ToastHost } from './ToastHost'
@@ -36,21 +35,6 @@ vi.stubGlobal('matchMedia', () => ({
 const mkSession = (firstPartyTools?: Record<string, boolean>) =>
   ({ id: 's1', running: true, terminated: false, firstPartyTools }) as unknown as SessionInfo
 
-// Live server status deliberately says "enabled" in every case below so the
-// assertions can distinguish which source the display chain consulted.
-const gitToolsStatus = {
-  name: 'git-tools',
-  description: 'First-party git tools bound to the session cwd',
-  enabled: true,
-  injected: true,
-  requiresCwd: true,
-  hasCwd: true,
-  tools: [
-    { name: 'git_status', description: 'Show git working-tree status.', readOnly: true },
-    { name: 'git_stage', description: 'Stage files into the index.', readOnly: false },
-  ],
-}
-
 function renderPanel(opts: {
   session?: SessionInfo
   globalPrefs?: Record<string, unknown>
@@ -81,188 +65,6 @@ function renderPanel(opts: {
     </ToastProvider>,
   )
 }
-
-/** The action button (Enable/Disable) of the git-tools card, once the section
- *  renders. Mirrors the MCP server card, so the label is state-dependent. */
-async function findApptoolsAction(container: HTMLElement) {
-  await waitFor(() => expect(container.textContent).toContain('git-tools'))
-  const card = container.querySelector('.settings-first-party-card')
-  expect(card, 'first-party card').toBeDefined()
-  const action = [...card!.querySelectorAll('button')].find(
-    (b) => b.textContent === 'Enable' || b.textContent === 'Disable',
-  )
-  expect(action, 'first-party Enable/Disable action').toBeDefined()
-  return action!.textContent
-}
-
-describe('SettingsPanel first-party card display chain', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
-      if (url.endsWith('/tools')) return Promise.resolve({ tools: [gitToolsStatus] })
-      if (url === '/profiles') return Promise.resolve({ profiles: [] })
-      if (url === '/config') return Promise.resolve({ models: [] })
-      return Promise.resolve({})
-    })
-  })
-
-  it('inherits from the global firstPartyTools map when no session override exists', async () => {
-    // Global default OFF must win over the stale live status (enabled: true).
-    const { container } = renderPanel({
-      session: mkSession(),
-      globalPrefs: { firstPartyTools: { 'git-tools': { enabled: false } } },
-    })
-    await expect(findApptoolsAction(container)).resolves.toBe('Enable')
-  })
-
-  it('prefers a session override over the global map', async () => {
-    const { container } = renderPanel({
-      session: mkSession({ 'git-tools': true }),
-      globalPrefs: { firstPartyTools: { 'git-tools': { enabled: false } } },
-    })
-    await expect(findApptoolsAction(container)).resolves.toBe('Disable')
-  })
-
-  it('falls back to the live tool status when the global map lacks the name', async () => {
-    const { container } = renderPanel({
-      session: mkSession(),
-      globalPrefs: { firstPartyTools: {} },
-    })
-    await expect(findApptoolsAction(container)).resolves.toBe('Disable')
-  })
-
-  it('expands the embedded tool listing inline on chevron (read-only badge on git_status)', async () => {
-    const { container } = renderPanel({
-      session: mkSession(),
-      globalPrefs: { firstPartyTools: {} },
-    })
-    await waitFor(() => expect(container.textContent).toContain('git-tools'))
-    expect(container.textContent).not.toContain('git_status')
-
-    const card = container.querySelector('.settings-first-party-card')!
-    const expand = card.querySelector('button[aria-label="Expand"]') as HTMLButtonElement | null
-    expect(expand, 'expand chevron').toBeDefined()
-    fireEvent.click(expand!)
-
-    await waitFor(() => expect(container.textContent).toContain('git_status'))
-    expect(container.textContent).toContain('git_stage')
-    expect(card.querySelector('.settings-tag.readonly')).toBeDefined()
-  })
-
-  it('refreshes first-party status when the injection revision changes', async () => {
-    const panel = (session: SessionInfo) => (
-      <ToastProvider>
-        <div className="settings-overlay">
-          <SettingsPanel
-            session={session}
-            globalPrefs={{ ...DEFAULT_GLOBAL_PREFS, firstPartyTools: {} }}
-            onClose={() => {}}
-            onSessionUpdate={() => {}}
-            tabRequest={{ tab: 'mcp', nonce: 1 }}
-          />
-        </div>
-      </ToastProvider>
-    )
-    const { rerender } = render(panel({ ...mkSession(), firstPartyRevision: 'r1' }))
-    await waitFor(() => expect((api.get as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).endsWith('/tools'))).toHaveLength(1))
-
-    rerender(panel({ ...mkSession(), firstPartyRevision: 'r2' }))
-    await waitFor(() => expect((api.get as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).endsWith('/tools'))).toHaveLength(2))
-  })
-
-  it('shows a registration failure even when the error message is empty', async () => {
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
-      if (url.endsWith('/tools')) return Promise.resolve({ tools: [{ ...gitToolsStatus, error: '' }] })
-      if (url === '/profiles') return Promise.resolve({ profiles: [] })
-      if (url === '/config') return Promise.resolve({ models: [] })
-      return Promise.resolve({})
-    })
-    const { container } = renderPanel({ session: mkSession(), globalPrefs: { firstPartyTools: {} } })
-    await waitFor(() => expect(container.textContent).toContain('Registration failed'))
-  })
-
-  it('does not warn about a missing cwd for servers that do not require one', async () => {
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
-      if (url.endsWith('/tools')) {
-        return Promise.resolve({
-          tools: [{
-            name: 'appdebug',
-            description: 'Dev tools',
-            enabled: true,
-            injected: true,
-            requiresCwd: false,
-            hasCwd: false,
-            tools: [],
-          }],
-        })
-      }
-      if (url === '/profiles') return Promise.resolve({ profiles: [] })
-      if (url === '/config') return Promise.resolve({ models: [] })
-      return Promise.resolve({})
-    })
-    const { container } = renderPanel({ session: mkSession(), globalPrefs: { firstPartyTools: {} } })
-    await waitFor(() => expect(container.textContent).toContain('appdebug'))
-    expect(container.textContent).not.toContain('not injected')
-  })
-
-  it('shows a pending spinner while the toggle round-trip is in flight', async () => {
-    let release!: (value: unknown) => void
-    ;(api.post as ReturnType<typeof vi.fn>).mockImplementationOnce(
-      () =>
-        new Promise((res) => {
-          release = res
-        }),
-    )
-    // Stateful wrapper: applies onSessionUpdate responses so the card really
-    // reconciles (renderPanel's no-op updater would hide a regression where
-    // the toggle response is never reflected in the card state).
-    const Harness = () => {
-      const [session, setSession] = useState(mkSession())
-      return (
-        <ToastProvider>
-          <div className="settings-overlay">
-            <SettingsPanel
-              session={session}
-              globalPrefs={
-                {
-                  showPinnedUserMessage: true,
-                  autoRecap: true,
-                  toolGroupCards: true,
-                  autoExpandRunningGroups: true,
-                  firstPartyTools: {},
-                } as Parameters<typeof SettingsPanel>[0]['globalPrefs']
-              }
-              onClose={() => {}}
-              onSessionUpdate={setSession}
-              tabRequest={{ tab: 'mcp', nonce: 1 }}
-            />
-          </div>
-        </ToastProvider>
-      )
-    }
-    const { container } = render(<Harness />)
-    await waitFor(() => expect(container.textContent).toContain('git-tools'))
-    const card = container.querySelector('.settings-first-party-card')!
-    const disable = [...card.querySelectorAll('button')].find((b) => b.textContent === 'Disable')
-    expect(disable, 'Disable action').toBeDefined()
-    fireEvent.click(disable!)
-
-    await waitFor(() => expect(card.querySelector('.settings-card-pending')).toBeDefined())
-
-    // Release the round-trip inside act so the response is applied: the
-    // returned session carries the override, so the card must flip to Enable
-    // and expose the Reset (inherit global) link.
-    await act(async () => {
-      release({ session: mkSession({ 'git-tools': false }) })
-    })
-    expect(card.querySelector('.settings-card-pending')).toBeNull()
-    expect([...card.querySelectorAll('button')].some((b) => b.textContent === 'Enable')).toBe(true)
-    expect(card.textContent).toContain('Reset (inherit global)')
-  })
-})
 
 describe('SettingsPanel MCP reconnect feedback', () => {
   const filesystemServer = {
@@ -787,16 +589,6 @@ describe('SettingsPanel MCP source grouping', () => {
     expect(card.querySelector('.settings-card-badge.built-in'), 'in-process badge').toBeDefined()
   })
 
-  it('boxes the built-in tools under their own group header', async () => {
-    const { container } = renderGroupedPanel([], { '/tools': { tools: [gitToolsStatus] } })
-    await waitFor(() => expect(container.textContent).toContain('git-tools'))
-
-    const builtIn = findGroup(container, 'Built-in tools')
-    expect(builtIn, 'Built-in tools box').toBeDefined()
-    expect(builtIn!.querySelector('.settings-first-party-card')).toBeDefined()
-    // The old bare note header is gone — the box head is the only label.
-    expect(container.querySelector('.settings-section > .settings-note')).toBeNull()
-  })
 })
 
 describe('SettingsPanel Context / Skills tab split', () => {

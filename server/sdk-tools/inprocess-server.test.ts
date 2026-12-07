@@ -10,8 +10,21 @@ import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { createInProcessMcpServer, tool } from './inprocess-server.js'
+import { createInProcessMcpServer } from './inprocess-server.js'
+import type { InProcessToolDefinition } from './types.js'
 import { ok } from './call-result.js'
+
+/** Local definition helper: the exact shape createInProcessMcpServer consumes
+ *  (the production factories build this via `pluginTool()`). */
+function def<Schema extends z.ZodRawShape>(
+  name: string,
+  description: string,
+  inputSchema: Schema,
+  handler: InProcessToolDefinition<Schema>['handler'],
+  opts?: { annotations?: { readOnlyHint?: boolean } },
+): InProcessToolDefinition<Schema> {
+  return { name, description, inputSchema, handler, annotations: opts?.annotations }
+}
 
 async function connect(config: ReturnType<typeof createInProcessMcpServer>): Promise<Client> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
@@ -20,19 +33,6 @@ async function connect(config: ReturnType<typeof createInProcessMcpServer>): Pro
   await client.connect(clientTransport)
   return client
 }
-
-describe('tool()', () => {
-  it('builds a definition carrying name, description, schema, handler and annotations', async () => {
-    const handler = vi.fn(async () => ok('done'))
-    const schema = { paths: z.array(z.string()) }
-    const def = tool('t', 'a tool', schema, handler, { annotations: { readOnlyHint: true } })
-    expect(def.name).toBe('t')
-    expect(def.description).toBe('a tool')
-    expect(def.inputSchema).toBe(schema)
-    expect(def.handler).toBe(handler)
-    expect(def.annotations).toEqual({ readOnlyHint: true })
-  })
-})
 
 describe('createInProcessMcpServer()', () => {
   it('returns the sdk-discriminated config both providers consume', () => {
@@ -46,7 +46,7 @@ describe('createInProcessMcpServer()', () => {
     const config = createInProcessMcpServer({
       name: 'srv',
       tools: [
-        tool('echo', 'Echo a tag', { tag: z.string() }, async (a) => ok(a.tag), {
+        def('echo', 'Echo a tag', { tag: z.string() }, async (a) => ok(a.tag), {
           annotations: { readOnlyHint: true },
         }),
       ],
@@ -68,7 +68,7 @@ describe('createInProcessMcpServer()', () => {
     const handler = vi.fn(async (a: { limit: number }) => ok(String(a.limit)))
     const config = createInProcessMcpServer({
       name: 'srv',
-      tools: [tool('paged', 'Paged', { limit: z.number().int().default(20) }, handler)],
+      tools: [def('paged', 'Paged', { limit: z.number().int().default(20) }, handler)],
     })
     const client = await connect(config)
     const omitted = await client.callTool({ name: 'paged', arguments: {} })
@@ -83,7 +83,7 @@ describe('createInProcessMcpServer()', () => {
     const handler = vi.fn(async () => ok('never'))
     const config = createInProcessMcpServer({
       name: 'srv',
-      tools: [tool('strict', 'Strict', { n: z.number() }, handler)],
+      tools: [def('strict', 'Strict', { n: z.number() }, handler)],
     })
     const client = await connect(config)
     const result = await client.callTool({ name: 'strict', arguments: { n: 'not-a-number' } })
@@ -96,8 +96,8 @@ describe('createInProcessMcpServer()', () => {
     expect(() => createInProcessMcpServer({
       name: 'srv',
       tools: [
-        tool('dup', 'one', {}, async () => ok('a')),
-        tool('dup', 'two', {}, async () => ok('b')),
+        def('dup', 'one', {}, async () => ok('a')),
+        def('dup', 'two', {}, async () => ok('b')),
       ],
     })).toThrow(/already registered/i)
   })

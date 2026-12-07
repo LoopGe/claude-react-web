@@ -12,15 +12,17 @@
 // calls only on a dev runtime. A published dist/cli.mjs run cannot expose
 // these tools through configuration alone.
 //
-// All three tools are read-only (readOnlyToolNames → permission-broker
-// exemption). Cross-project visibility is the deliberate default: searching
-// every session is the tool's whole point. `sameCwdOnly` narrows to sessions
-// spawned in the CALLING session's cwd (bound via buildTools) — compared via
+// All three tools are read-only (readOnlyHint → permission-broker exemption).
+// Cross-project visibility is the deliberate default: searching every session
+// is the tool's whole point. `sameCwdOnly` narrows to sessions spawned in the
+// CALLING session's cwd — read per call from `ctx.cwd` (the generic
+// ToolServerRegistry builds it from the invoking session) — compared via
 // canonical paths (server/cwd-equality.ts), not raw string equality.
 
 import { z } from 'zod'
-import { tool } from './inprocess-server.js'
-import type { FirstPartyToolServer, InProcessToolDefinition } from './types.js'
+import { pluginTool } from './plugin-tool.js'
+import type { HostBuiltinToolServer } from './types.js'
+import type { PluginToolDefinition } from '../tool-servers/types.js'
 import type { MessageSearchHit } from '../../shared/search-results.js'
 import type { HistoryPage } from '../history-reader.js'
 import { sameCwd } from '../cwd-equality.js'
@@ -94,8 +96,8 @@ function renderBlock(block: unknown): string | null {
 }
 
 /** One transcript message → a compact text rendering: role tag + text, tool
- *  calls/results kept as capped inline renders. Returns null for messages
- *  with nothing renderable (e.g. thinking-only). */
+ * calls/results kept as capped inline renders. Returns null for messages
+ * with nothing renderable (e.g. thinking-only). */
 export function formatTranscriptMessage(msg: unknown): string | null {
   if (!msg || typeof msg !== 'object') return null
   const m = msg as {
@@ -123,20 +125,21 @@ export function formatTranscriptMessage(msg: unknown): string | null {
   return `${tag} ${capped}`
 }
 
-/** The tool definitions, bound to the host and the CALLING session's cwd
- *  (null when the session has none — sameCwdOnly then errors). */
-export function buildHistoryToolDefs(host: HistoryHost, boundCwd: string | null): InProcessToolDefinition<any>[] {
+/** Resolve the cwd for sameCwdOnly — the calling session's, which may not
+ *  exist. Errors loudly rather than silently degrading to unfiltered. */
+function requireCwd(cwd: string | null): string {
+  if (!cwd) throw new Error('sameCwdOnly requires this session to have a cwd, but it has none')
+  return cwd
+}
+
+/** The tool definitions, bound to the host. The CALLING session's cwd arrives
+ *  per call as `ctx.cwd` (null when the session has none — sameCwdOnly then
+ *  errors). */
+export function buildHistoryToolDefs(host: HistoryHost): PluginToolDefinition<any>[] {
   const readOnly = { readOnlyHint: true }
 
-  /** Resolve the cwd for sameCwdOnly — the calling session's, which may not
-   *  exist. Errors loudly rather than silently degrading to unfiltered. */
-  const requireCwd = (): string => {
-    if (!boundCwd) throw new Error('sameCwdOnly requires this session to have a cwd, but it has none')
-    return boundCwd
-  }
-
   return [
-    tool(
+    pluginTool(
       'history_search',
       'Full-text search across ALL of the user\'s past and current claude-react-web sessions (disk transcripts, dormant sessions included). Use it to recall prior discussions, decisions, error fixes, or earlier work. Matches text in user/assistant messages AND tool results/inputs (commands, edits). Returns hits with sessionId / messageIndex / snippet; feed messageIndex into history_read_context for the surrounding transcript. Default is cross-project; pass sameCwdOnly:true to restrict to sessions started in THIS session\'s working directory.',
       {
@@ -145,9 +148,9 @@ export function buildHistoryToolDefs(host: HistoryHost, boundCwd: string | null)
         sameCwdOnly: z.boolean().optional().describe('Restrict to sessions spawned in this session\'s cwd'),
         limit: z.number().int().min(1).max(100).optional().describe('Max hits (default 30)'),
       },
-      async (a) =>
+      async (a, ctx) =>
         guard(async () => {
-          const cwd = a.sameCwdOnly ? requireCwd() : undefined
+          const cwd = a.sameCwdOnly ? requireCwd(ctx.cwd) : undefined
           const hits = await host.searchMessages(a.query, {
             limit: a.limit,
             sessionId: a.sessionId,
@@ -163,7 +166,7 @@ export function buildHistoryToolDefs(host: HistoryHost, boundCwd: string | null)
         }),
       { annotations: readOnly },
     ),
-    tool(
+    pluginTool(
       'history_read_context',
       'Read a window of transcript around a known message of another session. sessionId and messageIndex come from history_search hits (messageIndex is the chronological transcript index). beforeCount / afterCount size the window (default 10 each). Returns compact text: user/assistant messages with their text, tool calls and tool results rendered inline (capped). Works for dormant sessions too.',
       {
@@ -218,7 +221,7 @@ export function buildHistoryToolDefs(host: HistoryHost, boundCwd: string | null)
         }),
       { annotations: readOnly },
     ),
-    tool(
+    pluginTool(
       'history_list_sessions',
       'List known sessions (id, title, cwd, provider, model, activity) to discover what history exists before searching. Optionally filter by an explicit cwd, by this session\'s cwd (sameCwdOnly — ignored when cwd is given), and cap the count.',
       {
@@ -226,12 +229,12 @@ export function buildHistoryToolDefs(host: HistoryHost, boundCwd: string | null)
         sameCwdOnly: z.boolean().optional().describe('Only sessions spawned in this session\'s cwd'),
         limit: z.number().int().min(1).max(100).optional().describe('Max sessions (default 50)'),
       },
-      async (a) =>
+      async (a, ctx) =>
         guard(async () => {
           let sessions = host.list()
           // An explicit cwd answers the query on its own — sameCwdOnly only
           // errors when it would be the sole filter and the session has none.
-          const filterCwd = a.cwd ?? (a.sameCwdOnly ? requireCwd() : undefined)
+          const filterCwd = a.cwd ?? (a.sameCwdOnly ? requireCwd(ctx.cwd) : undefined)
           if (filterCwd !== undefined) {
             const kept = []
             for (const s of sessions) {
@@ -260,16 +263,15 @@ export function buildHistoryToolDefs(host: HistoryHost, boundCwd: string | null)
   ]
 }
 
-/** Build the history-tools first-party server bound to a host. requiresCwd is
- *  false — searching is global by default; sameCwdOnly degrades to a loud
- *  error when the calling session has no cwd. */
-export function createHistoryTools(host: HistoryHost): FirstPartyToolServer {
+/** The history-tools host built-in. requiresCwd is false — searching is
+ *  global by default; sameCwdOnly degrades to a loud error when the calling
+ *  session has no cwd. */
+export function createHistoryTools(host: HistoryHost): HostBuiltinToolServer {
   return {
     name: HISTORY_TOOLS_SERVER_NAME,
     description: 'Cross-session transcript search and read (dev-only)',
     defaultEnabled: true,
     requiresCwd: false,
-    buildTools: (cwd) => buildHistoryToolDefs(host, cwd),
-    readOnlyToolNames: HISTORY_READ_ONLY_TOOLS,
+    tools: buildHistoryToolDefs(host),
   }
 }

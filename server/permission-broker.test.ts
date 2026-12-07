@@ -3,19 +3,32 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { PermissionBroker, firstPartyReadOnlyTools, isQuestionResult, type BrokerPermissionResult } from './permission-broker.js'
-import { firstPartyRegistry } from './sdk-tools/registry.js'
+import { toolServerRegistry } from './tool-servers/registry.js'
+import type { PluginToolContext, PluginToolDefinition } from './tool-servers/types.js'
 
 // The production registry no longer statically registers git tools (they are
 // a bundled Tool Provider plugin now); these broker tests exercise the
-// read-only exemption using the same tool names as a fixture.
-firstPartyRegistry.register({
-  name: 'git-tools',
-  description: 'test fixture',
+// read-only exemption using the same tool names as a fixture registered in
+// the generic ToolServerRegistry — FQNs are derived from readOnlyHint.
+const fixtureTool = (name: string, readOnly: boolean): PluginToolDefinition => ({
+  name,
+  description: name,
+  input: {},
+  annotations: readOnly ? { readOnlyHint: true } : undefined,
+  handler: async () => ({ content: [] }),
+})
+toolServerRegistry.register({
+  serverId: 'git-tools',
+  pluginId: 'git-tools.claude-react-web',
+  source: 'bundled',
+  title: 'Git',
   defaultEnabled: true,
   requiresCwd: true,
-  buildTools: () => [],
-  readOnlyToolNames: new Set(['git_status', 'git_branches', 'git_stashes', 'git_log']),
-  mutatingToolNames: new Set(['git_stage', 'git_unstage', 'git_discard', 'git_commit']),
+  tools: [
+    ...['git_status', 'git_branches', 'git_stashes', 'git_log'].map((n) => fixtureTool(n, true)),
+    ...['git_stage', 'git_unstage', 'git_discard', 'git_commit'].map((n) => fixtureTool(n, false)),
+  ],
+  createContext: () => ({}) as unknown as PluginToolContext,
 })
 import type { Session, PendingPermission } from './session-types.js'
 import { __setConfigForTest } from './config.js'
@@ -1474,13 +1487,15 @@ describe('firstPartyReadOnlyTools (dynamic lookup)', () => {
     // load, so a server registered at runtime (appdebug, via enableDevMode)
     // was never exempt. Register one now — long after import — and assert the
     // lookup picks it up.
-    firstPartyRegistry.register({
-      name: 'regtest-late',
-      description: 'regression probe',
+    toolServerRegistry.register({
+      serverId: 'regtest-late',
+      pluginId: 'regtest-late.claude-react-web',
+      source: 'installed',
+      title: 'Late probe',
       defaultEnabled: false,
       requiresCwd: false,
-      buildTools: () => [],
-      readOnlyToolNames: new Set(['probe']),
+      tools: [fixtureTool('probe', true)],
+      createContext: () => ({}) as unknown as PluginToolContext,
     })
     expect(firstPartyReadOnlyTools().has('mcp__regtest-late__probe')).toBe(true)
   })

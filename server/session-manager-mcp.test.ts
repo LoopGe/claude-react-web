@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { SessionMcpManager, type McpManagerDeps } from './session-manager-mcp.js'
-import { firstPartyRegistry } from './sdk-tools/registry.js'
+import { toolServerRegistry } from './tool-servers/registry.js'
+import { HOST_TOOL_PLUGIN_ID } from '../shared/first-party.js'
+import type { PluginToolContext } from './tool-servers/types.js'
 
 function makeDeps(session: Record<string, unknown>, extraConfigs: Record<string, unknown> = {}) {
   const setMcpServers = vi.fn(async (_servers: Record<string, unknown>) => ({ added: ['b'], removed: [], errors: {} }))
@@ -106,9 +108,39 @@ describe('SessionMcpManager plugin boundary', () => {
     await m.setMcpServers('s1', userMap)
     const forwarded = setMcpServers.mock.calls[0][0]
     expect(forwarded.inline).toEqual(userMap.inline)
-    const firstPartyNames = new Set(firstPartyRegistry.list().map((server) => server.name))
+    const firstPartyNames = new Set(toolServerRegistry.list().map((server) => server.serverId))
     for (const name of Object.keys(forwarded)) {
       expect(name === 'inline' || firstPartyNames.has(name)).toBe(true)
+    }
+  })
+})
+
+describe('SessionMcpManager first-party vs user MCP conflicts', () => {
+  it('a user-configured server with the same id wins the namespace and the built-in is reported, not injected', async () => {
+    const lease = toolServerRegistry.register({
+      serverId: 'mcp-tools',
+      pluginId: HOST_TOOL_PLUGIN_ID,
+      source: 'bundled',
+      title: 'mcp-tools',
+      defaultEnabled: true,
+      requiresCwd: false,
+      tools: [],
+      createContext: () => ({}) as unknown as PluginToolContext,
+    })
+    try {
+      const session: Record<string, unknown> = { id: 's1', cwd: '/tmp', dynamicMcpServers: {} }
+      const { deps, setMcpServers } = makeDeps(session)
+      const m = new SessionMcpManager(deps)
+      await m.setMcpServers('s1', { 'mcp-tools': { type: 'stdio', command: 'node' } })
+      const forwarded = setMcpServers.mock.calls[0][0] as Record<string, unknown>
+      // The user's config is preserved verbatim; the in-process server is not
+      // layered over it.
+      expect(forwarded['mcp-tools']).toEqual({ type: 'stdio', command: 'node' })
+      expect(session.firstPartyErrors).toEqual({
+        'mcp-tools': "tool server 'mcp-tools' conflicts with a configured MCP server; not injected",
+      })
+    } finally {
+      lease.dispose()
     }
   })
 })

@@ -25,7 +25,7 @@ import { AppPluginMarketplaceStore } from './app-plugins/marketplace-store.js'
 import { AppPluginManager } from './app-plugins/app-plugin-manager.js'
 import { seedBuiltinMarketplace } from './app-plugins/builtin-marketplace.js'
 import { enableDevMode, isDevRuntime } from './dev-mode.js'
-import { firstPartyRegistry } from './sdk-tools/registry.js'
+import { toolServerRegistry } from './tool-servers/registry.js'
 import { registerConfigToolServers } from './sdk-tools/config-tools.js'
 import { cleanupCliLogs } from './cli-diagnostics.js'
 import { join } from 'node:path'
@@ -139,15 +139,17 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   // The config-management tool servers (skills / MCP / marketplace) are
   // production features, not dev tooling: register them as soon as the
   // SessionManager and the two global stores exist, so every session spawned
-  // afterwards — new or resumed — injects them.
-  registerConfigToolServers({ registry: firstPartyRegistry, sm: sessionManager, mcpStore, mpStore })
+  // afterwards — new or resumed — injects them. They register into the same
+  // generic ToolServerRegistry plugin tool servers use, under the synthetic
+  // host identity.
+  registerConfigToolServers({ registry: toolServerRegistry, sm: sessionManager, mcpStore, mpStore, stateDir })
 
   // The runtime signal alone (not the --dev/--no-dev tool override) decides
   // whether the Vite dev origins are trusted: `npm run dev` always proxies
   // through Vite, and a published dist/cli.mjs never should trust :5174.
   const trustDevOrigins = isDevRuntime(process.argv[1], process.env)
   if (opts.dev ?? trustDevOrigins) {
-    enableDevMode({ registry: firstPartyRegistry, sm: sessionManager })
+    enableDevMode({ registry: toolServerRegistry, sm: sessionManager, stateDir })
   }
 
   const backfilled = await uploadStore.backfillFromSessions(sessionManager.list())

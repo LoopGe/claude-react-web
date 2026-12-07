@@ -15,7 +15,10 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": false,
     "noEmit": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": {
+      "@claude-react-web/plugin-client": ["./packages/plugin-client/src/index.ts"]
+    }
   },
   "include": ["src", "shared"]
 }
