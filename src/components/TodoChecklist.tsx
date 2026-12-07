@@ -43,7 +43,7 @@ import {
   type TasklistSnapshotPayload,
 } from '../utils/task-events'
 
-interface Todo {
+export interface Todo {
   /** Stable identity for the item (strike-transition bookkeeping). Task*
    *  items use the server-assigned numeric id (`#N`, from TaskState.id);
    *  TodoWrite snapshots have no id, so the content string is the fallback. */
@@ -410,7 +410,8 @@ interface ExtractResult {
  *  the last TaskCreate/TaskUpdate. This prevents a stale TodoWrite snapshot
  *  from an old turn from shadowing a live Task* stream (and vice versa).
  *  Returns null when neither source has any items. */
-function extractTodos(messages: SdkMessage[], working: boolean, serverTasks: TasklistSnapshotPayload | null | undefined): ExtractResult | null {
+// eslint-disable-next-line react-refresh/only-export-components -- pure reader shared with the side-panel overview card; moving it would split the todo fold from its only renderer
+export function extractTodos(messages: SdkMessage[], working: boolean, serverTasks: TasklistSnapshotPayload | null | undefined): ExtractResult | null {
   const tw = extractLatestTodos(messages, working)
   const tkTodos = extractFromTaskEvents(messages, serverTasks)
   // Compare last-message-index: whichever source was used more recently wins.

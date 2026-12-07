@@ -14,7 +14,7 @@
 // the shared sheets; only the row layout gets scoped CSS
 // (src/styles/uploads-manager.css).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Overlay } from './Overlay'
 import { ConfirmDialog } from './ConfirmDialog'
 import { HoverHint } from './HoverHint'
@@ -29,6 +29,7 @@ import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
 import { useOpenResource } from '../resources/context'
 import { uploadResource } from '../../shared/resource-address'
+import { SidePanelDockContext } from '../side-panel/dock-context'
 import { formatBytes, formatRelativeTime } from '../utils/format'
 import type { UploadListItem } from '../../shared/uploads'
 import {
@@ -63,6 +64,7 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
   const toast = useToast()
   const tRuntime = useT('runtime')
   const openResource = useOpenResource()
+  const sidePanelDocked = useContext(SidePanelDockContext)
   const { items, lastCompletion } = useUploadQueue()
 
   const [filter, setFilter] = useState('')
@@ -202,6 +204,9 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
     // The button is disabled without a session; the narrowing is for types.
     if (resourceSessionId === null) return
     openResource(resourceSessionId, uploadResource({ id: u.id, name: u.name, size: u.size }))
+    // Docked previews open in the side panel UNDER this modal, so the
+    // manager steps aside; the modal host stacks above it and stays.
+    if (sidePanelDocked) onClose()
   }
 
   const copyPath = async (u: UploadListItem) => {

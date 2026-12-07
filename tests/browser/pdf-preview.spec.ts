@@ -67,21 +67,21 @@ async function clearEditor(page: Page, id: string) {
 const pickerItem = (page: Page, name: string) =>
   page.locator('.file-picker-item', { hasText: name })
 
-/** Settle a composer mention and click its chip to open the ResourceModal. */
+/** Settle a composer mention and click its chip to open the side-panel preview. */
 async function openPdfPreview(page: Page, query: string, file: string) {
   await editor(page, PDF_SESSION).click()
   await page.keyboard.type(`@${query}`)
   await expect(pickerItem(page, file)).toBeVisible({ timeout: 10_000 })
   await page.keyboard.press('Enter')
   await editor(page, PDF_SESSION).locator('.file-mention-chip').click()
-  const modal = page.locator('.resource-modal')
+  const modal = page.locator('.side-panel')
   await expect(modal).toBeVisible()
   return modal
 }
 
 async function closePreview(page: Page) {
-  await page.locator('.resource-modal').getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(page.locator('.resource-modal')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Hide side panel' }).click()
+  await expect(page.locator('.side-panel')).toHaveCount(0)
 }
 
 /** Wait for the lazy chunk + worker + document load + every page's first
@@ -132,11 +132,8 @@ async function darkPixelCount(page: Page, selector: string) {
  *  (proven: an unpaced 8-step move selects nothing, a paced one selects the
  *  full span). */
 async function dragSelectText(page: Page, span: Locator) {
-  // The resource modal tweens its body height when the PDF + text layer grow
-  // (auto-height-animating); that tween moves the span under the pointer. Wait
-  // for it to finish, then for the text layer's ResizeObserver-driven scale to
-  // give the span a real layout box, before dragging.
-  await expect(page.locator('.resource-modal-body')).not.toHaveClass(/auto-height-animating/)
+  // Wait for the text layer's ResizeObserver-driven scale to give the span a
+  // real layout box before dragging (the docked preview has no height tween).
   await expect
     .poll(async () => (await span.boundingBox())?.width ?? 0)
     .toBeGreaterThan(0)
@@ -368,29 +365,25 @@ test('pdf: uploaded — manager eye, composer chip and sent chip preview in-app'
   })
   const managerRow = manager.locator('.uploads-row', { hasText: 'manager-report.pdf' })
   await expect(managerRow).toBeVisible({ timeout: 15_000 })
-  // The eye opens an `upload` tab in the focused panel's resource preview —
-  // a portalled surface stacking above the still-open manager card, with the
-  // PDF branch rendering the same ref-keyed viewer the chips use.
+  // The eye opens an `upload` tab in the docked side panel and the manager
+  // steps aside (the preview would sit under the modal otherwise); the PDF
+  // branch renders the same ref-keyed viewer the chips use.
   await managerRow.getByRole('button', { name: 'View file' }).click()
-  const preview = page.locator('.resource-modal')
+  await expect(manager).toHaveCount(0)
+  const preview = page.locator('.side-panel')
   await expect(preview.getByRole('tab', { name: 'manager-report.pdf' })).toBeVisible()
   await expect(preview.locator('.upload-pdf-viewer')).toBeVisible()
   await waitPdfReady(preview, 2)
   await expect(preview).not.toContainText('No preview available')
-  const red = await canvasPixel(page, '.resource-modal [data-pdf-page="1"] canvas', 0.5, 0.5)
+  const red = await canvasPixel(page, '.side-panel [data-pdf-page="1"] canvas', 0.5, 0.5)
   expect(red.r - red.b).toBeGreaterThan(150)
-  // The upload tab's header Download anchor (the former preview modal's button).
+  // The upload tab's Download anchor sits in the side panel's tab header.
   await expect(preview.getByRole('link', { name: 'Download file' })).toHaveAttribute(
     'href',
     /\/api\/uploads\/[^/]+\/content\?download=1$/,
   )
-  await preview.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'Hide side panel' }).click()
   await expect(preview).toHaveCount(0)
-  // Closing the preview leaves the manager open — the two surfaces are
-  // independent (the preview outlives the dialog by design).
-  await expect(manager).toBeVisible()
-  await manager.getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(manager).toHaveCount(0)
 
   // ── Composer draft chip: attach through the composer's file input; the
   //    ready PDF chip is a button opening the same ref-keyed viewer. ──
@@ -488,7 +481,7 @@ test('pdf: over-cap — cwd read and upload both refuse, never a truncated rende
   const row = manager.locator('.uploads-row', { hasText: 'huge-upload.pdf' })
   await expect(row).toBeVisible({ timeout: 15_000 })
   await row.getByRole('button', { name: 'View file' }).click()
-  const preview = page.locator('.resource-modal')
+  const preview = page.locator('.side-panel')
   await expect(preview.locator('.pdf-status')).toContainText(
     'PDF is too large to preview (over 20 MB)',
   )

@@ -1,10 +1,17 @@
 // Side-panel overview: cards that summarize the shown session. Each card is a
 // second view of data the Chat already has; nothing here is a new source.
 
-import { useSyncExternalStore, useCallback } from 'react'
+import { useSyncExternalStore, useCallback, useMemo } from 'react'
 import type { SessionInfo } from '../types'
 import { useGitStatus } from '../hooks/useGitStatus'
-import { useResourcePaneStore } from '../resources/context'
+import { useTaskList } from '../hooks/useTaskList'
+import { useTurnChanges } from '../hooks/useTurnChanges'
+import { useResourcePaneStore, useOptionalOpenResource } from '../resources/context'
+import { useSessionField } from '../session-store/selectors'
+import { extractTodos } from '../components/TodoChecklist'
+import { fileResource, subagentResource, taskResource } from '../../shared/resource-address'
+import { resolveAbsolutePath } from '../utils/paths'
+import { lastResultUuid, mentionedPaths, runningItems, type RunningItem } from './overview-data'
 import { TabGlyph } from '../resources/ResourceModal'
 import { resourceTabLabels } from '../resources/tab-labels'
 
@@ -84,10 +91,156 @@ function OpenResourcesCard({ sessionId }: { sessionId: string }) {
   )
 }
 
+function formatTokens(n: number): string {
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+}
+
+function ContextCard({ sessionId }: { sessionId: string }) {
+  const usage = useSessionField(sessionId, 'contextUsage')
+  if (!usage || usage.totalTokens == null) return null
+  const max = usage.maxTokens
+  const pct = usage.percentage ?? (max ? (usage.totalTokens / max) * 100 : null)
+  const aside = max ? `${formatTokens(usage.totalTokens)} / ${formatTokens(max)}` : formatTokens(usage.totalTokens)
+  return (
+    <Card title="Context" aside={pct != null ? `${Math.round(pct)}% · ${aside}` : aside}>
+      {pct != null && (
+        <div
+          className="side-meter"
+          role="meter"
+          aria-label="Context used"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(pct)}
+        >
+          <span style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
+        </div>
+      )}
+    </Card>
+  )
+}
+
+const TODO_MARK = { completed: '✓', in_progress: '◐', pending: '○' } as const
+
+function TodoCard({ session }: { session: SessionInfo }) {
+  const messages = useSessionField(session.id, 'messages')
+  const serverTasks = useTaskList(session.id)
+  const working = session.working === true
+  const extracted = useMemo(() => extractTodos(messages, working, serverTasks), [messages, working, serverTasks])
+  if (!extracted || extracted.todos.length === 0) return null
+  const done = extracted.todos.filter((todo) => todo.status === 'completed').length
+  return (
+    <Card title="Todo" aside={`${done} / ${extracted.todos.length}`}>
+      <ul className="side-todo">
+        {extracted.todos.map((todo) => (
+          <li key={todo.key} className={`side-todo-${todo.status}`}>
+            <span className="side-todo-mark" aria-hidden>{TODO_MARK[todo.status]}</span>
+            <span>{todo.status === 'in_progress' && todo.activeForm ? todo.activeForm : todo.content}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
+function RunningCard({ sessionId }: { sessionId: string }) {
+  const tasks = useSessionField(sessionId, 'tasks')
+  const subagents = useSessionField(sessionId, 'activeSubagents')
+  const openResource = useOptionalOpenResource()
+  const items = useMemo(() => runningItems(tasks, subagents), [tasks, subagents])
+  if (items.length === 0) return null
+  const open = (item: RunningItem) => {
+    if (!openResource) return
+    openResource(
+      sessionId,
+      item.open.kind === 'subagent'
+        ? subagentResource(sessionId, item.open.toolUseId)
+        : taskResource(sessionId, item.open.taskId),
+    )
+  }
+  return (
+    <Card title="Running" aside={String(items.length)}>
+      <ul className="side-list">
+        {items.map((item) => (
+          <li key={item.key}>
+            <button type="button" className="side-list-row" onClick={() => open(item)}>
+              <span className="side-live-dot" aria-hidden />
+              <span className="side-list-text">{item.label}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
+function LastTurnCard({ session }: { session: SessionInfo }) {
+  const messages = useSessionField(session.id, 'messages')
+  const resultUuid = useMemo(() => lastResultUuid(messages) ?? undefined, [messages])
+  const { summary } = useTurnChanges(session.id, resultUuid)
+  const openResource = useOptionalOpenResource()
+  if (!summary || summary.total === 0) return null
+  return (
+    <Card title="Last turn" aside={`+${summary.added} −${summary.deleted}`}>
+      <ul className="side-list">
+        {summary.files.map((file) => (
+          <li key={file.path}>
+            <button
+              type="button"
+              className="side-list-row"
+              disabled={!openResource || !session.cwd}
+              onClick={() => {
+                if (!openResource || !session.cwd) return
+                openResource(session.id, fileResource(session.id, resolveAbsolutePath(session.cwd, file.path)))
+              }}
+            >
+              <span className={`side-change side-change-${file.status}`} aria-hidden>{file.status.charAt(0).toUpperCase()}</span>
+              <span className="side-list-text" title={file.path}>{file.display}</span>
+              <span className="side-list-num">+{file.additions} −{file.deletions}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
+function MentionsCard({ session }: { session: SessionInfo }) {
+  const messages = useSessionField(session.id, 'messages')
+  const mentions = useMemo(() => mentionedPaths(messages), [messages])
+  const openResource = useOptionalOpenResource()
+  if (mentions.length === 0) return null
+  return (
+    <Card title="Referenced files" aside={String(mentions.length)}>
+      <ul className="side-list">
+        {mentions.map((mention) => (
+          <li key={mention.path}>
+            <button
+              type="button"
+              className="side-list-row"
+              disabled={mention.dir || !openResource || !session.cwd}
+              onClick={() => {
+                if (!openResource || !session.cwd) return
+                openResource(session.id, fileResource(session.id, resolveAbsolutePath(session.cwd, mention.path)))
+              }}
+            >
+              <span className="side-list-text" title={mention.path}>@{mention.path}{mention.dir ? '/' : ''}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
 export function OverviewPage({ session }: { session: SessionInfo }) {
   return (
     <div className="side-page side-page-overview">
       <EnvironmentCard session={session} />
+      <ContextCard sessionId={session.id} />
+      <TodoCard session={session} />
+      <RunningCard sessionId={session.id} />
+      <LastTurnCard session={session} />
+      <MentionsCard session={session} />
       <OpenResourcesCard sessionId={session.id} />
     </div>
   )

@@ -95,13 +95,28 @@
   outline: none;
 }
 
-.side-tabs {
+.side-tabs-row {
   flex: none;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+}
+
+.side-tab-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
+}
+
+.side-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: stretch;
   gap: var(--space-0-5);
   padding: 0 var(--space-1);
-  border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -276,9 +291,95 @@
   white-space: nowrap;
 }
 
+.side-list-row:disabled {
+  cursor: default;
+  color: var(--fg-muted);
+}
+
+.side-list-row:disabled:hover {
+  background: transparent;
+}
+
+.side-list-num {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+/* Context meter: a thin bar, accent ink on the elevated track. */
+.side-meter {
+  height: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  overflow: hidden;
+}
+
+.side-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.side-todo {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+}
+
+.side-todo li {
+  display: flex;
+  gap: var(--space-1-5);
+  padding: var(--space-0-5) 0;
+}
+
+.side-todo-mark {
+  flex: none;
+  width: 1em;
+  text-align: center;
+}
+
+.side-todo-completed {
+  color: var(--fg-muted);
+  text-decoration: line-through;
+}
+
+.side-todo-in_progress {
+  color: var(--accent);
+}
+
+.side-live-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: side-live-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes side-live-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.side-change {
+  flex: none;
+  width: 1.2em;
+  text-align: center;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--fg-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .side-rail-btn,
   .side-panel-resizer {
     transition: none;
+  }
+
+  .side-live-dot {
+    animation: none;
   }
 }

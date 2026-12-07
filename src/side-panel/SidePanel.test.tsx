@@ -1,19 +1,22 @@
 import { describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { useContext } from 'react'
+import { useContext, useEffect } from 'react'
 import { SidePanel } from './SidePanel'
 import { ResourcePaneProvider } from '../resources/ResourcePaneProvider'
 import { ResourcePaneContext } from '../resources/context'
-import { fileResource } from '../../shared/resource-address'
+import { fileResource, uploadResource } from '../../shared/resource-address'
 import type { SessionInfo } from '../types'
 
 vi.mock('../hooks/useGitStatus', () => ({
   useGitStatus: () => ({ data: null, loading: false, error: null, refresh: () => {} }),
 }))
+vi.mock('../hooks/useTaskList', () => ({ useTaskList: () => null }))
+vi.mock('../hooks/useTurnChanges', () => ({ useTurnChanges: () => ({ summary: null, loading: false }) }))
 // Resource bodies fetch through providers; the dock test only needs the strip.
 vi.mock('../resources/ResourceModal', () => ({
   ResourceBody: ({ tab }: { tab: { address: string } }) => <div data-testid="resource-body">{tab.address}</div>,
   TabGlyph: () => null,
+  OpenInSystemBrowserButton: () => null,
 }))
 
 const session = {
@@ -24,17 +27,20 @@ const session = {
   permissionMode: 'default',
 } as SessionInfo
 
-let openResource: ((sessionId: string, address: string) => unknown) | null = null
-function Grab() {
-  openResource = useContext(ResourcePaneContext)?.openResource ?? null
+type Opener = (sessionId: string, address: string) => unknown
+const grabbed: { open: Opener | null } = { open: null }
+function Grab({ onReady }: { onReady: (open: Opener | null) => void }) {
+  const open = useContext(ResourcePaneContext)?.openResource ?? null
+  useEffect(() => onReady(open), [open, onReady])
   return null
 }
+const setGrabbed = (open: Opener | null) => { grabbed.open = open }
 
 function renderPanel(open: boolean, onOpenChange = vi.fn()) {
   window.localStorage.clear()
   const utils = render(
     <ResourcePaneProvider>
-      <Grab />
+      <Grab onReady={setGrabbed} />
       <SidePanel
         session={session}
         open={open}
@@ -63,7 +69,7 @@ describe('SidePanel', () => {
   it('reveals the panel and focuses a resource opened from the chat', () => {
     const { onOpenChange } = renderPanel(false)
     act(() => {
-      openResource?.('s1', fileResource('s1', '/repo/a.ts'))
+      grabbed.open?.('s1', fileResource('s1', '/repo/a.ts'))
     })
     expect(onOpenChange).toHaveBeenCalledWith(true)
   })
@@ -71,13 +77,23 @@ describe('SidePanel', () => {
   it('shows an opened resource as a closable tab after the overview', () => {
     renderPanel(true)
     act(() => {
-      openResource?.('s1', fileResource('s1', '/repo/a.ts'))
+      grabbed.open?.('s1', fileResource('s1', '/repo/a.ts'))
     })
     const tabs = screen.getAllByRole('tab')
     expect(tabs.map((t) => t.textContent)).toEqual(['Overview', 'a.ts'])
     expect(screen.getByTestId('resource-body').textContent).toContain('/repo/a.ts')
     fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }))
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview'])
+  })
+
+  it('carries the upload Download action in the tab header', () => {
+    renderPanel(true)
+    act(() => {
+      grabbed.open?.('s1', uploadResource({ id: 'u1', name: 'report.pdf', size: 10 }))
+    })
+    expect(screen.getByRole('link', { name: 'Download file' }).getAttribute('href')).toBe(
+      '/api/uploads/u1/content?download=1',
+    )
   })
 
   it('clicking the active rail page closes the panel', () => {

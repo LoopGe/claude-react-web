@@ -4111,47 +4111,6 @@ export function App() {
     })
   }, [stripDialogs, toast, tRuntime, tNav])
 
-  /** Swap two open panels' slots. If both panels belong to the same group,
-   *  the group's `sessionIds` order is synced to match. NOTE: this is a true
-   *  two-element swap, NOT a splice-move — splicing the dragged panel into
-   *  the target's index is a no-op when the dragged panel sits to the left
-   *  of the target (removing it shifts the target's index down by one, so
-   *  re-inserting at that index restores the original order). That asymmetry
-   *  made "drag panel 1 → 2" appear broken while "2 → 1" worked. */
-  const swapPanels = useCallback((draggedId: string, targetId: string) => {
-    if (draggedId === targetId) return
-    // Eager (not functional updater) so we only snapshot scroll when the
-    // order actually changes — a no-op setOpenIds would skip the restore
-    // effect and strand a stale snapshot.
-    const prev = openIdsRef.current
-    const i = prev.indexOf(draggedId)
-    const j = prev.indexOf(targetId)
-    if (i >= 0 && j >= 0 && i !== j) {
-      const next = prev.slice()
-      ;[next[i], next[j]] = [next[j], next[i]]
-      snapshotPanelScrolls()
-      setOpenIds(next)
-    }
-    // Sync group order (true swap of the two ids).
-    setGroups((prev) => {
-      const groupId = prev.find(
-        (g) => g.sessionIds.includes(draggedId) && g.sessionIds.includes(targetId),
-      )?.id
-      if (!groupId) return prev
-      return prev.map((g) => {
-        if (g.id !== groupId) return g
-        const i = g.sessionIds.indexOf(draggedId)
-        const j = g.sessionIds.indexOf(targetId)
-        if (i < 0 || j < 0) return g
-        const ids = g.sessionIds.slice()
-        ;[ids[i], ids[j]] = [ids[j], ids[i]]
-        return { ...g, sessionIds: ids }
-      })
-    })
-    setFocusedId(draggedId)
-    animatePanels(draggedId, targetId)
-  }, [setGroups, animatePanels, snapshotPanelScrolls])
-
   /** Drop a sidebar card onto a specific slot in the main grid. If the
    *  slot is occupied by another session, that session is evicted (panel
    *  closes, session stays alive) and the new one takes its place.
@@ -4540,11 +4499,11 @@ export function App() {
       void handleAcceptSidebarDrop(a.id, o.id)
       return
     }
-    if (a.kind === 'main-panel' && o.kind === 'main-panel') {
-      swapPanels(a.id, o.id)
-    }
+    // main-panel onto main-panel: nothing to do — only one panel is shown,
+    // so a header drag can only land on itself (the multi-panel slot swap
+    // was removed with the single-session view).
     // group-card end: the live path already reordered.
-  }, [handleAddToGroup, handleReorderInGroup, handleReorderSidebar, handleSelect, handleAcceptSidebarDrop, swapPanels, groupsRef, groupCapacityError, toast, setDndOrigin])
+  }, [handleAddToGroup, handleReorderInGroup, handleReorderSidebar, handleSelect, handleAcceptSidebarDrop, groupsRef, groupCapacityError, toast, setDndOrigin])
 
   const handleDndCancel = useCallback(() => {
     // Live drags commit state on drag-over, so a cancel (Esc) restores the
@@ -5210,6 +5169,9 @@ export function App() {
         heavy consumers re-render at the boundaries only — never on the
         collision hot path (see dnd/active-drag.ts). */}
     <ActiveDragContext.Provider value={activeDragInfo}>
+    {/* Which resource host is live (dock vs modal) — read by every
+        ResourceModal and by dialogs that open previews. */}
+    <SidePanelDockContext.Provider value={sidePanelDocked}>
     <div
       className={[
         'app',
@@ -5572,7 +5534,6 @@ export function App() {
         {/* Workspace row: the shown session's chat, then (wide viewports)
             the activity rail + side panel. The header above spans all of
             them — the session tabs select what both columns show. */}
-        <SidePanelDockContext.Provider value={sidePanelDocked}>
         <div className="main-workspace">
         <MainGridDropZone
           bodyRef={bodyRef}
@@ -5747,7 +5708,6 @@ export function App() {
           />
         )}
         </div>
-        </SidePanelDockContext.Provider>
       </main>
 
       <Suspense fallback={null}>
@@ -5967,6 +5927,7 @@ export function App() {
       )}
     </div>
     <DragOverlayPortal>{renderDndGhost()}</DragOverlayPortal>
+    </SidePanelDockContext.Provider>
     </ActiveDragContext.Provider>
     </DndContext>
     </ImageViewerProvider>

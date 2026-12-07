@@ -47,7 +47,7 @@ const QuoteSelectionToolbar = lazy(() =>
 import { RecapWindow } from './RecapWindow'
 import { ResourceModal } from '../resources/ResourceModal'
 import { useOptionalOpenResource } from '../resources/context'
-import { snapshotDiffResource, subagentResource } from '../../shared/resource-address'
+import { snapshotDiffResource, subagentResource, taskResource } from '../../shared/resource-address'
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { openMentionResource } from '../utils/mention-resource'
 import { PinnedUserMessageHeader } from './PinnedUserMessageHeader'
@@ -1176,9 +1176,19 @@ export const Chat = memo(function Chat({
     setWorkflowClosing(false)
     setWorkflowOpenId(null)
   }, [])
+  // Docked: a workflow opens its task record as a `task` tab beside the chat.
+  // The card knows only its tool_use id, so the task is looked up by it; a
+  // workflow without a task record yet keeps the overlay.
+  const openWorkflowView = useCallback((toolUseId: string) => {
+    if (sidePanelDocked && openResource) {
+      const task = getSessionStore(session.id).getSnapshot().tasks.find((t) => t.toolUseId === toolUseId)
+      if (task && openResource(session.id, taskResource(session.id, task.taskId)).status !== 'none') return
+    }
+    openWorkflow(toolUseId)
+  }, [sidePanelDocked, openResource, session.id, openWorkflow])
   const workflowCtxValue = useMemo(
-    () => ({ index: workflowIndex, open: openWorkflow }),
-    [workflowIndex, openWorkflow],
+    () => ({ index: workflowIndex, open: openWorkflowView }),
+    [workflowIndex, openWorkflowView],
   )
 
   // ── Skill drill-in ──────────────────────────────────────────────────────

@@ -45,14 +45,14 @@ function editor(page: Page, id: string) {
 const pickerItem = (page: Page, name: string) =>
   page.locator('.file-picker-item', { hasText: name })
 
-/** Settle a composer mention and click its chip to open the ResourceModal. */
+/** Settle a composer mention and click its chip to open the side-panel preview. */
 async function openPreview(page: Page, id: string, query: string, file: string) {
   await editor(page, id).click()
   await page.keyboard.type(`@${query}`)
   await expect(pickerItem(page, file)).toBeVisible({ timeout: 10_000 })
   await page.keyboard.press('Enter')
   await editor(page, id).locator('.file-mention-chip').click()
-  const modal = page.locator('.resource-modal')
+  const modal = page.locator('.side-panel')
   await expect(modal).toBeVisible()
   return modal
 }

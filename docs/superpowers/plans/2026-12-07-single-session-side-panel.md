@@ -102,7 +102,8 @@ P2 和 P3 互不依赖，可以并行。
 > - T1.3：宽屏由 dock 渲染资源 Tab，`ResourceModal` 在 `SidePanelDockContext` 为真时不渲染；store 的 `expanded` 作为"揭示请求"被 dock 消费后清零。顶部眼睛按钮只在窄屏出现。
 > - T1.5：所有已走 `openResource` 的入口自动改由 dock 承载，无需逐个改。
 > - T1.6：`SubagentCard` 与工作栏 swarm 弹层点击 → subagent Tab；skill 钻取仍走浮层。
-> - **未做**：T1.4 其余卡片（上下文、Todo、运行中、最近一轮改动、引用文件）；`WorkflowOverlay` → task Tab（工作流卡只给 toolUseId，需先查到 taskId）；活动栏子代理计数徽标（随 P2 任务页）；P0b 移来的休眠代码删除；浏览器 E2E（`file-reference` / `preview-polish` / `pdf-preview` 仍断言模态，需改为断言 dock）。
+> - **P1b（已做）**：T1.4 其余卡片——上下文、Todo（复用 `TodoChecklist` 的 `extractTodos`）、运行中（任务 + 无任务记录的同步子代理，点开对应 Tab）、最近一轮改动（`useTurnChanges`）、引用文件（与已发送消息 chip 同一切分）；读数逻辑在 `src/side-panel/overview-data.ts`（有单测）。`WorkflowOverlay` → task Tab（按 toolUseId 查 `tasks` 得 taskId，查不到仍走浮层）。dock 补上模态头部的两个动作：上传 Tab 的 Download、HTML 文件的"在系统浏览器打开"。`SidePanelDockContext` 提到 App 根部，上传管理器在 dock 模式下点"查看"后自动关闭（否则预览压在模态下面）。删掉面板头拖拽互换（`swapPanels`）。`useTaskList` 对缺少 `tasks` 数组的响应降级为 null。三个浏览器 E2E 改为断言 `.side-panel`（**未运行**，机器内存不足）。
+> - **留到 P4**：`animatePanels` FLIP 与 `openAtSlot` 的互换分支——调用点都有守卫、单面板下不触发，删除要动 8 处，随 P4 收尾；活动栏子代理计数徽标随 P2 任务页。
 
 ### T1.1 页面类型进 tab-store
 

@@ -27,6 +27,9 @@ export function useTaskList(sessionId: string | undefined): TasklistSnapshotPayl
       .get<TasklistSnapshotPayload>(`/sessions/${sessionId}/tasklist`, { signal: ctrl.signal })
       .then((res) => {
         if (ctrl.signal.aborted) return
+        // A malformed body (no `tasks` array) degrades like a failed fetch:
+        // every consumer iterates `tasks` unguarded.
+        if (!res || !Array.isArray(res.tasks)) return
         setData((prev) => (prev && res.rev < prev.rev ? prev : res))
       })
       .catch(() => { /* degrade to window-only fold; the WS channel may still deliver */ })

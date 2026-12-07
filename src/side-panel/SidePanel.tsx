@@ -6,14 +6,18 @@
 // key. Decision record: .agents/notes/proposed/architecture/
 // 2026-12-07-single-session-group-with-side-panel.md.
 
-import { useCallback, useEffect, useId, useRef, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { SessionInfo } from '../types'
-import { pageResource, parsePageResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
+import { pageResource, parseFileResource, parsePageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
 import { useResourcePaneStore } from '../resources/context'
-import { ResourceBody, TabGlyph } from '../resources/ResourceModal'
+import { OpenInSystemBrowserButton, ResourceBody, TabGlyph } from '../resources/ResourceModal'
+import { isHtmlFilePath } from '../../shared/open-path'
+import { api } from '../hooks/useApi'
+import { apiErrorToastOpts, useToast } from '../hooks/useToast'
+import { formatError } from '../utils/format-error'
 import { resourceTabLabels } from '../resources/tab-labels'
 import type { ResourceTab } from '../resources/tab-store'
-import { IconLayers, IconSidebar, IconX } from '../components/icons/ToolIcons'
+import { IconDownload, IconLayers, IconSidebar, IconX } from '../components/icons/ToolIcons'
 import { OverviewPage } from './OverviewPage'
 import { SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH } from './useSidePanelLayout'
 
@@ -181,9 +185,15 @@ function SidePanelTabs({
   if (!active) return null
   const page = parsePageResource(active.address)
   const navigation = store.getNavigation(active.id)
+  // Per-tab header actions the modal host carried: Download for an upload
+  // (durable content route) and Open in system browser for an HTML file.
+  const upload = active.kind === 'upload' ? parseUploadResource(active.address) : null
+  const filePath = active.kind === 'file' ? parseFileResource(active.address)?.path : undefined
+  const browserPath = filePath && isHtmlFilePath(filePath) ? filePath : null
 
   return (
     <>
+      <div className="side-tabs-row">
       <div className="side-tabs" role="tablist" aria-label="Side panel tabs" ref={tablistRef} onKeyDown={onKeyDown}>
         {tabs.map((tab, index) => {
           const selected = tab.id === active.id
@@ -221,6 +231,23 @@ function SidePanelTabs({
           )
         })}
       </div>
+      {(upload || browserPath) && (
+        <div className="side-tab-actions">
+          {browserPath && <BrowserAction path={browserPath} />}
+          {upload && (
+            <a
+              className="btn btn-icon-sm"
+              href={`/api/uploads/${encodeURIComponent(upload.id)}/content?download=1`}
+              download={upload.name}
+              aria-label="Download file"
+              title="Download file"
+            >
+              <IconDownload />
+            </a>
+          )}
+        </div>
+      )}
+      </div>
       <div id={panelId} role="tabpanel" aria-labelledby={tabIdOf(active.id)} className="side-body">
         {page === 'overview' ? (
           <OverviewPage session={session} />
@@ -237,4 +264,22 @@ function SidePanelTabs({
       </div>
     </>
   )
+}
+
+/** Open an HTML preview in the system browser (local hosts only — the button
+ *  itself hides when the open-path capability is absent). */
+function BrowserAction({ path }: { path: string }) {
+  const toast = useToast()
+  const [pending, setPending] = useState(false)
+  const open = (target: string) => {
+    if (pending) return
+    setPending(true)
+    api
+      .post('/open-path', { path: target, target: 'browser' })
+      .catch((error: unknown) => {
+        toast.error(`Couldn't open in system browser: ${formatError(error)}`, apiErrorToastOpts(error))
+      })
+      .finally(() => setPending(false))
+  }
+  return <OpenInSystemBrowserButton path={path} pending={pending} onOpen={open} />
 }

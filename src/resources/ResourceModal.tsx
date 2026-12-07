@@ -371,7 +371,7 @@ export function TabGlyph({ address }: { address: string }) {
   return <FileGlyph path={path} bare />
 }
 
-function OpenInSystemBrowserButton({
+export function OpenInSystemBrowserButton({
   path,
   pending,
   onOpen,

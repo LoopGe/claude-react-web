@@ -1,0 +1,100 @@
+// Pure readers behind the overview cards. Each derives from data the chat
+// already holds (the session mirror's messages / tasks / subagents); nothing
+// here fetches.
+
+import type { SdkMessage } from '../types'
+import type { TaskRecordUi } from '../../shared/tasks'
+import type { ActiveSubagent } from '../session-store/types'
+import type { Block } from '../types'
+import { splitUserContentSegments } from '../utils/file-blocks'
+
+/** The uuid of the most recent `result` frame (the turn the "last turn"
+ *  card summarizes), or null before any turn has closed. */
+export function lastResultUuid(messages: readonly SdkMessage[]): string | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]
+    if (msg.type === 'result' && typeof msg.uuid === 'string' && msg.uuid) return msg.uuid
+  }
+  return null
+}
+
+export interface MentionedPath {
+  path: string
+  dir: boolean
+}
+
+/** File/folder mentions across the user's messages, most recent first,
+ *  deduped by path. Uses the same segment split as the sent-message chips, so
+ *  quoted or fenced `@tokens` stay out. Only path-shaped tokens are kept (a
+ *  directory marker, a `/` or a dotted name): any `@word` is a mention by
+ *  grammar, but `@bob` in prose is not worth a card row. */
+export function mentionedPaths(messages: readonly SdkMessage[], limit = 12): MentionedPath[] {
+  const seen = new Set<string>()
+  const out: MentionedPath[] = []
+  for (let i = messages.length - 1; i >= 0 && out.length < limit; i--) {
+    const msg = messages[i]
+    if (msg.type !== 'user') continue
+    const content = msg.message?.content
+    const blocks: Block[] =
+      typeof content === 'string'
+        ? [{ type: 'text', text: content } as Block]
+        : Array.isArray(content)
+          ? (content as Block[])
+          : []
+    if (blocks.some((block) => block.type === 'tool_result')) continue
+    const segments = splitUserContentSegments(blocks)
+    for (let j = segments.length - 1; j >= 0 && out.length < limit; j--) {
+      const segment = segments[j]
+      if (segment.type !== 'mention') continue
+      const pathShaped = segment.dir || /[/.]/.test(segment.path)
+      if (!pathShaped || seen.has(segment.path)) continue
+      seen.add(segment.path)
+      out.push({ path: segment.path, dir: segment.dir })
+    }
+  }
+  return out
+}
+
+export interface RunningItem {
+  /** React key. */
+  key: string
+  label: string
+  /** What a click opens: a subagent transcript or a task record. */
+  open: { kind: 'subagent'; toolUseId: string } | { kind: 'task'; taskId: string }
+  startedAt?: number
+}
+
+const LIVE_TASK = new Set(['pending', 'running', 'paused'])
+
+/** In-flight work: live task records plus running subagents that have no
+ *  task record of their own (sync agents). An agent task (`subagentType`)
+ *  opens its transcript; any other task opens its record. */
+export function runningItems(
+  tasks: readonly TaskRecordUi[],
+  subagents: readonly ActiveSubagent[],
+): RunningItem[] {
+  const out: RunningItem[] = []
+  const covered = new Set<string>()
+  for (const task of tasks) {
+    if (!LIVE_TASK.has(task.status) || task.ambient) continue
+    if (task.toolUseId) covered.add(task.toolUseId)
+    out.push({
+      key: `task:${task.taskId}`,
+      label: task.description || task.workflowName || task.taskId,
+      open:
+        task.subagentType && task.toolUseId
+          ? { kind: 'subagent', toolUseId: task.toolUseId }
+          : { kind: 'task', taskId: task.taskId },
+    })
+  }
+  for (const agent of subagents) {
+    if (covered.has(agent.toolUseId)) continue
+    out.push({
+      key: `agent:${agent.toolUseId}`,
+      label: agent.label,
+      open: { kind: 'subagent', toolUseId: agent.toolUseId },
+      startedAt: agent.startedAt,
+    })
+  }
+  return out
+}

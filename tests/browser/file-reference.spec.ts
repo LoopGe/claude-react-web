@@ -13,7 +13,7 @@
 // Flow: dormant REST search → open session → type @ → picker → pick a file →
 // atomic chip in the composer → atomic Backspace + undo integrity (the R2
 // live carry) → send → sent message renders clickable mention chips → chip
-// click opens the ResourceModal preview → folder Tab-drill settles @dir/
+// click opens the side-panel preview → folder Tab-drill settles @dir/
 // (quoted drill stays editable, breadcrumbs — the R4 carry) → space-named
 // file picks quote correctly → Windows backslash input canonicalizes →
 // .gitignore'd paths never surface → Esc dismisses until the query changes.
@@ -79,11 +79,11 @@ async function expectNoMatches(page: Page) {
   })
 }
 
-/** Close the ResourceModal through its header X (the tab strip has its own
- *  per-tab "Close <name>" buttons — exact match keeps the header one). */
+/** Hide the side panel through the rail toggle (wide viewport: previews dock
+ *  beside the chat instead of the ResourceModal). The next preview reopens it. */
 async function closePreview(page: Page) {
-  await page.locator('.resource-modal').getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(page.locator('.resource-modal')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Hide side panel' }).click()
+  await expect(page.locator('.side-panel')).toHaveCount(0)
 }
 
 test('reference: pick, chip, send, preview, drill, quoting, backslash, gitignore', async ({
@@ -204,18 +204,18 @@ test('reference: pick, chip, send, preview, drill, quoting, backslash, gitignore
   // The composer cleared on send.
   expect(await editorText(page, E)).toBe('')
 
-  // Clicking a sent chip opens the ResourceModal with the file's content.
+  // Clicking a sent chip opens the file in the side panel with its content.
   await sentChips.nth(0).click()
-  const modal = page.locator('.resource-modal')
+  const modal = page.locator('.side-panel')
   await expect(modal).toBeVisible()
   await expect(modal).toContainText('alpha.ts')
-  await expect(modal.locator('.resource-modal-body')).toContainText('e2e-alpha-content', {
+  await expect(modal.locator('.side-body')).toContainText('e2e-alpha-content', {
     timeout: 10_000,
   })
   await closePreview(page)
   // The quoted chip resolves the space-named path too.
   await sentChips.nth(1).click()
-  await expect(modal.locator('.resource-modal-body')).toContainText('e2e-space-file-content', {
+  await expect(modal.locator('.side-body')).toContainText('e2e-space-file-content', {
     timeout: 10_000,
   })
   await closePreview(page)
@@ -225,7 +225,7 @@ test('reference: pick, chip, send, preview, drill, quoting, backslash, gitignore
   await expect(pickerItem(page, 'alpha.ts')).toBeVisible({ timeout: 10_000 })
   await page.keyboard.press('Enter')
   await editor(page, E).locator('.file-mention-chip').click()
-  await expect(modal.locator('.resource-modal-body')).toContainText('e2e-alpha-content', {
+  await expect(modal.locator('.side-body')).toContainText('e2e-alpha-content', {
     timeout: 10_000,
   })
   await closePreview(page)
@@ -326,7 +326,7 @@ test('reference: non-repo cwd uses the fs-walk fallback', async ({ page, request
   const sent = panel.locator('.msg.user', { hasText: '@walk.txt' })
   await expect(sent.locator('button.msg-mention-chip')).toHaveText('@walk.txt')
   await sent.locator('button.msg-mention-chip').click()
-  await expect(page.locator('.resource-modal-body')).toContainText('walk fallback content', {
+  await expect(page.locator('.side-panel .side-body')).toContainText('walk fallback content', {
     timeout: 10_000,
   })
   await closePreview(page)
