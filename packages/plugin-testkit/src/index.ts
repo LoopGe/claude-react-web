@@ -6,6 +6,7 @@
 import type {
   CallToolResult,
   PluginCtx,
+  PluginDisposable,
   PluginToolContext,
   PluginToolDefinition,
   PluginToolServerLease,
@@ -89,10 +90,20 @@ export function createTestPluginContext(options: {
   config?: Record<string, unknown>
 } = {}): PluginCtx & { registeredToolServers: Array<{ id: string; tools: PluginToolDefinition<any>[] }> } {
   const registeredToolServers: Array<{ id: string; tools: PluginToolDefinition<any>[] }> = []
+  const controller = new AbortController()
   const ctx = {
     pluginId: options.pluginId ?? 'test.plugin',
     dataDir: options.dataDir ?? '/tmp/test-plugin',
     log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+    signal: controller.signal,
+    // No activation lifetime in the fake host: run the effect and hand its
+    // cleanup back as the early-revert handle. Teardown never runs here; a
+    // rejected async setup is dropped like the real scope's warn-and-continue.
+    effect: (execute: () => PluginDisposable | void | Promise<PluginDisposable | void>) => {
+      const cleanup = execute()
+      if (cleanup instanceof Promise) cleanup.catch(() => {})
+      return typeof cleanup === 'function' ? cleanup : () => {}
+    },
     ai: { request: async () => ({ content: '' }) },
     storage: {
       get: async () => ({ found: false as const }),

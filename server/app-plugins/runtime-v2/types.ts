@@ -12,6 +12,7 @@
 
 import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
+import type { PluginEffectHost } from '../../../shared/app-plugins/effect-scope.js'
 import type {
   PluginMentionCandidatesResult,
   PluginMentionResolveResult,
@@ -61,7 +62,7 @@ export interface PluginSessionService {
   compact(sessionId: string): Promise<{ ok: true; sessionId: string }>
 }
 
-export interface PluginCtx {
+export interface PluginCtx extends PluginEffectHost {
   readonly pluginId: string
   /** Per-plugin data directory (same location v1 used). */
   readonly dataDir: string

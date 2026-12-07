@@ -195,8 +195,10 @@ export class InProcessRuntimePool {
         // the source module takes effect on the next activate. Store snapshots
         // never bust: their bytes are immutable until an update.
         bustCache: (record.source as { mode?: string }).mode === 'dev-linked',
-        createContext: (register, registerMention) => ({
+        createContext: (register, registerMention, scope) => ({
           ...services,
+          effect: (execute, label) => scope.effect(execute, label),
+          signal: scope.signal,
           commands: { register },
           widgets,
           tools,

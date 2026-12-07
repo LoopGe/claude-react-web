@@ -315,7 +315,32 @@ export interface PluginLogger {
   debug(message: string): void
 }
 
-export interface PluginCtx {
+/** A cleanup returned by `effect()`. */
+export type PluginDisposable = () => void | Promise<void>
+
+/** Host-managed lifetime surface for one plugin activation. */
+export interface PluginEffectHost {
+  /**
+   * Aborted when deactivation begins, before the module's `deactivate()` and
+   * before any effect disposer runs. Use it to stop long-running work:
+   * `addEventListener(..., { signal })`, `events.on(emitter, name, { signal })`,
+   * or check `signal.aborted` between steps.
+   */
+  readonly signal: AbortSignal
+
+  /**
+   * Run `execute` now and register its cleanup. A returned function is the
+   * cleanup; `void` holds no resource; a promise is awaited at teardown before
+   * its resolved cleanup runs. A synchronous throw propagates and registers
+   * nothing. The returned handle reverts the effect early (idempotent).
+   */
+  effect(
+    execute: () => PluginDisposable | void | Promise<PluginDisposable | void>,
+    label?: string,
+  ): PluginDisposable
+}
+
+export interface PluginCtx extends PluginEffectHost {
   readonly pluginId: string
   readonly dataDir: string
   log: PluginLogger

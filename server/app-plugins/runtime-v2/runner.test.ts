@@ -1,10 +1,11 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { InProcessPluginRuntime } from './runner.js'
 import { PluginRuntimeError } from './types.js'
 import type { PluginCtx } from './types.js'
+import type { EffectScope } from '../../../shared/app-plugins/effect-scope.js'
 import * as zod from 'zod'
 
 const noopLog = { info() {}, warn() {}, error() {}, debug() {} }
@@ -13,6 +14,7 @@ function baseCtx(
   pluginId: string,
   register: (id: string, h: unknown) => void,
   registerMention: (id: string, h: unknown) => void = () => {},
+  scope?: EffectScope,
 ): PluginCtx {
   const deny = (): never => {
     throw new Error('not implemented in runner test')
@@ -38,6 +40,8 @@ function baseCtx(
       defineTool: (def) => def,
       register: deny,
     },
+    effect: scope ? (execute, label) => scope.effect(execute, label) : () => () => {},
+    signal: scope?.signal ?? new AbortController().signal,
   }
 }
 
@@ -55,11 +59,12 @@ describe('InProcessPluginRuntime', () => {
       pluginId: 'com.example.v2',
       servicePath,
       bustCache,
-      createContext: (register, registerMention) =>
+      createContext: (register, registerMention, scope) =>
         baseCtx(
           'com.example.v2',
           register as (id: string, h: unknown) => void,
           registerMention as (id: string, h: unknown) => void,
+          scope,
         ),
     })
 
@@ -251,7 +256,13 @@ describe('InProcessPluginRuntime', () => {
       pluginId: 'com.example.v2',
       servicePath: join(dir, 'dist', 'service.mjs'),
       bustCache: true,
-      createContext: (register) => baseCtx('com.example.v2', register as (id: string, h: unknown) => void),
+      createContext: (register, registerMention, scope) =>
+        baseCtx(
+          'com.example.v2',
+          register as (id: string, h: unknown) => void,
+          registerMention as (id: string, h: unknown) => void,
+          scope,
+        ),
       loadModule: async (_file, bust) => {
         events.push(`load:${bust}`)
         return {
@@ -284,5 +295,86 @@ describe('InProcessPluginRuntime', () => {
     await expect(runtime.deactivate('disable')).resolves.toBeUndefined()
     await expect(runtime.deactivate('disable')).resolves.toBeUndefined()
     expect(runtime.active).toBe(false)
+  })
+
+  it('tears down in order: signal abort, module deactivate, effects LIFO, host sweep', async () => {
+    const events: string[] = []
+    const runtime = new InProcessPluginRuntime({
+      pluginId: 'com.example.v2',
+      servicePath: '/virtual.mjs',
+      disposeTools: () => events.push('host-sweep'),
+      createContext: (register, registerMention, scope) =>
+        baseCtx('com.example.v2', register as any, registerMention as any, scope),
+      loadModule: async () => ({
+        default: {
+          activate: (ctx: PluginCtx) => {
+            ctx.signal.addEventListener('abort', () => events.push('abort'))
+            ctx.effect(() => () => {
+              events.push('effect-1')
+            }, 'one')
+            ctx.effect(() => () => {
+              events.push('effect-2')
+            }, 'two')
+          },
+          deactivate: () => events.push('module'),
+        },
+      }),
+    })
+    await runtime.activate()
+    await runtime.deactivate('disable')
+    expect(events).toEqual(['abort', 'module', 'effect-2', 'effect-1', 'host-sweep'])
+  })
+
+  it('rolls back effects when activation throws', async () => {
+    const events: string[] = []
+    const runtime = new InProcessPluginRuntime({
+      pluginId: 'com.example.v2',
+      servicePath: '/virtual.mjs',
+      createContext: (register, registerMention, scope) =>
+        baseCtx('com.example.v2', register as any, registerMention as any, scope),
+      loadModule: async () => ({
+        default: {
+          activate: (ctx: PluginCtx) => {
+            ctx.effect(() => () => {
+              events.push('rollback')
+            })
+            throw new Error('boom')
+          },
+        },
+      }),
+    })
+    await expect(runtime.activate()).rejects.toMatchObject({ code: 'activate-failed' })
+    expect(events).toEqual(['rollback'])
+  })
+
+  it('refuses effects registered after deactivation', async () => {
+    const run = vi.fn(() => () => {})
+    let captured: PluginCtx | undefined
+    const runtime = new InProcessPluginRuntime({
+      pluginId: 'com.example.v2',
+      servicePath: '/virtual.mjs',
+      createContext: (register, registerMention, scope) =>
+        baseCtx('com.example.v2', register as any, registerMention as any, scope),
+      loadModule: async () => ({ default: { activate: (ctx: PluginCtx) => { captured = ctx } } }),
+    })
+    await runtime.activate()
+    await runtime.deactivate('disable')
+    captured!.effect(run, 'late')
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('bounds effect teardown without rejecting deactivate', async () => {
+    const runtime = new InProcessPluginRuntime({
+      pluginId: 'com.example.v2',
+      servicePath: '/virtual.mjs',
+      teardownTimeoutMs: 10,
+      createContext: (register, registerMention, scope) =>
+        baseCtx('com.example.v2', register as any, registerMention as any, scope),
+      loadModule: async () => ({
+        default: { activate: (ctx: PluginCtx) => { ctx.effect(() => () => new Promise<void>(() => {})) } },
+      }),
+    })
+    await runtime.activate()
+    await expect(runtime.deactivate('disable')).resolves.toBeUndefined()
   })
 })

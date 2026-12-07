@@ -15,6 +15,7 @@
 import { pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 import { createLogger } from '../../log.js'
+import { EffectScope } from '../../../shared/app-plugins/effect-scope.js'
 import { PluginRuntimeError } from './types.js'
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
 import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
@@ -56,29 +57,36 @@ async function loadServiceModule(filePath: string, bustCache: boolean): Promise<
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000
+const DEFAULT_TEARDOWN_TIMEOUT_MS = 5_000
 
 export interface RunnerOptions {
   pluginId: string
   /** Absolute path of the `runtime.service` module. */
   servicePath: string
   /** Build a ctx for one activation. `register` captures command handlers,
-   *  `registerMention` the handlers of a declared mention source. */
+   *  `registerMention` the handlers of a declared mention source, and `scope`
+   *  owns every disposable effect registered during this activation. */
   createContext: (
     register: (commandId: string, handler: PluginCommandHandler) => void,
     registerMention: (sourceId: string, handlers: PluginMentionSourceHandlers) => void,
+    scope: EffectScope,
   ) => PluginCtx
   /** Append a cache-busting query (dev-linked installs only — HMR). */
   bustCache?: boolean
-  /** Dispose any tool-server leases this activation registered. Called after
-   *  activate failure and on deactivate; must be idempotent. */
+  /** Dispose any tool-server leases this activation registered. Registered as
+   *  the first scope effect, so it runs after plugin effects; must be
+   *  idempotent. */
   disposeTools?: () => void
   timeoutMs?: number
+  /** Budget for scope disposal, independent of the module-hook `timeoutMs`. */
+  teardownTimeoutMs?: number
   /** Test seam: override module loading. Production uses loadServiceModule. */
   loadModule?: (filePath: string, bustCache: boolean) => Promise<unknown>
 }
 
 export class InProcessPluginRuntime {
   private module: PluginServiceModule | null = null
+  private scope: EffectScope | null = null
   private readonly handlers = new Map<string, PluginCommandHandler>()
   private readonly mentionHandlers = new Map<string, PluginMentionSourceHandlers>()
   private activated = false
@@ -95,31 +103,42 @@ export class InProcessPluginRuntime {
 
   async activate(): Promise<void> {
     if (this.activated) return
+    const scope = new EffectScope({
+      onWarn: (message) => log.warn(`[${this.opts.pluginId}] ${message}`),
+    })
+    this.scope = scope
+    if (this.opts.disposeTools) {
+      // First in, last out: the host sweep runs after every plugin effect.
+      scope.effect(() => this.opts.disposeTools, 'host-contributions')
+    }
     let mod: unknown
     try {
       mod = await (this.opts.loadModule ?? loadServiceModule)(this.opts.servicePath, !!this.opts.bustCache)
     } catch (err) {
+      await this.rollbackScope(scope)
       throw new PluginRuntimeError('activate-failed', `could not load ${this.opts.servicePath}: ${(err as Error).message}`)
     }
     const serviceModule = pickServiceModule(mod)
     if (!serviceModule) {
+      await this.rollbackScope(scope)
       throw new PluginRuntimeError('no-activate', `module ${this.opts.servicePath} has no activate() export`)
     }
-    const ctx = this.opts.createContext(
-      (commandId, handler) => {
-        if (this.handlers.has(commandId)) {
-          throw new Error(`command '${commandId}' is already registered`)
-        }
-        this.handlers.set(commandId, handler)
-      },
-      (sourceId, handlers) => {
-        if (this.mentionHandlers.has(sourceId)) {
-          throw new Error(`mention source '${sourceId}' is already registered`)
-        }
-        this.mentionHandlers.set(sourceId, handlers)
-      },
-    )
     try {
+      const ctx = this.opts.createContext(
+        (commandId, handler) => {
+          if (this.handlers.has(commandId)) {
+            throw new Error(`command '${commandId}' is already registered`)
+          }
+          this.handlers.set(commandId, handler)
+        },
+        (sourceId, handlers) => {
+          if (this.mentionHandlers.has(sourceId)) {
+            throw new Error(`mention source '${sourceId}' is already registered`)
+          }
+          this.mentionHandlers.set(sourceId, handlers)
+        },
+        scope,
+      )
       await withTimeout(
         Promise.resolve(serviceModule.activate(ctx)),
         this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -129,7 +148,7 @@ export class InProcessPluginRuntime {
       this.handlers.clear()
       this.mentionHandlers.clear()
       this.module = null
-      this.opts.disposeTools?.()
+      await this.rollbackScope(scope)
       throw new PluginRuntimeError(
         'activate-failed',
         `activate() failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -137,6 +156,21 @@ export class InProcessPluginRuntime {
     }
     this.module = serviceModule
     this.activated = true
+  }
+
+  /** Roll back a half-finished activation. Teardown failures are logged and
+   *  never replace the activation error the caller is about to see. */
+  private async rollbackScope(scope: EffectScope): Promise<void> {
+    try {
+      await withTimeout(scope.dispose(), this.teardownTimeout, `effect teardown of ${this.opts.pluginId}`)
+    } catch (err) {
+      log.warn(`[${this.opts.pluginId}] effect teardown after failed activation failed: ${(err as Error).message}`)
+    }
+    if (this.scope === scope) this.scope = null
+  }
+
+  private get teardownTimeout(): number {
+    return this.opts.teardownTimeoutMs ?? DEFAULT_TEARDOWN_TIMEOUT_MS
   }
 
   async executeCommand(
@@ -232,24 +266,36 @@ export class InProcessPluginRuntime {
     }
   }
 
-  /** Idempotent teardown. A throwing `deactivate()` is logged, never
-   *  propagated into the disable/uninstall path. */
+  /** Idempotent teardown. A throwing phase is logged, never propagated into
+   *  the disable/uninstall path, and never stops the next phase:
+   *  abort the lifetime signal → module `deactivate()` → scope disposal
+   *  (plugin effects LIFO, host sweep last). */
   async deactivate(reason: string): Promise<void> {
     const mod = this.module
+    const scope = this.scope
     this.activated = false
     this.handlers.clear()
     this.mentionHandlers.clear()
     this.module = null
-    this.opts.disposeTools?.()
-    if (!mod?.deactivate) return
-    try {
-      await withTimeout(
-        Promise.resolve(mod.deactivate()),
-        this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        `deactivate of ${this.opts.pluginId}`,
-      )
-    } catch (err) {
-      log.warn(`[${this.opts.pluginId}] deactivate (${reason}) failed: ${(err as Error).message}`)
+    this.scope = null
+    scope?.abort()
+    if (mod?.deactivate) {
+      try {
+        await withTimeout(
+          Promise.resolve(mod.deactivate()),
+          this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          `deactivate of ${this.opts.pluginId}`,
+        )
+      } catch (err) {
+        log.warn(`[${this.opts.pluginId}] deactivate (${reason}) failed: ${(err as Error).message}`)
+      }
+    }
+    if (scope) {
+      try {
+        await withTimeout(scope.dispose(), this.teardownTimeout, `effect teardown of ${this.opts.pluginId}`)
+      } catch (err) {
+        log.warn(`[${this.opts.pluginId}] effect teardown (${reason}) failed: ${(err as Error).message}`)
+      }
     }
   }
 
