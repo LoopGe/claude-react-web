@@ -3763,6 +3763,7 @@ input[type="checkbox"]:disabled {
    auto) is the only element that absorbs the overflow. */
 .settings-skill-preview-modal > .modal-header,
 .settings-skill-preview-modal > .settings-card-path,
+.settings-skill-preview-modal > .settings-error,
 .settings-skill-preview-modal > .settings-skill-frontmatter {
   flex-shrink: 0;
 }
@@ -3781,6 +3782,12 @@ input[type="checkbox"]:disabled {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* The validation-error banner is a direct-child block like the path strip and
+   the frontmatter card: same inset, so it never sits flush against the card
+   edge or fuses with the path strip's border above it. */
+.settings-skill-preview-modal > .settings-error {
+  margin: var(--space-2) var(--space-3) 0;
 }
 .settings-skill-preview-title {
   display: flex;
