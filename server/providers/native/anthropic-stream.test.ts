@@ -86,51 +86,63 @@ describe('streamAnthropicMessages translation', () => {
   it('translates thinking text and its signature_delta as separate canonical events', async () => {
     vi.stubGlobal('fetch', vi.fn(async () =>
       sseResponse([
+        MS,
         'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n',
         'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}}\n\n',
         'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-1"}}\n\n',
         'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+        MDELTA,
       ]),
     ))
     const out = []
     for await (const ev of streamAnthropicMessages(baseReq, async () => {})) out.push(ev)
     expect(out).toEqual([
+      { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 }, raw: { type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } } },
       { kind: 'block_start', index: 0, block: { type: 'thinking' }, raw: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } },
       { kind: 'block_delta', index: 0, delta: { type: 'thinking', thinking: 'hmm' }, raw: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'hmm' } } },
       { kind: 'block_delta', index: 0, delta: { type: 'signature', signature: 'sig-1' }, raw: { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig-1' } } },
       { kind: 'block_end', index: 0, raw: { type: 'content_block_stop', index: 0 } },
+      { kind: 'message_end', stopReason: 'end_turn', usage: { output_tokens: 5 }, raw: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } } },
     ])
   })
 
   it('carries redacted_thinking data at block start', async () => {
     vi.stubGlobal('fetch', vi.fn(async () =>
       sseResponse([
+        MS,
         'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"ENCRYPTED"}}\n\n',
         'event: content_block_stop\ndata: {"type":"content_block_stop","index":1}\n\n',
+        MDELTA,
       ]),
     ))
     const out = []
     for await (const ev of streamAnthropicMessages(baseReq, async () => {})) out.push(ev)
     expect(out).toEqual([
+      { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 }, raw: { type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } } },
       { kind: 'block_start', index: 1, block: { type: 'redacted_thinking', data: 'ENCRYPTED' }, raw: { type: 'content_block_start', index: 1, content_block: { type: 'redacted_thinking', data: 'ENCRYPTED' } } },
       { kind: 'block_end', index: 1, raw: { type: 'content_block_stop', index: 1 } },
+      { kind: 'message_end', stopReason: 'end_turn', usage: { output_tokens: 5 }, raw: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } } },
     ])
   })
 
   it('translates tool_use blocks with input_json_delta', async () => {
     vi.stubGlobal('fetch', vi.fn(async () =>
       sseResponse([
+        MS,
         'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"Bash","input":{}}}\n\n',
         'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"command\\":"}}\n\n',
         'event: content_block_stop\ndata: {"type":"content_block_stop","index":1}\n\n',
+        MDELTA,
       ]),
     ))
     const out = []
     for await (const ev of streamAnthropicMessages(baseReq, async () => {})) out.push(ev)
     expect(out).toEqual([
+      { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 }, raw: { type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } } },
       { kind: 'block_start', index: 1, block: { type: 'tool_use', id: 't1', name: 'Bash' }, raw: { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't1', name: 'Bash', input: {} } } },
       { kind: 'block_delta', index: 1, delta: { type: 'tool_input', json: '{"command":' }, raw: { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"command":' } } },
       { kind: 'block_end', index: 1, raw: { type: 'content_block_stop', index: 1 } },
+      { kind: 'message_end', stopReason: 'end_turn', usage: { output_tokens: 5 }, raw: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } } },
     ])
   })
 })
@@ -349,9 +361,7 @@ describe('buildRequestBody effort and fast mode', () => {
 
 describe('streamAnthropicMessages fast mode header', () => {
   it('adds the fast-mode beta header only when the model can serve fast mode', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () =>
-      sseResponse(['event: message_stop\ndata: {"type":"message_stop"}\n\n']),
-    ))
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse(FULL)))
     const sent = async (overrides: Partial<StreamRequest>): Promise<{ headers: Record<string, string>; body: string }> => {
       vi.mocked(fetch).mockClear()
       for await (const _ of streamAnthropicMessages({ ...baseReq, model: 'claude-opus-4-8', ...overrides }, async () => {})) {
@@ -389,12 +399,12 @@ describe('streamAnthropicMessages retry', () => {
       if (call === 1) {
         return new Response('rate limited', { status: 429, headers: { 'retry-after': '2' } })
       }
-      return sseResponse(['event: message_stop\ndata: {"type":"message_stop"}\n\n'])
+      return sseResponse(FULL)
     }))
     const onRetry = vi.fn(async (info: { delayMs: number }) => { waits.push(info.delayMs) })
     const out = []
     for await (const ev of streamAnthropicMessages(baseReq, onRetry)) out.push(ev)
-    expect(out).toHaveLength(0) // message_stop alone maps to no canonical event
+    expect(out.map((ev) => ev.kind)).toEqual(['message_start', 'block_start', 'block_delta', 'block_end', 'message_end'])
     expect(onRetry).toHaveBeenCalledTimes(1)
     expect(waits[0]).toBe(2000)
   })
@@ -551,6 +561,167 @@ describe('streamAnthropicMessages mid-stream drop', () => {
     await expect(async () => {
       for await (const _ of streamAnthropicMessages({ ...baseReq, supportsRestart: true }, async () => {})) { /* drain */ }
     }).rejects.toThrow('invalid sse data')
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('streamAnthropicMessages attempt completion', () => {
+  afterEach(() => vi.useRealTimers())
+
+  // Success is "message_end observed", never "the body ended". A body that
+  // closes cleanly with zero canonical events (a gateway stall it closed
+  // itself, ping-only keepalives) used to settle as an EMPTY completed
+  // assistant turn — the 2026-12-07 session that looked permanently stuck.
+
+  it('a zero-event 200 stream is retried transparently, then completes', async () => {
+    vi.useFakeTimers()
+    let call = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      call++
+      return call === 1 ? sseResponse([]) : sseResponse(FULL)
+    }))
+    const onRetry = vi.fn(async () => {})
+    const out = await drain(streamAnthropicMessages(baseReq, onRetry))
+    expect(out).toEqual(['message_start', 'block_start', 'block_delta', 'block_end', 'message_end'])
+    expect(out).not.toContain('restart') // nothing was yielded, nothing to rewind
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
+  })
+
+  it('a ping-only stream is incomplete too', async () => {
+    vi.useFakeTimers()
+    let call = 0
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      (++call === 1 ? sseResponse(['event: ping\ndata: {"type":"ping"}\n\n']) : sseResponse(FULL))))
+    const out = await drain(streamAnthropicMessages(baseReq, async () => {}))
+    expect(out).toEqual(['message_start', 'block_start', 'block_delta', 'block_end', 'message_end'])
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
+  })
+
+  it('a truncated body with supportsRestart yields restart, then replays the round', async () => {
+    vi.useFakeTimers()
+    let call = 0
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      (++call === 1 ? sseResponse([MS, CBS, CBD]) : sseResponse(FULL))))
+    const onRetry = vi.fn(async () => {})
+    const out = await drain(streamAnthropicMessages({ ...baseReq, supportsRestart: true }, onRetry))
+    expect(out).toEqual([
+      'message_start', 'block_start', 'block_delta',
+      'restart',
+      'message_start', 'block_start', 'block_delta', 'block_end', 'message_end',
+    ])
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
+  })
+
+  it('a truncated body WITHOUT supportsRestart surfaces the incomplete-stream error', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([MS])))
+    const onRetry = vi.fn(async () => {})
+    await expect(async () => {
+      for await (const _ of streamAnthropicMessages(baseReq, onRetry)) { /* drain */ }
+    }).rejects.toThrow('Anthropic stream ended before message_end (1 SSE events received)')
+    expect(onRetry).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  it('a persistently empty stream exhausts retries and throws — never an empty success', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([])))
+    const onRetry = vi.fn(async () => {})
+    const done = (async () => {
+      for await (const _ of streamAnthropicMessages({ ...baseReq, supportsRestart: true }, onRetry)) { /* drain */ }
+    })()
+    const assertion = expect(done).rejects.toThrow('ended before message_end')
+    for (let i = 0; i < MAX_API_RETRIES + 3; i++) await vi.advanceTimersByTimeAsync(60_000)
+    await assertion
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(MAX_API_RETRIES + 1)
+    expect(onRetry).toHaveBeenCalledTimes(MAX_API_RETRIES)
+  })
+
+  it('an overloaded_error stream event is retried, then completes', async () => {
+    vi.useFakeTimers()
+    let call = 0
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      (++call === 1
+        ? sseResponse(['event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'])
+        : sseResponse(FULL))))
+    const onRetry = vi.fn(async () => {})
+    const out = await drain(streamAnthropicMessages({ ...baseReq, supportsRestart: true }, onRetry))
+    expect(out).toEqual(['message_start', 'block_start', 'block_delta', 'block_end', 'message_end'])
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
+  })
+
+  it('a non-retryable stream error (invalid_request_error) surfaces immediately', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      sseResponse(['event: error\ndata: {"type":"error","error":{"type":"invalid_request_error","message":"bad"}}\n\n'])))
+    const onRetry = vi.fn(async () => {})
+    await expect(async () => {
+      for await (const _ of streamAnthropicMessages(baseReq, onRetry)) { /* drain */ }
+    }).rejects.toThrow('Anthropic stream error (invalid_request_error): bad')
+    expect(onRetry).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  it('classifies a stream error by its declared retryability, not the drop string heuristic', async () => {
+    // The payload text contains "network" — the drop matcher would call it a
+    // transient drop; the declared error type must win.
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      sseResponse(['event: error\ndata: {"type":"error","error":{"type":"invalid_request_error","message":"bad network config"}}\n\n'])))
+    const onRetry = vi.fn(async () => {})
+    await expect(async () => {
+      for await (const _ of streamAnthropicMessages(baseReq, onRetry)) { /* drain */ }
+    }).rejects.toThrow('Anthropic stream error (invalid_request_error): bad network config')
+    expect(onRetry).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  it('an aborted signal during an empty stream never retries', async () => {
+    const ac = new AbortController()
+    ac.abort()
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([])))
+    const onRetry = vi.fn(async () => {})
+    await expect(async () => {
+      for await (const _ of streamAnthropicMessages({ ...baseReq, signal: ac.signal, supportsRestart: true }, onRetry)) { /* drain */ }
+    }).rejects.toThrow('ended before message_end')
+    expect(onRetry).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  // message_end is the completion fact: once observed, a trailing transport
+  // failure or trailing error event must not rewind/replay a finished round.
+  it('a transport drop AFTER message_end does not rewind an already-complete round', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponseDrop(FULL, new TypeError('terminated'))))
+    const onRetry = vi.fn(async () => {})
+    const out = []
+    for await (const ev of streamAnthropicMessages({ ...baseReq, supportsRestart: true }, onRetry)) out.push(ev)
+    expect(out.map((ev) => ev.kind)).toEqual(['message_start', 'block_start', 'block_delta', 'block_end', 'message_end'])
+    expect(onRetry).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  it('a retryable stream error AFTER message_end cannot undo the completed message', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      sseResponse([...FULL, 'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"late"}}\n\n'])))
+    const onRetry = vi.fn(async () => {})
+    const out = []
+    for await (const ev of streamAnthropicMessages({ ...baseReq, supportsRestart: true }, onRetry)) out.push(ev)
+    expect(out.map((ev) => ev.kind)).toEqual(['message_start', 'block_start', 'block_delta', 'block_end', 'message_end'])
+    expect(onRetry).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  it('a user stop after message_end still unwinds as an interrupt', async () => {
+    const ac = new AbortController()
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponseDrop(FULL, new TypeError('terminated'))))
+    const onRetry = vi.fn(async () => {})
+    await expect(async () => {
+      for await (const ev of streamAnthropicMessages({ ...baseReq, signal: ac.signal, supportsRestart: true }, onRetry)) {
+        // The consumer stops between receiving message_end and the body's end.
+        if (ev.kind === 'message_end') ac.abort()
+      }
+    }).rejects.toThrow()
+    expect(onRetry).not.toHaveBeenCalled()
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
   })
 })

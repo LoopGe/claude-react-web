@@ -11,7 +11,8 @@
 // verbatim, thinking retention). This adapter owns the API-level
 // semantics the Anthropic Messages request requires:
 //   - consecutive tool results grouped into ONE user message per assistant turn
-//     (an assistant or non-tool user message closes the open group);
+//     (a non-empty assistant or a non-tool user message closes the open group;
+//     an assistant message with nothing sendable is omitted, not sent empty);
 //   - raw-JSON tool-call arguments parsed into tool_use.input;
 //   - the thinking retention filter (DSH semantics: reasoning text always
 //     survives; an absent/empty signature FIELD is omitted, never the block;
@@ -89,11 +90,14 @@ function wireToolResult(message: ToolResultMessage): Record<string, unknown> {
  * Project neutral model history to the Anthropic API request `messages` array.
  *
  * Consecutive role-tool messages merge into ONE user message (the API requires
- * every tool_result for an assistant turn in a single user message); an
- * assistant or non-tool user message closes the open group. Assistant blocks
- * are projected and then passed through the thinking retention filter. File/PDF
- * projection is delegated to projectNativeMessages, which builds an independent
- * request copy on every round — the neutral history is never mutated.
+ * every tool_result for an assistant turn in a single user message); a
+ * non-empty assistant or a non-tool user message closes the open group.
+ * Assistant blocks are projected and then passed through the thinking
+ * retention filter; an assistant message left with zero blocks is omitted
+ * entirely (the API rejects an empty content array, and such a message carries
+ * no turn content — see the case comment). File/PDF projection is delegated to
+ * projectNativeMessages, which builds an independent request copy on every
+ * round — the neutral history is never mutated.
  *
  * System and developer messages are NOT conversation messages: the system
  * prompt rides StreamRequest.system and tool additions/removals shape the
@@ -122,13 +126,20 @@ export async function projectNativeHistoryToWire(
         }
         break
       }
-      case 'assistant':
-        messages.push({
-          role: 'assistant',
-          content: message.content.map(wireAssistantBlock).filter(isRetainedThinkingBlock),
-        })
-        openResults = null
+      case 'assistant': {
+        const content = message.content.map(wireAssistantBlock).filter(isRetainedThinkingBlock)
+        // A message with nothing sendable is a failed-attempt artifact (an
+        // empty round settled by an older build) or one whose only blocks the
+        // retention filter dropped. It carries no turn content and the API
+        // rejects an assistant message with an empty content array, so it is
+        // omitted from the request. The open tool-result group is left
+        // untouched: the artifact never existed as a turn boundary.
+        if (content.length > 0) {
+          messages.push({ role: 'assistant', content })
+          openResults = null
+        }
         break
+      }
       case 'user':
         messages.push({ role: 'user', content: message.content.map(wireInputBlock) })
         openResults = null

@@ -70,12 +70,14 @@ export interface StreamRequest {
    *  into `output_config.format` alongside any effort level. */
   outputFormat?: RequestOutputFormat
   signal: AbortSignal
-  /** When true, a mid-stream body drop that already yielded events is retried by
-   *  re-issuing the request and emitting a `{kind:'restart'}` marker, so the
-   *  caller can rewind its per-round assembler before the replay. A drop before
-   *  any event is ALWAYS retried transparently (the consumer saw nothing) whether
-   *  or not this is set. Non-opting consumers keep the old surface-the-error
-   *  behavior for an already-yielded drop. Set only by the runTurn round stream. */
+  /** When true, a failed attempt that already yielded events (a mid-stream body
+   *  drop, a retryable stream `error` event, or a body that ended before
+   *  message_end) is retried by re-issuing the request and emitting a
+   *  `{kind:'restart'}` marker, so the caller can rewind its per-round
+   *  assembler before the replay. A failure before any event is ALWAYS retried
+   *  transparently (the consumer saw nothing) whether or not this is set.
+   *  Non-opting consumers keep the surface-the-error behavior for an
+   *  already-yielded failure. Set only by the runTurn round stream. */
   supportsRestart?: boolean
   /** Wall-clock budget across ALL retries of ONE request. Bounds the
    *  pathological "hard connection ceiling × many attempts" stall (e.g. a
@@ -135,6 +137,50 @@ export function isRetryableStreamDrop(err: unknown): boolean {
     || blob.includes('socket hang up')
     || blob.includes('premature close')
     || blob.includes('network')
+}
+
+/** One mid-stream `error` event type's classification (status + retryability
+ *  travel together so adding a type is a single edit). The Anthropic streaming
+ *  protocol delivers mid-generation failures as an `error` event on an
+ *  otherwise-200 stream: overloaded (529) / rate_limit (429) / api_error (500)
+ *  are transient; every other type — invalid request, auth, unknown vendor
+ *  types — is a deterministic failure that must surface on its first
+ *  occurrence. An unclassified type is deliberately terminal. */
+const STREAM_ERROR_CLASSIFICATION = new Map<string, { status: number; retryable: boolean }>([
+  ['overloaded_error', { status: 529, retryable: true }],
+  ['rate_limit_error', { status: 429, retryable: true }],
+  ['api_error', { status: 500, retryable: true }],
+])
+
+/** The SSE data types the translator intentionally maps to nothing: `ping`
+ *  keepalives, and `message_stop` (message_delta already closed the message).
+ *  A type outside this set is logged — gateways deliver real failures as
+ *  error/vendor events, and those must never vanish silently. */
+const KNOWN_DROPPED_SSE_TYPES = new Set(['ping', 'message_stop'])
+
+/** Turn one mid-stream `error` event payload into the retryable/terminal
+ *  shape the attempt classifier understands. Dropping the event would end the
+ *  attempt "cleanly" with zero canonical events, which the loop settles as an
+ *  EMPTY successful assistant turn — the 2026-12-07 silent-stall incident. */
+function streamErrorEvent(data: unknown): AnthropicApiError {
+  const detail = (data as { error?: { type?: unknown; message?: unknown } } | null)?.error
+  const type = typeof detail?.type === 'string' ? detail.type : 'unknown_error'
+  const message = typeof detail?.message === 'string' ? detail.message : ''
+  const classification = STREAM_ERROR_CLASSIFICATION.get(type) ?? { status: 400, retryable: false }
+  const err = new Error(`Anthropic stream error (${type})${message !== '' ? `: ${message}` : ''}`) as AnthropicApiError
+  err.status = classification.status
+  err.retryable = classification.retryable
+  return err
+}
+
+/** Is this one of OUR stream-error-event errors (status + retryable both set)?
+ *  Checked before the drop matcher so an error payload whose TEXT happens to
+ *  contain a network keyword (e.g. invalid_request_error "bad network config")
+ *  is classified by its declared retryability, never by the string heuristic. */
+function isStreamApiError(err: unknown): err is AnthropicApiError {
+  return err instanceof Error
+    && typeof (err as AnthropicApiError).status === 'number'
+    && typeof (err as AnthropicApiError).retryable === 'boolean'
 }
 
 export type RetryCallback = (info: { attempt: number; maxRetries: number; delayMs: number }) => Promise<void>
@@ -299,20 +345,24 @@ function translate(ev: SseEvent): CanonicalEvent | null {
  *
  *  - fetch-establishment error (DNS/connect/TLS) → retry
  *  - non-OK retryable status (429/5xx) → retry, honoring `retry-after`
- *  - transient response-BODY drop after the stream started (the upstream closed
- *    the TLS connection → undici `TypeError: terminated`) → retry, with two
- *    guards:
+ *  - mid-stream `error` event (overloaded / rate_limit / api_error) → retry;
+ *    any other error type is terminal on its first occurrence
+ *  - an attempt that ends WITHOUT observing `message_end` — a body that drops,
+ *    a truncated body, an all-pings keepalive stream, or a gateway stall the
+ *    server closed cleanly — is a FAILED attempt, never a successful empty
+ *    message. Retry with two guards:
  *      • before ANY canonical event was yielded it is transparent for EVERY
  *        caller (the consumer saw nothing, so a re-request is invisible and
  *        safe);
  *      • after events were yielded it retries ONLY for a caller that set
  *        `supportsRestart`, emitting a `{kind:'restart'}` marker so the round
  *        owner can rewind its assembler before the replayed request lands. A
- *        non-opting caller surfaces the error (unchanged).
+ *        non-opting caller surfaces the error.
  *
- *  A genuine parse error (bad SSE) is never a "drop" — surfaced fail-visible.
- *  `retryBudgetMs` bounds total wall-clock across ALL retries so a persistently
- *  stalling upstream ends the request instead of stalling the turn for an hour. */
+ *  A genuine parse error (bad SSE) is never a retryable failure — surfaced
+ *  fail-visible. `retryBudgetMs` bounds total wall-clock across ALL retries so
+ *  a persistently stalling upstream ends the request instead of stalling the
+ *  turn for an hour. */
 export async function* streamAnthropicMessages(req: StreamRequest, onRetry: RetryCallback): AsyncIterable<CanonicalEvent> {
   let attempt = 0
   const budgetMs = req.retryBudgetMs ?? RETRY_BUDGET_MS
@@ -327,6 +377,18 @@ export async function* streamAnthropicMessages(req: StreamRequest, onRetry: Retr
     log.warn(`${reason}, retry ${attempt}/${MAX_API_RETRIES} in ${delayMs}ms`)
     await onRetry({ attempt, maxRetries: MAX_API_RETRIES, delayMs })
     await sleep(delayMs, req.signal)
+  }
+  // The single classifier for a failed attempt (drop / stream error event /
+  // clean end without message_end): throws when the failure is terminal for
+  // this consumer, otherwise answers whether the caller must emit the rewind
+  // marker (content was already yielded) before retrying.
+  const classifyAttemptFailure = (err: Error, yieldedAny: boolean): 'retry' | 'restart' => {
+    if (req.signal.aborted) throw err
+    // An already-yielded failure needs a restart-capable caller; a zero-yield
+    // failure is transparent for everyone (nothing downstream to rewind).
+    if (yieldedAny && !req.supportsRestart) throw err
+    if (!shouldRetry()) throw err
+    return yieldedAny ? 'restart' : 'retry'
   }
   for (;;) {
     let res: Response
@@ -350,29 +412,60 @@ export async function* streamAnthropicMessages(req: StreamRequest, onRetry: Retr
     if (res.ok && res.body) {
       // The body read is inside the retry scope: a transient socket close after
       // the response started is undici's `TypeError: terminated`; a genuine parse
-      // error is surfaced untouched.
+      // error is surfaced untouched. `completed` is the attempt's success
+      // criterion — a clean end alone is NOT success.
       let yieldedAny = false
+      let completed = false
+      let rawEvents = 0
       try {
         for await (const ev of parseSseStream(res.body)) {
+          rawEvents++
+          const dataType = (ev.data as { type?: unknown } | null)?.type
+          // Mid-stream failure ride an otherwise-200 stream as an `error`
+          // event; translate() cannot map it, and ignoring it would settle an
+          // empty successful turn (see streamErrorEvent).
+          if (dataType === 'error') throw streamErrorEvent(ev.data)
           const canonical = translate(ev)
           if (canonical) {
+            if (canonical.kind === 'message_end') completed = true
             yieldedAny = true
             yield canonical
+          } else {
+            // Unmapped: warn unless it is one of the intentional drops. The
+            // SSE event name is the fallback identity when data.type is absent.
+            const droppedName = typeof dataType === 'string' ? dataType : ev.event
+            if (!KNOWN_DROPPED_SSE_TYPES.has(droppedName)) {
+              log.warn(`unmapped SSE event "${droppedName || '(untyped)'}" ignored`)
+            }
           }
         }
-        return
       } catch (err) {
-        if (req.signal.aborted || !isRetryableStreamDrop(err)) throw err
-        // An already-yielded drop needs a restart-capable caller; a zero-yield
-        // drop is transparent for everyone (nothing downstream to rewind).
-        if (yieldedAny && !req.supportsRestart) throw err
-        if (!shouldRetry()) throw err
+        // The user's stop outranks a just-finished message: an aborted signal
+        // still unwinds as an interrupt.
+        if (req.signal.aborted) throw err
+        // message_end already completed the message: a transport error or
+        // trailing malformed frame AFTER it (the message_delta → message_stop
+        // window) must not rewind and replay a finished round.
+        if (completed) return
+        const streamError = isStreamApiError(err)
+        if (streamError ? !err.retryable : !isRetryableStreamDrop(err)) throw err
+        const plan = classifyAttemptFailure(err as Error, yieldedAny)
         // Signal the rewind BEFORE the backoff, so the re-issued request's events
         // replay onto a clean assembler.
-        if (yieldedAny) yield { kind: 'restart' }
-        await doRetry(`stream dropped (${(err as Error).message})`)
+        if (plan === 'restart') yield { kind: 'restart' }
+        await doRetry(streamError ? (err as Error).message : `stream dropped (${(err as Error).message})`)
         continue
       }
+      if (completed) return
+      // The body ended without message_delta: the message never completed (a
+      // stall the gateway closed, a truncated body, or pings only). Same
+      // classification as a drop — settling it as an empty round is the
+      // silent "stuck session" failure mode this contract exists to prevent.
+      const incomplete = new Error(`Anthropic stream ended before message_end (${rawEvents} SSE events received)`)
+      const plan = classifyAttemptFailure(incomplete, yieldedAny)
+      if (plan === 'restart') yield { kind: 'restart' }
+      await doRetry(`stream ended before message_end (${rawEvents} SSE events received)`)
+      continue
     }
     const body = await res.text().catch(() => '')
     const err = apiError(res.status, body, res.headers.get('retry-after'))

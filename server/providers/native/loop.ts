@@ -68,7 +68,16 @@ export interface LoopDeps {
    *  defaultStream) projects them onto the Anthropic request OVER the session
    *  defaults. The main turn loop passes neither (session behavior unchanged);
    *  the hook verdict rounds pass thinking-disabled (+ json_schema for prompt)
-   *  through this same shape. */
+   *  through this same shape.
+   *
+   *  CONTRACT: a clean end of the iterable means the API message COMPLETED
+   *  (message_delta observed). An attempt that fails — a dropped or truncated
+   *  body, a stall the server closed, a mid-stream `error` event — must
+   *  either be retried inside the implementation or THROW; it must never end
+   *  silently, because the loop settles a zero-block round as the model's
+   *  final answer (the 2026-12-07 empty-stream incident). The production
+   *  implementation (anthropic-stream.ts) enforces this; the loop trusts it
+   *  rather than re-deriving completion from block shapes. */
   stream(req: {
     model: string
     system: string

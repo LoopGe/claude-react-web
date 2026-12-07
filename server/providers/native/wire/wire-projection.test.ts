@@ -210,6 +210,31 @@ describe('projectNativeHistoryToWire — direct projection', () => {
     expect(messages[2].content[0].type).toBe('tool_result')
   })
 
+  // The 2026-12-07 silent-stall incident settled two EMPTY assistant messages
+  // into model history (content: []). An empty content array is rejected by
+  // the Messages API, so request validity — the projection's job, like the
+  // thinking retention filter — omits such messages entirely.
+  it('omits an empty assistant message (failed-attempt artifact) from the request', async () => {
+    const history = [userText('go'), assistant([]), userText('continue'), assistant([{ type: 'text', text: 'done' }])]
+    const messages = wireOf(await projectNativeHistoryToWire(history, {}, signal()))
+    expect(messages.map((m) => m.role)).toEqual(['user', 'user', 'assistant'])
+    expect(messages[2].content).toEqual([{ type: 'text', text: 'done' }])
+  })
+
+  it('omits an assistant message whose blocks the retention filter drops entirely', async () => {
+    const history = [assistant([{ type: 'reasoning', text: '', redacted: true, data: '' }]), assistant([{ type: 'text', text: 'kept' }])]
+    const messages = wireOf(await projectNativeHistoryToWire(history, {}, signal()))
+    expect(messages.map((m) => m.role)).toEqual(['assistant'])
+    expect(messages[0].content).toEqual([{ type: 'text', text: 'kept' }])
+  })
+
+  it('an empty assistant artifact does not close the open tool-result group', async () => {
+    const history = [textResult('t1', 'a'), assistant([]), textResult('t2', 'b')]
+    const messages = wireOf(await projectNativeHistoryToWire(history, {}, signal()))
+    expect(messages).toHaveLength(1)
+    expect(messages[0].content.map((b) => b.tool_use_id)).toEqual(['t1', 't2'])
+  })
+
   it('preserves is_error on grouped tool results', async () => {
     const history = [textResult('t1', 'ok', false), textResult('t2', 'boom', true)]
     const messages = wireOf(await projectNativeHistoryToWire(history, {}, signal()))
