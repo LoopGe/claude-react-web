@@ -14,6 +14,8 @@ import { createLogger } from '../../log.js'
 import { createHostServices } from './host-services.js'
 import { buildHostToolContext } from './host-tool-context.js'
 import { createTranscriptsService } from './transcripts.js'
+import { createMemoryService } from './memory.js'
+import { memorySourceRegistry, type MemorySourceRegistry } from '../../memory-sources/registry.js'
 import { InProcessPluginRuntime } from './runner.js'
 import { toolServerRegistry, defineTool } from '../../tool-servers/registry.js'
 import type { ToolServerRegistry } from '../../tool-servers/registry.js'
@@ -37,6 +39,8 @@ export interface RuntimePoolOptions {
   sm: SessionManager
   /** Defaults to the process-wide registry. Tests can pass a fresh one. */
   toolServers?: ToolServerRegistry
+  /** Defaults to the process-wide memory-source registry. */
+  memorySources?: MemorySourceRegistry
   onActivated: (pluginId: string) => void
   /** Activation threw. The manager records the error and disables the plugin. */
   onActivateError: (pluginId: string, err: Error) => void
@@ -188,6 +192,16 @@ export class InProcessRuntimePool {
             },
             dispose() {},
           }
+      const declaredMemory = manifest.contributes?.memorySources ?? []
+      const qualifiedMemory = declaredMemory.length > 0
+        ? resolvePluginContributions(record.id, manifest.contributes ?? {}, process.platform === 'win32').memorySources
+        : []
+      const memory: ReturnType<typeof createMemoryService> = createMemoryService({
+        pluginId: record.id,
+        declared: qualifiedMemory,
+        registry: this.opts.memorySources ?? memorySourceRegistry,
+        checker,
+      })
       const runtime = new InProcessPluginRuntime({
         pluginId: record.id,
         servicePath,
@@ -200,11 +214,49 @@ export class InProcessRuntimePool {
           effect: (execute, label) => scope.effect(execute, label),
           signal: scope.signal,
           commands: { register },
-          widgets,
-          tools,
-          transcripts,
+          widgets: {
+            update(widgetId, payload) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] widget '${widgetId}' updated after teardown; ignored`)
+                return
+              }
+              widgets.update(widgetId, payload)
+            },
+          },
+          tools: {
+            ...tools,
+            register(serverId, provider) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] tool server '${serverId}' registered after teardown; refused`)
+                return { serverId, leaseId: `inactive:${serverId}`, active: false, dispose() {} }
+              }
+              return tools.register(serverId, provider)
+            },
+          },
+          transcripts: {
+            register(localId, handler) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] transcript importer '${localId}' registered after teardown; ignored`)
+                return { dispose() {} }
+              }
+              return transcripts.register(localId, handler)
+            },
+          },
+          memory: {
+            register(localId, handler) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] memory source '${localId}' registered after teardown; ignored`)
+                return { dispose() {} }
+              }
+              return memory.register(localId, handler)
+            },
+          },
           mentions: {
             register(sourceId, handlers) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] mention source '${sourceId}' registered after teardown; ignored`)
+                return
+              }
               const fullId = sourceId.startsWith(`${record.id}.`) ? sourceId : `${record.id}.${sourceId}`
               if (!mentionIds.has(fullId)) {
                 throw new Error(
@@ -225,6 +277,7 @@ export class InProcessRuntimePool {
         disposeTools: () => {
           for (const lease of leases.splice(0)) lease.dispose()
           transcripts.dispose()
+          memory.dispose()
         },
       })
       await runtime.activate()

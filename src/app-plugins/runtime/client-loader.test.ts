@@ -289,4 +289,20 @@ describe('ClientPluginRuntimeLoader', () => {
     expect(loader.isActive('p')).toBe(false)
     expect(pluginPanelRegistry.get('p', 'git')).toBeNull()
   })
+
+  it('refuses a panel registration after deactivation', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let captured: PluginClientHostApi | undefined
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      importBundle: async () => ({ default: { activate(host: PluginClientHostApi) { captured = host } } }),
+    })
+    await loader.activate({ id: 'p', version: '1' })
+    await loader.deactivate('p')
+    const off = captured!.registerPanel('git', () => {})
+    expect(pluginPanelRegistry.get('p', 'git')).toBeNull()
+    expect(() => off()).not.toThrow()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("panel 'git'"))
+    warn.mockRestore()
+  })
 })

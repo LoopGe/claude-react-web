@@ -1,10 +1,13 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AppPluginStore } from '../app-plugin-store.js'
 import { AppPluginManager } from '../app-plugin-manager.js'
+import { toolServerRegistry } from '../../tool-servers/registry.js'
+import { memorySourceRegistry } from '../../memory-sources/registry.js'
 import type { SessionManager } from '../../session-manager.js'
+import type { PluginCtx } from './types.js'
 
 const smStub = {} as unknown as SessionManager
 
@@ -14,6 +17,7 @@ function buildV2PluginDir(
   serviceBody: string,
   widgets: unknown[] = [],
   extraContributes: Record<string, unknown> = {},
+  permissions: string[] = [],
 ): string {
   const dir = join(root, id.replace(/\./g, '_'))
   mkdirSync(join(dir, 'dist'), { recursive: true })
@@ -27,7 +31,7 @@ function buildV2PluginDir(
       version: '1.0.0',
       engines: { claudeReactWeb: '^0.8.0', pluginApi: '^2.0.0', node: '>=20' },
       runtime: { service: 'dist/service.mjs' },
-      permissions: [],
+      permissions,
       contributes: {
         commands: [{ id: 'run', title: 'Run' }],
         contextMenus: [],
@@ -58,6 +62,7 @@ describe('AppPluginManager — runtime v2 routing', () => {
 
   afterEach(async () => {
     await manager.shutdown().catch(() => {})
+    delete (globalThis as { __lateCtx?: PluginCtx }).__lateCtx
     rmSync(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   })
 
@@ -222,5 +227,56 @@ describe('AppPluginManager — runtime v2 routing', () => {
     } finally {
       sub.unsubscribe()
     }
+  })
+
+  it('refuses host registrations from a captured ctx after disable', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const id = 'com.example.v2late'
+    const lateToolsId = `late-tools-${Date.now()}`
+    const lateMemoryId = `late-memory-${Date.now()}`
+    const dir = buildV2PluginDir(
+      stateDir,
+      id,
+      `export default {
+        activate(ctx) {
+          globalThis.__lateCtx = ctx
+          ctx.commands.register('run', (c) => ({ type: 'none', invocationId: c.invocationId }))
+        },
+      }`,
+      [],
+      {
+        toolServers: [{ id: lateToolsId, title: 'Late tools', defaultEnabled: false, requiresCwd: false }],
+        memorySources: [{ id: lateMemoryId, title: 'Late memory' }],
+      },
+      ['memory.files.read'],
+    )
+    await manager.install({ type: 'local', path: dir })
+    await manager.enable(id)
+    // Activation is lazy: one command forces the service to load and capture ctx.
+    await manager.executeCommand({
+      pluginId: id,
+      commandId: 'run',
+      context: { invocationId: 'x', commandId: 'run', invokedAt: 1, source: 'global' },
+    })
+    await manager.disable(id)
+
+    const ctx = (globalThis as { __lateCtx?: PluginCtx }).__lateCtx!
+    const toolLease = ctx.tools.register(lateToolsId, { tools: [] })
+    expect(toolLease.active).toBe(false)
+    expect(toolServerRegistry.get(lateToolsId)).toBeUndefined()
+
+    const memoryLease = ctx.memory.register(lateMemoryId, { read: () => ({ files: [] }) })
+    expect(typeof memoryLease.dispose).toBe('function')
+    expect(() => memoryLease.dispose()).not.toThrow()
+    expect(memorySourceRegistry.list().some((entry) => entry.id === `${id}.${lateMemoryId}`)).toBe(false)
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('[app-plugins:v2-pool]'),
+      expect.stringContaining(`tool server '${lateToolsId}'`),
+    )
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('[app-plugins:v2-pool]'),
+      expect.stringContaining(`memory source '${lateMemoryId}'`),
+    )
+    warn.mockRestore()
   })
 })

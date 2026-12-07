@@ -126,12 +126,20 @@ export class InProcessPluginRuntime {
     try {
       const ctx = this.opts.createContext(
         (commandId, handler) => {
+          if (scope.closed) {
+            log.warn(`[${this.opts.pluginId}] command '${commandId}' registered after teardown; ignored`)
+            return
+          }
           if (this.handlers.has(commandId)) {
             throw new Error(`command '${commandId}' is already registered`)
           }
           this.handlers.set(commandId, handler)
         },
         (sourceId, handlers) => {
+          if (scope.closed) {
+            log.warn(`[${this.opts.pluginId}] mention source '${sourceId}' registered after teardown; ignored`)
+            return
+          }
           if (this.mentionHandlers.has(sourceId)) {
             throw new Error(`mention source '${sourceId}' is already registered`)
           }

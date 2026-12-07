@@ -34,6 +34,7 @@ function baseCtx(
     commands: { register: register as PluginCtx['commands']['register'] },
     mentions: { register: registerMention as PluginCtx['mentions']['register'] },
     transcripts: { register: deny },
+    memory: { register: deny },
     widgets: { update: deny },
     tools: {
       z: zod as unknown as typeof import('zod'),
@@ -361,6 +362,27 @@ describe('InProcessPluginRuntime', () => {
     await runtime.deactivate('disable')
     captured!.effect(run, 'late')
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('ignores a command registration after deactivation', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let captured: PluginCtx | undefined
+    const runtime = new InProcessPluginRuntime({
+      pluginId: 'com.example.v2',
+      servicePath: '/virtual.mjs',
+      createContext: (register, registerMention, scope) =>
+        baseCtx('com.example.v2', register as any, registerMention as any, scope),
+      loadModule: async () => ({ default: { activate: (ctx: PluginCtx) => { captured = ctx } } }),
+    })
+    await runtime.activate()
+    await runtime.deactivate('disable')
+    captured!.commands.register('late', () => ({ type: 'none', invocationId: 'i' }))
+    expect(runtime.commandIds).toEqual([])
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('[app-plugins:v2]'),
+      expect.stringContaining("command 'late'"),
+    )
+    warn.mockRestore()
   })
 
   it('bounds effect teardown without rejecting deactivate', async () => {
