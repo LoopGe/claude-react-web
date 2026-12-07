@@ -227,6 +227,99 @@
   background: transparent;
 }
 
+/* Empty slot = the owning surface is unavailable (e.g. the Git plugin is
+   disabled); say so instead of showing a blank page. */
+.side-page-slot:empty::after {
+  content: 'Not available for this session.';
+  padding: var(--space-3);
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+}
+
+/* ── Files page ─────────────────────────────────────────────────── */
+.side-page-files {
+  gap: var(--space-1);
+  padding: var(--space-2);
+}
+
+.side-files-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.side-files-search {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+.side-tree {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--fs-sm);
+}
+
+.side-tree-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-right: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-tree-row:hover:not(:disabled) {
+  background: var(--bg-elev-2);
+}
+
+.side-tree-row:disabled {
+  color: var(--fg-muted);
+  cursor: default;
+}
+
+.side-tree-row.ignored {
+  color: var(--fg-muted);
+}
+
+.side-tree-caret {
+  flex: none;
+  width: 12px;
+  display: inline-flex;
+  color: var(--fg-muted);
+}
+
+.side-tree-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-tree-note {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  color: var(--fg-muted);
+}
+
+.side-tree-error {
+  color: var(--danger);
+}
+
 /* The search hit preview embeds a MessageList that needs a definite height —
    the slot provides it, so the panel always fills. */
 .side-page-slot > .search-panel.has-preview {

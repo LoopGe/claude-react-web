@@ -25,6 +25,7 @@ import type { TranscriptPageResponse } from '../../shared/transcript-page.js'
 import { createSessionSearchIndex } from '../session-search-index.js'
 import { worktreeIsDirty } from '../git.js'
 import { searchFiles } from '../file-search.js'
+import { listWorkspaceDir } from '../workspace-list.js'
 import { worktreePathOf } from '../session-worktree.js'
 import { imagePayloadOfMessage } from '../../shared/user-frames.js'
 import { metrics } from '../metrics.js'
@@ -1516,6 +1517,16 @@ export function buildSessionRouter(
     }
     const results = await searchFiles(info.cwd, q, limit)
     return c.json({ results })
+  })
+
+  // Side-panel Files page: one directory of the session cwd. Live OR dormant
+  // (cwd from meta, same as file-search); names/types/sizes only, never file
+  // contents. `path` is cwd-relative; realpath containment refuses escapes
+  // (`..`, absolute, symlinks out of the cwd) — see server/workspace-list.ts.
+  app.get('/sessions/:id/fs/list', async (c) => {
+    const info = sm.get(c.req.param('id')) // 404 for unknown sessions
+    if (!info.cwd) throw new HttpError(400, 'session has no cwd — cannot list files')
+    return c.json(await listWorkspaceDir(info.cwd, c.req.query('path') ?? ''))
   })
 
   // Existence probe for @mention file cards. Resolves each (grammar-normalized

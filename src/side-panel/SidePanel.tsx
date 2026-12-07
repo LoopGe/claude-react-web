@@ -17,8 +17,9 @@ import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { formatError } from '../utils/format-error'
 import { resourceTabLabels } from '../resources/tab-labels'
 import type { ResourceTab } from '../resources/tab-store'
-import { IconDownload, IconLayers, IconListTodo, IconSearch, IconSettings, IconSidebar, IconX } from '../components/icons/ToolIcons'
+import { IconDownload, IconFolder, IconGitBranch, IconLayers, IconListTodo, IconSearch, IconSettings, IconSidebar, IconX } from '../components/icons/ToolIcons'
 import { OverviewPage } from './OverviewPage'
+import { FilesPage } from './FilesPage'
 import { isChatOwnedPage, registerPageSlot, type ChatOwnedPage } from './page-slots'
 import { runningItems } from './overview-data'
 import { useSessionField } from '../session-store/selectors'
@@ -26,6 +27,8 @@ import { SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH } from './useSidePanelLayout
 
 const PAGE_LABELS: Record<SidePanelPage, string> = {
   overview: 'Overview',
+  git: 'Git',
+  files: 'Files',
   tasks: 'Tasks',
   search: 'Search',
   settings: 'Settings',
@@ -35,6 +38,8 @@ const PINNED_PAGES: ReadonlySet<SidePanelPage> = new Set<SidePanelPage>(['overvi
 
 const RAIL: Array<{ page: SidePanelPage; label: string; icon: React.ReactNode }> = [
   { page: 'overview', label: 'Overview', icon: <IconLayers size={18} /> },
+  { page: 'git', label: 'Git', icon: <IconGitBranch size={18} /> },
+  { page: 'files', label: 'Files', icon: <IconFolder size={18} /> },
   { page: 'tasks', label: 'Tasks', icon: <IconListTodo size={18} /> },
   { page: 'search', label: 'Search', icon: <IconSearch size={18} /> },
   { page: 'settings', label: 'Settings', icon: <IconSettings size={18} /> },
@@ -264,6 +269,8 @@ function SidePanelTabs({
       <div id={panelId} role="tabpanel" aria-labelledby={tabIdOf(active.id)} className="side-body">
         {page === 'overview' ? (
           <OverviewPage session={session} />
+        ) : page === 'files' ? (
+          <FilesPage session={session} />
         ) : isChatOwnedPage(page) ? (
           // The shown session's Chat portals its own panel in here.
           <PageSlot key={page} page={page} />

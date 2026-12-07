@@ -2,7 +2,7 @@
  *  carries the close button, focus click-target, and a dormant/terminated
  *  placeholder when the session's Query isn't live. */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PluginContributionSlot } from '../app-plugins/PluginContributionSlot'
 import { Chat } from './Chat'
 import { SessionBody, errorCardState } from './SessionErrorCard'
@@ -27,6 +27,9 @@ import { useGitStatus } from '../hooks/useGitStatus'
 import { PluginHeaderChipSlot } from '../app-plugins/PluginHeaderChipSlot'
 import { usePluginPanelMount } from '../app-plugins/panel-registry'
 import { GIT_PANEL_PANEL_ID, GIT_PANEL_PLUGIN_ID } from '../app-plugins/gitPanelPlugin'
+import { SidePanelDockContext } from '../side-panel/dock-context'
+import { useOptionalOpenResource } from '../resources/context'
+import { pageResource } from '../../shared/resource-address'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { usePermissionChannel } from '../hooks/usePermissionChannel'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -384,8 +387,15 @@ export const ChatPanel = memo(function ChatPanel({
   const [pluginPanel, setPluginPanel] = useState<{ pluginId: string; panelId: string } | null>(null)
   const gitPanelPluginMount = usePluginPanelMount(GIT_PANEL_PLUGIN_ID, GIT_PANEL_PANEL_ID)
   const closePluginPanel = useCallback(() => setPluginPanel(null), [])
+  const sidePanelDocked = useContext(SidePanelDockContext)
+  const openResource = useOptionalOpenResource()
   const openPluginPanel = useCallback(
     (pluginId: string, panelId: string) => {
+      // Wide viewports: the Git workbench is the side panel's Git page.
+      if (sidePanelDocked && openResource && pluginId === GIT_PANEL_PLUGIN_ID && panelId === GIT_PANEL_PANEL_ID) {
+        openResource(session.id, pageResource('git'))
+        return
+      }
       onCloseSettings()
       onCloseTasksPanel()
       onCloseSearch()
@@ -393,7 +403,7 @@ export const ChatPanel = memo(function ChatPanel({
       onCloseWorktree()
       setPluginPanel({ pluginId, panelId })
     },
-    [onCloseSettings, onCloseTasksPanel, onCloseSearch, onCloseTerminal, onCloseWorktree],
+    [sidePanelDocked, openResource, session.id, onCloseSettings, onCloseTasksPanel, onCloseSearch, onCloseTerminal, onCloseWorktree],
   )
   // If the selected plugin is disabled or its bundle crashes while its panel
   // is open, drop the surface instead of leaving an empty host overlay.

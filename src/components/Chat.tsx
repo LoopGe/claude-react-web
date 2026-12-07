@@ -129,6 +129,7 @@ import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
 import { ErrorBoundary } from './ErrorBoundary'
 import { PluginPanelHost } from '../app-plugins/PluginPanelHost'
+import { GIT_PANEL_PANEL_ID, GIT_PANEL_PLUGIN_ID } from '../app-plugins/gitPanelPlugin'
 import { usePluginPanelServices } from '../app-plugins/usePluginPanelServices'
 import { PluginSurfaceBoundary } from '../app-plugins/PluginSurfaceBoundary'
 import { useSessionCatalog } from '../hooks/useSessionCatalog'
@@ -2255,6 +2256,7 @@ export const Chat = memo(function Chat({
   const settingsSlot = usePageSlot('settings', dockSlotsEnabled)
   const tasksSlot = usePageSlot('tasks', dockSlotsEnabled)
   const searchSlot = usePageSlot('search', dockSlotsEnabled)
+  const gitSlot = usePageSlot('git', dockSlotsEnabled)
   const resourcePane = useContext(ResourcePaneContext)
   const closeDockedPage = (page: ChatOwnedPage) => {
     if (resourcePane) closeSidePage(resourcePane.store, session.id, page)
@@ -3071,6 +3073,22 @@ export const Chat = memo(function Chat({
           </ErrorBoundary>
         </Suspense>
       </Overlay>
+
+      {/* Docked Git page: the git-panel plugin's surface, same host and
+          services as its overlay, mounted into the side panel's slot. */}
+      {gitSlot && createPortal(
+        <PluginSurfaceBoundary pluginId={GIT_PANEL_PLUGIN_ID}>
+          <PluginPanelHost
+            pluginId={GIT_PANEL_PLUGIN_ID}
+            panelId={GIT_PANEL_PANEL_ID}
+            sessionId={session.id}
+            cwd={session.cwd}
+            onClose={() => closeDockedPage('git')}
+            services={pluginPanelServices}
+          />
+        </PluginSurfaceBoundary>,
+        gitSlot,
+      )}
 
       {/* Worktree-changes overlay — the agent-isolated worktree diff view.
           Self-contained (renders its own `git`-variant Overlay), so it's
