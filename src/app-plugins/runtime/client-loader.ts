@@ -124,9 +124,15 @@ export class ClientPluginRuntimeLoader {
       await activating
     } catch (err) {
       await this.runPhase(info.id, 'activation-failure', 'effect rollback', () => scope.dispose())
-      // Only clean up when this attempt still owns the id: a deactivate +
-      // re-enable that interleaved during the bounded rollback owns it now.
-      if (this.entries.get(info.id) === entry) {
+      // A different defined entry is a newer activation that took the id during
+      // the bounded rollback — its panels must survive. An absent entry means a
+      // deactivate landed mid-activation with no newer activation: it could not
+      // clear panels this attempt registered after its own unregister ran, so
+      // the failing attempt still must.
+      const current = this.entries.get(info.id)
+      if (current === undefined) {
+        pluginPanelRegistry.unregisterPlugin(info.id)
+      } else if (current === entry) {
         this.entries.delete(info.id)
         pluginPanelRegistry.unregisterPlugin(info.id)
       }

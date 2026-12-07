@@ -258,4 +258,35 @@ describe('ClientPluginRuntimeLoader', () => {
     expect(pluginPanelRegistry.get('p', 'git')).not.toBeNull()
     await loader.deactivate('p')
   })
+
+  it('unregisters panels when a failed activation has no owner', async () => {
+    let fail: ((error: Error) => void) | undefined
+    let markStarted: (() => void) | undefined
+    const started = new Promise<void>((resolve) => (markStarted = resolve))
+    const loader = new ClientPluginRuntimeLoader({
+      fetcher: bundleFetch(),
+      importBundle: async () => ({
+        default: {
+          activate(host: PluginClientHostApi) {
+            markStarted?.()
+            return new Promise<void>((_, reject) => {
+              fail = (error) => {
+                // Registered after the deactivate's own unregister ran; the
+                // failing attempt is the only lane that can ever clear it.
+                host.registerPanel('git', () => {})
+                reject(error)
+              }
+            })
+          },
+        },
+      }),
+    })
+    const pending = loader.activate({ id: 'p', version: '1' })
+    await started
+    await loader.deactivate('p')
+    fail?.(new Error('boom'))
+    await expect(pending).rejects.toThrow('boom')
+    expect(loader.isActive('p')).toBe(false)
+    expect(pluginPanelRegistry.get('p', 'git')).toBeNull()
+  })
 })
