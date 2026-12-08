@@ -483,7 +483,10 @@
    clicks pass through the stack's own empty area to the transcript beneath;
    each child re-enables pointer-events. */
 .chat-top-stack {
-  top: 8px;
+  /* Below the floating panel header (its live height is published by
+     ChatPanel as --chat-header-h), so the recap/pinned cards never sit
+     under the opaque title row. */
+  top: calc(var(--chat-header-h, 0px) + 8px);
   left: var(--chat-reading-inset);
   right: var(--chat-reading-inset);
   max-height: 45%;

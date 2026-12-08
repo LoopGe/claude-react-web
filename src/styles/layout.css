@@ -686,15 +686,14 @@ body.resizing-col .app {
 }
 
 /* One chat column. The gap between columns is faked via grid-gap + bg, so
-   each panel is opaque on top of the divider. Focused panel gets a subtle
-   accent border on the top. */
+   each panel is opaque on top of the divider. No top focus line: the header
+   sits flush against the panel's top edge. */
 .chat-panel {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--bg);
-  border-top: 2px solid transparent;
   overflow: hidden;
   /* Establish the containing block for this panel's SideChatDrawer
      (position:absolute; right:0). Without this, the drawer's containing
@@ -716,7 +715,6 @@ body.resizing-col .app {
   --msg-user-pre-bg: color-mix(in srgb, var(--bg) 80%, var(--accent));
   --msg-user-pre-border: color-mix(in srgb, var(--accent) 25%, transparent);
 }
-.chat-panel.focused { border-top-color: var(--accent); }
 /* Two-row panel header. Row 1 is the strong signal (status dot,
    title, chips, close). Row 2 is muted supplementary metadata (cwd,
    message count, working label). An error band slots in between them
@@ -724,24 +722,47 @@ body.resizing-col .app {
 .chat-panel-header {
   display: flex;
   flex-direction: column;
-  /* Theme base tint: a faint wash of the session's --accent over the
-     neutral elevation surface, so each panel's header carries its theme
-     colour without going per-mode. Composes with the theme/skin's
-     --bg-elev automatically. */
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg-elev));
-  border-bottom: 1px solid var(--border);
+  /* KiroCrew-style title overlay: the header floats over the transcript and
+     the ::after fade dissolves content under its bottom edge. The fill is
+     the panel surface itself, so there is no visible bar — the fade is what
+     makes the transparency read. Inset right by the overlay-scrollbar
+     column so the thumb stays visible/grabbable at the top. */
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: var(--size-6px);
+  /* Below the panel-level overlays: top stack (4) < git (5) < settings (6)
+     < permission (7) — a pending prompt must never be hidden. */
+  z-index: 3;
+  background: var(--bg);
   font-size: var(--fs-sm);
   /* The whole header is the drag handle for panel swaps. */
   cursor: grab;
   user-select: none;
   min-width: 0;
 }
+/* The header's soft bottom edge: content scrolling up dissolves into the
+   header instead of clipping against a hard line. */
+.chat-panel-header::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 24px;
+  background: linear-gradient(to bottom, var(--bg), transparent);
+  pointer-events: none;
+}
 .chat-panel-header:active { cursor: grabbing; }
 .chat-panel-header-row1 {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-2-5);
+  /* KiroCrew's title band (pt-9px / pb-2 + a 20px title line ≈ 37px): our
+     title's line box is shorter, so 10px top/bottom lands the same band
+     height. The taller row gives the floating title its presence instead
+     of reading as a hairline strip. */
+  padding: var(--space-2-5) var(--space-2-5);
   min-width: 0;
 }
 .chat-panel-header-row2 {
@@ -760,6 +781,9 @@ body.resizing-col .app {
   display: none;
 }
 .chat-panel-title {
+  /* KiroCrew's title size (text-sm = 14px); the header's base stays at
+     --fs-sm so the chips around it keep their own scale. */
+  font-size: var(--fs-md);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2149,8 +2173,5 @@ body.resizing-col .app {
   }
   body.has-bg .main-body {
     background: transparent;
-  }
-  body.has-bg .chat-panel-header {
-    background-color: color-mix(in srgb, var(--accent) 6%, transparent);
   }
 }

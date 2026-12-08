@@ -216,20 +216,24 @@ describe('status ink contrast', () => {
 
   // The mode badges are accent washes with a per-mode ink rather than a plate,
   // so their ink's backdrop is a two-level composite (the badge wash over the
-  // header's own wash) that only these declarations describe. Asserting it here
-  // is what keeps a retuned wash or a new mode from shipping unreadable copy.
+  // composer card's translucent fill) that only these declarations describe.
+  // Asserting it here is what keeps a retuned wash or a new mode from shipping
+  // unreadable copy. The badge lives in the composer toolbar, so the flat
+  // --bg-elev base below is the card's fill at full strength, not the panel
+  // header (which is transparent now).
   it('keeps the chat mode badge readable on its wash in every context', () => {
     const layout = readCss('layout.css')
+    const chat = readCss('chat.css')
     const badgeWashMatch = layout.match(
       /\.chat-panel-mode-badge \{[^}]*background: color-mix\(in srgb, var\(--accent\) (\d+)%/,
     )
-    const headerWashMatch = layout.match(
-      /\.chat-panel-header \{[^}]*background: color-mix\(in srgb, var\(--accent\) (\d+)%/,
+    const composerFillMatch = chat.match(
+      /\.composer-card \{[^}]*background: color-mix\(in srgb, var\(--bg-elev\) (\d+)%, transparent\)/,
     )
     expect(badgeWashMatch, 'the badge wash declaration moved or was reshaped').not.toBeNull()
-    expect(headerWashMatch, 'the header wash declaration moved or was reshaped').not.toBeNull()
+    expect(composerFillMatch, 'the composer card fill declaration moved or was reshaped').not.toBeNull()
     const badgeWash = Number(badgeWashMatch![1])
-    const headerWash = Number(headerWashMatch![1])
+    const composerFill = Number(composerFillMatch![1])
     const MODES: Array<[string, string]> = [
       ['default', '--fg'],
       ['bypassPermissions', '--danger-text'],
@@ -272,11 +276,14 @@ describe('status ink contrast', () => {
       )
       for (const sel of contexts) {
         const accent = effectiveToken(blocks, sel, '--accent')
-        const base = effectiveToken(blocks, sel, '--bg-elev')
+        const base = effectiveToken(blocks, sel, '--bg')
+        const elev = effectiveToken(blocks, sel, '--bg-elev')
         const inkValue = effectiveToken(blocks, sel, ink)
-        if (!accent || !base || !inkValue) continue
-        const header = mixHex(accent, base, headerWash / 100)
-        const badge = mixHex(accent, header, badgeWash / 100)
+        if (!accent || !base || !elev || !inkValue) continue
+        // The composer card is a translucent bg-elev fill over the panel's
+        // --bg; the badge wash then layers on the card.
+        const card = mixHex(elev, base, composerFill / 100)
+        const badge = mixHex(accent, card, badgeWash / 100)
         const ratio = contrast(inkValue, badge)
         expect(
           ratio,

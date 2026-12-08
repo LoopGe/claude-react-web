@@ -452,10 +452,9 @@ export const ChatPanel = memo(function ChatPanel({
   // draggable NODE is the whole panel: dnd-kit aligns the drag ghost and
   // measures the drop animation's target from this node's rect, and the
   // ghost content is a whole-panel clone — anchoring the node to the HEADER
-  // (the old wiring) made the clone render at the header's rect, displacing
-  // the ghost downward by the panel's 2px top border for the entire drag: a
-  // pop at lift and a matching few-px snap at the drop handoff. The header
-  // stays the drag HANDLE via setActivatorNodeRef (activator event /
+  // (the old wiring) made the clone render at the header's rect instead of
+  // the panel's: a pop at lift and a matching snap at the drop handoff. The
+  // header stays the drag HANDLE via setActivatorNodeRef (activator event /
   // constraints). An inline arrow here would instead detach/reattach both
   // node refs on EVERY render of this heaviest component — transiently
   // nulling them mid-commit, drag included — so the combined callback is
@@ -464,6 +463,33 @@ export const ChatPanel = memo(function ChatPanel({
     panelDrop.setNodeRef(el)
     panelDrag.setNodeRef(el)
   }, [panelDrop.setNodeRef, panelDrag.setNodeRef])
+  // The header floats over the transcript as an absolute title overlay, so
+  // its live height is published on the panel as --chat-header-h for two
+  // consumers: the Virtuoso top spacer (.virtuoso-top-spacer) and the top
+  // overlay stack's offset. ResizeObserver rather than a one-shot measure —
+  // row 2 (git chips) and plugin-contributed header chips mount later and
+  // change the height.
+  const headerRef = useRef<HTMLDivElement>(null)
+  const headerNodeRef = useCallback((el: HTMLDivElement | null) => {
+    headerRef.current = el
+    panelDrag.setActivatorNodeRef(el)
+  }, [panelDrag.setActivatorNodeRef])
+  useLayoutEffect(() => {
+    const header = headerRef.current
+    const panel = header?.parentElement
+    if (!header || !panel) return
+    const sync = () => {
+      // offsetHeight, not getBoundingClientRect: the panel-enter animation
+      // scales the panel while the effect first runs, and a transformed
+      // rect reads ~2% short.
+      panel.style.setProperty('--chat-header-h', `${header.offsetHeight}px`)
+    }
+    sync()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(sync)
+    ro.observe(header)
+    return () => ro.disconnect()
+  }, [])
   // A pickup within the panel-enter window (open → grab fast) must cancel
   // the entrance animation: its keyframes own `opacity` (fill both) and would
   // override the source-dim until they end — the drag would read as two full
@@ -1124,7 +1150,7 @@ export const ChatPanel = memo(function ChatPanel({
         </div>
       )}
       <div
-        ref={panelDrag.setActivatorNodeRef}
+        ref={headerNodeRef}
         className="chat-panel-header"
         // The header is the drag handle for panel swaps — the body stays
         // non-draggable so textarea text selection and scrolling work.

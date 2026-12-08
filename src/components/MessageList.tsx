@@ -1788,6 +1788,10 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
     // component (identity-stable), so this memo re-creating the object never
     // remounts items.
     components.Item = MeasuredItem as Components<VirtuosoItem>['Item']
+    // The panel header floats over the scroller, so the list starts with a
+    // spacer of its live height (published by ChatPanel as --chat-header-h;
+    // the CSS collapses it to 0 outside a panel).
+    components.Header = () => <div className="virtuoso-top-spacer" aria-hidden />
     if (bottomStackHeight > 0) {
       components.Footer = () => (
         <BottomOverlaySpacer height={bottomStackHeight} />

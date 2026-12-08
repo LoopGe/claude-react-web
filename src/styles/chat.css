@@ -486,6 +486,16 @@
   pointer-events: none;
   background: transparent;
 }
+/* Top spacer: the panel header floats over the transcript (absolute), so
+   the first row needs the header's live height to clear it. ChatPanel
+   publishes --chat-header-h; outside a panel the var is unset and the
+   spacer collapses to 0. */
+.virtuoso-top-spacer {
+  flex: 0 0 auto;
+  height: var(--chat-header-h, 0px);
+  pointer-events: none;
+  background: transparent;
+}
 /* Empty state ?shown when there are zero messages. Needs explicit
    centering since .chat-messages is no longer a flex container. */
 .chat-messages-empty {
