@@ -571,6 +571,64 @@ export const ChatPanel = memo(function ChatPanel({
   const [projectOpen, setProjectOpen] = useState(false)
   const projectChipRef = useRef<HTMLButtonElement | null>(null)
 
+  // ── Inline title rename (double-click the header title) ──────────
+  // The title span itself becomes contentEditable — no field chrome, the
+  // text stays exactly where it was. Same commit contract as the sidebar
+  // card's inline editor and SettingsPanel's title field: Enter / blur
+  // commits, Escape cancels. Escape arms the skip flag before blurring, so
+  // the blur→commit path cannot send the text it was meant to discard.
+  const [titleEditing, setTitleEditing] = useState(false)
+  const titleInputRef = useRef<HTMLSpanElement>(null)
+  const titleDraftRef = useRef('')
+  const skipTitleCommitRef = useRef(false)
+  useEffect(() => {
+    if (!titleEditing) return
+    const el = titleInputRef.current
+    if (!el) return
+    el.textContent = titleDraftRef.current
+    el.focus()
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(range)
+  }, [titleEditing])
+  // A slot swap reuses this component with another session; never carry an
+  // open editor across sessions.
+  useEffect(() => {
+    setTitleEditing(false)
+  }, [session.id])
+  const startTitleEdit = useCallback(() => {
+    skipTitleCommitRef.current = false
+    titleDraftRef.current = session.title ?? ''
+    setTitleEditing(true)
+  }, [session.title])
+  const commitTitleEdit = useCallback(() => {
+    setTitleEditing(false)
+    if (skipTitleCommitRef.current) {
+      skipTitleCommitRef.current = false
+      return
+    }
+    // contentEditable can end up with block children (pasted/newline text);
+    // fold the runs back into the single-line title the API expects.
+    const next = (titleInputRef.current?.textContent ?? '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\u00a0/g, ' ')
+      .trim()
+    if (next === (session.title ?? '').trim()) return
+    void api
+      .patch<{ session: SessionInfo }>(`/sessions/${session.id}`, { title: next })
+      .then((r) => onSessionUpdate(r.session))
+      .catch((err) => {
+        toast.error(tRuntime('app.renameSessionFailed', { message: (err as Error).message }))
+      })
+  }, [session.id, session.title, onSessionUpdate, toast, tRuntime])
+  const cancelTitleEdit = useCallback(() => {
+    skipTitleCommitRef.current = true
+    titleInputRef.current?.blur()
+    setTitleEditing(false)
+  }, [])
+
   // Agent-driven worktree isolation state, folded from EnterWorktree /
   // ExitWorktree in this session's transcript, reconciled against the git
   // fact (what worktrees actually exist + their lock state).
@@ -1215,18 +1273,63 @@ export const ChatPanel = memo(function ChatPanel({
             />
           </HoverHint>
         )}
-        <HoverHint
-          // Full session title first: the header truncates long titles, so
-          // hover is the only way to read the whole name. The cwd follows.
-          label={
-            sessionTitleOrFallback(session)
-            + (session.cwd ? ` · ${session.cwd}` : '')
-          }
-          side="bottom"
-          align="start"
-        >
-          <span className="chat-panel-title">{sessionTitleOrFallback(session)}</span>
-        </HoverHint>
+        {titleEditing ? (
+          <span
+            ref={titleInputRef}
+            className="chat-panel-title chat-panel-title-input"
+            contentEditable
+            suppressContentEditableWarning
+            role="textbox"
+            aria-label={tNav('shell.renameTitle')}
+            data-placeholder={tNav('shell.renamePlaceholder')}
+            spellCheck={false}
+            onBlur={commitTitleEdit}
+            onKeyDown={(e) => {
+              // The header is inside the panel and App's global Esc chain
+              // reads keys with allowInInput — stop every key here, or
+              // typing a title would reach those handlers.
+              e.stopPropagation()
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                // Blur is the one commit path; entering it twice (keydown +
+                // blur) would double-PATCH.
+                titleInputRef.current?.blur()
+              } else if (e.key === 'Escape') {
+                e.preventDefault()
+                cancelTitleEdit()
+              }
+            }}
+            // The header is the panel's drag handle. Without these the
+            // pointer sensor would grab the panel as soon as a drag inside
+            // the title passes its 5px threshold.
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          />
+        ) : (
+          <HoverHint
+            // Full session title first: the header truncates long titles, so
+            // hover is the only way to read the whole name. The cwd follows.
+            label={
+              sessionTitleOrFallback(session)
+              + (session.cwd ? ` · ${session.cwd}` : '')
+            }
+            side="bottom"
+            align="start"
+          >
+            <span
+              className="chat-panel-title"
+              onDoubleClick={(e) => {
+                e.stopPropagation()
+                startTitleEdit()
+              }}
+            >
+              {sessionTitleOrFallback(session)}
+            </span>
+          </HoverHint>
+        )}
         {/* Wide viewports: show / hide the side panel, at the row's right end. */}
         <SidePanelToggle sessionId={session.id} />
         <AnimatePresence>

@@ -764,6 +764,9 @@ body.resizing-col .app {
      of reading as a hairline strip. */
   padding: var(--space-2-5) var(--space-2-5);
   min-width: 0;
+  /* Containing block for the absolutely placed unread dot and the title's
+     panel-center offset. */
+  position: relative;
 }
 .chat-panel-header-row2 {
   display: flex;
@@ -790,6 +793,24 @@ body.resizing-col .app {
   white-space: nowrap;
   min-width: 0;
   flex-shrink: 1;
+  /* Strict panel-center centering. The title stays in flow (row height and
+     flex shrink unchanged); relative positioning shifts its static
+     content-edge position by 50% of the row's content box — the row's own
+     center — and translateX(-50%) centers the box on that point. Unlike
+     absolute centering this keeps the row's height even when the side-panel
+     toggle is absent. The header is inset 6px on the right for the scrollbar
+     column, so +half of it lands on the PANEL's geometric center. */
+  position: relative;
+  left: calc(50% + 0.5 * var(--size-6px));
+  transform: translateX(-50%);
+}
+/* The unread dot is out of flow so its appearance never shifts the centered
+   title; it keeps its visual slot at the row's leading edge. */
+.chat-panel-header-row1 > .chat-panel-unread {
+  position: absolute;
+  left: var(--space-2-5);
+  top: 50%;
+  transform: translateY(-50%);
 }
 /* The title span is the row-1 flex item now that its hover lives in a
    portalled HoverHint (no `.tt-wrap` wrapper). Its own rule above carries
@@ -797,6 +818,27 @@ body.resizing-col .app {
    the shrink while every other chip keeps its min-content floor. */
 /* (The old click-to-regenerate title affordance — .clickable / .regenerating /
    .chat-panel-title-spinner — went away with the AI auto-title feature.) */
+/* Inline title editor, opened by double-clicking the title. The title span
+   itself becomes contentEditable: no field chrome, same position, same type.
+   The header is a drag handle with user-select:none, so the span opts back
+   into text selection and its own cursor. */
+.chat-panel-title-input {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  caret-color: var(--accent);
+  user-select: text;
+  cursor: text;
+  outline: none;
+  /* Keep a caret / click target when the user clears the title. */
+  min-width: 1ch;
+}
+.chat-panel-title-input:empty::before {
+  content: attr(data-placeholder);
+  color: var(--fg-muted);
+}
 
 /* Unread dot on a non-focused open panel's header. Leads row 1 — an 8px
    accent dot with a bg ring. (The sidebar card shows its own unread in the
