@@ -131,6 +131,14 @@ export function sessionStats(session: SessionInfo): SessionStats {
   }
 }
 
+/** Unique changed files across the three buckets. A file with both staged and
+ *  unstaged changes appears in two buckets but is ONE changed file; every
+ *  "N files" count must agree on that (the Git page's change LISTS still show
+ *  the two diffs separately). */
+export function changedFileCount(status: GitStatus): number {
+  return new Set([...status.staged, ...status.unstaged, ...status.untracked].map((file) => file.path)).size
+}
+
 export interface WorkingTreeSection {
   kind: 'unstaged' | 'staged' | 'untracked'
   /** Files to render (already capped). */

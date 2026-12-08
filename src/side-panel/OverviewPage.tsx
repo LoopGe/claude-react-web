@@ -15,7 +15,7 @@ import { resolveAbsolutePath } from '../utils/paths'
 import { formatElapsed, formatRelativeFromMsLocalized } from '../utils/format'
 import { contextUsageStats } from '../utils/context-usage'
 import { useLocale, useT } from '../i18n/useT'
-import { lastResultUuid, mentionedPaths, runningItems, sessionStats, workingTreeSections, type RunningItem } from './overview-data'
+import { lastResultUuid, mentionedPaths, runningItems, sessionStats, workingTreeSections, changedFileCount, type RunningItem } from './overview-data'
 import { IconCheck, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
 import type { Todo } from '../components/TodoChecklist'
 
@@ -86,9 +86,7 @@ function SessionCard({ session }: { session: SessionInfo }) {
 function EnvironmentCard({ session, git }: { session: SessionInfo; git: UseGitStatusReturn }) {
   const t = useT('chat')
   const status = git.data
-  const changed = status?.isRepo
-    ? new Set([...status.staged, ...status.unstaged, ...status.untracked].map((f) => f.path)).size
-    : 0
+  const changed = status?.isRepo ? changedFileCount(status) : 0
   const branch = status?.isRepo
     ? (status.branch ?? (status.detached ? t('sidePanel.detachedHead') : '—'))
     : null
@@ -150,7 +148,7 @@ function WorkingTreeCard({ session, git }: { session: SessionInfo; git: UseGitSt
   const openResource = useOptionalOpenResource()
   const status = git.data
   if (!status || status.isRepo !== true) return null
-  const total = status.staged.length + status.unstaged.length + status.untracked.length
+  const total = changedFileCount(status)
   if (total === 0) return null
   const sections = workingTreeSections(status, WORKING_TREE_ROWS)
   const visible = sections.reduce((sum, section) => sum + section.files.length, 0)
@@ -211,7 +209,6 @@ function WorkingTreeCard({ session, git }: { session: SessionInfo; git: UseGitSt
     </Card>
   )
 }
-
 
 function ContextCard({ sessionId }: { sessionId: string }) {
   const t = useT('chat')

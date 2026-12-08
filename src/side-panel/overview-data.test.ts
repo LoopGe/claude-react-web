@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lastResultUuid, mentionedPaths, runningItems, sessionStats, workingTreeSections } from './overview-data'
+import { lastResultUuid, mentionedPaths, runningItems, sessionStats, workingTreeSections, changedFileCount } from './overview-data'
 import type { SdkMessage, SessionInfo } from '../types'
 import type { GitFileEntry, GitStatus } from '../../shared/git-types'
 import type { TaskRecordUi } from '../../shared/tasks'
@@ -121,7 +121,7 @@ describe('sessionStats', () => {
   })
 })
 
-describe('workingTreeSections', () => {
+describe('working tree helpers', () => {
   const file = (path: string, over: Partial<GitFileEntry> = {}): GitFileEntry =>
     ({ path, status: 'M', staged: false, unstaged: true, ...over }) as GitFileEntry
   const status = (over: Partial<GitStatus>): GitStatus =>
@@ -160,5 +160,15 @@ describe('workingTreeSections', () => {
   it('returns no sections for a clean tree or a zero cap', () => {
     expect(workingTreeSections(status({}), 6)).toEqual([])
     expect(workingTreeSections(status({ unstaged: [file('u1')] }), 0)).toEqual([])
+  })
+
+  it('counts a partially staged file once in the changed-file total', () => {
+    const partiallyStaged = status({
+      staged: [file('both.ts', { staged: true })],
+      unstaged: [file('both.ts'), file('only-unstaged.ts')],
+      untracked: [file('new.ts', { status: '?', staged: false })],
+    })
+    // Both buckets list both.ts, but it is one changed file.
+    expect(changedFileCount(partiallyStaged)).toBe(3)
   })
 })
