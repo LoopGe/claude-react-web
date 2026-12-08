@@ -1,19 +1,17 @@
 // Side-panel overview: cards that summarize the shown session. Each card is a
 // second view of data the Chat already has; nothing here is a new source.
 
-import { useSyncExternalStore, useCallback, useMemo } from 'react'
+import { useMemo } from 'react'
 import type { SessionInfo } from '../types'
 import { useGitStatus } from '../hooks/useGitStatus'
 import { useTaskList } from '../hooks/useTaskList'
 import { useTurnChanges } from '../hooks/useTurnChanges'
-import { useResourcePaneStore, useOptionalOpenResource } from '../resources/context'
+import { useOptionalOpenResource } from '../resources/context'
 import { useSessionField } from '../session-store/selectors'
 import { extractTodos } from '../components/TodoChecklist'
 import { fileResource, subagentResource, taskResource } from '../../shared/resource-address'
 import { resolveAbsolutePath } from '../utils/paths'
 import { lastResultUuid, mentionedPaths, runningItems, type RunningItem } from './overview-data'
-import { TabGlyph } from '../resources/ResourceModal'
-import { resourceTabLabels } from '../resources/tab-labels'
 import { IconCheck, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
 import type { Todo } from '../components/TodoChecklist'
 
@@ -74,32 +72,6 @@ function EnvironmentCard({ session }: { session: SessionInfo }) {
           </>
         )}
       </dl>
-    </Card>
-  )
-}
-
-function OpenResourcesCard({ sessionId }: { sessionId: string }) {
-  const store = useResourcePaneStore()
-  const getSnapshot = useCallback(() => store.getState(sessionId), [store, sessionId])
-  const state = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot)
-  const tabs = state.tabs.filter((tab) => tab.kind !== 'page')
-  const labels = resourceTabLabels(tabs)
-  return (
-    <Card title="Open previews" aside={tabs.length > 0 ? String(tabs.length) : undefined} count>
-      {tabs.length === 0 ? (
-        <p className="side-card-empty">Files, diffs and agents you open from the chat appear here.</p>
-      ) : (
-        <ul className="side-list">
-          {tabs.map((tab, index) => (
-            <li key={tab.id}>
-              <button type="button" className="side-list-row" onClick={() => store.focus(sessionId, tab.id)}>
-                <TabGlyph address={tab.address} />
-                <span className="side-list-text">{labels[index]}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
     </Card>
   )
 }
@@ -276,7 +248,6 @@ export function OverviewPage({ session }: { session: SessionInfo }) {
       <RunningCard sessionId={session.id} />
       <LastTurnCard session={session} />
       <MentionsCard session={session} />
-      <OpenResourcesCard sessionId={session.id} />
     </div>
   )
 }
