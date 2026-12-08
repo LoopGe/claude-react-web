@@ -25,6 +25,7 @@ import { en as settingsEn, type SettingsKey } from './en/settings'
 import { en as settingsPanelEn, type SettingsPanelKey } from './en/settingsPanel'
 import { en as setupEn, type SetupKey } from './en/setup'
 import { en as statusEn, type StatusKey } from './en/status'
+import { en as resourcesEn, type ResourcesKey } from './en/resources'
 import { en as structuredEn, type StructuredKey } from './en/structured'
 import { en as runtimeEn, type RuntimeKey } from './en/runtime'
 import { en as tasksEn, type TasksKey } from './en/tasks'
@@ -43,6 +44,7 @@ import { zh as settingsZh } from './zh/settings'
 import { zh as settingsPanelZh } from './zh/settingsPanel'
 import { zh as setupZh } from './zh/setup'
 import { zh as statusZh } from './zh/status'
+import { zh as resourcesZh } from './zh/resources'
 import { zh as structuredZh } from './zh/structured'
 import { zh as runtimeZh } from './zh/runtime'
 import { zh as tasksZh } from './zh/tasks'
@@ -68,6 +70,7 @@ export interface NamespaceKeys {
   tasks: TasksKey
   files: FilesKey
   structured: StructuredKey
+  resources: ResourcesKey
 }
 
 export type Namespace = keyof NamespaceKeys
@@ -92,6 +95,7 @@ export const DICTIONARIES: LocaleDictionaries = {
     tasks: tasksEn,
     files: filesEn,
     structured: structuredEn,
+    resources: resourcesEn,
   },
   zh: {
     common: commonZh,
@@ -112,5 +116,6 @@ export const DICTIONARIES: LocaleDictionaries = {
     tasks: tasksZh,
     files: filesZh,
     structured: structuredZh,
+    resources: resourcesZh,
   },
 }

@@ -14,6 +14,7 @@ import { motionSuppressed } from '../../utils/reduced-motion'
 import { revealDurationMs } from '../../utils/reveal-duration'
 import { AnimatedCollapse } from '../AnimatedCollapse'
 import { useTurnChangesContext } from './turn-changes-context'
+import { useT } from '../../i18n/useT'
 
 /** Rows shown before the fold. */
 const COLLAPSED_ROWS = 4
@@ -42,12 +43,13 @@ function FileRow({ file, index, onOpen }: {
   index: number
   onOpen: (index: number) => void
 }) {
+  const t = useT('transcript')
   return (
     <li>
       <button
         type="button"
         className="turn-changes-row"
-        aria-label={`View changes to ${file.display}`}
+        aria-label={t('turnChanges.viewFile', { file: file.display })}
         onClick={() => { onOpen(index) }}
       >
         <span className="turn-changes-path">{file.display}</span>
@@ -65,6 +67,7 @@ function FileRow({ file, index, onOpen }: {
  *   the host row mounted), or null while the summary is unknown or empty.
  */
 export function TurnChangesCard({ sessionId, resultUuid }: { sessionId?: string; resultUuid: string }) {
+  const t = useT('transcript')
   const { loading, summary } = useTurnChanges(sessionId, resultUuid)
   const { openTurnReview } = useTurnChangesContext()
   const [expanded, setExpanded] = useState(false)
@@ -124,13 +127,17 @@ export function TurnChangesCard({ sessionId, resultUuid }: { sessionId?: string;
       <button
         type="button"
         className="turn-changes-header"
-        aria-label={single === undefined ? 'View this turn’s changes' : `View changes to ${single.display}`}
+        aria-label={single === undefined
+          ? t('turnChanges.viewTurn')
+          : t('turnChanges.viewFile', { file: single.display })}
         onClick={() => { openTurnReview(resultUuid, 0) }}
       >
         <span className="turn-changes-tile" aria-hidden="true">±</span>
         <span className="turn-changes-titles">
           <span className="turn-changes-title">
-            {single === undefined ? `Edited ${summary.total} files` : `Edited ${basename(single.display)}`}
+            {single === undefined
+              ? t('turnChanges.editedFiles', { count: summary.total })
+              : t('turnChanges.editedFile', { name: basename(single.display) })}
           </span>
           <span className="turn-changes-stat">
             {single === undefined
@@ -201,7 +208,9 @@ export function TurnChangesCard({ sessionId, resultUuid }: { sessionId?: string;
             setExpanded((value) => !value)
           }}
         >
-          {expanded ? 'Show fewer' : `Show all ${summary.files.length}`}
+          {expanded
+            ? t('turnChanges.showFewer')
+            : t('turnChanges.showAll', { count: summary.files.length })}
         </button>
       )}
     </div>

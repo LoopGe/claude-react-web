@@ -58,6 +58,7 @@ import { measureResourceModalBodyHeight } from './resource-modal-measure'
 import type { ResourcePaneStore } from './tab-store'
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { resourceTabLabels } from './tab-labels'
+import { useT } from '../i18n/useT'
 
 type ResourceModalProps = {
   sessionId: string
@@ -84,6 +85,7 @@ function ResourceModalHost({
   /** False while the hosting Chat panel is hidden (keep-alive cache / switch). */
   visible: boolean
 }) {
+  const t = useT('resources')
   const store = useResourcePaneStore()
   const toast = useToast()
   const [browserPendingPaths, setBrowserPendingPaths] = useState<string[]>([])
@@ -123,7 +125,10 @@ function ResourceModalHost({
     api
       .post('/open-path', { path, target: 'browser' })
       .catch((error: unknown) => {
-        toast.error(`Couldn't open in system browser: ${formatError(error)}`, apiErrorToastOpts(error))
+        toast.error(
+          t('modal.openBrowserFailed', { error: formatError(error) }),
+          apiErrorToastOpts(error),
+        )
       })
       .finally(() => setBrowserPendingPaths((paths) => paths.filter((pendingPath) => pendingPath !== path)))
   }
@@ -145,7 +150,7 @@ function ResourceModalHost({
         open={open}
         onClose={close}
         variant="modal"
-        ariaLabel="Resource preview"
+        ariaLabel={t('modal.aria')}
         cardClassName="resource-modal"
         cardStyle={{ width: 760, maxWidth: '92vw' }}
         // Portal to <body>: the entry point is a per-panel overlay whose
@@ -210,6 +215,7 @@ function ResourceModalSurface({
   onOpenInBrowser: (path: string) => void
   onClose: () => void
 }) {
+  const t = useT('resources')
   const tablistRef = useRef<HTMLDivElement>(null)
   const baseId = useId()
   const panelId = `${baseId}-panel`
@@ -285,7 +291,7 @@ function ResourceModalSurface({
         <div
           className="resource-tabs"
           role="tablist"
-          aria-label="Open resources"
+          aria-label={t('modal.openResources')}
           ref={tablistRef}
           onKeyDown={handleTablistKeyDown}
         >
@@ -316,7 +322,7 @@ function ResourceModalSurface({
                 <button
                   type="button"
                   className="resource-tab-close"
-                  aria-label={`Close ${title}`}
+                  aria-label={t('modal.closeTab', { label: title })}
                   onClick={() => closeTab(tab.id)}
                 >
                   <IconX size={11} />
@@ -337,13 +343,13 @@ function ResourceModalSurface({
             className="btn btn-icon-sm"
             href={`/api/uploads/${encodeURIComponent(upload.id)}/content?download=1`}
             download={upload.name}
-            aria-label="Download file"
-            title="Download file"
+            aria-label={t('modal.download')}
+            title={t('modal.download')}
           >
             <IconDownload />
           </a>
         )}
-        <button type="button" className="btn btn-icon-sm" aria-label="Close" onClick={onClose}>
+        <button type="button" className="btn btn-icon-sm" aria-label={t('action.close')} onClick={onClose}>
           <IconX />
         </button>
       </div>
@@ -383,6 +389,7 @@ export function OpenInSystemBrowserButton({
   pending: boolean
   onOpen: (path: string) => void
 }) {
+  const t = useT('resources')
   const local = useOpenPathCapability()
   if (local !== true) return null
 
@@ -390,8 +397,8 @@ export function OpenInSystemBrowserButton({
     <button
       type="button"
       className="btn btn-icon-sm"
-      aria-label="Open in system browser"
-      title="Open in system browser"
+      aria-label={t('modal.openInBrowser')}
+      title={t('modal.openInBrowser')}
       disabled={pending}
       onClick={() => onOpen(path)}
     >
@@ -411,6 +418,7 @@ export function ResourceBody({
   revision: number
   cwd?: string
 }) {
+  const t = useT('resources')
   switch (tab.kind) {
     case 'file':
       return <FileResourceBody address={tab.address} params={params} revision={revision} />
@@ -429,7 +437,7 @@ export function ResourceBody({
     case 'upload':
       return <ResourceUploadBody key={tab.address} address={tab.address} />
     default:
-      return <div className="hint">Nothing can open this address.</div>
+      return <div className="hint">{t('modal.invalidAddress')}</div>
   }
 }
 

@@ -11,6 +11,7 @@ import { SNAPSHOT_PATCH_TRUNCATION_MARKER } from '../../shared/snapshot-diff'
 import { DiffView } from '../components/DiffView'
 import { useResourceRegistry } from './context'
 import { useResource } from './useResource'
+import { useT } from '../i18n/useT'
 
 export function ResourceSnapshotDiffBody({
   address,
@@ -21,6 +22,7 @@ export function ResourceSnapshotDiffBody({
   params?: ResourceParams
   revision: number
 }) {
+  const t = useT('resources')
   const snapshot = useResource<SnapshotDiffValue>(address)
   const registry = useResourceRegistry()
   const [selected, setSelected] = useState<string | null>(null)
@@ -52,31 +54,31 @@ export function ResourceSnapshotDiffBody({
     : null
   const error =
     snapshot.status === 'failed'
-      ? (snapshot.failure?.message ?? 'Failed to load the snapshot diff.')
+      ? (snapshot.failure?.message ?? t('snapshot.loadFailed'))
       : null
   const loading = snapshot.status === 'loading' && !snapshot.value
 
   return (
     <div className="resource-snapshot-body">
       <div className="resource-snapshot-header">
-        <span className="resource-snapshot-title">Changes since this message</span>
+        <span className="resource-snapshot-title">{t('snapshot.title')}</span>
         <button
           type="button"
           className="btn"
-          aria-label="Refresh snapshot diff"
+          aria-label={t('snapshot.refreshAria')}
           onClick={() => registry.refresh(address)}
         >
-          Refresh
+          {t('snapshot.refresh')}
         </button>
       </div>
-      {loading && <div className="hint">Loading changes…</div>}
+      {loading && <div className="hint">{t('snapshot.loading')}</div>}
       {error && <div className="field-error">{error}</div>}
       {!loading && !error && files.length === 0 && (
-        <div className="hint">No file changes at this anchor.</div>
+        <div className="hint">{t('snapshot.empty')}</div>
       )}
       {files.length > 0 && (
         <div className="resource-snapshot-layout">
-          <ul className="resource-snapshot-files" aria-label="Changed files">
+          <ul className="resource-snapshot-files" aria-label={t('snapshot.changedFiles')}>
             {files.map((file) => (
               <li key={file.file}>
                 <button
@@ -104,12 +106,12 @@ export function ResourceSnapshotDiffBody({
                 />
                 {patchTruncated && (
                   <div className="hint">
-                    Patch truncated by the server — the rewind preview omits the tail.
+                    {t('snapshot.truncated')}
                   </div>
                 )}
               </>
             ) : (
-              <div className="hint">(binary or empty change)</div>
+              <div className="hint">{t('snapshot.binary')}</div>
             )}
           </div>
         </div>

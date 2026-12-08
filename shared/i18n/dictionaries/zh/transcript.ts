@@ -434,6 +434,27 @@ export const zh = {
   'workflow.failed': '{count} 个失败',
   'workflow.noAgents': '还没有代理',
   'workflow.ungrouped': '（未分组）',
+  // ── 报告发现卡 ──
+  'findings.title': '代码审查发现',
+  'findings.count.one': '{count} 个发现',
+  'findings.count.other': '{count} 个发现',
+  'findings.empty': '此报告中没有结构化发现。',
+  'findings.verdict.confirmed': '已确认',
+  'findings.verdict.plausible': '疑似',
+  'findings.verdict.finding': '发现',
+  'findings.outcome.fixed': '已修复',
+  'findings.outcome.noChange': '无需变更',
+  'findings.outcome.skipped': '已跳过',
+  'findings.failureScenario': '失败场景',
+  'findings.level.xhigh': '极高',
+
+  // ── 回合变更卡 ──
+  'turnChanges.viewFile': '查看 {file} 的变更',
+  'turnChanges.viewTurn': '查看本回合的变更',
+  'turnChanges.editedFiles': '修改了 {count} 个文件',
+  'turnChanges.editedFile': '修改了 {name}',
+  'turnChanges.showFewer': '收起',
+  'turnChanges.showAll': '显示全部 {count}',
 
 
 } satisfies Record<TranscriptKey, string>

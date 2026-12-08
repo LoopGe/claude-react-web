@@ -14,6 +14,7 @@
 import { memo, useMemo, type ReactNode } from 'react'
 import { AnimatedDetails } from './AnimatedCollapse'
 import { IconClipboardList } from './icons/ToolIcons'
+import { useT, type TFunction } from '../i18n/useT'
 
 type Verdict = 'CONFIRMED' | 'PLAUSIBLE'
 type Outcome = 'fixed' | 'skipped' | 'no_change_needed'
@@ -82,49 +83,54 @@ function verdictClass(v: Verdict | null): string {
  *    visible, with a 'skipped' marker appended — otherwise a skipped
  *    confirmed-bug is indistinguishable from a skipped plausible-hunch.
  *  - No outcome: row + chip carry the verdict. */
-function resolveFinding(f: ParsedFinding): { rowClass: string; chips: ReactNode[] } {
+function resolveFinding(f: ParsedFinding, t: TFunction<'transcript'>): { rowClass: string; chips: ReactNode[] } {
   if (f.outcome === 'fixed') {
-    return { rowClass: 'findings-outcome-fixed', chips: [<span key="o" className="pill findings-chip findings-outcome-fixed">fixed</span>] }
+    return { rowClass: 'findings-outcome-fixed', chips: [<span key="o" className="pill findings-chip findings-outcome-fixed">{t('findings.outcome.fixed')}</span>] }
   }
   if (f.outcome === 'no_change_needed') {
-    return { rowClass: 'findings-verdict-none', chips: [<span key="o" className="pill findings-chip findings-outcome-none">no change needed</span>] }
+    return { rowClass: 'findings-verdict-none', chips: [<span key="o" className="pill findings-chip findings-outcome-none">{t('findings.outcome.noChange')}</span>] }
   }
   const vChip = (
     <span key="v" className={`pill findings-chip ${verdictClass(f.verdict)}`}>
-      {(f.verdict ?? 'finding').toLowerCase()}
+      {t(f.verdict === 'CONFIRMED'
+        ? 'findings.verdict.confirmed'
+        : f.verdict === 'PLAUSIBLE'
+          ? 'findings.verdict.plausible'
+          : 'findings.verdict.finding')}
     </span>
   )
   if (f.outcome === 'skipped') {
     return {
       rowClass: verdictClass(f.verdict),
-      chips: [vChip, <span key="s" className="pill findings-chip findings-outcome-skipped">skipped</span>],
+      chips: [vChip, <span key="s" className="pill findings-chip findings-outcome-skipped">{t('findings.outcome.skipped')}</span>],
     }
   }
   return { rowClass: verdictClass(f.verdict), chips: [vChip] }
 }
 
 export const FindingsCard = memo(function FindingsCard({ input }: Props) {
+  const t = useT('transcript')
   const levelRaw = typeof input?.level === 'string' ? input.level : ''
   // Fall back to the raw string so an unknown level (e.g. 'critical') still
   // surfaces instead of vanishing; only special-case the display label.
-  const levelLabel = levelRaw ? (levelRaw === 'xhigh' ? 'x-high' : levelRaw) : ''
+  const levelLabel = levelRaw ? (levelRaw === 'xhigh' ? t('findings.level.xhigh') : levelRaw) : ''
   const findings = useMemo(() => parseFindings(input?.findings), [input?.findings])
 
   return (
     <div className="findings-card">
       <div className="findings-card-header">
         <IconClipboardList size={14} />
-        <span className="findings-card-title">Code review findings</span>
+        <span className="findings-card-title">{t('findings.title')}</span>
         {levelLabel && <span className="pill findings-level-badge">{levelLabel}</span>}
-        <span className="findings-count">{findings.length} finding{findings.length === 1 ? '' : 's'}</span>
+        <span className="findings-count">{t.plural('findings.count', findings.length, { count: findings.length })}</span>
       </div>
 
       {findings.length === 0 ? (
-        <div className="findings-empty">No structured findings in this report.</div>
+        <div className="findings-empty">{t('findings.empty')}</div>
       ) : (
         <ol className="findings-list">
           {findings.map((f, i) => {
-            const { rowClass, chips } = resolveFinding(f)
+            const { rowClass, chips } = resolveFinding(f, t)
             const loc = f.file ? (f.line != null ? `${f.file}:${f.line}` : f.file) : ''
             return (
               <li key={i} className={`finding-row ${rowClass}`}>
@@ -137,7 +143,7 @@ export const FindingsCard = memo(function FindingsCard({ input }: Props) {
                 {f.failureScenario && (
                   <AnimatedDetails
                     className="finding-scenario-details"
-                    summary={<span className="finding-scenario-label">failure scenario</span>}
+                    summary={<span className="finding-scenario-label">{t('findings.failureScenario')}</span>}
                   >
                     <div className="finding-scenario-body">{f.failureScenario}</div>
                   </AnimatedDetails>

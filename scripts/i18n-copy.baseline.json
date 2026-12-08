@@ -1,5 +1,5 @@
 {
-  "total": 282,
+  "total": 248,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -28,7 +28,6 @@
     "components/file-preview/LazyPdfBody.tsx": 1,
     "components/file-preview/PdfZoomControls.tsx": 5,
     "components/FileGlyph.tsx": 1,
-    "components/FindingsCard.tsx": 9,
     "components/FullDiffViewer.tsx": 5,
     "components/LockedFeatureNotice.tsx": 1,
     "components/markdown-components.tsx": 3,
@@ -36,7 +35,6 @@
     "components/message-list/MessageView.tsx": 2,
     "components/message-list/tool-grouping.ts": 1,
     "components/message-list/ToolGroupCard.tsx": 1,
-    "components/message-list/TurnChangesCard.tsx": 7,
     "components/message-list/views/frame-views.tsx": 3,
     "components/message-list/views/structured-reports.tsx": 3,
     "components/message-list/WorkingBubble.tsx": 1,
@@ -67,9 +65,7 @@
     "error-capture.ts": 2,
     "hooks/useSearchablePicker.ts": 1,
     "resources/ResourceDiffBody.tsx": 3,
-    "resources/ResourceModal.tsx": 10,
     "resources/ResourcePreviewButton.tsx": 4,
-    "resources/ResourceSnapshotDiffBody.tsx": 8,
     "session-sync/useSessionStreamError.ts": 1,
     "setup-required.ts": 1
   }

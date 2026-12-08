@@ -439,6 +439,27 @@ export const en = {
   'workflow.failed': '{count} failed',
   'workflow.noAgents': 'No agents yet',
   'workflow.ungrouped': '(ungrouped)',
+  // ── Report findings card ──
+  'findings.title': 'Code review findings',
+  'findings.count.one': '{count} finding',
+  'findings.count.other': '{count} findings',
+  'findings.empty': 'No structured findings in this report.',
+  'findings.verdict.confirmed': 'confirmed',
+  'findings.verdict.plausible': 'plausible',
+  'findings.verdict.finding': 'finding',
+  'findings.outcome.fixed': 'fixed',
+  'findings.outcome.noChange': 'no change needed',
+  'findings.outcome.skipped': 'skipped',
+  'findings.failureScenario': 'failure scenario',
+  'findings.level.xhigh': 'x-high',
+
+  // ── Turn changes card ──
+  'turnChanges.viewFile': 'View changes to {file}',
+  'turnChanges.viewTurn': 'View this turn’s changes',
+  'turnChanges.editedFiles': 'Edited {count} files',
+  'turnChanges.editedFile': 'Edited {name}',
+  'turnChanges.showFewer': 'Show fewer',
+  'turnChanges.showAll': 'Show all {count}',
 
 
 } as const
