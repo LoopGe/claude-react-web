@@ -315,6 +315,12 @@ export const en = {
   'sidePanel.compactsAt': 'Compacts at',
   'sidePanel.autoCompactAt': 'Auto-compact at {tokens}',
   'sidePanel.off': 'Off',
+  'sidePanel.workingTree': 'Working tree',
+  'sidePanel.unstaged': 'Unstaged',
+  'sidePanel.staged': 'Staged',
+  'sidePanel.untracked': 'Untracked',
+  'sidePanel.viewAllInGit': 'View all {count} in Git',
+
 
 } as const
 

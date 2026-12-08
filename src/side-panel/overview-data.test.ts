@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { lastResultUuid, mentionedPaths, runningItems, sessionStats } from './overview-data'
+import { lastResultUuid, mentionedPaths, runningItems, sessionStats, workingTreeSections } from './overview-data'
 import type { SdkMessage, SessionInfo } from '../types'
+import type { GitFileEntry, GitStatus } from '../../shared/git-types'
 import type { TaskRecordUi } from '../../shared/tasks'
 import type { ActiveSubagent } from '../session-store/types'
 
@@ -117,5 +118,47 @@ describe('sessionStats', () => {
       startedAt: 1_000,
       lastActiveAt: 9_000,
     })
+  })
+})
+
+describe('workingTreeSections', () => {
+  const file = (path: string, over: Partial<GitFileEntry> = {}): GitFileEntry =>
+    ({ path, status: 'M', staged: false, unstaged: true, ...over }) as GitFileEntry
+  const status = (over: Partial<GitStatus>): GitStatus =>
+    ({
+      isRepo: true,
+      repoRoot: '/repo',
+      branch: 'main',
+      detached: false,
+      ahead: 0,
+      behind: 0,
+      upstream: null,
+      state: 'dirty',
+      linkedWorktrees: [],
+      staged: [],
+      unstaged: [],
+      untracked: [],
+      ...over,
+    }) as GitStatus
+
+  it('groups in Git order and caps the total across groups', () => {
+    const sections = workingTreeSections(
+      status({
+        unstaged: [file('u1'), file('u2'), file('u3')],
+        staged: [file('s1', { staged: true, unstaged: false }), file('s2', { staged: true, unstaged: false })],
+        untracked: [file('n1', { status: '?', staged: false })],
+      }),
+      4,
+    )
+    expect(sections.map((s) => s.kind)).toEqual(['unstaged', 'staged'])
+    expect(sections[0]!.files.map((f) => f.path)).toEqual(['u1', 'u2', 'u3'])
+    expect(sections[0]!.hidden).toBe(0)
+    expect(sections[1]!.files.map((f) => f.path)).toEqual(['s1'])
+    expect(sections[1]!.hidden).toBe(1)
+  })
+
+  it('returns no sections for a clean tree or a zero cap', () => {
+    expect(workingTreeSections(status({}), 6)).toEqual([])
+    expect(workingTreeSections(status({ unstaged: [file('u1')] }), 0)).toEqual([])
   })
 })

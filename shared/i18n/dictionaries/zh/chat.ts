@@ -281,5 +281,11 @@ export const zh = {
   'sidePanel.compactsAt': '压缩阈值',
   'sidePanel.autoCompactAt': '自动压缩于 {tokens}',
   'sidePanel.off': '关闭',
+  'sidePanel.workingTree': '工作区',
+  'sidePanel.unstaged': '未暂存',
+  'sidePanel.staged': '已暂存',
+  'sidePanel.untracked': '未跟踪',
+  'sidePanel.viewAllInGit': '在 Git 中查看全部 {count} 个',
+
 
 } satisfies Record<ChatKey, string>

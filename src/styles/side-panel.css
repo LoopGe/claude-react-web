@@ -742,6 +742,43 @@ body.resizing-col .side-panel {
   color: var(--fg-muted);
 }
 
+/* Status letters share the Git panel's palette (Last turn and Working tree). */
+.side-change-M { color: var(--warn-text); }
+.side-change-A { color: var(--ok-text); }
+.side-change-D { color: var(--danger-text); }
+.side-change-R,
+.side-change-C { color: var(--accent-text); }
+.side-change-U { color: var(--danger-text); }
+.side-change-T { color: var(--warn-text); }
+
+/* Working tree: group captions and the fold-out link. */
+.side-group-label {
+  padding: 0 var(--space-1) 2px;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.side-group + .side-group {
+  margin-top: var(--space-1);
+}
+
+.side-more {
+  display: block;
+  margin-top: var(--space-1);
+  padding: var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-more:hover {
+  text-decoration: underline;
+}
+
 /* ── Motion ─────────────────────────────────────────────────────────
    The open/close animation lives on the width transition above (the same
    mechanism as the left sidebar's grid track). Durations are the shared

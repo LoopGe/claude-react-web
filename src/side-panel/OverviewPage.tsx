@@ -3,18 +3,19 @@
 
 import { useMemo } from 'react'
 import type { SessionInfo } from '../types'
-import { useGitStatus } from '../hooks/useGitStatus'
+import type { GitFileEntry } from '../../shared/git-types'
+import { useGitStatus, type UseGitStatusReturn } from '../hooks/useGitStatus'
 import { useTaskList } from '../hooks/useTaskList'
 import { useTurnChanges } from '../hooks/useTurnChanges'
-import { useOptionalOpenResource } from '../resources/context'
+import { useOptionalOpenResource, useResourcePaneStore } from '../resources/context'
 import { useSessionField } from '../session-store/selectors'
 import { extractTodos } from '../components/TodoChecklist'
-import { fileResource, subagentResource, taskResource } from '../../shared/resource-address'
+import { diffResource, fileResource, pageResource, subagentResource, taskResource } from '../../shared/resource-address'
 import { resolveAbsolutePath } from '../utils/paths'
 import { formatElapsed, formatRelativeFromMsLocalized } from '../utils/format'
 import { contextUsageStats } from '../utils/context-usage'
 import { useLocale, useT } from '../i18n/useT'
-import { lastResultUuid, mentionedPaths, runningItems, sessionStats, type RunningItem } from './overview-data'
+import { lastResultUuid, mentionedPaths, runningItems, sessionStats, workingTreeSections, type RunningItem } from './overview-data'
 import { IconCheck, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
 import type { Todo } from '../components/TodoChecklist'
 
@@ -82,8 +83,7 @@ function SessionCard({ session }: { session: SessionInfo }) {
   )
 }
 
-function EnvironmentCard({ session }: { session: SessionInfo }) {
-  const git = useGitStatus(session.cwd, session.id, { enabled: !!session.cwd })
+function EnvironmentCard({ session, git }: { session: SessionInfo; git: UseGitStatusReturn }) {
   const status = git.data
   const changed = status?.isRepo
     ? new Set([...status.staged, ...status.unstaged, ...status.untracked].map((f) => f.path)).size
@@ -123,6 +123,88 @@ function EnvironmentCard({ session }: { session: SessionInfo }) {
 function formatTokens(n: number): string {
   return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
 }
+
+/** Files shown before the working-tree card folds the rest behind "view all". */
+const WORKING_TREE_ROWS = 6
+
+function fileCounts(file: GitFileEntry): string {
+  const parts: string[] = []
+  if (file.insertions != null && file.insertions > 0) parts.push(`+${file.insertions}`)
+  if (file.deletions != null && file.deletions > 0) parts.push(`−${file.deletions}`)
+  return parts.join(' ')
+}
+
+/** Uncommitted work, grouped like the Git page. A row opens its diff resource
+ *  (staged vs worktree basis); an untracked row opens the file itself, since
+ *  `git diff` has no comparison for it. */
+function WorkingTreeCard({ session, git }: { session: SessionInfo; git: UseGitStatusReturn }) {
+  const t = useT('chat')
+  const store = useResourcePaneStore()
+  const openResource = useOptionalOpenResource()
+  const status = git.data
+  if (!status || status.isRepo !== true) return null
+  const total = status.staged.length + status.unstaged.length + status.untracked.length
+  if (total === 0) return null
+  const sections = workingTreeSections(status, WORKING_TREE_ROWS)
+  const visible = sections.reduce((sum, section) => sum + section.files.length, 0)
+  const labels = {
+    unstaged: t('sidePanel.unstaged'),
+    staged: t('sidePanel.staged'),
+    untracked: t('sidePanel.untracked'),
+  }
+  const openEntry = (kind: 'unstaged' | 'staged' | 'untracked', file: GitFileEntry) => {
+    if (!openResource) return
+    if (kind === 'untracked') {
+      openResource(session.id, fileResource(session.id, resolveAbsolutePath(status.repoRoot, file.path)))
+      return
+    }
+    openResource(session.id, diffResource({
+      sessionId: session.id,
+      cwd: status.repoRoot,
+      path: file.path,
+      basis: { type: kind === 'staged' ? 'staged' : 'worktree' },
+    }))
+  }
+  return (
+    <Card title={t('sidePanel.workingTree')} aside={String(total)} count>
+      {sections.map((section) => (
+        <div key={section.kind} className="side-group">
+          <div className="side-group-label">{labels[section.kind]}</div>
+          <ul className="side-list">
+            {section.files.map((file) => {
+              const counts = fileCounts(file)
+              return (
+                <li key={file.path}>
+                  <button
+                    type="button"
+                    className="side-list-row"
+                    disabled={!openResource}
+                    title={file.path}
+                    onClick={() => openEntry(section.kind, file)}
+                  >
+                    <span className={`side-change side-change-${file.status}`} aria-hidden>{file.status}</span>
+                    <span className="side-list-text">{file.path}</span>
+                    {counts !== '' && <span className="side-list-num">{counts}</span>}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
+      {total > visible && (
+        <button
+          type="button"
+          className="side-more"
+          onClick={() => store.open(session.id, pageResource('git'))}
+        >
+          {t('sidePanel.viewAllInGit', { count: total })}
+        </button>
+      )}
+    </Card>
+  )
+}
+
 
 function ContextCard({ sessionId }: { sessionId: string }) {
   const t = useT('chat')
@@ -316,10 +398,14 @@ function MentionsCard({ session }: { session: SessionInfo }) {
 }
 
 export function OverviewPage({ session }: { session: SessionInfo }) {
+  // One status read feeds both the Environment rows and the working-tree card;
+  // a second useGitStatus instance would duplicate the mount fetch/listener.
+  const git = useGitStatus(session.cwd, session.id, { enabled: !!session.cwd })
   return (
     <div className="side-page side-page-overview">
       <SessionCard session={session} />
-      <EnvironmentCard session={session} />
+      <EnvironmentCard session={session} git={git} />
+      <WorkingTreeCard session={session} git={git} />
       <ContextCard sessionId={session.id} />
       <TodoCard session={session} />
       <RunningCard sessionId={session.id} />

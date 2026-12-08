@@ -3,6 +3,7 @@
 // here fetches.
 
 import type { Block, SdkMessage, SessionInfo } from '../types'
+import type { GitFileEntry, GitStatus } from '../../shared/git-types'
 import type { TaskRecordUi } from '../../shared/tasks'
 import type { ActiveSubagent } from '../session-store/types'
 import { splitUserContentSegments } from '../utils/file-blocks'
@@ -128,4 +129,33 @@ export function sessionStats(session: SessionInfo): SessionStats {
     startedAt: session.createdAt,
     lastActiveAt: session.lastActivityAt,
   }
+}
+
+export interface WorkingTreeSection {
+  kind: 'unstaged' | 'staged' | 'untracked'
+  /** Files to render (already capped). */
+  files: GitFileEntry[]
+  /** Files in this group left out by the cap. */
+  hidden: number
+}
+
+/** Group the working tree the way the Git page does (unstaged, staged,
+ *  untracked), capping the TOTAL number of visible files so a large working
+ *  tree stays scannable. Groups with no visible files are omitted; the
+ *  caller compares the summed visible count with the status total to offer
+ *  "view all". */
+export function workingTreeSections(status: GitStatus, limit: number): WorkingTreeSection[] {
+  const out: WorkingTreeSection[] = []
+  let remaining = Math.max(0, limit)
+  for (const [kind, files] of [
+    ['unstaged', status.unstaged],
+    ['staged', status.staged],
+    ['untracked', status.untracked],
+  ] as const) {
+    if (files.length === 0 || remaining === 0) continue
+    const visible = files.slice(0, remaining)
+    remaining -= visible.length
+    out.push({ kind, files: visible, hidden: files.length - visible.length })
+  }
+  return out
 }
