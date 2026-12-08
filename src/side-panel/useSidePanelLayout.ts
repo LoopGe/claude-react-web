@@ -55,8 +55,7 @@ export function sidePanelWidthGroup(tab: { kind: string; address: string } | und
   if (PREVIEW_KINDS.has(tab.kind)) return 'preview'
   if (tab.kind !== 'page') return 'default'
   const page = parsePageResource(tab.address)
-  if (page === 'git' || page === 'files' || page === 'settings') return page
-  if ((page as string) === 'terminal') return 'terminal'
+  if (page === 'git' || page === 'files' || page === 'settings' || page === 'terminal') return page
   return 'default'
 }
 
@@ -130,30 +129,10 @@ export function useSidePanelLayout() {
     [setWidthFor],
   )
 
-  // Lower pane: the shown session's terminal. Open state and height are
-  // global (like the panel itself); the terminal content is per session.
-  const [terminalOpen, setTerminalOpen] = useLocalStorage<boolean>(SIDE_PANEL_TERMINAL_OPEN_KEY, false)
-  const [rawTerminalHeight, setRawTerminalHeight] = useLocalStorage<number>(
-    SIDE_PANEL_TERMINAL_HEIGHT_KEY,
-    SIDE_PANEL_TERMINAL_DEFAULT_HEIGHT,
-  )
-  const terminalHeight = clampTerminalHeight(rawTerminalHeight)
-  const terminalHeightRef = useRef(terminalHeight)
-  // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync (drag handler reads the latest height)
-  terminalHeightRef.current = terminalHeight
-  const startHeightRef = useRef<number | null>(null)
-  // The handle sits on the pane's TOP edge: dragging up (negative delta) grows it.
-  const terminalResize = useDragResize((delta) => {
-    if (startHeightRef.current === null) startHeightRef.current = terminalHeightRef.current
-    setRawTerminalHeight(clampTerminalHeight(startHeightRef.current - delta))
-  }, 'y')
-  const startTerminalResize = useCallback(
-    (e: React.MouseEvent) => {
-      startHeightRef.current = null
-      terminalResize.startDrag(e)
-    },
-    [terminalResize],
-  )
+  // The terminal is a side-panel page (`crw-resource://page/terminal`), not
+  // a lower pane, so there is no terminal open/height state here. The old
+  // `crw.side-panel.terminal-open` / `terminal-height` keys are no longer
+  // read.
 
   return {
     open,
@@ -163,21 +142,5 @@ export function useSidePanelLayout() {
     startResize,
     onResizeKeyDown,
     resetWidth,
-    terminalOpen,
-    setTerminalOpen,
-    terminalHeight,
-    terminalResizing: terminalResize.dragging,
-    startTerminalResize,
   }
-}
-
-export const SIDE_PANEL_TERMINAL_OPEN_KEY = 'crw.side-panel.terminal-open'
-export const SIDE_PANEL_TERMINAL_HEIGHT_KEY = 'crw.side-panel.terminal-height'
-export const SIDE_PANEL_TERMINAL_MIN_HEIGHT = 120
-export const SIDE_PANEL_TERMINAL_MAX_HEIGHT = 900
-export const SIDE_PANEL_TERMINAL_DEFAULT_HEIGHT = 260
-
-export function clampTerminalHeight(height: number): number {
-  if (!Number.isFinite(height)) return SIDE_PANEL_TERMINAL_DEFAULT_HEIGHT
-  return clamp(Math.round(height), SIDE_PANEL_TERMINAL_MIN_HEIGHT, SIDE_PANEL_TERMINAL_MAX_HEIGHT)
 }

@@ -2,7 +2,7 @@
 // Chat panels side-by-side. Session Settings now renders as a per-panel
 // overlay (inside ChatPanel) rather than a right drawer — see below.
 
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { SessionList } from './components/SessionList'
 import { SessionNavStrip, SessionNavTabGhost, SessionNavChipGhost } from './components/SessionNavStrip'
@@ -103,15 +103,15 @@ import { SidePanel } from './side-panel/SidePanel'
 import { REOPEN_TAB_COMBO } from './side-panel/pages'
 import { SidePanelDockContext, SidePanelToggleContext, type SidePanelToggleValue } from './side-panel/dock-context'
 import { useSidePanelLayout } from './side-panel/useSidePanelLayout'
-import { pageResource, type SidePanelPage } from '../shared/resource-address'
+import { pageResource, parsePageResource, type SidePanelPage } from '../shared/resource-address'
 
 /** Panel overlays that become side-panel pages on wide viewports. Worktree
- *  (joins the Git page, P3) and terminal (the dock's lower pane, P4) stay
- *  overlays for now. */
+ *  stays an overlay (its docked entry is the Git page's Worktree segment). */
 const DOCKED_OVERLAY_PAGES: Partial<Record<PanelOverlayKind, SidePanelPage>> = {
   settings: 'settings',
   tasks: 'tasks',
   search: 'search',
+  terminal: 'terminal',
 }
 import { navStripMounted } from './utils/nav-strip-mount'
 import { navSurfaceEls } from './utils/nav-surfaces'
@@ -592,24 +592,6 @@ export function App() {
   // is live).
   const sidePanelDocked = !isMobile
   const sidePanel = useSidePanelLayout()
-  // Docked, the terminal is the side panel's lower pane (global open state,
-  // the SHOWN session's shell); otherwise the per-panel overlay union owns it.
-  const effectiveTerminalOpenFor = sidePanelDocked
-    ? (sidePanel.terminalOpen ? (openIds[0] ?? null) : null)
-    : terminalOpenFor
-  const { setTerminalOpen: setDockTerminalOpen, setOpen: setSidePanelOpen } = sidePanel
-  const closeTerminal = useCallback(() => {
-    if (sidePanelDocked) setDockTerminalOpen(false)
-    else handleCloseTerminal()
-  }, [sidePanelDocked, setDockTerminalOpen, handleCloseTerminal])
-  const toggleDockTerminal = useCallback(() => {
-    if (sidePanel.terminalOpen) {
-      setDockTerminalOpen(false)
-      return
-    }
-    setDockTerminalOpen(true)
-    setSidePanelOpen(true)
-  }, [sidePanel.terminalOpen, setDockTerminalOpen, setSidePanelOpen])
 
   // Configurable layout constraints — persisted in localStorage so
   // power users can tune sidebar limits.
@@ -1068,14 +1050,34 @@ export function App() {
   // Resource-pane state at App level (provider lives in main.tsx, above App),
   // so a deleted session's persisted tab layout can be purged here.
   const resourcePaneStore = useResourcePaneStore()
+  // Docked, the terminal is the side panel's Terminal PAGE of the shown
+  // session: "open" means that page is the active tab and the panel shows.
+  // Narrow viewports keep the per-panel overlay union.
+  const dockSessionId = openIds[0] ?? null
+  const getShownPane = useCallback(
+    () => (dockSessionId ? resourcePaneStore.getState(dockSessionId) : null),
+    [resourcePaneStore, dockSessionId],
+  )
+  const shownPane = useSyncExternalStore(resourcePaneStore.subscribe, getShownPane, getShownPane)
+  const shownActiveAddress = shownPane?.tabs.find((tab) => tab.id === shownPane.activeTabId)?.address
+  const shownTerminalActive = shownActiveAddress != null && parsePageResource(shownActiveAddress) === 'terminal'
+  const effectiveTerminalOpenFor = sidePanelDocked
+    ? (sidePanel.open && shownTerminalActive ? dockSessionId : null)
+    : terminalOpenFor
+  const { setOpen: setSidePanelOpen } = sidePanel
+  const closeTerminal = useCallback(() => {
+    if (!sidePanelDocked) {
+      handleCloseTerminal()
+      return
+    }
+    // Docked toggle-off (Ctrl+`): back to the page shown before the
+    // terminal. The tab stays open and its shell keeps running; with no
+    // earlier page to return to, hide the panel instead.
+    if (dockSessionId && !resourcePaneStore.focusPrevious(dockSessionId)) setSidePanelOpen(false)
+  }, [sidePanelDocked, handleCloseTerminal, dockSessionId, resourcePaneStore, setSidePanelOpen])
   // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync: useAppOverlays' stable openers call through this ref
   routeOverlayToDockRef.current = (kind, sessionId) => {
     if (!sidePanelDocked) return false
-    if (kind === 'terminal') {
-      setDockTerminalOpen(true)
-      setSidePanelOpen(true)
-      return true
-    }
     const page = DOCKED_OVERLAY_PAGES[kind]
     if (!page) return false
     resourcePaneStore.open(sessionId, pageResource(page))
@@ -5671,11 +5673,6 @@ export function App() {
             onResizeStart={sidePanel.startResize}
             onResizeKeyDown={sidePanel.onResizeKeyDown}
             onResizeReset={sidePanel.resetWidth}
-            terminalOpen={sidePanel.terminalOpen}
-            terminalHeight={sidePanel.terminalHeight}
-            terminalResizing={sidePanel.terminalResizing}
-            onTerminalResizeStart={sidePanel.startTerminalResize}
-            onToggleTerminal={toggleDockTerminal}
           />
         )}
         </div>

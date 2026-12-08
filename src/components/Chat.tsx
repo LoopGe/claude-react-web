@@ -2266,6 +2266,7 @@ export const Chat = memo(function Chat({
   const dockSlotsEnabled = sidePanelDocked && panelVisible !== false
   const tasksShown = useDockPageShown('tasks')
   const searchShown = useDockPageShown('search')
+  const terminalShown = useDockPageShown('terminal')
   const settingsSlot = usePageSlot('settings', dockSlotsEnabled)
   const tasksSlot = usePageSlot('tasks', dockSlotsEnabled)
   const searchSlot = usePageSlot('search', dockSlotsEnabled)
@@ -3055,13 +3056,14 @@ export const Chat = memo(function Chat({
           remounts on open/close and the channel subscription stays live. The
           body unmounts only when this Chat unmounts (panel cache eviction). */}
       {terminalEverOpened && (terminalSlot ? createPortal(
-        // Docked: the side panel's lower pane. The slot stays mounted while
-        // the pane is hidden, so the xterm keeps living across hide/show.
+        // Docked: the side panel's Terminal page. Its slot lives while the
+        // tab is open (shown or not), so the xterm survives page switches;
+        // `open` is whether the page is on screen. × closes the page tab.
         <Suspense fallback={null}>
           <TerminalOverlay
             sessionId={session.id}
-            open={!!terminalOpen}
-            onClose={() => onCloseTerminal?.()}
+            open={terminalShown}
+            onClose={() => closeDockedPage('terminal')}
             supported={terminalSupported}
             channel={terminalChannel}
             docked

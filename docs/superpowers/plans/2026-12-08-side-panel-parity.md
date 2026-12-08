@@ -146,6 +146,8 @@ Q1、Q2、Q3 互不依赖。
 
 ## Q4 终端改为单独的页，删掉下格
 
+> **执行记录（已做）：** `SIDE_PANEL_PAGES` / `CHAT_OWNED_PAGES` 加 `terminal`，`+` 菜单工具组里是"终端"页；下格、拖高条、`useSidePanelLayout` 的终端开合与高度及其 CSS 全部删除。App 从显示中会话的 pane 状态推导"终端已打开"（终端页是活动 Tab 且侧栏在显示），`routeToDock` 把终端开启请求改成 `open(page/terminal)`。`` Ctrl+` `` 在终端页上时调用新加的 `ResourcePaneStore.focusPrevious` 回到上一个页（没有上一个页就收起侧栏）。Chat 给 docked 终端传 `open = useDockPageShown('terminal')`，× 关掉终端 Tab。宽度组 `terminal` 默认 520。E2E `terminal.spec.ts` 未改未跑（内存不足）。
+
 **决定：** 终端只作为侧栏的一个页（`crw-resource://page/terminal`），不再有下格，也没有"放下格"的选项。
 
 **文件：** `shared/resource-address.ts`（`SIDE_PANEL_PAGES` 加 `terminal`）、`src/side-panel/{SidePanel,useSidePanelLayout,page-slots}.ts(x)`（+ 测试）、`src/components/Chat.tsx`、`src/components/terminal/TerminalOverlay.tsx`、`src/styles/side-panel.css`、`src/app/terminal-shortcut.ts`、i18n

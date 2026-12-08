@@ -19,7 +19,7 @@ import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { formatError } from '../utils/format-error'
 import { resourceTabLabels } from '../resources/tab-labels'
 import type { ClosedTab, ResourceTab } from '../resources/tab-store'
-import { IconDownload, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconTerminal, IconX } from '../components/icons/ToolIcons'
+import { IconDownload, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconX } from '../components/icons/ToolIcons'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { OverviewPage } from './OverviewPage'
 import { FilesPage } from './FilesPage'
@@ -76,12 +76,6 @@ export interface SidePanelProps {
   onResizeStart: (e: React.MouseEvent, group: SidePanelWidthGroup, drawnWidth: number) => void
   onResizeKeyDown: (e: React.KeyboardEvent, group: SidePanelWidthGroup, drawnWidth: number) => void
   onResizeReset: (group: SidePanelWidthGroup) => void
-  /** Lower terminal pane (the shown session's terminal portals into it). */
-  terminalOpen: boolean
-  terminalHeight: number
-  terminalResizing: boolean
-  onTerminalResizeStart: (e: React.MouseEvent) => void
-  onToggleTerminal: () => void
 }
 
 export function SidePanel(props: SidePanelProps) {
@@ -114,7 +108,7 @@ export function SidePanel(props: SidePanelProps) {
   }, [sessionId, overviewPinned, store])
 
   // Close plays a short exit (slide + fade) before the panel hides; the aside
-  // itself never unmounts (the terminal pane's slot lives in it).
+  // itself never unmounts (the page slots live in it).
   const presence = useExitPresence(open, SIDE_PANEL_EXIT_MS)
 
   // Width follows the active tab's width group, shrunk (when docked side by
@@ -128,8 +122,9 @@ export function SidePanel(props: SidePanelProps) {
   return (
     <>
       {session && state && (
-        // Kept mounted while hidden so the terminal pane's slot — and the
-        // xterm the Chat portals into it — survives hiding the panel.
+        // Kept mounted while hidden so the page slots — and the panels the
+        // Chat portals into them, the terminal's xterm included — survive
+        // hiding the panel.
         <aside
           ref={setAsideEl}
           className="side-panel"
@@ -163,23 +158,7 @@ export function SidePanel(props: SidePanelProps) {
               activeTabId={state.activeTabId}
               closed={state.closed}
               shown={presence.shouldRender}
-              terminalOpen={props.terminalOpen}
-              onToggleTerminal={props.onToggleTerminal}
             />
-          </div>
-          <div
-            className="side-terminal"
-            hidden={!props.terminalOpen}
-            style={{ height: props.terminalHeight }}
-          >
-            <div
-              className={`side-terminal-resizer${props.terminalResizing ? ' dragging' : ''}`}
-              role="separator"
-              aria-orientation="horizontal"
-              aria-label="Resize terminal"
-              onMouseDown={props.onTerminalResizeStart}
-            />
-            <TerminalSlot />
           </div>
         </aside>
       )}
@@ -209,8 +188,6 @@ function SidePanelTabs({
   activeTabId,
   closed,
   shown,
-  terminalOpen,
-  onToggleTerminal,
 }: {
   session: SessionInfo
   tabs: ResourceTab[]
@@ -218,8 +195,6 @@ function SidePanelTabs({
   closed: ClosedTab[]
   /** The panel is on screen (false while hidden or after its exit). */
   shown: boolean
-  terminalOpen: boolean
-  onToggleTerminal: () => void
 }) {
   const [menu, setMenu] = useState<MenuState | null>(null)
   const addRef = useRef<HTMLButtonElement>(null)
@@ -283,7 +258,7 @@ function SidePanelTabs({
 
   const closedLabels = resourceTabLabels(closed.map((entry, i) => ({ id: `closed-${i}`, ...entry })))
 
-  /** The `+` menu: every page (grouped), the terminal pane, recently closed. */
+  /** The `+` menu: every page (grouped), then the recently closed tabs. */
   const addMenuItems = (): ContextMenuItem[] => {
     const items: ContextMenuItem[] = []
     for (const group of ADD_MENU_GROUPS) {
@@ -294,15 +269,6 @@ function SidePanelTabs({
           icon: pageIcon(p),
           description: p === 'tasks' && runningCount > 0 ? `${runningCount} running` : undefined,
           onClick: () => openPage(p),
-        })
-      }
-      // The terminal is still the lower pane (not a tab); it sits with the
-      // tools until it becomes a page of its own.
-      if (group.includes('search')) {
-        items.push({
-          label: terminalOpen ? 'Hide terminal' : 'Terminal',
-          icon: <IconTerminal size={14} />,
-          onClick: onToggleTerminal,
         })
       }
     }
@@ -507,8 +473,3 @@ function PageSlot({ page, hidden }: { page: ChatOwnedPage; hidden: boolean }) {
   return <div className="side-page-slot" data-side-page={page} hidden={hidden} ref={ref} />
 }
 
-/** Mount point for the shown session's terminal (portaled by its Chat). */
-function TerminalSlot() {
-  const ref = useCallback((el: HTMLDivElement | null) => registerPageSlot('terminal', el), [])
-  return <div className="side-terminal-slot" ref={ref} />
-}

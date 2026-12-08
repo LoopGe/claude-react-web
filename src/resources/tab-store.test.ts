@@ -409,3 +409,23 @@ describe('ResourcePaneStore closed-tab history', () => {
     expect(restored.getState('s2').closed).toEqual([{ kind: 'file', address: B }])
   })
 })
+
+describe('ResourcePaneStore.focusPrevious', () => {
+  it('returns to the tab that was active before the current one', () => {
+    const store = new ResourcePaneStore({ storage: memoryStorage().storage })
+    const a = store.open('s1', A) as { tabId: string }
+    const b = store.open('s1', B) as { tabId: string }
+    expect(store.getState('s1').activeTabId).toBe(b.tabId)
+    expect(store.focusPrevious('s1')).toBe(true)
+    expect(store.getState('s1').activeTabId).toBe(a.tabId)
+  })
+
+  it('returns false when the previous tab is gone or there is none', () => {
+    const store = new ResourcePaneStore({ storage: memoryStorage().storage })
+    expect(store.focusPrevious('s1')).toBe(false)
+    const a = store.open('s1', A) as { tabId: string }
+    store.open('s1', B)
+    store.close('s1', a.tabId)
+    expect(store.focusPrevious('s1')).toBe(false)
+  })
+})

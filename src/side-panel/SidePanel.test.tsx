@@ -37,7 +37,7 @@ function Grab({ onReady }: { onReady: (open: Opener | null) => void }) {
 }
 const setGrabbed = (open: Opener | null) => { grabbed.open = open }
 
-function renderPanel(open: boolean, onOpenChange = vi.fn(), onToggleTerminal = vi.fn()) {
+function renderPanel(open: boolean, onOpenChange = vi.fn()) {
   window.localStorage.clear()
   const utils = render(
     <ResourcePaneProvider>
@@ -51,11 +51,6 @@ function renderPanel(open: boolean, onOpenChange = vi.fn(), onToggleTerminal = v
         onResizeStart={() => {}}
         onResizeKeyDown={() => {}}
         onResizeReset={() => {}}
-        terminalOpen={false}
-        terminalHeight={260}
-        terminalResizing={false}
-        onTerminalResizeStart={() => {}}
-        onToggleTerminal={onToggleTerminal}
       />
     </ResourcePaneProvider>,
   )
@@ -108,11 +103,6 @@ describe('SidePanel', () => {
           onResizeStart={() => {}}
           onResizeKeyDown={() => {}}
           onResizeReset={onResizeReset}
-          terminalOpen={false}
-          terminalHeight={260}
-          terminalResizing={false}
-          onTerminalResizeStart={() => {}}
-          onToggleTerminal={() => {}}
         />
       </ResourcePaneProvider>,
     )
@@ -177,11 +167,6 @@ describe('SidePanel', () => {
       onResizeStart: () => {},
       onResizeKeyDown: () => {},
       onResizeReset: () => {},
-      terminalOpen: false,
-      terminalHeight: 260,
-      terminalResizing: false,
-      onTerminalResizeStart: () => {},
-      onToggleTerminal: () => {},
     }
     const shown = renderHook(() => useDockPageShown('tasks'))
     const { container, rerender } = render(
@@ -197,13 +182,17 @@ describe('SidePanel', () => {
     return vi.waitFor(() => expect(shown.result.current).toBe(false))
   })
 
-  it('keeps a hidden terminal pane slot mounted and toggles it from the + menu', () => {
-    const onToggle = vi.fn()
-    const { container } = renderPanel(true, vi.fn(), onToggle)
-    expect(container.querySelector('.side-terminal-slot')).not.toBeNull()
-    expect((container.querySelector('.side-terminal') as HTMLElement).hidden).toBe(true)
+  it('opens the terminal as a page with its own slot (no lower pane)', () => {
+    const { container } = renderPanel(true)
+    expect(container.querySelector('.side-terminal')).toBeNull()
     addPage('Terminal')
-    expect(onToggle).toHaveBeenCalledOnce()
+    expect(screen.getByRole('tab', { name: 'Terminal' }).getAttribute('aria-selected')).toBe('true')
+    const slot = container.querySelector<HTMLElement>('[data-side-page="terminal"]')!
+    expect(slot.hidden).toBe(false)
+    // Switching away keeps the terminal's slot (and the xterm inside) alive.
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
+    expect(container.querySelector('[data-side-page="terminal"]')).toBe(slot)
+    expect(slot.hidden).toBe(true)
   })
 
   it('has no activity rail; the + menu lists every page in groups', () => {

@@ -150,6 +150,9 @@ export class ResourcePaneStore {
   private readonly onTabClosed: ((tab: ResourceTab) => void) | undefined
   private readonly states = new Map<string, ResourcePaneState>()
   private readonly navigation = new Map<string, ResourceNavigation>()
+  /** The tab that was active before the current one, per session (memory
+   *  only) — "go back" for toggles such as Ctrl+` on the terminal page. */
+  private readonly previousActive = new Map<string, string>()
   private readonly listeners = new Set<() => void>()
 
   constructor(options: Options = {}) {
@@ -330,6 +333,17 @@ export class ResourcePaneStore {
     this.write(sessionId, { ...state, activeTabId: tabId })
   }
 
+  /** Focus the tab that was active before the current one. Returns false
+   *  when there is none (it closed, or nothing was active before). */
+  focusPrevious(sessionId: string): boolean {
+    const state = this.getState(sessionId)
+    const previous = this.previousActive.get(sessionId)
+    if (!previous || previous === state.activeTabId) return false
+    if (!state.tabs.some((tab) => tab.id === previous)) return false
+    this.focus(sessionId, previous)
+    return true
+  }
+
   setExpanded(sessionId: string, expanded: boolean): void {
     const state = this.getState(sessionId)
     if (state.expanded === expanded) return
@@ -346,6 +360,7 @@ export class ResourcePaneStore {
       }
       this.states.delete(sessionId)
     }
+    this.previousActive.delete(sessionId)
     try {
       this.storage?.removeItem(this.keyFor(sessionId))
     } catch {
@@ -405,6 +420,9 @@ export class ResourcePaneStore {
   private write(sessionId: string, next: ResourcePaneState): void {
     const previous = this.states.get(sessionId)
     this.states.set(sessionId, next)
+    if (previous?.activeTabId && previous.activeTabId !== next.activeTabId) {
+      this.previousActive.set(sessionId, previous.activeTabId)
+    }
     // Visibility is host-only state and is not persisted, so a pure
     // expand/collapse must not rewrite storage.
     const layoutChanged =
