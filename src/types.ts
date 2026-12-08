@@ -384,8 +384,11 @@ export interface SdkMessage {
    *  `result` messages (the SDK declares it on both result variants). The
    *  two `aborted_*` values mean the user interrupted the turn — the UI
    *  renders those as an interrupted (⊘) result instead of a completed
-   *  (✓) one. This rides along on the message itself, so it survives
-   *  Virtuoso unmount/remount (unlike the old transient ref-based flag). */
+   *  (✓) one. `max_tokens` means the turn hit its per-request output cap:
+   *  a completed turn with truncated output (native wire extension; the
+   *  transcript renders a truncation notice, not a failure). This rides
+   *  along on the message itself, so it survives Virtuoso unmount/remount
+   *  (unlike the old transient ref-based flag). */
   terminal_reason?:
     | 'blocking_limit'
     | 'rapid_refill_breaker'
@@ -398,6 +401,7 @@ export interface SdkMessage {
     | 'hook_stopped'
     | 'tool_deferred'
     | 'max_turns'
+    | 'max_tokens'
     | 'completed'
   stop_reason?: string | null
   /** SDK 0.3.232+ structured twin of a `/context` result, carried on the

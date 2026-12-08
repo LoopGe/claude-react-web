@@ -238,6 +238,71 @@ describe('runTurn — neutral emission + neutral history', () => {
     expect(assistantOf(emitted).replayState).toBeUndefined()
   })
 
+  it('a thinking-only max_tokens round settles as a max-tokens turn, not an empty success', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...thinkingBlock(0, 'pondering...'), deltaStop('max_tokens')],
+    ])
+    const emitted: NativeLoopFrame[] = []
+    const res = await runTurn(
+      baseDeps({ stream: s.stream.bind(s), emit: (f) => emitted.push(f) }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(res.maxTokens).toBe(true)
+    expect(res.isError).toBe(false)
+    expect(res.finalText).toBe('')
+    const result = emitted.find(isResult) as Extract<NativeLoopFrame, { type: 'result' }>
+    expect(result.reason).toBe('max-tokens')
+    expect(result.result).toBe('')
+    expect(assistantOf(emitted).stopReason).toBe('max_tokens')
+    // Thinking is retained; only truncated tool-calls are dropped by the
+    // assembler's max-tokens settlement.
+    expect(assistantOf(emitted).message.content).toEqual([{ type: 'reasoning', text: 'pondering...' }])
+  })
+
+  it('max-tokens is sticky: a Stop-forced later round cannot downgrade the outcome', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...textBlock(0, 'first half'), deltaStop('max_tokens')],
+      [startStop, ...textBlock(0, 'second half'), deltaStop('end_turn')],
+    ])
+    const emitted: NativeLoopFrame[] = []
+    let stops = 0
+    const res = await runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        emit: (f) => emitted.push(f),
+        dispatchHook: async () => {
+          stops += 1
+          return stops === 1
+            ? { action: 'block', block: { reason: 'continue', target: 'model' }, additionalContext: [] }
+            : { action: 'continue', additionalContext: [] }
+        },
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(stops).toBe(2)
+    expect(res.numTurns).toBe(2)
+    expect(res.maxTokens).toBe(true)
+    expect(res.isError).toBe(false)
+    const result = emitted.find(isResult) as Extract<NativeLoopFrame, { type: 'result' }>
+    expect(result.reason).toBe('max-tokens')
+    expect(result.result).toBe('second half')
+  })
+
+  it('a real error outranks a max-tokens round (maxTurns cap)', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...textBlock(0, 'truncated'), deltaStop('max_tokens')],
+    ])
+    const emitted: NativeLoopFrame[] = []
+    const res = await runTurn(
+      baseDeps({ stream: s.stream.bind(s), emit: (f) => emitted.push(f), maxTurns: 1 }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(res.maxTokens).toBe(true)
+    expect(res.isError).toBe(true)
+    const result = emitted.find(isResult) as Extract<NativeLoopFrame, { type: 'result' }>
+    expect(result.reason).toBe('error')
+  })
+
   it('accepts ordered initial user messages without merging them or later tool results', async () => {
     const s = scriptedStreamer([
       [startStop, ...toolUseBlock(0, 't1', 'Read', '{"file_path":"a.txt"}'), deltaStop('tool_use')],

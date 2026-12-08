@@ -137,6 +137,7 @@ describe('ConfigPort adapter mirrors the provider resolution', () => {
       nativeAttachmentFidelity: false,
       nativePdfDocuments: false,
       nativeAutoCompactRatio: 0.5,
+      maxOutputTokens: 128_000,
       nativeDefaultContextWindow: 1_000_000,
       nativeDreamAfterMs: 86400000,
       nativeDreamSessionCount: 5,
@@ -180,6 +181,7 @@ describe('ConfigPort adapter cache + live-view semantics', () => {
       nativeAttachmentFidelity: false,
       nativePdfDocuments: false,
       nativeAutoCompactRatio: 0.5,
+      maxOutputTokens: 96_000,
       nativeDefaultContextWindow: 256_000,
       nativeDreamAfterMs: 3_600_000,
       nativeDreamSessionCount: 2,
@@ -189,6 +191,7 @@ describe('ConfigPort adapter cache + live-view semantics', () => {
     expect(ports.config.nativeAttachmentFidelity).toBe(false)
     expect(ports.config.nativePdfDocuments).toBe(false)
     expect(ports.config.nativeAutoCompactRatio).toBe(0.5)
+    expect(ports.config.maxOutputTokens).toBe(96_000)
     expect(ports.config.nativeDefaultContextWindow).toBe(256_000)
     expect(ports.config.nativeDreamAfterMs).toBe(3_600_000)
     expect(ports.config.nativeDreamSessionCount).toBe(2)

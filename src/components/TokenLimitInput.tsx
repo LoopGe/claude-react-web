@@ -1,26 +1,36 @@
-// One model row's context-window override, edited inside the row's expanded
-// capability editor. The stored value is tokens; the input accepts the same
-// human units the rest of the UI displays (`1M`, `128K`) and commits on
-// Enter/blur. Clearing the field removes the override, which returns the route
-// to endpoint discovery / the 1M fallback.
+// One numeric token limit edited inside a settings card: a model row's context
+// window / output cap, or the profile's default output cap. The stored value is
+// tokens; the input accepts the same human units the rest of the UI displays
+// (`1M`, `128K`) and commits on Enter/blur. Clearing the field removes the
+// setting, which returns the route to the next tier (discovery / profile /
+// global / fallback). The caller owns all copy and the stored state.
 
 import { useId, useState } from 'react'
 import { formatContextSize, parseContextSize } from '../utils/context-size'
-import { useT } from '../i18n/useT'
 import { cx } from '../utils/cx'
 
-export function ModelContextSizeInput({
-  model,
+export function TokenLimitInput({
+  idSuffix,
   value,
   onCommit,
   disabled,
+  label,
+  ariaLabel,
+  placeholder,
+  invalidText,
+  hint,
 }: {
-  model: string
+  /** Distinguishes multiple inputs inside one editing surface. */
+  idSuffix: string
   value: number | undefined
   onCommit: (value: number | undefined) => void
   disabled: boolean
+  label: string
+  ariaLabel: string
+  placeholder: string
+  invalidText: string
+  hint: string
 }) {
-  const t = useT('settings')
   const id = useId()
   // null = show the committed value; a string = the user's in-flight edit.
   const [draft, setDraft] = useState<string | null>(null)
@@ -47,14 +57,14 @@ export function ModelContextSizeInput({
 
   return (
     <div className={cx('settings-cap-field', invalid && 'is-invalid')}>
-      <label className="settings-cap-field-label" htmlFor={`${id}-context`}>
-        {t('profiles.contextSizeLabel')}
+      <label className="settings-cap-field-label" htmlFor={`${id}-${idSuffix}`}>
+        {label}
       </label>
       <input
-        className="input settings-model-context-input"
-        id={`${id}-context`}
+        className="input settings-model-limit-input"
+        id={`${id}-${idSuffix}`}
         value={shown}
-        placeholder={t('profiles.contextSizePlaceholder')}
+        placeholder={placeholder}
         onChange={(e) => setDraft(e.target.value)}
         onFocus={(e) => e.currentTarget.select()}
         onBlur={commit}
@@ -71,16 +81,16 @@ export function ModelContextSizeInput({
           }
         }}
         spellCheck={false}
-        aria-label={t('profiles.contextSizeAria', { model })}
+        aria-label={ariaLabel}
         aria-invalid={invalid || undefined}
-        aria-describedby={`${id}-context-hint`}
+        aria-describedby={`${id}-${idSuffix}-hint`}
         disabled={disabled}
       />
       <span
         className={cx('hint', 'settings-cap-field-hint', invalid && 'is-invalid')}
-        id={`${id}-context-hint`}
+        id={`${id}-${idSuffix}-hint`}
       >
-        {invalid ? t('profiles.contextSizeInvalid') : t('profiles.contextSizeHint')}
+        {invalid ? invalidText : hint}
       </span>
     </div>
   )

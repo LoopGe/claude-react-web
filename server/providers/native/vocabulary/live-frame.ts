@@ -58,8 +58,11 @@ export type TurnPhase = 'streaming' | 'tools'
 /** Neutral outcome of a terminal result. The SDK's `terminal_reason` family is
  *  adapter-side vocabulary; this is the fact the core actually knows. A subset
  *  of the durable turn/end reasons — 'forked' is a session-log-only outcome that
- *  never reaches a live result frame. */
-export type TurnResultReason = 'completed' | 'interrupted' | 'error'
+ *  never reaches a live result frame. 'max-tokens' means the turn hit the
+ *  per-request output cap (sticky across rounds) and is a warning, not an
+ *  error: the preserved partial output still renders and the user can send a
+ *  continuation. */
+export type TurnResultReason = 'completed' | 'interrupted' | 'error' | 'max-tokens'
 
 /** The neutral live-operational frame language (R6: live-only, never durable).
  *  Field names are neutral facts; the host adapter maps them to the exact SDK

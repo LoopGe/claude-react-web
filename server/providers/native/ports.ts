@@ -34,6 +34,10 @@ export interface NativeConfigPort {
   readonly nativeAttachmentFidelity: boolean
   readonly nativePdfDocuments: boolean
   readonly nativeAutoCompactRatio: number
+  /** Global default per-request output cap — see ConfigFile.maxOutputTokens.
+   *  0 = unset (the resolver falls back to DEFAULT_MAX_TOKENS). A live getter:
+   *  a global edit lands on the next request without a respawn. */
+  readonly maxOutputTokens: number
   /** Fallback context window for routes with no override and no successful
    *  discovery — see ConfigFile.nativeDefaultContextWindow. */
   readonly nativeDefaultContextWindow: number

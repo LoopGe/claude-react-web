@@ -31,6 +31,8 @@ import type { MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../../shared/task-output.js'
 import type { TaskOutputStore } from '../../task-output-store.js'
 import { resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
+import { AUTOCOMPACT_MAX_OUTPUT_FLOOR } from '../../../shared/auto-compact.js'
+import { DEFAULT_OUTPUT_CAP, resolveOutputCap, type OutputCapResolution } from '../../../shared/model-output.js'
 import { isAbsolute, join, resolve } from 'node:path'
 import type {
   NativeSessionCore,
@@ -148,7 +150,7 @@ import {
 } from './pdf-documents.js'
 import { PreparedImageStore } from './image-documents.js'
 import type { NativeProjectionOptions } from './attachment-projection.js'
-import { type NativeModelContextResolver } from './model-context.js'
+import { type NativeModelContextResolver, type NativeModelRoute } from './model-context.js'
 import {
   SUGGESTION_MAX_TOKENS,
   SUGGESTION_PROMPT,
@@ -192,9 +194,11 @@ const log = createLogger('native')
 
 /** The native default model and per-round output cap. Exported so the
  *  one-shot structured runner (structured-run.ts / NativeProvider.runStructured)
- *  shares the session defaults instead of duplicating them. */
+ *  shares the session defaults instead of duplicating them. The cap value is
+ *  the shared hard fallback; the live request cap resolves through
+ *  `resolveOutputCap` (profile/catalog/listing/global tiers). */
 export const DEFAULT_MODEL = 'claude-sonnet-4-5'
-export const DEFAULT_MAX_TOKENS = 16384
+export const DEFAULT_MAX_TOKENS = DEFAULT_OUTPUT_CAP
 
 /** The aux prompt for `generateTitle`. The manager validates and persists the
  *  caller's first text block, so the model must answer with the title alone.
@@ -2267,7 +2271,7 @@ export class NativeSession implements NativeSessionCore {
         system: req.system,
         tools: req.tools,
         messages: req.messages,
-        maxTokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
+        maxTokens: req.maxTokens ?? this.currentOutputCap(req.model).cap,
         capabilities: req.capabilities,
         thinking: req.thinking ?? this.thinking,
         thinkingDisplay: this.thinkingDisplay,
@@ -3522,7 +3526,9 @@ export class NativeSession implements NativeSessionCore {
           // from the persisted assistant frames in `persistFrame`, so the live
           // value and a restart's rebuild are identical.
           this.lastUsage = sdkUsageOf(res.usage)
-          endReason = res.isError ? 'error' : 'completed'
+          // Same neutral outcome the live result frame carried — one fact,
+          // two settlement surfaces (live frame + durable turn/end).
+          endReason = res.reason
           if (!res.isError) endUsage = sdkUsageOf(res.usage)
           turnResult = res
         }
@@ -4608,19 +4614,45 @@ export class NativeSession implements NativeSessionCore {
     return { totalTokens: this.measuredContextTokens(), maxTokens: w.contextWindow, model: this.model }
   }
 
+  /** The route facts the model-context resolver keys on. One constructor so
+   *  every caller (discovery, request cap, usage probe) names the exact route. */
+  private routeForModel(model: string): NativeModelRoute {
+    return {
+      profile: this.profile,
+      providerId: this.profile.id,
+      baseUrl: this.profile.baseUrl,
+      model,
+      api: 'anthropic-messages',
+      credentials: this.opts.credentials,
+    }
+  }
+
+  /** The per-request output cap for a model. Synchronous by contract: the
+   *  request path reads cached facts (peek) and the catalog/declared tiers;
+   *  discovery refreshes off this path and lands on a later round. Resolving
+   *  per MODEL (not just the session's current model) keeps a nested runner
+   *  pinned to another route from inheriting the wrong cap. */
+  private currentOutputCap(model = this.model): OutputCapResolution {
+    const facts = this.opts.modelContext?.peekFacts(this.routeForModel(model))
+    const settled = this.settledWindow
+    const contextWindow = settled !== null && settled.model === model ? settled.contextWindow : undefined
+    const resolution = resolveOutputCap({
+      model,
+      profile: this.profile,
+      globalMaxOutputTokens: this.opts.ports.config.maxOutputTokens,
+      ...(facts !== undefined ? { facts } : {}),
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+    })
+    log.debug(`[${this.opts.id}] output cap model=${model} cap=${resolution.cap} source=${resolution.source} window=${contextWindow ?? 'unknown'}`)
+    return resolution
+  }
+
   async getContextUsage(opts?: { detail?: 'summary' | 'full' }): Promise<unknown> {
     for (;;) {
       const generation = this.modelGeneration
       const model = this.model
       const contextWindow = this.opts.modelContext
-        ? (await this.opts.modelContext.resolve({
-            profile: this.profile,
-            providerId: this.profile.id,
-            baseUrl: this.profile.baseUrl,
-            model,
-            api: 'anthropic-messages',
-            credentials: this.opts.credentials,
-          })).contextWindow
+        ? (await this.opts.modelContext.resolve(this.routeForModel(model))).contextWindow
         : this.opts.ports.config.nativeDefaultContextWindow
       if (generation !== this.modelGeneration) continue
       this.settledWindow = { model, contextWindow }
@@ -4635,7 +4667,14 @@ export class NativeSession implements NativeSessionCore {
       // bar denominator (maxTokens) stays the resolved model window.
       const pin = this.opts.autoCompactWindow
       const effectiveWindow = pin !== undefined && pin > 0 ? Math.min(contextWindow, pin) : contextWindow
-      const outputReservedWindow = effectiveWindow - DEFAULT_MAX_TOKENS
+      // The output reserve is HEADROOM POLICY, not the configured cap itself:
+      // max_tokens is an upper bound the model rarely reaches, and reserving
+      // the full cap would move a 200k window's trigger to 72k. The 20k floor
+      // is the CLI's own discipline (`window − min(maxOutput, 20000) − …`); a
+      // deliberately small cap still reserves only that cap.
+      const outputCap = this.currentOutputCap()
+      const outputReserve = Math.min(outputCap.cap, AUTOCOMPACT_MAX_OUTPUT_FLOOR)
+      const outputReservedWindow = effectiveWindow - outputReserve
       const measured = this.measuredContextTokens()
       // A { detail: 'summary' } probe reads only the lite fields + auto-compact
       // facts, so it skips the breakdown — but the no-sample total still needs
@@ -4665,6 +4704,8 @@ export class NativeSession implements NativeSessionCore {
         maxTokens: contextWindow,
         model,
         autoCompactThreshold,
+        outputMaxTokens: outputCap.cap,
+        outputCapSource: outputCap.source,
         // The manager's reconcile/seed probes pass { detail: 'summary' } and
         // read only the lite fields + auto-compact facts; skip the breakdown
         // so a probe never pays for a composition nobody reads.

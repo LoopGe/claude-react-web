@@ -288,7 +288,8 @@ function EffortEditor({ value, inheritedLevels, onChange, disabled, invalid }: {
 }
 
 /** The expandable half of the row: controls for the three declared fields, the
- *  context-window override, and the notes a declaration needs before saving. */
+ *  context-window and output-cap overrides, and the notes a declaration needs
+ *  before saving. */
 export function ModelCapabilityEditor({
   open,
   model,
@@ -297,6 +298,7 @@ export function ModelCapabilityEditor({
   onChange,
   disabled,
   contextSize,
+  outputCap,
 }: {
   open: boolean
   model: string
@@ -307,6 +309,8 @@ export function ModelCapabilityEditor({
   /** The context-window field — a model-level fact rather than a declaration,
    *  so the caller owns its state and passes the editor's field markup in. */
   contextSize: ReactNode
+  /** The per-request output-cap override; same caller-owned contract. */
+  outputCap: ReactNode
 }) {
   const t = useT('settings')
   const { declaration, inherit, caps, redundant } = capabilityView(declarations, model)
@@ -339,6 +343,7 @@ export function ModelCapabilityEditor({
         />
 
         {contextSize}
+        {outputCap}
 
         <div className="settings-cap-preview">
           <span className="settings-cap-preview-label">{t('profiles.caps.sessionChips')}</span>

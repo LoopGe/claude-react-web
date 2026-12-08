@@ -11,11 +11,14 @@ import {
   config as serverConfig, DEFAULT_PROFILE, loadConfig, queueConfigWrite,
 } from '../config.js'
 import {
-  coerceProfileEntries, contextWindowsForModelList, declarationsForModelList,
-  describeModelCapabilities, maskToken, normalizeModelList, normalizeProfileId,
-  sameContextWindowMaps, sameDeclarationMaps,
+  coerceModelMaxOutputTokens, coerceProfileEntries, coerceProfileMaxOutputTokens,
+  contextWindowsForModelList, declarationsForModelList,
+  describeModelCapabilities, maskToken, modelMaxOutputTokensForModelList,
+  normalizeModelList, normalizeProfileId, sameContextWindowMaps, sameDeclarationMaps,
+  sameModelMaxOutputTokenMaps,
 } from '../profiles.js'
 import type { ModelCapabilityDeclaration } from '../../shared/model-capability.js'
+import { isPositiveTokenCount } from '../../shared/model-facts.js'
 import { createLogger } from '../log.js'
 import type { SessionManager } from '../session-manager.js'
 
@@ -25,6 +28,33 @@ const log = createLogger('profiles')
 function profileEntryId(entry: unknown): string {
   if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return ''
   return normalizeProfileId((entry as { id?: unknown }).id)
+}
+
+/** Strict write-side shape for the output-cap fields (the settings card sends
+ *  whole values; a refused body means something other than the card built it).
+ *  `null` clears. */
+function strictProfileMaxOutputTokens(raw: unknown): number | undefined {
+  // `0` is the config-file spelling of "unset" (coerceProfileMaxOutputTokens
+  // reads it that way); the settings card sends null. Both clear the field.
+  if (raw === null || raw === 0) return undefined
+  if (!isPositiveTokenCount(raw)) {
+    throw new HttpError(400, 'maxOutputTokens must be a positive whole token count or null')
+  }
+  return raw
+}
+
+function strictModelMaxOutputTokens(raw: unknown): Record<string, number> | undefined {
+  if (raw === null) return undefined
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new HttpError(400, 'modelMaxOutputTokens must be an object or null')
+  }
+  const entries = Object.entries(raw as Record<string, unknown>)
+  for (const [model, value] of entries) {
+    if (!model || !isPositiveTokenCount(value)) {
+      throw new HttpError(400, `invalid output cap for ${model || '(empty id)'} — use positive whole tokens`)
+    }
+  }
+  return entries.length > 0 ? Object.fromEntries(entries) as Record<string, number> : undefined
 }
 
 function toWire(profiles: readonly unknown[], activeProfileId: string) {
@@ -47,12 +77,17 @@ function toWire(profiles: readonly unknown[], activeProfileId: string) {
         // the shipped catalog, so shipping resolved capabilities would let a
         // stale catalog reach the UI.
         ...(raw.modelCapabilities ? { modelCapabilities: { ...(raw.modelCapabilities as Record<string, unknown>) } } : {}),
+        ...(typeof raw.maxOutputTokens === 'number' ? { maxOutputTokens: raw.maxOutputTokens } : {}),
+        ...(raw.modelMaxOutputTokens ? { modelMaxOutputTokens: { ...(raw.modelMaxOutputTokens as Record<string, number>) } } : {}),
         recapModel: raw.recapModel,
         commitMessageModel: raw.commitMessageModel,
         isActive: raw.id === activeProfileId,
       }
     }),
     activeProfileId,
+    // The settings card resolves "follow global" hints locally; the global cap
+    // is not a profile field, so it travels beside the listing.
+    globalMaxOutputTokens: serverConfig.maxOutputTokens,
   }
 }
 
@@ -70,6 +105,7 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     const body = await safeJson<{
       name?: string; authToken?: string; baseUrl?: string; modelList?: string[];
       recapModel?: string; commitMessageModel?: string;
+      maxOutputTokens?: unknown; modelMaxOutputTokens?: unknown;
       template?: unknown
     }>(c.req)
     const name = typeof body.name === 'string' ? body.name.trim() : ''
@@ -101,6 +137,14 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     const capabilities = declarationsForModelList(templateSource?.modelCapabilities, modelList)
     // Same rule for context windows: the copy's served ids only.
     const contextWindows = contextWindowsForModelList(templateSource?.modelContextWindows, modelList)
+    // Output caps: an explicit create value wins; an absent one templates the
+    // profile ceiling and copies only the served ids' per-model entries.
+    const maxOutputTokens = body.maxOutputTokens !== undefined
+      ? strictProfileMaxOutputTokens(body.maxOutputTokens)
+      : templateSource?.maxOutputTokens
+    const modelMaxOutputTokens = body.modelMaxOutputTokens !== undefined
+      ? strictModelMaxOutputTokens(body.modelMaxOutputTokens)
+      : modelMaxOutputTokensForModelList(templateSource?.modelMaxOutputTokens, modelList)
     const created: Record<string, unknown> = {
       id,
       name,
@@ -110,6 +154,8 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       modelList,
       ...(capabilities ? { modelCapabilities: capabilities } : {}),
       ...(contextWindows ? { modelContextWindows: contextWindows } : {}),
+      ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+      ...(modelMaxOutputTokens ? { modelMaxOutputTokens } : {}),
       // An explicitly-sent value wins on create too — including '' and null
       // ("unset", the same rule PUT /profiles/:id applies, since the settings
       // tab sends `value || null`). Only an ABSENT field templates from the
@@ -139,6 +185,8 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     // both whole maps on every save (a name change included).
     let prevDeclarations: Readonly<Record<string, ModelCapabilityDeclaration>> | undefined
     let prevContextWindows: Readonly<Record<string, number>> | undefined
+    let prevProfileCap: number | undefined
+    let prevModelCaps: Readonly<Record<string, number>> | undefined
     await queueConfigWrite(configDir, (existing) => {
       const profiles = Array.isArray(existing.profiles) ? existing.profiles : []
       // Resolve through the coercion, exactly as the reader does. Ids are trimmed
@@ -156,6 +204,8 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       prevDeclarations = prev.modelCapabilities as
         Readonly<Record<string, ModelCapabilityDeclaration>> | undefined
       prevContextWindows = prev.modelContextWindows as Readonly<Record<string, number>> | undefined
+      prevProfileCap = coerceProfileMaxOutputTokens(prev.maxOutputTokens)
+      prevModelCaps = coerceModelMaxOutputTokens(prev.modelMaxOutputTokens)
       const next: Record<string, unknown> = { ...prev }
       // Every field the card can send is either applied or REJECTED — never
       // silently ignored. A blank name / Base URL / empty model list is an
@@ -238,6 +288,19 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
           else delete next.modelContextWindows
         }
       }
+      // Output caps: the profile ceiling and the exact-model map. `null`
+      // clears; an invalid value is refused rather than coerced (these values
+      // were typed in the settings card).
+      if (body.maxOutputTokens !== undefined) {
+        const value = strictProfileMaxOutputTokens(body.maxOutputTokens)
+        if (value === undefined) delete next.maxOutputTokens
+        else next.maxOutputTokens = value
+      }
+      if (body.modelMaxOutputTokens !== undefined) {
+        const value = strictModelMaxOutputTokens(body.modelMaxOutputTokens)
+        if (value === undefined) delete next.modelMaxOutputTokens
+        else next.modelMaxOutputTokens = value
+      }
       profiles[idx] = next
       existing.profiles = profiles
     })
@@ -259,7 +322,11 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       && !sameDeclarationMaps(prevDeclarations, saved?.modelCapabilities)
     const contextWindowsChanged = body.modelContextWindows !== undefined
       && !sameContextWindowMaps(prevContextWindows, saved?.modelContextWindows)
-    const changed = declarationsChanged || contextWindowsChanged
+    const profileCapChanged = body.maxOutputTokens !== undefined
+      && prevProfileCap !== saved?.maxOutputTokens
+    const modelCapsChanged = body.modelMaxOutputTokens !== undefined
+      && !sameModelMaxOutputTokenMaps(prevModelCaps, saved?.modelMaxOutputTokens)
+    const changed = declarationsChanged || contextWindowsChanged || profileCapChanged || modelCapsChanged
     const pending = changed && saved && sm ? sm.pendingSessionsOnProfile(id, saved) : []
     return c.json({
       ok: true,

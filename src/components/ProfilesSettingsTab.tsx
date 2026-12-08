@@ -47,9 +47,21 @@ import {
 } from './ModelCapabilitiesSection'
 import { declarationFailures } from './model-capabilities-validation'
 import { CLEAN, reduceCapApply, type CapApplyState } from './model-capabilities-apply'
-import { ModelContextSizeInput } from './ModelContextSizeInput'
+import { TokenLimitInput } from './TokenLimitInput'
 import { DEFAULT_MODEL_CONTEXT_WINDOW, formatContextSize } from '../utils/context-size'
+import { DEFAULT_OUTPUT_CAP, resolveOutputCap } from '../../shared/model-output'
+import { positiveTokenCount } from '../../shared/model-facts'
 import type { ModelCapabilityDeclaration } from '../../shared/model-capability'
+
+type FollowOutputCapSource = 'catalog' | 'profile' | 'global' | 'fallback'
+
+/** Copy keys for the per-model "follow" hint's source label. */
+const OUTPUT_CAP_SOURCE_KEYS = {
+  catalog: 'profiles.outputCapSource.catalog',
+  profile: 'profiles.outputCapSource.profile',
+  global: 'profiles.outputCapSource.global',
+  fallback: 'profiles.outputCapSource.fallback',
+} as const
 
 /** Inline result of POST /profiles/:id/test. `ok` true means the token and
  *  baseUrl are valid; otherwise `error` describes the failure. */
@@ -103,7 +115,7 @@ function SortableItem({ id, kind, disabled, className, dataAttr, capabilityRow, 
 
 export function ProfilesSettingsTab({ saveAllRef }: { saveAllRef?: MutableRefObject<(() => Promise<void>) | null> } = {}) {
   const t = useT('settings')
-  const { profiles, activeProfileId, create, update, remove, activate } = useProfiles()
+  const { profiles, activeProfileId, globalMaxOutputTokens, create, update, remove, activate } = useProfiles()
 
   // Registry of dirty-card save callbacks, keyed by profile id. The parent
   // modal calls saveAllRef.current() on its unified Save to flush these.
@@ -272,6 +284,7 @@ export function ProfilesSettingsTab({ saveAllRef }: { saveAllRef?: MutableRefObj
             <ProfileCard
               key={p.id}
               profile={p}
+              globalMaxOutputTokens={globalMaxOutputTokens}
               canDelete={profiles.length > 1}
               expanded={effectiveExpanded === p.id}
               onToggleExpand={() => toggleExpand(p.id)}
@@ -289,6 +302,7 @@ export function ProfilesSettingsTab({ saveAllRef }: { saveAllRef?: MutableRefObj
 
 function ProfileCard({
   profile,
+  globalMaxOutputTokens,
   canDelete,
   expanded,
   onToggleExpand,
@@ -298,6 +312,8 @@ function ProfileCard({
   onRegisterDirtySave,
 }: {
   profile: ProviderProfile
+  /** The global default output cap, for the "follow global" hint. */
+  globalMaxOutputTokens?: number
   canDelete: boolean
   expanded: boolean
   onToggleExpand: () => void
@@ -321,6 +337,12 @@ function ProfileCard({
   // stay in the map (declare before you add), exactly like declarations.
   const [contextWindows, setContextWindows] = useState<Record<string, number>>(
     () => ({ ...(profile.modelContextWindows ?? {}) }),
+  )
+  // Per-request output caps: the profile ceiling and the exact-model map.
+  // Blank/absent = follow the next tier (0 never reaches the wire here).
+  const [profileMaxOutputTokens, setProfileMaxOutputTokens] = useState<number | undefined>(profile.maxOutputTokens)
+  const [modelMaxOutputTokens, setModelMaxOutputTokens] = useState<Record<string, number>>(
+    () => ({ ...(profile.modelMaxOutputTokens ?? {}) }),
   )
   // Refusals from the last failed save + the saved model settings' standing
   // against the running sessions. `capApply` is the explicit state machine
@@ -396,6 +418,51 @@ function ProfileCard({
     setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
   }
 
+  /** undefined removes the profile ceiling ("follow the global value"). */
+  const commitProfileMaxOutputTokens = (value: number | undefined) => {
+    setProfileMaxOutputTokens(value)
+    setDirty(true)
+    setCapNotice(null)
+    setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
+  }
+
+  /** undefined removes one model's exact cap override. */
+  const commitModelMaxOutputTokens = (model: string, value: number | undefined) => {
+    setModelMaxOutputTokens((prev) => {
+      if (value === undefined) {
+        if (prev[model] === undefined) return prev
+        const next = { ...prev }
+        delete next[model]
+        return next
+      }
+      return prev[model] === value ? prev : { ...prev, [model]: value }
+    })
+    setDirty(true)
+    setCapNotice(null)
+    setCapApply((s) => reduceCapApply(s, { type: 'edit' }))
+  }
+
+  /** The configured cap a blank per-model field follows — the same shared
+   *  resolver the server uses, minus runtime discovery (which the editor never
+   *  claims). The current model's own override is removed so "blank" shows the
+   *  next tier. */
+  const followOutputCap = (model: string): { value: number; source: FollowOutputCapSource } => {
+    const overrides = { ...modelMaxOutputTokens }
+    delete overrides[model]
+    const resolution = resolveOutputCap({
+      model,
+      profile: { maxOutputTokens: profileMaxOutputTokens, modelMaxOutputTokens: overrides },
+      globalMaxOutputTokens: globalMaxOutputTokens ?? 0,
+    })
+    return {
+      value: resolution.cap,
+      // No facts and no override are passed, so the shared resolver can only
+      // answer a follow tier here.
+      source: resolution.source as FollowOutputCapSource,
+    }
+  }
+  const globalCapForHint = positiveTokenCount(globalMaxOutputTokens) ?? DEFAULT_OUTPUT_CAP
+
   const toggleCapModel = (model: string) => {
     setCapExpanded(openCapModel === model ? null : model)
   }
@@ -451,6 +518,10 @@ function ProfileCard({
         // Blank rows are absent here: no override means endpoint discovery,
         // then the 1M fallback. A new model row starts with an explicit 1M.
         modelContextWindows: Object.keys(contextWindows).length > 0 ? contextWindows : null,
+        // Output caps: the profile ceiling (blank = follow the global value)
+        // and the exact-model map (`null` clears).
+        maxOutputTokens: profileMaxOutputTokens ?? null,
+        modelMaxOutputTokens: Object.keys(modelMaxOutputTokens).length > 0 ? modelMaxOutputTokens : null,
       }
       // Dirty-token pattern: only send authToken when the user typed a new one.
       if (authTokenDirty && authToken.trim()) {
@@ -479,6 +550,8 @@ function ProfileCard({
       if (result?.profile) {
         setDeclarations({ ...(result.profile.modelCapabilities ?? {}) })
         setContextWindows({ ...(result.profile.modelContextWindows ?? {}) })
+        setProfileMaxOutputTokens(result.profile.maxOutputTokens)
+        setModelMaxOutputTokens({ ...(result.profile.modelMaxOutputTokens ?? {}) })
       }
       setDirty(false)
     } catch (e) {
@@ -581,6 +654,14 @@ function ProfileCard({
         return next
       })
     }
+    // Same for the output-cap override.
+    if (modelMaxOutputTokens[model] !== undefined) {
+      setModelMaxOutputTokens((prev) => {
+        const next = { ...prev }
+        delete next[model]
+        return next
+      })
+    }
   }
   /** Commit a row's inline id edit (Enter/blur). A rename is a rename, not
    *  delete+add: recap/commit pointing at the old id follow it. Empty and
@@ -621,6 +702,17 @@ function ProfileCard({
     // the new id wins on a collision: it is the row the user is looking at.
     if (contextWindows[oldId] !== undefined) {
       setContextWindows((prev) => {
+        const moved = prev[oldId]
+        if (moved === undefined) return prev
+        const next = { ...prev }
+        delete next[oldId]
+        if (next[newId] === undefined) next[newId] = moved
+        return next
+      })
+    }
+    // And for the exact-model output cap.
+    if (modelMaxOutputTokens[oldId] !== undefined) {
+      setModelMaxOutputTokens((prev) => {
         const moved = prev[oldId]
         if (moved === undefined) return prev
         const next = { ...prev }
@@ -862,6 +954,22 @@ function ProfileCard({
           <section className="settings-profile-section" ref={capRootRef}>
             <h4 className="settings-profile-section-label">{t('profiles.modelsTitle')}</h4>
 
+            {/* Route-wide output ceiling/default. Blank = follow the global
+                value; runtime endpoint facts can only lower the result. */}
+            <div className="settings-field settings-profile-output-cap-field">
+              <TokenLimitInput
+                idSuffix="profile-output-cap"
+                value={profileMaxOutputTokens}
+                onCommit={commitProfileMaxOutputTokens}
+                disabled={saving}
+                label={t('profiles.profileOutputCapLabel')}
+                ariaLabel={t('profiles.profileOutputCapAria')}
+                placeholder={t('profiles.profileOutputCapPlaceholder', { value: formatContextSize(globalCapForHint) })}
+                invalidText={t('profiles.profileOutputCapInvalid')}
+                hint={t('profiles.profileOutputCapHint', { value: formatContextSize(globalCapForHint) })}
+              />
+            </div>
+
             {/* Available Models — ordered list editor (adapted from ModelsTab).
                 Each row also carries its capability declaration, so the list
                 and what the app sends to that id are one config area. */}
@@ -891,6 +999,7 @@ function ProfileCard({
                   const modelIssues = capFailures.filter((issue) => issue.model === row.id)
                   const capOpen = openCapModel === row.id
                   const contextWindow = contextWindows[row.id]
+                  const followCap = followOutputCap(row.id)
                   return (
                   <SortableItem
                     key={row.uid}
@@ -1023,11 +1132,32 @@ function ProfileCard({
                           onChange={commitDeclarations}
                           disabled={saving}
                           contextSize={(
-                            <ModelContextSizeInput
-                              model={row.id}
+                            <TokenLimitInput
+                              idSuffix="context"
                               value={contextWindow}
                               onCommit={(value) => commitContextWindow(row.id, value)}
                               disabled={saving}
+                              label={t('profiles.contextSizeLabel')}
+                              ariaLabel={t('profiles.contextSizeAria', { model: row.id })}
+                              placeholder={t('profiles.contextSizePlaceholder')}
+                              invalidText={t('profiles.contextSizeInvalid')}
+                              hint={t('profiles.contextSizeHint')}
+                            />
+                          )}
+                          outputCap={(
+                            <TokenLimitInput
+                              idSuffix="output-cap"
+                              value={modelMaxOutputTokens[row.id]}
+                              onCommit={(value) => commitModelMaxOutputTokens(row.id, value)}
+                              disabled={saving}
+                              label={t('profiles.outputCapLabel')}
+                              ariaLabel={t('profiles.outputCapAria', { model: row.id })}
+                              placeholder={t('profiles.outputCapPlaceholder')}
+                              invalidText={t('profiles.outputCapInvalid')}
+                              hint={t('profiles.outputCapFollowHint', {
+                                value: formatContextSize(followCap.value),
+                                source: t(OUTPUT_CAP_SOURCE_KEYS[followCap.source]),
+                              })}
                             />
                           )}
                         />

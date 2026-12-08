@@ -147,6 +147,34 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Output-token-cap notice (DSH parity): a persistent warning row between the
+   closing assistant and the turn-tail. The dot carries the tone; title + hint
+   stay sentence-sized so the recovery ("send continue") is always readable.
+   The partial output above stays rendered; this notice never replaces it. */
+.turn-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  padding: var(--space-0-5) 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+.turn-notice-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 0.45em;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.turn-notice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+.turn-notice-title { color: var(--warn-text); font-weight: 600; }
+.turn-notice-hint { color: var(--fg-muted); }
 /* Usage hover card (portalled by HoverPopover). Exact values, tabular figures;
    cache rows are optional — a non-caching transport omits them. */
 .turn-tail-detail { width: 264px; }

@@ -6,6 +6,9 @@ import type { ProviderProfile } from '../types/config'
 export interface ProfilesData {
   profiles: ProviderProfile[]
   activeProfileId?: string
+  /** The global per-request output cap shown as the "follow global" hint.
+   *  Absent/0 = the native hard fallback. */
+  globalMaxOutputTokens?: number
   refresh: () => Promise<void>
   create: (input: Record<string, unknown>) => Promise<ProviderProfile | undefined>
   /** Echoes the saved profile (the server's authoritative coercion result) and
@@ -23,10 +26,10 @@ export interface ProfilesData {
 
 export interface ProfileUpdateResult {
   profile?: ProviderProfile
-  /** The save's two separate answers: did the model settings (declarations or
-   *  context windows) change, and which live sessions still resolve to the
-   *  pre-save answer. `changed:false` means the maps were submitted but
-   *  identical — an unrelated field changed. */
+  /** The save's two separate answers: did the model settings (declarations,
+   *  context windows, or output caps) change, and which live sessions still
+   *  resolve to the pre-save answer. `changed:false` means the maps were
+   *  submitted but identical — an unrelated field changed. */
   apply?: { changed: boolean; pending: string[] }
 }
 
@@ -40,6 +43,7 @@ let profilesFetchGeneration = 0
 export function useProfiles(): ProfilesData {
   const [profiles, setProfiles] = useState<ProviderProfile[]>([])
   const [activeProfileId, setActiveProfileId] = useState<string | undefined>()
+  const [globalMaxOutputTokens, setGlobalMaxOutputTokens] = useState<number | undefined>()
   // Every mutation bumps the shared generation, so a GET that was already in
   // flight when the mutation fired — its snapshot predates the write — can
   // never land. Without the guard, the mutation's refresh() dedups into that
@@ -52,7 +56,7 @@ export function useProfiles(): ProfilesData {
       return inFlight.current.promise
     }
     const generation = profilesFetchGeneration
-    const p = api.get<{ profiles: ProviderProfile[]; activeProfileId: string }>('/profiles')
+    const p = api.get<{ profiles: ProviderProfile[]; activeProfileId: string; globalMaxOutputTokens?: number }>('/profiles')
       .then((data) => {
         // A mutation (here or in a sibling instance) bumped the generation
         // after this GET was issued: its snapshot is pre-write and must not
@@ -60,6 +64,7 @@ export function useProfiles(): ProfilesData {
         if (generation !== profilesFetchGeneration) return
         setProfiles(data.profiles ?? [])
         setActiveProfileId(data.activeProfileId)
+        setGlobalMaxOutputTokens(data.globalMaxOutputTokens)
       })
       .catch(() => {})
     inFlight.current = { promise: p, generation }
@@ -136,5 +141,5 @@ export function useProfiles(): ProfilesData {
       return res ?? {}
     }), [mutate])
 
-  return { profiles, activeProfileId, refresh, create, update, remove, activate }
+  return { profiles, activeProfileId, globalMaxOutputTokens, refresh, create, update, remove, activate }
 }

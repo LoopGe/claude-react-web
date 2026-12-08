@@ -638,6 +638,96 @@ describe('declared model capabilities on the wire', () => {
     }
   })
 
+  it('stores output caps (profile ceiling + exact-model map), projects them, and rejects invalid values', async () => {
+    const { app, readDisk, cleanup } = await seed([seedProfile()])
+    try {
+      const caps = { 'vendor/model-a': 200_000, 'vendor/ghost': 64_000 }
+      const res = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ maxOutputTokens: 96_000, modelMaxOutputTokens: caps }),
+      })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        profile?: { maxOutputTokens?: unknown; modelMaxOutputTokens?: unknown }
+        apply?: { changed: boolean; pending: string[] }
+      }
+      expect(body.profile?.maxOutputTokens).toBe(96_000)
+      expect(body.profile?.modelMaxOutputTokens).toEqual(caps)
+      expect(body.apply).toEqual({ changed: true, pending: [] })
+      expect((await readDisk()).profiles[0].maxOutputTokens).toBe(96_000)
+      expect((await readDisk()).profiles[0].modelMaxOutputTokens).toEqual(caps)
+
+      const list = (await (await app.request('/profiles')).json()) as {
+        profiles: Array<{ maxOutputTokens?: unknown; modelMaxOutputTokens?: unknown }>
+        globalMaxOutputTokens?: number
+      }
+      expect(list.profiles[0].maxOutputTokens).toBe(96_000)
+      expect(list.profiles[0].modelMaxOutputTokens).toEqual(caps)
+      expect(list.globalMaxOutputTokens).toBe(128_000)
+
+      for (const bad of [-1, 1.5, '1M', [], {}]) {
+        const refused = await app.request('/profiles/default', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ maxOutputTokens: bad }),
+        })
+        expect(refused.status, `maxOutputTokens=${JSON.stringify(bad)}`).toBe(400)
+      }
+      for (const bad of [{ '': 1_000 }, { 'vendor/model-a': 0 }, { 'vendor/model-a': 1.5 }, { 'vendor/model-a': '1M' }, 'nope', []]) {
+        const refused = await app.request('/profiles/default', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ modelMaxOutputTokens: bad }),
+        })
+        expect(refused.status, `modelMaxOutputTokens=${JSON.stringify(bad)}`).toBe(400)
+      }
+      // Refused writes leave the stored values untouched.
+      expect((await readDisk()).profiles[0].maxOutputTokens).toBe(96_000)
+      expect((await readDisk()).profiles[0].modelMaxOutputTokens).toEqual(caps)
+
+      // `0` is the config-file spelling of "unset" (the card sends null).
+      const cleared = await app.request('/profiles/default', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ maxOutputTokens: 0, modelMaxOutputTokens: null }),
+      })
+      expect(cleared.status).toBe(200)
+      const clearedBody = (await cleared.json()) as {
+        profile?: { maxOutputTokens?: unknown; modelMaxOutputTokens?: unknown }
+      }
+      expect(clearedBody.profile?.maxOutputTokens).toBeUndefined()
+      expect(clearedBody.profile?.modelMaxOutputTokens).toBeUndefined()
+      expect((await readDisk()).profiles[0].maxOutputTokens).toBeUndefined()
+      expect((await readDisk()).profiles[0].modelMaxOutputTokens).toBeUndefined()
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('templates output caps on create, keeping only the served ids', async () => {
+    const caps = { 'vendor/model-a': 200_000, 'vendor/ghost': 64_000 }
+    const { app, readDisk, cleanup } = await seed([seedProfile({ maxOutputTokens: 96_000, modelMaxOutputTokens: caps })])
+    try {
+      const res = await app.request('/profiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Copy', template: 'default' }),
+      })
+      expect(res.status).toBe(201)
+      const body = (await res.json()) as {
+        profile?: { maxOutputTokens?: unknown; modelMaxOutputTokens?: unknown }
+      }
+      expect(body.profile?.maxOutputTokens).toBe(96_000)
+      expect(body.profile?.modelMaxOutputTokens).toEqual({ 'vendor/model-a': 200_000 })
+      const created = (await readDisk()).profiles.find((p) => p.name === 'Copy')
+      expect(created?.maxOutputTokens).toBe(96_000)
+      expect(created?.modelMaxOutputTokens).toEqual({ 'vendor/model-a': 200_000 })
+    } finally {
+      await cleanup()
+    }
+  })
+
   it('separates "the map changed" from "sessions are behind"', async () => {
     const { promises: fs } = await import('node:fs')
     const { join } = await import('node:path')

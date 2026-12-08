@@ -2498,7 +2498,7 @@ button.tool-group-failed-jump:focus-visible {
   color: var(--fg);
   font-size: var(--fs-sm);
 }
-.settings-model-context-input {
+.settings-model-limit-input {
   width: 140px;
   min-height: 28px;
   padding: 3px var(--space-2);
@@ -2726,7 +2726,7 @@ button.tool-group-failed-jump:focus-visible {
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
-.settings-cap-field.is-invalid .settings-model-context-input {
+.settings-cap-field.is-invalid .settings-model-limit-input {
   border-color: var(--danger);
 }
 .settings-cap-preview {
@@ -4175,3 +4175,7 @@ select.input {
 .perf-spark-hot {
   fill: var(--warn);
 }
+
+/* The profile-wide default output cap is a settings field, not a per-model
+   inline editor: let its input use the field's full width. */
+.settings-profile-output-cap-field .settings-model-limit-input { width: 100%; }

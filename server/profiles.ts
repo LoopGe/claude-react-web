@@ -10,6 +10,7 @@ import {
   type ModelCapabilityDeclaration,
 } from '../shared/model-capability.js'
 import { isReservedProfileTemplateId } from '../shared/profile-templates.js'
+import { isPositiveTokenCount, positiveTokenCount } from '../shared/model-facts.js'
 import { createLogger } from './log.js'
 
 const log = createLogger('profiles')
@@ -29,21 +30,41 @@ export interface LegacyProfileFields {
   commitMessageModel?: string
 }
 
-/** Keep exact model-id overrides whose capacities are positive safe integers.
+/** Keep exact model-id overrides whose values are positive safe integers.
  *  Invalid entries are dropped independently so one bad value cannot hide the
  *  usable overrides. Keys are deliberately not trimmed or normalized: lookup
  *  uses the complete request model id verbatim. */
-export function coerceModelContextWindows(raw: unknown): Record<string, number> | undefined {
+function coercePositiveTokenMap(raw: unknown, label: string): Record<string, number> | undefined {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
   const entries: Array<[string, number]> = []
-  for (const [model, contextWindow] of Object.entries(raw)) {
-    if (!model || typeof contextWindow !== 'number' || !Number.isSafeInteger(contextWindow) || contextWindow <= 0) {
-      log.warn(`dropping invalid model context window for ${model || '(empty model id)'}`)
+  for (const [model, value] of Object.entries(raw)) {
+    if (!model || !isPositiveTokenCount(value)) {
+      log.warn(`dropping invalid model ${label} for ${model || '(empty model id)'}`)
       continue
     }
-    entries.push([model, contextWindow])
+    entries.push([model, value])
   }
   return entries.length > 0 ? Object.fromEntries(entries) : undefined
+}
+
+export function coerceModelContextWindows(raw: unknown): Record<string, number> | undefined {
+  return coercePositiveTokenMap(raw, 'context window')
+}
+
+/** Keep exact model-id output caps whose values are positive safe integers.
+ *  Same independent-entry policy as the context-window map. */
+export function coerceModelMaxOutputTokens(raw: unknown): Record<string, number> | undefined {
+  return coercePositiveTokenMap(raw, 'output cap')
+}
+
+/** The profile-level output cap: a positive safe integer, or absent/0 = follow
+ *  the global default. An unusable value is dropped with a warning. */
+export function coerceProfileMaxOutputTokens(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === 0) return undefined
+  const cap = positiveTokenCount(raw)
+  if (cap !== undefined) return cap
+  log.warn('dropping invalid profile maxOutputTokens (expected a positive whole token count, or 0 to inherit)')
+  return undefined
 }
 
 /** One refused declaration, addressable down to its field. The vocabulary
@@ -161,19 +182,36 @@ export function declarationsForModelList(
   return Object.keys(kept).length > 0 ? Object.freeze(kept) : undefined
 }
 
+/** The entries a copied profile keeps: only ids the new model list serves. */
+function positiveTokenMapForModelList(
+  map: Readonly<Record<string, number>> | undefined,
+  modelList: readonly string[],
+): Record<string, number> | undefined {
+  if (!map) return undefined
+  const kept: Record<string, number> = {}
+  for (const model of modelList) {
+    const value = map[model]
+    if (value !== undefined) kept[model] = value
+  }
+  return Object.keys(kept).length > 0 ? Object.freeze(kept) : undefined
+}
+
 /** The context-window overrides a copied profile keeps: same rule as
  *  declarations — only ids the new model list serves. */
 export function contextWindowsForModelList(
   windows: Readonly<Record<string, number>> | undefined,
   modelList: readonly string[],
 ): Record<string, number> | undefined {
-  if (!windows) return undefined
-  const kept: Record<string, number> = {}
-  for (const model of modelList) {
-    const window = windows[model]
-    if (window !== undefined) kept[model] = window
-  }
-  return Object.keys(kept).length > 0 ? Object.freeze(kept) : undefined
+  return positiveTokenMapForModelList(windows, modelList)
+}
+
+/** The output-cap overrides a copied profile keeps: same rule as context
+ *  windows — only ids the new model list serves. */
+export function modelMaxOutputTokensForModelList(
+  caps: Readonly<Record<string, number>> | undefined,
+  modelList: readonly string[],
+): Record<string, number> | undefined {
+  return positiveTokenMapForModelList(caps, modelList)
 }
 
 /** Did this save actually change the context-window map? Empty and absent are
@@ -188,6 +226,10 @@ export function sameContextWindowMaps(
   if (aEntries.length !== bEntries.length) return false
   return aEntries.every(([model, value]) => b?.[model] === value)
 }
+
+/** Did this save actually change the per-model output-cap map? Same numeric-map
+ *  equality as the context-window map: absent and empty are the same state. */
+export const sameModelMaxOutputTokenMaps = sameContextWindowMaps
 
 /** Did this save actually change the declaration map?
  *
@@ -317,6 +359,8 @@ export function coerceProfileEntries(raw: unknown, fallback: ProviderProfile): C
     const modelList = normalizeModelList(e.modelList, fallback.modelList)
     const modelContextWindows = coerceModelContextWindows(e.modelContextWindows)
     const modelCapabilities = coerceModelCapabilities(e.modelCapabilities)
+    const maxOutputTokens = coerceProfileMaxOutputTokens(e.maxOutputTokens)
+    const modelMaxOutputTokens = coerceModelMaxOutputTokens(e.modelMaxOutputTokens)
     const recapModel = typeof e.recapModel === 'string' && e.recapModel.trim()
       ? e.recapModel.trim() : fallback.recapModel
     const commitMessageModel = typeof e.commitMessageModel === 'string' && e.commitMessageModel.trim()
@@ -328,6 +372,8 @@ export function coerceProfileEntries(raw: unknown, fallback: ProviderProfile): C
         id, name, authToken, baseUrl, modelList,
         ...(modelContextWindows ? { modelContextWindows: Object.freeze(modelContextWindows) } : {}),
         ...(modelCapabilities ? { modelCapabilities } : {}),
+        ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+        ...(modelMaxOutputTokens ? { modelMaxOutputTokens: Object.freeze(modelMaxOutputTokens) } : {}),
         recapModel, commitMessageModel,
       },
     })

@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from './config.js'
 import {
-  coerceModelCapabilities, coerceProfileEntries, coerceProfiles, contextWindowsForModelList,
+  coerceModelCapabilities, coerceModelMaxOutputTokens, coerceProfileEntries,
+  coerceProfileMaxOutputTokens, coerceProfiles, contextWindowsForModelList,
   declarationsForModelList, describeModelCapabilities, findProfile, maskToken,
-  normalizeModelList, profileDefaultModel, profileFromLegacyFields, resolveActiveProfile,
-  sameContextWindowMaps,
+  modelMaxOutputTokensForModelList, normalizeModelList, profileDefaultModel,
+  profileFromLegacyFields, resolveActiveProfile, sameContextWindowMaps,
+  sameModelMaxOutputTokenMaps,
 } from './profiles.js'
 
 // coerceProfileEntries warns (never throws) on operator-facing config
@@ -372,5 +374,62 @@ describe('sameContextWindowMaps', () => {
     expect(sameContextWindowMaps({ m1: 1_000_000 }, { m1: 128_000 })).toBe(false)
     expect(sameContextWindowMaps({ m1: 1_000_000 }, { m2: 1_000_000 })).toBe(false)
     expect(sameContextWindowMaps({ m1: 1_000_000 }, undefined)).toBe(false)
+  })
+})
+
+describe('model output caps', () => {
+  it('coerces the profile ceiling and the exact-model map on load', () => {
+    const [profile] = coerceProfiles([{
+      id: 'a',
+      name: 'A',
+      maxOutputTokens: 96_000,
+      modelMaxOutputTokens: {
+        'vendor/a': 200_000,
+        string: '128000',
+        zero: 0,
+        negative: -1,
+        fraction: 1.5,
+        '': 100_000,
+      },
+    }], FALLBACK)
+
+    expect(profile.maxOutputTokens).toBe(96_000)
+    expect(profile.modelMaxOutputTokens).toEqual({ 'vendor/a': 200_000 })
+    expect(Object.isFrozen(profile.modelMaxOutputTokens)).toBe(true)
+  })
+
+  it('treats 0/absent as inherit and drops invalid ceilings', () => {
+    for (const maxOutputTokens of [0, undefined, null]) {
+      const [profile] = coerceProfiles([{ id: 'a', name: 'A', maxOutputTokens }], FALLBACK)
+      expect(profile.maxOutputTokens).toBeUndefined()
+    }
+    for (const maxOutputTokens of [-1, 1.5, '96000', Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      const [profile] = coerceProfiles([{ id: 'a', name: 'A', maxOutputTokens }], FALLBACK)
+      expect(profile.maxOutputTokens).toBeUndefined()
+    }
+  })
+
+  it('drops the whole map when no entry is valid', () => {
+    for (const modelMaxOutputTokens of [null, [], 'nope', {}, { bad: 0 }, { bad: '1M' }]) {
+      const [profile] = coerceProfiles([{ id: 'a', name: 'A', modelMaxOutputTokens }], FALLBACK)
+      expect(profile.modelMaxOutputTokens).toBeUndefined()
+    }
+  })
+
+  it('exposes the two coercers directly', () => {
+    expect(coerceProfileMaxOutputTokens(96_000)).toBe(96_000)
+    expect(coerceProfileMaxOutputTokens(0)).toBeUndefined()
+    expect(coerceModelMaxOutputTokens({ m: 64_000, bad: -1 })).toEqual({ m: 64_000 })
+    expect(coerceModelMaxOutputTokens({})).toBeUndefined()
+  })
+
+  it('copies only the served ids for a template and compares as a numeric map', () => {
+    const caps = { m1: 200_000, m2: 64_000, ghost: 32_000 }
+    expect(modelMaxOutputTokensForModelList(caps, ['m2', 'm1'])).toEqual({ m2: 64_000, m1: 200_000 })
+    expect(modelMaxOutputTokensForModelList(caps, ['other'])).toBeUndefined()
+    expect(Object.isFrozen(modelMaxOutputTokensForModelList(caps, ['m1']))).toBe(true)
+    expect(sameModelMaxOutputTokenMaps(undefined, undefined)).toBe(true)
+    expect(sameModelMaxOutputTokenMaps({ m1: 64_000 }, { m1: 64_000 })).toBe(true)
+    expect(sameModelMaxOutputTokenMaps({ m1: 64_000 }, { m1: 128_000 })).toBe(false)
   })
 })

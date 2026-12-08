@@ -262,6 +262,8 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
         modelList: p.modelList,
         ...(p.modelContextWindows ? { modelContextWindows: { ...p.modelContextWindows } } : {}),
         ...(p.modelCapabilities ? { modelCapabilities: { ...p.modelCapabilities } } : {}),
+        ...(p.maxOutputTokens !== undefined ? { maxOutputTokens: p.maxOutputTokens } : {}),
+        ...(p.modelMaxOutputTokens ? { modelMaxOutputTokens: { ...p.modelMaxOutputTokens } } : {}),
         recapModel: p.recapModel,
         commitMessageModel: p.commitMessageModel,
         isActive: p.id === serverConfig.activeProfileId,

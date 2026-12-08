@@ -283,11 +283,16 @@ function projectToolResult(message: ToolResultMessage, env: NativeFrameEnvelope)
 /** Neutral turn outcome → the SDK's terminal_reason value. SDK vocabulary lives
  *  HERE, never in the core: the core reports the neutral (reason, abortPhase)
  *  pair and this mapping encodes the SDK's aborted_streaming / aborted_tools
- *  split. 'error' stays deliberately unlabelled for now: native failures include
- *  tool/permission and persistence faults that 'api_error' would misdescribe, and
- *  the client only reads the aborted_* pair (interrupt styling). */
+ *  split. 'max-tokens' maps to the wire's `max_tokens` (the client renders the
+ *  truncation notice). 'error' stays deliberately unlabelled for now: native
+ *  failures include tool/permission and persistence faults that 'api_error'
+ *  would misdescribe, and the client's interrupt styling reads only the
+ *  aborted_* pair. */
 function terminalReasonOf(event: Extract<OperationalFrame, { type: 'result' }>): string | undefined {
   if (event.reason === 'completed') return 'completed'
+  // The output cap is a completed turn with partial output, not a failure —
+  // the client renders the truncation notice off this value (DSH parity).
+  if (event.reason === 'max-tokens') return 'max_tokens'
   if (event.reason !== 'interrupted') return undefined
   return event.abortPhase === 'tools' ? 'aborted_tools' : 'aborted_streaming'
 }

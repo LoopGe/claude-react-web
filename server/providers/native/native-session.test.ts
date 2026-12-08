@@ -49,7 +49,6 @@ import { ASK_USER_QUESTION_GUIDANCE } from './tools/ask-user-question.js'
 import type { AgentDefinitionStore, StoredAgentDefinition } from '../../agent-definition-store.js'
 import type { CanonicalEvent } from './canonical.js'
 import { buildRequestBody } from './anthropic-stream.js'
-import { DEFAULT_MAX_TOKENS } from './native-session.js'
 import type { Frame } from '../native-frames.js'
 import { config, __setConfigForTest } from '../../config.js'
 import { disableLogRing, enableLogRing, readLogRing } from '../../log.js'
@@ -548,7 +547,14 @@ type NativeContextUsage = {
 
 function resolverOf(resolveRoute: (route: NativeModelRoute) => Promise<NativeModelContext>) {
   const resolve = vi.fn(resolveRoute)
-  return { modelContext: { resolve } as unknown as NativeModelContextResolver, resolve }
+  return {
+    modelContext: {
+      resolve,
+      peekFacts: () => undefined,
+      prefetch: () => {},
+    } as unknown as NativeModelContextResolver,
+    resolve,
+  }
 }
 
 /** Shared create→turn→probe→destroy flow for the auto-compact pin cases:
@@ -1183,7 +1189,7 @@ describe('NativeSession', () => {
     // Default 1M window, pin 150000 → effectiveWindow 150000.
     const usage = await pinnedUsage(150_000)
     expect(usage.maxTokens).toBe(1_000_000) // denominator stays the model window
-    expect(usage.autoCompactThreshold).toBe(133_616) // min(floor(150000×0.9)=135000, 150000−16384=133616)
+    expect(usage.autoCompactThreshold).toBe(130_000) // min(floor(150000×0.9)=135000, 150000−20000=130000)
   })
 
   it('leaves an unpinned session byte-identical', async () => {
@@ -1198,16 +1204,16 @@ describe('NativeSession', () => {
   })
 
   it('disables compaction and omits the buffer row for a tiny pin', async () => {
-    const usage = await pinnedUsage(16_000) // ≤ DEFAULT_MAX_TOKENS → reserve non-positive
+    const usage = await pinnedUsage(16_000) // effective window ≤ 20k output reserve → non-positive
     expect(usage.autoCompactThreshold).toBe(0)
     expect(usage.categories!.some((c) => c.kind === 'buffer')).toBe(false)
     expect(usage.categories!.every((c) => c.tokens >= 0)).toBe(true)
   })
 
   it('makes the composition buffer/free rows honest under a pin', async () => {
-    const usage = await pinnedUsage(150_000) // threshold 133616, totalTokens 100000
-    expect(usage.categories!.find((c) => c.kind === 'buffer')!.tokens).toBe(866_384) // 1000000 − 133616
-    expect(usage.categories!.find((c) => c.kind === 'free')!.tokens).toBe(33_616) // 1000000 − 100000 − 866384
+    const usage = await pinnedUsage(150_000) // threshold 130000, totalTokens 100000
+    expect(usage.categories!.find((c) => c.kind === 'buffer')!.tokens).toBe(870_000) // 1000000 − 130000
+    expect(usage.categories!.find((c) => c.kind === 'free')!.tokens).toBe(30_000) // 1000000 − 100000 − 870000
   })
 
   it('recomputes min(newWindow, pin) on a model down-switch', async () => {
@@ -1228,13 +1234,13 @@ describe('NativeSession', () => {
       session.enqueueUserMessage(userMsg('hi') as never)
       await vi.waitFor(() => expect(frames.some((f) => f.type === 'result')).toBe(true))
       const before = (await session.getContextUsage?.()) as NativeContextUsage
-      expect(before.autoCompactThreshold).toBe(133_616)
+      expect(before.autoCompactThreshold).toBe(130_000)
       contextWindow = 100_000
       await session.setModel?.('model-small')
       const after = (await session.getContextUsage?.()) as NativeContextUsage
-      // effectiveWindow = min(100000, 150000) = 100000 → min(90000, 83616) = 83616.
+      // effectiveWindow = min(100000, 150000) = 100000 → min(90000, 80000) = 80000.
       expect(after.maxTokens).toBe(100_000)
-      expect(after.autoCompactThreshold).toBe(83_616)
+      expect(after.autoCompactThreshold).toBe(80_000)
     } finally {
       await session.destroy()
     }
@@ -1447,7 +1453,7 @@ describe('NativeSession', () => {
     { model: 'model-b', contextWindow: 200_000, autoCompactThreshold: 180_000 },
     // 128K: floor(128000×0.9)=115200 exceeds the output reserve
     // (128000−16384=111616), so the reserve clamps the threshold.
-    { model: 'model-c', contextWindow: 128_000, autoCompactThreshold: 111_616 },
+    { model: 'model-c', contextWindow: 128_000, autoCompactThreshold: 108_000 },
     { model: 'model-d', contextWindow: 16_000, autoCompactThreshold: 0 },
   ])('uses the resolved $contextWindow-token window for $model', async ({ model, contextWindow, autoCompactThreshold }) => {
     const dir = await tempDir('native-context-window-')
@@ -1502,11 +1508,11 @@ describe('NativeSession', () => {
       await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(1))
       await session.setModel?.('model-b')
       const second = (await session.getContextUsage?.()) as NativeContextUsage
-      expect(second).toMatchObject({ model: 'model-b', maxTokens: 128_000, autoCompactThreshold: 111_616 })
+      expect(second).toMatchObject({ model: 'model-b', maxTokens: 128_000, autoCompactThreshold: 108_000 })
 
       modelA.resolve({ contextWindow: 1_000_000, source: 'endpoint' })
       await expect(first).resolves.toMatchObject({
-        model: 'model-b', maxTokens: 128_000, autoCompactThreshold: 111_616,
+        model: 'model-b', maxTokens: 128_000, autoCompactThreshold: 108_000,
       })
       expect(resolve.mock.calls.map(([route]) => route.model)).toEqual(['model-a', 'model-b', 'model-b'])
     } finally {
@@ -1598,7 +1604,7 @@ describe('NativeSession', () => {
 
   it('uses the default discovery when no scripted stream is installed', async () => {
     const dir = await tempDir('native-context-discovery-')
-    const discovery = vi.spyOn(AnthropicModelDiscovery.prototype, 'retrieve').mockResolvedValue(1_000_000)
+    const discovery = vi.spyOn(AnthropicModelDiscovery.prototype, 'retrieve').mockResolvedValue({ contextWindow: 1_000_000 })
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
     const session = provider.createSession({ id: 'context-discovery', cwd: dir, model: 'model-a' })
     try {
@@ -1629,7 +1635,7 @@ describe('NativeSession', () => {
         baseUrl: route.baseUrl,
         authToken: route.credentials().authToken,
       }
-      return 1_000_000
+      return { contextWindow: 1_000_000 }
     })
     let session: ReturnType<NativeProvider['createSession']> | undefined
     try {
@@ -1698,7 +1704,7 @@ describe('NativeSession', () => {
     { label: 'after createSession', late: true },
   ])('suppresses default discovery when the scripted stream is installed $label', async ({ late }) => {
     const dir = await tempDir(`native-context-discovery-guard-${late ? 'late' : 'early'}-`)
-    const discovery = vi.spyOn(AnthropicModelDiscovery.prototype, 'retrieve').mockResolvedValue(1_000_000)
+    const discovery = vi.spyOn(AnthropicModelDiscovery.prototype, 'retrieve').mockResolvedValue({ contextWindow: 1_000_000 })
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
     const scripted = async function* () { yield* [] }
     if (!late) (provider as unknown as { _testStream: unknown })._testStream = scripted
@@ -7624,14 +7630,16 @@ describe('NativeSession', () => {
       }
       try {
         // Absent overrides keep the session defaults (existing callers unchanged).
+        // The default cap now resolves through the catalog/global tiers:
+        // claude-opus-4-8 ships at 128k (and the 128k global agrees).
         await drain({ model: 'claude-opus-4-8', system: 'sys', tools: [], messages: prefix, signal: new AbortController().signal })
         expect(requests).toHaveLength(1)
-        expect(requests[0].maxTokens).toBe(DEFAULT_MAX_TOKENS)
+        expect(requests[0].maxTokens).toBe(128_000)
         expect(requests[0].appendMessages).toBeUndefined()
         expect(requests[0].effort).toBe('high')
         expect(requests[0].fastMode).toBe(true)
         const baseBody = buildRequestBody(requests[0]) as { max_tokens: number; output_config?: unknown; speed?: unknown }
-        expect(baseBody.max_tokens).toBe(DEFAULT_MAX_TOKENS)
+        expect(baseBody.max_tokens).toBe(128_000)
         expect(baseBody.output_config).toEqual({ effort: 'high' })
         expect(baseBody.speed).toBe('fast')
 
@@ -7664,6 +7672,184 @@ describe('NativeSession', () => {
         streamAnthropicMessagesMock.mockReset()
         streamAnthropicMessagesMock.mockImplementation(originalStreamAnthropicMessages.fn)
         __setConfigForTest(origConfig)
+      }
+    })
+  })
+
+  describe('per-request output cap', () => {
+    type FakeModelContext = {
+      resolve: () => Promise<{ contextWindow: number; source: 'endpoint' }>
+      peekFacts: () => { contextWindow?: number; maxOutputTokens?: number } | undefined
+      prefetch: () => void
+    }
+    const fakeContext = (opts: {
+      window?: number
+      facts?: { contextWindow?: number; maxOutputTokens?: number }
+    }): FakeModelContext => ({
+      resolve: async () => ({ contextWindow: opts.window ?? 1_000_000, source: 'endpoint' }),
+      peekFacts: () => opts.facts,
+      prefetch: () => {},
+    })
+
+    async function capsFor(opts: {
+      model: string
+      profile?: Record<string, unknown>
+      globalCap?: number
+      modelContext?: FakeModelContext
+      probeWindow?: number
+      turns?: number
+      between?: () => void
+    }): Promise<number[]> {
+      const dir = await tempDir('native-output-cap-')
+      const original = { ...config }
+      const profile = opts.profile
+        ? {
+            id: 'cap-profile', name: 'Cap', authToken: 'tok', baseUrl: 'https://gateway.example',
+            modelList: [opts.model], recapModel: '', commitMessageModel: '',
+            ...opts.profile,
+          }
+        : undefined
+      __setConfigForTest({
+        authToken: 'test-token',
+        baseUrl: 'https://api.anthropic.com',
+        ...(opts.globalCap !== undefined ? { maxOutputTokens: opts.globalCap } : {}),
+        ...(profile ? { profiles: [profile], activeProfileId: profile.id } : {}),
+      })
+      const requests: Array<Parameters<typeof buildRequestBody>[0]> = []
+      streamAnthropicMessagesMock.mockImplementation(async function* (req: Parameters<typeof buildRequestBody>[0]) {
+        requests.push(req)
+        for (const ev of textTurn('ok')) yield ev
+      })
+      const provider = new NativeProvider({
+        stateDir: dir,
+        ...(opts.modelContext !== undefined ? { modelContext: opts.modelContext as never } : {}),
+        ports: makeNativePorts({ stateDir: dir }),
+      })
+      const session = provider.createSession({ id: 'output-cap', cwd: dir, model: opts.model })
+      const frames: Frame[] = []
+      void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+      try {
+        if (opts.probeWindow !== undefined) {
+          const usage = (await session.getContextUsage?.()) as { maxTokens: number }
+          expect(usage.maxTokens).toBe(opts.probeWindow)
+        }
+        for (let i = 0; i < (opts.turns ?? 1); i++) {
+          const before = requests.length
+          session.enqueueUserMessage(userMsg('hi') as never)
+          await vi.waitFor(() => expect(requests.length).toBeGreaterThan(before))
+          opts.between?.()
+        }
+        return requests.map((req) => req.maxTokens as number)
+      } finally {
+        await session.destroy()
+        streamAnthropicMessagesMock.mockReset()
+        streamAnthropicMessagesMock.mockImplementation(originalStreamAnthropicMessages.fn)
+        __setConfigForTest(original)
+      }
+    }
+
+    it('uses the live global default for an uncatalogued model', async () => {
+      await expect(capsFor({ model: 'gateway/model-x', globalCap: 128_000 })).resolves.toEqual([128_000])
+    })
+
+    it('uses the profile default, and a per-model override wins over it', async () => {
+      await expect(capsFor({
+        model: 'gateway/model-x',
+        globalCap: 128_000,
+        profile: { maxOutputTokens: 96_000 },
+      })).resolves.toEqual([96_000])
+      await expect(capsFor({
+        model: 'gateway/model-x',
+        globalCap: 128_000,
+        profile: { maxOutputTokens: 96_000, modelMaxOutputTokens: { 'gateway/model-x': 200_000 } },
+      })).resolves.toEqual([200_000])
+    })
+
+    it('uses the shipped catalog for a known exact id', async () => {
+      await expect(capsFor({ model: 'claude-opus-4-5', globalCap: 128_000 })).resolves.toEqual([64_000])
+    })
+
+    it('lets a discovery fact clamp the configured ceiling', async () => {
+      await expect(capsFor({
+        model: 'gateway/model-x',
+        globalCap: 128_000,
+        modelContext: fakeContext({ facts: { contextWindow: 200_000, maxOutputTokens: 32_000 } }),
+      })).resolves.toEqual([32_000])
+    })
+
+    it('clamps the cap to the settled context window', async () => {
+      await expect(capsFor({
+        model: 'gateway/model-x',
+        globalCap: 128_000,
+        modelContext: fakeContext({ window: 100_000 }),
+        probeWindow: 100_000,
+      })).resolves.toEqual([100_000])
+    })
+
+    it('a global edit lands on the next turn without a respawn', async () => {
+      await expect(capsFor({
+        model: 'gateway/model-x',
+        globalCap: 128_000,
+        turns: 2,
+        between: () => __setConfigForTest({ maxOutputTokens: 64_000 }),
+      })).resolves.toEqual([128_000, 64_000])
+    })
+
+    it('a profile edit needs a respawn: the session keeps its spawn profile', async () => {
+      const profileA = {
+        id: 'cap-profile', name: 'Cap', authToken: 'tok', baseUrl: 'https://gateway.example',
+        modelList: ['gateway/model-x'], recapModel: '', commitMessageModel: '',
+        maxOutputTokens: 96_000,
+      }
+      const profileB = { ...profileA, maxOutputTokens: 64_000 }
+      await expect(capsFor({
+        model: 'gateway/model-x',
+        globalCap: 128_000,
+        profile: profileA,
+        turns: 2,
+        between: () => __setConfigForTest({ profiles: [profileB], activeProfileId: profileB.id }),
+      })).resolves.toEqual([96_000, 96_000])
+    })
+
+    it('falls back to the 16k hard cap when nothing is configured', async () => {
+      await expect(capsFor({ model: 'gateway/model-x', globalCap: 0 })).resolves.toEqual([16_384])
+    })
+
+    it('reserves at most 20k for auto-compact regardless of a larger cap', async () => {
+      const dir = await tempDir('native-output-cap-compact-')
+      const original = { ...config }
+      __setConfigForTest({ authToken: 'test-token', baseUrl: 'https://api.anthropic.com', maxOutputTokens: 128_000 })
+      let window = 1_000_000
+      const modelContext: FakeModelContext = {
+        resolve: async () => ({ contextWindow: window, source: 'endpoint' }),
+        peekFacts: () => undefined,
+        prefetch: () => {},
+      }
+      const provider = new NativeProvider({
+        stateDir: dir,
+        modelContext: modelContext as never,
+        ports: makeNativePorts({ stateDir: dir }),
+      })
+      const session = provider.createSession({ id: 'cap-compact', cwd: dir, model: 'gateway/model-x' })
+      try {
+        const oneM = (await session.getContextUsage?.()) as {
+          autoCompactThreshold: number
+          outputMaxTokens: number
+          outputCapSource: string
+        }
+        expect(oneM.outputMaxTokens).toBe(128_000)
+        expect(oneM.outputCapSource).toBe('global')
+        // min(900000, 1000000 − min(128000, 20000) = 980000) = 900000.
+        expect(oneM.autoCompactThreshold).toBe(900_000)
+
+        window = 200_000
+        await session.setModel?.('gateway/model-y')
+        const twoHundredK = (await session.getContextUsage?.()) as { autoCompactThreshold: number }
+        // min(180000, 200000 − 20000 = 180000) = 180000.
+        expect(twoHundredK.autoCompactThreshold).toBe(180_000)
+      } finally {
+        await session.destroy()
+        __setConfigForTest(original)
       }
     })
   })

@@ -154,6 +154,22 @@ export const en = {
   'profiles.contextSizeHint':
     'Accepts 1M, 128K, 1.5M or a token count such as 200000 (commas allowed). Leave blank to use the default: endpoint discovery, then 1M.',
   'profiles.contextSizeInvalid': 'Unrecognized context size — use 1M, 128K, 1.5M or 200000.',
+  'profiles.outputCapLabel': 'Output cap',
+  'profiles.outputCapPlaceholder': 'Profile default',
+  'profiles.outputCapAria': 'Output cap for {model}',
+  'profiles.outputCapInvalid': 'Unrecognized output cap — use 64K, 128K or a token count such as 64000.',
+  'profiles.outputCapFollowHint':
+    'Leave blank to follow {value} ({source}). This is an upper bound; it does not reserve or spend tokens, and the endpoint may lower it.',
+  'profiles.outputCapSource.catalog': 'model default',
+  'profiles.outputCapSource.profile': 'profile default',
+  'profiles.outputCapSource.global': 'global default',
+  'profiles.outputCapSource.fallback': 'fallback',
+  'profiles.profileOutputCapLabel': 'Default output cap',
+  'profiles.profileOutputCapPlaceholder': 'Follow global ({value})',
+  'profiles.profileOutputCapAria': 'Default output cap for this profile',
+  'profiles.profileOutputCapInvalid': 'Unrecognized output cap — use 64K, 128K or a token count such as 64000.',
+  'profiles.profileOutputCapHint':
+    'Applies to models without their own cap. Leave blank to follow the global value ({value}). This is an upper bound; it does not reserve or spend tokens.',
   'profiles.capEdit': 'Edit model settings',
   'profiles.capHide': 'Hide model settings',
   'profiles.caps.thinking': 'Thinking',

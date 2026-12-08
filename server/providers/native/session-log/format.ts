@@ -211,6 +211,7 @@ const TURN_END_REASONS: readonly NativeTurnEndReason[] = [
   'interrupted',
   'error',
   'forked',
+  'max-tokens',
 ]
 
 type JsonObject = Record<string, unknown>

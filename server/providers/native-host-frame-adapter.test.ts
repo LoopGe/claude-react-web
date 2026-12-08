@@ -510,6 +510,15 @@ describe('projectNativeEventToSdk — operational reconstruction (R6)', () => {
     // A phase-less interrupt defaults to the streaming classification.
     const phaseLess = projectNativeEventToSdk({ ...interruptedBase, reason: 'interrupted' }) as Record<string, any>
     expect(phaseLess.terminal_reason).toBe('aborted_streaming')
+    // The output cap is a completed turn with partial output, not a failure.
+    const maxTokensGolden = resultFrame(ctx(), {
+      result: 'truncated', usage: SDK_USAGE, numTurns: 2, durationMs: 100, isError: false, terminalReason: 'max_tokens',
+    })
+    const maxTokens: OperationalFrame = {
+      type: 'result', sessionId: SESSION, uuid: UUID, parentToolUseId: null,
+      result: 'truncated', usage: NEUTRAL_USAGE, numTurns: 2, durationMs: 100, isError: false, reason: 'max-tokens',
+    }
+    expect(projectNativeEventToSdk(maxTokens)).toEqual(maxTokensGolden)
     // 'error' (and an unclassified/older producer) stays unlabelled.
     const error = projectNativeEventToSdk({ ...interruptedBase, result: 'boom', reason: 'error' }) as Record<string, any>
     expect('terminal_reason' in error).toBe(false)

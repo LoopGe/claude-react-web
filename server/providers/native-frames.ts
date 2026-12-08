@@ -146,7 +146,7 @@ export function resultFrame(
     /** SDK `terminal_reason`. The neutral projection derives it from the
      *  neutral (reason, abortPhase) pair; this legacy builder takes it
      *  explicitly so golden frames stay field-for-field comparable. */
-    terminalReason?: 'completed' | 'aborted_streaming' | 'aborted_tools'
+    terminalReason?: 'completed' | 'aborted_streaming' | 'aborted_tools' | 'max_tokens'
   },
 ): Frame {
   return {

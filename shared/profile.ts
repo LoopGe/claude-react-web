@@ -20,6 +20,14 @@ export interface ProviderProfile {
    *  apply to another's route. Absent fields fall back to the shipped catalog
    *  and then to the fail-soft route default (`shared/model-capability.ts`). */
   modelCapabilities?: Readonly<Record<string, ModelCapabilityDeclaration>>
+  /** Route ceiling and fallback for the per-request output cap. Absent/0 =
+   *  follow `config.maxOutputTokens`. A model fact (endpoint listing or the
+   *  shipped catalog) is clamped by this value; a per-model override below
+   *  wins over both. */
+  maxOutputTokens?: number
+  /** Exact request model id → output cap. No cross-profile inheritance; the
+   *  explicit user intent outranks listing/catalog facts. */
+  modelMaxOutputTokens?: Readonly<Record<string, number>>
   /** Model for AI session recaps. EMPTY = use the session's own model.
    *  Never a hardcoded default: a model id this profile's provider does not
    *  serve is rejected at request time (third-party gateways answer 401 for

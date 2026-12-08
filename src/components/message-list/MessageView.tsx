@@ -52,6 +52,7 @@ import {
 } from './views/frame-views'
 import { ContextUsageReportCard, UsageReportCard } from './views/structured-reports'
 import { TurnTailRow } from './TurnTailRow'
+import { TurnMaxTokensNotice } from './TurnMaxTokensNotice'
 import { StatusRow } from './StatusRow'
 import { useT } from '../../i18n/useT'
 import type { ForkAnchor } from './fork-anchor'
@@ -797,6 +798,7 @@ export const MessageView = memo(function MessageView({
     const fork = resolveForkAnchor?.(msg, turnAnchors?.assistantUuid ?? null)
     return (
       <>
+        {msg.terminal_reason === 'max_tokens' && <TurnMaxTokensNotice />}
         <TurnTailRow
           sessionId={sessionId ?? ''}
           msg={msg}

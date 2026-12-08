@@ -41,8 +41,10 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
 
 /** Why a turn ended. The SINGLE definition (T11 consolidation): the v1/v2 log
  *  format (session-log/format.ts) imports and re-exports this type rather than
- *  keeping its own copy. */
-export type NativeTurnEndReason = 'completed' | 'interrupted' | 'error' | 'forked'
+ *  keeping its own copy. 'max-tokens' = the turn hit the per-request output
+ *  cap (sticky across rounds); the turn still completed with whatever partial
+ *  output it produced, so it is not 'error'. */
+export type NativeTurnEndReason = 'completed' | 'interrupted' | 'error' | 'forked' | 'max-tokens'
 
 /** Packed timed runs of assistant streaming chunks, persisted alongside the
  *  settled message so replay can re-emit the original cadence without storing

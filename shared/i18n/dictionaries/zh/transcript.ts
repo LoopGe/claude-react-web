@@ -135,6 +135,8 @@ export const zh = {
   'turn.ariaComplete': '轮次完成',
   'turn.interrupted': '! 已中断',
   'turn.error': '✕ 错误',
+  'turn.maxTokens': '已达到输出 token 上限',
+  'turn.maxTokens.hint': '回答被截断，已有输出保留在对话中。发送“继续”可让模型接着输出。',
   'turn.copyReply': '复制回复',
   'turn.forkHere': '从此处分叉',
   'turn.forkLastCompleted': '从上一个完成的轮次分叉',

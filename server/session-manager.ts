@@ -6497,6 +6497,20 @@ export class SessionManager {
         ids.push(s.id)
         continue
       }
+      // Output caps follow the same spawn-snapshot rule: the profile ceiling
+      // or the running model's exact-id cap changed → this session needs a
+      // respawn to pick it up (the global value is live and lands without one).
+      if (s.spawnProfile.maxOutputTokens !== next.maxOutputTokens) {
+        ids.push(s.id)
+        continue
+      }
+      if (
+        s.model !== undefined &&
+        s.spawnProfile.modelMaxOutputTokens?.[s.model] !== next.modelMaxOutputTokens?.[s.model]
+      ) {
+        ids.push(s.id)
+        continue
+      }
       const held = resolveModelCapabilities(s.spawnProfile, s.model)
       const wanted = resolveModelCapabilities(next, s.model)
       if (!sameCapabilities(held, wanted)) ids.push(s.id)

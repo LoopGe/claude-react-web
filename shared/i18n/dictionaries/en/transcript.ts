@@ -135,6 +135,8 @@ export const en = {
   'turn.ariaComplete': "turn complete",
   'turn.interrupted': "! interrupted",
   'turn.error': "✕ error",
+  'turn.maxTokens': "Output token limit reached",
+  'turn.maxTokens.hint': 'The reply was cut off at the output-token cap; earlier output is preserved. Send "continue" to let the model resume.',
   'turn.copyReply': "Copy reply",
   'turn.forkHere': "Fork from here",
   'turn.forkLastCompleted': "Fork from last completed turn",

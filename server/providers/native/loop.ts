@@ -178,6 +178,15 @@ export interface TurnResult {
   numTurns: number
   finalText: string
   isError: boolean
+  /** The neutral terminal outcome, computed ONCE and reused by the result
+   *  frame and the session's durable turn/end settlement. A max-tokens
+   *  truncation outranks 'completed' but never a real error. */
+  reason: 'completed' | 'max-tokens' | 'error'
+  /** The turn hit the per-request output cap on at least one round. Sticky
+   *  (DSH parity): a later round that completes normally must not downgrade
+   *  the outcome, and a truncation with no visible text still ends the turn
+   *  as max-tokens, never as a silent empty success. */
+  maxTokens: boolean
 }
 
 /** RS §5: the Stop forced-continuation cap (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP??8`).
@@ -260,6 +269,11 @@ export async function runTurn(
   // error tool_results and the model gets to recover in the next round.
   // Exhausting maxTurns is the exception: the model gets no recovery round.
   let isError = false
+  // Sticky output-cap fact (DSH parity): once ANY round settles with
+  // stop_reason max_tokens, the turn ends as max-tokens. The Stop seam can
+  // force another round after a truncated one, and that later round's
+  // 'end_turn' must not erase the truncation.
+  let maxTokensHit = false
   // A permission denial carrying interrupt:true (RS §5 / §13.1) aborts the
   // turn: the remaining calls in the batch are skipped (synthetic 'aborted'
   // results below) and no recovery round runs.
@@ -374,6 +388,11 @@ export async function runTurn(
       ...(replayState !== undefined ? { replayState } : {}),
     })
     history.push(message)
+    // DSH parity: the output cap is a turn outcome, checked BEFORE the
+    // no-tool-calls → completed branch. The assembler already dropped any
+    // truncated tool-call blocks (max-tokens settlement), so a truncated
+    // round has nothing to execute and falls into that same branch.
+    if (stopReason === 'max_tokens') maxTokensHit = true
     const toolCalls = blocks.filter((b): b is ToolCallBlock => b.type === 'tool-call')
     const capped = deps.maxTurns !== undefined && numTurns === deps.maxTurns
     if (toolCalls.length === 0) {
@@ -696,6 +715,10 @@ export async function runTurn(
     }
     if (capped) break
   }
+  // One outcome fact shared by the live frame and the session's durable log.
+  // maxTurns exhaustion is 'error' today; the SDK's 'max_turns' value is a
+  // later refinement, not a behavior this loop wants to overclaim.
+  const reason: TurnResult['reason'] = isError ? 'error' : maxTokensHit ? 'max-tokens' : 'completed'
   if (deps.emitResult !== false) {
     deps.emit({
       type: 'result',
@@ -705,16 +728,14 @@ export async function runTurn(
       durationMs: Date.now() - turnStartedAt,
       isError,
       // Neutral outcome (the adapter maps it to the SDK terminal_reason).
-      // maxTurns exhaustion is 'error' today; the SDK's 'max_turns' value is a
-      // later refinement, not a behavior this loop wants to overclaim.
-      reason: isError ? 'error' : 'completed',
+      reason,
       sessionId: ctx.sessionId,
       uuid: ctx.uuid(),
       parentToolUseId: ctx.parentToolUseId ?? null,
       ...(deps.fastModeState ? { fastMode: deps.fastModeState() === 'on' } : {}),
     })
   }
-  return { usage, numTurns, finalText, isError }
+  return { usage, numTurns, finalText, isError, reason, maxTokens: maxTokensHit }
 }
 
 /** Concatenate the text blocks of an assembled round (the turn's final text). */

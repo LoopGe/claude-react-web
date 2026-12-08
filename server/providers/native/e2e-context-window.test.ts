@@ -71,7 +71,7 @@ describe('native model-window compaction', () => {
     const store = new SessionStore({ stateDir: dir })
     await store.load()
     const retrieve = vi.fn(async (route: { model: string }) =>
-      route.model === 'large' ? 1_000_000 : 200_000)
+      route.model === 'large' ? { contextWindow: 1_000_000 } : { contextWindow: 200_000 })
     const provider = new NativeProvider({
       stateDir: dir,
       modelContext: new NativeModelContextResolver({ discovery: { retrieve } }),
@@ -156,7 +156,7 @@ describe('native model-window compaction', () => {
     dirs.push(dir)
     const store = new SessionStore({ stateDir: dir })
     await store.load()
-    const retrieve = vi.fn(async () => 200_000)
+    const retrieve = vi.fn(async () => ({ contextWindow: 200_000 }))
     const provider = new NativeProvider({
       stateDir: dir,
       modelContext: new NativeModelContextResolver({ discovery: { retrieve } }),

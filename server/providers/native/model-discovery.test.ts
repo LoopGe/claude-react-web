@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from '../../config.js'
 import { getLogConfig, setLogConfig } from '../../log.js'
-import { AnthropicModelDiscovery } from './model-discovery.js'
+import { AnthropicModelDiscovery, DiscoveryFailure, decodeModelFacts } from './model-discovery.js'
 import type { NativeModelRoute } from './model-context.js'
 
 const TOKEN = 'test-discovery-token'
@@ -63,13 +63,35 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('decodeModelFacts', () => {
+  it('decodes the Anthropic names and the DSH listing aliases', () => {
+    expect(decodeModelFacts({ max_input_tokens: 200_000, max_tokens: 64_000 }))
+      .toEqual({ contextWindow: 200_000, maxOutputTokens: 64_000 })
+    expect(decodeModelFacts({ context_window: 1_000_000, max_output_tokens: 128_000 }))
+      .toEqual({ contextWindow: 1_000_000, maxOutputTokens: 128_000 })
+  })
+
+  it('validates each field independently', () => {
+    expect(decodeModelFacts({ max_input_tokens: 'nope', max_tokens: 64_000 }))
+      .toEqual({ maxOutputTokens: 64_000 })
+    expect(decodeModelFacts({ max_input_tokens: 200_000, max_tokens: 0 }))
+      .toEqual({ contextWindow: 200_000 })
+    expect(decodeModelFacts({ max_input_tokens: 0, max_tokens: 1.5 })).toBeUndefined()
+  })
+
+  it('never substitutes one field for the other', () => {
+    expect(decodeModelFacts({ max_tokens: 16_384 })).toEqual({ maxOutputTokens: 16_384 })
+    expect(decodeModelFacts({ max_input_tokens: 512_000 })).toEqual({ contextWindow: 512_000 })
+  })
+})
+
 describe('AnthropicModelDiscovery', () => {
   it('retrieves the encoded exact model with lazy credentials and Anthropic headers', async () => {
     const fetchFn = vi.fn<typeof fetch>(async () => jsonResponse(modelBody()))
     const route = makeRoute()
     const discovery = new AnthropicModelDiscovery({ fetchFn })
 
-    await expect(discovery.retrieve(route)).resolves.toBe(512_000)
+    await expect(discovery.retrieve(route)).resolves.toEqual({ contextWindow: 512_000, maxOutputTokens: 16_384 })
     expect(route.credentials).toHaveBeenCalledTimes(1)
     expect(fetchFn).toHaveBeenCalledTimes(1)
     const [url, init] = fetchFn.mock.calls[0]
@@ -89,10 +111,10 @@ describe('AnthropicModelDiscovery', () => {
       fetchFn: vi.fn<typeof fetch>(async () => jsonResponse(body)),
     })
 
-    await expect(discovery.retrieve(makeRoute())).resolves.toBe(512_000)
+    await expect(discovery.retrieve(makeRoute())).resolves.toEqual({ contextWindow: 512_000, maxOutputTokens: 16_384 })
   })
 
-  it('rejects capacity from a response whose id names another model', async () => {
+  it('rejects facts from a response whose id names another model', async () => {
     const discovery = new AnthropicModelDiscovery({
       fetchFn: vi.fn<typeof fetch>(async () => jsonResponse(modelBody({ id: 'vendor/other' }))),
     })
@@ -100,24 +122,27 @@ describe('AnthropicModelDiscovery', () => {
     await expect(discovery.retrieve(makeRoute())).resolves.toBeUndefined()
   })
 
-  it.each([
-    ['missing', undefined],
-    ['zero', 0],
-    ['negative', -1],
-    ['fractional', 1.5],
-    ['string', '512000'],
-    ['unsafe', Number.MAX_SAFE_INTEGER + 1],
-  ])('returns undefined for a %s max_input_tokens field', async (_name, value) => {
+  it('reports a 404 with its status so the resolver can try the listing', async () => {
     const discovery = new AnthropicModelDiscovery({
-      fetchFn: vi.fn<typeof fetch>(async () => jsonResponse(modelBody({ max_input_tokens: value }))),
+      fetchFn: vi.fn<typeof fetch>(async () => jsonResponse({ error: 'not found' }, 404)),
     })
 
-    await expect(discovery.retrieve(makeRoute())).resolves.toBeUndefined()
+    const error = await errorFrom(discovery.retrieve(makeRoute()))
+    expect(error).toBeInstanceOf(DiscoveryFailure)
+    expect((error as DiscoveryFailure).status).toBe(404)
   })
 
-  it('never substitutes the output max_tokens for context capacity', async () => {
-    const body = modelBody()
-    delete body.max_input_tokens
+  it('drops an invalid context field but keeps a valid output fact', async () => {
+    const body = modelBody({ max_input_tokens: '512000' })
+    const discovery = new AnthropicModelDiscovery({
+      fetchFn: vi.fn<typeof fetch>(async () => jsonResponse(body)),
+    })
+
+    await expect(discovery.retrieve(makeRoute())).resolves.toEqual({ maxOutputTokens: 16_384 })
+  })
+
+  it('returns undefined when every fact field is missing or invalid', async () => {
+    const body = modelBody({ max_input_tokens: 0, max_tokens: -1 })
     const discovery = new AnthropicModelDiscovery({
       fetchFn: vi.fn<typeof fetch>(async () => jsonResponse(body)),
     })
@@ -125,7 +150,23 @@ describe('AnthropicModelDiscovery', () => {
     await expect(discovery.retrieve(makeRoute())).resolves.toBeUndefined()
   })
 
-  it.each([302, 401, 404, 500])('rejects HTTP %s without exposing credentials or the response body', async (status) => {
+  it.each([
+    ['zero', 0],
+    ['negative', -1],
+    ['fractional', 1.5],
+    ['string', '512000'],
+    ['unsafe', Number.MAX_SAFE_INTEGER + 1],
+  ])('ignores a %s max_input_tokens field', async (_name, value) => {
+    const body = modelBody({ max_input_tokens: value })
+    delete body.max_tokens
+    const discovery = new AnthropicModelDiscovery({
+      fetchFn: vi.fn<typeof fetch>(async () => jsonResponse(body)),
+    })
+
+    await expect(discovery.retrieve(makeRoute())).resolves.toBeUndefined()
+  })
+
+  it.each([302, 401, 500])('rejects HTTP %s without exposing credentials or the response body', async (status) => {
     const secretBody = `secret-response-body-${status}`
     const discovery = new AnthropicModelDiscovery({
       fetchFn: vi.fn<typeof fetch>(async () => new Response(secretBody, { status })),
@@ -164,17 +205,17 @@ describe('AnthropicModelDiscovery', () => {
     expect(error.message).not.toContain(secretBody)
   })
 
-  it('accepts a valid body at the 64 KiB boundary', async () => {
+  it('accepts a valid detail body at the 64 KiB boundary', async () => {
     const text = JSON.stringify(modelBody()).padEnd(65_536, ' ')
     expect(new TextEncoder().encode(text)).toHaveLength(65_536)
     const discovery = new AnthropicModelDiscovery({
       fetchFn: vi.fn<typeof fetch>(async () => new Response(text)),
     })
 
-    await expect(discovery.retrieve(makeRoute())).resolves.toBe(512_000)
+    await expect(discovery.retrieve(makeRoute())).resolves.toEqual({ contextWindow: 512_000, maxOutputTokens: 16_384 })
   })
 
-  it('rejects a stream as soon as it exceeds 64 KiB', async () => {
+  it('rejects a detail stream as soon as it exceeds 64 KiB', async () => {
     const chunk = new Uint8Array(65_536)
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
@@ -186,6 +227,78 @@ describe('AnthropicModelDiscovery', () => {
     })
 
     await expect(discovery.retrieve(makeRoute())).rejects.toThrow(/64 KiB/)
+  })
+
+  it('lists exact ids with their facts from a data array', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => jsonResponse({
+      data: [
+        { id: 'vendor/other', max_input_tokens: 100_000, max_tokens: 8_000 },
+        {
+          id: MODEL,
+          max_input_tokens: 512_000,
+          max_tokens: 16_384,
+        },
+      ],
+    }))
+    const discovery = new AnthropicModelDiscovery({ fetchFn })
+
+    await expect(discovery.listing(makeRoute())).resolves.toEqual(new Map([
+      ['vendor/other', { contextWindow: 100_000, maxOutputTokens: 8_000 }],
+      [MODEL, { contextWindow: 512_000, maxOutputTokens: 16_384 }],
+    ]))
+    expect(fetchFn.mock.calls[0][0]).toBe('https://gateway.example/v1/models')
+  })
+
+  it('lists from a bare array and accepts the DSH aliases', async () => {
+    const discovery = new AnthropicModelDiscovery({
+      fetchFn: vi.fn<typeof fetch>(async () => jsonResponse([
+        { id: MODEL, context_window: 200_000, max_output_tokens: 64_000 },
+      ])),
+    })
+
+    await expect(discovery.listing(makeRoute())).resolves.toEqual(new Map([
+      [MODEL, { contextWindow: 200_000, maxOutputTokens: 64_000 }],
+    ]))
+  })
+
+  it('skips malformed entries and invalid fields per entry', async () => {
+    const discovery = new AnthropicModelDiscovery({
+      fetchFn: vi.fn<typeof fetch>(async () => jsonResponse({
+        data: [
+          null,
+          'nope',
+          { id: '' },
+          { id: 'vendor/bad', max_input_tokens: -1, max_tokens: 0 },
+          { id: 'vendor/partial', max_input_tokens: 200_000, max_tokens: 'nope' },
+        ],
+      })),
+    })
+
+    await expect(discovery.listing(makeRoute())).resolves.toEqual(new Map([
+      ['vendor/partial', { contextWindow: 200_000 }],
+    ]))
+  })
+
+  it('rejects a listing without a data array', async () => {
+    const discovery = new AnthropicModelDiscovery({
+      fetchFn: vi.fn<typeof fetch>(async () => jsonResponse({ object: 'list' })),
+    })
+
+    await expect(discovery.listing(makeRoute())).rejects.toThrow(/no data array/)
+  })
+
+  it('rejects a listing stream as soon as it exceeds 512 KiB', async () => {
+    const chunk = new Uint8Array(512 * 1024)
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(chunk)
+      },
+    })
+    const discovery = new AnthropicModelDiscovery({
+      fetchFn: vi.fn<typeof fetch>(async () => new Response(body)),
+    })
+
+    await expect(discovery.listing(makeRoute())).rejects.toThrow(/512 KiB/)
   })
 
   it('sanitizes network failures', async () => {

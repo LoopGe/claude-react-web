@@ -56,7 +56,7 @@ Optional native-provider context-window overrides on each entry of `profiles[]`.
 }
 ```
 
-For an exact `{profile, baseUrl, model}` route, an override wins. Otherwise native queries the Anthropic Messages-compatible model endpoint for a positive `max_input_tokens`; confirmed values may be larger or smaller than the fallback. Missing, unsupported, invalid, or failed discovery falls back to `nativeDefaultContextWindow` (1M by default) without blocking message sends. Other response fields and other protocols are not interpreted as context capacity.
+For an exact `{profile, baseUrl, model}` route, an override wins. Otherwise native queries the Anthropic Messages-compatible model endpoint for a positive `max_input_tokens`; confirmed values may be larger or smaller than the fallback. Missing, unsupported, invalid, or failed discovery falls back to `nativeDefaultContextWindow` (1M by default) without blocking message sends. The same response's `max_tokens` (or a listing's `max_output_tokens`) is decoded independently as the route's **output** fact; neither field is ever substituted for the other, and a non-context field is never read as context capacity.
 
 Web import treats this mapping as route configuration. A source mapping replaces the target mapping wholesale. If the source imports `modelList` or `baseUrl` without a mapping, the target's old mapping is cleared so it cannot apply to the new route; importing neither routing field leaves it unchanged. A legacy top-level `modelContextWindows` migrates into `profiles[0]` on first load.
 
@@ -113,6 +113,28 @@ Settings → Providers edits this map through the profile routes, so the file co
 - **Orphans survive.** Keys outside `modelList` are legal and preserved across load and save ("declare before you add"). The editor lists them separately with *Add to model list* / *Remove*, keeps the block visible even when the profile serves no models, and prints a refusal reason under the row (an orphan has no editor controls to mark).
 
 A declaration tells the app how to shape the request; it does not promise the endpoint accepts it. A gateway that rejects an unexpected field answers 400 at request time, which is why the fail-soft default above exists.
+
+---
+
+### Profile output caps (`profiles[].maxOutputTokens` / `modelMaxOutputTokens`)
+
+|         |                                                              |
+| ------- | ------------------------------------------------------------ |
+| Type    | `number` / `Record<string, number>` (tokens)                  |
+| Default | unset (the profile follows the global `maxOutputTokens`)      |
+
+Per-profile declaration of the native provider's per-request output cap (`max_tokens`). `maxOutputTokens` is the profile's ceiling/default; `modelMaxOutputTokens` maps an exact request model id to its own cap. Keys are exact route ids, never prefix-stripped. Absent/`0` means "follow the next tier".
+
+The main-turn cap resolves per request, highest specificity first:
+
+1. `modelMaxOutputTokens[<exact model>]` — explicit user intent; still clamped to the context window;
+2. an endpoint model fact (discovery `max_tokens` / `max_output_tokens`) or the shipped catalog fact (`shared/model-output.ts`), clamped by the profile/global ceiling;
+3. this profile's `maxOutputTokens`, else the global `maxOutputTokens`;
+4. the hard fallback `16384`.
+
+Auxiliary calls keep their own explicit caps (title/memory 1024, suggestions 1024, forked profiles 1024, subagent progress 64, structured output 16384). Discovery can only lower the result; a listing-less gateway (Mify returns 400 for `/v1/models`) simply uses the declared tiers — declare the cap in the profile and no special code path is involved.
+
+**Editing from Settings.** The provider card has a profile-wide **Default output cap** field above the model list (blank = follow the global value) and, inside each model's expanded editor, an **Output cap** field (blank = follow the profile). Both accept `64K` / `128K` / a token count. `PUT /profiles/:id` replaces the whole map (`null`/`{}` clears), refuses invalid values with 400, preserves orphan ids, and filters template copies to the served model list; the success receipt's `changed`/`pending` covers these fields exactly like declarations and context windows. The cap is an upper bound, not a reservation. Global edits are live; profile/per-model edits need the existing restart-sessions action.
 
 ---
 
@@ -657,11 +679,11 @@ Set to `false` to stop injecting git tools by default:
 | Type    | `number` (tokens) |
 | Default | `128000`          |
 
-Legacy knob from the removed CLI provider (it used to set `CLAUDE_CODE_MAX_OUTPUT_TOKENS`). The native turn loop does **not** read it — it uses its own default max output tokens — so the field is currently inert for agent turns. Wiring it into the native request is open work.
+The **global default** for the native provider's per-request output cap (`max_tokens`). `0` = unset, which falls through to the hard fallback `16384`. A profile may override it with its own `maxOutputTokens` ceiling or an exact-model `modelMaxOutputTokens` entry (see **Profile output caps** above); an endpoint model fact or the shipped catalog fact is clamped by this value.
 
-Raise it when the model's own output ceiling allows (current-generation models support up to 128K output); a value above what the model supports gains nothing. The value also feeds the auto-compact threshold formula (`window − min(maxOutputTokens, 20000) − 13000`).
+The cap is an upper bound, not a reservation: sending `128000` spends nothing extra unless the model actually emits that many tokens. It feeds the native auto-compact output reserve as `min(cap, 20000)` (the same 20k discipline as the CLI), so a large cap does not move the compaction trigger by the full amount.
 
-**Spawn-time only.** The env var is built per spawn — existing sessions pick up a change on their next spawn (resume / restart / new session).
+**Live for sessions without an override.** The native provider reads the current value on every request, so a config edit lands on the next turn. Profile and per-model caps are spawn-time snapshots instead: Settings → Providers reports the sessions that still hold the old settings and offers the restart action that applies them.
 
 ```json
 {

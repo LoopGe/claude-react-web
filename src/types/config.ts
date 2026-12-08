@@ -165,6 +165,11 @@ export interface ProviderProfile {
   modelList: string[]
   modelContextWindows?: Record<string, number>
   modelCapabilities?: Record<string, ModelCapabilityDeclaration>
+  /** Route ceiling/default for the per-request output cap. Absent/0 = follow
+   *  the global `ConfigResponse.maxOutputTokens`. */
+  maxOutputTokens?: number
+  /** Exact request model id → output cap. */
+  modelMaxOutputTokens?: Record<string, number>
   recapModel: string
   commitMessageModel: string
   isActive: boolean

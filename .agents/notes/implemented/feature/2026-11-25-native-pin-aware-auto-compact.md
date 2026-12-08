@@ -55,8 +55,12 @@ core does no speculative re-validation.
 `effectiveWindow = min(contextWindow, pin)` (the raw window when no pin), then
 applies the unchanged ratio policy and output reserve to it:
 `autoCompactThreshold = min(floor(effectiveWindow × nativeAutoCompactRatio),
-effectiveWindow − DEFAULT_MAX_TOKENS)`, or `0` when the output reserve is
-non-positive. `maxTokens` stays the resolved model window. The composition
+effectiveWindow − outputReserve)`, or `0` when the output reserve is
+non-positive. The reserve was `DEFAULT_MAX_TOKENS` (16,384) at the time of this
+note; the later [output-cap change](../architecture/2026-12-08-native-output-cap.md)
+made it `min(resolvedOutputCap, 20000)` — identical at the old 16k cap, and a
+fixed 20k headroom when the cap is larger. `maxTokens` stays the resolved model
+window. The composition
 assembly is unchanged — it already derives buffer/free from the lite fields, so
 a pin-aware threshold makes those rows honest with no edit. Unpinned sessions
 are byte-identical; a pin ≥ window is a no-op; a model down-switch re-resolves
@@ -118,12 +122,15 @@ scope.
 ## Consequences
 
 A pinned native session's compaction trigger moves from `pin` to
-`min(floor(pin × ratio), pin − DEFAULT_MAX_TOKENS)` — e.g. pin 150000 at ratio
+`min(floor(pin × ratio), pin − outputReserve)` — e.g. pin 150000 at ratio
 0.8 fires at 120000 instead of 150000. This is earlier, matches the window
 semantics the form promises, and matches the claude side's shape (trigger
 always below the window). Persisted pin values are unchanged; their meaning
 shifts from "trigger point" to "policy window". This is a real, accepted,
 product-visible change for existing pinned native sessions, not a regression.
+The later output-cap change replaced the fixed reserve with
+`min(resolvedOutputCap, 20000)`; at caps ≤ 20k (including the 16k it shipped
+with) every number in this note is unchanged.
 
 The composition table's buffer/free rows on a pinned native session now match
 the point where compaction fires. Unpinned native sessions, the claude provider,

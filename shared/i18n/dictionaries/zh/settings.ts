@@ -148,6 +148,22 @@ export const zh = {
   'profiles.contextSizeHint':
     '支持 1M、128K、1.5M 或 200000 这样的令牌数（可带千分位逗号）。留空则使用默认值：优先端点自动发现，否则 1M。',
   'profiles.contextSizeInvalid': '无法识别该上下文大小——请使用 1M、128K、1.5M 或 200000。',
+  'profiles.outputCapLabel': '输出上限',
+  'profiles.outputCapPlaceholder': '跟随配置档',
+  'profiles.outputCapAria': '模型 {model} 的输出上限',
+  'profiles.outputCapInvalid': '无法识别该输出上限——请使用 64K、128K 或 64000 这样的 token 数。',
+  'profiles.outputCapFollowHint':
+    '留空则跟随 {value}（{source}）。仅是单次输出上限，不预留也不消耗 token；端点声明的事实可能进一步降低。',
+  'profiles.outputCapSource.catalog': '模型默认值',
+  'profiles.outputCapSource.profile': '配置档默认值',
+  'profiles.outputCapSource.global': '全局默认值',
+  'profiles.outputCapSource.fallback': '兜底值',
+  'profiles.profileOutputCapLabel': '默认输出上限',
+  'profiles.profileOutputCapPlaceholder': '跟随全局（{value}）',
+  'profiles.profileOutputCapAria': '此配置档的默认输出上限',
+  'profiles.profileOutputCapInvalid': '无法识别该输出上限——请使用 64K、128K 或 64000 这样的 token 数。',
+  'profiles.profileOutputCapHint':
+    '适用于没有单独设置的模型。留空则跟随全局值（{value}）。仅是单次输出上限，不预留也不消耗 token。',
   'profiles.capEdit': '编辑模型设置',
   'profiles.capHide': '收起模型设置',
   'profiles.caps.thinking': '思考',

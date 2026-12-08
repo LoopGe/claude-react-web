@@ -839,6 +839,12 @@ describe('ProfilesSettingsTab', () => {
           'vendor/unknown': 128_000,
           'vendor/orphan': 64_000,
         },
+        maxOutputTokens: 96_000,
+        modelMaxOutputTokens: {
+          'claude-opus-4-8': 32_000,
+          'vendor/unknown': 48_000,
+          'vendor/orphan': 16_000,
+        },
         recapModel: '',
         commitMessageModel: '',
       },
@@ -848,6 +854,7 @@ describe('ProfilesSettingsTab', () => {
       vi.mocked(useProfiles.useProfiles).mockReturnValue({
         profiles,
         activeProfileId: 'a',
+        globalMaxOutputTokens: 128_000,
         refresh: vi.fn(),
         create: vi.fn(),
         update,
@@ -1186,6 +1193,7 @@ describe('ProfilesSettingsTab', () => {
           modelList: ['claude-opus-4-8'],
           modelCapabilities: { 'vendor/orphan': { fastMode: true } },
           modelContextWindows: { 'claude-opus-4-8': 200_000, 'vendor/orphan': 64_000 },
+          modelMaxOutputTokens: { 'claude-opus-4-8': 32_000, 'vendor/orphan': 16_000 },
         }))
       })
     })
@@ -1211,8 +1219,53 @@ describe('ProfilesSettingsTab', () => {
             'vendor/renamed': 128_000,
             'vendor/orphan': 64_000,
           },
+          modelMaxOutputTokens: {
+            'claude-opus-4-8': 32_000,
+            'vendor/renamed': 48_000,
+            'vendor/orphan': 16_000,
+          },
         }))
       })
+    })
+
+    it('edits the profile default and a per-model cap, and sends both on save', async () => {
+      const update = mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      const profileCap = screen.getByLabelText('Default output cap for this profile') as HTMLInputElement
+      expect(profileCap.value).toBe('96K')
+      fireEvent.change(profileCap, { target: { value: '64K' } })
+      fireEvent.blur(profileCap)
+
+      openEditor(container, 'claude-opus-4-8')
+      const modelCap = within(capRow(container, 'claude-opus-4-8'))
+        .getByLabelText('Output cap for claude-opus-4-8') as HTMLInputElement
+      expect(modelCap.value).toBe('32K')
+      fireEvent.change(modelCap, { target: { value: '48K' } })
+      fireEvent.blur(modelCap)
+
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          maxOutputTokens: 64_000,
+          modelMaxOutputTokens: { 'claude-opus-4-8': 48_000, 'vendor/unknown': 48_000, 'vendor/orphan': 16_000 },
+        }))
+      })
+    })
+
+    it('shows the global default as the blank profile ceiling and resolves the per-model follow hint', () => {
+      const noCaps = [{ ...capable[0], maxOutputTokens: undefined, modelMaxOutputTokens: undefined }]
+      mockCapable(vi.fn(), noCaps)
+      const { container } = render(<ProfilesSettingsTab />)
+      const profileCap = screen.getByLabelText('Default output cap for this profile') as HTMLInputElement
+      expect(profileCap.value).toBe('')
+      expect(profileCap.placeholder).toBe('Follow global (128K)')
+
+      openEditor(container, 'claude-opus-4-8')
+      const row = capRow(container, 'claude-opus-4-8')
+      const modelCap = within(row).getByLabelText('Output cap for claude-opus-4-8') as HTMLInputElement
+      expect(modelCap.value).toBe('')
+      // The catalog's 128K fact is clamped by the global 128K ceiling.
+      expect(within(row).getByText(/Leave blank to follow 128K \(model default\)/)).toBeTruthy()
     })
   })
 })

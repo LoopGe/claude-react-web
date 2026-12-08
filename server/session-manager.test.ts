@@ -7629,11 +7629,19 @@ describe('SessionManager', () => {
       }
       expect(sm.pendingSessionsOnProfile('A', otherWindow as never)).toEqual([])
 
+      // Output caps are spawn-snapshot facts too: the profile ceiling and the
+      // running model's exact-id cap both require a respawn to take effect.
+      expect(sm.pendingSessionsOnProfile('A', { ...profileA, maxOutputTokens: 96_000 } as never)).toEqual([onA.id])
+      expect(sm.pendingSessionsOnProfile('A', { ...profileA, modelMaxOutputTokens: { 'vendor/a': 32_000 } } as never)).toEqual([onA.id])
+      // A cap for a model this session does not send is not pending.
+      expect(sm.pendingSessionsOnProfile('A', { ...profileA, modelMaxOutputTokens: { 'vendor/other': 32_000 } } as never)).toEqual([])
+
       // A dormant session has no process to restart, so it is not the settings
       // card's business: it resolves from the saved config on resume.
       await sm.unload(onA.id)
       expect(sm.pendingSessionsOnProfile('A', changedA as never)).toEqual([])
       expect(sm.pendingSessionsOnProfile('A', changedWindow as never)).toEqual([])
+      expect(sm.pendingSessionsOnProfile('A', { ...profileA, maxOutputTokens: 96_000 } as never)).toEqual([])
       expect(sm.get(onB.id).profileId).toBe('B')
     } finally {
       __setConfigForTest({ ...before })

@@ -102,6 +102,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
     get nativeAttachmentFidelity() { return config.nativeAttachmentFidelity },
     get nativePdfDocuments() { return config.nativePdfDocuments },
     get nativeAutoCompactRatio() { return config.nativeAutoCompactRatio },
+    get maxOutputTokens() { return config.maxOutputTokens },
     get nativeDefaultContextWindow() { return config.nativeDefaultContextWindow },
     get nativeDreamAfterMs() { return config.nativeDreamAfterMs },
     get nativeDreamSessionCount() { return config.nativeDreamSessionCount },

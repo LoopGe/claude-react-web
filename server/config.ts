@@ -205,9 +205,10 @@ interface ConfigFile {
    *  affect ExitPlanMode / AskUserQuestion (interactive review is never
    *  bypassed) or the dontAsk lockdown mode. */
   allowSensitivePathEdits: boolean
-  /** Max output tokens per model response, passed to the CLI subprocess as
-   *  CLAUDE_CODE_MAX_OUTPUT_TOKENS. 0 = use the CLI's own default.
-   *  Default: 128000. */
+  /** Global default per-request output cap for the native provider (the
+   *  `max_tokens` sent on main-turn requests). Profiles may override it with
+   *  their own ceiling or an exact-model cap. 0 = unset = the native hard
+   *  fallback (16384). Default: 128000. */
   maxOutputTokens: number
   /** Enable shadow-repo file snapshots. When true the snapshot service
    *  captures tool-mutated files into a lightweight git sidecar so sessions
@@ -346,8 +347,8 @@ export interface ServerConfig {
   /** When true, acceptEdits/bypassPermissions also bypass the sensitive-path
    *  safety checks. See ConfigFile.allowSensitivePathEdits. */
   readonly allowSensitivePathEdits: boolean
-  /** Max output tokens per model response (CLAUDE_CODE_MAX_OUTPUT_TOKENS).
-   *  Default: 128000. 0 = CLI default. */
+  /** Global default per-request output cap; see ConfigFile.maxOutputTokens.
+   *  Default: 128000. 0 = the native hard fallback. */
   readonly maxOutputTokens: number
   /** Enable shadow-repo file snapshots. Default: true. */
   readonly fileSnapshots: boolean
@@ -906,7 +907,7 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     ;(merged as { allowSensitivePathEdits: boolean }).allowSensitivePathEdits = file_.allowSensitivePathEdits
   }
 
-  if (typeof file_.maxOutputTokens === 'number' && file_.maxOutputTokens >= 0) {
+  if (typeof file_.maxOutputTokens === 'number' && Number.isSafeInteger(file_.maxOutputTokens) && file_.maxOutputTokens >= 0) {
     ;(merged as { maxOutputTokens: number }).maxOutputTokens = file_.maxOutputTokens
   }
 

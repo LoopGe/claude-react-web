@@ -287,6 +287,9 @@ export class NativeProvider implements AgentProvider {
     this.modelContext = opts.modelContext ?? new NativeModelContextResolver({
       discovery: {
         retrieve: async (route) => this._testStream ? undefined : discovery.retrieve(route),
+        // The listing is the detail surface's fallback; the scripted-stream test
+        // guard must cover it too (no network from a test session).
+        listing: async (route) => this._testStream ? undefined : discovery.listing(route),
       },
       defaultContextWindow: () => this.ports.config.nativeDefaultContextWindow,
     })

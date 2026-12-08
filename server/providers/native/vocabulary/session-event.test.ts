@@ -391,7 +391,7 @@ describe('PF3 relocation identity', () => {
   })
 
   it('NativeTurnEndReason matches the v1/v2 union', () => {
-    expectTypeOf<NativeTurnEndReason>().toEqualTypeOf<'completed' | 'interrupted' | 'error' | 'forked'>()
+    expectTypeOf<NativeTurnEndReason>().toEqualTypeOf<'completed' | 'interrupted' | 'error' | 'forked' | 'max-tokens'>()
   })
 })
 
