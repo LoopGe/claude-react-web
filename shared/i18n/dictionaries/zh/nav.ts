@@ -82,6 +82,8 @@ export const zh = {
   'newSession.model': '模型',
   'newSession.defaultModel': '默认',
   'newSession.serverDefault': '使用服务端默认',
+  'newSession.recentHeading': '最近使用',
+  'newSession.selectModel': '选择模型',
   'newSession.modelsHeading': '模型',
   'newSession.modelPlaceholder': '默认',
   'newSession.modelsMenu': '模型',

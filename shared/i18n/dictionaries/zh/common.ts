@@ -135,4 +135,13 @@ export const zh = {
   'models.field.recap': '摘要',
   'models.field.commit': '提交信息',
   'models.resetNotice': '{fields}模型已重置为默认 —— {model} 已从列表中移除',
+
+  // 通用可搜索选择器默认值（FieldPicker）。
+  'picker.placeholder': '请选择…',
+  'picker.searchPlaceholder': '搜索…',
+  'picker.searchLabel': '搜索',
+  'picker.menuLabel': '选择一个选项',
+  'picker.empty': '没有匹配项',
+  'picker.forget': '忘记',
+  'picker.forgetAria': '忘记 {label}',
 } satisfies Record<CommonKey, string>

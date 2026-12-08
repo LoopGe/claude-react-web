@@ -33,6 +33,7 @@ export function ResetConfigDialog({ open, onClose }: Props) {
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const toast = useToast()
   const tRuntime = useT('runtime')
+  const t = useT('settings')
   const { reset, clearing } = useResetConfig()
 
   const [server, setServer] = useState<Set<ServerResetItem>>(new Set())
@@ -91,7 +92,7 @@ export function ResetConfigDialog({ open, onClose }: Props) {
           return mapKey ? tRuntime(mapKey) : key
         }
         const detail = failed
-          .map(([k, r]) => `${labelOf(k)}: ${(r as { error?: string }).error ?? 'failed'}`)
+          .map(([k, r]) => `${labelOf(k)}: ${(r as { error?: string }).error ?? t('reset.failedItem')}`)
           .join('; ')
         toast.error(
           tRuntime('reset.clearedWithFailures', {
@@ -124,21 +125,21 @@ export function ResetConfigDialog({ open, onClose }: Props) {
   const normalServer = (SERVER_RESET_ITEMS.filter((it) => !(DANGER_ITEMS as readonly string[]).includes(it)) as ServerResetItem[])
 
   return (
-    <Overlay variant="modal" cardClassName="modal-reset-config" ariaLabel="Clear configuration & data" open={open} onClose={onClose} canCloseOnBackdrop={() => !clearing} inertOnExit>
+    <Overlay variant="modal" cardClassName="modal-reset-config" ariaLabel={t('reset.title')} open={open} onClose={onClose} canCloseOnBackdrop={() => !clearing} inertOnExit>
         <div className="modal-header">
-          <h3>Clear configuration &amp; data</h3>
-          <button className="btn btn-icon-sm" onClick={onClose} disabled={clearing} aria-label="Close"><IconX size={14} /></button>
+          <h3>{t('reset.title')}</h3>
+          <button className="btn btn-icon-sm" onClick={onClose} disabled={clearing} aria-label={t('action.close')}><IconX size={14} /></button>
         </div>
         <div className="modal-section reset-config-body" ref={setBodyOs}>
           <div className="reset-group">
-            <div className="reset-group-label">Configuration &amp; data</div>
+            <div className="reset-group-label">{t('reset.group.config')}</div>
             {normalServer.map(renderServer)}
           </div>
           <div className="reset-group">
-            <div className="reset-group-label">Browser data</div>
+            <div className="reset-group-label">{t('reset.group.browser')}</div>
             <label className="reset-row">
               <input type="checkbox" ref={(el) => { if (el) el.indeterminate = someBrowser }} checked={allBrowser} onChange={toggleAllBrowser} />
-              <span><strong>Browser data</strong> (all local caches)</span>
+              <span><strong>{t('reset.group.browser')}</strong> {t('reset.browserAllHint')}</span>
             </label>
             <div className="reset-sub">
               {BROWSER_CHILDREN.map((c) => (
@@ -147,21 +148,23 @@ export function ResetConfigDialog({ open, onClose }: Props) {
             </div>
           </div>
           <div className="reset-group reset-danger-zone">
-            <div className="reset-group-label">Danger zone</div>
+            <div className="reset-group-label">{t('reset.group.danger')}</div>
             {(DANGER_ITEMS as readonly ServerResetItem[]).map(renderServer)}
           </div>
         </div>
         <div className="modal-footer">
-          <span className="hint">{totalSelected ? `Will clear ${totalSelected} item(s)` : 'Select items to clear'}</span>
+          <span className="hint">{totalSelected
+              ? t.plural('reset.willClear', totalSelected, { count: totalSelected })
+              : t('reset.selectItems')}</span>
           <div className="modal-footer-actions">
-            <button className="btn" onClick={onClose} disabled={clearing}>Cancel</button>
+            <button className="btn" onClick={onClose} disabled={clearing}>{t('action.cancel')}</button>
             {confirmGate ? (
               <>
-                <input className="input" aria-label="Type reset to confirm" placeholder="type reset to confirm" value={confirmText} onChange={(e) => setConfirmText(e.target.value)} style={{ width: 160 }} />
-                <button className="btn btn-danger" disabled={confirmText !== 'reset' || clearing} onClick={doClear}>Confirm</button>
+                <input className="input" aria-label={t('reset.confirmAria')} placeholder={t('reset.confirmPlaceholder')} value={confirmText} onChange={(e) => setConfirmText(e.target.value)} style={{ width: 160 }} />
+                <button className="btn btn-danger" disabled={confirmText !== 'reset' || clearing} onClick={doClear}>{t('reset.confirm')}</button>
               </>
             ) : (
-              <button className="btn btn-danger" disabled={!totalSelected || clearing} onClick={doClear}>Clear selected</button>
+              <button className="btn btn-danger" disabled={!totalSelected || clearing} onClick={doClear}>{t('reset.clearSelected')}</button>
             )}
           </div>
         </div>

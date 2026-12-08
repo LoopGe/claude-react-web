@@ -1,5 +1,5 @@
 {
-  "total": 248,
+  "total": 219,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -24,7 +24,6 @@
     "components/EasterEggGame.tsx": 5,
     "components/EffortSlider.tsx": 3,
     "components/ElapsedTimer.tsx": 1,
-    "components/FieldPicker.tsx": 7,
     "components/file-preview/LazyPdfBody.tsx": 1,
     "components/file-preview/PdfZoomControls.tsx": 5,
     "components/FileGlyph.tsx": 1,
@@ -38,13 +37,11 @@
     "components/message-list/views/frame-views.tsx": 3,
     "components/message-list/views/structured-reports.tsx": 3,
     "components/message-list/WorkingBubble.tsx": 1,
-    "components/ModelPicker.tsx": 7,
     "components/MonitorBar.tsx": 8,
     "components/MonitorDetailPopover.tsx": 3,
     "components/PromptDialog.tsx": 2,
     "components/QuoteSelectionToolbar.tsx": 2,
     "components/RecapWindow.tsx": 8,
-    "components/ResetConfigDialog.tsx": 15,
     "components/ResetOverlay.tsx": 2,
     "components/SearchField.tsx": 1,
     "components/SetupWebImport.tsx": 1,

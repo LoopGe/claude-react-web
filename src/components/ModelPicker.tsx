@@ -27,6 +27,7 @@ import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { usePopoverMotion } from '../utils/transitions'
 import { IconCheck } from './icons/ToolIcons'
 import { SearchField } from './SearchField'
+import { useT } from '../i18n/useT'
 
 interface Props {
   /** Client-coordinate anchor (typically the chip's top-left for 'above',
@@ -65,6 +66,7 @@ interface Row {
 }
 
 export function ModelPicker({ anchor, placement = 'below', current, options, disabled, onSelect, onClose }: Props) {
+  const t = useT('nav')
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -97,7 +99,7 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
         result.push({
           key: `recent:${id}`,
           label: id,
-          heading: firstInGroup ? 'Recent' : undefined,
+          heading: firstInGroup ? t('newSession.recentHeading') : undefined,
           active: current === id,
           select: () => onSelect(id),
         })
@@ -119,7 +121,7 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
           key: `model:${m.id}`,
           label: m.displayName || m.id,
           sub: hasName ? m.id : undefined,
-          heading: firstInGroup ? 'Models' : undefined,
+          heading: firstInGroup ? t('newSession.modelsHeading') : undefined,
           active: current ? current === m.id : m.id === defaultId,
           select: () => onSelect(m.id),
         })
@@ -134,8 +136,8 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
       if (!known) {
         result.push({
           key: 'custom',
-          label: `Use “${raw}”`,
-          sub: 'custom',
+          label: t('newSession.useModel', { model: raw }),
+          sub: t('newSession.custom'),
           heading: result.length > 0 ? ' ' : undefined,
           active: false,
           select: () => onSelect(raw),
@@ -144,7 +146,7 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
     }
 
     return result
-  }, [query, options, current, onSelect])
+  }, [query, options, current, onSelect, t])
 
   // Hover only moves the highlight; arrow keys and the query reset also scroll
   // the selected row into view (see useListSelection). The displayed index is
@@ -233,7 +235,7 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
       className="model-picker"
       style={{ left: pos.x, top: pos.y }}
       role="dialog"
-      aria-label="Select model"
+      aria-label={t('newSession.selectModel')}
       // Pop in/out from the anchor — mirrors ctx-menu-in/ctx-menu-out
       // (scale 0.98 + small y nudge). pointerEvents:'none' on exit replaces
       // the old [data-state="closing"]{pointer-events:none} rule.
@@ -249,8 +251,8 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
           setQuery(value)
           reset()
         }}
-        placeholder="Search or type a model id…"
-        ariaLabel="Search models"
+        placeholder={t('newSession.searchModelsPlaceholder')}
+        ariaLabel={t('newSession.searchModels')}
         wrapperClassName="model-picker-search"
         inputClassName="model-picker-input"
         inputRef={inputRef}
@@ -261,7 +263,7 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
       />
       <div className="model-picker-list" ref={listRefMerged} role="listbox">
         <div className="model-picker-list-content" ref={listContentRef} role="presentation">
-          {rows.length === 0 && <div className="model-picker-empty">No matches</div>}
+          {rows.length === 0 && <div className="model-picker-empty">{t('palette.noMatches')}</div>}
           {rows.map((row, i) => (
             <div key={row.key}>
               {row.heading !== undefined && (

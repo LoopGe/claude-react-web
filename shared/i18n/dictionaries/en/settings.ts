@@ -558,6 +558,23 @@ export const en = {
     'Install completed, but the version could not be confirmed on disk.',
   'global.updates.noInAppInstall':
     'In-app install is not available for this install - copy the command below.',
+
+  // Clear-configuration dialog.
+  'reset.title': 'Clear configuration & data',
+  'reset.group.config': 'Configuration & data',
+  'reset.group.browser': 'Browser data',
+  'reset.group.danger': 'Danger zone',
+  'reset.browserAllHint': '(all local caches)',
+  'reset.willClear.one': 'Will clear {count} item',
+  'reset.willClear.other': 'Will clear {count} items',
+  'reset.selectItems': 'Select items to clear',
+  'reset.confirmAria': 'Type reset to confirm',
+  'reset.confirmPlaceholder': 'type reset to confirm',
+  'reset.confirm': 'Confirm',
+  'reset.clearSelected': 'Clear selected',
+  'reset.failedItem': 'failed',
+
+
 } as const
 
 export type SettingsKey = keyof typeof en

@@ -86,6 +86,8 @@ export const en = {
   'newSession.model': 'Model',
   'newSession.defaultModel': 'Default',
   'newSession.serverDefault': 'use server default',
+  'newSession.recentHeading': 'Recent',
+  'newSession.selectModel': 'Select model',
   'newSession.modelsHeading': 'Models',
   'newSession.modelPlaceholder': 'Default',
   'newSession.modelsMenu': 'Models',

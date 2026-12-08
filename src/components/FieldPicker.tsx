@@ -18,6 +18,7 @@ import { IconCheck, IconChevronDown, IconChevronUp, IconX } from './icons/ToolIc
 import { SearchField } from './SearchField'
 import { useSearchablePicker } from '../hooks/useSearchablePicker'
 import { FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
+import { useT } from '../i18n/useT'
 
 export interface FieldPickerOption {
   key: string
@@ -69,16 +70,22 @@ export function FieldPicker({
   label,
   sub,
   icon,
-  placeholder = 'Select…',
+  placeholder,
   title,
   options,
   searchable = true,
-  searchPlaceholder = 'Search…',
-  searchLabel = 'Search',
-  menuLabel = 'Choose an option',
-  emptyText = 'No matches',
+  searchPlaceholder,
+  searchLabel,
+  menuLabel,
+  emptyText,
   customOption,
 }: FieldPickerProps) {
+  const t = useT('common')
+  const resolvedPlaceholder = placeholder ?? t('picker.placeholder')
+  const resolvedSearchPlaceholder = searchPlaceholder ?? t('picker.searchPlaceholder')
+  const resolvedSearchLabel = searchLabel ?? t('picker.searchLabel')
+  const resolvedMenuLabel = menuLabel ?? t('picker.menuLabel')
+  const resolvedEmptyText = emptyText ?? t('picker.empty')
   const getRows = useCallback(
     (typed: string) => {
       const q = typed.toLowerCase()
@@ -121,7 +128,7 @@ export function FieldPicker({
     id: id ?? 'field-picker',
     rows: getRows,
     searchable,
-    menuLabel,
+    menuLabel: resolvedMenuLabel,
     listMaxVar: '--field-picker-list-max',
     enterOnButtons: 'activate-row',
     onActivate: choose,
@@ -140,7 +147,7 @@ export function FieldPicker({
         id={id}
         type="button"
         className="field-picker-trigger"
-        title={title ?? (hasValue ? label : placeholder)}
+        title={title ?? (hasValue ? label : resolvedPlaceholder)}
         {...triggerProps}
       >
         {icon != null && (
@@ -149,7 +156,7 @@ export function FieldPicker({
           </span>
         )}
         <span className={`field-picker-label${hasValue ? '' : ' placeholder'}`}>
-          {hasValue ? label : placeholder}
+          {hasValue ? label : resolvedPlaceholder}
         </span>
         {sub && <span className="field-picker-sub">{sub}</span>}
         <span className="field-picker-chevron" aria-hidden>
@@ -165,8 +172,8 @@ export function FieldPicker({
               <SearchField
                 value={search}
                 onChange={setSearchValue}
-                placeholder={searchPlaceholder}
-                ariaLabel={searchLabel}
+                placeholder={resolvedSearchPlaceholder}
+                ariaLabel={resolvedSearchLabel}
                 wrapperClassName="field-picker-search"
                 inputRef={searchRef}
                 ariaControls={listId}
@@ -179,10 +186,10 @@ export function FieldPicker({
               id={listId}
               className="field-picker-list"
               role="listbox"
-              aria-label={menuLabel}
+              aria-label={resolvedMenuLabel}
               tabIndex={searchable ? -1 : 0}
             >
-              {rows.length === 0 && <div className="field-picker-empty">{emptyText}</div>}
+              {rows.length === 0 && <div className="field-picker-empty">{resolvedEmptyText}</div>}
               {rows.map((row, i) => {
                 // Show a section heading on the first VISIBLE row of that
                 // section. Stamping it only on the source list's first row
@@ -222,8 +229,8 @@ export function FieldPicker({
                         <button
                           type="button"
                           className="field-picker-forget"
-                          title={row.forgetLabel ?? 'Forget'}
-                          aria-label={row.forgetLabel ?? `Forget ${row.label}`}
+                          title={row.forgetLabel ?? t('picker.forget')}
+                          aria-label={row.forgetLabel ?? t('picker.forgetAria', { label: row.label })}
                           onClick={() => row.onForget?.()}
                         >
                           <IconX size={11} />

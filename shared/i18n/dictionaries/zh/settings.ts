@@ -523,4 +523,21 @@ export const zh = {
   'global.updates.alreadyOn': '已经是 {version}。',
   'global.updates.installUnconfirmed': '安装完成，但无法在磁盘上确认版本。',
   'global.updates.noInAppInstall': '该安装方式不支持应用内安装——请复制下方命令。',
+
+  // 清除配置对话框。
+  'reset.title': '清除配置与数据',
+  'reset.group.config': '配置与数据',
+  'reset.group.browser': '浏览器数据',
+  'reset.group.danger': '危险区域',
+  'reset.browserAllHint': '（全部本地缓存）',
+  'reset.willClear.one': '将清除 {count} 项',
+  'reset.willClear.other': '将清除 {count} 项',
+  'reset.selectItems': '选择要清除的项目',
+  'reset.confirmAria': '输入 reset 以确认',
+  'reset.confirmPlaceholder': '输入 reset 以确认',
+  'reset.confirm': '确认',
+  'reset.clearSelected': '清除所选项目',
+  'reset.failedItem': '失败',
+
+
 } satisfies Record<SettingsKey, string>

@@ -174,6 +174,15 @@ export const en = {
   'models.field.recap': 'Recap',
   'models.field.commit': 'Commit-message',
   'models.resetNotice': '{fields} model reset to (default) — {model} was removed from the list',
+
+  // Generic searchable picker defaults (FieldPicker).
+  'picker.placeholder': 'Select…',
+  'picker.searchPlaceholder': 'Search…',
+  'picker.searchLabel': 'Search',
+  'picker.menuLabel': 'Choose an option',
+  'picker.empty': 'No matches',
+  'picker.forget': 'Forget',
+  'picker.forgetAria': 'Forget {label}',
 } as const
 
 export type CommonKey = keyof typeof en
