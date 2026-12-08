@@ -1,4 +1,4 @@
-// Searchable model dropdown anchored under the ChatPanel header chip.
+// Searchable model dropdown anchored to the ChatPanel model chip.
 //
 // Replaces the old <input> + <datalist> combobox. Combines the patterns
 // already used elsewhere in the app:
@@ -29,12 +29,17 @@ import { IconCheck } from './icons/ToolIcons'
 import { SearchField } from './SearchField'
 
 interface Props {
-  /** Client-coordinate anchor (typically the chip's bottom-left). `source` is
-   *  required, not optional: the picker portals to <body> and needs the clicked
-   *  chip to resolve the owning panel for the `[data-portaled]` ownership stamp
-   *  (see `markPortaledSurface`) — an omitted source silently unowns the
+  /** Client-coordinate anchor (typically the chip's top-left for 'above',
+   *  bottom-left for 'below'). `source` is required, not optional: the
+   *  picker portals to <body> and needs the clicked chip to resolve the
+   *  owning panel for the `[data-portaled]` ownership stamp (see
+   *  `markPortaledSurface`) — an omitted source silently unowns the
    *  surface, so it is a type error instead. */
   anchor: { x: number; y: number; source: Element | null }
+  /** 'below' (default) draws down from anchor.y ('under a header chip');
+   *  'above' subtracts the measured height from anchor.y ('over a composer
+   *  chip'). */
+  placement?: 'above' | 'below'
   /** Currently selected model id. Undefined/empty means the session has
    *  no explicit model — the first model in the list is treated as the
    *  effective default and marked selected. */
@@ -59,7 +64,7 @@ interface Row {
   select: () => void
 }
 
-export function ModelPicker({ anchor, current, options, disabled, onSelect, onClose }: Props) {
+export function ModelPicker({ anchor, placement = 'below', current, options, disabled, onSelect, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -162,12 +167,13 @@ export function ModelPicker({ anchor, current, options, disabled, onSelect, onCl
     const vw = window.innerWidth
     const vh = window.innerHeight
     const nx = Math.min(anchor.x, vw - rect.width - 4)
-    const ny = Math.min(anchor.y, vh - rect.height - 4)
+    const anchorY = placement === 'above' ? anchor.y - rect.height : anchor.y
+    const ny = Math.min(anchorY, vh - rect.height - 4)
     setPos({ x: Math.max(4, nx), y: Math.max(4, ny) })
     // The picker is a <body> child, so it sits outside the panel it belongs
     // to — stamp the owner off the clicked chip's panel.
     markPortaledSurface(el, anchor.source?.closest(PANEL_SELECTOR) ?? null)
-  }, [anchor.x, anchor.y, anchor.source, rows.length])
+  }, [anchor.x, anchor.y, anchor.source, placement, rows.length])
 
   // The list grows/shrinks as the query filters; tween its height instead of
   // jumping. The measure caps at the card ceiling (pin-independent) so a short

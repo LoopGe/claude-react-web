@@ -221,6 +221,9 @@ interface Props {
   /** Session-level setting chips rendered between the attachment controls and
    *  the flexible spacer. Optional for hosts without a session header. */
   composerControls?: ReactNode
+  /** Directory + model pickers on the shelf below the input card. Kept as a
+   *  slot so their state and API commits remain owned by the host. */
+  composerShelf?: ReactNode
 
   /** Slot for the ContextOrb, portaled in by the host. Usage frames change
    *  identity every WS tick — keeping the orb outside Composer's props is
@@ -325,6 +328,7 @@ export const Composer = memo(function Composer({
   scheduled,
   onSendScheduled,
   composerControls,
+  composerShelf,
   contextOrbSlotRef,
   onOpenTasks,
   taskCount,
@@ -1774,6 +1778,10 @@ export const Composer = memo(function Composer({
         </HoverHint>
       </div>
       </div>
+      {/* Directory + model pickers — a quiet full-width shelf BELOW the
+          floating card (KiroCrew's composer shelf), not another toolbar row
+          inside it. */}
+      {composerShelf && <div className="composer-shelf">{composerShelf}</div>}
       <input
         ref={fileInputRef}
         type="file"

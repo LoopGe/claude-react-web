@@ -406,7 +406,7 @@ describe('ChatPanel composer session controls', () => {
     lastChatProps = {}
   })
 
-  it('moves session controls out of the header while keeping Model there', () => {
+  it('moves session controls out of the header, with directory + model on the composer shelf', () => {
     const { container } = render(
       <ToastProvider>
         <ChatPanel
@@ -416,10 +416,9 @@ describe('ChatPanel composer session controls', () => {
       </ToastProvider>,
     )
     const header = container.querySelector('.chat-panel-header')!
-    for (const label of ['Permission mode:', 'Fast mode:', 'Effort:', 'Persona:', 'Thinking:']) {
+    for (const label of ['Permission mode:', 'Fast mode:', 'Effort:', 'Persona:', 'Thinking:', 'Model:']) {
       expect(header.querySelector(`[aria-label^="${label}"]`)).toBeNull()
     }
-    expect(header.querySelector('[aria-label^="Model:"]')).not.toBeNull()
 
     const controls = lastChatProps.composerControls as ReactElement | undefined
     expect(controls).toBeDefined()
@@ -428,6 +427,12 @@ describe('ChatPanel composer session controls', () => {
       expect(rendered.container.querySelector(`[aria-label^="${label}"]`)).not.toBeNull()
     }
     expect(rendered.container.querySelector('[aria-label^="Model:"]')).toBeNull()
+
+    const shelf = lastChatProps.composerShelf as ReactElement | undefined
+    expect(shelf).toBeDefined()
+    const renderedShelf = render(<ToastProvider>{shelf}</ToastProvider>)
+    expect(renderedShelf.container.querySelector('[aria-label^="Model:"]')).not.toBeNull()
+    expect(renderedShelf.container.querySelector('.chat-panel-project')).not.toBeNull()
   })
 
   it('keeps the composer slot stable across unrelated panel updates', () => {

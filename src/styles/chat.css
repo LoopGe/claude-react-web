@@ -1426,23 +1426,9 @@ button.chat-empty-env-chip:hover {
 .composer-session-controls > .chat-panel-fast-badge,
 .composer-session-controls > .chat-panel-effort-badge,
 .composer-session-controls > .chat-panel-persona-badge,
-.composer-session-controls > .chat-panel-thinking-badge,
-.composer-session-controls > .chat-panel-project {
+.composer-session-controls > .chat-panel-thinking-badge {
   flex: 0 1 auto;
   min-width: 0;
-}
-/* Project chip in the composer toolbar: same chrome as its sibling chips. */
-.composer-session-controls > .chat-panel-project {
-  height: 30px;
-  max-width: 180px;
-  padding: var(--space-1) var(--space-2);
-  gap: var(--space-1-5);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
-  background-color: var(--bg-elev-2);
-}
-.composer-session-controls > .chat-panel-project:hover {
-  background-color: var(--btn-hover-bg);
 }
 /* Match the composer's attachment/task icon-button chrome. The shared chip
    classes still own state ink (permission risk, Fast, effort, persona and
@@ -1508,6 +1494,70 @@ button.chat-empty-env-chip:hover {
 .composer-session-controls .chat-panel-thinking-badge:hover:not(:disabled) {
   background-color: var(--btn-hover-bg);
   border-color: var(--btn-hover-border);
+}
+/* Directory + model shelf — a quiet full-width row BELOW the floating
+   composer card (KiroCrew's composer shelf). Both pickers read as one strip
+   of metadata: 12px regular type, muted ink, line icons, a shared 28px hit
+   height and the same faint hover wash. No borders or fills at rest. */
+/* The shelf OWNS the composer's bottom gutter: the dock's row-gap margin is
+   zeroed while a shelf is present, and the shelf carries a compact 6px above
+   AND below. Symmetric by construction, and independent of the transcript's
+   density preset (the message rhythm token stays scoped to the transcript). */
+.chat-dock:has(.composer-shelf) {
+  margin-bottom: 0;
+}
+.composer-shelf {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1-5) 0;
+}
+.composer-shelf > .chat-panel-project {
+  height: 28px;
+  min-width: 0;
+  max-width: 280px;
+  padding: 0 var(--space-2);
+  gap: var(--space-1-5);
+  border-radius: var(--radius-xs);
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.composer-shelf > .chat-panel-project:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--bg-elev-2) 84%, var(--fg));
+}
+.composer-shelf .composer-shelf-project-icon {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+/* Model label anchors the right end of the shelf; it is the only child with
+   an auto margin, so a session without a cwd still right-aligns it. */
+.composer-shelf > .chat-panel-model-badge {
+  margin-left: auto;
+  height: 28px;
+  min-width: 0;
+  max-width: 240px;
+  padding: 0 var(--space-2);
+  gap: var(--space-1);
+  flex-shrink: 1;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.composer-shelf > .chat-panel-model-badge .chat-panel-model-badge-value {
+  color: inherit;
+  font-weight: inherit;
+}
+.composer-shelf > .chat-panel-model-badge:hover:not(:disabled),
+.composer-shelf > .chat-panel-model-badge.open {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--bg-elev-2) 84%, var(--fg));
 }
 /* Send is a circle rather than the square .btn-icon default — matches the
    floating-card language (and the mock's round CTA). Fixed 32×32 so the

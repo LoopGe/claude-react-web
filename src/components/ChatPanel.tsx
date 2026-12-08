@@ -44,9 +44,9 @@ import { useModelOptions } from '../hooks/useModelOptions'
 import { AnimatePresence } from 'motion/react'
 import { ModelPicker } from './ModelPicker'
 import { EffortSlider } from './EffortSlider'
-import { basenameOf, initialOf } from '../utils/paths'
+import { basenameOf } from '../utils/paths'
 import { ProjectPopover } from './ProjectPopover'
-import { IconCheck, IconSparkles, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask } from './icons/ToolIcons'
+import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask } from './icons/ToolIcons'
 import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 import { PermissionModeIcon, permissionModeLabel } from './permission-mode-display'
 import {
@@ -852,33 +852,10 @@ export const ChatPanel = memo(function ChatPanel({
   const sideChatPrefs = sideChatSession ? resolveSessionPrefs(sideChatSession, globalPrefs) : null
 
   // Session-level generation and permission controls live in the composer's
-  // bottom toolbar. Their state and commit handlers stay here so the header's
-  // Model control and all existing menu/popover wiring remain unchanged.
+  // bottom toolbar. Their state and commit handlers stay here so all existing
+  // menu/popover wiring remains unchanged.
   const composerControls = useMemo(() => (
     <>
-      {/* Project chip — the session's working directory. Click opens the
-          project popover: full path, open-in actions, and the project
-          switcher (recents + folder browser). */}
-      {session.cwd && (
-        <button
-          ref={projectChipRef}
-          type="button"
-          className="chat-panel-project"
-          aria-haspopup="dialog"
-          aria-expanded={projectOpen}
-          aria-label={tNav('projectPopover.aria', { name: basenameOf(session.cwd) })}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation()
-            setProjectOpen((v) => !v)
-          }}
-        >
-          <span className="chat-panel-project-avatar" aria-hidden>
-            {initialOf(session.cwd)}
-          </span>
-          <span className="chat-panel-project-name">{basenameOf(session.cwd)}</span>
-        </button>
-      )}
       {/* Soft planning badge. Planning is orthogonal to the permission mode:
           the badge never changes the mode chip, and its × only turns planning
           off. */}
@@ -1109,9 +1086,83 @@ export const ChatPanel = memo(function ChatPanel({
     thinkingLabel,
     thinkingMenu,
     thinkingVisible,
-    projectOpen,
-    tNav,
   ])
+
+  // Composer shelf below the input card: the directory picker on the left and
+  // the model picker on the right, exactly where KiroCrew keeps them. Both keep
+  // their existing state/menus; only their mount point moved off the header /
+  // toolbar.
+  const composerShelf = useMemo(() => (
+    <>
+      {/* Project chip — the session's working directory. Click opens the
+          project popover: full path, open-in actions, and the project
+          switcher (recents + folder browser). */}
+      {session.cwd && (
+        <button
+          ref={projectChipRef}
+          type="button"
+          className="chat-panel-project"
+          aria-haspopup="dialog"
+          aria-expanded={projectOpen}
+          aria-label={tNav('projectPopover.aria', { name: basenameOf(session.cwd) })}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            setProjectOpen((v) => !v)
+          }}
+        >
+          <IconFolder size={13} className="composer-shelf-project-icon" aria-hidden />
+          <span className="chat-panel-project-name">{basenameOf(session.cwd)}</span>
+        </button>
+      )}
+      <HoverHint
+        label={
+          modelSwitchLabel !== null
+            ? t('panel.model.switchHint', { model: modelSwitchLabel })
+            : t('panel.model.hint', {
+                model: session.model ?? t('panel.model.default'),
+              })
+        }
+        side="top"
+        align="end"
+      >
+        <button
+          type="button"
+          className={`chat-panel-model-badge${modelMenu ? ' open' : ''}${modelSwitching ? ' pending' : ''}`}
+          // In-flight disable uses the UNDELAYED label, the same signal the
+          // picker's own `disabled` reads: two different signals would let the
+          // chip open a picker whose every row is already disabled.
+          disabled={chipsDisabled || modelSwitchLabel !== null}
+          aria-haspopup="listbox"
+          aria-expanded={!!modelMenu}
+          aria-busy={modelSwitching}
+          aria-label={
+            modelSwitchLabel !== null
+              ? t('panel.model.switchAria', { model: modelSwitchLabel })
+              : t('panel.model.aria', {
+                  model: session.model ?? t('panel.model.default'),
+                })
+          }
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            // Open only. Closing is handled by the picker's own
+            // outside-click / Escape listeners (matching the perm-mode
+            // menu). A toggle here can't work: the picker's window
+            // mousedown listener fires before this click and has
+            // already closed it, so toggling would just reopen.
+            const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect()
+            // `source` lets the portalled picker find this panel's theme
+            // vars (it is no longer a DOM descendant of the panel).
+            setModelMenu({ x: rect.left, y: rect.top - 4, source: e.currentTarget })
+          }}
+        >
+          {modelSwitching && <IconLoader size={12} className="glyph-spin" aria-hidden />}
+          <span className="chat-panel-model-badge-value">{shortenModel(session.model, tStatus)}</span>
+        </button>
+      </HoverHint>
+    </>
+  ), [chipsDisabled, modelMenu, modelSwitchLabel, modelSwitching, projectOpen, session, t, tNav, tStatus])
 
   return (
     <section
@@ -1185,58 +1236,6 @@ export const ChatPanel = memo(function ChatPanel({
         </HoverHint>
         {/* Wide viewports: show / hide the side panel, at the row's right end. */}
         <SidePanelToggle sessionId={session.id} />
-        <div className="chat-panel-meta">
-          <HoverHint
-            label={
-              modelSwitchLabel !== null
-                ? t('panel.model.switchHint', { model: modelSwitchLabel })
-                : t('panel.model.hint', {
-                    model: session.model ?? t('panel.model.default'),
-                  })
-            }
-            side="bottom"
-            align="end"
-          >
-            <button
-              type="button"
-              className={`chat-panel-model-badge${modelMenu ? ' open' : ''}${modelSwitching ? ' pending' : ''}`}
-              // In-flight disable uses the UNDELAYED label, the same signal the
-              // picker's own `disabled` reads: two different signals would let
-              // the chip open a picker whose every row is already disabled.
-              disabled={chipsDisabled || modelSwitchLabel !== null}
-              aria-haspopup="listbox"
-              aria-expanded={!!modelMenu}
-              aria-busy={modelSwitching}
-              aria-label={
-                modelSwitchLabel !== null
-                  ? t('panel.model.switchAria', { model: modelSwitchLabel })
-                  : t('panel.model.aria', {
-                      model: session.model ?? t('panel.model.default'),
-                    })
-              }
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation()
-                // Open only. Closing is handled by the picker's own
-                // outside-click / Escape listeners (matching the perm-mode
-                // menu). A toggle here can't work: the picker's window
-                // mousedown listener fires before this click and has
-                // already closed it, so toggling would just reopen.
-                const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect()
-                // `source` lets the portalled picker find this panel's theme
-                // vars (it is no longer a DOM descendant of the panel).
-                setModelMenu({ x: rect.left, y: rect.bottom + 4, source: e.currentTarget })
-              }}
-            >
-              {modelSwitching
-                ? <IconLoader size={13} className="glyph-spin" aria-hidden />
-                : <IconSparkles size={13} aria-hidden />}
-              <span className="chat-panel-model-badge-value">{shortenModel(session.model, tStatus)}</span>
-            </button>
-          </HoverHint>
-          {/* Side Chat collapsed badge — removed from header;
-              now rendered as a tab on the panel's right edge below. */}
-        </div>
         <AnimatePresence>
           {permMenu && (
             <ContextMenu
@@ -1364,6 +1363,7 @@ export const ChatPanel = memo(function ChatPanel({
             <ModelPicker
               key="model"
               anchor={modelMenu}
+              placement="above"
               current={session.model}
               options={modelOptions}
               // Same in-flight signal as the chip's own `disabled` (not the
@@ -1445,6 +1445,7 @@ export const ChatPanel = memo(function ChatPanel({
             showEpoch={showEpoch}
             composerFocusSignal={composerFocusSignal}
             composerControls={composerControls}
+            composerShelf={composerShelf}
             globalPrefs={globalPrefs}
             clearing={clearing}
             onSessionUpdate={onSessionUpdate}

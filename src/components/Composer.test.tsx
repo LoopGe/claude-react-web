@@ -137,6 +137,24 @@ describe('Composer', () => {
     expect(container.querySelector('.composer-bar')!.contains(controls)).toBe(true)
   })
 
+  it('renders the shelf below the composer card, outside it', () => {
+    const { container, getByRole } = render(
+      <Composer
+        {...defaultProps}
+        composerShelf={<button type="button">Model</button>}
+      />,
+    )
+    const card = container.querySelector('.composer-card')!
+    const shelf = container.querySelector('.composer-shelf')!
+    expect(shelf).not.toBeNull()
+    expect(getByRole('button', { name: 'Model' })).toBeTruthy()
+    expect(shelf.contains(getByRole('button', { name: 'Model' }))).toBe(true)
+    expect(card.contains(shelf)).toBe(false)
+    expect(container.querySelector('.chat-composer')!.contains(shelf)).toBe(true)
+    expect(Array.from(container.querySelector('.chat-composer')!.children).indexOf(card))
+      .toBeLessThan(Array.from(container.querySelector('.chat-composer')!.children).indexOf(shelf))
+  })
+
   it('calls onSend on Enter (no shift)', () => {
     const onSend = vi.fn()
     const { container } = render(
