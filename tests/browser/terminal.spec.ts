@@ -106,6 +106,16 @@ test('terminal: spawn, type, resize, reload-reattach, exit, kill, revive', async
     .poll(async () => ((await screenText(page)).match(new RegExp(MARKER, 'g')) ?? []).length, { timeout: 15_000 })
     .toBeGreaterThanOrEqual(2)
 
+  // The panel must bound the xterm body. Regression: the docked panel lost its
+  // flex column, so the content-sized body made FitAddon add a row on every
+  // ResizeObserver tick — the local screen grew to thousands of rows while the
+  // server rejected the >200-row resize, clipping nearly all output.
+  const panelBox = await overlay.boundingBox()
+  const bodyBox = await panel.locator('.terminal-body').boundingBox()
+  expect(panelBox).not.toBeNull()
+  expect(bodyBox).not.toBeNull()
+  expect(bodyBox!.height).toBeLessThanOrEqual(panelBox!.height)
+
   // Resize the window: FitAddon refits, the PTY + headless screen resize, and
   // the shell must keep working (a second command round-trips after the fit).
   await page.setViewportSize({ width: 1000, height: 700 })

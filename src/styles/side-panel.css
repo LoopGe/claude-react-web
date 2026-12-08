@@ -82,12 +82,21 @@ body.resizing-col .side-panel {
 }
 
 /* Terminal page: the shown session's terminal (portaled TerminalOverlay
-   docked) fills the page and drops its overlay-card chrome. */
+   docked) fills the page and drops its overlay-card chrome. The flex
+   container itself must be re-declared: the panel gets `display:flex;
+   flex-direction:column` from `.terminal-overlay > .terminal-panel`, which
+   does not match in the slot. Without it `.terminal-body` (flex:1,
+   min-height:0) falls back to content height, FitAddon measures that
+   content-sized parent and adds a row every observer tick — the body and
+   the local xterm grow without bound until the server rejects the resize. */
 .side-page-slot > .terminal-panel {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
   max-width: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 0;
   border-radius: 0;
   box-shadow: none;

@@ -11,7 +11,7 @@ import { act, render } from '@testing-library/react'
 import type { WsHubListener } from '../../hooks/useWsHub'
 import type { WsServerFrame } from '../../ws-types'
 import type { TerminalSnapshot, TerminalState } from '../../../shared/terminal.js'
-import { clearResizeObserverStub, stubResizeObserver } from '../../test/resize-observer-stub'
+import { clearResizeObserverStub, fireResize, stubResizeObserver } from '../../test/resize-observer-stub'
 
 // ── xterm double (recording writes; reset wipes, like the real buffer) ──
 const xterm = vi.hoisted(() => {
@@ -21,6 +21,7 @@ const xterm = vi.hoisted(() => {
     options: Record<string, unknown>
     written: string[] = []
     resetCount = 0
+    resizes: Array<{ cols: number; rows: number }> = []
     constructor(opts: Record<string, unknown> = {}) {
       this.options = { ...opts }
       instances.push(this)
@@ -35,6 +36,9 @@ const xterm = vi.hoisted(() => {
       this.written = []
     }
     focus() {}
+    resize(cols: number, rows: number) {
+      this.resizes.push({ cols, rows })
+    }
     dispose() {}
     onData(_cb: (d: string) => void) {
       return { dispose() {} }
@@ -44,10 +48,11 @@ const xterm = vi.hoisted(() => {
     }
   }
   class MockFitAddon {
+    static dims: { cols: number; rows: number } | undefined
     activate(_term: MockTerminal) {}
     fit() {}
     proposeDimensions() {
-      return undefined
+      return MockFitAddon.dims
     }
     dispose() {}
   }
@@ -103,6 +108,7 @@ function Host({ mounted }: { mounted: boolean }) {
 beforeEach(() => {
   sessionListeners.clear()
   xterm.instances.length = 0
+  xterm.MockFitAddon.dims = undefined
   stubResizeObserver()
   localStorage.clear()
 })
@@ -168,6 +174,35 @@ describe('TerminalBody screen anchor (I4)', () => {
     })
     expect(term.written.join('')).toBe('')
     expect(term.resetCount).toBeGreaterThan(0)
+    view.unmount()
+  })
+})
+
+describe('TerminalBody fit bounds', () => {
+  it('clamps an over-bounds proposal to the server resize envelope', async () => {
+    const view = render(<Host mounted />)
+    await act(async () => {})
+    const term = xterm.instances[0]
+    const body = view.container.querySelector('.terminal-body')
+    expect(body).toBeTruthy()
+    Object.defineProperty(body!, 'clientWidth', { configurable: true, value: 400 })
+
+    // The runaway case: a content-sized container makes FitAddon measure its
+    // own output, so the proposal can far exceed the PTY's accepted bounds.
+    xterm.MockFitAddon.dims = { cols: 900, rows: 2303 }
+    act(() => { fireResize(body!) })
+    expect(term.resizes).toEqual([{ cols: 500, rows: 200 }])
+
+    // An in-bounds proposal takes the normal FitAddon path (no manual resize).
+    xterm.MockFitAddon.dims = { cols: 120, rows: 40 }
+    act(() => { fireResize(body!) })
+    expect(term.resizes).toHaveLength(1)
+
+    // An unmeasurable parent (NaN dims) must not resize at all — fit() bails
+    // on the same condition.
+    xterm.MockFitAddon.dims = { cols: NaN, rows: NaN }
+    act(() => { fireResize(body!) })
+    expect(term.resizes).toHaveLength(1)
     view.unmount()
   })
 })

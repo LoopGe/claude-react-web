@@ -31,7 +31,7 @@ import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import type { TerminalChannel } from '../../hooks/useTerminalChannel'
-import { TERMINAL_SCROLLBACK } from '../../../shared/terminal.js'
+import { TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_SCROLLBACK } from '../../../shared/terminal.js'
 
 /** Map the app's --term-* tokens (terminal.css, defined in both themes) onto
  *  xterm's ITheme. bg/fg/cursor/selection alias the live app tokens, so the
@@ -109,7 +109,19 @@ export function TerminalBody({ channel, visible }: TerminalBodyProps) {
     // generation), not just on later dispatches.
     const fitNow = () => {
       if (container.clientWidth === 0) return
-      fit.fit()
+      const proposed = fit.proposeDimensions()
+      if (!proposed || !Number.isFinite(proposed.cols) || !Number.isFinite(proposed.rows)) return
+      // A content-sized container (a lost flex constraint) makes FitAddon
+      // measure its own output and add a row per observer tick. Clamp to the
+      // server's resize envelope so a runaway body can neither send a doomed
+      // frame nor grow the local screen past what the PTY can accept.
+      const cols = Math.min(proposed.cols, TERMINAL_MAX_COLS)
+      const rows = Math.min(proposed.rows, TERMINAL_MAX_ROWS)
+      if (cols === proposed.cols && rows === proposed.rows) {
+        fit.fit()
+      } else {
+        term.resize(cols, rows)
+      }
     }
     fitNowRef.current = fitNow
 
