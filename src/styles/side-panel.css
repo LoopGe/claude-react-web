@@ -161,7 +161,7 @@ body.resizing-col .side-panel {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1-5) var(--space-2);
+  padding: var(--space-3) var(--space-2-5);
   border: 0;
   background: transparent;
   color: var(--fg-muted);
@@ -198,18 +198,21 @@ body.resizing-col .side-panel {
 
 /* Pinned tabs: icon only (the name is the tooltip / accessible name). */
 .side-tab.pinned .side-tab-label {
-  padding-inline: var(--space-2);
+  padding-inline: var(--space-2-5);
 }
 
 .side-tab-label svg {
   flex: none;
 }
 
-/* `+`: opens every page and the recently closed tabs. */
-.side-tab-add {
+/* `+` opens every page and the recently closed tabs; the chevron opens the
+   switch-tab dropdown (every open tab, active one checked) so a crowded strip
+   never requires horizontal scrolling to reach a tab. */
+.side-tab-add,
+.side-tab-switch {
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   margin: 0 var(--space-1);
   display: grid;
   place-items: center;
@@ -221,12 +224,15 @@ body.resizing-col .side-panel {
 }
 
 .side-tab-add:hover,
-.side-tab-add.on {
+.side-tab-add.on,
+.side-tab-switch:hover,
+.side-tab-switch.on {
   background: var(--bg-elev-2);
   color: var(--fg);
 }
 
-.side-tab-add:focus-visible {
+.side-tab-add:focus-visible,
+.side-tab-switch:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }

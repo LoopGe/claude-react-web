@@ -294,6 +294,7 @@ export const zh = {
   'sidePanel.tabsAria': '侧栏标签页',
   'sidePanel.closeTab': '关闭{label}',
   'sidePanel.newTab': '新建标签页',
+  'sidePanel.switchTab': '切换标签页',
   'sidePanel.recentlyClosed': '最近关闭',
   'sidePanel.pinTab': '固定标签页',
   'sidePanel.unpinTab': '取消固定标签页',

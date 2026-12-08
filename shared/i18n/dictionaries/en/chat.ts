@@ -328,6 +328,7 @@ export const en = {
   'sidePanel.tabsAria': 'Side panel tabs',
   'sidePanel.closeTab': 'Close {label}',
   'sidePanel.newTab': 'New tab',
+  'sidePanel.switchTab': 'Switch tab',
   'sidePanel.recentlyClosed': 'Recently closed',
   'sidePanel.pinTab': 'Pin tab',
   'sidePanel.unpinTab': 'Unpin tab',

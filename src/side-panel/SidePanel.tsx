@@ -19,7 +19,7 @@ import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { formatError } from '../utils/format-error'
 import { resourceTabLabels } from '../resources/tab-labels'
 import type { ClosedTab, ResourceTab } from '../resources/tab-store'
-import { IconDownload, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconX } from '../components/icons/ToolIcons'
+import { IconChevronDown, IconDownload, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconX } from '../components/icons/ToolIcons'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { OverviewPage } from './OverviewPage'
 import { FilesPage } from './FilesPage'
@@ -196,6 +196,7 @@ function slotKeyOf(address: string): DockSlotKey | null {
 
 type MenuState =
   | { kind: 'add'; x: number; y: number }
+  | { kind: 'tabs'; x: number; y: number }
   | { kind: 'tab'; tabId: string; x: number; y: number }
 
 function SidePanelTabs({
@@ -223,6 +224,7 @@ function SidePanelTabs({
   )
   const [menu, setMenu] = useState<MenuState | null>(null)
   const addRef = useRef<HTMLButtonElement>(null)
+  const switchRef = useRef<HTMLButtonElement>(null)
   const runningCount = useRunningCount(session.id)
   const store = useResourcePaneStore()
   const baseId = useId()
@@ -326,6 +328,21 @@ function SidePanelTabs({
     return items
   }
 
+  /** The switch-tab dropdown: every open tab in strip order, active one checked. */
+  const tabsMenuItems = (): ContextMenuItem[] =>
+    tabs.map((tab, index) => {
+      const view = tabView(tab.address, labels[index], pluginByAddress, text, t)
+      return {
+        label: view.label,
+        icon: view.icon,
+        checked: tab.id === active.id,
+        onClick: () => {
+          store.focus(session.id, tab.id)
+          focusChip(tab.id)
+        },
+      }
+    })
+
   /** Right-click menu of one tab: pin / unpin, close, reopen closed. */
   const tabMenuItems = (tabId: string): ContextMenuItem[] => {
     const tab = tabs.find((t) => t.id === tabId)
@@ -358,6 +375,12 @@ function SidePanelTabs({
     const rect = addRef.current?.getBoundingClientRect()
     if (!rect) return
     setMenu((current) => (current?.kind === 'add' ? null : { kind: 'add', x: rect.left, y: rect.bottom + 4 }))
+  }
+
+  const openTabsMenu = () => {
+    const rect = switchRef.current?.getBoundingClientRect()
+    if (!rect) return
+    setMenu((current) => (current?.kind === 'tabs' ? null : { kind: 'tabs', x: rect.left, y: rect.bottom + 4 }))
   }
 
   const onTabContextMenu = (event: ReactMouseEvent, tabId: string) => {
@@ -434,15 +457,33 @@ function SidePanelTabs({
         >
           <IconPlus size={14} />
         </button>
+        <button
+          type="button"
+          ref={switchRef}
+          className={`side-tab-switch${menu?.kind === 'tabs' ? ' on' : ''}`}
+          aria-label={t('sidePanel.switchTab')}
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === 'tabs'}
+          title={t('sidePanel.switchTab')}
+          onClick={openTabsMenu}
+        >
+          <IconChevronDown size={14} />
+        </button>
       {menu && (
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={menu.kind === 'add' ? addMenuItems() : tabMenuItems(menu.tabId)}
+          items={
+            menu.kind === 'add'
+              ? addMenuItems()
+              : menu.kind === 'tabs'
+                ? tabsMenuItems()
+                : tabMenuItems(menu.tabId)
+          }
           onClose={() => setMenu(null)}
-          triggerRef={menu.kind === 'add' ? addRef : undefined}
-          autoFocus={menu.kind === 'add'}
-          nonPrimary={menu.kind === 'add' ? 'close' : 'ignore'}
+          triggerRef={menu.kind === 'add' ? addRef : menu.kind === 'tabs' ? switchRef : undefined}
+          autoFocus={menu.kind === 'add' || menu.kind === 'tabs'}
+          nonPrimary={menu.kind === 'tab' ? 'ignore' : 'close'}
         />
       )}
       {(upload || browserPath) && (

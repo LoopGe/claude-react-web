@@ -214,6 +214,26 @@ describe('SidePanel', () => {
     expect(screen.queryByRole('button', { name: 'Close Overview' })).toBeNull()
   })
 
+  it('switches tabs from the tab dropdown, marking the active one', () => {
+    renderPanel(true)
+    act(() => {
+      grabbed.open?.('s1', fileResource('s1', '/repo/a.ts'))
+    })
+    act(() => {
+      grabbed.open?.('s1', fileResource('s1', '/repo/b.ts'))
+    })
+    // The newest resource tab is active.
+    expect(screen.getByRole('tab', { name: 'b.ts' }).getAttribute('aria-selected')).toBe('true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch tab' }))
+    const options = screen.getAllByRole('menuitemradio')
+    expect(options.map((item) => item.textContent)).toEqual(['Overview', 'a.ts', 'b.ts'])
+    expect(options.map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true'])
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'a.ts' }))
+    expect(screen.getByRole('tab', { name: 'a.ts' }).getAttribute('aria-selected')).toBe('true')
+  })
+
   it('pins a tab from its context menu and unpins it again', () => {
     const { container } = renderPanel(true)
     addPage('Files')
