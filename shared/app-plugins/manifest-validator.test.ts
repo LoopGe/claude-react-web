@@ -340,39 +340,21 @@ describe('validateManifest — v2 contribution points', () => {
     ])
   })
 
-  it('accepts session.side panels with an optional width', () => {
+  it('accepts session.side panels beside chat.overlay ones', () => {
     const r = validateManifest({
       ...v2,
       contributes: {
         panels: [
-          { id: 'git', title: 'Git', location: 'session.side', width: 480 },
-          { id: 'notes', title: 'Notes', location: 'session.side', width: 'narrow' },
-          { id: 'log', title: 'Log', location: 'session.side' },
+          { id: 'notes', title: 'Notes', location: 'session.side' },
+          { id: 'popup', title: 'Popup', location: 'chat.overlay' },
         ],
       },
     }, opts)
     expect(r.ok).toBe(true)
-    expect(r.contributions?.panels.map((p) => [p.id, p.location, p.width])).toEqual([
-      ['com.example.git.git', 'session.side', 480],
-      ['com.example.git.notes', 'session.side', 'narrow'],
-      ['com.example.git.log', 'session.side', undefined],
+    expect(r.contributions?.panels.map((p) => [p.id, p.location])).toEqual([
+      ['com.example.git.notes', 'session.side'],
+      ['com.example.git.popup', 'chat.overlay'],
     ])
-  })
-
-  it('drops a panel with a bad width or a width outside session.side', () => {
-    const r = validateManifest({
-      ...v2,
-      contributes: {
-        panels: [
-          { id: 'a', title: 'A', location: 'session.side', width: -1 },
-          { id: 'b', title: 'B', location: 'session.side', width: 'wide' },
-          { id: 'c', title: 'C', location: 'chat.overlay', width: 400 },
-        ],
-      },
-    }, opts)
-    expect(r.contributions?.panels).toEqual([])
-    expect(r.warnings.join('\n')).toContain("panel 'a' width must be a positive number or 'narrow'")
-    expect(r.warnings.join('\n')).toContain("panel 'c' width applies only to location 'session.side'")
   })
 
   it('resolves importers and settings pages', () => {

@@ -15,7 +15,7 @@
   "permissions": [],
   "contributes": {
     "panels": [
-      { "id": "git", "title": "Git", "icon": "git", "location": "session.side", "width": 480, "order": 10 }
+      { "id": "git", "title": "Git", "icon": "git", "location": "session.side", "order": 10 }
     ]
   }
 }

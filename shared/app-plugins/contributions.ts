@@ -166,11 +166,6 @@ export interface PluginWidgetContribution {
  *    overlay. Since plugin API 2.2.0. */
 export type PluginPanelLocation = 'chat.overlay' | 'session.side'
 
-/** Side-panel width a `session.side` panel asks for: CSS pixels (clamped to
- *  the panel's 280–720 range), or `narrow` for the narrowest. The user's
- *  own drag on that page overrides it. */
-export type PluginPanelWidth = number | 'narrow'
-
 /** A session panel (GitPanel-class). The host owns overlay mutual exclusion,
  *  side-panel placement and the shortcut registry; the plugin only
  *  contributes the surface it renders inside `runtime.client`. */
@@ -181,8 +176,6 @@ export interface PluginPanelContribution {
   icon?: PluginHostIconId
   /** Default `chat.overlay`. */
   location?: PluginPanelLocation
-  /** `session.side` only: the page's default side-panel width. */
-  width?: PluginPanelWidth
   when?: string
   order?: number
 }

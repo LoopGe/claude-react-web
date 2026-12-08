@@ -14,7 +14,7 @@ describe('git-panel bundled plugin', () => {
     // `session.side` (plugin API 2.2): the host's Git page hosts it on wide
     // viewports; narrow viewports fall back to the overlay.
     expect(manifest.contributes.panels).toEqual([
-      { id: 'git', title: 'Git', icon: 'git', location: 'session.side', width: 480, order: 10 },
+      { id: 'git', title: 'Git', icon: 'git', location: 'session.side', order: 10 },
     ])
     expect(manifest.engines.pluginApi).toBe('^2.2.0')
     expect(result.permissions).toEqual([])

@@ -39,9 +39,6 @@ import {
   SIDE_PANEL_MAX_WIDTH,
   SIDE_PANEL_MIN_WIDTH,
   fitSidePanelWidth,
-  pluginWidthPx,
-  sidePanelWidthGroup,
-  type SidePanelWidthGroup,
 } from './useSidePanelLayout'
 
 /** Above this viewport width the panel docks beside the chat (it floats as
@@ -74,12 +71,12 @@ export interface SidePanelProps {
   session: SessionInfo | null
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Stored width of a width group (see useSidePanelLayout). */
-  widthFor: (group: SidePanelWidthGroup, pluginDefault?: number) => number
+  /** Stored panel width (one width shared by every page). */
+  width: number
   resizing: boolean
-  onResizeStart: (e: React.MouseEvent, group: SidePanelWidthGroup, drawnWidth: number) => void
-  onResizeKeyDown: (e: React.KeyboardEvent, group: SidePanelWidthGroup, drawnWidth: number) => void
-  onResizeReset: (group: SidePanelWidthGroup, pluginDefault?: number) => void
+  onResizeStart: (e: React.MouseEvent, drawnWidth: number) => void
+  onResizeKeyDown: (e: React.KeyboardEvent, drawnWidth: number) => void
+  onResizeReset: () => void
 }
 
 export function SidePanel(props: SidePanelProps) {
@@ -115,16 +112,12 @@ export function SidePanel(props: SidePanelProps) {
   // itself never unmounts (the page slots live in it).
   const presence = useExitPresence(open, SIDE_PANEL_EXIT_MS)
 
-  // Width follows the active tab's width group, shrunk (when docked side by
-  // side) so the conversation keeps its minimum. A drag starts from the
-  // DRAWN width and writes to the active group only.
-  const activeTab = state ? (state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0]) : undefined
-  const group = sidePanelWidthGroup(activeTab)
-  // A plugin page's default width comes from its manifest `width`.
+  // One width for every page (switching tabs never resizes the panel),
+  // shrunk when docked side by side so the conversation keeps its minimum.
+  // A drag starts from the DRAWN width.
   const pluginPages = useSidePluginPages()
-  const pluginDefault = pluginWidthPx(pluginPages.find((p) => p.slotKey === group)?.width)
   const rowWidth = useDockedRowWidth(asideEl)
-  const width = fitSidePanelWidth(props.widthFor(group, pluginDefault), rowWidth)
+  const width = fitSidePanelWidth(props.width, rowWidth)
 
   return (
     <>
@@ -137,7 +130,6 @@ export function SidePanel(props: SidePanelProps) {
           className="side-panel"
           hidden={!presence.shouldRender}
           data-state={presence.isExiting ? 'closing' : 'open'}
-          data-width-group={group}
           style={{ width }}
           aria-label="Session side panel"
         >
@@ -150,10 +142,10 @@ export function SidePanel(props: SidePanelProps) {
             aria-valuemax={SIDE_PANEL_MAX_WIDTH}
             aria-valuenow={width}
             tabIndex={0}
-            onMouseDown={(e) => props.onResizeStart(e, group, width)}
-            onKeyDown={(e) => props.onResizeKeyDown(e, group, width)}
-            onDoubleClick={() => props.onResizeReset(group, pluginDefault)}
-            title="Drag to resize · double-click to reset (this kind of page)"
+            onMouseDown={(e) => props.onResizeStart(e, width)}
+            onKeyDown={(e) => props.onResizeKeyDown(e, width)}
+            onDoubleClick={props.onResizeReset}
+            title="Drag to resize · double-click to reset"
           />
           {/* Always mounted: the Chat-owned page slots inside must outlive
               hiding the panel and switching pages. Dock-rendered bodies

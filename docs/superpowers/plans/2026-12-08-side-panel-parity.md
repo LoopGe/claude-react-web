@@ -130,7 +130,9 @@ Q1、Q2、Q3 互不依赖。
 
 ## Q3 按页面记宽度
 
-> **执行记录（已做）：** 宽度组 `preview` / `git` / `files` / `settings` / `default`（`terminal` 组已预留给 Q4）。与计划的偏差：`default` 组不迁移，直接沿用旧的 `crw.side-panel.width`，其余组存 `crw.side-panel.widths`；`default` 默认仍是 400（不是 360），`files` 360、`settings` 400。对话保底 400 px 只在并排（> 1280 px）时生效，抽屉模式不缩。拖动起点用"绘制宽度"，避免被保底缩过的面板一拖就跳回存储值。
+> **已撤回（2026-12-08）：** 用户试用后要求所有页面共用一个宽度（切 Tab 宽度会跳）。现在只有一个 `crw.side-panel.width`；保留了"并排时给对话留 400 px"和"拖动从绘制宽度起算"。下面是撤回前的记录。
+>
+> **执行记录（已做，后撤回）：** 宽度组 `preview` / `git` / `files` / `settings` / `default`（`terminal` 组已预留给 Q4）。与计划的偏差：`default` 组不迁移，直接沿用旧的 `crw.side-panel.width`，其余组存 `crw.side-panel.widths`；`default` 默认仍是 400（不是 360），`files` 360、`settings` 400。对话保底 400 px 只在并排（> 1280 px）时生效，抽屉模式不缩。拖动起点用"绘制宽度"，避免被保底缩过的面板一拖就跳回存储值。
 
 **文件：** `src/side-panel/useSidePanelLayout.ts`（+ 测试）、`src/side-panel/SidePanel.tsx`
 
@@ -169,9 +171,9 @@ Q1、Q2、Q3 互不依赖。
 ## Q5 插件侧栏页 `session.side`
 
 > **执行记录（已做）：**
-> - T5.1：契约、校验（`width` 只许 `session.side`，正数或 `narrow`）、`schemas/app-plugin-v2.json`、SDK 类型、`PLUGIN_API_VERSION` / `HOST_PLUGIN_API_VERSION` 与 `packages/plugin-api` 版本都到 2.2.0；文档 `docs/plugin-api/{manifest,client-ui,README}.md`。
-> - T5.2：`pluginPageResource` / `parsePluginPageResource`；`ResourcePaneProvider` 接受 `plugin` 类；`ResourceModal` 不显示插件页；`page-slots` 的槽键加 `plugin:<id>/<panel>`；`src/side-panel/plugin-pages.tsx`（列出 `session.side` 面板）、`PluginSidePages.tsx`（Chat 侧 portal）；`+` 菜单插件组；宽度组按插件页分，默认取 manifest `width`；header chip 在宽屏打开插件页。
-> - T5.3：git-panel 声明 `session.side`（`width: 480`，`pluginApi: ^2.2.0`）。与计划的偏差：**仍由宿主 Git 页承载**（Worktree 分段是宿主功能），插件组跳过它；**窄屏 Git 入口没做**（git-panel 的 header chip 已被另一个改动删除，要不要加回需另定）。插件禁用后**不自动关 Tab**，页内显示"Not available"（注册表没有"已加载"信号，自动关会误伤）。插件页 `when` 未过滤。
+> - T5.1：契约、校验（最初带 `width` 字段，随 Q3 撤回一起删掉）、`schemas/app-plugin-v2.json`、SDK 类型、`PLUGIN_API_VERSION` / `HOST_PLUGIN_API_VERSION` 与 `packages/plugin-api` 版本都到 2.2.0；文档 `docs/plugin-api/{manifest,client-ui,README}.md`。
+> - T5.2：`pluginPageResource` / `parsePluginPageResource`；`ResourcePaneProvider` 接受 `plugin` 类；`ResourceModal` 不显示插件页；`page-slots` 的槽键加 `plugin:<id>/<panel>`；`src/side-panel/plugin-pages.tsx`（列出 `session.side` 面板）、`PluginSidePages.tsx`（Chat 侧 portal）；`+` 菜单插件组；插件页与其他页共用侧栏宽度；header chip 在宽屏打开插件页。
+> - T5.3：git-panel 声明 `session.side`（`pluginApi: ^2.2.0`）。与计划的偏差：**仍由宿主 Git 页承载**（Worktree 分段是宿主功能），插件组跳过它；**窄屏 Git 入口没做**（git-panel 的 header chip 已被另一个改动删除，要不要加回需另定）。插件禁用后**不自动关 Tab**，页内显示"Not available"（注册表没有"已加载"信号，自动关会误伤）。插件页 `when` 未过滤。
 
 ### T5.1 契约
 

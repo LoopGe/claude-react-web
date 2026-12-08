@@ -137,7 +137,7 @@ no-op unsubscribe when the host has no live channel. See
 
 ```json
 "contributes": {
-  "panels": [{ "id": "notes", "title": "Notes", "icon": "git", "location": "session.side", "width": 420 }]
+  "panels": [{ "id": "notes", "title": "Notes", "icon": "git", "location": "session.side" }]
 }
 ```
 
@@ -146,9 +146,9 @@ panel: `crw-resource://plugin/<pluginId>/<panelId>`, listed in the side
 panel's `+` menu (and opened by the plugin's header chip, if it has one).
 The host mounts the same `registerPanel` surface into the page, with the same
 `PluginPanelServices`; `close()` closes the page tab. The page stays mounted
-while another page shows, so keep state in the DOM as usual. `width` is the
-page's default side-panel width in CSS px (clamped to 280–720) or `narrow`;
-the user's own resize of that page wins. Narrow viewports have no side panel,
+while another page shows, so keep state in the DOM as usual. The page uses
+the side panel's single width (the user's choice; every page shares it), so
+lay the surface out fluidly from 280 px up. Narrow viewports have no side panel,
 so the same panel opens as the `chat.overlay` overlay instead (reachable
 through a header chip). A page whose plugin is disabled shows "Not available"
 until the plugin comes back or the user closes the tab.

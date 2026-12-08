@@ -12,7 +12,6 @@
 
 import { useMemo, type ReactNode } from 'react'
 import type { LocalizedText } from '../../shared/app-plugins/localized-text'
-import type { PluginPanelWidth } from '../../shared/app-plugins/contributions'
 import { pluginPageResource } from '../../shared/resource-address'
 import { useAllContributions } from '../app-plugins/usePluginRegistry'
 import { GIT_PANEL_PANEL_ID, GIT_PANEL_PLUGIN_ID } from '../app-plugins/gitPanelPlugin'
@@ -25,7 +24,6 @@ export interface SidePluginPage {
   panelId: string
   title: LocalizedText
   icon?: string
-  width?: PluginPanelWidth
   address: string
   slotKey: PluginSlotKey
 }
@@ -55,7 +53,6 @@ export function useSidePluginPages(): SidePluginPage[] {
           panelId,
           title: panel.title,
           icon: panel.icon,
-          width: panel.width,
           address: pluginPageResource(c.pluginId, panelId),
           slotKey: pluginSlotKey(c.pluginId, panelId),
         })

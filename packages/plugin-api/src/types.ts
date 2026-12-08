@@ -50,8 +50,6 @@ export type PluginHostIconId = string
 /** `chat.overlay` (default) or, since 2.2.0, `session.side`: a page of the
  *  session's side panel on wide viewports (overlay fallback when narrow). */
 export type PluginPanelLocation = 'chat.overlay' | 'session.side'
-/** `session.side` only: default side-panel width in CSS px, or `narrow`. */
-export type PluginPanelWidth = number | 'narrow'
 export type PluginActionLocation = 'chat.header' | 'chat.composer' | 'sidebar.footer'
 export type PluginContextMenuLocation =
   | 'message.contextMenu'
@@ -97,7 +95,6 @@ export interface PluginPanelContribution {
   title: string
   icon?: PluginHostIconId
   location?: PluginPanelLocation
-  width?: PluginPanelWidth
   when?: string
   order?: number
 }

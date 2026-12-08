@@ -47,7 +47,7 @@ function renderPanel(open: boolean, onOpenChange = vi.fn()) {
         session={session}
         open={open}
         onOpenChange={onOpenChange}
-        widthFor={() => 400}
+        width={400}
         resizing={false}
         onResizeStart={() => {}}
         onResizeKeyDown={() => {}}
@@ -89,7 +89,7 @@ describe('SidePanel', () => {
     expect(screen.getAllByRole('tab').map((t) => t.getAttribute('aria-label') ?? t.textContent)).toEqual(['Overview'])
   })
 
-  it('takes the width of the active tab’s width group and resizes that group only', () => {
+  it('keeps one width for every page; switching tabs never resizes the panel', () => {
     window.localStorage.clear()
     const onResizeReset = vi.fn()
     const { container } = render(
@@ -99,7 +99,7 @@ describe('SidePanel', () => {
           session={session}
           open
           onOpenChange={vi.fn()}
-          widthFor={(group) => (group === 'preview' ? 600 : 400)}
+          width={520}
           resizing={false}
           onResizeStart={() => {}}
           onResizeKeyDown={() => {}}
@@ -108,14 +108,15 @@ describe('SidePanel', () => {
       </ResourcePaneProvider>,
     )
     const aside = container.querySelector<HTMLElement>('.side-panel')!
-    expect(aside.style.width).toBe('400px')
+    expect(aside.style.width).toBe('520px')
     act(() => {
       grabbed.open?.('s1', fileResource('s1', '/repo/a.ts'))
     })
-    expect(aside.style.width).toBe('600px')
-    expect(aside.dataset.widthGroup).toBe('preview')
+    expect(aside.style.width).toBe('520px')
+    addPage('Settings')
+    expect(aside.style.width).toBe('520px')
     fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize side panel' }))
-    expect(onResizeReset).toHaveBeenCalledWith('preview', undefined)
+    expect(onResizeReset).toHaveBeenCalledOnce()
   })
 
   it('carries the upload Download action in the tab header', () => {
@@ -163,7 +164,7 @@ describe('SidePanel', () => {
     const props = {
       session,
       onOpenChange: vi.fn(),
-      widthFor: () => 400,
+      width: 400,
       resizing: false,
       onResizeStart: () => {},
       onResizeKeyDown: () => {},
@@ -246,7 +247,7 @@ describe('SidePanel plugin pages', () => {
     commands: [], contextMenus: [], actions: [], statusIndicators: [], widgets: [], mentionSources: [],
     headerChips: [], transcriptImporters: [], memorySources: [], settingsPages: [],
     panels: [
-      { id: 'acme.notes.notes', title: { en: 'Notes', zh: '笔记' }, location: 'session.side', width: 'narrow' },
+      { id: 'acme.notes.notes', title: { en: 'Notes', zh: '笔记' }, location: 'session.side' },
       { id: 'acme.notes.popup', title: 'Popup', location: 'chat.overlay' },
     ],
   }
@@ -256,7 +257,7 @@ describe('SidePanel plugin pages', () => {
     get: () => undefined,
   } as unknown as PluginRegistryApi
 
-  function renderWithPlugins(widthFor = vi.fn(() => 400)) {
+  function renderWithPlugins() {
     window.localStorage.clear()
     const utils = render(
       <PluginRegistryContext.Provider value={registry}>
@@ -265,7 +266,7 @@ describe('SidePanel plugin pages', () => {
             session={session}
             open
             onOpenChange={vi.fn()}
-            widthFor={widthFor}
+            width={400}
             resizing={false}
             onResizeStart={() => {}}
             onResizeKeyDown={() => {}}
@@ -274,11 +275,11 @@ describe('SidePanel plugin pages', () => {
         </ResourcePaneProvider>
       </PluginRegistryContext.Provider>,
     )
-    return { ...utils, widthFor }
+    return utils
   }
 
   it('lists session.side panels in the + menu and opens them as slotted pages', () => {
-    const { container, widthFor } = renderWithPlugins()
+    const { container } = renderWithPlugins()
     fireEvent.click(screen.getByRole('button', { name: 'New tab' }))
     const names = screen.getAllByRole('menuitem').map((item) => item.textContent)
     expect(names).toContain('Notes')
@@ -288,8 +289,6 @@ describe('SidePanel plugin pages', () => {
     const slot = container.querySelector<HTMLElement>('[data-side-page="plugin:acme.notes/notes"]')
     expect(slot).not.toBeNull()
     expect(slot!.hidden).toBe(false)
-    // Its own width group, defaulting to the manifest's `narrow`.
-    expect(widthFor).toHaveBeenLastCalledWith('plugin:acme.notes/notes', 280)
   })
 })
 

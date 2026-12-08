@@ -25,7 +25,7 @@ Status: implemented
 ### 侧边面板（宽于 768px）
 
 - 布局：`.main-workspace` 行 = Chat │ 面板；顶栏（会话 Tab）横跨两者。768–1280px 面板浮在 Chat 上方作抽屉。
-- **宽度按页面类型记（2026-12-08，补齐计划 Q3）**：宽度跟着活动 Tab 的"宽度组"走——`preview`（file / diff / snapshot-diff / upload）、`git`、`files`、`settings`，其余是 `default`。拖动 / 方向键只改当前组，双击只复位当前组。`default` 组沿用原来的 `crw.side-panel.width`，旧宽度原样保留，无需迁移；其他组存 `crw.side-panel.widths`，各有默认值（预览 560、Git 480、文件 360、设置 400）。并排时绘制宽度会缩到给对话留 400 px（参照 opencode 的 `SESSION_PANEL_WIDTH_MIN`）；抽屉模式不缩。选这种做法而不是"每个 Tab 一个宽度"：同类页面想要的宽度一样，组数固定，存储也不会随 Tab 增长。代价：切 Tab 时面板宽度会跳。
+- **所有页面共用一个宽度**（`crw.side-panel.width`）。并排时绘制宽度会缩到给对话留 400 px（参照 opencode 的 `SESSION_PANEL_WIDTH_MIN`），抽屉模式不缩；拖动从绘制宽度起算。曾试过"按页面类型记宽度"（2026-12-08，补齐计划 Q3：预览 / Git / 文件 / 设置 / 终端 / 插件页各一组，参照 opencode 按面板记宽度），用户试用后要求改回：切 Tab 时面板宽度会跳，比"预览要宽、设置要窄"的好处更扰人。所以插件 `session.side` 也不提供 `width` 字段。
 - **入口（2026-12-08 改，[补齐计划](../../../../docs/superpowers/plans/2026-12-08-side-panel-parity.md) Q2）**：去掉竖排活动栏。面板顶部只有一行 Tab：左边固定 Tab（只显示图标、没有 ×），中间普通 Tab，末尾 `+`。`+` 菜单分组列出所有页（含终端页）、最近关闭（最多 5 条）；Tab 右键可固定 / 取消固定、关闭、重开。开合按钮放在会话头部（`chat-panel-header-row1`）最右端，带在飞计数，侧栏收起时也看得到；`Mod+Alt+B` 开合、`Mod+Alt+T` 重开最近关闭的 Tab。参照 KiroCrew 的 `+` 菜单、固定视图和标题行开关。代价：开一个页要两次点击（`+` 再选），换来侧栏少占一列宽度。概览始终固定、不能取消；其他页都能固定。store 新增 `pinned`（持久化，固定的排最前）和 `closed`（最多 10 条，只存地址；固定 Tab 不入栈；再次 `open()` 同地址会移出）。开合与宽度（280–720）是全局 localStorage（`src/side-panel/useSidePanelLayout.ts`）。
 - **Tab 模型复用资源窗格**：`shared/resource-address.ts` 的 `crw-resource://` 地址与 `src/resources/tab-store.ts`（`(kind, address)` 身份、按会话持久化）。页面是 `crw-resource://page/<kind>`（`overview` 固定，用 `ensureLeading` 插到最前；`git` / `files` / `tasks` / `search` / `settings`），与 file / diff / task / subagent / upload 资源 Tab 同条。store 的 `expanded` 作为"揭示请求"：每次 `open()` 置位，dock 打开后清零。
 - **宿主切换**：`SidePanelDockContext`（App 根部）为真时 `ResourceModal` 不渲染，窄屏它仍是宿主。上传管理器在 dock 模式下"查看"后自动关闭，避免预览被模态挡住。dock 补上模态头部的 Download 与"在系统浏览器打开"。
@@ -47,7 +47,7 @@ Status: implemented
 
 **把 SettingsPanel 等拆成与容器无关的 body，由 dock 直接渲染。** 这些面板依赖只在 Chat 里的状态（commands、agents、上下文用量、搜索种子、刷新回调）。拆分要把这些状态上提或复制；portal 让组件原样换宿主，改动面小得多。
 
-**新增插件位置 `session.side`。** 当初暂缓：要改插件契约、schema 和 SDK，而只有 git-panel 需要侧栏。**2026-12-08 已做（补齐计划 Q5）**：对照的三个项目都允许插件加侧栏页，这是唯一缺的扩展点。`PluginPanelLocation = 'chat.overlay' | 'session.side'`，可选 `width`（px 或 `narrow`，只用于 `session.side`）；插件 API 2.1.0 → 2.2.0（宿主与 SDK 同步升，`^2.0.0` / `^2.1.0` 的插件照常加载）。宽屏下是 `crw-resource://plugin/<pluginId>/<panelId>` 页，进 `+` 菜单插件组，可固定、进关闭记录；由可见的 Chat 用 `PluginSidePages` portal 进槽，宿主与服务和浮层相同；有 `width` 就作为该页宽度组的默认值。窄屏没有侧栏，退回浮层（经插件自己的 header chip）。插件被禁用时页内显示"Not available"，不自动关 Tab——注册表没有"已加载"信号，启动时插件列表还是空的，自动关会把所有插件页误关。git-panel 改声明 `session.side`，但仍由宿主的 Git 页（`page/git`，附加 Worktree 分段）承载，不在插件组里重复出现。没做：窄屏 Git 入口（git-panel 已无 header chip，窄屏仍没有 Git UI）；插件页的 `when` 过滤。
+**新增插件位置 `session.side`。** 当初暂缓：要改插件契约、schema 和 SDK，而只有 git-panel 需要侧栏。**2026-12-08 已做（补齐计划 Q5）**：对照的三个项目都允许插件加侧栏页，这是唯一缺的扩展点。`PluginPanelLocation = 'chat.overlay' | 'session.side'`（没有 `width` 字段：侧栏所有页共用一个宽度）；插件 API 2.1.0 → 2.2.0（宿主与 SDK 同步升，`^2.0.0` / `^2.1.0` 的插件照常加载）。宽屏下是 `crw-resource://plugin/<pluginId>/<panelId>` 页，进 `+` 菜单插件组，可固定、进关闭记录；由可见的 Chat 用 `PluginSidePages` portal 进槽，宿主与服务和浮层相同。窄屏没有侧栏，退回浮层（经插件自己的 header chip）。插件被禁用时页内显示"Not available"，不自动关 Tab——注册表没有"已加载"信号，启动时插件列表还是空的，自动关会把所有插件页误关。git-panel 改声明 `session.side`，但仍由宿主的 Git 页（`page/git`，附加 Worktree 分段）承载，不在插件组里重复出现。没做：窄屏 Git 入口（git-panel 已无 header chip，窄屏仍没有 Git UI）；插件页的 `when` 过滤。
 
 **新增 `fs-changed` WS 帧刷新文件树。** `git-snapshot` 已对任何带 cwd 的 live 会话在变更类工具结果后推送（非仓库目录推 `isRepo:false`），文件页订阅它就够了。
 

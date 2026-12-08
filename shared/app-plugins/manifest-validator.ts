@@ -545,19 +545,6 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
       diagnostics.push(`panel '${panel.id}' has unknown location '${panel.location}'`)
       continue
     }
-    if (panel.width != null) {
-      const okWidth =
-        panel.width === 'narrow' ||
-        (typeof panel.width === 'number' && Number.isFinite(panel.width) && panel.width > 0)
-      if (!okWidth) {
-        diagnostics.push(`panel '${panel.id}' width must be a positive number or 'narrow'`)
-        continue
-      }
-      if (panel.location !== 'session.side') {
-        diagnostics.push(`panel '${panel.id}' width applies only to location 'session.side'`)
-        continue
-      }
-    }
     if (!checkWhen(panel.when, `panel '${panel.id}'`)) continue
     seenPanelIds.add(panel.id)
     panelLocalIds.add(panel.id)

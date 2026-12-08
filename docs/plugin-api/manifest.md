@@ -57,7 +57,7 @@ match, so the manifest is reported as `incompatible`.
 | `commands` | `{ id, title, category?, when? }` | Command palette and plugin commands |
 | `contextMenus` | `{ id, location, commandId, title }` | Message/session/git context menus |
 | `actions` | `{ id, location, commandId, title }` | `chat.header`, `chat.composer`, `sidebar.footer` |
-| `panels` | `{ id, title, location?, width? }` | Session panel (v2 client runtime): `chat.overlay` (default) or `session.side` (a side-panel page on wide viewports, overlay fallback when narrow; since 2.2). `width` (`session.side` only): default px, or `narrow` |
+| `panels` | `{ id, title, location? }` | Session panel (v2 client runtime): `chat.overlay` (default) or `session.side` (a side-panel page on wide viewports, overlay fallback when narrow; since 2.2) |
 | `headerChips` | `{ id, title, panelId }` | Always-visible chip that opens a panel |
 | `toolServers` | `{ id, title, defaultEnabled, requiresCwd }` | In-process MCP Tool Provider |
 | `settingsPages` | `{ id, title, description? }` | Per-plugin page inside Plugin Center |
