@@ -343,5 +343,20 @@ export const zh = {
   'sidePanel.show': '显示侧栏',
   'sidePanel.hide': '隐藏侧栏',
 
+  // ── 阻塞式 SDK 用户对话框（拒绝回退）──
+  'userDialog.aria': '请求用户对话框',
+  'userDialog.refusedTitle': '模型拒绝了请求',
+  'userDialog.kindTitle': '对话框：{kind}',
+  'userDialog.refusalCategory': 'API 拒绝类别：{category}',
+  'userDialog.refusedBody': '模型拒绝继续此请求。',
+  'userDialog.fallbackHint': '重试会在回退模型上继续此请求；编辑提示词会撤回这条消息，方便你修改后重新发送。',
+  'userDialog.unsupported': '不支持的对话框类型：{kind}',
+  'userDialog.editPrompt': '编辑提示词',
+  'userDialog.retryTitle': '在 {model} 上重试请求',
+  'userDialog.retry': '在 {model} 上重试',
+  'userDialog.fallbackModel': '回退模型',
+  'userDialog.retractHint': '无论选择哪一项，此请求已流式输出的部分回复都会被撤回。',
+  'userDialog.cancelHint': '取消会应用对话框的默认行为。',
+
 
 } satisfies Record<ChatKey, string>

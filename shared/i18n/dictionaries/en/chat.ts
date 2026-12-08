@@ -377,6 +377,23 @@ export const en = {
   'sidePanel.show': 'Show side panel',
   'sidePanel.hide': 'Hide side panel',
 
+  // ── Blocking SDK user dialog (refusal fallback) ──
+  'userDialog.aria': 'User dialog requested',
+  'userDialog.refusedTitle': 'Model refused the request',
+  'userDialog.kindTitle': 'Dialog: {kind}',
+  'userDialog.refusalCategory': 'API refusal category: {category}',
+  'userDialog.refusedBody': 'The model refused to continue this request.',
+  'userDialog.fallbackHint':
+    'Retrying continues this request on the fallback model; editing the prompt retracts this message so you can revise and resend it.',
+  'userDialog.unsupported': 'Unsupported dialog kind: {kind}',
+  'userDialog.editPrompt': 'Edit prompt',
+  'userDialog.retryTitle': 'Retry the request on {model}',
+  'userDialog.retry': 'Retry on {model}',
+  'userDialog.fallbackModel': 'fallback model',
+  'userDialog.retractHint':
+    'The partial replies already streamed for this request will be retracted, whichever option you choose.',
+  'userDialog.cancelHint': 'Cancelling applies the dialog default behavior.',
+
 
 } as const
 

@@ -20,6 +20,7 @@ import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useMergedRef } from '../utils/mergedRef'
 import { Overlay } from './Overlay'
 import { IconShield, IconExternalLink } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 interface Props {
   open?: boolean
@@ -91,6 +92,7 @@ function parseSchemaFields(requestedSchema?: Record<string, unknown>): {
 type FieldValue = string | boolean
 
 export function ElicitationDialog({ open = true, request, onDecide }: Props) {
+  const t = useT('mcp')
   const [busy, setBusy] = useState(false)
   const [rawMode, setRawMode] = useState(false)
   const [rawText, setRawText] = useState('')
@@ -123,7 +125,7 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
   )
   const isForm = request.mode === 'form'
   const isUrl = request.mode === 'url'
-  const heading = request.title ?? request.displayName ?? 'MCP authorization'
+  const heading = request.title ?? request.displayName ?? t('elicitation.headingFallback')
 
   const submitDecision = useCallback(
     (decision: ElicitationDecision) => {
@@ -146,14 +148,14 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
     for (const f of fields) {
       const v = values[f.name]
       if (f.required && (v === undefined || v === '')) {
-        setFieldError(`"${f.label}" is required`)
+        setFieldError(t('elicitation.requiredField', { label: f.label }))
         return
       }
       if (f.type === 'number') {
         if (v === undefined || v === '') continue // optional, untouched
         const n = Number(v)
         if (!Number.isFinite(n)) {
-          setFieldError(`"${f.label}" must be a number`)
+          setFieldError(t('elicitation.numberField', { label: f.label }))
           return
         }
         content[f.name] = n
@@ -165,7 +167,7 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
       }
     }
     submitDecision({ action: 'accept', content })
-  }, [busy, fields, open, submitDecision, values])
+  }, [busy, fields, open, submitDecision, t, values])
 
   const submitRaw = useCallback(() => {
     if (!open || busy) return
@@ -173,14 +175,14 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
     try {
       const parsed = JSON.parse(rawText) as unknown
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        setRawError('Must be a JSON object mapping field names to values')
+        setRawError(t('elicitation.rawObject'))
         return
       }
       submitDecision({ action: 'accept', content: parsed as Record<string, unknown> })
     } catch (e) {
-      setRawError(`Invalid JSON: ${(e as Error).message}`)
+      setRawError(t('elicitation.invalidJson', { message: (e as Error).message }))
     }
-  }, [busy, open, rawText, submitDecision])
+  }, [busy, open, rawText, submitDecision, t])
 
   // The body swaps between the field form and the raw-JSON textarea, and the
   // validation error rows mount inline; tween the height instead of jumping.
@@ -202,7 +204,7 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
   return (
     <Overlay
       variant="perm"
-      ariaLabel="MCP authorization requested"
+      ariaLabel={t('elicitation.aria')}
       open={open}
       onClose={cancel}
       backdropDismiss={false}
@@ -217,7 +219,7 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
           <span aria-hidden style={{ display: 'inline-flex' }}><IconShield size={16} /></span>
           {heading}
         </h3>
-        <span className="pill question-chip" title={`MCP server: ${request.serverName}`}>
+        <span className="pill question-chip" title={t('elicitation.serverTitle', { name: request.serverName })}>
           {request.serverName}
         </span>
       </div>
@@ -238,9 +240,7 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
               <IconExternalLink size={14} />
               <span>{request.url}</span>
             </a>
-            <span className="hint">
-              Opens in a new tab. Complete the authorization there, then come back and confirm.
-            </span>
+            <span className="hint">{t('elicitation.urlHint')}</span>
           </div>
         )}
 
@@ -248,7 +248,7 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
           rawMode ? (
             <div className="elicit-form">
               <label className="hint" htmlFor="elicit-raw-json">
-                Raw JSON content (advanced) — object mapping field names to string / number / boolean / string[] values.
+                {t('elicitation.rawLabel')}
               </label>
               <textarea
                 id="elicit-raw-json"
@@ -262,13 +262,13 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
               />
               {rawError && <div className="elicit-error" role="alert">{rawError}</div>}
               <button type="button" className="btn btn-sm" onClick={() => setRawMode(false)} disabled={busy}>
-                Back to fields
+                {t('elicitation.backToFields')}
               </button>
             </div>
           ) : (
             <div className="elicit-form">
               {fields.length === 0 && (
-                <span className="hint">The server requested a form but sent no field schema.</span>
+                <span className="hint">{t('elicitation.noSchema')}</span>
               )}
               {fields.map((f) => (
                 <div key={f.name} className="elicit-field">
@@ -298,7 +298,7 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
                       disabled={busy}
                       onChange={(e) => setValues((prev) => ({ ...prev, [f.name]: e.target.value }))}
                     >
-                      <option value="">— select —</option>
+                      <option value="">{t('elicitation.select')}</option>
                       {f.enumValues.map((v) => (
                         <option key={v} value={v}>{v}</option>
                       ))}
@@ -309,7 +309,7 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
                       className="elicit-input"
                       type={f.type === 'number' ? 'number' : 'text'}
                       value={typeof values[f.name] === 'string' ? (values[f.name] as string) : ''}
-                      placeholder={f.required ? 'required' : 'optional'}
+                      placeholder={f.required ? t('elicitation.required') : t('elicitation.optional')}
                       disabled={busy}
                       onChange={(e) => setValues((prev) => ({ ...prev, [f.name]: e.target.value }))}
                     />
@@ -319,7 +319,7 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
               {fieldError && <div className="elicit-error" role="alert">{fieldError}</div>}
               {fields.length > 0 && (
                 <button type="button" className="btn btn-sm" onClick={() => setRawMode(true)} disabled={busy}>
-                  Advanced — raw JSON
+                  {t('elicitation.advanced')}
                 </button>
               )}
             </div>
@@ -331,11 +331,11 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
       <div className="modal-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn" onClick={cancel} disabled={busy} style={{ flex: 1 }}>
-            Cancel
+            {t('action.cancel')}
           </button>
           {!isUrl && !isForm && (
             <button className="btn" onClick={decline} disabled={busy} style={{ flex: 1 }}>
-              Decline
+              {t('elicitation.decline')}
             </button>
           )}
           {isUrl ? (
@@ -344,9 +344,9 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
               onClick={acceptUrl}
               disabled={busy}
               style={{ flex: 2 }}
-              title="Confirm that you completed the authorization in the opened tab"
+              title={t('elicitation.confirmHint')}
             >
-              I've completed authorization
+              {t('elicitation.completed')}
             </button>
           ) : isForm ? (
             <button
@@ -355,18 +355,16 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
               disabled={busy}
               style={{ flex: 2 }}
             >
-              Submit
+              {t('elicitation.submit')}
             </button>
           ) : (
             <button className="btn btn-primary" onClick={() => submitDecision({ action: 'accept' })} disabled={busy} style={{ flex: 2 }}>
-              Accept
+              {t('elicitation.accept')}
             </button>
           )}
         </div>
         <span className="hint" style={{ textAlign: 'center' }}>
-          {isUrl
-            ? 'Confirming tells the MCP server to retry the connection.'
-            : 'Your answer is returned to the MCP server to complete the connection.'}
+          {isUrl ? t('elicitation.urlFoot') : t('elicitation.formFoot')}
         </span>
       </div>
     </Overlay>

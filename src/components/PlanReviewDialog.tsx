@@ -18,6 +18,7 @@ import { useMergedRef } from '../utils/mergedRef'
 import { Overlay } from './Overlay'
 import { HoverHint } from './HoverHint'
 import { IconClipboardList, IconMinus } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 export type PlanReviewRequest = Extract<PermissionRequest, { kind: 'plan-review' }>
 export type PlanReviewAction = 'approve' | 'revise' | 'dismiss'
@@ -32,6 +33,7 @@ interface Props {
 }
 
 export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, request, onDecide, onMinimize }: Props) {
+  const t = useT('transcript')
   const [busy, setBusy] = useState(false)
   const [view, setView] = useState<'review' | 'feedback'>('review')
   const [feedback, setFeedback] = useState('')
@@ -77,7 +79,7 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
   return (
     <Overlay
       variant="perm"
-      ariaLabel="Review plan"
+      ariaLabel={t('plan.review')}
       open={open}
       onClose={handleEscape}
       backdropDismiss={false}
@@ -91,12 +93,12 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
       <div className="modal-header">
         <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span aria-hidden style={{ display: 'inline-flex' }}><IconClipboardList size={16} /></span>
-          Review plan
+          {t('plan.review')}
         </h3>
         {onMinimize && (
           <button
             className="btn-icon"
-            aria-label="Minimize"
+            aria-label={t('dialog.minimize')}
             disabled={busy}
             onClick={onMinimize}
           >
@@ -119,7 +121,7 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
         {view === 'review' ? (
           <>
             <span className="hint" style={{ textAlign: 'center' }}>
-              Approving runs the plan with your current permissions — plan mode never changes them.
+              {t('plan.dialog.approveHint')}
             </span>
             <div className="perm-plan-actions decision-actions">
               <button
@@ -128,7 +130,7 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
                 disabled={busy}
                 style={{ flex: 1 }}
               >
-                Approve plan
+                {t('plan.dialog.approve')}
               </button>
               <button
                 ref={requestChangesRef}
@@ -137,35 +139,35 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
                 disabled={busy}
                 style={{ flex: 1 }}
               >
-                Request changes
+                {t('plan.dialog.requestChanges')}
               </button>
-              <HoverHint label="Dismiss this review and reply yourself — plan mode stays on" side="top">
+              <HoverHint label={t('plan.dialog.dismissHint')} side="top">
                 <button
                   className="btn"
                   onClick={() => submit('dismiss')}
                   disabled={busy}
                 >
-                  Dismiss
+                  {t('plan.dialog.dismiss')}
                 </button>
               </HoverHint>
             </div>
           </>
         ) : (
           <>
-            <div className="perm-feedback-title">What should the assistant change?</div>
+            <div className="perm-feedback-title">{t('plan.dialog.feedbackTitle')}</div>
             <textarea
               ref={feedbackRef}
               className="perm-feedback-input"
-              placeholder="Tell the assistant what to change (optional)"
+              placeholder={t('plan.dialog.feedbackPlaceholder')}
               value={feedback}
               onChange={(e) => setFeedback(e.target.value)}
               disabled={busy}
               rows={2}
-              aria-label="Plan feedback"
+              aria-label={t('plan.dialog.feedbackAria')}
             />
             <div style={{ display: 'flex', gap: 8 }}>
               <HoverHint
-                label="Send this feedback — the assistant keeps planning in this turn"
+                label={t('plan.dialog.sendHint')}
                 side="top"
               >
                 <button
@@ -174,11 +176,11 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
                   disabled={busy}
                   style={{ flex: 1 }}
                 >
-                  Send feedback
+                  {t('plan.dialog.send')}
                 </button>
               </HoverHint>
               <button className="btn" onClick={() => setView('review')} disabled={busy}>
-                Back
+                {t('dialog.back')}
               </button>
             </div>
           </>

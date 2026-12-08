@@ -23,6 +23,7 @@ import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useMergedRef } from '../utils/mergedRef'
 import { Overlay } from './Overlay'
 import { IconMessageCircle, IconCheckSquare, IconSquare, IconCircleDot, IconCircle, IconMinus } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 /** Narrowed to the question variant of the union. */
 type QuestionRequest = Extract<PermissionRequest, { kind: 'question' }>
@@ -59,6 +60,7 @@ interface Props {
 }
 
 export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSkipAll, onMinimize, initialDraft, onDraftChange }: Props) {
+  const t = useT('transcript')
   // Map question index → chosen label (or array for multi-select).
   // `null` means the user hasn't chosen anything for this question yet —
   // treated as "skip" on submit.
@@ -266,7 +268,7 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
   return (
     <Overlay
       variant="perm"
-      ariaLabel="Answer questions"
+      ariaLabel={t('question.answer')}
       open={open}
       onClose={cancel}
       backdropDismiss={false}
@@ -279,15 +281,15 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
       <div className="modal-header">
         <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span aria-hidden style={{ display: 'inline-flex' }}><IconMessageCircle size={16} /></span>
-          Answer questions
+          {t('question.answer')}
         </h3>
         <button
           type="button"
           className="btn-icon"
           onClick={onMinimize}
           disabled={busy}
-          aria-label="Minimize"
-          title="Minimize — reopen later from the question card in the transcript"
+          aria-label={t('dialog.minimize')}
+          title={t('question.dialog.minimizeHint')}
         >
           <IconMinus size={14} />
         </button>
@@ -297,14 +299,14 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
         <div className="question-body-content" ref={bodyContentRef} role="presentation">
           {clarifying ? (
             <>
-              <label className="hint" htmlFor="question-clarification">Ask a follow-up or provide context.</label>
+              <label className="hint" htmlFor="question-clarification">{t('question.dialog.clarifyLabel')}</label>
               <textarea
                 ref={feedbackRef}
                 id="question-clarification"
                 className="textarea question-clarify-input"
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
-                placeholder="Ask a follow-up or provide context..."
+                placeholder={t('question.dialog.clarifyPlaceholder')}
                 maxLength={4000}
                 rows={5}
                 disabled={busy}
@@ -331,7 +333,7 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
 
       <div className="modal-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
         <span className="hint" style={{ textAlign: 'center' }}>
-          {clarifying ? 'Your message is sent back to the model as context.' : 'Your answers are sent back to the model as the tool result.'}
+          {clarifying ? t('question.dialog.clarifyHint') : t('question.dialog.answersHint')}
         </span>
         <div className="question-actions decision-actions">
           <button
@@ -339,20 +341,20 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
             onClick={clarifying ? clarify : submit}
             disabled={busy || (clarifying ? !feedback.trim() : !hasAnyAnswer)}
           >
-            {clarifying ? 'Send clarification' : 'Send answers'}
+            {clarifying ? t('question.dialog.sendClarification') : t('question.dialog.sendAnswers')}
           </button>
           {!clarifying && (
             <button className="btn" onClick={enterClarification} disabled={busy}>
-              Chat about this
+              {t('question.dialog.chatAbout')}
             </button>
           )}
           <button
             className="btn"
             onClick={cancel}
             disabled={busy}
-            title={clarifying ? 'Back to the questions' : 'Skip every question — the model will continue with no guidance'}
+            title={clarifying ? t('question.dialog.backHint') : t('question.dialog.skipAllHint')}
           >
-            {clarifying ? 'Back' : 'Skip all'}
+            {clarifying ? t('dialog.back') : t('question.dialog.skipAll')}
           </button>
         </div>
       </div>
@@ -373,6 +375,7 @@ interface BlockProps {
 }
 
 function QuestionBlock({ index, question, value, onSingle, onMulti, otherActive, otherText, onOtherToggle, onOtherTextChange }: BlockProps) {
+  const t = useT('transcript')
   const isMulti = question.multiSelect === true
   const selectedSet =
     value == null ? new Set<string>() : Array.isArray(value) ? new Set(value) : new Set([value])
@@ -381,8 +384,8 @@ function QuestionBlock({ index, question, value, onSingle, onMulti, otherActive,
     <div className="question-block">
       <div className="question-header">
         {question.header && <span className="pill question-chip">{question.header}</span>}
-        <span className="question-index">Q{index + 1}</span>
-        {isMulti && <span className="question-mode">multi-select</span>}
+        <span className="question-index">{t('question.index', { index: index + 1 })}</span>
+        {isMulti && <span className="question-mode">{t('question.multiSelect')}</span>}
       </div>
       <div className="question-text">{question.question}</div>
       <div
@@ -497,15 +500,15 @@ function QuestionBlock({ index, question, value, onSingle, onMulti, otherActive,
             {isMulti ? (otherActive ? <IconCheckSquare size={16} /> : <IconSquare size={16} />) : otherActive ? <IconCircleDot size={16} /> : <IconCircle size={16} />}
           </span>
           <div className="question-option-body">
-            <div className="question-option-label">Other</div>
+            <div className="question-option-label">{t('question.dialog.other')}</div>
           </div>
         </button>
         {otherActive && (
           <input
             type="text"
             className="question-other-input"
-            placeholder="Type your answer..."
-            aria-label="Other (type your answer)"
+            placeholder={t('question.dialog.otherPlaceholder')}
+            aria-label={t('question.dialog.otherAria')}
             value={otherText}
             onChange={(e) => onOtherTextChange(e.target.value)}
             // Enter would trigger the dialog's outer focus-trap form

@@ -1,5 +1,5 @@
 {
-  "total": 511,
+  "total": 445,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -24,7 +24,6 @@
     "components/EasterEggGame.tsx": 5,
     "components/EffortSlider.tsx": 3,
     "components/ElapsedTimer.tsx": 1,
-    "components/ElicitationDialog.tsx": 19,
     "components/FieldPicker.tsx": 7,
     "components/file-preview/FilePreviewBody.tsx": 10,
     "components/file-preview/LazyPdfBody.tsx": 1,
@@ -49,9 +48,7 @@
     "components/ModelPicker.tsx": 7,
     "components/MonitorBar.tsx": 8,
     "components/MonitorDetailPopover.tsx": 3,
-    "components/PlanReviewDialog.tsx": 14,
     "components/PromptDialog.tsx": 2,
-    "components/QuestionDialog.tsx": 19,
     "components/QuoteSelectionToolbar.tsx": 2,
     "components/RecapWindow.tsx": 8,
     "components/ResetConfigDialog.tsx": 15,
@@ -77,7 +74,6 @@
     "components/ToolCard.tsx": 4,
     "components/ToolUseBlock.tsx": 3,
     "components/TurnDiffView.tsx": 5,
-    "components/UserDialog.tsx": 14,
     "components/WorkflowCard.tsx": 14,
     "components/WorkflowOverlay.tsx": 15,
     "dnd/payload.ts": 3,

@@ -19,6 +19,7 @@ import { parseRefusalFallbackPayload } from '../../shared/user-dialog'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { Overlay } from './Overlay'
 import { IconShield } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 interface Props {
   open?: boolean
@@ -29,6 +30,7 @@ interface Props {
 }
 
 export function UserDialog({ open = true, request, onDecide }: Props) {
+  const t = useT('chat')
   const [busy, setBusy] = useState(false)
   const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
 
@@ -63,7 +65,7 @@ export function UserDialog({ open = true, request, onDecide }: Props) {
   return (
     <Overlay
       variant="perm"
-      ariaLabel="User dialog requested"
+      ariaLabel={t('userDialog.aria')}
       open={open}
       onClose={cancel}
       backdropDismiss={false}
@@ -76,10 +78,12 @@ export function UserDialog({ open = true, request, onDecide }: Props) {
       <div className="modal-header">
         <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span aria-hidden style={{ display: 'inline-flex' }}><IconShield size={16} /></span>
-          {isRefusalFallback ? 'Model refused the request' : `Dialog: ${request.dialogKind}`}
+          {isRefusalFallback
+            ? t('userDialog.refusedTitle')
+            : t('userDialog.kindTitle', { kind: request.dialogKind })}
         </h3>
         {payload?.apiRefusalCategory && (
-          <span className="pill question-chip" title={`API refusal category: ${payload.apiRefusalCategory}`}>
+          <span className="pill question-chip" title={t('userDialog.refusalCategory', { category: payload.apiRefusalCategory })}>
             {payload.apiRefusalCategory}
           </span>
         )}
@@ -91,9 +95,7 @@ export function UserDialog({ open = true, request, onDecide }: Props) {
             {payload?.guidanceText ? (
               <Markdown text={payload.guidanceText} />
             ) : (
-              <div className="elicit-description">
-                The model refused to continue this request.
-              </div>
+              <div className="elicit-description">{t('userDialog.refusedBody')}</div>
             )}
             {payload && (payload.originalModel || payload.fallbackModel) && (
               <div className="elicit-url-box">
@@ -102,10 +104,7 @@ export function UserDialog({ open = true, request, onDecide }: Props) {
                   <span aria-hidden> → </span>
                   <span className="elicit-model-name">{payload.fallbackModel || '?'}</span>
                 </span>
-                <span className="hint">
-                  Retrying continues this request on the fallback model; editing the prompt
-                  retracts this message so you can revise and resend it.
-                </span>
+                <span className="hint">{t('userDialog.fallbackHint')}</span>
               </div>
             )}
           </>
@@ -113,7 +112,7 @@ export function UserDialog({ open = true, request, onDecide }: Props) {
           // Unknown kind — theoretically unreachable (the server
           // auto-cancels those before parking). Offer cancel only.
           <div className="elicit-description">
-            Unsupported dialog kind: {request.dialogKind}
+            {t('userDialog.unsupported', { kind: request.dialogKind })}
           </div>
         )}
       </div>
@@ -121,29 +120,31 @@ export function UserDialog({ open = true, request, onDecide }: Props) {
       <div className="modal-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn" onClick={cancel} disabled={busy} style={{ flex: 1 }}>
-            Cancel
+            {t('action.cancel')}
           </button>
           {isRefusalFallback && (
             <>
               <button className="btn" onClick={editPrompt} disabled={busy} style={{ flex: 1 }}>
-                Edit prompt
+                {t('userDialog.editPrompt')}
               </button>
               <button
                 className="btn btn-primary"
                 onClick={retryFallback}
                 disabled={busy}
                 style={{ flex: 2 }}
-                title={payload?.fallbackModel ? `Retry the request on ${payload.fallbackModel}` : undefined}
+                title={payload?.fallbackModel
+                  ? t('userDialog.retryTitle', { model: payload.fallbackModel })
+                  : undefined}
               >
-                Retry on {payload?.fallbackModel || 'fallback model'}
+                {t('userDialog.retry', {
+                  model: payload?.fallbackModel || t('userDialog.fallbackModel'),
+                })}
               </button>
             </>
           )}
         </div>
         <span className="hint" style={{ textAlign: 'center' }}>
-          {isRefusalFallback
-            ? 'The partial replies already streamed for this request will be retracted, whichever option you choose.'
-            : 'Cancelling applies the dialog default behavior.'}
+          {isRefusalFallback ? t('userDialog.retractHint') : t('userDialog.cancelHint')}
         </span>
       </div>
     </Overlay>
