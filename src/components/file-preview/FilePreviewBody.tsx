@@ -21,6 +21,7 @@ import {
   PDF_PREVIEW_MAX_BYTES,
   type FileReadResult,
 } from '../../../shared/read-file'
+import { useT } from '../../i18n/useT'
 
 /** Decode a base64 read payload to the bytes pdf.js consumes. Synchronous and
  *  memoized on the payload string (see useMemo below): the server produced valid
@@ -65,6 +66,7 @@ export function FilePreviewBody({
   revision = 0,
   address,
 }: FilePreviewBodyProps) {
+  const t = useT('files')
   const mediaType = path ? imageMediaTypeOf(path) : null
   const imageSrc =
     mediaType && data?.encoding === 'base64' && data.contents
@@ -116,10 +118,10 @@ export function FilePreviewBody({
 
   return (
     <>
-      {pending && <div className="hint">Reading…</div>}
+      {pending && <div className="hint">{t('preview.reading')}</div>}
       {!pending && error && <div className="field-error">{error}</div>}
       {!pending && !error && !available && (
-        <div className="hint">Needs read permission, or the file is missing.</div>
+        <div className="hint">{t('preview.unavailable')}</div>
       )}
       {/* No `!error` gate on the content: the registry retains the last good
           value beside a refetch failure, and a transient error must not blank
@@ -135,7 +137,7 @@ export function FilePreviewBody({
             // A truncated base64 payload is an undecodable image — say so
             // rather than rendering a broken <img>.
             <div className="hint file-viewer-truncated">
-              Image is too large to preview (over {IMAGE_PREVIEW_MAX_BYTES / (1024 * 1024)}&nbsp;MB).
+              {t('preview.imageTooLarge', { mb: IMAGE_PREVIEW_MAX_BYTES / (1024 * 1024) })}
             </div>
           ) : (
             <MsgImage src={imageSrc} alt={title} decoding="async" />
@@ -148,7 +150,7 @@ export function FilePreviewBody({
             <LazyPdfBody bytes={pdfBytes} title={title} viewStateKey={address} />
           ) : (
             <div className="hint file-viewer-truncated">
-              PDF is too large to preview (over {PDF_PREVIEW_MAX_BYTES / (1024 * 1024)}&nbsp;MB).
+              {t('pdf.tooLarge', { mb: PDF_PREVIEW_MAX_BYTES / (1024 * 1024) })}
             </div>
           )
         ) : isMarkdown && !showSource ? (
@@ -158,7 +160,7 @@ export function FilePreviewBody({
               className="btn file-viewer-source-toggle"
               onClick={() => setShowSource(true)}
             >
-              View source
+              {t('preview.viewSource')}
             </button>
             {/* Same renderer the transcript uses — GFM, math, syntax
                 highlighting, and embedded images already wire into the
@@ -177,7 +179,7 @@ export function FilePreviewBody({
             </div>
             {truncated && (
               <div className="hint file-viewer-truncated">
-                File is large — content truncated by the read cap.
+                {t('preview.truncated')}
               </div>
             )}
           </>
@@ -189,7 +191,7 @@ export function FilePreviewBody({
                 className="btn file-viewer-source-toggle"
                 onClick={() => setShowSource(false)}
               >
-                View preview
+                {t('preview.viewPreview')}
               </button>
             )}
             <NumberedCode
@@ -202,7 +204,7 @@ export function FilePreviewBody({
             />
             {truncated && (
               <div className="hint file-viewer-truncated">
-                File is large — content truncated by the read cap.
+                {t('preview.truncated')}
               </div>
             )}
           </>

@@ -7,6 +7,7 @@ import {
 import { useImageZoom } from '../hooks/useImageZoom'
 import { Overlay } from './Overlay'
 import { IconChevronLeft, IconChevronRight, IconDownload, IconMinus, IconPlus, IconRotateCcw, IconX } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 /** Per-step zoom factor for the toolbar buttons and the wheel. */
 const ZOOM_STEP = 1.25
@@ -34,6 +35,7 @@ const ZOOM_STEP = 1.25
  * starts a pan instead.
  */
 export function Lightbox() {
+  const t = useT('files')
   const actions = useContext(ImageViewerActionsContext)
   const { open, images, index } = useContext(ImageViewerStateContext)
   const current = images[index]
@@ -62,7 +64,7 @@ export function Lightbox() {
   const loaded = !loadFailed && natural != null && natural.w > 0
 
   return (
-    <Overlay variant="lightbox" open={open} onClose={actions.close} ariaLabel="Image preview">
+    <Overlay variant="lightbox" open={open} onClose={actions.close} ariaLabel={t('lightbox.aria')}>
       <LightboxStage
         current={current}
         natural={natural}
@@ -121,6 +123,7 @@ function LightboxStage({
   onNext: () => void
   onPrev: () => void
 }) {
+  const t = useT('files')
   const zoom = useImageZoom({ naturalWidth: natural?.w ?? 0, naturalHeight: natural?.h ?? 0, resetKey: current.src })
   const { zoomAtPoint, zoomStep, reset } = zoom
   const stageRef = useRef<HTMLDivElement>(null)
@@ -188,7 +191,7 @@ function LightboxStage({
       }}
     >
       {loadFailed ? (
-        <div className="lightbox-error">Image failed to load</div>
+        <div className="lightbox-error">{t('lightbox.loadFailed')}</div>
       ) : (
         <img
           className="lightbox-img"
@@ -217,32 +220,32 @@ function LightboxStage({
         />
       )}
       {multi && (
-        <button type="button" className="lightbox-nav lightbox-nav-prev" aria-label="Previous image" onClick={onPrev}>
+        <button type="button" className="lightbox-nav lightbox-nav-prev" aria-label={t('lightbox.previous')} onClick={onPrev}>
           <IconChevronLeft size={20} />
         </button>
       )}
       {multi && (
-        <button type="button" className="lightbox-nav lightbox-nav-next" aria-label="Next image" onClick={onNext}>
+        <button type="button" className="lightbox-nav lightbox-nav-next" aria-label={t('lightbox.next')} onClick={onNext}>
           <IconChevronRight size={20} />
         </button>
       )}
       <div className="lightbox-toolbar">
-        <button type="button" className="lightbox-tool" aria-label="Zoom out" disabled={!loaded || atFit} onClick={() => zoomStep(1 / ZOOM_STEP)}>
+        <button type="button" className="lightbox-tool" aria-label={t('lightbox.zoomOut')} disabled={!loaded || atFit} onClick={() => zoomStep(1 / ZOOM_STEP)}>
           <IconMinus size={16} />
         </button>
-        <button type="button" className="lightbox-tool" aria-label="Zoom in" disabled={!loaded || atMax} onClick={() => zoomStep(ZOOM_STEP)}>
+        <button type="button" className="lightbox-tool" aria-label={t('lightbox.zoomIn')} disabled={!loaded || atMax} onClick={() => zoomStep(ZOOM_STEP)}>
           <IconPlus size={16} />
         </button>
-        <button type="button" className="lightbox-tool" aria-label="Reset zoom" disabled={!loaded} onClick={reset}>
+        <button type="button" className="lightbox-tool" aria-label={t('lightbox.resetZoom')} disabled={!loaded} onClick={reset}>
           <IconRotateCcw size={16} />
         </button>
         {/* download is honored for data: URLs (the common case); cross-origin
             http(s) URLs ignore it, so target=_blank keeps that path from
             navigating the whole app away — it opens a tab instead. */}
-        <a className="lightbox-tool lightbox-download" aria-label="Download image" href={current.src} download="image" target="_blank" rel="noopener noreferrer">
+        <a className="lightbox-tool lightbox-download" aria-label={t('lightbox.download')} href={current.src} download="image" target="_blank" rel="noopener noreferrer">
           <IconDownload size={16} />
         </a>
-        <button type="button" className="lightbox-tool" aria-label="Close" onClick={onClose}>
+        <button type="button" className="lightbox-tool" aria-label={t('action.close')} onClick={onClose}>
           <IconX size={16} />
         </button>
       </div>

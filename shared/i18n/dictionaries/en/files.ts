@@ -72,12 +72,39 @@ export const en = {
   'picker.noMentions': 'No matching mentions',
   'picker.noFiles': 'No matching files',
 
-  'pdf.tooLarge': 'PDF is too large to preview (over {mb} MB).',
+  'pdf.tooLarge': 'PDF is too large to preview (over {mb}\u00a0MB).',
   'pdf.loading': 'Loading document…',
   'pdf.failed': 'Failed to load: {error}',
   'pdf.aria': 'PDF preview',
   'pdf.download': 'Download file',
   'pdf.closePreview': 'Close preview',
+  'pdf.workerFailed': 'The PDF rendering process could not continue. Please retry.',
+  'pdf.passwordRequired':
+    'This PDF requires a password; password-protected previews are not supported.',
+  'pdf.cannotDisplay': 'Cannot display PDF: {message}',
+  'pdf.renderingDocument': 'Rendering document…',
+  'pdf.renderingPage': 'Rendering page…',
+  'pdf.pageAria': 'PDF page {page}',
+  'pdf.noCanvasContext': 'PDF canvas has no 2D context',
+
+  'preview.reading': 'Reading…',
+  'preview.unavailable': 'Needs read permission, or the file is missing.',
+  'preview.imageTooLarge': 'Image is too large to preview (over {mb}\u00a0MB).',
+  'preview.viewSource': 'View source',
+  'preview.viewPreview': 'View preview',
+  'preview.truncated': 'File is large — content truncated by the read cap.',
+  'preview.lineNavUnavailable': 'Line navigation is unavailable for files over {lines} lines.',
+  'preview.codeFallback': 'code',
+  'preview.toggleWrap': 'Toggle word wrap',
+
+  'lightbox.aria': 'Image preview',
+  'lightbox.loadFailed': 'Image failed to load',
+  'lightbox.previous': 'Previous image',
+  'lightbox.next': 'Next image',
+  'lightbox.zoomOut': 'Zoom out',
+  'lightbox.zoomIn': 'Zoom in',
+  'lightbox.resetZoom': 'Reset zoom',
+  'lightbox.download': 'Download image',
 } as const
 
 export type FilesKey = keyof typeof en

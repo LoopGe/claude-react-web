@@ -39,6 +39,7 @@ import {
 } from './pdf-zoom'
 import { PdfZoomControls, type PdfZoomControlsHandle } from './PdfZoomControls'
 import { recallPdfViewState, rememberPdfPage, rememberPdfZoom } from './pdf-view-state'
+import { useT, type TFunction } from '../../i18n/useT'
 
 export interface PdfBodyProps {
   /** Complete PDF bytes; keep a stable identity across renders (the load keys on it). */
@@ -64,14 +65,14 @@ type LoadState =
 /** Document gutters (12px padding each side) excluded from fit-width. */
 const HORIZONTAL_INSET = 24
 
-function failureText(failure: PdfFailure): string {
+function failureText(failure: PdfFailure, t: TFunction<'files'>): string {
   switch (failure.kind) {
     case 'worker':
-      return 'The PDF rendering process could not continue. Please retry.'
+      return t('pdf.workerFailed')
     case 'password':
-      return 'This PDF requires a password; password-protected previews are not supported.'
+      return t('pdf.passwordRequired')
     case 'failed':
-      return `Cannot display PDF: ${failure.message}`
+      return t('pdf.cannotDisplay', { message: failure.message })
   }
 }
 
@@ -85,6 +86,7 @@ function failureText(failure: PdfFailure): string {
  * @returns the PDF reader.
  */
 export function PdfBody({ bytes, title, page, zoom, viewStateKey, onViewState }: PdfBodyProps): ReactNode {
+  const t = useT('files')
   const [load, setLoad] = useState<LoadState>()
   const [attempt, setAttempt] = useState(0)
   const [pageWidth, setPageWidth] = useState<number>()
@@ -318,19 +320,19 @@ export function PdfBody({ bytes, title, page, zoom, viewStateKey, onViewState }:
   if (load === undefined || load.bytes !== bytes) {
     return (
       <div className="pdf-status pdf-status-center" role="status">
-        Rendering document…
+        {t('pdf.renderingDocument')}
       </div>
     )
   }
   if (load.kind === 'failed') {
     return (
       <div className="pdf-status pdf-status-center" role="alert">
-        <span>{failureText(load.failure)}</span>
+        <span>{failureText(load.failure, t)}</span>
         {/* A password failure is terminal: retry re-opens the same bytes and
             can never succeed, so the unsupported notice carries no Retry. */}
         {load.failure.kind !== 'password' && (
           <button type="button" className="btn btn-sm" onClick={() => setAttempt((value) => value + 1)}>
-            Retry
+            {t('action.retry')}
           </button>
         )}
       </div>
@@ -386,6 +388,7 @@ function PdfPage({
    *  overflow:auto container and defeats the lookahead). */
   readonly rootRef: RefObject<HTMLDivElement | null>
 }): ReactNode {
+  const t = useT('files')
   const host = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -452,7 +455,7 @@ function PdfPage({
           await textPromise
           renderSignal.throwIfAborted()
           const context = node.getContext('2d')
-          if (context === null) throw new Error('PDF canvas has no 2D context')
+          if (context === null) throw new Error(t('pdf.noCanvasContext'))
           node.width = buffer.width
           node.height = buffer.height
           context.drawImage(buffer, 0, 0)
@@ -480,7 +483,7 @@ function PdfPage({
       lifetime.abort()
       newText?.cancel()
     }
-  }, [document, page, requested, visible, zoom, attempt, onWidth])
+  }, [document, page, requested, visible, zoom, attempt, onWidth, t])
 
   return (
     <div ref={host} className="pdf-page" data-pdf-page={page}>
@@ -488,19 +491,19 @@ function PdfPage({
         <div
           className="pdf-page-placeholder"
           role={requested ? 'status' : undefined}
-          aria-label={requested ? 'Rendering page…' : undefined}
+          aria-label={requested ? t('pdf.renderingPage') : undefined}
         />
       )}
       {failure !== undefined && (
         <div className="pdf-status" role="alert">
-          <span>{failureText(failure)}</span>
+          <span>{failureText(failure, t)}</span>
           <button type="button" className="btn btn-sm" onClick={() => setAttempt((value) => value + 1)}>
-            Retry
+            {t('action.retry')}
           </button>
         </div>
       )}
       <div ref={surface} className="pdf-page-surface" data-pdf-zoom-surface hidden={state !== 'ready'}>
-        <canvas ref={canvas} className="pdf-page-canvas" role="img" aria-label={`PDF page ${page}`} />
+        <canvas ref={canvas} className="pdf-page-canvas" role="img" aria-label={t('pdf.pageAria', { page })} />
         <div ref={text} className="pdf-page-text" data-pdf-text />
       </div>
     </div>

@@ -1,5 +1,5 @@
 {
-  "total": 348,
+  "total": 314,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -25,15 +25,11 @@
     "components/EffortSlider.tsx": 3,
     "components/ElapsedTimer.tsx": 1,
     "components/FieldPicker.tsx": 7,
-    "components/file-preview/FilePreviewBody.tsx": 10,
     "components/file-preview/LazyPdfBody.tsx": 1,
-    "components/file-preview/NumberedCode.tsx": 7,
-    "components/file-preview/PdfBody.tsx": 8,
     "components/file-preview/PdfZoomControls.tsx": 5,
     "components/FileGlyph.tsx": 1,
     "components/FindingsCard.tsx": 9,
     "components/FullDiffViewer.tsx": 5,
-    "components/Lightbox.tsx": 9,
     "components/LockedFeatureNotice.tsx": 1,
     "components/markdown-components.tsx": 3,
     "components/message-list/FoldableBody.tsx": 2,

@@ -13,6 +13,7 @@ import { useCopy } from '../../hooks/useCopy'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../../utils/mergedRef'
 import { highlightLines, highlightBlock } from '../../utils/highlight-lines'
+import { useT } from '../../i18n/useT'
 
 export const MAX_NUMBERED_LINES = 5000
 
@@ -49,6 +50,7 @@ interface Props {
 }
 
 export function NumberedCode({ contents, lang, label, line, endLine, revision = 0 }: Props) {
+  const t = useT('files')
   const { copied, copy } = useCopy()
   // Word wrap is local to this mount (default ON, reading-friendly) — no
   // persistence. Toggling it changes line heights, so the scroll-to-line effect
@@ -192,7 +194,7 @@ export function NumberedCode({ contents, lang, label, line, endLine, revision = 
       <>
         {line != null && (
           <div className="hint">
-            Line navigation is unavailable for files over {MAX_NUMBERED_LINES} lines.
+            {t('preview.lineNavUnavailable', { lines: MAX_NUMBERED_LINES })}
           </div>
         )}
         <CodeBlock lang={lang} label={label} className="file-viewer-code" showCopy preRef={setCodeOs}>
@@ -205,20 +207,20 @@ export function NumberedCode({ contents, lang, label, line, endLine, revision = 
   return (
     <div className="code-block">
       <div className="code-block-bar">
-        <span className="code-block-lang">{label ?? lang ?? 'code'}</span>
+        <span className="code-block-lang">{label ?? lang ?? t('preview.codeFallback')}</span>
         <div className="code-block-actions">
           <button
             type="button"
             className="icon-btn icon-btn-sm code-block-wrap"
             aria-pressed={wrap}
-            aria-label="Toggle word wrap"
-            title="Toggle word wrap"
+            aria-label={t('preview.toggleWrap')}
+            title={t('preview.toggleWrap')}
             onClick={() => setWrap((w) => !w)}
           >
             <IconWrapText />
           </button>
           <button type="button" className="action-btn action-btn-sm code-block-copy" onClick={handleCopy}>
-            {copied ? 'Copied!' : 'Copy'}
+            {copied ? t('action.copiedConfirmation') : t('action.copy')}
           </button>
         </div>
       </div>
