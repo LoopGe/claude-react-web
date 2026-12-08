@@ -275,4 +275,11 @@ export const zh = {
   'sidePanel.tools': '工具',
   'sidePanel.cost': '费用',
   'sidePanel.started': '开始于',
+  'sidePanel.context': '上下文',
+  'sidePanel.contextUsed': '上下文已用',
+  'sidePanel.untilCompact': '距自动压缩',
+  'sidePanel.compactsAt': '压缩阈值',
+  'sidePanel.autoCompactAt': '自动压缩于 {tokens}',
+  'sidePanel.off': '关闭',
+
 } satisfies Record<ChatKey, string>

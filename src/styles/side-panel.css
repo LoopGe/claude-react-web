@@ -671,16 +671,38 @@ body.resizing-col .side-panel {
 
 /* Context meter: a thin bar, accent ink on the elevated track. */
 .side-meter {
+  position: relative;
   height: 6px;
   border-radius: var(--radius-sm);
   background: var(--bg-elev-2);
   overflow: hidden;
 }
 
-.side-meter > span {
+.side-meter-fill {
   display: block;
   height: 100%;
   background: var(--accent);
+}
+
+/* Auto-compact threshold tick. Dimmed when the CLI reports auto-compact off
+   (the marker is then informational, matching the composer's bar). */
+.side-meter-threshold {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--fg-muted);
+  opacity: 0.75;
+}
+
+.side-meter-threshold.off {
+  opacity: 0.35;
+}
+
+/* The threshold/headroom stat grid under the meter. */
+.side-context-stats {
+  margin-top: var(--space-2);
 }
 
 /* Rows are the shared `.todo-item` primitives (messages.css) at the docked

@@ -309,6 +309,13 @@ export const en = {
   'sidePanel.tools': 'Tools',
   'sidePanel.cost': 'Cost',
   'sidePanel.started': 'Started',
+  'sidePanel.context': 'Context',
+  'sidePanel.contextUsed': 'Context used',
+  'sidePanel.untilCompact': 'Until compact',
+  'sidePanel.compactsAt': 'Compacts at',
+  'sidePanel.autoCompactAt': 'Auto-compact at {tokens}',
+  'sidePanel.off': 'Off',
+
 } as const
 
 export type ChatKey = keyof typeof en

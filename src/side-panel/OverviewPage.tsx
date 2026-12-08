@@ -12,6 +12,7 @@ import { extractTodos } from '../components/TodoChecklist'
 import { fileResource, subagentResource, taskResource } from '../../shared/resource-address'
 import { resolveAbsolutePath } from '../utils/paths'
 import { formatElapsed, formatRelativeFromMsLocalized } from '../utils/format'
+import { contextUsageStats } from '../utils/context-usage'
 import { useLocale, useT } from '../i18n/useT'
 import { lastResultUuid, mentionedPaths, runningItems, sessionStats, type RunningItem } from './overview-data'
 import { IconCheck, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
@@ -124,24 +125,56 @@ function formatTokens(n: number): string {
 }
 
 function ContextCard({ sessionId }: { sessionId: string }) {
+  const t = useT('chat')
   const usage = useSessionField(sessionId, 'contextUsage')
-  if (!usage || usage.totalTokens == null) return null
-  const max = usage.maxTokens
-  const pct = usage.percentage ?? (max ? (usage.totalTokens / max) * 100 : null)
-  const aside = max ? `${formatTokens(usage.totalTokens)} / ${formatTokens(max)}` : formatTokens(usage.totalTokens)
+  // Same math as the composer's ContextBar: rawMaxTokens preferred, the
+  // auto-compact threshold and the used percentage come from one shared util
+  // so the card can never disagree with the bar it summarizes.
+  const { max, hasData, usedTokens, bounded, threshold, thresholdPct } = contextUsageStats(usage)
+  if (!hasData || usage == null || usedTokens == null || max == null) return null
+  const pct = bounded ?? 0
+  const aside = `${formatTokens(usedTokens)} / ${formatTokens(max)}`
+  const autoCompactOff = usage.autoCompactEnabled === false
+  const headroom = threshold != null ? Math.max(0, threshold - usedTokens) : null
+  const markerPct = thresholdPct != null ? Math.min(100, Math.max(0, thresholdPct)) : null
+  const markerTitle =
+    threshold == null
+      ? undefined
+      : autoCompactOff
+        ? t('sidePanel.off')
+        : t('sidePanel.autoCompactAt', { tokens: formatTokens(threshold) })
   return (
-    <Card title="Context" aside={pct != null ? `${Math.round(pct)}% · ${aside}` : aside}>
-      {pct != null && (
-        <div
-          className="side-meter"
-          role="meter"
-          aria-label="Context used"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(pct)}
-        >
-          <span style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
-        </div>
+    <Card title={t('sidePanel.context')} aside={`${Math.round(pct)}% · ${aside}`}>
+      <div
+        className="side-meter"
+        role="meter"
+        aria-label={t('sidePanel.contextUsed')}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(pct)}
+      >
+        <span className="side-meter-fill" style={{ width: `${pct}%` }} />
+        {markerPct != null && (
+          <span
+            className={`side-meter-threshold${autoCompactOff ? ' off' : ''}`}
+            style={{ left: `${markerPct}%` }}
+            title={markerTitle}
+          />
+        )}
+      </div>
+      {threshold != null && (
+        <dl className="side-stats side-context-stats">
+          {autoCompactOff ? (
+            <Stat label={t('sidePanel.compactsAt')} value={t('sidePanel.off')} />
+          ) : (
+            <>
+              {headroom != null && (
+                <Stat label={t('sidePanel.untilCompact')} value={formatTokens(headroom)} />
+              )}
+              <Stat label={t('sidePanel.compactsAt')} value={formatTokens(threshold)} />
+            </>
+          )}
+        </dl>
       )}
     </Card>
   )
