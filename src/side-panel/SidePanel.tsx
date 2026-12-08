@@ -33,29 +33,22 @@ import { RunningBadge } from './RunningBadge'
 import { useRunningCount } from './useRunningCount'
 import { formatCombo } from '../utils/format-combo'
 
-/** Matches the CSS exit animation (--motion-duration-base). */
-const SIDE_PANEL_EXIT_MS = 180
+/** Matches the CSS width transition (--motion-duration-moderate). */
+const SIDE_PANEL_EXIT_MS = 240
 import {
   SIDE_PANEL_MAX_WIDTH,
   SIDE_PANEL_MIN_WIDTH,
   fitSidePanelWidth,
 } from './useSidePanelLayout'
 
-/** Above this viewport width the panel docks beside the chat (it floats as
- *  a drawer below it — see side-panel.css). */
-const DRAWER_QUERY = '(max-width: 1280px)'
-
-/** Width of the workspace row while the panel docks side by side; null in
- *  drawer mode (the panel overlays the chat, so no room is reserved). */
-function useDockedRowWidth(aside: HTMLElement | null): number | null {
+/** Width of the workspace row the panel shares with the chat. The drawn
+ *  width shrinks against it so the conversation keeps its minimum. */
+function useRowWidth(aside: HTMLElement | null): number | null {
   const [rowWidth, setRowWidth] = useState<number | null>(null)
   useEffect(() => {
     const row = aside?.parentElement
     if (!row || typeof ResizeObserver === 'undefined') return
-    const measure = () => {
-      const drawer = typeof window.matchMedia === 'function' && window.matchMedia(DRAWER_QUERY).matches
-      setRowWidth(drawer ? null : row.clientWidth)
-    }
+    const measure = () => setRowWidth(row.clientWidth)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(row)
@@ -108,29 +101,31 @@ export function SidePanel(props: SidePanelProps) {
     store.ensureLeading(sessionId, pageResource('overview'))
   }, [sessionId, overviewPinned, store])
 
-  // Close plays a short exit (slide + fade) before the panel hides; the aside
+  // Close keeps the body shown until the width transition ends; the aside
   // itself never unmounts (the page slots live in it).
   const presence = useExitPresence(open, SIDE_PANEL_EXIT_MS)
 
   // One width for every page (switching tabs never resizes the panel),
-  // shrunk when docked side by side so the conversation keeps its minimum.
-  // A drag starts from the DRAWN width.
+  // shrunk so the conversation keeps its minimum. A drag starts from the
+  // DRAWN width.
   const pluginPages = useSidePluginPages()
-  const rowWidth = useDockedRowWidth(asideEl)
+  const rowWidth = useRowWidth(asideEl)
   const width = fitSidePanelWidth(props.width, rowWidth)
 
   return (
     <>
       {session && state && (
-        // Kept mounted while hidden so the page slots — and the panels the
-        // Chat portals into them, the terminal's xterm included — survive
-        // hiding the panel.
+        // Always mounted, exactly like the left sidebar: closing animates the
+        // drawn width to 0 (the chat column grows in step) instead of
+        // unmounting or hiding. This keeps the page slots — and the panels the
+        // Chat portals into them, the terminal's xterm included — alive.
         <aside
           ref={setAsideEl}
           className="side-panel"
-          hidden={!presence.shouldRender}
-          data-state={presence.isExiting ? 'closing' : 'open'}
-          style={{ width }}
+          data-state={open ? 'open' : 'closed'}
+          style={{ width: open ? width : 0 }}
+          inert={!open}
+          aria-hidden={!open}
           aria-label="Session side panel"
         >
           <div

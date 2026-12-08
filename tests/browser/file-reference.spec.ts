@@ -83,7 +83,8 @@ async function expectNoMatches(page: Page) {
  *  beside the chat instead of the ResourceModal). The next preview reopens it. */
 async function closePreview(page: Page) {
   await page.getByRole('button', { name: 'Hide side panel' }).click()
-  await expect(page.locator('.side-panel')).toHaveCount(0)
+  // The panel keeps its (inert) box at width 0; it is no longer visible.
+  await expect(page.locator('.side-panel')).toBeHidden()
 }
 
 test('reference: pick, chip, send, preview, drill, quoting, backslash, gitignore', async ({

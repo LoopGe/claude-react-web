@@ -24,8 +24,8 @@ Status: implemented
 
 ### 侧边面板（宽于 768px）
 
-- 布局：`.main-workspace` 行 = Chat │ 面板；顶栏（会话 Tab）横跨两者。768–1280px 面板浮在 Chat 上方作抽屉。
-- **所有页面共用一个宽度**（`crw.side-panel.width`）。并排时绘制宽度会缩到给对话留 400 px（参照 opencode 的 `SESSION_PANEL_WIDTH_MIN`），抽屉模式不缩；拖动从绘制宽度起算。曾试过"按页面类型记宽度"（2026-12-08，补齐计划 Q3：预览 / Git / 文件 / 设置 / 终端 / 插件页各一组，参照 opencode 按面板记宽度），用户试用后要求改回：切 Tab 时面板宽度会跳，比"预览要宽、设置要窄"的好处更扰人。所以插件 `session.side` 也不提供 `width` 字段。
+- 布局：`.main-workspace` 行 = Chat │ 面板；顶栏（会话 Tab）横跨两者。所有非移动端宽度都并排停靠——**2026-12-08 去掉了 768–1280px 的浮层抽屉**：用户要求开合动画与左侧边栏统一（布局宽度补间而不是面板自身淡入滑出），抽屉模式无法用宽度动画，所以取消。代价：窄桌面（769–1024px 左栏被压到 240px）对话列会被压到约 250–400px（面板保底 280px），不再是浮层盖住对话。
+- **所有页面共用一个宽度**（`crw.side-panel.width`）。绘制宽度会缩到给对话留 400 px（参照 opencode 的 `SESSION_PANEL_WIDTH_MIN`）；拖动从绘制宽度起算。曾试过"按页面类型记宽度"（2026-12-08，补齐计划 Q3：预览 / Git / 文件 / 设置 / 终端 / 插件页各一组，参照 opencode 按面板记宽度），用户试用后要求改回：切 Tab 时面板宽度会跳，比"预览要宽、设置要窄"的好处更扰人。所以插件 `session.side` 也不提供 `width` 字段。
 - **入口（2026-12-08 改，[补齐计划](../../../../docs/superpowers/plans/2026-12-08-side-panel-parity.md) Q2）**：去掉竖排活动栏。面板顶部只有一行 Tab：左边固定 Tab（只显示图标、没有 ×），中间普通 Tab，末尾 `+`。`+` 菜单分组列出所有页（含终端页）、最近关闭（最多 5 条）；Tab 右键可固定 / 取消固定、关闭、重开。开合按钮放在会话头部（`chat-panel-header-row1`）最右端，带在飞计数，侧栏收起时也看得到；`Mod+Alt+B` 开合、`Mod+Alt+T` 重开最近关闭的 Tab。参照 KiroCrew 的 `+` 菜单、固定视图和标题行开关。代价：开一个页要两次点击（`+` 再选），换来侧栏少占一列宽度。概览始终固定、不能取消；其他页都能固定。store 新增 `pinned`（持久化，固定的排最前）和 `closed`（最多 10 条，只存地址；固定 Tab 不入栈；再次 `open()` 同地址会移出）。开合与宽度（280–720）是全局 localStorage（`src/side-panel/useSidePanelLayout.ts`）。
 - **Tab 模型复用资源窗格**：`shared/resource-address.ts` 的 `crw-resource://` 地址与 `src/resources/tab-store.ts`（`(kind, address)` 身份、按会话持久化）。页面是 `crw-resource://page/<kind>`（`overview` 固定，用 `ensureLeading` 插到最前；`git` / `files` / `tasks` / `search` / `settings`），与 file / diff / task / subagent / upload 资源 Tab 同条。store 的 `expanded` 作为"揭示请求"：每次 `open()` 置位，dock 打开后清零。
 - **宿主切换**：`SidePanelDockContext`（App 根部）为真时 `ResourceModal` 不渲染，窄屏它仍是宿主。上传管理器在 dock 模式下"查看"后自动关闭，避免预览被模态挡住。dock 补上模态头部的 Download 与"在系统浏览器打开"。
@@ -33,7 +33,7 @@ Status: implemented
 - **Chat 拥有、dock 承载的页**（`src/side-panel/page-slots.ts`）：Git（git-panel 插件面板）、任务、搜索、设置、侧聊、终端。dock 只渲染空槽，**可见的** Chat 用 `createPortal` 把原有组件放进去，组件、数据、深链不变。`useAppOverlays({ routeToDock })` 把设置 / 任务 / 搜索 / 终端的所有打开入口改到 dock，并关掉当时开着的浮层。worktree 视图在 Git 页里：agent 处于隔离 worktree 时 Git 页显示 `Repository | Worktree` 分段，Worktree 段渲染 `WorktreeChanges docked`（无浮层的裸面板）。**终端是单独的页**（2026-12-08，补齐计划 Q4，取代原来的"侧栏下格"）：`crw-resource://page/terminal`，以 `<TerminalOverlay docked>` 渲染裸面板；槽随 Tab 存在，切页、收起侧栏都不卸载 xterm，× 关掉 Tab。Ctrl+` 在终端页上时回到上一个页（`focusPrevious`），Tab 与 shell 都不动。Esc 在面板根部截住，不触发应用级中断。为什么不留下格：下格和上面的页抢高度，又让侧栏变成两层；终端当普通页后侧栏只有一层 Tab（参照 DSH、opencode 的终端 Tab）。代价：不能一边看文件一边看终端；终端开合 / 高度的全局状态删掉，旧的 `crw.side-panel.terminal-open` / `terminal-height` 不再读取。
 - **子代理 / 工作流**：子代理卡片与工作栏 swarm 弹层打开 `subagent` Tab；工作流卡片按 toolUseId 找到任务记录后打开 `task` Tab，找不到仍走浮层。在飞计数显示在开合按钮和任务 Tab 上。
 - **侧聊**：宽屏下新建的侧聊打开在 Side chat 页（Chat 拥有的页，由可见的 `ChatPanel` portal `SideChatDrawer docked`）。docked 头部显示来源会话而不是返回箭头，提供"隐藏"（离开该页，线程保留）与"删除"；没有侧聊时该页提供新建入口。窄屏仍是抽屉。
-- **动效**：面板滑入 / 滑出（退出由 `useExitPresence` 保留渲染）、页面与 Tab 切换淡入上移、在飞徽标弹出、悬停与选中态渐变；全部使用共享 motion token，Off 预设与系统减少动态都会停掉。docked 的 `SettingsPanel` 不做高度补间（没有浮层上限可量）。
+- **动效**：面板开合与左侧边栏同一套机制——宽度补间（`transition: width`，240ms standard ease）驱动整行重排，收起时宽度归 0、面板保持挂载并 `inert` + `aria-hidden`（页面槽 / 终端因此不卸载），内容和左栏一样被边缘裁切，没有淡入或位移；`useExitPresence`（240ms）只在收起后延迟把页面体标为不在屏。拖动改宽时用 `body.resizing-col` 关掉过渡（与左侧 grid 过渡同样处理）。页面与 Tab 切换淡入上移、在飞徽标弹出、悬停与选中态渐变不变；全部使用共享 motion token，Off 预设与系统减少动态都会停掉。docked 的 `SettingsPanel` 不做高度补间（没有浮层上限可量）。
 
 ## Alternatives considered
 

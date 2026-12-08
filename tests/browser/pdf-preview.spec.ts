@@ -81,7 +81,8 @@ async function openPdfPreview(page: Page, query: string, file: string) {
 
 async function closePreview(page: Page) {
   await page.getByRole('button', { name: 'Hide side panel' }).click()
-  await expect(page.locator('.side-panel')).toHaveCount(0)
+  // The panel keeps its (inert) box at width 0; it is no longer visible.
+  await expect(page.locator('.side-panel')).toBeHidden()
 }
 
 /** Wait for the lazy chunk + worker + document load + every page's first

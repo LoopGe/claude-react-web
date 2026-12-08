@@ -53,10 +53,24 @@
   border-left: 1px solid var(--border);
   background: var(--bg-elev-1);
   overflow: hidden;
+  /* Same language as the left sidebar: the row width itself animates, so
+     opening/closing grows the chat column in step and the panel content is
+     clipped at the edge — no fade or translate of the panel. Closed the
+     panel keeps its box at width 0 (inert), which is what lets the next
+     open start the transition from 0. */
+  transition: width var(--motion-duration-moderate) var(--motion-ease-standard);
 }
 
-.side-panel[hidden] {
-  display: none;
+/* Mirrors .app.sidebar-collapsed .sidebar: the hairline disappears as soon
+   as the panel starts closing, so a 0-width panel leaves no line. */
+.side-panel[data-state='closed'] {
+  border-left: none;
+}
+
+/* Same suppression as the left sidebar's grid transition: a live drag must
+   track the cursor 1:1 instead of restarting the 240ms ease on every move. */
+body.resizing-col .side-panel {
+  transition: none;
 }
 
 /* Tab strip + active body. */
@@ -657,53 +671,11 @@
   color: var(--fg-muted);
 }
 
-/* Medium widths (docked, but too narrow for chat + panel side by side): the
-   panel floats over the chat as a drawer at the right edge instead of taking
-   a column, so the transcript keeps its reading width. */
-.main-workspace {
-  position: relative;
-}
-
-@media (max-width: 1280px) {
-  .side-panel {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    right: 0;
-    z-index: 6;
-    max-width: calc(100% - var(--space-6));
-    box-shadow: var(--overlay-shadow);
-  }
-}
-
 /* ── Motion ─────────────────────────────────────────────────────────
-   Durations are the shared motion tokens, so the app's Off preset (0.01ms
-   tokens) and the OS reduced-motion query below both stop them. */
-
-/* Panel: slide in from the right edge, slide back out on close (the exit runs
-   while useExitPresence keeps the aside rendered). */
-.side-panel[data-state='open'] {
-  animation: side-panel-in var(--motion-duration-moderate) var(--motion-ease-enter) both;
-}
-
-.side-panel[data-state='closing'] {
-  animation: side-panel-out var(--motion-duration-base) var(--motion-ease-exit) both;
-  pointer-events: none;
-}
-
-@keyframes side-panel-in {
-  from {
-    opacity: 0;
-    transform: translateX(16px);
-  }
-}
-
-@keyframes side-panel-out {
-  to {
-    opacity: 0;
-    transform: translateX(16px);
-  }
-}
+   The open/close animation lives on the width transition above (the same
+   mechanism as the left sidebar's grid track). Durations are the shared
+   motion tokens, so the app's Off preset (0.01ms tokens) and the OS
+   reduced-motion query below both stop them. */
 
 /* Page / tab switch: the new body fades up a few pixels. */
 .side-body > .side-page,
@@ -753,6 +725,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .side-panel,
   .side-tab-add,
   .side-panel-resizer,
   .side-tab,
@@ -765,7 +738,6 @@
   }
 
   .side-live-dot,
-  .side-panel[data-state],
   .side-body > .side-page,
   .side-body > .side-page-slot,
   .side-body > .side-resource,
