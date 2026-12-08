@@ -4,7 +4,7 @@
 // host paths. Keep these shapes in sync with `shared/app-plugins/*` and
 // `server/app-plugins/runtime-v2/types.ts`.
 
-export const PLUGIN_API_VERSION = '2.1.0'
+export const PLUGIN_API_VERSION = '2.2.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 
@@ -47,7 +47,11 @@ export type PermissionSpec =
   | { permission: AppPluginPermission; params?: PermissionParams }
 
 export type PluginHostIconId = string
-export type PluginPanelLocation = 'chat.overlay'
+/** `chat.overlay` (default) or, since 2.2.0, `session.side`: a page of the
+ *  session's side panel on wide viewports (overlay fallback when narrow). */
+export type PluginPanelLocation = 'chat.overlay' | 'session.side'
+/** `session.side` only: default side-panel width in CSS px, or `narrow`. */
+export type PluginPanelWidth = number | 'narrow'
 export type PluginActionLocation = 'chat.header' | 'chat.composer' | 'sidebar.footer'
 export type PluginContextMenuLocation =
   | 'message.contextMenu'
@@ -93,6 +97,7 @@ export interface PluginPanelContribution {
   title: string
   icon?: PluginHostIconId
   location?: PluginPanelLocation
+  width?: PluginPanelWidth
   when?: string
   order?: number
 }

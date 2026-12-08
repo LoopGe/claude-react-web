@@ -27,7 +27,7 @@ the manifest for editor completion; the host never fetches it.
 | `id` | yes | Lowercase reverse-DNS, immutable after install, max 128 chars. |
 | `name` / `version` | yes | Version must be SemVer (`1.0.0`, pre-release suffixes allowed). |
 | `engines.claudeReactWeb` | yes | SemVer range checked against the host package version. |
-| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.1.0`. |
+| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.2.0` (2.2 added `session.side` panels; a 2.2 host still accepts `^2.0.0` / `^2.1.0`). |
 | `engines.node` | yes | SemVer range checked against the running Node major. |
 | `runtime.service` | one of service/client | Pre-built ESM `.mjs`, relative to the plugin root. Runs in-process. |
 | `runtime.client` | one of service/client | Pre-built ESM `.mjs`, default-exports `activate(hostApi)`. |
@@ -57,7 +57,7 @@ match, so the manifest is reported as `incompatible`.
 | `commands` | `{ id, title, category?, when? }` | Command palette and plugin commands |
 | `contextMenus` | `{ id, location, commandId, title }` | Message/session/git context menus |
 | `actions` | `{ id, location, commandId, title }` | `chat.header`, `chat.composer`, `sidebar.footer` |
-| `panels` | `{ id, title, location? }` | `chat.overlay` session panel (v2 client runtime) |
+| `panels` | `{ id, title, location?, width? }` | Session panel (v2 client runtime): `chat.overlay` (default) or `session.side` (a side-panel page on wide viewports, overlay fallback when narrow; since 2.2). `width` (`session.side` only): default px, or `narrow` |
 | `headerChips` | `{ id, title, panelId }` | Always-visible chip that opens a panel |
 | `toolServers` | `{ id, title, defaultEnabled, requiresCwd }` | In-process MCP Tool Provider |
 | `settingsPages` | `{ id, title, description? }` | Per-plugin page inside Plugin Center |

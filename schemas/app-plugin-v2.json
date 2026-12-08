@@ -197,7 +197,11 @@
         "id": { "$ref": "#/$defs/idLocal" },
         "title": { "type": "string" },
         "icon": { "type": "string" },
-        "location": { "enum": ["chat.overlay"] },
+        "location": { "enum": ["chat.overlay", "session.side"] },
+        "width": {
+          "description": "session.side only: default side-panel width in CSS px (clamped to 280-720), or 'narrow'.",
+          "oneOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "const": "narrow" }]
+        },
         "when": { "type": "string" },
         "order": { "type": "number" }
       }

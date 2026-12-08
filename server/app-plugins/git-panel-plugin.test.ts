@@ -5,14 +5,18 @@ import { validateManifest } from '../../shared/app-plugins/manifest-validator.js
 const root = new URL('../../plugins/git-panel/', import.meta.url)
 
 describe('git-panel bundled plugin', () => {
-  it('validates as a client-only v2 manifest with a git panel', async () => {
+  it('validates as a client-only v2 manifest with a side-panel git panel', async () => {
     const manifest = JSON.parse(await readFile(new URL('crw-plugin.json', root), 'utf8'))
     const result = validateManifest(manifest, { hostVersion: '0.8.0', hostNodeMajor: 20 })
     expect(result.ok).toBe(true)
+    expect(result.warnings).toEqual([])
     expect(manifest.runtime).toEqual({ client: 'dist/client.mjs' })
+    // `session.side` (plugin API 2.2): the host's Git page hosts it on wide
+    // viewports; narrow viewports fall back to the overlay.
     expect(manifest.contributes.panels).toEqual([
-      { id: 'git', title: 'Git', icon: 'git', location: 'chat.overlay', order: 10 },
+      { id: 'git', title: 'Git', icon: 'git', location: 'session.side', width: 480, order: 10 },
     ])
+    expect(manifest.engines.pluginApi).toBe('^2.2.0')
     expect(result.permissions).toEqual([])
   })
 

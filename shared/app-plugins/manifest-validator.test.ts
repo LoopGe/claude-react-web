@@ -121,7 +121,10 @@ describe('validateManifest — plugin API gate', () => {
     })
     expect(validateManifest(withApi('^2.0.0'), opts).ok).toBe(true)
     expect(validateManifest(withApi('^2.1.0'), opts).ok).toBe(true)
-    expect(validateManifest(withApi('^3.0.0'), opts).errors.join(' ')).toContain('2.1.0')
+    expect(validateManifest(withApi('^3.0.0'), opts).errors.join(' ')).toContain('2.2.0')
+    // A 2.2 host still satisfies plugins written against 2.0 / 2.1.
+    expect(validateManifest(withApi('^2.0.0'), opts).ok).toBe(true)
+    expect(validateManifest(withApi('^2.2.0'), opts).ok).toBe(true)
     expect(validateManifest(withApi(undefined), opts).errors.join(' ')).toContain('engines.pluginApi is required for manifest v2')
     expect(validateManifest({ ...base, engines: { ...base.engines, pluginApi: 2 as unknown as string } }, opts).errors.join(' ')).toContain('engines.pluginApi must be a string range')
   })
@@ -335,6 +338,41 @@ describe('validateManifest — v2 contribution points', () => {
     expect(r.contributions?.headerChips).toEqual([
       expect.objectContaining({ id: 'com.example.git.git', panelId: 'git', title: 'Git' }),
     ])
+  })
+
+  it('accepts session.side panels with an optional width', () => {
+    const r = validateManifest({
+      ...v2,
+      contributes: {
+        panels: [
+          { id: 'git', title: 'Git', location: 'session.side', width: 480 },
+          { id: 'notes', title: 'Notes', location: 'session.side', width: 'narrow' },
+          { id: 'log', title: 'Log', location: 'session.side' },
+        ],
+      },
+    }, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.panels.map((p) => [p.id, p.location, p.width])).toEqual([
+      ['com.example.git.git', 'session.side', 480],
+      ['com.example.git.notes', 'session.side', 'narrow'],
+      ['com.example.git.log', 'session.side', undefined],
+    ])
+  })
+
+  it('drops a panel with a bad width or a width outside session.side', () => {
+    const r = validateManifest({
+      ...v2,
+      contributes: {
+        panels: [
+          { id: 'a', title: 'A', location: 'session.side', width: -1 },
+          { id: 'b', title: 'B', location: 'session.side', width: 'wide' },
+          { id: 'c', title: 'C', location: 'chat.overlay', width: 400 },
+        ],
+      },
+    }, opts)
+    expect(r.contributions?.panels).toEqual([])
+    expect(r.warnings.join('\n')).toContain("panel 'a' width must be a positive number or 'narrow'")
+    expect(r.warnings.join('\n')).toContain("panel 'c' width applies only to location 'session.side'")
   })
 
   it('resolves importers and settings pages', () => {

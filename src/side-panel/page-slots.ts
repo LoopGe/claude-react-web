@@ -16,8 +16,14 @@ import type { ResourcePaneStore } from '../resources/tab-store'
 export const CHAT_OWNED_PAGES = ['git', 'side-chat', 'settings', 'tasks', 'search', 'terminal'] as const satisfies readonly SidePanelPage[]
 export type ChatOwnedPage = (typeof CHAT_OWNED_PAGES)[number]
 
-/** Slot keys: one per Chat-owned page (the terminal is a page too). */
-export type DockSlotKey = ChatOwnedPage
+/** Slot keys: one per Chat-owned page (the terminal is a page too), plus one
+ *  per plugin `session.side` panel page. */
+export type PluginSlotKey = `plugin:${string}/${string}`
+export type DockSlotKey = ChatOwnedPage | PluginSlotKey
+
+export function pluginSlotKey(pluginId: string, panelId: string): PluginSlotKey {
+  return `plugin:${pluginId}/${panelId}`
+}
 
 export function isChatOwnedPage(page: SidePanelPage | null): page is ChatOwnedPage {
   return page !== null && (CHAT_OWNED_PAGES as readonly string[]).includes(page)
@@ -88,6 +94,12 @@ export function useDockPageShown(page: DockSlotKey): boolean {
     () => shownPage === page,
     () => false,
   )
+}
+
+/** Close the tab showing `address` for `sessionId` (a plugin page's close). */
+export function closeSideAddress(store: ResourcePaneStore, sessionId: string, address: string): void {
+  const tab = store.getState(sessionId).tabs.find((t) => t.address === address)
+  if (tab) store.close(sessionId, tab.id)
 }
 
 /** Close a page's tab for `sessionId` (the portaled panel's own close button). */

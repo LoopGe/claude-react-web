@@ -158,18 +158,31 @@ export interface PluginWidgetContribution {
 // manifest-v2 contract, ids here are PLUGIN-LOCAL (`git`), and the resolver
 // qualifies them to `<pluginId>.<id>` so the host registry stays unique.
 
-export type PluginPanelLocation = 'chat.overlay'
+/** Where a panel renders.
+ *  - `chat.overlay`: an overlay over the session's chat (the default).
+ *  - `session.side`: a page of the session's side panel on wide viewports
+ *    (`crw-resource://plugin/<pluginId>/<panelId>`, opened from the `+`
+ *    menu); narrow viewports, which have no side panel, fall back to the
+ *    overlay. Since plugin API 2.2.0. */
+export type PluginPanelLocation = 'chat.overlay' | 'session.side'
 
-/** A session-panel overlay (GitPanel-class). The host owns overlay mutual
- *  exclusion and the shortcut registry; the plugin only contributes the
- *  surface it renders inside `runtime.client`. */
+/** Side-panel width a `session.side` panel asks for: CSS pixels (clamped to
+ *  the panel's 280–720 range), or `narrow` for the narrowest. The user's
+ *  own drag on that page overrides it. */
+export type PluginPanelWidth = number | 'narrow'
+
+/** A session panel (GitPanel-class). The host owns overlay mutual exclusion,
+ *  side-panel placement and the shortcut registry; the plugin only
+ *  contributes the surface it renders inside `runtime.client`. */
 export interface PluginPanelContribution {
   /** Local id, e.g. `git` → registered as `<pluginId>.git`. */
   id: string
   title: LocalizedText
   icon?: PluginHostIconId
-  /** Default `chat.overlay` (the only v2 location). */
+  /** Default `chat.overlay`. */
   location?: PluginPanelLocation
+  /** `session.side` only: the page's default side-panel width. */
+  width?: PluginPanelWidth
   when?: string
   order?: number
 }

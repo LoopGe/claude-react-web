@@ -10,12 +10,12 @@
   "version": "0.1.0",
   "publisher": "claude-react-web",
   "license": "MIT",
-  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.2.0", "node": ">=20" },
   "runtime": { "client": "dist/client.mjs" },
   "permissions": [],
   "contributes": {
     "panels": [
-      { "id": "git", "title": "Git", "icon": "git", "location": "chat.overlay", "order": 10 }
+      { "id": "git", "title": "Git", "icon": "git", "location": "session.side", "width": 480, "order": 10 }
     ]
   }
 }

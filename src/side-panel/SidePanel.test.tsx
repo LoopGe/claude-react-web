@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { useDockPageShown } from './page-slots'
+import { PluginRegistryContext, type PluginRegistryApi } from '../app-plugins/plugin-registry-context'
 import { useContext, useEffect } from 'react'
 import { SidePanel } from './SidePanel'
 import { ResourcePaneProvider } from '../resources/ResourcePaneProvider'
@@ -114,7 +115,7 @@ describe('SidePanel', () => {
     expect(aside.style.width).toBe('600px')
     expect(aside.dataset.widthGroup).toBe('preview')
     fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize side panel' }))
-    expect(onResizeReset).toHaveBeenCalledWith('preview')
+    expect(onResizeReset).toHaveBeenCalledWith('preview', undefined)
   })
 
   it('carries the upload Download action in the tab header', () => {
@@ -237,6 +238,58 @@ describe('SidePanel', () => {
     // Reopened = no longer recently closed.
     fireEvent.click(screen.getByRole('button', { name: 'New tab' }))
     expect(screen.queryByText('Recently closed')).toBeNull()
+  })
+})
+
+describe('SidePanel plugin pages', () => {
+  const contributions = {
+    commands: [], contextMenus: [], actions: [], statusIndicators: [], widgets: [], mentionSources: [],
+    headerChips: [], transcriptImporters: [], memorySources: [], settingsPages: [],
+    panels: [
+      { id: 'acme.notes.notes', title: { en: 'Notes', zh: '笔记' }, location: 'session.side', width: 'narrow' },
+      { id: 'acme.notes.popup', title: 'Popup', location: 'chat.overlay' },
+    ],
+  }
+  const registry = {
+    plugins: [{ id: 'acme.notes', enabled: true, compatible: true, contributions }],
+    refresh: () => Promise.resolve(),
+    get: () => undefined,
+  } as unknown as PluginRegistryApi
+
+  function renderWithPlugins(widthFor = vi.fn(() => 400)) {
+    window.localStorage.clear()
+    const utils = render(
+      <PluginRegistryContext.Provider value={registry}>
+        <ResourcePaneProvider>
+          <SidePanel
+            session={session}
+            open
+            onOpenChange={vi.fn()}
+            widthFor={widthFor}
+            resizing={false}
+            onResizeStart={() => {}}
+            onResizeKeyDown={() => {}}
+            onResizeReset={() => {}}
+          />
+        </ResourcePaneProvider>
+      </PluginRegistryContext.Provider>,
+    )
+    return { ...utils, widthFor }
+  }
+
+  it('lists session.side panels in the + menu and opens them as slotted pages', () => {
+    const { container, widthFor } = renderWithPlugins()
+    fireEvent.click(screen.getByRole('button', { name: 'New tab' }))
+    const names = screen.getAllByRole('menuitem').map((item) => item.textContent)
+    expect(names).toContain('Notes')
+    expect(names).not.toContain('Popup')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Notes' }))
+    expect(screen.getByRole('tab', { name: 'Notes' }).getAttribute('aria-selected')).toBe('true')
+    const slot = container.querySelector<HTMLElement>('[data-side-page="plugin:acme.notes/notes"]')
+    expect(slot).not.toBeNull()
+    expect(slot!.hidden).toBe(false)
+    // Its own width group, defaulting to the manifest's `narrow`.
+    expect(widthFor).toHaveBeenLastCalledWith('plugin:acme.notes/notes', 280)
   })
 })
 

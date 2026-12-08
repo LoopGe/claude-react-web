@@ -47,11 +47,11 @@ Status: implemented
 
 **把 SettingsPanel 等拆成与容器无关的 body，由 dock 直接渲染。** 这些面板依赖只在 Chat 里的状态（commands、agents、上下文用量、搜索种子、刷新回调）。拆分要把这些状态上提或复制；portal 让组件原样换宿主，改动面小得多。
 
-**新增插件位置 `session.side`。** 需要改插件契约、schema 和 SDK。目前只有 git-panel 需要侧栏，宿主直接把它挂进 Git 页即可；等出现第二个需要侧栏的插件再定契约。
+**新增插件位置 `session.side`。** 当初暂缓：要改插件契约、schema 和 SDK，而只有 git-panel 需要侧栏。**2026-12-08 已做（补齐计划 Q5）**：对照的三个项目都允许插件加侧栏页，这是唯一缺的扩展点。`PluginPanelLocation = 'chat.overlay' | 'session.side'`，可选 `width`（px 或 `narrow`，只用于 `session.side`）；插件 API 2.1.0 → 2.2.0（宿主与 SDK 同步升，`^2.0.0` / `^2.1.0` 的插件照常加载）。宽屏下是 `crw-resource://plugin/<pluginId>/<panelId>` 页，进 `+` 菜单插件组，可固定、进关闭记录；由可见的 Chat 用 `PluginSidePages` portal 进槽，宿主与服务和浮层相同；有 `width` 就作为该页宽度组的默认值。窄屏没有侧栏，退回浮层（经插件自己的 header chip）。插件被禁用时页内显示"Not available"，不自动关 Tab——注册表没有"已加载"信号，启动时插件列表还是空的，自动关会把所有插件页误关。git-panel 改声明 `session.side`，但仍由宿主的 Git 页（`page/git`，附加 Worktree 分段）承载，不在插件组里重复出现。没做：窄屏 Git 入口（git-panel 已无 header chip，窄屏仍没有 Git UI）；插件页的 `when` 过滤。
 
 **新增 `fs-changed` WS 帧刷新文件树。** `git-snapshot` 已对任何带 cwd 的 live 会话在变更类工具结果后推送（非仓库目录推 `isRepo:false`），文件页订阅它就够了。
 
-**终端作为普通 Tab。** 终端常和文件 / diff 同时看，做成 Tab 就只能二选一。照搬 opencode 的上下分割。
+**终端作为普通 Tab。** 当初没选：终端常和文件 / diff 同时看，做成 Tab 就只能二选一，于是照搬 opencode 的上下分割。**2026-12-08 按用户要求改为单独的页**（补齐计划 Q4，见上文"终端是单独的页"），接受"不能同时看"的代价。
 
 ## Consequences
 

@@ -168,6 +168,11 @@ Q1、Q2、Q3 互不依赖。
 
 ## Q5 插件侧栏页 `session.side`
 
+> **执行记录（已做）：**
+> - T5.1：契约、校验（`width` 只许 `session.side`，正数或 `narrow`）、`schemas/app-plugin-v2.json`、SDK 类型、`PLUGIN_API_VERSION` / `HOST_PLUGIN_API_VERSION` 与 `packages/plugin-api` 版本都到 2.2.0；文档 `docs/plugin-api/{manifest,client-ui,README}.md`。
+> - T5.2：`pluginPageResource` / `parsePluginPageResource`；`ResourcePaneProvider` 接受 `plugin` 类；`ResourceModal` 不显示插件页；`page-slots` 的槽键加 `plugin:<id>/<panel>`；`src/side-panel/plugin-pages.tsx`（列出 `session.side` 面板）、`PluginSidePages.tsx`（Chat 侧 portal）；`+` 菜单插件组；宽度组按插件页分，默认取 manifest `width`；header chip 在宽屏打开插件页。
+> - T5.3：git-panel 声明 `session.side`（`width: 480`，`pluginApi: ^2.2.0`）。与计划的偏差：**仍由宿主 Git 页承载**（Worktree 分段是宿主功能），插件组跳过它；**窄屏 Git 入口没做**（git-panel 的 header chip 已被另一个改动删除，要不要加回需另定）。插件禁用后**不自动关 Tab**，页内显示"Not available"（注册表没有"已加载"信号，自动关会误伤）。插件页 `when` 未过滤。
+
 ### T5.1 契约
 
 **文件：** `shared/app-plugins/contributions.ts`、`shared/app-plugins/manifest-validator.ts`（+ 测试）、`schemas/app-plugin-v2.json`、`packages/plugin-api/src/types.ts`、`docs/plugin-api/`

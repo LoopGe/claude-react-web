@@ -51,6 +51,7 @@ import { snapshotDiffResource, subagentResource, taskResource } from '../../shar
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { closeSidePage, useDockPageShown, usePageSlot, type ChatOwnedPage } from '../side-panel/page-slots'
 import { GitPage } from '../side-panel/GitPage'
+import { PluginSidePages } from '../side-panel/PluginSidePages'
 import { ResourcePaneContext } from '../resources/context'
 import { openMentionResource } from '../utils/mention-resource'
 import { PinnedUserMessageHeader } from './PinnedUserMessageHeader'
@@ -3124,6 +3125,17 @@ export const Chat = memo(function Chat({
           </PluginSurfaceBoundary>
         </GitPage>,
         gitSlot,
+      )}
+
+      {/* Docked plugin pages: every enabled plugin's `session.side` panel
+          whose page tab is open, portaled into its dock slot. */}
+      {dockSlotsEnabled && (
+        <PluginSidePages
+          sessionId={session.id}
+          cwd={session.cwd}
+          services={pluginPanelServices}
+          enabled={dockSlotsEnabled}
+        />
       )}
 
       {/* Worktree-changes overlay — the agent-isolated worktree diff view.

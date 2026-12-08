@@ -30,7 +30,8 @@ import { ResourcePaneContext, useOptionalOpenResource } from '../resources/conte
 import { closeSidePage, usePageSlot } from '../side-panel/page-slots'
 import { SidePanelToggle } from '../side-panel/SidePanelToggle'
 import { createPortal } from 'react-dom'
-import { pageResource } from '../../shared/resource-address'
+import { pageResource, pluginPageResource } from '../../shared/resource-address'
+import { useIsSidePanelLocation } from '../side-panel/plugin-pages'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { usePermissionChannel } from '../hooks/usePermissionChannel'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -389,11 +390,18 @@ export const ChatPanel = memo(function ChatPanel({
   const closeDockedSideChat = useCallback(() => {
     if (resourcePane) closeSidePage(resourcePane.store, session.id, 'side-chat')
   }, [resourcePane, session.id])
+  const isSidePanelLocation = useIsSidePanelLocation()
   const openPluginPanel = useCallback(
     (pluginId: string, panelId: string) => {
-      // Wide viewports: the Git workbench is the side panel's Git page.
+      // Wide viewports: the Git workbench is the side panel's Git page, and
+      // any `session.side` panel opens as its side-panel page. Narrow
+      // viewports (no side panel) fall back to the overlay below.
       if (sidePanelDocked && openResource && pluginId === GIT_PANEL_PLUGIN_ID && panelId === GIT_PANEL_PANEL_ID) {
         openResource(session.id, pageResource('git'))
+        return
+      }
+      if (sidePanelDocked && openResource && isSidePanelLocation(pluginId, panelId)) {
+        openResource(session.id, pluginPageResource(pluginId, panelId))
         return
       }
       onCloseSettings()
@@ -403,7 +411,7 @@ export const ChatPanel = memo(function ChatPanel({
       onCloseWorktree()
       setPluginPanel({ pluginId, panelId })
     },
-    [sidePanelDocked, openResource, session.id, onCloseSettings, onCloseTasksPanel, onCloseSearch, onCloseTerminal, onCloseWorktree],
+    [sidePanelDocked, openResource, isSidePanelLocation, session.id, onCloseSettings, onCloseTasksPanel, onCloseSearch, onCloseTerminal, onCloseWorktree],
   )
   // If the selected plugin is disabled or its bundle crashes while its panel
   // is open, drop the surface instead of leaving an empty host overlay.

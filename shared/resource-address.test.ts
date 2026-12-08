@@ -11,6 +11,8 @@ import {
   parseDiffResource,
   parseFileResource,
   parsePageResource,
+  parsePluginPageResource,
+  pluginPageResource,
   parseResourceAddress,
   parseSnapshotDiffResource,
   parseSubagentResource,
@@ -290,5 +292,19 @@ describe('page addresses', () => {
     expect(parsePageResource('crw-resource://page/nope')).toBeNull()
     expect(parsePageResource('crw-resource://page/overview/extra')).toBeNull()
     expect(parsePageResource('crw-resource://task/s/t')).toBeNull()
+  })
+})
+
+describe('plugin side-panel page addresses', () => {
+  it('round-trips plugin and panel ids (dotted plugin ids included)', () => {
+    const address = pluginPageResource('git-panel.claude-react-web', 'git')
+    expect(address).toBe('crw-resource://plugin/git-panel.claude-react-web/git')
+    expect(parsePluginPageResource(address)).toEqual({ pluginId: 'git-panel.claude-react-web', panelId: 'git' })
+  })
+
+  it('rejects other protocols and wrong segment counts', () => {
+    expect(parsePluginPageResource(pageResource('overview'))).toBeNull()
+    expect(parsePluginPageResource('crw-resource://plugin/only-one')).toBeNull()
+    expect(parsePluginPageResource('crw-resource://plugin/a/b/c')).toBeNull()
   })
 })

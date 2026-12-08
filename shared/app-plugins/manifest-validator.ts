@@ -80,7 +80,7 @@ const CONTEXT_MENU_LOCATIONS = new Set([
 const ACTION_LOCATIONS = new Set(['chat.header', 'chat.composer', 'sidebar.footer'])
 const WIDGET_LOCATIONS = new Set(['global.bottomLeft'])
 const WIDGET_KINDS = new Set(['stat-grid'])
-const PANEL_LOCATIONS = new Set(['chat.overlay'])
+const PANEL_LOCATIONS = new Set(['chat.overlay', 'session.side'])
 const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'transcriptImporters', 'memorySources', 'settingsPages'] as const
 /** V2 points that run server-side only; they do not need a client module. */
 const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['transcriptImporters', 'memorySources'])
@@ -544,6 +544,19 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     if (panel.location != null && !PANEL_LOCATIONS.has(panel.location)) {
       diagnostics.push(`panel '${panel.id}' has unknown location '${panel.location}'`)
       continue
+    }
+    if (panel.width != null) {
+      const okWidth =
+        panel.width === 'narrow' ||
+        (typeof panel.width === 'number' && Number.isFinite(panel.width) && panel.width > 0)
+      if (!okWidth) {
+        diagnostics.push(`panel '${panel.id}' width must be a positive number or 'narrow'`)
+        continue
+      }
+      if (panel.location !== 'session.side') {
+        diagnostics.push(`panel '${panel.id}' width applies only to location 'session.side'`)
+        continue
+      }
     }
     if (!checkWhen(panel.when, `panel '${panel.id}'`)) continue
     seenPanelIds.add(panel.id)

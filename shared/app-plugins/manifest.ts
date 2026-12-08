@@ -22,7 +22,7 @@ export const SUPPORTED_MANIFEST_VERSIONS = [2] as const
 /** Host-side plugin API version. The published SDK cannot import host
  *  internals, so `packages/plugin-api` duplicates this value as
  *  `PLUGIN_API_VERSION`; `manifest.test.ts` pins the two equal. */
-export const HOST_PLUGIN_API_VERSION = '2.1.0'
+export const HOST_PLUGIN_API_VERSION = '2.2.0'
 
 export interface PluginManifestEngines {
   /** SemVer range against the host's package version. Required. */

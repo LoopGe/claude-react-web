@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type { SessionInfo } from '../types'
-import { pageResource, parseFileResource, parsePageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
+import { pageResource, parseFileResource, parsePageResource, parsePluginPageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
 import { useResourcePaneStore } from '../resources/context'
 import { OpenInSystemBrowserButton, ResourceBody, TabGlyph } from '../resources/ResourceModal'
 import { isHtmlFilePath } from '../../shared/open-path'
@@ -23,7 +23,10 @@ import { IconDownload, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconX } fro
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { OverviewPage } from './OverviewPage'
 import { FilesPage } from './FilesPage'
-import { isChatOwnedPage, registerPageSlot, setShownDockPage, type ChatOwnedPage } from './page-slots'
+import { isChatOwnedPage, pluginSlotKey, registerPageSlot, setShownDockPage, type DockSlotKey } from './page-slots'
+import { pluginPageIcon, useSidePluginPages, type SidePluginPage } from './plugin-pages'
+import { useLocalizedText } from '../i18n/localizedText'
+import type { LocalizedText } from '../../shared/app-plugins/localized-text'
 import { useExitPresence } from '../hooks/useExitPresence'
 import { ADD_MENU_GROUPS, FIXED_PAGES, PAGE_LABELS, REOPEN_TAB_COMBO, pageIcon } from './pages'
 import { RunningBadge } from './RunningBadge'
@@ -36,6 +39,7 @@ import {
   SIDE_PANEL_MAX_WIDTH,
   SIDE_PANEL_MIN_WIDTH,
   fitSidePanelWidth,
+  pluginWidthPx,
   sidePanelWidthGroup,
   type SidePanelWidthGroup,
 } from './useSidePanelLayout'
@@ -71,11 +75,11 @@ export interface SidePanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Stored width of a width group (see useSidePanelLayout). */
-  widthFor: (group: SidePanelWidthGroup) => number
+  widthFor: (group: SidePanelWidthGroup, pluginDefault?: number) => number
   resizing: boolean
   onResizeStart: (e: React.MouseEvent, group: SidePanelWidthGroup, drawnWidth: number) => void
   onResizeKeyDown: (e: React.KeyboardEvent, group: SidePanelWidthGroup, drawnWidth: number) => void
-  onResizeReset: (group: SidePanelWidthGroup) => void
+  onResizeReset: (group: SidePanelWidthGroup, pluginDefault?: number) => void
 }
 
 export function SidePanel(props: SidePanelProps) {
@@ -116,8 +120,11 @@ export function SidePanel(props: SidePanelProps) {
   // DRAWN width and writes to the active group only.
   const activeTab = state ? (state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0]) : undefined
   const group = sidePanelWidthGroup(activeTab)
+  // A plugin page's default width comes from its manifest `width`.
+  const pluginPages = useSidePluginPages()
+  const pluginDefault = pluginWidthPx(pluginPages.find((p) => p.slotKey === group)?.width)
   const rowWidth = useDockedRowWidth(asideEl)
-  const width = fitSidePanelWidth(props.widthFor(group), rowWidth)
+  const width = fitSidePanelWidth(props.widthFor(group, pluginDefault), rowWidth)
 
   return (
     <>
@@ -145,7 +152,7 @@ export function SidePanel(props: SidePanelProps) {
             tabIndex={0}
             onMouseDown={(e) => props.onResizeStart(e, group, width)}
             onKeyDown={(e) => props.onResizeKeyDown(e, group, width)}
-            onDoubleClick={() => props.onResizeReset(group)}
+            onDoubleClick={() => props.onResizeReset(group, pluginDefault)}
             title="Drag to resize · double-click to reset (this kind of page)"
           />
           {/* Always mounted: the Chat-owned page slots inside must outlive
@@ -158,6 +165,7 @@ export function SidePanel(props: SidePanelProps) {
               activeTabId={state.activeTabId}
               closed={state.closed}
               shown={presence.shouldRender}
+              pluginPages={pluginPages}
             />
           </div>
         </aside>
@@ -166,16 +174,34 @@ export function SidePanel(props: SidePanelProps) {
   )
 }
 
-function tabLabel(tab: ResourceTab, fallback: string): string {
-  const page = parsePageResource(tab.address)
-  return page ? PAGE_LABELS[page] : fallback
+/** How a tab presents: its label and leading icon. Pages use the page table,
+ *  plugin pages their manifest title/icon (the plugin id while the plugin
+ *  is not loaded), resources the address-derived label. */
+function tabView(
+  address: string,
+  fallback: string,
+  pluginByAddress: ReadonlyMap<string, SidePluginPage>,
+  text: (value: LocalizedText) => string | undefined,
+): { label: string; icon: React.ReactNode } {
+  const page = parsePageResource(address)
+  if (page) return { label: PAGE_LABELS[page], icon: pageIcon(page) }
+  const pluginRef = parsePluginPageResource(address)
+  if (pluginRef) {
+    const plugin = pluginByAddress.get(address)
+    return {
+      label: (plugin && text(plugin.title)) || pluginRef.panelId,
+      icon: pluginPageIcon(plugin?.icon),
+    }
+  }
+  return { label: fallback, icon: <TabGlyph address={address} /> }
 }
 
-/** Label + icon for a recently closed entry (a page or a resource). */
-function closedEntryView(entry: ClosedTab, label: string): { label: string; icon: React.ReactNode } {
-  const page = parsePageResource(entry.address)
-  if (page) return { label: PAGE_LABELS[page], icon: pageIcon(page) }
-  return { label, icon: <TabGlyph address={entry.address} /> }
+/** Slot key of a Chat-owned tab (host page or plugin page), else null. */
+function slotKeyOf(address: string): DockSlotKey | null {
+  const page = parsePageResource(address)
+  if (isChatOwnedPage(page)) return page
+  const pluginRef = parsePluginPageResource(address)
+  return pluginRef ? pluginSlotKey(pluginRef.pluginId, pluginRef.panelId) : null
 }
 
 type MenuState =
@@ -188,6 +214,7 @@ function SidePanelTabs({
   activeTabId,
   closed,
   shown,
+  pluginPages,
 }: {
   session: SessionInfo
   tabs: ResourceTab[]
@@ -195,7 +222,14 @@ function SidePanelTabs({
   closed: ClosedTab[]
   /** The panel is on screen (false while hidden or after its exit). */
   shown: boolean
+  /** Enabled plugins' `session.side` panels (the `+` menu's plugin group). */
+  pluginPages: SidePluginPage[]
 }) {
+  const text = useLocalizedText()
+  const pluginByAddress = useMemo(
+    () => new Map(pluginPages.map((p) => [p.address, p] as const)),
+    [pluginPages],
+  )
   const [menu, setMenu] = useState<MenuState | null>(null)
   const addRef = useRef<HTMLButtonElement>(null)
   const runningCount = useRunningCount(session.id)
@@ -230,19 +264,21 @@ function SidePanelTabs({
   }
 
   const activeAddress = active?.address
-  const shownPage = shown && activeAddress ? parsePageResource(activeAddress) : null
-  const shownSlot = isChatOwnedPage(shownPage) ? shownPage : null
+  const activeSlot = activeAddress ? slotKeyOf(activeAddress) : null
+  const shownSlot = shown ? activeSlot : null
   useEffect(() => {
     setShownDockPage(shownSlot)
   }, [shownSlot])
   useEffect(() => () => setShownDockPage(null), [])
 
-  // One slot per open Chat-owned page tab, in strip order.
-  const slotPages = useMemo(() => {
-    const out: ChatOwnedPage[] = []
+  // One slot per open Chat-owned tab (host pages and plugin pages), in strip
+  // order. A plugin page whose plugin is not loaded keeps an empty slot,
+  // which says "Not available" until the plugin comes back or the tab closes.
+  const slotKeys = useMemo(() => {
+    const out: DockSlotKey[] = []
     for (const tab of tabs) {
-      const p = parsePageResource(tab.address)
-      if (isChatOwnedPage(p) && !out.includes(p)) out.push(p)
+      const key = slotKeyOf(tab.address)
+      if (key && !out.includes(key)) out.push(key)
     }
     return out
   }, [tabs])
@@ -272,12 +308,24 @@ function SidePanelTabs({
         })
       }
     }
+    if (pluginPages.length > 0) {
+      items.push({ label: '' })
+      for (const p of pluginPages) {
+        items.push({
+          label: text(p.title) || p.panelId,
+          icon: pluginPageIcon(p.icon),
+          onClick: () => {
+            store.open(session.id, p.address)
+          },
+        })
+      }
+    }
     const recent = closed.slice(0, ADD_MENU_CLOSED)
     if (recent.length > 0) {
       items.push({ label: '' })
       items.push({ label: 'Recently closed', disabled: true })
       recent.forEach((entry, i) => {
-        const view = closedEntryView(entry, closedLabels[i])
+        const view = tabView(entry.address, closedLabels[i], pluginByAddress, text)
         items.push({ label: view.label, icon: view.icon, onClick: () => reopen(i) })
       })
     }
@@ -340,8 +388,8 @@ function SidePanelTabs({
           const selected = tab.id === active.id
           const tabPage = parsePageResource(tab.address)
           const pinned = Boolean(tab.pinned)
-          const label = tabLabel(tab, labels[index])
-          const glyph = tabPage ? pageIcon(tabPage) : <TabGlyph address={tab.address} />
+          const { label, icon: glyph } = tabView(tab.address, labels[index], pluginByAddress, text)
+          const named = tabPage !== null || tab.kind === 'plugin'
           return (
             <div
               key={tab.id}
@@ -359,7 +407,7 @@ function SidePanelTabs({
                 tabIndex={selected ? 0 : -1}
                 data-side-tab={tab.id}
                 className="side-tab-label"
-                title={tabPage ? label : resourceDescription(tab.address)}
+                title={named ? label : resourceDescription(tab.address)}
                 onClick={() => store.focus(session.id, tab.id)}
               >
                 {glyph}
@@ -423,10 +471,10 @@ function SidePanelTabs({
       <div id={panelId} role="tabpanel" aria-labelledby={tabIdOf(active.id)} className="side-body">
         {/* The shown session's Chat portals its own panels into these. Every
             open page keeps its slot; only the active one is visible. */}
-        {slotPages.map((p) => (
-          <PageSlot key={p} page={p} hidden={p !== page} />
+        {slotKeys.map((key) => (
+          <PageSlot key={key} slot={key} hidden={key !== activeSlot} />
         ))}
-        {!shown || isChatOwnedPage(page) ? null : page === 'overview' ? (
+        {!shown || activeSlot !== null ? null : page === 'overview' ? (
           <OverviewPage session={session} />
         ) : page === 'files' ? (
           <FilesPage session={session} />
@@ -468,8 +516,8 @@ function BrowserAction({ path }: { path: string }) {
 /** Empty mount point a Chat-owned page portals into (see page-slots.ts).
  *  The ref callback is stable per page so a re-render does not
  *  unregister/re-register the slot. */
-function PageSlot({ page, hidden }: { page: ChatOwnedPage; hidden: boolean }) {
-  const ref = useCallback((el: HTMLDivElement | null) => registerPageSlot(page, el), [page])
-  return <div className="side-page-slot" data-side-page={page} hidden={hidden} ref={ref} />
+function PageSlot({ slot, hidden }: { slot: DockSlotKey; hidden: boolean }) {
+  const ref = useCallback((el: HTMLDivElement | null) => registerPageSlot(slot, el), [slot])
+  return <div className="side-page-slot" data-side-page={slot} hidden={hidden} ref={ref} />
 }
 

@@ -316,6 +316,21 @@ export function parsePageResource(address: string): SidePanelPage | null {
   return (SIDE_PANEL_PAGES as readonly string[]).includes(page) ? (page as SidePanelPage) : null
 }
 
+/** A plugin's `session.side` panel as a side-panel page:
+ *  `crw-resource://plugin/<pluginId>/<panelId>` (the panel id is the
+ *  plugin-local one from the manifest). One tab per panel per session. */
+export function pluginPageResource(pluginId: string, panelId: string): string {
+  return buildResourceAddress('plugin', [pluginId, panelId])
+}
+
+export function parsePluginPageResource(address: string): { pluginId: string; panelId: string } | null {
+  const parsed = parseResourceAddress(address)
+  if (!parsed || parsed.protocol !== 'plugin' || parsed.segments.length !== 2) return null
+  const [pluginId, panelId] = parsed.segments
+  if (!pluginId || !panelId) return null
+  return { pluginId, panelId }
+}
+
 /** Display title derived from the address (never persisted, so it cannot drift
  *  from the identity). `file` → decoded basename; `diff` → basename + basis
  *  (same path with different bases must produce different chips);

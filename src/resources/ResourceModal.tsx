@@ -91,8 +91,10 @@ function ResourceModalHost({
   // Side-panel pages (overview, …) share the per-session store but only the
   // dock can render them; the modal shows resource tabs alone.
   const state = useMemo<ResourcePaneState>(() => {
-    if (!storeState.tabs.some((tab) => tab.kind === 'page')) return storeState
-    return { ...storeState, tabs: storeState.tabs.filter((tab) => tab.kind !== 'page') }
+    // Plugin side pages are dock-only too (narrow viewports use the overlay).
+    const dockOnly = (kind: string) => kind === 'page' || kind === 'plugin'
+    if (!storeState.tabs.some((tab) => dockOnly(tab.kind))) return storeState
+    return { ...storeState, tabs: storeState.tabs.filter((tab) => !dockOnly(tab.kind)) }
   }, [storeState])
 
   const open = visible && state.expanded

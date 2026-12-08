@@ -3,7 +3,8 @@
 // active — lives in the resource pane store (`crw.resource-pane.v1.<sessionId>`).
 
 import { useCallback, useRef } from 'react'
-import { parsePageResource } from '../../shared/resource-address'
+import { parsePageResource, parsePluginPageResource } from '../../shared/resource-address'
+import { pluginSlotKey, type PluginSlotKey } from './page-slots'
 import { useLocalStorage } from '../hooks/useLocalStorage'
 import { useDragResize } from '../hooks/useDragResize'
 import { clamp } from '../utils/clamp'
@@ -31,9 +32,12 @@ export const SIDE_PANEL_WIDTHS_KEY = 'crw.side-panel.widths'
 /** The conversation keeps at least this much room beside a docked panel. */
 export const CHAT_MIN_WIDTH = 400
 
-export type SidePanelWidthGroup = 'default' | 'preview' | 'git' | 'files' | 'settings' | 'terminal'
+type BuiltinWidthGroup = 'default' | 'preview' | 'git' | 'files' | 'settings' | 'terminal'
+/** Built-in groups, plus one group per plugin side page (keyed like its
+ *  slot) whose default comes from the manifest's `width`. */
+export type SidePanelWidthGroup = BuiltinWidthGroup | PluginSlotKey
 
-const GROUP_DEFAULT_WIDTH: Record<SidePanelWidthGroup, number> = {
+const GROUP_DEFAULT_WIDTH: Record<BuiltinWidthGroup, number> = {
   default: SIDE_PANEL_DEFAULT_WIDTH,
   preview: 560,
   git: 480,
@@ -42,8 +46,17 @@ const GROUP_DEFAULT_WIDTH: Record<SidePanelWidthGroup, number> = {
   terminal: 520,
 }
 
-export function defaultWidthFor(group: SidePanelWidthGroup): number {
-  return GROUP_DEFAULT_WIDTH[group]
+/** A group's default width. Plugin groups use `pluginDefault` (from the
+ *  manifest), else the `default` group's default. */
+export function defaultWidthFor(group: SidePanelWidthGroup, pluginDefault?: number): number {
+  if (group in GROUP_DEFAULT_WIDTH) return GROUP_DEFAULT_WIDTH[group as BuiltinWidthGroup]
+  return pluginDefault ?? SIDE_PANEL_DEFAULT_WIDTH
+}
+
+/** A plugin manifest `width` as pixels (`narrow` = the panel minimum). */
+export function pluginWidthPx(width: number | 'narrow' | undefined): number | undefined {
+  if (width === 'narrow') return SIDE_PANEL_MIN_WIDTH
+  return typeof width === 'number' ? clampSidePanelWidth(width) : undefined
 }
 
 /** Resource kinds that render a document preview. */
@@ -53,6 +66,10 @@ const PREVIEW_KINDS = new Set(['file', 'diff', 'snapshot-diff', 'upload'])
 export function sidePanelWidthGroup(tab: { kind: string; address: string } | undefined): SidePanelWidthGroup {
   if (!tab) return 'default'
   if (PREVIEW_KINDS.has(tab.kind)) return 'preview'
+  if (tab.kind === 'plugin') {
+    const ref = parsePluginPageResource(tab.address)
+    return ref ? pluginSlotKey(ref.pluginId, ref.panelId) : 'default'
+  }
   if (tab.kind !== 'page') return 'default'
   const page = parsePageResource(tab.address)
   if (page === 'git' || page === 'files' || page === 'settings' || page === 'terminal') return page
@@ -82,8 +99,10 @@ export function useSidePanelLayout() {
   )
 
   const widthFor = useCallback(
-    (group: SidePanelWidthGroup): number =>
-      clampSidePanelWidth(group === 'default' ? rawDefaultWidth : (rawWidths[group] ?? GROUP_DEFAULT_WIDTH[group])),
+    (group: SidePanelWidthGroup, pluginDefault?: number): number =>
+      clampSidePanelWidth(
+        group === 'default' ? rawDefaultWidth : (rawWidths[group] ?? defaultWidthFor(group, pluginDefault)),
+      ),
     [rawDefaultWidth, rawWidths],
   )
   const setWidthFor = useCallback(
@@ -125,7 +144,7 @@ export function useSidePanelLayout() {
   )
 
   const resetWidth = useCallback(
-    (group: SidePanelWidthGroup) => setWidthFor(group, GROUP_DEFAULT_WIDTH[group]),
+    (group: SidePanelWidthGroup, pluginDefault?: number) => setWidthFor(group, defaultWidthFor(group, pluginDefault)),
     [setWidthFor],
   )
 
