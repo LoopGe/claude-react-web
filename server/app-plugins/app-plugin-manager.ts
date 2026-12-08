@@ -48,12 +48,15 @@ const log = createLogger('app-plugins')
  *  later release still gets its first pass on an existing install. */
 const DEFAULT_INSTALLED_BUNDLED = [
   { id: 'claude-adoption.claude-react-web', pluginName: 'claude-adoption' },
-  { id: 'git-panel.claude-react-web', pluginName: 'git-panel' },
   { id: 'claude-memory.claude-react-web', pluginName: 'claude-memory' },
 ] as const
 const DEFAULTS_MARKER = 'default-installed.json'
 /** A marker written before the marker tracked ids covered exactly these. */
-const LEGACY_MARKER_IDS = ['claude-adoption.claude-react-web', 'git-panel.claude-react-web'] as const
+const LEGACY_MARKER_IDS = ['claude-adoption.claude-react-web'] as const
+/** Bundled plugins removed from the app. Their installed record points at
+ *  the shipped directory, which no longer exists, so it is dropped on boot
+ *  instead of surfacing as a corrupted entry in the Plugin Center. */
+const RETIRED_BUNDLED_PLUGIN_IDS = new Set(['git-panel.claude-react-web'])
 
 export interface AppPluginManagerOptions {
   store: AppPluginStore
@@ -236,6 +239,14 @@ export class AppPluginManager implements AppPluginBroadcaster {
     const records = await this.store.load()
     let dirty = false
     for (const record of records) {
+      // A bundled plugin the app no longer ships: drop the record rather
+      // than revalidating a source directory that is gone.
+      if (RETIRED_BUNDLED_PLUGIN_IDS.has(record.id)) {
+        this.store.remove(record.id)
+        dirty = true
+        log.info(`retired removed bundled plugin ${record.id}`)
+        continue
+      }
       // No subprocess survives a restart: clamp ephemeral persisted states
       // (live-process states + crashed) back to `inactive`; the full
       // rationale — and why `quarantined` is excluded — lives on

@@ -4,6 +4,12 @@ Status: implemented
 
 ## Problem
 
+Updated 2026-12-08: the git-panel plugin itself was removed in favour of the
+built-in Git page — see
+[built-in Git page](2026-12-08-builtin-git-page.md). The published
+`@claude-react-web/plugin-client` package and the single tool-server registry
+remain.
+
 Phase H of the Git/plugin work left three loose ends recorded in the
 [Git capability spec](../../../../docs/superpowers/specs/2026-12-02-git-capability-tool-provider-design.md):
 

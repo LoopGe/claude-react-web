@@ -7,8 +7,8 @@ that needs Git. It wraps the canonical session routes:
 GET/POST /api/sessions/:id/git/*
 ```
 
-Those are the same routes the bundled `git-panel` uses, so a plugin and the
-host share validation, permissions, confirmation policy, and the per-repo
+Those are the same routes the host's built-in Git page uses, so a plugin and
+the host share validation, permissions, confirmation policy, and the per-repo
 write queue.
 
 ## Create

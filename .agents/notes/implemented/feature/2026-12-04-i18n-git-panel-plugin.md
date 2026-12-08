@@ -4,6 +4,10 @@ Status: implemented
 
 ## Problem
 
+Superseded 2026-12-08: the plugin was removed and the React workbench returned
+as host code — see [built-in Git page](../architecture/2026-12-08-builtin-git-page.md).
+The `git` dictionary it established remains the source of the panel's copy.
+
 The Git surface is no longer a core React component: `GitPanel.tsx`,
 `GitFileRow.tsx`, `GitCommitRows.tsx` and the Git chip were removed by the
 plugin extraction, and the workbench now lives in

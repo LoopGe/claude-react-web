@@ -90,8 +90,8 @@ no-op unsubscribe when the host has no live channel. See
 ## Shared scope
 
 - React / ReactDOM are provided by the host. Do not bundle them.
-- The plugin may use native DOM, as `plugins/git-panel` does, or React
-  components rendered into `mount.element`.
+- The plugin may use native DOM or React components rendered into
+  `mount.element`.
 - CSS must use the host theme variables (`--bg`, `--fg`, `--border`, …). The
   host does not sandbox styles; a plugin that hardcodes colors will break in
   the other theme.
@@ -108,7 +108,7 @@ no-op unsubscribe when the host has no live channel. See
   5. The plugin's panels are unregistered.
 
   Step 5 is the loader's OWN final unregister. When `activate()` returns the
-  panel disposer (the `plugins/git-panel` pattern), that returned hook runs at
+  panel disposer (a common pattern), that returned hook runs at
   step 2 — before the module `deactivate()` and before the effect cleanups —
   so the panel is already gone while effects are disposed. Do not rely on your
   panel being mounted during effect cleanup when your returned hook
@@ -161,7 +161,7 @@ replaced by a second implementation.
 
 ## Reference
 
-`plugins/git-panel/src/client.ts` — a fully self-contained panel with no
-React import, all reads/writes through `/api/sessions/:id/git/*`. It predates
-`@claude-react-web/plugin-client` and still carries its own HTTP wrapper; the
-package documents the shape a newer client bundle should import.
+- [git-client.md](git-client.md) — the typed `@claude-react-web/plugin-client`
+  wrapper for `/api/sessions/:id/git/*`.
+- [testing.md](testing.md) — the testkit's `createTestPluginContext()`.
+- [effects.md](effects.md) — activation-scoped `effect` / `signal` teardown.

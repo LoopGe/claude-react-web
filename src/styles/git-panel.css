@@ -804,6 +804,15 @@
   outline: none;
   border-color: var(--accent);
 }
+/* Worktree create form: two inputs + the create button in a narrow dock,
+   with the target/hint line on its own full-width row. */
+.git-worktree-form {
+  flex-wrap: wrap;
+}
+.git-worktree-form .git-panel-section-empty {
+  flex-basis: 100%;
+  padding: 0;
+}
 
 /* Branch rows — clickable buttons that look like list items. The
    current branch is non-clickable and visually marked. */

@@ -5,16 +5,11 @@
 // `crw-resource://plugin/<pluginId>/<panelId>`, listed in the `+` menu's
 // plugin group. The visible Chat portals the plugin's surface (PluginPanelHost)
 // into the page's slot, exactly like the host's own Chat-owned pages.
-//
-// The bundled git-panel's panel is the exception: the host's own Git page
-// (`page/git`) already hosts it, wrapped with the host-only Worktree segment,
-// so it is not listed again as a plugin page.
 
 import { useMemo, type ReactNode } from 'react'
 import type { LocalizedText } from '../../shared/app-plugins/localized-text'
 import { pluginPageResource } from '../../shared/resource-address'
 import { useAllContributions } from '../app-plugins/usePluginRegistry'
-import { GIT_PANEL_PANEL_ID, GIT_PANEL_PLUGIN_ID } from '../app-plugins/gitPanelPlugin'
 import { IconGitBranch, IconLayers } from '../components/icons/ToolIcons'
 import { pluginSlotKey, type PluginSlotKey } from './page-slots'
 
@@ -28,13 +23,7 @@ export interface SidePluginPage {
   slotKey: PluginSlotKey
 }
 
-/** The host renders this plugin panel on its own Git page. */
-export function isHostHostedPanel(pluginId: string, panelId: string): boolean {
-  return pluginId === GIT_PANEL_PLUGIN_ID && panelId === GIT_PANEL_PANEL_ID
-}
-
-/** Every enabled plugin's `session.side` panel, in manifest order, minus the
- *  one the host's Git page hosts. */
+/** Every enabled plugin's `session.side` panel, in manifest order. */
 export function useSidePluginPages(): SidePluginPage[] {
   const all = useAllContributions()
   return useMemo(() => {
@@ -47,7 +36,6 @@ export function useSidePluginPages(): SidePluginPage[] {
         // the page address use the local id.
         const prefix = `${c.pluginId}.`
         const panelId = panel.id.startsWith(prefix) ? panel.id.slice(prefix.length) : panel.id
-        if (isHostHostedPanel(c.pluginId, panelId)) continue
         out.push({
           pluginId: c.pluginId,
           panelId,

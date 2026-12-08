@@ -1,7 +1,8 @@
 // Side-panel Git page body (portaled by the visible Chat). The repository
-// workbench is the git-panel plugin surface; when the agent is working in an
-// isolated worktree (EnterWorktree, not yet exited) a second segment shows
-// that worktree's own changes — the WorktreeChanges view, docked.
+// workbench is the built-in GitPanel over the native Git routes; when the
+// agent is working in an isolated worktree (EnterWorktree, not yet exited) a
+// second segment shows that worktree's own changes — the WorktreeChanges
+// view, docked.
 
 import { useState, type ReactNode } from 'react'
 import { WorktreeChanges } from '../components/WorktreeChanges'
@@ -23,7 +24,7 @@ export function GitPage({
   sessionId: string
   /** The active agent worktree, or null when there is none. */
   worktree: DockedWorktreeView | null
-  /** The repository workbench (plugin host). */
+  /** The repository workbench (the built-in GitPanel). */
   children: ReactNode
 }) {
   const [segment, setSegment] = useState<Segment>('repo')

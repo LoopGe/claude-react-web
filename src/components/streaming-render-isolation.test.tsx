@@ -170,6 +170,7 @@ const callsFor = (sub: string) =>
 const noop = () => {}
 const globalPrefs = { ...DEFAULT_GLOBAL_PREFS, autoRecap: false }
 const snippets = { snippets: [], add: noop, update: noop, remove: noop, reorder: noop } as never
+const gitStatusStub = { data: null, loading: false, error: null, refresh: noop } as never
 
 afterEach(async () => {
   await sessionStoreRegistry.clear()
@@ -192,6 +193,7 @@ describe('live-turn streaming re-renders only the leaves', () => {
         <Profiler id="chat" onRender={() => { commits.n++ }}>
           <Chat
             session={session}
+            gitStatus={gitStatusStub}
             globalPrefs={globalPrefs}
             snippets={snippets}
             onOpenSnippetsManager={noop}
@@ -398,6 +400,7 @@ describe('live-turn streaming re-renders only the leaves', () => {
       <ToastProvider>
         <Chat
           session={session}
+          gitStatus={gitStatusStub}
           globalPrefs={globalPrefs}
           snippets={snippets}
           onOpenSnippetsManager={noop}
@@ -439,6 +442,7 @@ describe('live-turn streaming re-renders only the leaves', () => {
       <ToastProvider>
         <Chat
           session={session}
+          gitStatus={gitStatusStub}
           globalPrefs={globalPrefs}
           snippets={snippets}
           onOpenSnippetsManager={noop}

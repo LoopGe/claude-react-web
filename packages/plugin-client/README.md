@@ -3,8 +3,7 @@
 Typed, **session-scoped** Git client for a Claude React Web App Plugin client
 half (manifest v2, `runtime.client`).
 
-It wraps the same canonical HTTP routes the host and the bundled `git-panel`
-plugin use:
+It wraps the same canonical HTTP routes the host's built-in Git page uses:
 
 ```text
 GET/POST /api/sessions/:id/git/*

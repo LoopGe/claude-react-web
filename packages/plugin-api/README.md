@@ -82,5 +82,5 @@ host's shared scope; a client bundle must not ship its own React. Panels are
 declared in `contributes.panels` and registered through
 `hostApi.registerPanel(localId, { element, dispose })`.
 
-See `plugins/git-panel` for a complete client-only plugin and
-[`docs/plugin-api`](../../docs/plugin-api) for the authoring guide.
+See [`docs/plugin-api`](../../docs/plugin-api) for the authoring guide,
+including the client UI, testing and effects contracts.

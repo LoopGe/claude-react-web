@@ -114,8 +114,13 @@ export const zh = {
   'confirm.dropStashPlugin': '丢弃 {ref}？这会删除该贮藏条目。',
   'confirm.abortState': '中止 {state}？',
   'confirm.forcePush': '强制推送？这可能会覆盖远程历史。',
+  'confirm.forcePush.title': '强制推送？',
   'confirm.pruneWorktrees': '清理过期的工作树记录？',
+  'confirm.pruneWorktrees.title': '清理失效的工作树记录？',
+  'confirm.pruneWorktrees.label': '清理',
   'confirm.removeWorktree': '移除工作树 {path}？',
+  'confirm.removeWorktree.title': '移除工作树？',
+  'confirm.removeWorktree.label': '移除工作树',
   'confirm.dropStash.title': '丢弃此贮藏？',
   'confirm.dropStash.remove': '永久移除',
   'confirm.cannotUndoShort': '此操作无法撤销。',
@@ -217,4 +222,11 @@ export const zh = {
   'notify.prunedWorktrees': '已清理过期工作树',
   'notify.removedWorktree': '已移除工作树',
   'notify.createdWorktree': '已创建工作树 {name}',
+
+  'panel.aria': 'Git',
+
+  'worktree.namePlaceholder': '工作树名称',
+  'worktree.branchPlaceholder': '分支名',
+  'worktree.createHint': '在会话目录旁创建同级的 worktree，并新建一个分支。',
+  'worktree.target': '路径 {path} · 基线 {baseRef}',
 } satisfies Record<GitKey, string>

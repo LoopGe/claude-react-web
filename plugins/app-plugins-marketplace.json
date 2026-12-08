@@ -36,12 +36,6 @@
       "dir": "claude-memory",
       "description": "Load Claude CLI memory files (CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md and the user CLAUDE.md) into native sessions. Read-only.",
       "version": "1.0.0"
-    },
-    {
-      "name": "git-panel",
-      "dir": "git-panel",
-      "description": "Session-scoped Git workbench as a client-only plugin. Shares the core GitGateway HTTP API and works independently of git-tools.",
-      "version": "0.1.0"
     }
   ]
 }

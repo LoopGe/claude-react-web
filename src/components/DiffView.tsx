@@ -1,6 +1,7 @@
-// Shared unified-diff renderer for the git-panel row diffs. Splits the raw
+// Shared unified-diff renderer for the Git page's row diffs. Splits the raw
 // `git diff` text into rows (gutter line-number + +/- sign + content) so the
-// add/del/hunk/meta styling in git-panel.css applies — the plain raw text
+// add/del/hunk/meta styling in git-panel.css applies (the stylesheet now
+// belongs to the built-in page) — the plain raw text
 // would otherwise render monochrome. Used by the Worktree-changes overlay and
 // the diff resource bodies so every diff body reads identically.
 //

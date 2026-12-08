@@ -51,6 +51,7 @@ import { snapshotDiffResource, subagentResource, taskResource } from '../../shar
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { closeSidePage, useDockPageShown, usePageSlot, type ChatOwnedPage } from '../side-panel/page-slots'
 import { GitPage } from '../side-panel/GitPage'
+import { GitPanel } from './GitPanel'
 import { PluginSidePages } from '../side-panel/PluginSidePages'
 import { ResourcePaneContext } from '../resources/context'
 import { openMentionResource } from '../utils/mention-resource'
@@ -59,6 +60,7 @@ import { SessionSearchPreview } from './SessionSearchPreview'
 import { PinnedMessageStore } from '../utils/pinned-message-store'
 import { mergeOutlineRows, type LoadedUserRow, type PinnedMessageRow } from '../utils/outline-merge'
 import { api } from '../hooks/useApi'
+import type { UseGitStatusReturn } from '../hooks/useGitStatus'
 import { useLocalizedText } from '../i18n/localizedText'
 import type { LocalizedText } from '../../shared/app-plugins/localized-text'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
@@ -131,7 +133,7 @@ import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
 import { ErrorBoundary } from './ErrorBoundary'
 import { PluginPanelHost } from '../app-plugins/PluginPanelHost'
-import { GIT_PANEL_PANEL_ID, GIT_PANEL_PLUGIN_ID } from '../app-plugins/gitPanelPlugin'
+
 import { usePluginPanelServices } from '../app-plugins/usePluginPanelServices'
 import { PluginSurfaceBoundary } from '../app-plugins/PluginSurfaceBoundary'
 import { useSessionCatalog } from '../hooks/useSessionCatalog'
@@ -348,6 +350,9 @@ interface Props {
     baseRef: string
     displayName: string
   } | null
+  /** The session's Git status probe, owned by ChatPanel. The docked Git
+   *  page renders straight from it (and from its WS sink). */
+  gitStatus: UseGitStatusReturn
   /** When true, render the Tasks overlay (background-task list) on top of
    *  this chat panel. Data comes from the session store's `tasks` mirror —
    *  TasksPanel subscribes itself, no prop drilling of the list. */
@@ -519,7 +524,7 @@ export const Chat = memo(function Chat({
   clearing: clearingProp,
   settingsOpen, onCloseSettings,
   pluginPanel, onClosePluginPanel,
-  worktreeOpen, onCloseWorktree, worktreeView,
+  worktreeOpen, onCloseWorktree, worktreeView, gitStatus,
   tasksPanelOpen, onCloseTasksPanel, onOpenTasksPanel,
   recapOpen, onCloseRecap,
   onSessionUpdate, onRequestResumeForPanel, resumeOpen, onResumeIntoPanel, onCloseResume, onOpenSettingsTab, onShowHelp, onClearSession, onHandoffSession, onCancelHandoff, handoffing, settingsTabRequest, messageJumpTarget, searchOpen, onOpenSearch, onCloseSearch, terminalOpen, onCloseTerminal, onOpenTerminal, focused, panelVisible, showEpoch, composerFocusSignal: externalComposerFocusSignal, composerControls, composerShelf, globalPrefs, onRegisterInterrupt, onRegisterRecap, onRegisterBackground, onRegisterTurnActive, onRegisterScrollNav, onInterruptFired, historyOpen, onCloseHistory,
@@ -3107,22 +3112,22 @@ export const Chat = memo(function Chat({
         </Suspense>
       </Overlay>
 
-      {/* Docked Git page: the git-panel plugin's surface, same host and
-          services as its overlay, mounted into the side panel's slot. */}
+      {/* Docked Git page: the built-in workbench, mounted into the side
+          panel's slot. */}
       {gitSlot && createPortal(
         // The Worktree segment appears while the agent works in an isolated
         // worktree — the docked entry to WorktreeChanges.
         <GitPage sessionId={session.id} worktree={worktreeView ?? null}>
-          <PluginSurfaceBoundary pluginId={GIT_PANEL_PLUGIN_ID}>
-            <PluginPanelHost
-              pluginId={GIT_PANEL_PLUGIN_ID}
-              panelId={GIT_PANEL_PANEL_ID}
-              sessionId={session.id}
-              cwd={session.cwd}
-              onClose={() => closeDockedPage('git')}
-              services={pluginPanelServices}
-            />
-          </PluginSurfaceBoundary>
+          <GitPanel
+            sessionId={session.id}
+            cwd={session.cwd}
+            status={gitStatus.data}
+            loading={gitStatus.loading}
+            error={gitStatus.error}
+            onRefresh={gitStatus.refresh}
+            onClose={() => closeDockedPage('git')}
+            docked
+          />
         </GitPage>,
         gitSlot,
       )}

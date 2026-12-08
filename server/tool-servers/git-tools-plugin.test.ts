@@ -117,11 +117,11 @@ describe('bundled git-tools provider', () => {
     expect(commit.input).not.toHaveProperty('confirm')
   })
 
-  it('works with the git-panel client plugin disabled (host exposes no panel surface)', async () => {
-    // Phase F independence: activate() is handed ONLY the tool registry.
-    // There is no panel registry, client runtime, or React surface in this
-    // host, which is exactly the state after the GitPanel app plugin is
-    // disabled or uninstalled. The tools must still register and run.
+  it('works without a Git UI surface', async () => {
+    // Independence: activate() is handed ONLY the tool registry. There is
+    // no panel registry, client runtime, or React surface in this host, so
+    // the git-tools agent surface never depends on the built-in Git page.
+    // The tools must still register and run.
     let tools: PluginToolDefinition[] = []
     await activate({
       tools: {

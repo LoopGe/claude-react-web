@@ -4,14 +4,13 @@
 // caller-side gate (no workspace → no request) and a repo-root guard for
 // pushed snapshots; it is never sent to the server.
 //
-// Two families remain: `useGitStatus` (a **git-snapshot sink** — the server
-// pushes complete `WsGitSnapshot` frames fanned out by repo group; the hook
-// fetches once on mount for ground truth, then applies frames directly with
-// zero refetch, and `refresh()` still hits HTTP) and the diff / range-diff /
-// range-diff-file reads (no WS channel; callers invoke their `refresh()`
-// imperatively when they want a re-fetch). The branches / stashes / log /
-// commit-detail hooks were the core panel's data layer — the git-panel plugin
-// owns that UI and its own client, so they were retired in Phase H.
+// Two families: `useGitStatus` (a **git-snapshot sink** — the server pushes
+// complete `WsGitSnapshot` frames fanned out by repo group; the hook fetches
+// once on mount for ground truth, then applies frames directly with zero
+// refetch, and `refresh()` still hits HTTP) and the read hooks that back the
+// built-in Git page: the diff / range-diff family, the log / commit-detail
+// family, and branches / stashes (also snapshot sinks, fed by the same WS
+// frames).
 //
 // Each hook owns an AbortController so a fast cwd switch / unmount
 // doesn't leave a stale response in flight that resolves into an
@@ -22,8 +21,12 @@ import { api } from './useApi'
 import { useGitQuery } from './useGitQuery'
 import { useWsHub } from './useWsHub'
 import type {
+  GitBranch,
+  GitCommit,
+  GitCommitResponse,
   GitDiff,
   GitRangeDiffResponse,
+  GitStashEntry,
   GitStatusResponse,
 } from '../../shared/git-types'
 import type { WsGitSnapshot } from '../../shared/ws-protocol'
@@ -286,4 +289,191 @@ export function gitCommitDiffFileQuery(
   const qs = new URLSearchParams({ hash, path })
   if (opts?.full) qs.set('full', '1')
   return `${sessionGitBase(sessionId)}/commit-file?${qs.toString()}`
+}
+
+// ── useGitLog ─────────────────────────────────────────────────────────
+
+export interface UseGitLogReturn extends BaseFetchState<GitCommit[]> {
+  refresh: () => void
+}
+
+/** Fetch the most recent N commits. `enabled` lets the caller defer the
+ *  request until the Recent-commits section is actually open. */
+export function useGitLog(
+  cwd: string | undefined,
+  sessionId: string | undefined,
+  limit: number,
+  enabled: boolean,
+): UseGitLogReturn {
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}|${limit}`
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      api
+        .get<{ commits: GitCommit[] }>(`${sessionGitBase(sessionId!)}/log?limit=${limit}`, { signal })
+        .then((res) => res.commits),
+    [sessionId, limit],
+  )
+  const q = useGitQuery<GitCommit[]>({
+    enabled: enabled && !!cwd && !!sessionId,
+    queryKey,
+    load,
+  })
+  return { data: q.data, loading: q.loading, error: q.error, refresh: q.refresh }
+}
+
+// ── Commit detail (per-commit file list + per-file diff) ─────────────
+
+export interface UseGitCommitFilesReturn extends BaseFetchState<GitCommitResponse> {
+  refresh: () => void
+}
+
+/** Fetch one commit plus the files it changed (`/git/commit`), lazily. */
+export function useGitCommitFiles(
+  cwd: string | undefined,
+  sessionId: string | undefined,
+  hash: string | undefined,
+  enabled: boolean,
+): UseGitCommitFilesReturn {
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}|${hash ?? ''}`
+  const load = useCallback(
+    (signal: AbortSignal) => {
+      const qs = new URLSearchParams({ hash: hash! })
+      return api.get<GitCommitResponse>(`${sessionGitBase(sessionId!)}/commit?${qs.toString()}`, { signal })
+    },
+    [sessionId, hash],
+  )
+  const q = useGitQuery<GitCommitResponse>({
+    enabled: enabled && !!cwd && !!sessionId && !!hash,
+    queryKey,
+    load,
+  })
+  return { data: q.data, loading: q.loading, error: q.error, refresh: q.refresh }
+}
+
+export interface UseGitCommitDiffFileReturn extends BaseFetchState<GitDiff> {
+  refresh: () => void
+}
+
+/** Fetch ONE file's unified diff for a commit, lazily on row expand. */
+export function useGitCommitDiffFile(
+  cwd: string | undefined,
+  sessionId: string | undefined,
+  hash: string | undefined,
+  path: string | undefined,
+  enabled: boolean,
+): UseGitCommitDiffFileReturn {
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}|${hash ?? ''}|${path ?? ''}`
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      api.get<GitDiff>(gitCommitDiffFileQuery(sessionId!, hash!, path!), { signal }),
+    [sessionId, hash, path],
+  )
+  const q = useGitQuery<GitDiff>({
+    enabled: enabled && !!cwd && !!sessionId && !!hash && !!path,
+    queryKey,
+    load,
+  })
+  return { data: q.data, loading: q.loading, error: q.error, refresh: q.refresh }
+}
+
+/** `useGitCommitFiles` with a caller-owned cache. `cache` maps hash →
+ *  response so collapsing an accordion row and re-expanding never
+ *  refetches a commit we already have. */
+export function useCachedCommitFiles(
+  cwd: string | undefined,
+  sessionId: string | undefined,
+  hash: string | undefined,
+  expanded: boolean,
+  cache: Map<string, GitCommitResponse>,
+): BaseFetchState<GitCommitResponse> {
+  const enabled = expanded && hash !== undefined && !cache.has(hash)
+  const inner = useGitCommitFiles(cwd, sessionId, hash, enabled)
+  // Attribute by content: cache `hash` only when the response's own
+  // commit.hash is that hash or an abbreviation of it. A response started
+  // for a previous hash must not be written under the new key.
+  useEffect(() => {
+    if (hash === undefined || !inner.data) return
+    const fetchedHash = inner.data.commit.hash
+    if (fetchedHash !== hash && !fetchedHash.startsWith(hash)) return
+    if (!cache.has(hash)) cache.set(hash, inner.data)
+  }, [inner.data, hash, cache])
+  if (hash === undefined) {
+    return { data: null, loading: false, error: null }
+  }
+  return {
+    data: cache.get(hash) ?? inner.data,
+    loading: cache.has(hash) ? false : inner.loading,
+    error: cache.has(hash) ? null : inner.error,
+  }
+}
+
+// ── Branches & stashes ────────────────────────────────────────────────
+//
+// Both are git-snapshot sinks: they fetch once when enabled, then apply
+// incoming `git-snapshot` WS frames directly (no repo guard — they run
+// only on the Git page, where hook cwd == session cwd, and the server
+// fans frames out per repo group).
+
+export interface UseGitBranchesReturn extends BaseFetchState<GitBranch[]> {
+  refresh: () => void
+}
+
+export function useGitBranches(
+  cwd: string | undefined,
+  sessionId: string | undefined,
+  enabled: boolean,
+): UseGitBranchesReturn {
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}`
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      api
+        .get<{ branches: GitBranch[] }>(`${sessionGitBase(sessionId!)}/branches`, { signal })
+        .then((res) => res.branches),
+    [sessionId],
+  )
+  const q = useGitQuery<GitBranch[]>({
+    enabled: enabled && !!cwd && !!sessionId,
+    queryKey,
+    load,
+  })
+
+  useGitSnapshotListener(sessionId, enabled, (frame) => {
+    q.applyExternal(frame.branches, {
+      equal: (prev, next) => JSON.stringify(prev) === JSON.stringify(next),
+    })
+  })
+
+  return { data: q.data, loading: q.loading, error: q.error, refresh: q.refresh }
+}
+
+export interface UseGitStashesReturn extends BaseFetchState<GitStashEntry[]> {
+  refresh: () => void
+}
+
+export function useGitStashes(
+  cwd: string | undefined,
+  sessionId: string | undefined,
+  enabled: boolean,
+): UseGitStashesReturn {
+  const queryKey = `${sessionId ?? ''}|${cwd ?? ''}`
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      api
+        .get<{ stashes: GitStashEntry[] }>(`${sessionGitBase(sessionId!)}/stashes`, { signal })
+        .then((res) => res.stashes),
+    [sessionId],
+  )
+  const q = useGitQuery<GitStashEntry[]>({
+    enabled: enabled && !!cwd && !!sessionId,
+    queryKey,
+    load,
+  })
+
+  useGitSnapshotListener(sessionId, enabled, (frame) => {
+    q.applyExternal(frame.stashes, {
+      equal: (prev, next) => JSON.stringify(prev) === JSON.stringify(next),
+    })
+  })
+
+  return { data: q.data, loading: q.loading, error: q.error, refresh: q.refresh }
 }

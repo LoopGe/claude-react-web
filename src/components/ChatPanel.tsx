@@ -23,14 +23,12 @@ import { dndData, panelDropHint, pointerOnlyListeners } from '../dnd/payload'
 import { useActiveDrag } from '../dnd/active-drag'
 import { useGitStatus } from '../hooks/useGitStatus'
 import { PluginHeaderChipSlot } from '../app-plugins/PluginHeaderChipSlot'
-import { usePluginPanelMount } from '../app-plugins/panel-registry'
-import { GIT_PANEL_PANEL_ID, GIT_PANEL_PLUGIN_ID } from '../app-plugins/gitPanelPlugin'
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { ResourcePaneContext, useOptionalOpenResource } from '../resources/context'
 import { closeSidePage, usePageSlot } from '../side-panel/page-slots'
 import { SidePanelToggle } from '../side-panel/SidePanelToggle'
 import { createPortal } from 'react-dom'
-import { pageResource, pluginPageResource } from '../../shared/resource-address'
+import { pluginPageResource } from '../../shared/resource-address'
 import { useIsSidePanelLocation } from '../side-panel/plugin-pages'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { usePermissionChannel } from '../hooks/usePermissionChannel'
@@ -380,7 +378,6 @@ export const ChatPanel = memo(function ChatPanel({
   // ChatPanel owns the local selection because the panel is scoped to this
   // chat; opening any core overlay closes it (and vice versa via App's union).
   const [pluginPanel, setPluginPanel] = useState<{ pluginId: string; panelId: string } | null>(null)
-  const gitPanelPluginMount = usePluginPanelMount(GIT_PANEL_PLUGIN_ID, GIT_PANEL_PANEL_ID)
   const closePluginPanel = useCallback(() => setPluginPanel(null), [])
   const sidePanelDocked = useContext(SidePanelDockContext)
   const openResource = useOptionalOpenResource()
@@ -393,13 +390,8 @@ export const ChatPanel = memo(function ChatPanel({
   const isSidePanelLocation = useIsSidePanelLocation()
   const openPluginPanel = useCallback(
     (pluginId: string, panelId: string) => {
-      // Wide viewports: the Git workbench is the side panel's Git page, and
-      // any `session.side` panel opens as its side-panel page. Narrow
-      // viewports (no side panel) fall back to the overlay below.
-      if (sidePanelDocked && openResource && pluginId === GIT_PANEL_PLUGIN_ID && panelId === GIT_PANEL_PANEL_ID) {
-        openResource(session.id, pageResource('git'))
-        return
-      }
+      // Wide viewports: any `session.side` panel opens as its side-panel
+      // page. Narrow viewports (no side panel) fall back to the overlay below.
       if (sidePanelDocked && openResource && isSidePanelLocation(pluginId, panelId)) {
         openResource(session.id, pluginPageResource(pluginId, panelId))
         return
@@ -413,13 +405,6 @@ export const ChatPanel = memo(function ChatPanel({
     },
     [sidePanelDocked, openResource, isSidePanelLocation, session.id, onCloseSettings, onCloseTasksPanel, onCloseSearch, onCloseTerminal, onCloseWorktree],
   )
-  // If the selected plugin is disabled or its bundle crashes while its panel
-  // is open, drop the surface instead of leaving an empty host overlay.
-  useEffect(() => {
-    if (pluginPanel?.pluginId === GIT_PANEL_PLUGIN_ID && !gitPanelPluginMount) {
-      setPluginPanel(null)
-    }
-  }, [pluginPanel, gitPanelPluginMount])
   useEffect(() => {
     if (settingsOpen || tasksPanelOpen || searchOpen || terminalOpen || worktreeOpen) {
       setPluginPanel(null)
@@ -1419,10 +1404,9 @@ export const ChatPanel = memo(function ChatPanel({
             font, skipped when there's literally nothing to show. */}
         {gitStatus.data?.isRepo === true && (
           <div className="chat-panel-header-row2">
-            {/* Plugin-contributed chips whose panel id is `git`. The bundled
-                git-panel no longer contributes one (its workbench opens from
-                the side panel's Git page); the mount stays for third-party
-                replacements. */}
+            {/* Plugin-contributed chips whose panel id is `git`. The built-in
+                workbench opens from the side panel's Git page; the mount
+                stays for third-party replacements. */}
             <PluginHeaderChipSlot session={session} panelId="git" onOpen={openPluginPanel} />
           </div>
         )}
@@ -1491,6 +1475,7 @@ export const ChatPanel = memo(function ChatPanel({
             worktreeOpen={worktreeOpen}
             onCloseWorktree={onCloseWorktree}
             worktreeView={worktreeView}
+            gitStatus={gitStatus}
             recapOpen={recapOpen}
             onCloseRecap={() => setRecapDismissedAt(session.recap?.generatedAt ?? null)}
             onRegisterInterrupt={onRegisterInterrupt}

@@ -126,8 +126,13 @@ export const en = {
   'confirm.dropStashPlugin': 'Drop {ref}? This deletes the stash entry.',
   'confirm.abortState': 'Abort {state}?',
   'confirm.forcePush': 'Force push? This can overwrite remote history.',
+  'confirm.forcePush.title': 'Force push?',
   'confirm.pruneWorktrees': 'Prune stale worktree records?',
+  'confirm.pruneWorktrees.title': 'Prune worktrees?',
+  'confirm.pruneWorktrees.label': 'Prune',
   'confirm.removeWorktree': 'Remove worktree {path}?',
+  'confirm.removeWorktree.title': 'Remove worktree?',
+  'confirm.removeWorktree.label': 'Remove worktree',
   'confirm.dropStash.title': 'Drop this stash?',
   'confirm.dropStash.remove': 'Permanently remove',
   'confirm.cannotUndoShort': 'This cannot be undone.',
@@ -229,6 +234,14 @@ export const en = {
   'notify.prunedWorktrees': 'Pruned worktrees',
   'notify.removedWorktree': 'Removed worktree',
   'notify.createdWorktree': 'Created worktree {name}',
+
+  'panel.aria': 'Git',
+
+  'worktree.namePlaceholder': 'worktree-name',
+  'worktree.branchPlaceholder': 'worktree-branch',
+  'worktree.createHint':
+    'Creates a sibling worktree of the session directory on a new branch.',
+  'worktree.target': 'path {path} · base {baseRef}',
 } as const
 
 export type GitKey = keyof typeof en

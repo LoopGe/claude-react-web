@@ -97,8 +97,8 @@ export default defineConfig({
   // Resolves `virtual:pdfjs-assets` for src/utils/pdf-assets.ts (same plugin
   // the client build uses, so tests exercise the real inlined asset map).
   plugins: [pdfjsAssetsPlugin()],
-  // The git-panel plugin consumes the authoring package by name; resolve it to
-  // the repo source (the same mapping the plugin's esbuild build uses).
+  // Plugin bundles consume the authoring packages by name; resolve them to the
+  // repo source (the same mapping a plugin's esbuild build uses).
   resolve: {
     alias: {
       '@claude-react-web/plugin-client': fileURLToPath(
