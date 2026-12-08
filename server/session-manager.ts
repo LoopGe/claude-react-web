@@ -2688,10 +2688,12 @@ export class SessionManager {
     // Carry the start-as agent forward only while its def still exists and
     // is enabled; otherwise the fork drops it (logged) to a normal session.
     forkOpts.agent = this.effectiveStartAsAgent(meta, 'fork', id)
-    // When branching from a specific point (the "Fork from last completed
-    // turn" button / explicit resumeSessionAt), truncate the fork's loaded
-    // history to this assistant uuid. Only honored because forkSession is
-    // set (see method-header note).
+    // When branching from a specific point (the turn-tail "Fork from here"
+    // button / crash-recovery forkFromLastSafe / explicit resumeSessionAt),
+    // truncate the fork's model history to this uuid. Only honored because
+    // forkSession is set (see method-header note). The CLIENT-visible
+    // transcript is cut separately below — the provider seed alone leaves the
+    // manager's pre-seed showing the source's full conversation.
     forkOpts.resumeSessionAt = resumeSessionAt
     // Carry the auto-memory intent onto the new id (fork has no existingMeta
     // — snapshotMeta captures it from here). meta already prefers the live
@@ -2715,11 +2717,29 @@ export class SessionManager {
     // could never see the pre-fork rows before the first live ingest.
     // discard() passes its finalized historySeed (the kept prefix, already
     // carrying the source's result frames and rewritten prompt uuids —
-    // composeDiscardSeed cuts the source's reconciled transcript, which
-    // composeTranscriptEntries built that way); a plain fork composes the
-    // source's full renderable transcript, which is what the copy will
-    // contain.
+    // composeCutSeed cuts the source's reconciled transcript, which
+    // composeTranscriptEntries built that way). A fork FROM AN ANCHOR
+    // (resumeSessionAt, including forkFromLastSafe) composes the same cut
+    // prefix here: the provider's fork seed retains only events up to the
+    // anchor, so an uncut pre-seed would make every fork's UI show the full
+    // source conversation while only the model context differed. A plain
+    // fork (no anchor) keeps composing the source's full renderable
+    // transcript, which is what the provider copy contains.
     const forkId = randomUUID()
+    let forkHistorySeed = opts?.historySeed
+    if (!forkHistorySeed && resumeSessionAt) {
+      try {
+        forkHistorySeed = await this.composeCutSeed(id, resumeSessionAt, { live: live !== undefined })
+      } catch (err) {
+        // The provider's fork seed is the authority on cut validity (an
+        // unknown uuid throws fork-boundary there). A manager transcript
+        // that cannot place the anchor — a stale sidecar, a non-renderable
+        // frame — falls back to the full pre-seed instead of failing a fork
+        // the provider may still accept. The pre-seed is already a
+        // best-effort accelerator (preseedForkTranscript degrades on error).
+        log.warn(`[session ${id}] fork: cannot cut transcript at ${resumeSessionAt}: ${(err as Error).message}`)
+      }
+    }
     // The task-result sidecar follows the fork like every other sidecar.
     // Full copy (no cut-point filter — a task record is not tied to a
     // specific message, so there is nothing to truncate at). Lives HERE —
@@ -2733,7 +2753,7 @@ export class SessionManager {
     if (inheritedTasks.length > 0) {
       await this.taskResultStore.save(forkId, inheritedTasks)
     }
-    const forkSeed = await this.preseedForkTranscript(forkId, id, { seed: opts?.historySeed })
+    const forkSeed = await this.preseedForkTranscript(forkId, id, { seed: forkHistorySeed })
     const bridgedPromptUuids = forkSeed.promptUuids
     // Mark spawn started BEFORE the CLI copies the source transcript into the
     // fork's log (spec §11): from here, a missing target log can no longer be
@@ -2814,6 +2834,10 @@ export class SessionManager {
    *  source transcript is left on disk by default (recoverable via
    *  `/resume`); pass `deleteOriginal: true` to also unlink X's jsonl.
    *
+   *  `composeCutSeed` below is shared with the turn-tail "Fork from here"
+   *  button: both cut the client-visible pre-seed at a `resumeSessionAt`
+   *  anchor so the fork's transcript matches the provider's model prefix.
+   *
    *  `fromAssistantUuid` MUST be the uuid of a successfully-completed turn's
    *  LAST main-thread assistant message (a "turn anchor"). Any other uuid
    *  (a user prompt, a mid-turn assistant frame, a failed turn) would cut
@@ -2866,12 +2890,12 @@ export class SessionManager {
     //    immediately instead of an empty "start a conversation" state.
     //    fork()'s SDK subprocess writes Y's disk transcript async after
     //    spawn, so we can't read Y's disk at spawn time — seed from X's
-    //    renderable transcript truncated at the anchor (composeDiscardSeed).
+    //    renderable transcript truncated at the anchor (composeCutSeed).
     //    Older history beyond the seed is paged in by the client's
     //    loadOlder() scroll-up.
     const liveX = this.sessions.get(id)
     const metaX = liveX ?? this.store?.get(id)
-    const historySeed = await this.composeDiscardSeed(id, fromAssistantUuid, { live: liveX !== undefined })
+    const historySeed = await this.composeCutSeed(id, fromAssistantUuid, { live: liveX !== undefined })
     log.info(`[session ${id}] discard historySeed: ${historySeed.length} msgs`)
     const forkInfo = await this.fork(id, { resumeSessionAt: fromAssistantUuid, historySeed, inheritIdentity: true })
 
@@ -2977,9 +3001,11 @@ export class SessionManager {
     return forkInfo
   }
 
-  /** Compose a discard's kept-prefix seed: X's durable renderable transcript
-   *  (the same set the seq window serves the UI) up to and including the
-   *  cut-point message, plus that turn's own result frame. One source, one
+  /** Compose a cut-at-anchor seed: X's durable renderable transcript (the
+   *  same set the seq window serves the UI) up to and including the
+   *  cut-point message, plus that turn's own result frame. Shared by
+   *  discard() (an in-place truncation) and fork-from-anchor (the turn-tail
+   *  "Fork from here" / crash-recovery fork, which keep X). One source, one
    *  truncation — the old ring-then-disk dual path could only ever seed a
    *  ring/page WINDOW (the oldest kept messages silently vanished from Y's
    *  panel) and, when the anchor sat outside that window, seeded the
@@ -2996,7 +3022,7 @@ export class SessionManager {
    *  lists it as a legal cut, but there is nothing to cut — seeding anything
    *  else would show the wrong history.
    */
-  private async composeDiscardSeed(
+  private async composeCutSeed(
     id: string,
     fromAssistantUuid: string,
     opts: { live: boolean },
@@ -3004,7 +3030,7 @@ export class SessionManager {
     const t = await this.ensureTranscriptReconciled(id)
     const anchorSeq = t.store.seqOf(fromAssistantUuid)
     if (anchorSeq === undefined) {
-      throw new HttpError(400, `Cannot discard from this message — it is not in the session transcript.`)
+      throw new HttpError(400, `Cannot cut the session from this message — it is not in the session transcript.`)
     }
     // The cut turn's own result frame lands AFTER its last assistant message
     // in the stream, so a cut at the anchor alone drops it — while Y's

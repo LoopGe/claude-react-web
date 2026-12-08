@@ -51,6 +51,8 @@ vi.mock('../../compact-summary.js', async (importOriginal) => ({
 
 const PROMPT = 'persisted-prompt-marker'
 const REPLY = 'persisted-reply-marker'
+const SECOND_PROMPT = 'second-prompt-marker'
+const SECOND_REPLY = 'second-reply-marker'
 const CHILD_PROMPT = 'child-prompt-marker'
 const CHILD_REPLY = 'child-reply-marker'
 
@@ -274,6 +276,37 @@ describe('native provider persistence through SessionManager', () => {
     const page = await sm.getHistoryPage(child.id, { limit: 10 })
     expect(pageText(page)).toContain(PROMPT)
     expect(pageText(page)).toContain(REPLY)
+  }, 20000)
+
+  it('fork at an intermediate turn anchor exposes only the prefix in the manager transcript', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sm-native-fork-anchor-'))
+    dirs.push(dir)
+
+    const { provider, sm } = await makeFixture(dir)
+    const sourceId = await createAndSend(sm, dir)
+    sessionIds.push({ sm, id: sourceId })
+    await waitForPersistedTurn(provider, sourceId)
+    const anchor1 = (await sm.listDiscardAnchors(sourceId)).anchors[0]!.uuid
+
+    armStream(provider, SECOND_REPLY)
+    await sendTurn(sm, sourceId, SECOND_PROMPT)
+    await waitForPersistedTurn(provider, sourceId, SECOND_REPLY)
+
+    // The turn-tail "Fork from here" button posts resumeSessionAt; the
+    // provider seed cuts at the anchor, so the manager's client-visible
+    // pre-seed must cut at the same point — an uncut pre-seed made every
+    // fork show the source's full conversation.
+    const child = await sm.fork(sourceId, { resumeSessionAt: anchor1 })
+    sessionIds.push({ sm, id: child.id })
+
+    const win = await sm.getTranscriptWindow(child.id, undefined, 100)
+    const text = JSON.stringify(win.messages)
+    expect(text).toContain(PROMPT)
+    expect(text).toContain(REPLY)
+    expect(text).not.toContain(SECOND_PROMPT)
+    expect(text).not.toContain(SECOND_REPLY)
+    // The live ring (WS replay / getHistory) agrees with the page.
+    expect(JSON.stringify(liveSession(sm, child.id).history)).not.toContain(SECOND_REPLY)
   }, 20000)
 
   it('side chat hides the inherited parent prefix from its history page but keeps it in its log', async () => {
