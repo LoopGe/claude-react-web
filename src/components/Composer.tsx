@@ -1554,21 +1554,22 @@ export const Composer = memo(function Composer({
                   return
                 }
                 if (e.key === 'Enter') {
-                  // Settled-empty for the CURRENT query (or a bare `@`, which
-                  // never searches): Enter falls through to send. Bare `@` may
-                  // still LIST sessions — picking one is a mouse/Tab action, not
-                  // a default: finishing a sentence with "@" must send, never
-                  // silently splice a reference the user did not choose. The
-                  // grammar chipifies ANY @non-space word (prose "thanks @bob"
-                  // included), so no-match Enter is a common case, not an edge.
-                  // While the search is debounce-pending or in flight the
-                  // swallow stays — a fast typist must not send a half-formed
-                  // query, and stale-visible rows still settle.
+                  // A highlighted row owns Enter: committing the selection is
+                  // the picker's primary action (standard combobox), including
+                  // on a bare `@` where quotes/sessions/actions are listed.
+                  // Sending is the fallback only when there is nothing to
+                  // commit: the list settled empty for the CURRENT query, or
+                  // the query is a bare `@` (which never searches, so its empty
+                  // list is already settled). Escape dismisses the picker, so a
+                  // sentence-final `@` is still sendable. While the search is
+                  // debounce-pending or in flight the swallow stays — a fast
+                  // typist must not send a half-formed query, and stale-visible
+                  // rows still settle.
                   if (
                     !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing &&
+                    atRows.length === 0 &&
                     (atQuery === '' ||
-                      (atRows[atIndex] == null && !fileSearch.loading &&
-                        fileSearch.settledQuery === atQuery))
+                      (!fileSearch.loading && fileSearch.settledQuery === atQuery))
                   ) {
                     // Own the close here: the editor's Enter handler sends
                     // next, and the value-driven clear on send never runs

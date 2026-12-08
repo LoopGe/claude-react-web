@@ -86,9 +86,11 @@ const defaultProps = {
 function Harness({
   commands = [] as SlashCommand[],
   quoteCandidates = [] as QuoteCandidate[],
+  onSend = noop,
 }: {
   commands?: SlashCommand[]
   quoteCandidates?: QuoteCandidate[]
+  onSend?: () => void
 }) {
   const [input, setInput] = useState('')
   // Minimal stand-in for Chat's quote side map: the Composer stores the
@@ -108,6 +110,7 @@ function Harness({
       quoteCandidates={quoteCandidates}
       onAddQuote={onAddQuote}
       quoteContentOf={(id) => quotes.current.get(id)}
+      onSend={onSend}
     />
   )
 }
@@ -346,22 +349,21 @@ describe('Composer @ quote picker', () => {
     expect(picker()).toBeNull()
   })
 
-  it('bare @ + Enter still sends even though quote rows are listed', async () => {
+  it('bare @ + Enter settles the highlighted quote row instead of sending', async () => {
     settled([])
     const onSend = vi.fn()
-    function QuoteSendHarness() {
-      const [input, setInput] = useState('')
-      return (
-        <Composer {...defaultProps} input={input} setInput={setInput} quoteCandidates={QUOTES} onSend={onSend} />
-      )
-    }
-    const { container } = render(<QuoteSendHarness />)
+    const { container } = render(<Harness quoteCandidates={QUOTES} onSend={onSend} />)
     const editor = getEditor(container)
     setEditorText(editor, '@')
     await waitFor(() => expect(picker()).not.toBeNull())
     expect(picker()!.textContent).toContain('the latest question')
+
     fireEvent.keyDown(editor, { key: 'Enter' })
-    expect(onSend).toHaveBeenCalledTimes(1)
+    // Enter commits the highlighted (first) row — the quote chip — and never
+    // sends the message.
+    expect(onSend).not.toHaveBeenCalled()
+    expect(editor.querySelector('.quote-chip')!.textContent).toContain('the latest question')
+    expect(picker()).toBeNull()
   })
 
   it('a trailing-slash drill or open quoted span keeps quotes out of the menu', async () => {
@@ -382,7 +384,8 @@ describe('Composer @ quote picker', () => {
 // so a no-match picker is a common state, not an edge: once the search has
 // SETTLED empty for the typed query, Enter must send — not swallow. While the
 // search is debounce-pending or in flight the swallow stays (a fast typist
-// must not send a half-formed query).
+// must not send a half-formed query). A row, when one is listed, always owns
+// Enter (commit the selection) — including on a bare `@`.
 describe('Composer @ picker Enter fall-through (settled-empty sends)', () => {
   function SendHarness({ onSend }: { onSend: () => void }) {
     const [input, setInput] = useState('')
@@ -447,7 +450,7 @@ describe('Composer @ picker Enter fall-through (settled-empty sends)', () => {
     expect(picker()).not.toBeNull()
   })
 
-  it('bare @ + Enter sends (the empty query never searches)', async () => {
+  it('bare @ with no candidate rows + Enter sends (the empty query never searches)', async () => {
     const onSend = vi.fn()
     const { container } = render(<SendHarness onSend={onSend} />)
     const editor = getEditor(container)
@@ -527,7 +530,7 @@ describe('Composer typed URL reference (@url:)', () => {
 })
 
 describe('Composer @ action candidates (phase 5.2)', () => {
-  it('lists agents/skills/plugins on a bare @ and settles a typed token, not a chip', async () => {
+  it('lists agents/skills/plugins on a bare @ and settles the highlighted row on Enter', async () => {
     catalogMock.mockReturnValue({ agents: ['reviewer'], skills: ['pdf'], plugins: ['quota-monitor'] })
     const { container } = render(<Harness />)
     const editor = getEditor(container)
@@ -538,14 +541,18 @@ describe('Composer @ action candidates (phase 5.2)', () => {
     expect(picker()!.textContent).toContain('$pdf')
     expect(picker()!.textContent).toContain('@plugin:quota-monitor')
 
-    // Bare `@` Enter is the SEND path by contract (never splice an unchosen
-    // reference), so settling is exercised with the typed prefix.
-    setEditorText(editor, '@agent:review')
-    await waitFor(() => expect(picker()!.textContent).toContain('@agent:reviewer'))
+    // A listed row owns Enter even on a bare `@`: the highlighted (first)
+    // action row settles as a typed-only token, never a chip.
     fireEvent.keyDown(editor, { key: 'Enter' })
     expect(getEditorValue(editor)).toBe('@agent:reviewer ')
     expect(editor.querySelector('.file-mention-chip')).toBeNull()
     expect(picker()).toBeNull()
+
+    // A typed prefix narrows the menu and settles identically.
+    setEditorText(editor, '@plugin:quo')
+    await waitFor(() => expect(picker()!.textContent).toContain('@plugin:quota-monitor'))
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(getEditorValue(editor)).toBe('@plugin:quota-monitor ')
   })
 
   it('narrows @agent: to agents only — no file rows shadow the prefix', async () => {
@@ -617,7 +624,7 @@ describe('Composer @ action candidates (phase 5.2)', () => {
 describe('Composer @ plugin mention sources (phase 5.3)', () => {
   const source = { id: 'com.example.jira', prefix: 'jira:', title: 'Jira' }
 
-  it('shows one prefix hint per source on a bare @ and Tab inserts the prefix', async () => {
+  it('shows one prefix hint per source on a bare @; Enter or Tab inserts the prefix', async () => {
     sourcesMock.mockReturnValue([source])
     const { container } = render(<Harness />)
     const editor = getEditor(container)
@@ -626,7 +633,13 @@ describe('Composer @ plugin mention sources (phase 5.3)', () => {
     expect(picker()!.textContent).toContain('Mentions')
     expect(picker()!.textContent).toContain('@jira:')
 
-    // Bare @ Enter is the SEND path by contract; Tab settles the hinted row.
+    // A listed row owns Enter: the hint row inserts the prefix.
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(getEditorValue(editor)).toBe('@jira:')
+
+    // Tab settles the hinted row identically (fresh picker).
+    setEditorText(editor, '@')
+    await waitFor(() => expect(picker()).not.toBeNull())
     fireEvent.keyDown(editor, { key: 'Tab' })
     expect(getEditorValue(editor)).toBe('@jira:')
   })

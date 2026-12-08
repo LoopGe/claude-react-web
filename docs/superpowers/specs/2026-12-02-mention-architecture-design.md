@@ -486,8 +486,10 @@ Where implementation disagrees with the text above, this section is authoritativ
   `@agent:"name with spaces"`); settling inserts plain text, never a chip — the same shape the server
   validates. `@agent:` / `@plugin:` now open the menu, filtered to their own kind with the prefix
   stripped before matching, and those prefixes suppress file rows so a file named `agent:notes.md`
-  cannot shadow the candidates. Bare-`@` Enter still sends rather than splicing: listing candidates is
-  a mouse/Tab action, the send path is never intercepted.
+  cannot shadow the candidates. Enter commits the highlighted row whenever the menu lists one — a bare
+  `@` included, since the first row renders as the active option — and sending is only the settle-empty
+  fallback (a query that matched nothing, or a bare `@` with no candidates). Escape dismisses, so a
+  sentence-final `@` stays sendable.
 - **Plugin mention sources (phase 5.3).** The contract precedes the code
   (`2026-12-02-plugin-mention-sources-contract.md`): a plugin declares
   `contributes.mentionSources: [{ id, prefix, title, icon?, when?, order? }]`, where `prefix` is
