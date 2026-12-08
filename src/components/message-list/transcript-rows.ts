@@ -276,10 +276,6 @@ export interface BuildTranscriptRowsInput {
    *  (a synchronous subagent's reply, which lands as the Agent tool_result on
    *  the MAIN thread and so has parent_tool_use_id = null). */
   trailingItems?: readonly TranscriptItem[]
-  /** Whether consecutive tool-only rows fold into collapsible group cards
-   *  (the `toolGroupCards` UI pref). False renders each tool row individually
-   *  with no fold chrome. Defaults to true. */
-  toolGroupCards?: boolean
   /** Content generation of the result each `session.tasks` record holds,
    *  keyed by taskId (inline or paged via resultRef — same generation
    *  function on both sides). An unroutable completion — a
@@ -687,7 +683,6 @@ export function buildTranscriptRows({
   isResultConsumed,
   leadingItems,
   trailingItems,
-  toolGroupCards = true,
   taskResultVersions,
   toolResults,
 }: BuildTranscriptRowsInput): TranscriptRowsResult {
@@ -743,9 +738,8 @@ export function buildTranscriptRows({
   }
 
   // Fold tool-only assistant runs. Must run before nextItemTypeMap so the
-  // map keys on the surviving (group) ids. The `toolGroupCards` pref skips
-  // the fold entirely — every tool row stays its own card.
-  const folded = toolGroupCards ? foldToolGroupRows(out, toolResults) : out
+  // map keys on the surviving (group) ids.
+  const folded = foldToolGroupRows(out, toolResults)
 
   const nextItemTypeMap = new Map<string, string>()
   for (let i = 0; i < folded.length - 1; i++) {

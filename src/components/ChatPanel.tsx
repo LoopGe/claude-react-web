@@ -61,7 +61,6 @@ import { EFFORT_LEVELS, DEFAULT_EFFORT_LEVEL } from '../types'
 import type { GitStatus } from '../../shared/git-types'
 import type { MessageJumpTarget } from '../../shared/message-jump'
 import type { GlobalPrefs } from '../types/config'
-import { resolveSessionPrefs } from '../types/config'
 import type { ComposerSnippetsApi } from '../hooks/useComposerSnippets'
 
 /** Reconcile the agent's EnterWorktree intent (a name) against the git
@@ -898,10 +897,6 @@ export const ChatPanel = memo(function ChatPanel({
   const fastCooldown = fastState === 'cooldown'
   const fastOn = !fastCooldown && (session.fastMode ?? false)
 
-  // Side Chat effective prefs — resolved once via the shared resolver so the
-  // three props forwarded to <SideChatDrawer> share one computation.
-  const sideChatPrefs = sideChatSession ? resolveSessionPrefs(sideChatSession, globalPrefs) : null
-
   // Session-level generation and permission controls live in the composer's
   // bottom toolbar. Their state and commit handlers stay here so all existing
   // menu/popover wiring remains unchanged.
@@ -1633,8 +1628,6 @@ export const ChatPanel = memo(function ChatPanel({
             parentSession={session}
             paging={sideChatPaging}
             permissions={sideChatPermissions}
-            toolGroupCards={sideChatPrefs!.toolGroupCards}
-            autoExpandRunningGroups={sideChatPrefs!.autoExpandRunningGroups}
             onClose={() => {
               onCloseSideChat()
               closeDockedSideChat()
@@ -1659,8 +1652,6 @@ export const ChatPanel = memo(function ChatPanel({
           parentSession={session}
           paging={sideChatPaging}
           permissions={sideChatPermissions}
-          toolGroupCards={sideChatPrefs!.toolGroupCards}
-          autoExpandRunningGroups={sideChatPrefs!.autoExpandRunningGroups}
           onClose={onCloseSideChat}
           onCollapse={onToggleCollapseSideChat}
         />

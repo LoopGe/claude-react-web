@@ -154,8 +154,6 @@ function makeProps(opts: {
     parentSession: makeSession({ id: 'main-1', title: 'Main' }),
     paging: opts.paging ?? noopPaging,
     permissions: opts.permissions ?? noopPermissions,
-    toolGroupCards: true,
-    autoExpandRunningGroups: true,
     onClose: vi.fn(),
     onCollapse: vi.fn(),
   }

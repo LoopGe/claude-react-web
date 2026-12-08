@@ -65,13 +65,6 @@ interface Props {
    *  offer the per-card background button too (same session, tool ids are
    *  session-scoped). */
   onBackgroundTool?: (toolUseId: string) => void
-  /** Transcript's collapsible transcript-group-cards pref (tool-group fold) (effective value from
-   *  the owning Chat panel) — forwarded so the subagent's inner transcript
-   *  matches the main one. */
-  toolGroupCards?: boolean
-  /** Auto-expand running groups pref (effective value from the owning Chat
-   *  panel) — forwarded for consistency with the main transcript. */
-  autoExpandRunningGroups?: boolean
   /** Session working directory — relative paths in the conversation resolve
    *  against it (tool-row open buttons / Markdown links). */
   cwd?: string
@@ -94,8 +87,6 @@ export const SubagentOverlay = memo(function SubagentOverlay({
   planContent,
   questionAnswers,
   onBackgroundTool,
-  toolGroupCards,
-  autoExpandRunningGroups,
   sessionId,
   cwd,
   visible = true,
@@ -277,8 +268,6 @@ export const SubagentOverlay = memo(function SubagentOverlay({
           planContent={planContent}
           questionAnswers={questionAnswers}
           onBackgroundTool={onBackgroundTool}
-          toolGroupCards={toolGroupCards}
-          autoExpandRunningGroups={autoExpandRunningGroups}
           cwd={cwd}
         />
       </div>

@@ -2,9 +2,7 @@
 // (see ./transcript-rows.ts foldToolGroupRows).
 //
 // Settled groups collapse to a one-line header; a running tool keeps the
-// group open — unless `autoExpandRunningGroups` is off, in which case a
-// RUNNING tool no longer opens the group (the header badge still reports
-// it). AskUserQuestion and ExitPlanMode never enter a group at all (they
+// group open. AskUserQuestion and ExitPlanMode never enter a group at all (they
 // are run boundaries in isToolGroupEligible and render as their own
 // QuestionCard / PlanCard). Search force-expands when the group's own
 // name/input OR a member's consumed tool_result may match (the result
@@ -99,13 +97,6 @@ interface ToolGroupCardProps {
    *  staying pinned open until the whole turn ends. Last row (nothing
    *  follows) is `false`, so live growth is still held open. */
   closed?: boolean
-  /** Whether a group holding a RUNNING tool auto-expands (the transcript's
-   *  `autoExpandRunningGroups` UI pref). True = a running member force-opens
-   *  the group and the turn-latch keeps it open through the turn. False =
-   *  running groups stay folded (the header badge still reports running and
-   *  clicking opens them) — the latch/settle-fold machinery itself is
-   *  unchanged. Defaults to true. */
-  autoExpandRunningGroups?: boolean
 }
 
 // ── Fold state machine ───────────────────────────────────────────────────
@@ -284,7 +275,6 @@ function ToolGroupCardInner({
   subagentStatuses,
   workflowStatuses,
   closed = false,
-  autoExpandRunningGroups = true,
 }: ToolGroupCardProps) {
   const toolStatuses = useToolStatuses()
   const toolResults = useToolResults()
@@ -389,11 +379,8 @@ function ToolGroupCardInner({
   }, [memberItemIndices, activeMemberItemIndex, activeMatchInItem, searchQuery, perMember])
   // `live` is the signal that force-opens the group AND (via the turn latch
   // in the reducer) keeps it pinned through the turn + triggers the
-  // post-turn settle fold. The pref gates the running half: with the pref
-  // off a running member no longer opens the group, so gating the latch
-  // with the same signal is what keeps `autoOpen` from re-opening it
-  // mid-turn (`wasLive && turnActive`).
-  const live = autoExpandRunningGroups && summary.anyRunning
+  // post-turn settle fold.
+  const live = summary.anyRunning
   const turnActive = working === true
 
   const [fold, dispatch] = useReducer(foldReducer, { live, working: turnActive }, initFoldState)
@@ -671,7 +658,6 @@ function propsEqual(a: ToolGroupCardProps, b: ToolGroupCardProps): boolean {
   return (
     a.working === b.working &&
     a.closed === b.closed &&
-    a.autoExpandRunningGroups === b.autoExpandRunningGroups &&
     a.searchQuery === b.searchQuery &&
     a.activeMemberItemIndex === b.activeMemberItemIndex &&
     a.activeMatchInItem === b.activeMatchInItem &&

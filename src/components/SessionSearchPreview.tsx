@@ -21,9 +21,6 @@ interface Props {
   sessionId: string
   target: MessagePreviewTarget
   onBack: () => void
-  /** Session prefs, resolved by Chat like the main transcript. */
-  toolGroupCards?: boolean
-  autoExpandRunningGroups?: boolean
   /** Session cwd, used by resource/file links inside messages. */
   cwd?: string
   /** Accessible name for the preview region; the search panel keeps the
@@ -58,8 +55,6 @@ export function SessionSearchPreview({
   sessionId,
   target,
   onBack,
-  toolGroupCards = true,
-  autoExpandRunningGroups = true,
   cwd,
   ariaLabel,
   backLabel,
@@ -238,8 +233,6 @@ export function SessionSearchPreview({
       planStatus={lifecycle.planStatus}
       planContent={lifecycle.planContent}
       questionAnswers={lifecycle.questionAnswers}
-      toolGroupCards={toolGroupCards}
-      autoExpandRunningGroups={autoExpandRunningGroups}
       searchQuery={target.query}
       searchActiveMsgIdx={targetItemIndex >= 0 ? targetItemIndex : undefined}
       searchActiveMatchInItem={targetItemIndex >= 0 ? mainActiveOrdinal : undefined}
@@ -298,8 +291,6 @@ export function SessionSearchPreview({
       planStatus={lifecycle.planStatus}
       planContent={lifecycle.planContent}
       questionAnswers={lifecycle.questionAnswers}
-      toolGroupCards={toolGroupCards}
-      autoExpandRunningGroups={autoExpandRunningGroups}
       searchQuery={target.query}
       searchActiveMsgIdx={sidechainTargetItemIndex}
       searchActiveMatchInItem={sidechainTargetItemIndex >= 0 || sidechainTargetItemIndex === -1000 ? sidechainActiveOrdinal : undefined}

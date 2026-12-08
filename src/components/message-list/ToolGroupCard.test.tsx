@@ -60,7 +60,6 @@ function renderGroup({
   working,
   closed,
   subagentStatuses,
-  autoExpandRunningGroups,
   toolResults,
 }: {
   members: SdkMessage[]
@@ -72,7 +71,6 @@ function renderGroup({
   working?: boolean
   closed?: boolean
   subagentStatuses?: ReadonlyMap<string, ActiveSubagent>
-  autoExpandRunningGroups?: boolean
 }) {
   return render(
     <ToolStatusProvider value={toolStatus}>
@@ -87,7 +85,6 @@ function renderGroup({
             working={working}
             closed={closed}
             subagentStatuses={subagentStatuses}
-            autoExpandRunningGroups={autoExpandRunningGroups}
           />
         </BackgroundToolProvider>
       </ToolResultProvider>
@@ -659,97 +656,6 @@ describe('ToolGroupCard', () => {
     // the target instead.
     expect(container.querySelector('.tool-group-count')).toBeNull()
     expect(container.querySelector('.tool-group-names')?.textContent).toBe('Read App.tsx')
-  })
-
-  describe('autoExpandRunningGroups off — running groups stay folded, fold paths unchanged', () => {
-    function OffHarness({
-      initialRunning = true,
-      autoExpandRunningGroups = false,
-    }: {
-      initialRunning?: boolean
-      autoExpandRunningGroups?: boolean
-    } = {}) {
-      const [status, setStatus] = useState<Map<string, ToolStatus>>(
-        new Map([
-          ['t1-tu', 'success' as const],
-          ['t2-tu', initialRunning ? ('running' as const) : ('success' as const)],
-        ]),
-      )
-      const [working, setWorking] = useState(true)
-      const settle = () =>
-        setStatus(new Map([['t1-tu', 'success' as const], ['t2-tu', 'success' as const]]))
-      const members = [toolMsg('t1'), toolMsg('t2')]
-      return (
-        <ToolStatusProvider value={status}>
-          <ToolResultProvider value={new Map()}>
-              <BackgroundToolProvider value={undefined}>
-                <ToolGroupCard
-                  members={members}
-                  memberItemIndices={[0, 1]}
-                  working={working}
-                  closed
-                  autoExpandRunningGroups={autoExpandRunningGroups}
-                />
-                <button type="button" data-testid="settle" onClick={settle} />
-                <button type="button" data-testid="end" onClick={() => setWorking(false)} />
-              </BackgroundToolProvider>
-          </ToolResultProvider>
-        </ToolStatusProvider>
-      )
-    }
-
-    it('does not auto-expand a running group, but still reports running in the header', () => {
-      const { container } = renderGroup({
-        members: [toolMsg('t1'), toolMsg('t2')],
-        toolStatus: new Map<string, ToolStatus>([
-          ['t1-tu', 'success'],
-          ['t2-tu', 'running'],
-        ]),
-        working: true,
-        autoExpandRunningGroups: false,
-      })
-      expect(isOpen(container)).toBe(false)
-      // The header badge is the standing signal — a folded running group must
-      // not go silent.
-      expect(container.querySelector('.tool-status-running')).not.toBeNull()
-    })
-
-    it('lets the user open a running group and keeps it open', () => {
-      const { container } = renderGroup({
-        members: [toolMsg('t1'), toolMsg('t2')],
-        toolStatus: new Map<string, ToolStatus>([
-          ['t1-tu', 'success'],
-          ['t2-tu', 'running'],
-        ]),
-        working: true,
-        autoExpandRunningGroups: false,
-      })
-      fireEvent.click(container.querySelector('.tool-group-toggle')!)
-      expect(isOpen(container)).toBe(true)
-    })
-
-    it('still force-opens on a search hit', () => {
-      const { container } = renderGroup({
-        members: [toolMsg('t1', 'Read', { file_path: 'needle.ts' }), toolMsg('t2')],
-        toolStatus: new Map<string, ToolStatus>([
-          ['t1-tu', 'success'],
-          ['t2-tu', 'running'],
-        ]),
-        searchQuery: 'needle',
-        autoExpandRunningGroups: false,
-      })
-      expect(isOpen(container)).toBe(true)
-    })
-
-    it('folds a settled group mid-turn when a boundary row closes it', () => {
-      // The fold paths are NOT gated by the pref: with the pref on, the group
-      // is pinned open for the whole turn; with it off, the group was never
-      // auto-opened and the boundary closure keeps it folded.
-      const { container, getByTestId } = render(<OffHarness />)
-      expect(isOpen(container)).toBe(false) // running, but not auto-expanded
-      fireEvent.click(getByTestId('settle'))
-      expect(isOpen(container)).toBe(false)
-    })
   })
 
   describe('boundary closure (`closed`) — fold mid-turn once a non-foldable row follows', () => {

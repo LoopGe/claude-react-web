@@ -2864,7 +2864,7 @@ describe('MessageList', () => {
 
   it('reattaches restore and reveal listeners when the scroller element is replaced under the same transcript key', async () => {
     const items = toItems([makeMsg('user', { message: { content: [{ type: 'text', text: 'q' }] } })])
-    const { container, rerender } = render(<MessageList items={items} transcriptRevealKey="same" toolGroupCards />)
+    const { container, rerender } = render(<MessageList items={items} transcriptRevealKey="same" working />)
     const first = container.querySelector('.chat-virtuoso-scroller') as HTMLElement
     const firstRemove = vi.fn()
     first.removeEventListener = firstRemove
@@ -2872,7 +2872,7 @@ describe('MessageList', () => {
       const secondAdd = vi.fn()
       virtuosoMockState.listenerAddSpy = secondAdd
       virtuosoMockState.scrollerEpoch += 1
-      rerender(<MessageList items={items} transcriptRevealKey="same" toolGroupCards={false} />)
+      rerender(<MessageList items={items} transcriptRevealKey="same" working={false} />)
       const second = container.querySelector('.chat-virtuoso-scroller') as HTMLElement
       expect(second).not.toBe(first)
       await waitFor(() => {

@@ -100,12 +100,6 @@ export const zh = {
   'display.pinnedHint': '当回合的用户消息滚出视野时，把它固定在聊天顶部，便于边读长回复边保持上下文。',
   'display.recapTitle': '自动生成会话摘要',
   'display.recapHint': '对话闲置后自动生成会话总结。关闭后仍可手动摘要（Alt+R）。',
-  'display.cardsTitle': '使用可折叠的转录卡片',
-  'display.cardsHint': '把转录中连续的工具调用折叠为可展开的分组卡片。关闭则每行单独渲染。',
-  'display.expandTitle': '自动展开进行中的分组',
-  'display.expandHint':
-    '含正在运行的工具或子智能体的分组会自动展开，并保持展开到回合结束。关闭时运行中的分组保持折叠——标题仍带运行标记，点击依然可以展开。计划/提问分组仍会为决策而自动展开。',
-
   'state.on': '已开启',
   'state.off': '已关闭',
 

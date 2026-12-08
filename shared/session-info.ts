@@ -417,18 +417,6 @@ export interface SessionInfoBase<PM = string> {
    *  that value. Manual recap (Alt+R) is never gated by this. Persisted
    *  so it survives resume / fork / reload. */
   autoRecap?: boolean
-  /** Per-session override for the transcript's collapsible group cards
-   *  (the tool-group fold). Undefined = inherit the global
-   *  default (config.toolGroupCards);
-   *  a boolean pins this session to that value. Persisted so it survives
-   *  resume / fork / reload. */
-  toolGroupCards?: boolean
-  /** Per-session override for auto-expanding a group that holds a running
-   *  tool. Undefined = inherit the global default
-   *  (config.autoExpandRunningGroups); a boolean pins this session to that
-   *  value. Persisted so it survives resume / fork / reload. Only
-   *  meaningful while the effective `toolGroupCards` is on. */
-  autoExpandRunningGroups?: boolean
   /** Per-session override for the first-party `git-tools` git MCP server.
    *  Undefined = inherit the global default (config.appToolsGit); a boolean
    *  pins this session to that value. Persisted so it survives resume /

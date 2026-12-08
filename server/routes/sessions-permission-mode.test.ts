@@ -236,11 +236,9 @@ describe('session create body validation (narrowCreateBody)', () => {
       enabledPlugins: ['p@m'],
       firstPartyTools: { 'git-tools': false },
       mcpServers: { inline: { type: 'stdio', command: 'y' } },
-      // restart flow (App.tsx handleRestart) — the four UI prefs
+      // restart flow (App.tsx handleRestart) — the UI prefs
       showPinnedUserMessage: false,
       autoRecap: false,
-      toolGroupCards: false,
-      autoExpandRunningGroups: false,
       // other whitelisted create-time fields
       profileId: 'default',
       effortLevel: 'medium',
@@ -332,16 +330,12 @@ describe('session create body validation (narrowCreateBody)', () => {
     const res = await post(app, {
       showPinnedUserMessage: false,
       autoRecap: false,
-      toolGroupCards: false,
-      autoExpandRunningGroups: false,
     })
     expect(res.status).toBe(201)
     expect(sm.create).toHaveBeenCalledWith(
       expect.objectContaining({
         showPinnedUserMessage: false,
         autoRecap: false,
-        toolGroupCards: false,
-        autoExpandRunningGroups: false,
       }),
       undefined,
       undefined,
@@ -351,9 +345,9 @@ describe('session create body validation (narrowCreateBody)', () => {
 
   it('rejects a non-boolean UI pref at create', async () => {
     const { app, sm } = makeApp()
-    const res = await post(app, { autoExpandRunningGroups: 'yes' })
+    const res = await post(app, { autoRecap: 'yes' })
     expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: 'autoExpandRunningGroups must be a boolean' })
+    expect(await res.json()).toEqual({ error: 'autoRecap must be a boolean' })
     expect(sm.create).not.toHaveBeenCalled()
   })
 

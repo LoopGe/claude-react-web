@@ -215,9 +215,6 @@ export function SubagentTranscriptBody({
             planStatus={planStatus}
             planContent={planContent}
             questionAnswers={questionAnswers}
-            // Fixed defaults: the TasksPanel context has no panel prefs.
-            toolGroupCards
-            autoExpandRunningGroups
             emptyStateContent={
               <div className="chat-messages-empty-side">
                 <div className="chat-messages-empty-title">

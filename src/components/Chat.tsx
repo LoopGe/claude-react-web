@@ -603,8 +603,6 @@ export const Chat = memo(function Chat({
   const sessionPrefs = resolveSessionPrefs(session, globalPrefs)
   const effectiveShowPinned = sessionPrefs.showPinnedUserMessage
   const effectiveAutoRecap = sessionPrefs.autoRecap
-  const effectiveToolGroupCards = sessionPrefs.toolGroupCards
-  const effectiveAutoExpandRunningGroups = sessionPrefs.autoExpandRunningGroups
   // Pinned "current question" header — the user message of the turn in view,
   // shown when it has scrolled above the viewport. The pinned value lives in a
   // per-panel store, NOT Chat state: a scroll that crosses a user-message
@@ -2318,8 +2316,6 @@ export const Chat = memo(function Chat({
       initialQuery={searchSeed}
       shown={!searchSlot || searchShown}
       initialTarget={initialSearchTarget}
-      toolGroupCards={effectiveToolGroupCards}
-      autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
       cwd={session.cwd}
       onClose={onClose}
     />
@@ -2566,8 +2562,6 @@ export const Chat = memo(function Chat({
           cwd={session.cwd}
           onBackgroundTool={backgroundToolAction}
           tasklist={taskList}
-          toolGroupCards={effectiveToolGroupCards}
-          autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
           // The task checklist + monitor bar are bottom OVERLAYS of the
           // transcript, not siblings of it: rendering them here puts them in
           // `.chat-bottom-stack`, so settled messages scroll behind their
@@ -3199,8 +3193,6 @@ export const Chat = memo(function Chat({
               ariaLabel={tChat('panel.questionPreviewAria')}
               backLabel={tChat('panel.closePreview')}
               target={outlinePreviewTarget}
-              toolGroupCards={effectiveToolGroupCards}
-              autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
               cwd={session.cwd}
               onBack={() => setOutlinePreviewUuid(null)}
             />
@@ -3334,8 +3326,6 @@ export const Chat = memo(function Chat({
             planContent={planContent}
             questionAnswers={questionAnswers}
             onBackgroundTool={backgroundToolAction}
-            toolGroupCards={effectiveToolGroupCards}
-            autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
           />
         </SkillProvider>
         </SubagentProvider>
@@ -3360,8 +3350,6 @@ export const Chat = memo(function Chat({
               planStatus={planStatus}
               planContent={planContent}
               questionAnswers={questionAnswers}
-              toolGroupCards={effectiveToolGroupCards}
-              autoExpandRunningGroups={effectiveAutoExpandRunningGroups}
             />
           </SkillProvider>
           </WorkflowProvider>

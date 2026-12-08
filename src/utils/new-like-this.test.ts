@@ -152,8 +152,6 @@ describe('buildRestartSessionBody', () => {
         firstPartyTools: { 'git-tools': false },
         showPinnedUserMessage: false,
         autoRecap: true,
-        toolGroupCards: false,
-        autoExpandRunningGroups: true,
       }),
     )
     expect(body).toEqual({
@@ -169,8 +167,6 @@ describe('buildRestartSessionBody', () => {
       firstPartyTools: { 'git-tools': false },
       showPinnedUserMessage: false,
       autoRecap: true,
-      toolGroupCards: false,
-      autoExpandRunningGroups: true,
       joinGroupOf: 's1',
       evictingSource: true,
     })

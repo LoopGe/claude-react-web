@@ -30,8 +30,6 @@ import {
 const NON_DEFAULT_PREFS: GlobalPrefs = {
   showPinnedUserMessage: false,
   autoRecap: false,
-  toolGroupCards: false,
-  autoExpandRunningGroups: false,
   rowGap: 'compact',
   textSpacing: 'compact',
   fontSize: 'small',
@@ -48,8 +46,7 @@ const ALL_DEFAULT: GlobalPrefs = {
 
 /** Minimal SessionInfo carrying only the optional pref-override fields. */
 function mkSession(overrides: Partial<Pick<SessionInfo,
-  'showPinnedUserMessage' | 'autoRecap' | 'toolGroupCards' |
-  'autoExpandRunningGroups'>> = {}): SessionInfo {
+  'showPinnedUserMessage' | 'autoRecap'>> = {}): SessionInfo {
   return { id: 's1', running: true, terminated: false, ...overrides } as unknown as SessionInfo
 }
 
@@ -59,8 +56,6 @@ describe('DEFAULT_GLOBAL_PREFS', () => {
   it('uses true for every boolean default', () => {
     expect(DEFAULT_GLOBAL_PREFS.showPinnedUserMessage).toBe(true)
     expect(DEFAULT_GLOBAL_PREFS.autoRecap).toBe(true)
-    expect(DEFAULT_GLOBAL_PREFS.toolGroupCards).toBe(true)
-    expect(DEFAULT_GLOBAL_PREFS.autoExpandRunningGroups).toBe(true)
   })
 
   it('uses the shipped preset defaults', () => {
@@ -91,8 +86,6 @@ describe('globalPrefsFromConfig', () => {
     const prefs = globalPrefsFromConfig({
       showPinnedUserMessage: undefined,
       autoRecap: undefined,
-      toolGroupCards: undefined,
-      autoExpandRunningGroups: undefined,
       rowGap: undefined,
       textSpacing: undefined,
       fontSize: undefined,
@@ -106,13 +99,9 @@ describe('globalPrefsFromConfig', () => {
     const prefs = globalPrefsFromConfig({
       showPinnedUserMessage: false,
       autoRecap: false,
-      toolGroupCards: false,
-      autoExpandRunningGroups: false,
     })
     expect(prefs.showPinnedUserMessage).toBe(false)
     expect(prefs.autoRecap).toBe(false)
-    expect(prefs.toolGroupCards).toBe(false)
-    expect(prefs.autoExpandRunningGroups).toBe(false)
   })
 
   it('preserves every explicit non-default preset value', () => {
@@ -153,12 +142,10 @@ describe('globalPrefsFromConfig', () => {
     const prefs = globalPrefsFromConfig({
       showPinnedUserMessage: false,
       autoRecap: false,
-      // toolGroupCards undefined → default true
       // rowGap undefined → default 'spacious'
     })
     expect(prefs.showPinnedUserMessage).toBe(false)
     expect(prefs.autoRecap).toBe(false)
-    expect(prefs.toolGroupCards).toBe(true)
     expect(prefs.rowGap).toBe('spacious')
   })
 })
@@ -199,8 +186,6 @@ describe('sameGlobalPrefs', () => {
     for (const key of [
       'showPinnedUserMessage',
       'autoRecap',
-      'toolGroupCards',
-      'autoExpandRunningGroups',
     ] as const) {
       const a: GlobalPrefs = { ...ALL_DEFAULT }
       const b: GlobalPrefs = { ...ALL_DEFAULT, [key]: !ALL_DEFAULT[key] }
@@ -231,8 +216,6 @@ describe('resolveSessionPrefs', () => {
     expect(sp).toEqual({
       showPinnedUserMessage: true,
       autoRecap: true,
-      toolGroupCards: true,
-      autoExpandRunningGroups: true,
     })
   })
 
@@ -246,50 +229,40 @@ describe('resolveSessionPrefs', () => {
   })
 
   it('preserves an explicit true session override over a global false', () => {
-    const globals: GlobalPrefs = { ...ALL_DEFAULT, toolGroupCards: false, autoExpandRunningGroups: false }
-    const sp = resolveSessionPrefs(
-      mkSession({ toolGroupCards: true, autoExpandRunningGroups: true }),
-      globals,
-    )
-    expect(sp.toolGroupCards).toBe(true)
-    expect(sp.autoExpandRunningGroups).toBe(true)
+    const globals: GlobalPrefs = { ...ALL_DEFAULT, autoRecap: false }
+    const sp = resolveSessionPrefs(mkSession({ autoRecap: true }), globals)
+    expect(sp.autoRecap).toBe(true)
   })
 
   it('inherits the global value when the session override is undefined', () => {
-    const globals: GlobalPrefs = { ...ALL_DEFAULT, autoExpandRunningGroups: false }
-    // session.autoExpandRunningGroups is undefined (not in overrides)
+    const globals: GlobalPrefs = { ...ALL_DEFAULT, autoRecap: false }
+    // session.autoRecap is undefined (not in overrides)
     const sp = resolveSessionPrefs(mkSession({}), globals)
-    expect(sp.autoExpandRunningGroups).toBe(false)
+    expect(sp.autoRecap).toBe(false)
   })
 
-  it('returns only the 4 SessionPrefs fields (no presets, no firstPartyTools)', () => {
+  it('returns only the SessionPrefs fields (no presets, no firstPartyTools)', () => {
     const sp = resolveSessionPrefs(mkSession(), NON_DEFAULT_PREFS)
     const keys = Object.keys(sp)
     expect(keys).toEqual([
       'showPinnedUserMessage',
       'autoRecap',
-      'toolGroupCards',
-      'autoExpandRunningGroups',
     ])
   })
 
-  it('mix: explicit false on one field, undefined on another, global false on a third', () => {
+  it('mix: explicit true on one field, undefined on the other, global false', () => {
     const globals: GlobalPrefs = {
       ...ALL_DEFAULT,
       autoRecap: false,
-      toolGroupCards: true,
-      autoExpandRunningGroups: false,
     }
     const sp = resolveSessionPrefs(
-      mkSession({ autoRecap: true, autoExpandRunningGroups: undefined }),
+      mkSession({ autoRecap: true }),
       globals,
     )
     // autoRecap: session true overrides global false
     expect(sp.autoRecap).toBe(true)
-    // toolGroupCards: session undefined inherits global true
-    expect(sp.toolGroupCards).toBe(true)
-    // autoExpandRunningGroups: session undefined inherits global false
-    expect(sp.autoExpandRunningGroups).toBe(false)
+    // showPinnedUserMessage: session undefined inherits global true
+    expect(sp.showPinnedUserMessage).toBe(true)
   })
 })
 
@@ -323,8 +296,6 @@ describe('appearanceFromFullConfig', () => {
     expect(appearance).toEqual({
       showPinnedUserMessage: false,
       autoRecap: false,
-      toolGroupCards: false,
-      autoExpandRunningGroups: false,
       // Interface language is staged in this same slice: it is a global UI
       // preference with no per-session meaning.
       language: 'zh',
@@ -400,12 +371,10 @@ describe('type compatibility', () => {
     expectTypeOf<FullServerConfig>().toMatchTypeOf<GlobalPrefs>()
   })
 
-  it('SessionPrefs has exactly the 4 session-override keys', () => {
+  it('SessionPrefs has exactly the session-override keys', () => {
     expectTypeOf<SessionPrefs>().toEqualTypeOf<{
       showPinnedUserMessage: boolean
       autoRecap: boolean
-      toolGroupCards: boolean
-      autoExpandRunningGroups: boolean
     }>()
   })
 

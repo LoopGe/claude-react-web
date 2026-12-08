@@ -297,7 +297,7 @@ export const en = {
   // ── Global Settings → Appearance tab ──
   'global.display.title': 'Display defaults',
   'global.display.desc':
-    "Defaults for every session. The pinned header / recap / tool-group / message-header rows are overridable per session (session Settings → Appearance); streaming preview is a global-only personal preference. Transcript spacing, message text density, font size and animation speed now live in the header's Theme menu.",
+    "Defaults for every session. The pinned header and recap rows are overridable per session (session Settings → Appearance); streaming preview is a global-only personal preference. Transcript spacing, message text density, font size and animation speed now live in the header's Theme menu.",
 
   // ── Header Theme menu (AppearancePanel) ──
   'appearance.theme': 'Theme',

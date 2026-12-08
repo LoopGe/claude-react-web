@@ -21,8 +21,6 @@ vi.stubGlobal('matchMedia', () => ({
 const globalPrefs = {
   showPinnedUserMessage: true,
   autoRecap: true,
-  toolGroupCards: true,
-  autoExpandRunningGroups: true,
 } as Parameters<typeof SettingsPanel>[0]['globalPrefs']
 
 function mkSession(overrides: Partial<SessionInfo> = {}): SessionInfo {

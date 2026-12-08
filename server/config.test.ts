@@ -662,21 +662,22 @@ describe('config', () => {
     expect(WRITABLE_CONFIG_KEYS).toContain('animationSpeed')
   })
 
-  it('defaults autoExpandRunningGroups to true (current behavior)', async () => {
+  it('ignores the removed transcript-fold keys from config.json', async () => {
+    // The fold and its running-group auto-expand are no longer settings; an
+    // old config.json keeps loading and the keys never reach the live config.
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({
+      toolGroupCards: false,
+      autoExpandRunningGroups: false,
+    }))
     vi.spyOn(console, 'log').mockImplementation(() => {})
     await loadConfig(dir)
-    expect(config.autoExpandRunningGroups).toBe(true)
+    expect('toolGroupCards' in config).toBe(false)
+    expect('autoExpandRunningGroups' in config).toBe(false)
   })
 
-  it('honors an autoExpandRunningGroups override from config.json', async () => {
-    writeFileSync(join(dir, 'config.json'), JSON.stringify({ autoExpandRunningGroups: false }))
-    vi.spyOn(console, 'log').mockImplementation(() => {})
-    await loadConfig(dir)
-    expect(config.autoExpandRunningGroups).toBe(false)
-  })
-
-  it('exposes autoExpandRunningGroups as a writable config key', () => {
-    expect(WRITABLE_CONFIG_KEYS).toContain('autoExpandRunningGroups')
+  it('no longer exposes the transcript-fold keys as writable config keys', () => {
+    expect(WRITABLE_CONFIG_KEYS).not.toContain('toolGroupCards')
+    expect(WRITABLE_CONFIG_KEYS).not.toContain('autoExpandRunningGroups')
   })
 
   it('defaults fileSnapshots on and 2MiB untracked cap', () => {

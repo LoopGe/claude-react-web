@@ -31,8 +31,6 @@ vi.stubGlobal('matchMedia', () => ({
 const MODAL_APPEARANCE_FIELDS: ReadonlyArray<keyof AppearancePrefs> = [
   'showPinnedUserMessage',
   'autoRecap',
-  'toolGroupCards',
-  'autoExpandRunningGroups',
 ]
 
 /** Owned by the header Theme popover (immediate-save): the modal must never
@@ -45,8 +43,6 @@ const MOVED_DISPLAY_FIELDS = ['rowGap', 'textSpacing', 'fontSize', 'animationSpe
 const ALL_NON_DEFAULT: Record<string, unknown> = {
   showPinnedUserMessage: false,
   autoRecap: false,
-  toolGroupCards: false,
-  autoExpandRunningGroups: false,
   rowGap: 'comfortable',
   textSpacing: 'compact',
   fontSize: 'large',
@@ -97,7 +93,6 @@ describe('GlobalSettingsModal staged appearance state', () => {
     // useState(true) initial state.
     expect(screen.getByRole('switch', { name: 'Show pinned “current question” header' }).getAttribute('aria-checked')).toBe('false')
     expect(screen.getByRole('switch', { name: 'Auto-generate session recap' }).getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByRole('switch', { name: 'Use collapsible transcript cards' }).getAttribute('aria-checked')).toBe('false')
   })
 
   it('falls back to shipped defaults when a field is absent from /config/full', async () => {
@@ -131,8 +126,6 @@ describe('GlobalSettingsModal staged appearance state', () => {
     }
     expect(body.showPinnedUserMessage).toBe(false)
     expect(body.autoRecap).toBe(false)
-    expect(body.toolGroupCards).toBe(false)
-    expect(body.autoExpandRunningGroups).toBe(false)
   })
 
   // ── Patch isolation: onPatch changes only its target field ──────────
@@ -152,10 +145,6 @@ describe('GlobalSettingsModal staged appearance state', () => {
     // Every other field is preserved at its initialized value — the patch did
     // not replace the object, it merged.
     expect(body.showPinnedUserMessage).toBe(false)
-    expect(body.toolGroupCards).toBe(false)
-    // autoExpandRunningGroups is hidden while toolGroupCards is off, but its
-    // staged value rides along and is saved.
-    expect(body.autoExpandRunningGroups).toBe(false)
   })
 
   it('successive patches accumulate without clobbering earlier ones', async () => {
@@ -170,8 +159,6 @@ describe('GlobalSettingsModal staged appearance state', () => {
 
     expect(body.showPinnedUserMessage).toBe(true)
     expect(body.autoRecap).toBe(true)
-    // Untouched fields are still at their initialized values.
-    expect(body.toolGroupCards).toBe(false)
   })
 
   // ── Integration controls: deep-link + open/close ────────────────────
@@ -238,23 +225,12 @@ describe('AppearanceTab direct render (values/onPatch contract)', () => {
     expect(onPatch).toHaveBeenCalledTimes(1)
   })
 
-  it('emits the exact patch for the auto-expand sub-setting switch', () => {
-    const onPatch = vi.fn()
-    // toolGroupCards must be on for the sub-row to render.
-    const values = { ...baselineValues, toolGroupCards: true, autoExpandRunningGroups: false }
-    render(<AppearanceTab values={values} onPatch={onPatch} />)
-
-    fireEvent.click(screen.getByRole('switch', { name: 'Auto-expand running groups' }))
-    expect(onPatch).toHaveBeenCalledWith({ autoExpandRunningGroups: true })
-  })
-
   it('reflects every field of the values prop in the rendered controls', () => {
     const onPatch = vi.fn()
     const values: AppearancePrefs = {
       ...DEFAULT_GLOBAL_PREFS,
       showPinnedUserMessage: false,
       autoRecap: false,
-      toolGroupCards: false,
       fontSize: 'large',
       animationSpeed: 'fast',
     }
@@ -262,7 +238,6 @@ describe('AppearanceTab direct render (values/onPatch contract)', () => {
 
     expect(screen.getByRole('switch', { name: 'Show pinned “current question” header' }).getAttribute('aria-checked')).toBe('false')
     expect(screen.getByRole('switch', { name: 'Auto-generate session recap' }).getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByRole('switch', { name: 'Use collapsible transcript cards' }).getAttribute('aria-checked')).toBe('false')
   })
 
   it('passes onPatch through to controls without wrapping (identity pass-through)', () => {
@@ -289,10 +264,4 @@ describe('AppearanceTab direct render (values/onPatch contract)', () => {
     expect(onPatch).toHaveBeenCalledTimes(2)
   })
 
-  it('hides the auto-expand sub-row while toolGroupCards is off', () => {
-    const onPatch = vi.fn()
-    const values = { ...baselineValues, toolGroupCards: false }
-    render(<AppearanceTab values={values} onPatch={onPatch} />)
-    expect(screen.queryByRole('switch', { name: 'Auto-expand running groups' })).toBeNull()
   })
-})

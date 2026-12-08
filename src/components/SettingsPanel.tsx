@@ -259,8 +259,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   const sessionPrefs = resolveSessionPrefs(session, globalPrefs)
   const effShowPinned = sessionPrefs.showPinnedUserMessage
   const effAutoRecap = sessionPrefs.autoRecap
-  const effToolGroupCards = sessionPrefs.toolGroupCards
-  const effAutoExpandRunningGroups = sessionPrefs.autoExpandRunningGroups
   /** POST a per-session pref override. A boolean pins it; `null` clears the
    *  override so the session re-inherits the global default. No success toast
    *  — checkbox toggles are too frequent to toast on every change; only
@@ -271,8 +269,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     partial: {
       showPinnedUserMessage?: boolean | null
       autoRecap?: boolean | null
-      toolGroupCards?: boolean | null
-      autoExpandRunningGroups?: boolean | null
     },
   ) => {
     try {
@@ -1376,68 +1372,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             onChange={(next) => void changePref({ autoRecap: next })}
           />
         </SettingsRow>
-
-        <SettingsRow
-          title={t('display.cardsTitle')}
-          hint={<> {t('display.cardsHint')}{' '}
-            {session.toolGroupCards === undefined
-              ? t('panel.display.inheritingGlobal', {
-                state: globalPrefs.toolGroupCards ? t('state.on') : t('state.off'),
-              })
-              : t('panel.display.override')}
-            {session.toolGroupCards !== undefined && (
-              <button
-                type="button"
-                className="settings-reset-link"
-                disabled={busy || session.terminated}
-                onClick={() => void changePref({ toolGroupCards: null })}
-              >
-                {t('panel.display.resetInherit')}
-              </button>
-            )}</>}
-        >
-          <Switch
-            label={t('display.cardsTitle')}
-            checked={effToolGroupCards}
-            disabled={busy || session.terminated}
-            onChange={(next) => void changePref({ toolGroupCards: next })}
-          />
-        </SettingsRow>
-
-        {/* Sub-setting of the row above. Hidden while the effective parent is
-            off — the override value (if any) is kept and reappears with the
-            parent. Gated on the EFFECTIVE parent so a session whose override
-            re-enables the cards gets the sub-row back. */}
-        {effToolGroupCards && (
-          <SettingsRow
-            rowClassName="settings-row-sub"
-            title={t('display.expandTitle')}
-            hint={<> {t('display.expandHint')}{' '}
-              {session.autoExpandRunningGroups === undefined
-                ? t('panel.display.inheritingGlobal', {
-                  state: globalPrefs.autoExpandRunningGroups ? t('state.on') : t('state.off'),
-                })
-                : t('panel.display.override')}
-              {session.autoExpandRunningGroups !== undefined && (
-                <button
-                  type="button"
-                  className="settings-reset-link"
-                  disabled={busy || session.terminated}
-                  onClick={() => void changePref({ autoExpandRunningGroups: null })}
-                >
-                  {t('panel.display.resetInherit')}
-                </button>
-              )}</>}
-          >
-            <Switch
-              label={t('display.expandTitle')}
-              checked={effAutoExpandRunningGroups}
-              disabled={busy || session.terminated}
-              onChange={(next) => void changePref({ autoExpandRunningGroups: next })}
-            />
-          </SettingsRow>
-        )}
-
       </section>
       </div>
       )}

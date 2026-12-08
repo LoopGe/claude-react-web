@@ -253,7 +253,6 @@ describe('SettingsPanel Appearance tab', () => {
   const OVERRIDES = [
     ['Show pinned current question header', 'showPinnedUserMessage'],
     ['Auto-generate session recap', 'autoRecap'],
-    ['Use collapsible transcript cards', 'toolGroupCards'],
   ] as const
 
   it('renders every override row and posts each one under its own key', async () => {
@@ -283,67 +282,15 @@ describe('SettingsPanel Appearance tab', () => {
     expect(switchEl(container, 'Auto-generate session recap')).toBeNull()
   })
 
-  describe('auto-expand-running-groups sub-setting', () => {
-    const SUB_LABEL = 'Auto-expand running groups'
+  it('no longer renders the removed transcript-fold rows', async () => {
+    const { container } = renderPanel({ tab: 'appearance' })
+    await waitFor(() => expect(switchEl(container, 'Auto-generate session recap')).not.toBeNull())
 
-    it('renders indented under its parent and posts its own key', async () => {
-      const { container } = renderPanel({ tab: 'appearance' })
-      await waitFor(() => expect(switchEl(container, SUB_LABEL)).not.toBeNull())
-
-      const row = switchEl(container, SUB_LABEL)!.closest('.settings-row')!
-      expect(row.classList.contains('settings-row-sub')).toBe(true)
-      expect(switchEl(container, SUB_LABEL)!.getAttribute('aria-checked')).toBe('true')
-
-      fireEvent.click(switchEl(container, SUB_LABEL)!)
-      await waitFor(() =>
-        expect(api.post).toHaveBeenCalledWith('/sessions/s1/prefs', { autoExpandRunningGroups: false }))
-    })
-
-    it('inherits the global default and reports it in the hint', async () => {
-      const { container } = renderPanel({
-        tab: 'appearance',
-        globalPrefs: { autoExpandRunningGroups: false },
-      })
-      await waitFor(() => expect(switchEl(container, SUB_LABEL)).not.toBeNull())
-      expect(switchEl(container, SUB_LABEL)!.getAttribute('aria-checked')).toBe('false')
-      expect(container.textContent).toContain('Inheriting global (OFF).')
-    })
-
-    it('shows a session override with a reset link that clears it', async () => {
-      const { container } = renderPanel({
-        tab: 'appearance',
-        session: { id: 's1', running: true, terminated: false, autoExpandRunningGroups: false } as unknown as SessionInfo,
-      })
-      await waitFor(() => expect(switchEl(container, SUB_LABEL)).not.toBeNull())
-      expect(container.textContent).toContain('Session override.')
-
-      const reset = [...container.querySelectorAll('.settings-reset-link')].find(
-        (b) => b.textContent === 'Reset (inherit global)',
-      )!
-      fireEvent.click(reset)
-      await waitFor(() =>
-        expect(api.post).toHaveBeenCalledWith('/sessions/s1/prefs', { autoExpandRunningGroups: null }))
-    })
-
-    it('hides the sub-row while the effective parent is off', async () => {
-      const { container } = renderPanel({ tab: 'appearance', globalPrefs: { toolGroupCards: false } })
-      await waitFor(() => expect(switchEl(container, 'Use collapsible transcript cards')).not.toBeNull())
-      expect(switchEl(container, SUB_LABEL)).toBeNull()
-    })
-
-    it('keeps the sub-row when a session override re-enables the parent', async () => {
-      // The gate reads the EFFECTIVE parent, not the session field: a session
-      // pinning toolGroupCards=true while the global default is off still has
-      // collapsible cards, so the sub-setting must stay reachable.
-      const { container } = renderPanel({
-        tab: 'appearance',
-        session: { id: 's1', running: true, terminated: false, toolGroupCards: true } as unknown as SessionInfo,
-        globalPrefs: { toolGroupCards: false },
-      })
-      await waitFor(() => expect(switchEl(container, SUB_LABEL)).not.toBeNull())
-    })
+    expect(switchEl(container, 'Use collapsible transcript cards')).toBeNull()
+    expect(switchEl(container, 'Auto-expand running groups')).toBeNull()
   })
-})
+
+  })
 
 describe('SettingsPanel MCP source grouping', () => {
   const globalPrefs = {

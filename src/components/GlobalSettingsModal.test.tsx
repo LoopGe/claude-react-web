@@ -302,7 +302,6 @@ describe('GlobalSettingsModal Appearance tab', () => {
   const MOVED_SWITCHES = [
     'Show pinned “current question” header',
     'Auto-generate session recap',
-    'Use collapsible transcript cards',
   ] as const
   /** The four preset groups moved out of the modal into the header Theme
    *  popover — they must not linger on either tab. */
@@ -326,11 +325,10 @@ describe('GlobalSettingsModal Appearance tab', () => {
   it('renders every display default switch from config', async () => {
     // Every value is deliberately the NON-default so a dropped /config/full
     // mapping can't pass by coinciding with the useState initial value.
-    // (useState defaults: all three switches true.)
+    // (useState defaults: both switches true.)
     await openAppearanceTab({
       showPinnedUserMessage: false,
       autoRecap: false,
-      toolGroupCards: false,
     })
 
     for (const name of MOVED_SWITCHES) {
@@ -379,6 +377,15 @@ describe('GlobalSettingsModal Appearance tab', () => {
     }
   })
 
+  it('no longer renders the removed transcript-fold rows on the Appearance tab', async () => {
+    await openAppearanceTab({})
+
+    // Fold and running-group auto-expand are unconditional now — the rows are
+    // gone from the surface, not hidden behind a parent switch.
+    expect(screen.queryByRole('switch', { name: 'Use collapsible transcript cards' })).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Auto-expand running groups' })).toBeNull()
+  })
+
   it('stages the interface language from /config/full into the picker', async () => {
     await openAppearanceTab({ language: 'zh' })
 
@@ -402,44 +409,7 @@ describe('GlobalSettingsModal Appearance tab', () => {
     expect(vi.mocked(api.put)).toHaveBeenCalledWith('/config', expect.objectContaining({ language: 'zh' }))
   })
 
-  describe('auto-expand-running-groups sub-setting', () => {
-    const SUB = 'Auto-expand running groups'
-
-    it('renders as an indented child row and persists its own key', async () => {
-      await openAppearanceTab({ toolGroupCards: true, autoExpandRunningGroups: false })
-      const sub = screen.getByRole('switch', { name: SUB })
-      expect(sub.getAttribute('aria-checked')).toBe('false')
-      expect(sub.closest('.settings-row')!.classList.contains('settings-row-sub')).toBe(true)
-
-      fireEvent.click(sub)
-      save()
-      await waitFor(() => expect(api.put).toHaveBeenCalled())
-      expect(vi.mocked(api.put)).toHaveBeenCalledWith('/config', expect.objectContaining({
-        autoExpandRunningGroups: true,
-      }))
-    })
-
-    it('hides the sub-row while the parent is off', async () => {
-      await openAppearanceTab({ toolGroupCards: false, autoExpandRunningGroups: true })
-      expect(screen.queryByRole('switch', { name: SUB })).toBeNull()
-    })
-
-    it('keeps the stored value while hidden and reapplies it when the parent returns', async () => {
-      // Turning the parent off must not silently reset the child — the value
-      // rides along on Save and the row comes back as it was.
-      await openAppearanceTab({ toolGroupCards: true, autoExpandRunningGroups: false })
-      fireEvent.click(screen.getByRole('switch', { name: 'Use collapsible transcript cards' }))
-      expect(screen.queryByRole('switch', { name: SUB })).toBeNull()
-
-      save()
-      await waitFor(() => expect(api.put).toHaveBeenCalled())
-      expect(vi.mocked(api.put)).toHaveBeenCalledWith('/config', expect.objectContaining({
-        toolGroupCards: false,
-        autoExpandRunningGroups: false,
-      }))
-    })
   })
-})
 
 describe('GlobalSettingsModal grouped tab nav', () => {
   const groupBtns = () => [...document.querySelectorAll('.settings-tab-groups button')]

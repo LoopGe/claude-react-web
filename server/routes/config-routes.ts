@@ -277,8 +277,6 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       enabledSkills: serverConfig.enabledSkills,
       showPinnedUserMessage: serverConfig.showPinnedUserMessage,
       autoRecap: serverConfig.autoRecap,
-      toolGroupCards: serverConfig.toolGroupCards,
-      autoExpandRunningGroups: serverConfig.autoExpandRunningGroups,
       rowGap: serverConfig.rowGap,
       textSpacing: serverConfig.textSpacing,
       fontSize: serverConfig.fontSize,

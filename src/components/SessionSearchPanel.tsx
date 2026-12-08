@@ -18,9 +18,6 @@ interface Props {
   initialQuery?: string
   /** CommandPalette entry: open straight into this message's preview. */
   initialTarget?: MessagePreviewTarget
-  /** Transcript display prefs, resolved by Chat. */
-  toolGroupCards?: boolean
-  autoExpandRunningGroups?: boolean
   /** Session cwd for resource/file links in the preview. */
   cwd?: string
   /** The panel is on screen. A docked panel stays mounted while another
@@ -53,8 +50,6 @@ export function SessionSearchPanel({
   sessionId,
   initialQuery,
   initialTarget,
-  toolGroupCards,
-  autoExpandRunningGroups,
   cwd,
   shown = true,
   onClose,
@@ -178,8 +173,6 @@ export function SessionSearchPanel({
         <SessionSearchPreview
           sessionId={sessionId}
           target={preview}
-          toolGroupCards={toolGroupCards}
-          autoExpandRunningGroups={autoExpandRunningGroups}
           cwd={cwd}
           onBack={() => setPreview(null)}
         />

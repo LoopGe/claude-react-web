@@ -71,12 +71,6 @@ interface Props {
   paging: TranscriptPaging
   /** Permission state from the ChatPanel-level usePermissionChannel hook. */
   permissions: UsePermissionChannel
-  /** Transcript's collapsible transcript-group-cards pref (tool-group fold) (effective value —
-   *  session override ?? global default, resolved by ChatPanel). */
-  toolGroupCards?: boolean
-  /** Auto-expand running groups pref (effective value — session override ??
-   *  global default, resolved by ChatPanel). */
-  autoExpandRunningGroups?: boolean
   /** True close — deletes the ephemeral session. */
   onClose: () => void
   /** Collapse — hides the drawer but keeps the session alive. */
@@ -111,8 +105,6 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   parentSession,
   paging,
   permissions,
-  toolGroupCards,
-  autoExpandRunningGroups,
   onClose,
   onCollapse,
   docked = false,
@@ -366,8 +358,6 @@ export const SideChatDrawer = memo(function SideChatDrawer({
           loadOlder={paging.loadOlder}
           working={session.working}
           transcriptRevealKey={session.id}
-          toolGroupCards={toolGroupCards}
-          autoExpandRunningGroups={autoExpandRunningGroups}
           emptyStateContent={(
             // Side Chat-specific empty state. The drawer is ephemeral —
             // closing it deletes the conversation — and most users only

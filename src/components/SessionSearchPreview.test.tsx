@@ -390,7 +390,6 @@ describe('SessionSearchPreview', () => {
           hit: { ...HIT, seq: 7, messageSeq: 7, messageUuid: 'c7', ownerToolUseId: 'child-1' },
           query: 'child output',
         },
-        toolGroupCards: false,
       },
     )
 
@@ -457,7 +456,6 @@ describe('SessionSearchPreview', () => {
           hit: { ...HIT, seq: 6, messageSeq: 6, messageUuid: 'u6', ownerToolUseId: 'tu-agent' },
           query: 'Async',
         },
-        toolGroupCards: false,
       },
     )
 
@@ -548,7 +546,6 @@ describe('SessionSearchPreview', () => {
           hit: { ...HIT, seq: 7, messageSeq: 7, messageUuid: 'u7', ownerToolUseId: 'tu-agent' },
           query: 'canonical',
         },
-        toolGroupCards: false,
       },
     )
 
@@ -619,7 +616,6 @@ describe('SessionSearchPreview', () => {
           hit: { ...HIT, seq: 6, messageSeq: 6, messageUuid: 'u6', ownerToolUseId: 'tu-agent' },
           query: 'boom',
         },
-        toolGroupCards: false,
       },
     )
 
@@ -869,7 +865,7 @@ describe('SessionSearchPreview — merged result-hit addressing', () => {
   it('lights the correct mark after drilling into a sidechain child Edit hit', () => {
     const { container } = renderPreview(
       { page: childEditPage as MessagePreviewState['page'] },
-      { target: childHit, toolGroupCards: false },
+      { target: childHit },
     )
     // Main view: the child result is not rendered by the root Agent card, so no
     // active mark lives here before drill-in.

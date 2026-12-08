@@ -795,17 +795,6 @@ export interface Session {
    *  global config default; a boolean pins it. Persisted via SessionMeta
    *  and mirrored into SessionInfo. Pure UI pref — no SDK call. */
   autoRecap?: boolean
-  /** Per-session override for the transcript's collapsible group cards
-   *  (the tool-group fold). Undefined = inherit the global
-   *  config default; a boolean pins it. Persisted via SessionMeta and
-   *  mirrored into SessionInfo. Pure UI pref — no SDK call. */
-  toolGroupCards?: boolean
-  /** Per-session override for auto-expanding a group that holds a running
-   *  tool. Undefined = inherit the global config default; a boolean pins
-   *  it. Persisted via SessionMeta and mirrored into SessionInfo. Pure
-   *  UI pref — no SDK call. Only meaningful while the effective
-   *  `toolGroupCards` is on. */
-  autoExpandRunningGroups?: boolean
   /** User intent: per-session CLI debug logging. undefined = inherit the
    *  global config default. Persisted so resume/fork/restart keep the intent. */
   cliDebug?: boolean

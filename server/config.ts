@@ -167,18 +167,6 @@ interface ConfigFile {
    *  overrides (SessionMeta.autoRecap) take priority; sessions without an
    *  override inherit this value. Manual recap (Alt+R) is never gated. */
   autoRecap: boolean
-  /** Global default for the transcript's collapsible group cards — the
-   *  tool-group fold.
-   *  Per-session overrides (SessionMeta.toolGroupCards) take priority;
-   *  sessions without an override inherit this value. When false, tool rows
-   *  render individually with no fold chrome. */
-  toolGroupCards: boolean
-  /** Global default for auto-expanding a group that holds a running tool.
-   *  Per-session overrides (SessionMeta.autoExpandRunningGroups) take
-   *  priority. When false, a running group stays folded (its header keeps
-   *  the running badge and clicking still opens it); every fold path is
-   *  unchanged. Only meaningful while `toolGroupCards` is on. */
-  autoExpandRunningGroups: boolean
   /** Global transcript spacing (`--chat-row-gap`) density preset. A personal
    *  UI preference — global only, never per-session. */
   rowGap?: string
@@ -329,14 +317,6 @@ export interface ServerConfig {
   /** Global default for idle auto-recap. Sessions without an explicit
    *  override inherit this. */
   readonly autoRecap: boolean
-  /** Global default for the transcript's collapsible group cards (the
-   *  tool-group fold).
-   *  Sessions without an explicit override inherit this. */
-  readonly toolGroupCards: boolean
-  /** Global default for auto-expanding a group that holds a running tool.
-   *  Sessions without an explicit override inherit this. Only meaningful
-   *  while `toolGroupCards` is on. */
-  readonly autoExpandRunningGroups: boolean
   /** Global transcript spacing (`--chat-row-gap`) density preset. Not a
    *  per-session thing — a personal UI preference applied globally. */
   readonly rowGap: RowGapPreset
@@ -431,8 +411,6 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   autoClassifierTimeout: 15_000,
   showPinnedUserMessage: true,
   autoRecap: true,
-  toolGroupCards: true,
-  autoExpandRunningGroups: true,
   rowGap: DEFAULT_ROW_GAP,
   textSpacing: DEFAULT_TEXT_SPACING,
   fontSize: DEFAULT_FONT_SIZE,
@@ -852,14 +830,6 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     ;(merged as { autoRecap: boolean }).autoRecap = file_.autoRecap
   }
 
-  if (typeof file_.toolGroupCards === 'boolean') {
-    ;(merged as { toolGroupCards: boolean }).toolGroupCards = file_.toolGroupCards
-  }
-
-  if (typeof file_.autoExpandRunningGroups === 'boolean') {
-    ;(merged as { autoExpandRunningGroups: boolean }).autoExpandRunningGroups = file_.autoExpandRunningGroups
-  }
-
   if (typeof file_.rowGap === 'string' && isRowGapPreset(file_.rowGap)) {
     ;(merged as { rowGap: RowGapPreset }).rowGap = file_.rowGap
   }
@@ -1020,8 +990,6 @@ export const WRITABLE_CONFIG_KEYS = [
   'claudeHooksPath',
   'showPinnedUserMessage',
   'autoRecap',
-  'toolGroupCards',
-  'autoExpandRunningGroups',
   'rowGap',
   'textSpacing',
   'fontSize',

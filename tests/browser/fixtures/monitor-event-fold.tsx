@@ -59,7 +59,6 @@ createRoot(document.getElementById('root')!).render(
       <div className="chat" style={{ width: 860, height: 600, margin: '24px auto' }}>
         <MessageList
           items={items}
-          toolGroupCards
           working={false}
           toolStatus={new Map([['mon-launch-tu', 'success']])}
           toolResults={TOOL_RESULTS}

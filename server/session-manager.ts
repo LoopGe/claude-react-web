@@ -1627,8 +1627,6 @@ export class SessionManager {
       enabledPlugins: s.enabledPlugins,
       showPinnedUserMessage: s.showPinnedUserMessage,
       autoRecap: s.autoRecap,
-      toolGroupCards: s.toolGroupCards,
-      autoExpandRunningGroups: s.autoExpandRunningGroups,
       cliDebug: s.cliDebug,
       appToolsGit: s.appToolsGit,
       firstPartyTools: s.firstPartyTools,
@@ -1841,18 +1839,12 @@ export class SessionManager {
     const uiPrefs = opts as {
       showPinnedUserMessage?: boolean
       autoRecap?: boolean
-      toolGroupCards?: boolean
-      autoExpandRunningGroups?: boolean
     }
     const createPrefs = firstParty || uiPrefs.showPinnedUserMessage !== undefined
       || uiPrefs.autoRecap !== undefined
-      || uiPrefs.toolGroupCards !== undefined
-      || uiPrefs.autoExpandRunningGroups !== undefined
       ? {
           showPinnedUserMessage: uiPrefs.showPinnedUserMessage,
           autoRecap: uiPrefs.autoRecap,
-          toolGroupCards: uiPrefs.toolGroupCards,
-          autoExpandRunningGroups: uiPrefs.autoExpandRunningGroups,
           appToolsGit: firstParty?.[APP_TOOLS_SERVER_NAME],
           firstPartyTools: firstParty,
         }
@@ -2767,11 +2759,10 @@ export class SessionManager {
       forkSeed.historySeed,
       parentOverride,
       // Carry the source's pure-UI pref overrides + first-party tool pins onto
-      // the fork so a pinned header / auto-recap / tool-group-card /
-      // message-header / running-group override survives forking. No-op when
-      // the source inherits global (all undefined) — the fork then inherits
-      // global too.
-      { showPinnedUserMessage: meta.showPinnedUserMessage, autoRecap: meta.autoRecap, toolGroupCards: meta.toolGroupCards, autoExpandRunningGroups: meta.autoExpandRunningGroups, appToolsGit: meta.appToolsGit, firstPartyTools: meta.firstPartyTools },
+      // the fork so a pinned header / auto-recap override survives forking.
+      // No-op when the source inherits global (all undefined) — the fork then
+      // inherits global too.
+      { showPinnedUserMessage: meta.showPinnedUserMessage, autoRecap: meta.autoRecap, appToolsGit: meta.appToolsGit, firstPartyTools: meta.firstPartyTools },
       // joinGroupOf: the source id — Y joins X's group (append semantics;
       // X stays, since fork doesn't remove the source). The crash-recovery
       // "Fork from last completed turn" button sets `replacesSource` so the
@@ -3375,7 +3366,7 @@ export class SessionManager {
     customEnv?: Record<string, string>,
     historySeed?: SDKMessage[],
     skillOverride?: SessionSkillOverride,
-    prefs?: { showPinnedUserMessage?: boolean; autoRecap?: boolean; toolGroupCards?: boolean; autoExpandRunningGroups?: boolean; appToolsGit?: boolean; firstPartyTools?: Record<string, boolean | null> },
+    prefs?: { showPinnedUserMessage?: boolean; autoRecap?: boolean; appToolsGit?: boolean; firstPartyTools?: Record<string, boolean | null> },
     /** When this spawn is a fresh Y that should land in an existing session
      *  X's sidebar group, pass X's id here so the `created` broadcast carries
      *  `joinGroupOf: X`. Set by `/clear`, restart, and fork. Append
@@ -3593,9 +3584,6 @@ export class SessionManager {
       // survives.
       showPinnedUserMessage: prefs?.showPinnedUserMessage ?? existingMeta?.showPinnedUserMessage,
       autoRecap: prefs?.autoRecap ?? existingMeta?.autoRecap,
-      toolGroupCards: prefs?.toolGroupCards ?? existingMeta?.toolGroupCards,
-      autoExpandRunningGroups:
-        prefs?.autoExpandRunningGroups ?? existingMeta?.autoExpandRunningGroups,
       cliDebug: existingMeta?.cliDebug ?? metaSnapshot.cliDebug,
       appToolsGit: prefs?.appToolsGit ?? existingMeta?.appToolsGit,
       firstPartyTools: prefs?.firstPartyTools ?? existingMeta?.firstPartyTools,
@@ -3759,7 +3747,7 @@ export class SessionManager {
     // Strip the create-time per-session UI prefs (the client restart flow
     // sends them on the body). They are pure app-level state mirrored into
     // SessionInfo — the SDK has no such Options keys.
-    for (const key of ['showPinnedUserMessage', 'autoRecap', 'toolGroupCards', 'autoExpandRunningGroups']) {
+    for (const key of ['showPinnedUserMessage', 'autoRecap']) {
       delete (sdkOptions as Record<string, unknown>)[key]
     }
     // The create body's `settings` rides the flag-settings layer, which
@@ -5663,15 +5651,11 @@ export class SessionManager {
       // future same-id caller — an empty object would shadow it.
       const carriedPrefs = s.showPinnedUserMessage !== undefined
         || s.autoRecap !== undefined
-        || s.toolGroupCards !== undefined
-        || s.autoExpandRunningGroups !== undefined
         || s.appToolsGit !== undefined
         || s.firstPartyTools !== undefined
         ? {
             showPinnedUserMessage: s.showPinnedUserMessage,
             autoRecap: s.autoRecap,
-            toolGroupCards: s.toolGroupCards,
-            autoExpandRunningGroups: s.autoExpandRunningGroups,
             appToolsGit: s.appToolsGit,
             firstPartyTools: s.firstPartyTools,
           }
@@ -7291,19 +7275,16 @@ export class SessionManager {
   }
 
 
-  /** Set per-session UI prefs (pinned-header + auto-recap + tool-group-card
-   *  + message-header overrides). Unlike setFastMode / setEffortLevel these
-   *  are PURE UI prefs — no applyFlagSettings round-trip to the SDK. A value
-   *  of `undefined` clears the override so the session re-inherits the
-   *  global default; a boolean pins it. Persisted so it survives resume /
-   *  fork / reload. */
+  /** Set per-session UI prefs (pinned-header + auto-recap overrides). Unlike
+   *  setFastMode / setEffortLevel these are PURE UI prefs — no
+   *  applyFlagSettings round-trip to the SDK. A value of `undefined` clears
+   *  the override so the session re-inherits the global default; a boolean
+   *  pins it. Persisted so it survives resume / fork / reload. */
   async setPrefs(
     id: string,
     partial: {
       showPinnedUserMessage?: boolean | undefined
       autoRecap?: boolean | undefined
-      toolGroupCards?: boolean | undefined
-      autoExpandRunningGroups?: boolean | undefined
     },
   ): Promise<SessionInfo> {
     return this.opLock.run(id, () => {
@@ -7313,12 +7294,6 @@ export class SessionManager {
       }
       if ('autoRecap' in partial) {
         s.autoRecap = partial.autoRecap
-      }
-      if ('toolGroupCards' in partial) {
-        s.toolGroupCards = partial.toolGroupCards
-      }
-      if ('autoExpandRunningGroups' in partial) {
-        s.autoExpandRunningGroups = partial.autoExpandRunningGroups
       }
       s.lastActivityAt = Date.now()
       this.persist(s)
@@ -12182,8 +12157,6 @@ export class SessionManager {
     enabledPlugins?: string[]
     showPinnedUserMessage?: boolean
     autoRecap?: boolean
-    toolGroupCards?: boolean
-    autoExpandRunningGroups?: boolean
     appToolsGit?: boolean
     firstPartyTools?: Record<string, boolean | null>
     firstPartyRevision?: string
@@ -12247,8 +12220,6 @@ export class SessionManager {
       enabledPlugins: x.enabledPlugins,
       showPinnedUserMessage: x.showPinnedUserMessage,
       autoRecap: x.autoRecap,
-      toolGroupCards: x.toolGroupCards,
-      autoExpandRunningGroups: x.autoExpandRunningGroups,
       appToolsGit: x.appToolsGit,
       firstPartyTools: x.firstPartyTools,
       firstPartyRevision: x.firstPartyRevision,

@@ -127,20 +127,8 @@ interface Props {
   items: TranscriptItem[]
   /** Whether the session is currently processing a turn. Forwarded to
    *  ToolGroupCard so a group holding a running tool stays expanded through
-   *  the turn (autoExpandRunningGroups). */
+   *  the turn. */
   working?: boolean
-  /** Whether consecutive tool-only rows fold into collapsible group cards
-   *  (the transcript's `toolGroupCards` UI pref, resolved by the caller as
-   *  session override ?? global default). False renders every tool row as
-   *  its own card with no fold chrome. Defaults to true. */
-  toolGroupCards?: boolean
-  /** Whether a tool group holding a running tool auto-expands and stays
-   *  open through the turn (the transcript's `autoExpandRunningGroups` UI
-   *  pref, resolved by the caller as session override ?? global default).
-   *  False keeps running groups folded — only their header badge changes;
-   *  every fold path is unchanged. Defaults to true. Only meaningful while
-   *  `toolGroupCards` is on. */
-  autoExpandRunningGroups?: boolean
   /** True while a /clear is in flight (trigger → session-cleared frame).
    *  Adds a blur-fade-out to the transcript so the server teardown+respawn
    *  reads as an intentional transition instead of a frozen screen followed
@@ -436,7 +424,7 @@ function resolveSplitRoute(
   return null
 }
 
-export const MessageList = memo(function MessageList({ items, working, toolGroupCards = true, autoExpandRunningGroups = true, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist }: Props) {
+export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist }: Props) {
   const virtuosoRef = useRef<VirtuosoHandle>(null)
 
   // Overlay scrollbar: hides the native bar and floats a thumb over
@@ -647,11 +635,10 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
       isResultConsumed,
       leadingItems,
       trailingItems,
-      toolGroupCards,
       taskResultVersions,
       toolResults,
     }),
-    [items, parentToolUseIdFilter, isResultConsumed, leadingItems, trailingItems, toolGroupCards, taskResultVersions, toolResults],
+    [items, parentToolUseIdFilter, isResultConsumed, leadingItems, trailingItems, taskResultVersions, toolResults],
   )
 
   // In-place draft rows (the growing card + frozen interrupted half-cards).
@@ -1569,7 +1556,6 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
             memberItemIndices={item.toolGroup.memberItemIndices}
             searchQuery={searchQueryForRow}
             working={working}
-            autoExpandRunningGroups={autoExpandRunningGroups}
             // Agent/Task/Explore and Workflow are absent from toolStatus by
             // design; without their own maps the header would read every
             // settled one as still running (and never fold the group).
@@ -1660,7 +1646,7 @@ export const MessageList = memo(function MessageList({ items, working, toolGroup
     // flip-time snapshot; identity-stable between reveals.
     // resultConsumedCtx: identity-stable (useCallback []), listed because
     // itemContent reads it for `consumedKey` — a no-op for invalidation.
-  }, [isRowEntering, handleEnterAnimationEnd, handleRevealRowAnimationEnd, enterNodeRef, working, autoExpandRunningGroups, firstItemId, lastItemId, nextItemTypeMap, onSwitchModel, onAbortBash, expandedBodies, toggleBodyExpanded, subagentCtx?.index, workflowCtx?.index, toolResults, revealSnapshot, resultConsumedCtx])
+  }, [isRowEntering, handleEnterAnimationEnd, handleRevealRowAnimationEnd, enterNodeRef, working, firstItemId, lastItemId, nextItemTypeMap, onSwitchModel, onAbortBash, expandedBodies, toggleBodyExpanded, subagentCtx?.index, workflowCtx?.index, toolResults, revealSnapshot, resultConsumedCtx])
 
   // Key rows by their stable message id instead of Virtuoso's default
   // (offset-space index).

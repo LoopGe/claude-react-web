@@ -27,8 +27,6 @@ export function SubagentConversationBody({
   planContent,
   questionAnswers,
   onBackgroundTool,
-  toolGroupCards,
-  autoExpandRunningGroups,
   replayReady = true,
   cwd,
 }: {
@@ -44,8 +42,6 @@ export function SubagentConversationBody({
   planContent?: ReadonlyMap<string, string>
   questionAnswers?: ReadonlyMap<string, QuestionAnswerEntry[]>
   onBackgroundTool?: (toolUseId: string) => void
-  toolGroupCards?: boolean
-  autoExpandRunningGroups?: boolean
   /** Gates the empty state until the main history replay lands. */
   replayReady?: boolean
 }) {
@@ -68,8 +64,6 @@ export function SubagentConversationBody({
         planContent={planContent}
         questionAnswers={questionAnswers}
         onBackgroundTool={onBackgroundTool}
-        toolGroupCards={toolGroupCards}
-        autoExpandRunningGroups={autoExpandRunningGroups}
         replayReady={replayReady}
         // Subagents are not interactive — you can't type into them. The
         // default ChatEmptyState ("Type a message below…") would mislead, so

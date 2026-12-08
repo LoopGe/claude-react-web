@@ -132,13 +132,6 @@ export const en = {
   'display.recapTitle': 'Auto-generate session recap',
   'display.recapHint':
     'Automatically produces a session summary after the conversation has been idle. Manual recap (Alt+R) still works when this is off.',
-  'display.cardsTitle': 'Use collapsible transcript cards',
-  'display.cardsHint':
-    'Folds consecutive tool calls in the transcript into collapsible group cards. When off, every row renders on its own.',
-  'display.expandTitle': 'Auto-expand running groups',
-  'display.expandHint':
-    'A group holding a running tool or subagent opens automatically and stays open until the turn ends. When off, running groups stay folded — the header keeps its running badge, and clicking one still opens it. Plan/question groups still open for decisions.',
-
   'state.on': 'ON',
   'state.off': 'OFF',
 

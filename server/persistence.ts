@@ -143,15 +143,6 @@ export interface SessionMeta {
   /** Per-session override for idle auto-recap. Undefined = inherit the
    *  global config default. Persisted so the override survives reload. */
   autoRecap?: boolean
-  /** Per-session override for the transcript's collapsible group cards
-   *  (the tool-group fold). Undefined = inherit the
-   *  global config default. Persisted so the override survives reload. */
-  toolGroupCards?: boolean
-  /** Per-session override for auto-expanding a group that holds a running
-   *  tool. Undefined = inherit the global config default. Persisted so the
-   *  override survives reload. Only meaningful while the effective
-   *  `toolGroupCards` is on. */
-  autoExpandRunningGroups?: boolean
   /** User intent: per-session CLI debug logging. undefined = inherit the
    *  global config default. Persisted so resume/fork/restart keep the intent.
    *  Spawn-time only — takes effect on the next spawn. */
@@ -338,9 +329,6 @@ function coerceMeta(raw: unknown): SessionMeta | null {
       : undefined,
     showPinnedUserMessage: typeof r.showPinnedUserMessage === 'boolean' ? r.showPinnedUserMessage : undefined,
     autoRecap: typeof r.autoRecap === 'boolean' ? r.autoRecap : undefined,
-    toolGroupCards: typeof r.toolGroupCards === 'boolean' ? r.toolGroupCards : undefined,
-    autoExpandRunningGroups:
-      typeof r.autoExpandRunningGroups === 'boolean' ? r.autoExpandRunningGroups : undefined,
     cliDebug: typeof r.cliDebug === 'boolean' ? r.cliDebug : undefined,
     appToolsGit: typeof r.appToolsGit === 'boolean' ? r.appToolsGit : undefined,
     firstPartyTools: (() => {

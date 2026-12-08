@@ -765,32 +765,7 @@ export function AppearanceTab({
             onChange={(on) => onPatch({ autoRecap: on })}
           />
         </SettingsRow>
-        <SettingsRow
-          title={t('display.cardsTitle')}
-          hint={t('display.cardsHint')}
-        >
-          <Switch
-            label={t('display.cardsTitle')}
-            checked={values.toolGroupCards}
-            onChange={(on) => onPatch({ toolGroupCards: on })}
-          />
-        </SettingsRow>
-        {/* Sub-setting of the row above. Hidden while the parent is off —
-            the preference's value is kept and reappears with the parent. */}
-        {values.toolGroupCards && (
-          <SettingsRow
-            rowClassName="settings-row-sub"
-            title={t('display.expandTitle')}
-            hint={t('display.expandHint')}
-          >
-            <Switch
-              label={t('display.expandTitle')}
-              checked={values.autoExpandRunningGroups}
-              onChange={(on) => onPatch({ autoExpandRunningGroups: on })}
-            />
-          </SettingsRow>
-        )}
-              </section>
+      </section>
     </div>
   )
 }

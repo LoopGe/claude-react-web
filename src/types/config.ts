@@ -26,8 +26,6 @@ import type { SessionInfo } from '../types'
 export interface GlobalPrefs {
   showPinnedUserMessage: boolean
   autoRecap: boolean
-  toolGroupCards: boolean
-  autoExpandRunningGroups: boolean
   rowGap: RowGapPreset
   textSpacing: TextSpacingPreset
   fontSize: FontSizePreset
@@ -45,8 +43,7 @@ export interface GlobalPrefs {
  *  enter SessionPrefs. */
 export type SessionPrefs = Pick<
   GlobalPrefs,
-  'showPinnedUserMessage' | 'autoRecap' | 'toolGroupCards' |
-  'autoExpandRunningGroups'
+  'showPinnedUserMessage' | 'autoRecap'
 >
 
 /** The appearance slice of GlobalPrefs — everything except `firstPartyTools`
@@ -77,8 +74,6 @@ export type ModalAppearancePrefs = Omit<AppearancePrefs, keyof DisplayPresetPref
 export const DEFAULT_GLOBAL_PREFS: AppearancePrefs = {
   showPinnedUserMessage: true,
   autoRecap: true,
-  toolGroupCards: true,
-  autoExpandRunningGroups: true,
   rowGap: DEFAULT_ROW_GAP,
   textSpacing: DEFAULT_TEXT_SPACING,
   fontSize: DEFAULT_FONT_SIZE,
@@ -95,8 +90,6 @@ export function globalPrefsFromConfig(config: Partial<GlobalPrefs>): GlobalPrefs
   return {
     showPinnedUserMessage: config.showPinnedUserMessage ?? DEFAULT_GLOBAL_PREFS.showPinnedUserMessage,
     autoRecap: config.autoRecap ?? DEFAULT_GLOBAL_PREFS.autoRecap,
-    toolGroupCards: config.toolGroupCards ?? DEFAULT_GLOBAL_PREFS.toolGroupCards,
-    autoExpandRunningGroups: config.autoExpandRunningGroups ?? DEFAULT_GLOBAL_PREFS.autoExpandRunningGroups,
     rowGap: config.rowGap ?? DEFAULT_GLOBAL_PREFS.rowGap,
     textSpacing: config.textSpacing ?? DEFAULT_GLOBAL_PREFS.textSpacing,
     fontSize: config.fontSize ?? DEFAULT_GLOBAL_PREFS.fontSize,
@@ -118,18 +111,14 @@ export function appearanceFromFullConfig(config: FullServerConfig): ModalAppeara
   return {
     showPinnedUserMessage: g.showPinnedUserMessage,
     autoRecap: g.autoRecap,
-    toolGroupCards: g.toolGroupCards,
-    autoExpandRunningGroups: g.autoExpandRunningGroups,
     language: g.language,
   }
 }
 
-/** Initial staged state for the settings modal — the five fields it owns. */
+/** Initial staged state for the settings modal — the fields it owns. */
 export const DEFAULT_MODAL_APPEARANCE: ModalAppearancePrefs = {
   showPinnedUserMessage: DEFAULT_GLOBAL_PREFS.showPinnedUserMessage,
   autoRecap: DEFAULT_GLOBAL_PREFS.autoRecap,
-  toolGroupCards: DEFAULT_GLOBAL_PREFS.toolGroupCards,
-  autoExpandRunningGroups: DEFAULT_GLOBAL_PREFS.autoExpandRunningGroups,
   language: DEFAULT_GLOBAL_PREFS.language,
 }
 
@@ -140,8 +129,6 @@ export function sameGlobalPrefs(a: GlobalPrefs, b: GlobalPrefs): boolean {
   return (
     a.showPinnedUserMessage === b.showPinnedUserMessage &&
     a.autoRecap === b.autoRecap &&
-    a.toolGroupCards === b.toolGroupCards &&
-    a.autoExpandRunningGroups === b.autoExpandRunningGroups &&
     a.rowGap === b.rowGap &&
     a.textSpacing === b.textSpacing &&
     a.fontSize === b.fontSize &&
@@ -153,7 +140,7 @@ export function sameGlobalPrefs(a: GlobalPrefs, b: GlobalPrefs): boolean {
 
 /** Resolve the effective per-session preferences. A session-level boolean
  *  override (including explicit `false`) wins; `undefined` inherits the
- *  global value. Only the 4 `SessionPrefs` fields are resolved — presets are
+ *  global value. Only the `SessionPrefs` fields are resolved — presets are
  *  global-only and read directly off `GlobalPrefs` where needed. */
 export function resolveSessionPrefs(
   session: SessionInfo,
@@ -162,8 +149,6 @@ export function resolveSessionPrefs(
   return {
     showPinnedUserMessage: session.showPinnedUserMessage ?? globalPrefs.showPinnedUserMessage,
     autoRecap: session.autoRecap ?? globalPrefs.autoRecap,
-    toolGroupCards: session.toolGroupCards ?? globalPrefs.toolGroupCards,
-    autoExpandRunningGroups: session.autoExpandRunningGroups ?? globalPrefs.autoExpandRunningGroups,
   }
 }
 
