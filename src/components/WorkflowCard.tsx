@@ -25,6 +25,7 @@ import {
   IconExternalLink,
   IconWorkflow,
 } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 interface Props {
   toolUseId: string
@@ -36,13 +37,14 @@ interface Props {
 }
 
 export const WorkflowCard = memo(function WorkflowCard({ toolUseId, fallbackLabel, searchQuery, activeMatchIdx }: Props) {
+  const t = useT('transcript')
   const ctx = useWorkflowContext()
   // When rendered outside a WorkflowProvider (tests, exports), fall back to a
   // minimal inline display rather than crashing — same defensive pattern as
   // SubagentCard.
   const record = ctx?.index.get(toolUseId)
   const status = record?.status ?? 'running'
-  const label = record?.label ?? fallbackLabel ?? 'Workflow'
+  const label = record?.label ?? fallbackLabel ?? t('workflow.fallbackLabel')
   const startedAt = record?.startedAt
   const endedAt = record?.endedAt
   const result = record?.result
@@ -74,26 +76,26 @@ export const WorkflowCard = memo(function WorkflowCard({ toolUseId, fallbackLabe
         className="workflow-card-header"
         onClick={handleOpen}
         disabled={!ctx}
-        title={ctx ? `Open workflow details — ${label}` : 'Workflow details unavailable'}
+        title={ctx ? t('workflow.openDetails', { label }) : t('workflow.detailsUnavailable')}
       >
         <span className="workflow-card-marker" aria-hidden><IconChevronRight size={12} /></span>
         <span className="workflow-card-icon" aria-hidden><IconWorkflow size={14} /></span>
-        <span className="workflow-card-title">Workflow</span>
+        <span className="workflow-card-title">{t('workflow.title')}</span>
         <span className="workflow-card-label">{label}</span>
         <span className="workflow-card-meta">
           {remote && (
-            <span className="workflow-card-remote" title="Running in a remote cloud session">
-              remote
+            <span className="workflow-card-remote" title={t('workflow.remoteHint')}>
+              {t('workflow.remote')}
             </span>
           )}
           {phaseCount > 0 && (
-            <span className="workflow-card-phase" title="Declared phases">
-              {phaseCount} phase{phaseCount === 1 ? '' : 's'}
+            <span className="workflow-card-phase" title={t('workflow.phasesHint')}>
+              {t.plural('workflow.phases', phaseCount, { count: phaseCount })}
             </span>
           )}
           {childCount > 0 && (
-            <span className="workflow-card-agents" title="Spawned agents">
-              {childCount} agent{childCount === 1 ? '' : 's'}
+            <span className="workflow-card-agents" title={t('workflow.agentsHint')}>
+              {t.plural('workflow.agents', childCount, { count: childCount })}
             </span>
           )}
           <span className="workflow-card-status" aria-label={status}>
@@ -109,7 +111,7 @@ export const WorkflowCard = memo(function WorkflowCard({ toolUseId, fallbackLabe
         </span>
       </button>
       {remote && sessionUrl && (
-        <HoverHint label={`Open remote session — ${sessionUrl}`} side="top">
+        <HoverHint label={t('workflow.openRemoteHint', { url: sessionUrl })} side="top">
           <a
             className="workflow-card-remote-link"
             href={sessionUrl}
@@ -118,7 +120,7 @@ export const WorkflowCard = memo(function WorkflowCard({ toolUseId, fallbackLabe
             onClick={(e) => e.stopPropagation()}
           >
             <IconExternalLink size={12} />
-            <span>Open remote session</span>
+            <span>{t('workflow.openRemote')}</span>
           </a>
         </HoverHint>
       )}

@@ -8,11 +8,12 @@ import { createPortal } from 'react-dom'
 import { FloatingSurfaceProvider, useFloatingSurface } from '../hooks/useFloatingSurface'
 import { markPortaledSurface } from '../theme'
 import { IconClock, IconX } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 const PRESET_REL = [
-  { label: 'In 10 minutes', ms: 10 * 60_000 },
-  { label: 'In 30 minutes', ms: 30 * 60_000 },
-  { label: 'In 1 hour', ms: 60 * 60_000 },
+  { key: 'composer.schedule.in10', ms: 10 * 60_000 },
+  { key: 'composer.schedule.in30', ms: 30 * 60_000 },
+  { key: 'composer.schedule.inHour', ms: 60 * 60_000 },
 ] as const
 
 /** Width of the .schedule-picker panel (mirrors the CSS `width: 300px`).
@@ -51,6 +52,7 @@ interface Props {
 }
 
 export function SchedulePicker({ anchorRect, ownerPanel, onPick, onClose }: Props) {
+  const t = useT('chat')
   const [nowMs] = useState(() => Date.now())
   const [custom, setCustom] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
@@ -72,11 +74,17 @@ export function SchedulePicker({ anchorRect, ownerPanel, onPick, onClose }: Prop
     const tonight = nextAt(18, 0, nowMs)
     const morning = nextAt(9, 0, nowMs)
     return [
-      ...PRESET_REL.map((p) => ({ label: p.label, fireAt: futureFloor(nowMs + p.ms, nowMs) })),
-      { label: tonight.today ? 'Tonight 18:00' : 'Tomorrow 18:00', fireAt: futureFloor(tonight.fireAt, nowMs) },
-      { label: morning.today ? 'Today 9:00' : 'Tomorrow 9:00', fireAt: futureFloor(morning.fireAt, nowMs) },
+      ...PRESET_REL.map((p) => ({ label: t(p.key), fireAt: futureFloor(nowMs + p.ms, nowMs) })),
+      {
+        label: tonight.today ? t('composer.schedule.tonight') : t('composer.schedule.tomorrowEvening'),
+        fireAt: futureFloor(tonight.fireAt, nowMs),
+      },
+      {
+        label: morning.today ? t('composer.schedule.todayMorning') : t('composer.schedule.tomorrowMorning'),
+        fireAt: futureFloor(morning.fireAt, nowMs),
+      },
     ]
-  }, [nowMs])
+  }, [nowMs, t])
 
   const customMs = custom ? new Date(custom).getTime() : Number.NaN
   const validCustom = Number.isFinite(customMs) && customMs > nowMs
@@ -102,11 +110,11 @@ export function SchedulePicker({ anchorRect, ownerPanel, onPick, onClose }: Prop
       {createPortal(
         <>
           <div className="schedule-backdrop" data-testid="schedule-backdrop" onClick={onClose} />
-          <div ref={rootRef} className="schedule-picker" style={style} role="dialog" aria-label="Schedule send">
+          <div ref={rootRef} className="schedule-picker" style={style} role="dialog" aria-label={t('composer.schedule.pickerTitle')}>
             <div className="schedule-picker-head">
               <IconClock size={14} aria-hidden />
-              <span>Schedule send</span>
-              <button type="button" className="schedule-picker-close" aria-label="Close" onClick={onClose}>
+              <span>{t('composer.schedule.pickerTitle')}</span>
+              <button type="button" className="schedule-picker-close" aria-label={t('action.close')} onClick={onClose}>
                 <IconX size={14} />
               </button>
             </div>
@@ -123,23 +131,23 @@ export function SchedulePicker({ anchorRect, ownerPanel, onPick, onClose }: Prop
               ))}
             </div>
             <label className="schedule-custom">
-              <span>Custom time</span>
+              <span>{t('composer.schedule.customTime')}</span>
               <input
                 type="datetime-local"
-                aria-label="Custom time"
+                aria-label={t('composer.schedule.customTime')}
                 value={custom}
                 onChange={(e) => setCustom(e.target.value)}
               />
             </label>
             <div className="schedule-picker-actions">
-              <button type="button" className="btn" onClick={onClose}>Cancel</button>
+              <button type="button" className="btn" onClick={onClose}>{t('action.cancel')}</button>
               <button
                 type="button"
                 className="btn btn-primary"
                 disabled={confirmDisabled}
                 onClick={() => validCustom && onPick(customMs)}
               >
-                Schedule send
+                {t('composer.schedule.pickerTitle')}
               </button>
             </div>
           </div>

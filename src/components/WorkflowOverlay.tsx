@@ -34,6 +34,7 @@ import type {
   TranscriptItem,
 } from '../session-store/types'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
+import { useT } from '../i18n/useT'
 
 interface Props {
   /** The Workflow record this overlay is showing. */
@@ -55,7 +56,7 @@ interface Props {
   questionAnswers?: ReadonlyMap<string, QuestionAnswerEntry[]>
 }
 
-const UNGROUPED = '(ungrouped)'
+const UNGROUPED = '\u0000ungrouped'
 
 export const WorkflowOverlay = memo(function WorkflowOverlay({
   record,
@@ -69,6 +70,7 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
   planContent,
   questionAnswers,
 }: Props) {
+  const t = useT('transcript')
   // Focused child: null = show the Workflow's direct children (phase tree
   // level). A child's toolUseId = drill into THAT child's inner conversation.
   const [focusedChild, setFocusedChild] = useState<string | null>(null)
@@ -94,12 +96,12 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
   const elapsedLive = record.status === 'running'
   const statusText =
     record.status === 'running'
-      ? 'running'
+      ? t('workflow.status.running')
       : record.status === 'done'
-        ? 'done'
+        ? t('workflow.status.done')
         : record.status === 'rejected'
-          ? 'rejected'
-          : 'interrupted'
+          ? t('workflow.status.rejected')
+          : t('workflow.status.interrupted')
 
   // Group children by phase. Declared phases come first (in script order);
   // any child whose phase didn't match a declared phase, or has phase ===
@@ -136,7 +138,7 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
   return (
     <TranscriptDrawerShell
       variant="workflow"
-      ariaLabel="Workflow details"
+      ariaLabel={t('workflow.detailsAria')}
       isExiting={isExiting}
       onClose={onClose}
       onEscape={() => {
@@ -163,8 +165,8 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
               className="workflow-overlay-close"
               onClick={onClose}
               disabled={isExiting}
-              title="Close (Esc)"
-              aria-label="Close"
+              title={t('workflow.closeEsc')}
+              aria-label={t('action.close')}
             >
               <IconX size={14} />
             </button>
@@ -190,12 +192,12 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
         {/* Left column: phase tree. */}
         <aside className="workflow-phase-tree">
           {phaseGroups.length === 0 ? (
-            <div className="workflow-phase-empty">No phases declared yet.</div>
+            <div className="workflow-phase-empty">{t('workflow.noPhases')}</div>
           ) : (
             phaseGroups.map(([phaseTitle, children]) => (
               <PhaseGroup
                 key={phaseTitle}
-                title={phaseTitle}
+                title={phaseTitle === UNGROUPED ? t('workflow.ungrouped') : phaseTitle}
                 phaseMeta={record.phases.find((p) => p.title === phaseTitle)}
                 children_={children}
                 focusedChild={focusedChild}
@@ -226,12 +228,12 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
             emptyStateContent={
               <div className="chat-messages-empty-side">
                 <div className="chat-messages-empty-title">
-                  {focusedChild ? 'No output for this step yet' : 'No workflow output yet'}
+                  {focusedChild ? t('workflow.noStepOutput') : t('workflow.noOutput')}
                 </div>
                 <div className="chat-messages-empty-hint">
                   {focusedChild
-                    ? 'This step has not produced visible output yet.'
-                    : 'Select a step on the left to inspect its conversation.'}
+                    ? t('workflow.stepNoOutputHint')
+                    : t('workflow.selectStepHint')}
                 </div>
               </div>
             }
@@ -258,6 +260,7 @@ const PhaseGroup = memo(function PhaseGroup({
   focusedChild: string | null
   onFocus: (toolUseId: string | null) => void
 }) {
+  const t = useT('transcript')
   const running = children_.filter((c) => c.status === 'running').length
   const done = children_.filter((c) => c.status === 'done').length
   const errored = children_.filter((c) => c.status === 'interrupted').length
@@ -268,8 +271,8 @@ const PhaseGroup = memo(function PhaseGroup({
       <span className="workflow-phase-title">{title}</span>
       <span className="workflow-phase-count">
         {done}/{total}
-        {running > 0 ? ` · ${running} active` : ''}
-        {errored > 0 ? ` · ${errored} failed` : ''}
+        {running > 0 ? ` · ${t('workflow.active', { count: running })}` : ''}
+        {errored > 0 ? ` · ${t('workflow.failed', { count: errored })}` : ''}
       </span>
     </span>
   )
@@ -283,7 +286,7 @@ const PhaseGroup = memo(function PhaseGroup({
       contentClassName="workflow-phase-group-content"
     >
       {children_.length === 0 ? (
-        <div className="workflow-phase-no-children">No agents yet</div>
+        <div className="workflow-phase-no-children">{t('workflow.noAgents')}</div>
       ) : (
         <ul className="workflow-phase-children">
           {children_.map((child) => (
