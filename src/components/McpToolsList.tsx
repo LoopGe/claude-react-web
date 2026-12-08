@@ -4,6 +4,7 @@
 
 import type { FirstPartyToolDef } from '../../shared/first-party'
 import type { McpServerTool } from '../types'
+import { useT } from '../i18n/useT'
 
 /** Map a first-party static tool def onto the McpServerTool shape the list
  *  renders (readOnly flag travels as the annotation the badge keys off). */
@@ -16,12 +17,19 @@ export function firstPartyToolDefsAsMcpTools(defs: FirstPartyToolDef[]): McpServ
  *  (McpToolsList) and the inline card expansions (McpServerCard /
  *  FirstPartyStatusCard) so every tool renders identically. */
 export function McpToolRow({ tool, itemClassName }: { tool: McpServerTool; itemClassName?: string }) {
+  const t = useT('mcp')
   return (
     <div className={itemClassName ? `settings-card-item ${itemClassName}` : 'settings-card-item'}>
       <code>{tool.name}</code>
-      {tool.annotations?.readOnly && <span className="settings-tag readonly">read-only</span>}
-      {tool.annotations?.destructive && <span className="settings-tag destructive">destructive</span>}
-      {tool.annotations?.openWorld && <span className="settings-tag openworld">open-world</span>}
+      {tool.annotations?.readOnly && (
+        <span className="settings-tag readonly">{t('tools.readOnly')}</span>
+      )}
+      {tool.annotations?.destructive && (
+        <span className="settings-tag destructive">{t('tools.destructive')}</span>
+      )}
+      {tool.annotations?.openWorld && (
+        <span className="settings-tag openworld">{t('tools.openWorld')}</span>
+      )}
       {tool.description && <span className="settings-card-desc">{tool.description}</span>}
     </div>
   )
@@ -35,15 +43,20 @@ export function McpToolsList({ tools, loading, error, onClose }: {
   error?: string | null
   onClose: () => void
 }) {
+  const t = useT('mcp')
   return (
     <div className="settings-card-body settings-mcp-tools">
       <div className="settings-mcp-tools-head">
-        <span className="settings-card-grouplabel">Tools</span>
-        <button className="btn btn-xs" onClick={onClose}>Hide</button>
+        <span className="settings-card-grouplabel">{t('tools.title')}</span>
+        <button className="btn btn-xs" onClick={onClose}>
+          {t('tools.hide')}
+        </button>
       </div>
-      {loading && <div className="settings-card-desc">Loading tools...</div>}
+      {loading && <div className="settings-card-desc">{t('tools.loading')}</div>}
       {!loading && error && <div className="settings-mcp-tools-error">{error}</div>}
-      {!loading && !error && tools.length === 0 && <div className="settings-card-desc">No tools returned by this server.</div>}
+      {!loading && !error && tools.length === 0 && (
+        <div className="settings-card-desc">{t('tools.none')}</div>
+      )}
       {!loading && !error && tools.map((tool) => (
         <McpToolRow key={tool.name} tool={tool} itemClassName="settings-mcp-tool-item" />
       ))}

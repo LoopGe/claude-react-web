@@ -10,7 +10,8 @@ import type { ToolServerDiagnostic, ToolServersState } from './tool-server-diagn
 import { ToolServerList, type ToolServerDefaults } from './ToolServerRow'
 
 export function ToolServersLoading() {
-  return <p className="app-plugins-empty" role="status">Reading tool servers…</p>
+  const t = useT('pluginCenter')
+  return <p className="app-plugins-empty" role="status">{t('toolServers.loading')}</p>
 }
 
 export function ToolServersError({
@@ -20,12 +21,13 @@ export function ToolServersError({
   message: string
   onRetry?: () => void
 }) {
+  const t = useT('pluginCenter')
   return (
     <div className="modal-error" role="alert">
-      Failed to read tool servers: {message}
+      {t('toolServers.readFailed', { message })}
       {onRetry && (
         <button className="btn btn-sm" type="button" onClick={onRetry}>
-          Retry
+          {t('toolServers.retry')}
         </button>
       )}
     </div>
@@ -46,6 +48,7 @@ export function ToolServersPane({
   busyServerId?: string | null
 }) {
   const tStatus = useT('status')
+  const t = useT('pluginCenter')
   if (state.status === 'loading') return <ToolServersLoading />
   if (state.status === 'error') return <ToolServersError message={state.message} onRetry={onRetry} />
 
@@ -53,11 +56,11 @@ export function ToolServersPane({
     return (
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Tool servers</h4>
+          <h4>{t('toolServers.title')}</h4>
           <span className="settings-group-desc">
-            No Tool Provider is registered. A plugin that declares
-            <code> contributes.toolServers </code> but is disabled or failed to activate appears here
-            only after it registers.
+            {t('toolServers.emptyDescPrefix')}{' '}
+            <code>contributes.toolServers</code>{' '}
+            {t('toolServers.emptyDescSuffix')}
           </span>
         </div>
       </section>
@@ -78,13 +81,17 @@ export function ToolServersPane({
           <div className="settings-group-head">
             <h4>{pluginId === HOST_TOOL_PLUGIN_ID ? tStatus('toolServer.builtinGroup') : pluginId}</h4>
             <span className="settings-group-desc">
-              {servers.length} server{servers.length === 1 ? '' : 's'} · {servers.filter((s) => s.active).length} active
+              {t('toolServers.count', {
+                count: servers.length,
+                servers: t.plural('toolServers.server', servers.length),
+                active: servers.filter((s) => s.active).length,
+              })}
             </span>
           </div>
           <div className="settings-group-body">
             <ToolServerList
               servers={servers}
-              emptyText="No servers registered."
+              emptyText={t('toolServers.noServers')}
               defaults={defaults}
               onToggleDefault={onToggleDefault}
               busyServerId={busyServerId}

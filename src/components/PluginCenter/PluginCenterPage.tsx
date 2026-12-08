@@ -10,6 +10,7 @@ import { IconPlus, IconRefresh, IconX } from '../icons/ToolIcons'
 import { AppPluginMarketplaceSection } from '../AppPluginMarketplaceSection'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { useLocalizedText } from '../../i18n/localizedText'
+import { useT } from '../../i18n/useT'
 import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
 import { api, apiRequest } from '../../hooks/useApi'
 import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
@@ -24,10 +25,13 @@ import { useToolServerDiagnostics } from './tool-server-diagnostics'
 type Pane = 'installed' | 'discover' | 'toolServers'
 
 const PANE_ORDER: Pane[] = ['installed', 'discover', 'toolServers']
-const PANE_LABEL: Record<Pane, string> = {
-  installed: 'Installed',
-  discover: 'Discover',
-  toolServers: 'Tool servers',
+const PANE_LABEL: Record<
+  Pane,
+  'page.installed' | 'page.discover' | 'page.toolServers'
+> = {
+  installed: 'page.installed',
+  discover: 'page.discover',
+  toolServers: 'page.toolServers',
 }
 
 export function PluginCenterPage({ open, onClose, initialPane = 'installed', onConfigChanged }: {
@@ -38,6 +42,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
    *  `globalPrefs`, read by the new-session dialog) refetch `/config`. */
   onConfigChanged?: () => void
 }) {
+  const t = useT('pluginCenter')
   const { plugins, refresh } = usePluginRegistry()
   const text = useLocalizedText()
   const { state: toolServers, reload: reloadToolServers } = useToolServerDiagnostics(open)
@@ -253,45 +258,45 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
     <Overlay
       variant="globalSettings"
       cardClassName="plugin-center-page"
-      ariaLabel="Plugins"
+      ariaLabel={t('page.aria')}
       open={open}
       onClose={onClose}
       inertOnExit
     >
       <div className="modal-header plugin-center-header">
         <div className="plugin-center-heading">
-          <h3>Plugins</h3>
-          <p>Install, enable and configure the plugins available to this workspace.</p>
+          <h3>{t('page.title')}</h3>
+          <p>{t('page.desc')}</p>
         </div>
         <div className="plugin-center-header-actions">
           <button
             className="btn"
             onClick={() => void refreshRegistry()}
             disabled={refreshing}
-            aria-label="Refresh plugins"
+            aria-label={t('page.refreshAria')}
           >
-            <IconRefresh size={14} /> {refreshing ? 'Refreshing…' : 'Refresh'}
+            <IconRefresh size={14} /> {refreshing ? t('page.refreshing') : t('page.refresh')}
           </button>
           <button
             className="btn"
             onClick={() => setAddOpen(true)}
-            aria-label="Add plugin"
+            aria-label={t('page.addAria')}
             aria-haspopup="dialog"
             aria-expanded={addOpen}
           >
-            <IconPlus size={14} /> Add plugin
+            <IconPlus size={14} /> {t('page.add')}
           </button>
           <button
             className="btn plugin-center-close"
             onClick={() => { setAddOpen(false); onClose() }}
-            aria-label="Close"
+            aria-label={t('page.closeAria')}
           >
             <IconX size={14} />
           </button>
         </div>
       </div>
 
-      <div className="global-settings-tabs" role="tablist" aria-label="Plugin sections">
+      <div className="global-settings-tabs" role="tablist" aria-label={t('page.sectionsAria')}>
         {PANE_ORDER.map((item) => (
           <button
             key={item}
@@ -305,7 +310,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
             onClick={() => selectPane(item)}
             onKeyDown={(event) => onTabKeyDown(event, item)}
           >
-            {PANE_LABEL[item]}
+            {t(PANE_LABEL[item])}
           </button>
         ))}
       </div>
@@ -364,19 +369,19 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
 
       {pendingRemove && (
         <ConfirmDialog
-          title="Remove plugin?"
+          title={t('page.removeTitle')}
           message={(
             <>
               <p>
-                <strong>{text(pendingRemove.name) ?? pendingRemove.id}</strong> will be uninstalled and disabled.
-                Plugin data is kept unless you check the box below.
+                <strong>{text(pendingRemove.name) ?? pendingRemove.id}</strong>{' '}
+                {t('page.removeMessage')}
               </p>
             </>
           )}
-          confirmLabel="Remove plugin"
+          confirmLabel={t('page.removeConfirm')}
           destructive
           busy={busyId !== null}
-          checkboxLabel="Also delete this plugin's stored data"
+          checkboxLabel={t('page.removeCheckbox')}
           onConfirm={(deleteData) => {
             const plugin = pendingRemove
             setPendingRemove(null)

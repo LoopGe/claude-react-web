@@ -1,5 +1,6 @@
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import { useLocalizedText } from '../../i18n/localizedText'
+import { useT } from '../../i18n/useT'
 import { PluginCard } from './PluginCard'
 
 export function PluginCenterInstalledPane({
@@ -18,6 +19,7 @@ export function PluginCenterInstalledPane({
   onRequestRemove: (plugin: AppPluginClientInfo) => void
 }) {
   // Sort on what the user actually reads, not the raw label map.
+  const t = useT('pluginCenter')
   const text = useLocalizedText()
   const label = (plugin: AppPluginClientInfo) => text(plugin.name) ?? plugin.id
   const byLabel = (a: AppPluginClientInfo, b: AppPluginClientInfo) => label(a).localeCompare(label(b))
@@ -30,17 +32,13 @@ export function PluginCenterInstalledPane({
     <div className="settings-stack">
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Installed</h4>
-          <span className="settings-group-desc">
-            Available to this workspace. Disable a plugin to stop loading it.
-          </span>
+          <h4>{t('installed.title')}</h4>
+          <span className="settings-group-desc">{t('installed.desc')}</span>
         </div>
         <div className="settings-group-body">
           <ul className="app-plugins-list">
             {sorted.length === 0 && (
-              <li className="app-plugins-empty">
-                No installed plugins yet. Use Add plugin to install one.
-              </li>
+              <li className="app-plugins-empty">{t('installed.empty')}</li>
             )}
             {sorted.map((plugin) => (
               <PluginCard

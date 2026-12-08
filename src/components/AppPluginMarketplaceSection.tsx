@@ -20,10 +20,12 @@ import type {
   AppPluginMarketplaceUpdateStatus,
 } from '../../shared/app-plugins/marketplace.js'
 import { StatusBadge } from './StatusBadge'
+import { useT } from '../i18n/useT'
 import { MarketplaceUpdateButton } from './MarketplaceUpdateButton'
 import { CHECK_UPDATES_TIMEOUT_MS, MARKETPLACE_PULL_TIMEOUT_MS } from '../marketplace-update'
 
 export function AppPluginMarketplaceSection() {
+  const t = useT('pluginCenter')
   const [marketplaces, setMarketplaces] = useState<AppPluginMarketplaceInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [addUrl, setAddUrl] = useState('')
@@ -81,11 +83,11 @@ export function AppPluginMarketplaceSection() {
       setMarketplaces(res.marketplaces ?? [])
     } catch (e) {
       setMarketplaces([])
-      setError(`Couldn't load marketplaces: ${(e as Error).message}`)
+      setError(t('appMp.loadFailed', { message: (e as Error).message }))
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [t])
 
   // Live mirror of `marketplaces` for async callbacks that must read the
   // current list without being re-created every time it changes.
@@ -262,7 +264,7 @@ export function AppPluginMarketplaceSection() {
       // Phase 1 — sync every https marketplace. This makes the new catalog
       // (and plugin code) available on disk, but it does NOT bump the
       // record's installedVersion.
-      setBulkProgress('Refreshing marketplaces…')
+      setBulkProgress(t('appMp.refreshing'))
       for (const m of https) {
         try {
           await syncMarketplace(m.id)
@@ -271,7 +273,7 @@ export function AppPluginMarketplaceSection() {
         }
       }
       // Phase 2 — discover installed plugins with a newer catalog version.
-      setBulkProgress('Checking for updates…')
+      setBulkProgress(t('appMp.checking'))
       for (const m of https) {
         try {
           const res = await api.get<{ plugins: AppPluginMarketplacePlugin[] }>(
@@ -289,10 +291,16 @@ export function AppPluginMarketplaceSection() {
       }
       if (installs.length === 0) {
         const parts: string[] = []
-        parts.push(refreshErrors.length === 0 ? 'All plugins up to date.' : 'No updates found.')
+        parts.push(
+          refreshErrors.length === 0
+            ? t('appMp.allPluginsUpToDate')
+            : t('appMp.noUpdates'),
+        )
         if (refreshErrors.length > 0) {
           parts.push(
-            `${refreshErrors.length} marketplace${refreshErrors.length === 1 ? '' : 's'} couldn't be refreshed: ${refreshErrors.join('; ')}`,
+            t.plural('appMp.refreshFailed', refreshErrors.length, {
+              errors: refreshErrors.join('; '),
+            }),
           )
         }
         setBulkResult(parts.join(' '))
@@ -303,7 +311,13 @@ export function AppPluginMarketplaceSection() {
       // stale) and surfaces permission escalations.
       for (let i = 0; i < installs.length; i++) {
         const it = installs[i]
-        setBulkProgress(`Updating ${it.name} (${i + 1}/${installs.length})…`)
+        setBulkProgress(
+          t('appMp.updatingItem', {
+            name: it.name,
+            index: i + 1,
+            total: installs.length,
+          }),
+        )
         try {
           const res = await api.post<{ ok: true; result: { permissionRequired: boolean } }>(
             `/app-plugins/marketplaces/${encodeURIComponent(it.mpId)}/plugins/${encodeURIComponent(it.name)}/install`,
@@ -317,14 +331,22 @@ export function AppPluginMarketplaceSection() {
       const ok = installs.length - installErrors.length
       parts.push(
         installErrors.length === 0
-          ? `Updated ${ok} plugin${ok === 1 ? '' : 's'}.`
-          : `Updated ${ok}/${installs.length}. Failed: ${installErrors.join('; ')}`,
+          ? t.plural('appMp.updated', ok)
+          : t('appMp.updatedPartial', {
+              ok,
+              total: installs.length,
+              failed: installErrors.join('; '),
+            }),
       )
       if (permissionRequired > 0) {
-        parts.push(`${permissionRequired} need permission review (see Installed).`)
+        parts.push(t('appMp.permissionReview', { count: permissionRequired }))
       }
       if (refreshErrors.length > 0) {
-        parts.push(`${refreshErrors.length} marketplace${refreshErrors.length === 1 ? '' : 's'} couldn't be refreshed: ${refreshErrors.join('; ')}`)
+        parts.push(
+          t.plural('appMp.refreshFailed', refreshErrors.length, {
+            errors: refreshErrors.join('; '),
+          }),
+        )
       }
       setBulkResult(parts.join(' '))
     } finally {
@@ -348,12 +370,8 @@ export function AppPluginMarketplaceSection() {
   return (
     <section className="settings-group">
       <div className="settings-group-head">
-        <h4>Marketplace</h4>
-        <span className="settings-group-desc">
-          App Plugins (Mods) add menus, commands, and panels to the app; Claude
-          Plugins (Marketplace) add tools and servers to the agent — the two are
-          separate. Add a GitHub-hosted marketplace URL, then browse and install.
-        </span>
+        <h4>{t('appMp.title')}</h4>
+        <span className="settings-group-desc">{t('appMp.desc')}</span>
       </div>
       <div className="settings-group-body">
       <div className="app-plugins-install">
@@ -363,7 +381,7 @@ export function AppPluginMarketplaceSection() {
           placeholder="https://github.com/owner/app-plugins-repo"
           value={addUrl}
           onChange={(e) => setAddUrl(e.target.value)}
-          aria-label="Marketplace URL"
+          aria-label={t('appMp.urlAria')}
           disabled={busy || bulkBusy}
           onKeyDown={(e) => { if (e.key === 'Enter') void add() }}
         />
@@ -373,15 +391,15 @@ export function AppPluginMarketplaceSection() {
           placeholder="plugins"
           value={addSubdir}
           onChange={(e) => setAddSubdir(e.target.value)}
-          aria-label="Marketplace content subfolder (optional)"
+          aria-label={t('appMp.subdirAria')}
           aria-describedby="app-plugin-subdir-hint"
           disabled={busy || bulkBusy}
           onKeyDown={(e) => { if (e.key === 'Enter') void add() }}
         />
-        <button className="btn btn-primary" disabled={busy || bulkBusy || !addUrl.trim()} onClick={add}>Add</button>
+        <button className="btn btn-primary" disabled={busy || bulkBusy || !addUrl.trim()} onClick={add}>{t('appMp.add')}</button>
       </div>
       <p id="app-plugin-subdir-hint" className="app-plugins-subdir-hint">
-        Optional: usually auto-detected. Only needed when a repo nests its catalog in a subfolder that auto-detection can’t pick, e.g. “plugins”.
+        {t('appMp.subdirHint')}
       </p>
 
       {error && <div className="modal-error">{error}</div>}
@@ -397,7 +415,7 @@ export function AppPluginMarketplaceSection() {
               stays available — gaining the primary styling and the count only
               when a marketplace is actually behind. */}
           <HoverHint
-            label="Sync every marketplace from upstream, then reinstall the plugins that changed"
+            label={t('appMp.updateAllHint')}
             side="top"
           >
             <button
@@ -409,8 +427,10 @@ export function AppPluginMarketplaceSection() {
               disabled={bulkBusy || updatingIds.size > 0}
             >
               {bulkBusy
-                ? (bulkProgress ?? 'Updating…')
-                : updateableCount > 0 ? `Update all (${updateableCount})` : 'Update all'}
+                ? (bulkProgress ?? t('appMp.updating'))
+                : updateableCount > 0
+                  ? t('appMp.updateAllCount', { count: updateableCount })
+                  : t('appMp.updateAll')}
             </button>
           </HoverHint>
           {!bulkBusy && updateableCount === 0 && (
@@ -420,7 +440,9 @@ export function AppPluginMarketplaceSection() {
             // start an overlapping batch that shares this one's pull epoch, so
             // the two responses could each half-apply).
             checking ? (
-              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>Checking for updates…</span>
+              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>
+                {t('appMp.checking')}
+              </span>
             ) : updateCheckError || anyCheckError ? (
               <>
                 {/* Two different failures land here: the whole request failed
@@ -429,32 +451,36 @@ export function AppPluginMarketplaceSection() {
                     Both are recoverable with Retry. */}
                 <HoverHint
                   label={updateCheckError
-                    ? `Couldn't check for updates: ${updateCheckError}`
-                    : 'Some marketplaces could not be checked against their upstream'}
+                    ? t('marketplace.checkFailed', { error: updateCheckError })
+                    : t('mp.someCheckFailed')}
                   side="top"
                 >
                   <span
                     className="marketplace-update-error"
                     aria-label={updateCheckError
-                      ? `Couldn't check for updates: ${updateCheckError}`
-                      : 'Some marketplaces could not be checked against their upstream'}
+                      ? t('marketplace.checkFailed', { error: updateCheckError })
+                      : t('mp.someCheckFailed')}
                   >
                     <IconAlertTriangle size={12} />
-                    {updateCheckError ? "Couldn't check for updates" : "Some marketplaces couldn't be checked"}
+                    {updateCheckError
+                      ? t('mp.checkFailedShort')
+                      : t('mp.someCheckFailedShort')}
                   </span>
                 </HoverHint>
-                <HoverHint label="Retry the update check" side="top">
+                <HoverHint label={t('mp.retryCheck')} side="top">
                   <button
                     className="btn"
                     style={{ padding: '1px 8px', fontSize: 'var(--fs-xs)' }}
                     onClick={() => void fetchUpdates()}
                   >
-                    Retry
+                    {t('mp.retry')}
                   </button>
                 </HoverHint>
               </>
             ) : (
-              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--ok-text)' }}>All marketplaces up to date</span>
+              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--ok-text)' }}>
+                {t('mp.allUpToDate')}
+              </span>
             )
           )}
           {bulkResult && (
@@ -464,8 +490,14 @@ export function AppPluginMarketplaceSection() {
       )}
 
       <ul className="app-plugins-list app-plugins-mp-list">
-        {loading && <li className="app-plugins-empty" role="status">Loading marketplaces…</li>}
-        {!loading && marketplaces.length === 0 && <li className="app-plugins-empty">No marketplaces added.</li>}
+        {loading && (
+          <li className="app-plugins-empty" role="status">
+            {t('appMp.loading')}
+          </li>
+        )}
+        {!loading && marketplaces.length === 0 && (
+          <li className="app-plugins-empty">{t('appMp.empty')}</li>
+        )}
         {marketplaces.map((mp) => (
           <MarketplaceRow
             key={mp.id}
@@ -500,6 +532,7 @@ function MarketplaceRow(props: {
   reloadToken: number
   busy: boolean
 }) {
+  const t = useT('pluginCenter')
   const { mp, expanded } = props
   const [plugins, setPlugins] = useState<AppPluginMarketplacePlugin[] | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
@@ -565,8 +598,12 @@ function MarketplaceRow(props: {
       <div className="app-plugins-row-head">
         <button className="app-plugins-row-toggle" onClick={() => { setInstallError(null); setPluginsError(null); props.onToggle() }} aria-expanded={expanded}>
           <span className="app-plugins-name">{mp.displayName}</span>
-          {mp.sourceType === 'local' && <StatusBadge tone="muted">Bundled</StatusBadge>}
-          <StatusBadge tone="muted">{mp.pluginCount} plugins</StatusBadge>
+          {mp.sourceType === 'local' && (
+            <StatusBadge tone="muted">{t('appMp.bundled')}</StatusBadge>
+          )}
+          <StatusBadge tone="muted">
+            {t('appMp.pluginsBadge', { count: mp.pluginCount })}
+          </StatusBadge>
         </button>
         <div className="app-plugins-row-actions">
           {/* A bundled (`local`) marketplace has no upstream — no Update
@@ -585,29 +622,37 @@ function MarketplaceRow(props: {
           {/* Blocked while this row's own pull runs: the server is inside
               `git pull` on this very clone dir, and a DELETE would remove the
               directory underneath it. */}
-          <button className="btn" disabled={props.updating || props.busy} onClick={props.onRemove}>Remove</button>
+          <button className="btn" disabled={props.updating || props.busy} onClick={props.onRemove}>{t('appMp.remove')}</button>
         </div>
       </div>
       <div className="app-plugins-meta">
-        {mp.sourceType === 'local' ? <span>Bundled with app</span> : <span>{mp.url}{mp.subdir ? ` / ${mp.subdir}` : ''}</span>}
+        {mp.sourceType === 'local' ? (
+          <span>{t('appMp.bundledWithApp')}</span>
+        ) : (
+          <span>{mp.url}{mp.subdir ? ` / ${mp.subdir}` : ''}</span>
+        )}
         {mp.sourceType !== 'local' && mp.ref && <span>@ {mp.ref}</span>}
       </div>
       {expanded && (
         <>
           {pluginsError && (
             <div className="modal-error" role="alert">
-              Couldn’t read this marketplace’s plugins: {pluginsError}
+              {t('appMp.readPluginsFailed', { message: pluginsError })}
             </div>
           )}
           {installError && (
             <div className="modal-error" role="alert">
-              Install failed: {installError}
+              {t('appMp.installFailed', { message: installError })}
             </div>
           )}
           <ul className="app-plugins-mp-plugins">
-            {plugins === null && <li className="app-plugins-empty" role="status">Loading plugins…</li>}
+            {plugins === null && (
+              <li className="app-plugins-empty" role="status">
+                {t('appMp.loadingPlugins')}
+              </li>
+            )}
             {plugins !== null && plugins.length === 0 && !pluginsError && (
-              <li className="app-plugins-empty">No plugins in this marketplace.</li>
+              <li className="app-plugins-empty">{t('appMp.noPlugins')}</li>
             )}
             {plugins?.map((p) => {
               const installed = p.installed === true
@@ -623,10 +668,20 @@ function MarketplaceRow(props: {
                       <div className="app-plugins-row-head">
                         <div className="app-plugins-row-toggle">
                           <span className="app-plugins-name">{p.name}</span>
-                          {p.version && <StatusBadge tone="muted">v{p.version}</StatusBadge>}
-                          {installed && <StatusBadge tone="accent">Installed</StatusBadge>}
-                          {updateAvailable && <StatusBadge tone="warn">Update available</StatusBadge>}
-                          {installing === p.name && <StatusBadge tone="warn">Installing…</StatusBadge>}
+                          {p.version && (
+                            <StatusBadge tone="muted">
+                              {t('appMp.version', { version: p.version })}
+                            </StatusBadge>
+                          )}
+                          {installed && (
+                            <StatusBadge tone="accent">{t('appMp.installed')}</StatusBadge>
+                          )}
+                          {updateAvailable && (
+                            <StatusBadge tone="warn">{t('appMp.updateAvailable')}</StatusBadge>
+                          )}
+                          {installing === p.name && (
+                            <StatusBadge tone="warn">{t('appMp.installing')}</StatusBadge>
+                          )}
                         </div>
                       </div>
 
@@ -634,8 +689,16 @@ function MarketplaceRow(props: {
 
                       <div className="app-plugins-meta">
                         <span><code>{p.dir}</code></span>
-                        {installed && p.installedVersion && <span>Installed v{p.installedVersion}</span>}
-                        {installed && !updateAvailable && <span>Up to date</span>}
+                        {installed && p.installedVersion && (
+                          <span>
+                            {t('appMp.installedVersion', {
+                              version: p.installedVersion,
+                            })}
+                          </span>
+                        )}
+                        {installed && !updateAvailable && (
+                          <span>{t('appMp.upToDate')}</span>
+                        )}
                       </div>
                     </div>
                     <div className="app-plugins-row-actions">
@@ -644,9 +707,9 @@ function MarketplaceRow(props: {
                           className="btn"
                           disabled={installing === p.name || pluginActionsBlocked}
                           onClick={() => install(p.name)}
-                          aria-label={`Update ${p.name}`}
+                          aria-label={t('appMp.updateAria', { name: p.name })}
                         >
-                          Update
+                          {t('appMp.update')}
                         </button>
                       )}
                       {!installed && (
@@ -654,9 +717,11 @@ function MarketplaceRow(props: {
                           className="btn btn-primary"
                           disabled={installing === p.name || pluginActionsBlocked}
                           onClick={() => install(p.name)}
-                          aria-label={`Install ${p.name}`}
+                          aria-label={t('appMp.installAria', { name: p.name })}
                         >
-                          {installing === p.name ? 'Installing…' : 'Install'}
+                          {installing === p.name
+                            ? t('appMp.installing')
+                            : t('appMp.install')}
                         </button>
                       )}
                     </div>

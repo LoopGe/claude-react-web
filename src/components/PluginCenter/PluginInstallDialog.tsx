@@ -12,6 +12,7 @@ import { HoverHint } from '../HoverHint'
 import { DirectoryPicker } from '../DirectoryPicker'
 import { api } from '../../hooks/useApi'
 import { useLocalizedText } from '../../i18n/localizedText'
+import { useT } from '../../i18n/useT'
 import type { PluginManifest } from '../../../shared/app-plugins/manifest.js'
 import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
 
@@ -62,6 +63,7 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
   onClose: () => void
   onInstalled?: (result: { id: string; version: string }) => void | Promise<void>
 }) {
+  const t = useT('pluginCenter')
   const text = useLocalizedText()
   const [path, setPath] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
@@ -119,16 +121,27 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
         // acknowledgement the server requires.
         consent: { acceptTrust: true },
       })
-      setLog((prev) => [...prev, `Installed ${res.result.id} v${res.result.version}.`])
+      setLog((prev) => [
+        ...prev,
+        t('install.log.installed', {
+          id: res.result.id,
+          version: res.result.version,
+        }),
+      ])
       if (enableNow) {
         try {
           await api.post(`/app-plugins/${encodeURIComponent(res.result.id)}/enable`)
-          setLog((prev) => [...prev, 'Enabled.'])
+          setLog((prev) => [...prev, t('install.log.enabled')])
         } catch (e) {
           // The install itself succeeded; a failed activation is a plugin
           // problem, not a rollback case. Surface it and leave it installed.
-          setError(`Installed, but enabling failed: ${(e as Error).message}`)
-          setLog((prev) => [...prev, `Enable failed: ${(e as Error).message}`])
+          setError(
+            t('install.installedEnableFailed', { message: (e as Error).message }),
+          )
+          setLog((prev) => [
+            ...prev,
+            t('install.log.enableFailed', { message: (e as Error).message }),
+          ])
         }
       }
       await onInstalled?.(res.result)
@@ -136,9 +149,12 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
     } catch (e) {
       setError((e as Error).message)
       setPhase('preview')
-      setLog((prev) => [...prev, `Install failed: ${(e as Error).message}`])
+      setLog((prev) => [
+        ...prev,
+        t('install.log.installFailed', { message: (e as Error).message }),
+      ])
     }
-  }, [path, inspection, enableNow, onInstalled])
+  }, [path, inspection, enableNow, onInstalled, t])
 
   const canInstall = phase === 'preview' && !!inspection?.ok
 
@@ -150,11 +166,18 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
       onClose={onClose}
       inertOnExit
       cardStyle={{ width: 'min(640px, 94vw)' }}
-      ariaLabel="Add plugin"
+      ariaLabel={t('install.aria')}
     >
       <div className="modal-header">
-        <h3>Add plugin</h3>
-        <button className="btn" onClick={onClose} style={{ padding: '2px 10px' }} aria-label="Close"><IconX size={14} /></button>
+        <h3>{t('install.title')}</h3>
+        <button
+          className="btn"
+          onClick={onClose}
+          style={{ padding: '2px 10px' }}
+          aria-label={t('install.closeAria')}
+        >
+          <IconX size={14} />
+        </button>
       </div>
 
       <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '68vh', overflowY: 'auto' }}>
@@ -162,21 +185,28 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
           <input
             className="input"
             type="text"
-            placeholder="Local plugin directory path…"
+            placeholder={t('install.pathPlaceholder')}
             value={path}
             disabled={phase === 'inspecting' || phase === 'installing'}
             onChange={(e) => { setPath(e.target.value); setPhase('idle'); setInspection(null); setError(null) }}
             onKeyDown={(e) => { if (e.key === 'Enter') void inspect() }}
-            aria-label="Plugin source path"
+            aria-label={t('install.pathAria')}
             style={{ flex: 1 }}
           />
-          <HoverHint label="Browse" side="top">
-            <button className="btn" onClick={() => setShowPicker(true)} disabled={phase === 'inspecting' || phase === 'installing'} aria-label="Browse for plugin folder">
-              <IconFolder size={14} /> Browse
+          <HoverHint label={t('install.browse')} side="top">
+            <button
+              className="btn"
+              onClick={() => setShowPicker(true)}
+              disabled={phase === 'inspecting' || phase === 'installing'}
+              aria-label={t('install.browseAria')}
+            >
+              <IconFolder size={14} /> {t('install.browse')}
             </button>
           </HoverHint>
           <button className="btn" onClick={() => void inspect()} disabled={!path.trim() || phase === 'inspecting' || phase === 'installing'}>
-            {phase === 'inspecting' ? 'Inspecting…' : 'Inspect'}
+            {phase === 'inspecting'
+              ? t('install.inspecting')
+              : t('install.inspect')}
           </button>
         </div>
 
@@ -185,9 +215,12 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
         {inspection && (
           <div className="settings-card" data-testid="plugin-inspection">
             <div className="settings-group-head">
-              <h4>{text(inspection.manifest?.name) ?? 'Unknown plugin'}</h4>
+              <h4>{text(inspection.manifest?.name) ?? t('install.unknown')}</h4>
               <span className="settings-group-desc">
-                {inspection.manifest?.id} · v{inspection.manifest?.version}
+                {t('install.meta', {
+                  id: inspection.manifest?.id ?? '',
+                  version: inspection.manifest?.version ?? '',
+                })}
                 {inspection.manifest?.publisher ? ` · ${inspection.manifest.publisher}` : ''}
               </span>
             </div>
@@ -209,14 +242,19 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
 
             {inspection.existing && (
               <div className="settings-note" style={{ color: 'var(--warn-text)' }}>
-                Already installed at v{inspection.existing.version}
-                {inspection.existing.enabled ? ' (enabled)' : ' (disabled)'}. Installing again updates it.
+                {t('install.existing', { version: inspection.existing.version })}{' '}
+                {inspection.existing.enabled
+                  ? t('install.enabledSuffix')
+                  : t('install.disabledSuffix')}
+                {t('install.existingSuffix')}
               </div>
             )}
 
-            <div className="settings-note" style={{ marginTop: 8 }}>Permissions requested</div>
+            <div className="settings-note" style={{ marginTop: 8 }}>
+              {t('install.permissionsRequested')}
+            </div>
             {inspection.permissions.length === 0
-              ? <div className="settings-note">None declared.</div>
+              ? <div className="settings-note">{t('install.noneDeclared')}</div>
               : (
                 <ul style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--fs-base)' }}>
                   {inspection.permissions.map((p, i) => <li key={`${permissionLabel(p)}-${i}`}>{permissionLabel(p)}</li>)}
@@ -225,22 +263,23 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
 
             {contributionCounts(inspection.manifest).length > 0 && (
               <>
-                <div className="settings-note" style={{ marginTop: 8 }}>Adds to the UI</div>
+                <div className="settings-note" style={{ marginTop: 8 }}>
+                  {t('install.addsToUi')}
+                </div>
                 <div className="settings-note">{contributionCounts(inspection.manifest).join(' · ')}</div>
               </>
             )}
 
             {inspection.ok && (
               <div className="settings-note" style={{ marginTop: 10, color: 'var(--warn-text)' }}>
-                App plugins run inside the app process with full trust — they can read files, run
-                commands and reach the network without a sandbox. Only install plugins you trust.
+                {t('install.trust')}
               </div>
             )}
 
             {inspection.ok && (
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)', marginTop: 8 }}>
                 <input type="checkbox" checked={enableNow} onChange={(e) => setEnableNow(e.target.checked)} />
-                Enable after install
+                {t('install.enableAfter')}
               </label>
             )}
           </div>
@@ -248,24 +287,28 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
 
         {log.length > 0 && (
           <div className="settings-card">
-            <div className="settings-note">Install log</div>
+            <div className="settings-note">{t('install.log')}</div>
             <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 'var(--fs-sm)' }} data-testid="plugin-install-log">{log.join('\n')}</pre>
           </div>
         )}
       </div>
 
       <div className="modal-footer">
-        <button className="btn" onClick={onClose}>{phase === 'done' ? 'Done' : 'Cancel'}</button>
+        <button className="btn" onClick={onClose}>
+          {phase === 'done' ? t('install.done') : t('install.cancel')}
+        </button>
         <button className="btn btn-primary" onClick={() => void install()} disabled={!canInstall}>
-          {phase === 'installing' ? 'Installing…' : 'Install plugin'}
+          {phase === 'installing'
+            ? t('install.installing')
+            : t('install.install')}
         </button>
       </div>
 
       {showPicker && createPortal(
         <DirectoryPicker
-          title="Pick a plugin folder"
-          selectLabel="Inspect this folder"
-          footerHint="Select a folder that contains crw-plugin.json"
+          title={t('install.pickerTitle')}
+          selectLabel={t('install.pickerSelect')}
+          footerHint={t('install.pickerHint')}
           onPick={(picked) => {
             setPath(picked)
             setShowPicker(false)

@@ -14,6 +14,7 @@ import { MarketplaceUpdateButton } from './MarketplaceUpdateButton'
 import { HoverHint } from './HoverHint'
 import { CHECK_UPDATES_TIMEOUT_MS, MARKETPLACE_PULL_TIMEOUT_MS } from '../marketplace-update'
 import { AnimatedCollapse } from './AnimatedCollapse'
+import { useT } from '../i18n/useT'
 
 type AddState =
   | { phase: 'idle' }
@@ -44,6 +45,7 @@ interface MarketplaceTabProps {
 }
 
 export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
+  const t = useT('pluginCenter')
   const [items, setItems] = useState<MpListItem[]>([])
   // Live mirror of `items` for async callbacks (fetchUpdates) that must read
   // the current list without being re-created when it changes.
@@ -247,7 +249,7 @@ export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
     const url = newUrl.trim()
     if (!url) return
     if (!/^https:\/\//.test(url)) {
-      setError('only https:// URLs are supported')
+      setError(t('mp.onlyHttps'))
       return
     }
     setAddState({ phase: 'busy' })
@@ -323,8 +325,12 @@ export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
     const ok = targets.length - failed.length
     setBulkResult(
       failed.length === 0
-        ? `Updated ${ok} marketplace${ok === 1 ? '' : 's'}.`
-        : `Updated ${ok}/${targets.length}. Failed: ${failed.join('; ')}`,
+        ? t.plural('mp.updated', ok)
+        : t('mp.updatedPartial', {
+            ok,
+            total: targets.length,
+            failed: failed.join('; '),
+          }),
     )
   }
 
@@ -420,8 +426,8 @@ export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
       {/* Add form ---------------------------------------------------- */}
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Add marketplace</h4>
-          <span className="settings-group-desc">Add a marketplace from a public https git repository.</span>
+          <h4>{t('mp.addTitle')}</h4>
+          <span className="settings-group-desc">{t('mp.addDesc')}</span>
         </div>
         <div className="settings-group-body">
         <div style={{ display: 'flex', gap: 6 }}>
@@ -430,7 +436,7 @@ export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
             style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
             value={newUrl}
             onChange={(e) => setNewUrl(e.target.value)}
-            aria-label="Repository URL"
+            aria-label={t('mp.repoUrlAria')}
             placeholder="https://github.com/owner/repo"
             disabled={addState.phase === 'busy'}
             onKeyDown={(e) => { if (e.key === 'Enter') void handleAdd() }}
@@ -440,8 +446,8 @@ export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
             style={{ width: 130, fontSize: 'var(--fs-sm)' }}
             value={newRef}
             onChange={(e) => setNewRef(e.target.value)}
-            aria-label="Git ref (optional)"
-            placeholder="ref (optional)"
+            aria-label={t('mp.gitRefAria')}
+            placeholder={t('mp.gitRefPlaceholder')}
             disabled={addState.phase === 'busy'}
             onKeyDown={(e) => { if (e.key === 'Enter') void handleAdd() }}
           />
@@ -451,12 +457,11 @@ export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
             onClick={() => void handleAdd()}
             disabled={addState.phase === 'busy' || !newUrl.trim()}
           >
-            {addState.phase === 'busy' ? 'Cloning…' : 'Add'}
+            {addState.phase === 'busy' ? t('mp.cloning') : t('mp.add')}
           </button>
         </div>
         <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--fg-muted)' }}>
-          Only https:// URLs are accepted. Cloning runs as a depth-1 fetch and is
-          stored under the server's state directory.
+          {t('mp.addHint')}
         </div>
         </div>
       </section>
@@ -471,8 +476,8 @@ export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
 
       <section className="settings-group">
         <div className="settings-group-head">
-          <h4>Marketplaces</h4>
-          <span className="settings-group-desc">Registered plugin marketplaces and their plugins.</span>
+          <h4>{t('mp.listTitle')}</h4>
+          <span className="settings-group-desc">{t('mp.listDesc')}</span>
         </div>
         <div className="settings-group-body settings-carded-group-body">
         {!loading && items.length > 0 && (
@@ -484,19 +489,26 @@ export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
                 marketplace still reports an update, the Update-all button is
                 the actionable recovery even if a re-probe just failed. */}
             {bulkBusy || updateableCount > 0 ? (
-            <HoverHint label="Refresh every marketplace that has an update available" side="top">
+            <HoverHint label={t('mp.refreshHint')} side="top">
             <button
               className="btn btn-primary"
               onClick={() => void handleUpdateAll()}
               disabled={bulkBusy}
             >
               {bulkBusy
-                ? (bulkProgress ? `Updating ${bulkProgress.done}/${bulkProgress.total}…` : 'Updating…')
-                : `Update all (${updateableCount})`}
+                ? (bulkProgress
+                  ? t('mp.updatingProgress', {
+                      done: bulkProgress.done,
+                      total: bulkProgress.total,
+                    })
+                  : t('mp.updating'))
+                : t('mp.updateAllCount', { count: updateableCount })}
             </button>
           </HoverHint>
           ) : checking ? (
-            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>Checking for updates…</span>
+            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>
+              {t('mp.checking')}
+            </span>
           ) : updateCheckError || anyCheckError ? (
             <>
               {/* Whole-request failure (network/timeout) and per-marketplace
@@ -505,32 +517,36 @@ export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
                   blank status line with no in-mount way back to a re-check. */}
               <HoverHint
                 label={updateCheckError
-                  ? `Couldn't check for updates: ${updateCheckError}`
-                  : 'Some marketplaces could not be checked against their upstream'}
+                  ? t('marketplace.checkFailed', { error: updateCheckError })
+                  : t('mp.someCheckFailed')}
                 side="top"
               >
                 <span
                   className="marketplace-update-error"
                   aria-label={updateCheckError
-                    ? `Couldn't check for updates: ${updateCheckError}`
-                    : 'Some marketplaces could not be checked against their upstream'}
+                    ? t('marketplace.checkFailed', { error: updateCheckError })
+                    : t('mp.someCheckFailed')}
                 >
                   <IconAlertTriangle size={12} />
-                  {updateCheckError ? "Couldn't check for updates" : "Some marketplaces couldn't be checked"}
+                  {updateCheckError
+                    ? t('mp.checkFailedShort')
+                    : t('mp.someCheckFailedShort')}
                 </span>
               </HoverHint>
-              <HoverHint label="Retry the update check" side="top">
+              <HoverHint label={t('mp.retryCheck')} side="top">
                 <button
                   className="btn"
                   style={{ padding: '1px 8px', fontSize: 'var(--fs-xs)' }}
                   onClick={() => void handleRetryCheck()}
                 >
-                  Retry
+                  {t('mp.retry')}
                 </button>
               </HoverHint>
             </>
           ) : (
-            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--ok-text)' }}>All marketplaces up to date</span>
+            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--ok-text)' }}>
+              {t('mp.allUpToDate')}
+            </span>
           )}
           {bulkResult && (
             <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>{bulkResult}</span>
@@ -540,11 +556,13 @@ export function MarketplaceTab({ onPluginToggled }: MarketplaceTabProps = {}) {
 
       {/* Marketplace list ------------------------------------------- */}
       {loading && (
-        <div style={{ padding: 24, textAlign: 'center', color: 'var(--fg-muted)' }}>Loading…</div>
+        <div style={{ padding: 24, textAlign: 'center', color: 'var(--fg-muted)' }}>
+          {t('mp.loading')}
+        </div>
       )}
       {!loading && items.length === 0 && (
         <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--fg-muted)', fontSize: 'var(--fs-base)' }}>
-          No marketplaces added yet. Paste an https git URL above to add one.
+          {t('mp.empty')}
         </div>
       )}
       {!loading && items.map((item) => (
@@ -605,6 +623,7 @@ function MarketplaceCard({
   onToggleExpand, onRefresh, onRequestRemove, onCancelRemove, onConfirmRemove, onTogglePlugin,
   togglingPlugins,
 }: CardProps) {
+  const t = useT('pluginCenter')
   const [pluginFilter, setPluginFilter] = useState<'all' | 'enabled' | 'disabled'>('all')
   const visiblePlugins = (plugins ?? []).filter((p) =>
     pluginFilter === 'all' ? true : pluginFilter === 'enabled' ? p.enabled : !p.enabled,
@@ -620,12 +639,12 @@ function MarketplaceCard({
       <div style={{
         display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'var(--bg)',
       }}>
-        <HoverHint label={expanded ? 'Collapse' : 'Expand'} side="top">
+        <HoverHint label={expanded ? t('mp.collapse') : t('mp.expand')} side="top">
           <button
             className="btn"
             style={{ padding: '0 6px', fontSize: 'var(--fs-xs)', lineHeight: '20px', minWidth: 22 }}
             onClick={onToggleExpand}
-            aria-label={expanded ? 'Collapse' : 'Expand'}
+            aria-label={expanded ? t('mp.collapse') : t('mp.expand')}
             aria-expanded={expanded}
           >
             {expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
@@ -644,7 +663,11 @@ function MarketplaceCard({
           </div>
         </div>
         <HoverHint
-          label={`${item.enabledCount} enabled of ${item.pluginCount} plugin${item.pluginCount === 1 ? '' : 's'}`}
+          label={t('mp.enabledOfPlugins', {
+            enabled: item.enabledCount,
+            total: item.pluginCount,
+            plugins: t.plural('mp.plugin', item.pluginCount),
+          })}
           side="top"
         >
           <span
@@ -657,7 +680,10 @@ function MarketplaceCard({
               <span style={{ color: 'var(--ok-text)' }}>{item.enabledCount}</span>
             )}
             {item.enabledCount > 0 ? ' / ' : ''}
-          {item.pluginCount} plugin{item.pluginCount === 1 ? '' : 's'}
+          {t('mp.pluginCount', {
+            count: item.pluginCount,
+            plugins: t.plural('mp.plugin', item.pluginCount),
+          })}
         </span>
         </HoverHint>
         <MarketplaceUpdateButton
@@ -676,7 +702,7 @@ function MarketplaceCard({
             onClick={onRequestRemove}
             disabled={rowBlocked}
           >
-            Del
+            {t('mp.del')}
           </button>
         ) : (
           <div style={{ display: 'flex', gap: 2 }}>
@@ -686,14 +712,14 @@ function MarketplaceCard({
               onClick={onConfirmRemove}
               disabled={rowBlocked}
             >
-              Confirm
+              {t('mp.confirm')}
             </button>
             <button
               className="btn"
               style={{ padding: '2px 6px', fontSize: 'var(--fs-xs)' }}
               onClick={onCancelRemove}
               disabled={rowBlocked}
-              aria-label="Cancel"
+              aria-label={t('mp.cancelAria')}
             >
               <IconX size={12} />
             </button>
@@ -707,7 +733,7 @@ function MarketplaceCard({
           padding: '4px 10px', fontSize: 'var(--fs-xs)', color: 'var(--fg-muted)',
           borderTop: '1px solid var(--border)', background: 'var(--bg-elev)',
         }}>
-          <span style={{ color: 'var(--warn, var(--fg-muted))', display: 'inline-flex', alignItems: 'center', gap: 4 }}><IconAlertTriangle size={12} /> {warnings.length} warning{warnings.length === 1 ? '' : 's'}:</span>{' '}
+          <span style={{ color: 'var(--warn, var(--fg-muted))', display: 'inline-flex', alignItems: 'center', gap: 4 }}><IconAlertTriangle size={12} /> {t.plural('mp.warningCount', warnings.length)}:</span>{' '}
           {warnings.slice(0, 3).map((w) => w.detail).join('; ')}
           {warnings.length > 3 ? '…' : ''}
         </div>
@@ -719,11 +745,11 @@ function MarketplaceCard({
           padding: '6px 10px 8px', borderTop: '1px solid var(--border)', background: 'var(--bg-elev)',
         }}>
           {!plugins && (
-            <div style={{ padding: '8px 0', fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>Loading plugins…</div>
+            <div style={{ padding: '8px 0', fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>{t('mp.loadingPlugins')}</div>
           )}
           {plugins && plugins.length === 0 && (
             <div style={{ padding: '8px 0', fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>
-              No plugins in this marketplace.
+              {t('mp.noPlugins')}
             </div>
           )}
           {/* Filter bar: only worth showing when there's more than one plugin. */}
@@ -746,7 +772,7 @@ function MarketplaceCard({
                       fontWeight: pluginFilter === f ? 600 : undefined,
                     }}
                   >
-                    {f} ({count})
+                    {t(`mp.filter.${f}`)} ({count})
                   </button>
                 )
               })}
@@ -754,7 +780,9 @@ function MarketplaceCard({
           )}
           {plugins && plugins.length > 0 && visiblePlugins.length === 0 && (
             <div style={{ padding: '8px 0', fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>
-              No {pluginFilter} plugins.
+              {t('mp.noFilteredPlugins', {
+                filter: t(`mp.filter.${pluginFilter}`),
+              })}
             </div>
           )}
           {visiblePlugins.map((p) => (
@@ -768,7 +796,7 @@ function MarketplaceCard({
               <div style={{ flex: 1, overflow: 'hidden' }}>
                 <div style={{ fontSize: 'var(--fs-sm)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {p.name}
-                  {p.version ? <span style={{ marginLeft: 6, fontSize: 'var(--fs-xs)', color: 'var(--fg-muted)' }}>v{p.version}</span> : null}
+                  {p.version ? <span style={{ marginLeft: 6, fontSize: 'var(--fs-xs)', color: 'var(--fg-muted)' }}>{t('appMp.version', { version: p.version })}</span> : null}
                 </div>
                 {p.description && (
                   <div style={{
@@ -783,7 +811,7 @@ function MarketplaceCard({
                 const toggling = togglingPlugins.has(`${item.id}:${p.name}`)
                 return (
                   <HoverHint
-                    label={p.enabled ? 'Disable for new and live sessions' : 'Enable for new and live sessions'}
+                    label={p.enabled ? t('mp.disableToggleHint') : t('mp.enableToggleHint')}
                     side="top"
                   >
                     <button
@@ -791,7 +819,7 @@ function MarketplaceCard({
                       onClick={() => onTogglePlugin(p.name, !p.enabled)}
                       disabled={toggling}
                     >
-                      {toggling ? '…' : p.enabled ? 'ON' : 'OFF'}
+                      {toggling ? '…' : p.enabled ? t('state.on') : t('state.off')}
                     </button>
                   </HoverHint>
                 )

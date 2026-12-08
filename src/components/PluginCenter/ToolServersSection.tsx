@@ -6,6 +6,7 @@
 // switch edits the GLOBAL default (`config.firstPartyTools`); a session
 // override, where one exists, still wins for that session.
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
+import { useT } from '../../i18n/useT'
 import type { ToolServersState } from './tool-server-diagnostics'
 import { ToolServerList, type ToolServerDefaults } from './ToolServerRow'
 import { ToolServersError, ToolServersLoading } from './ToolServersPane'
@@ -25,24 +26,30 @@ export function ToolServersSection({
   onToggleDefault?: (serverId: string, enabled: boolean) => void
   busyServerId?: string | null
 }) {
+  const t = useT('pluginCenter')
   const declared = plugin.contributions.toolServers
   const live = state.status === 'ready'
     ? state.servers.filter((server) => server.pluginId === plugin.id)
     : []
   const activeCount = live.filter((server) => server.active).length
   const emptyText = declared.length === 0
-    ? 'This plugin declares no Tool Provider contribution.'
-    : `No live Tool Provider is registered for ${declared.map((server) => server.id).join(', ')}. `
-      + 'The plugin may be disabled or failed to activate.'
+    ? t('toolServers.noContribution')
+    : t('toolServers.noLive', {
+        ids: declared.map((server) => server.id).join(', '),
+      })
 
   return (
     <section className="settings-group">
       <div className="settings-group-head">
-        <h4>Tool servers</h4>
+        <h4>{t('toolServers.title')}</h4>
         <span className="settings-group-desc">
           {state.status === 'ready'
-            ? `${live.length} server${live.length === 1 ? '' : 's'} · ${activeCount} active`
-            : 'Live Tool Provider registrations owned by this plugin.'}
+            ? t('toolServers.count', {
+                count: live.length,
+                servers: t.plural('toolServers.server', live.length),
+                active: activeCount,
+              })
+            : t('toolServers.liveDesc')}
         </span>
       </div>
       <div className="settings-group-body">

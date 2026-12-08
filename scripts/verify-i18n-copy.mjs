@@ -131,6 +131,8 @@ const NON_TRANSLATABLE = new Set([
   // Third-party product names and stream names.
   'GitHub',
   'stderr',
+  // Example directory name in the marketplace subfolder placeholder.
+  'plugins',
 ])
 
 /** Values that are syntax, not prose. A copy-named slot may legitimately hold

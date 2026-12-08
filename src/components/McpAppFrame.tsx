@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react'
 import { IconLoader } from './icons/ToolIcons'
 import { api } from '../hooks/useApi'
+import { useT } from '../i18n/useT'
 import { formatError } from '../utils/format-error'
 
 /**
@@ -25,6 +26,7 @@ export const McpAppFrame = memo(function McpAppFrame({ sessionId, server, resour
   resourceUri: string
   toolName: string
 }) {
+  const t = useT('mcp')
   const [html, setHtml] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Fetch on mount (the section only exists while expanded — lazy by
@@ -50,21 +52,24 @@ export const McpAppFrame = memo(function McpAppFrame({ sessionId, server, resour
   if (error) {
     return (
       <div className="mcp-app-note mcp-app-error" role="alert">
-        Couldn't load app UI for {toolName}: {error}
+        {t('app.loadFailed', {
+          name: toolName,
+          error: formatError(error),
+        })}
       </div>
     )
   }
   if (html === null) {
     return (
       <div className="mcp-app-note">
-        <IconLoader size={12} className="settings-card-spin" /> Loading app UI…
+        <IconLoader size={12} className="settings-card-spin" /> {t('app.loading')}
       </div>
     )
   }
   return (
     <iframe
       className="mcp-app-frame"
-      title={`App UI: ${toolName}`}
+      title={t('app.title', { name: toolName })}
       sandbox="allow-scripts"
       srcDoc={html}
       style={{ height: FRAME_HEIGHT }}

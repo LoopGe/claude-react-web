@@ -16,8 +16,10 @@ import { en as errorsEn, type ErrorsKey } from './en/errors'
 import { en as commonEn, type CommonKey } from './en/common'
 import { en as gitEn, type GitKey } from './en/git'
 import { en as helpEn, type HelpKey } from './en/help'
+import { en as mcpEn, type McpKey } from './en/mcp'
 import { en as navEn, type NavKey } from './en/nav'
 import { en as permissionEn, type PermissionKey } from './en/permission'
+import { en as pluginCenterEn, type PluginCenterKey } from './en/pluginCenter'
 import { en as settingsEn, type SettingsKey } from './en/settings'
 import { en as settingsPanelEn, type SettingsPanelKey } from './en/settingsPanel'
 import { en as setupEn, type SetupKey } from './en/setup'
@@ -29,8 +31,10 @@ import { zh as errorsZh } from './zh/errors'
 import { zh as commonZh } from './zh/common'
 import { zh as gitZh } from './zh/git'
 import { zh as helpZh } from './zh/help'
+import { zh as mcpZh } from './zh/mcp'
 import { zh as navZh } from './zh/nav'
 import { zh as permissionZh } from './zh/permission'
+import { zh as pluginCenterZh } from './zh/pluginCenter'
 import { zh as settingsZh } from './zh/settings'
 import { zh as settingsPanelZh } from './zh/settingsPanel'
 import { zh as setupZh } from './zh/setup'
@@ -53,6 +57,8 @@ export interface NamespaceKeys {
   status: StatusKey
   git: GitKey
   help: HelpKey
+  pluginCenter: PluginCenterKey
+  mcp: McpKey
 }
 
 export type Namespace = keyof NamespaceKeys
@@ -72,6 +78,8 @@ export const DICTIONARIES: LocaleDictionaries = {
     status: statusEn,
     git: gitEn,
     help: helpEn,
+    pluginCenter: pluginCenterEn,
+    mcp: mcpEn,
   },
   zh: {
     common: commonZh,
@@ -87,5 +95,7 @@ export const DICTIONARIES: LocaleDictionaries = {
     status: statusZh,
     git: gitZh,
     help: helpZh,
+    pluginCenter: pluginCenterZh,
+    mcp: mcpZh,
   },
 }

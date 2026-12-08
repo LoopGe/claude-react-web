@@ -28,10 +28,13 @@ export function PluginCard({
 }) {
   const text = useLocalizedText()
   const tStatus = useT('status')
+  const t = useT('pluginCenter')
   const name = text(plugin.name) ?? plugin.id
   const bundled = plugin.bundled === true
   const status = getAppPluginRowStatus(plugin, tStatus)
-  const toggleLabel = plugin.enabled ? `Disable ${name}` : `Enable ${name}`
+  const toggleLabel = plugin.enabled
+    ? t('card.disable', { name })
+    : t('card.enable', { name })
   const titleRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -44,10 +47,10 @@ export function PluginCard({
       ref={titleRef}
       className="app-plugins-row-toggle"
       onClick={onOpen}
-      aria-label={`Open ${name}`}
+      aria-label={t('card.openAria', { name })}
     >
       <span className="app-plugins-name">{name}</span>
-      {applying && <StatusBadge tone="warn">Applying…</StatusBadge>}
+      {applying && <StatusBadge tone="warn">{t('card.applying')}</StatusBadge>}
       <span role="status" aria-live="polite">
         <StatusBadge tone={status.runtime.tone}>{status.runtime.label}</StatusBadge>
       </span>
@@ -72,7 +75,7 @@ export function PluginCard({
 
           <div className="app-plugins-meta">
             <span><code>{plugin.id}</code></span>
-            <span>v{plugin.version}</span>
+            <span>{t('card.version', { version: plugin.version })}</span>
             <span>{sourceLabel(plugin.sourceMode, tStatus)}</span>
             {plugin.publisher && <span>{plugin.publisher}</span>}
             <HoverHint label={status.files.hint}>
@@ -106,9 +109,9 @@ export function PluginCard({
               className="btn"
               disabled={busy}
               onClick={onRequestRemove}
-              aria-label={`Remove ${name}`}
+              aria-label={t('card.removeAria', { name })}
             >
-              Remove
+              {t('card.remove')}
             </button>
           )}
         </div>

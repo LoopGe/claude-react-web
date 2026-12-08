@@ -11,6 +11,7 @@ import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useMergedRef } from '../utils/mergedRef'
 import type { McpServerConfigMeta, McpServerInput } from '../types'
 import { IconX } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
 
 interface Props {
@@ -50,6 +51,7 @@ export function McpInstaller(props: Props) {
 }
 
 function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
+  const t = useT('mcp')
   const isEdit = !!server
   const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
   const titleId = useId()
@@ -186,31 +188,46 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
       onClose={onClose}
       inertOnExit
       cardStyle={{ width: 'min(520px, 92vw)' }}
-      ariaLabel={isEdit ? `Edit: ${server!.name}` : 'Add MCP Server'}
+      ariaLabel={
+        isEdit
+          ? t('installer.edit', { name: server!.name })
+          : t('installer.add')
+      }
     >
         <div className="modal-header">
-          <h3 id={titleId}>{isEdit ? `Edit: ${server!.name}` : 'Add MCP Server'}</h3>
-          <button className="btn" onClick={onClose} style={{ padding: '2px 10px' }} aria-label="Close"><IconX size={14} /></button>
+          <h3 id={titleId}>
+            {isEdit
+              ? t('installer.edit', { name: server!.name })
+              : t('installer.add')}
+          </h3>
+          <button
+            className="btn"
+            onClick={onClose}
+            style={{ padding: '2px 10px' }}
+            aria-label={t('installer.closeAria')}
+          >
+            <IconX size={14} />
+          </button>
         </div>
 
         <div ref={setBodyRef} style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '65vh', overflowY: 'auto' }}>
           <div ref={contentRef} className="mcp-installer-content" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {/* Name */}
           <div className="settings-field">
-            <label htmlFor={nameId}>Name</label>
+            <label htmlFor={nameId}>{t('installer.name')}</label>
             <input
               id={nameId}
               className="input"
               value={name}
               onChange={(e) => setName(e.target.value)}
               disabled={isEdit}
-              placeholder="my-mcp-server"
+              placeholder={t('installer.namePlaceholder')}
             />
           </div>
 
           {/* Type */}
           <div className="settings-field">
-            <label htmlFor={typeId}>Type</label>
+            <label htmlFor={typeId}>{t('installer.type')}</label>
             <select
               id={typeId}
               className="input"
@@ -218,9 +235,9 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
               onChange={(e) => setType(e.target.value as 'stdio' | 'sse' | 'http')}
               disabled={isEdit}
             >
-              <option value="stdio">stdio (spawn a process)</option>
-              <option value="sse">SSE (Server-Sent Events)</option>
-              <option value="http">HTTP (Streamable HTTP)</option>
+              <option value="stdio">{t('installer.typeStdio')}</option>
+              <option value="sse">{t('installer.typeSse')}</option>
+              <option value="http">{t('installer.typeHttp')}</option>
             </select>
           </div>
 
@@ -228,7 +245,7 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
           {type === 'stdio' && (
             <>
               <div className="settings-field">
-                <label htmlFor={commandId}>Command</label>
+                <label htmlFor={commandId}>{t('installer.command')}</label>
                 <input
                   id={commandId}
                   className="input"
@@ -238,7 +255,7 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
                 />
               </div>
               <div className="settings-field">
-                <label htmlFor={argsId}>Arguments (one per line)</label>
+                <label htmlFor={argsId}>{t('installer.args')}</label>
                 <textarea
                   id={argsId}
                   className="textarea"
@@ -268,24 +285,32 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
           {/* Env vars (stdio) */}
           {type === 'stdio' && (
             <KvEditor
-              label="Environment Variables"
+              label={t('installer.env')}
               rows={envRows}
               onUpdate={(id, field, val) => updateRow(envRows, setEnvRows, id, field, val)}
               onAdd={() => addRow(envRows, setEnvRows)}
               onRemove={(id) => removeRow(envRows, setEnvRows, id)}
-              valuePlaceholder={isEdit ? 'leave empty to keep' : 'value'}
+              valuePlaceholder={
+                isEdit
+                  ? t('installer.keepPlaceholder')
+                  : t('installer.valuePlaceholder')
+              }
             />
           )}
 
           {/* Headers (sse/http) */}
           {type !== 'stdio' && (
             <KvEditor
-              label="Request Headers"
+              label={t('installer.headers')}
               rows={headerRows}
               onUpdate={(id, field, val) => updateRow(headerRows, setHeaderRows, id, field, val)}
               onAdd={() => addRow(headerRows, setHeaderRows)}
               onRemove={(id) => removeRow(headerRows, setHeaderRows, id)}
-              valuePlaceholder={isEdit ? 'leave empty to keep' : 'value'}
+              valuePlaceholder={
+                isEdit
+                  ? t('installer.keepPlaceholder')
+                  : t('installer.valuePlaceholder')
+              }
             />
           )}
 
@@ -296,7 +321,7 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
               checked={alwaysLoad}
               onChange={(e) => setAlwaysLoad(e.target.checked)}
             />
-            Always load tools (included in every prompt)
+            {t('installer.alwaysLoad')}
           </label>
 
           {/* Errors */}
@@ -309,11 +334,15 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
         </div>
 
         <div className="modal-footer">
-          <span className="hint">Press Esc to cancel.</span>
+          <span className="hint">{t('installer.escHint')}</span>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn" onClick={onClose}>Cancel</button>
+            <button className="btn" onClick={onClose}>{t('installer.cancel')}</button>
             <button className="btn btn-primary" onClick={submit} disabled={saving}>
-              {saving ? 'Saving…' : isEdit ? 'Save' : 'Add Server'}
+              {saving
+                ? t('installer.saving')
+                : isEdit
+                  ? t('installer.save')
+                  : t('installer.addServer')}
             </button>
           </div>
         </div>
@@ -338,6 +367,7 @@ function KvEditor({
   onRemove: (id: string) => void
   valuePlaceholder?: string
 }) {
+  const t = useT('mcp')
   return (
     <div className="settings-field">
       <label>{label}</label>
@@ -347,22 +377,26 @@ function KvEditor({
           const valueId = `${row.id}-value`
           return (
             <div key={row.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-              <label className="sr-only" htmlFor={keyId}>{label} key</label>
+              <label className="sr-only" htmlFor={keyId}>
+                {t('installer.keyAria', { label })}
+              </label>
               <input
                 id={keyId}
                 className="input"
                 style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
-                placeholder="key"
+                placeholder={t('installer.keyPlaceholder')}
                 value={row.key}
                 onChange={(e) => onUpdate(row.id, 'key', e.target.value)}
               />
-              <label className="sr-only" htmlFor={valueId}>{label} value</label>
+              <label className="sr-only" htmlFor={valueId}>
+                {t('installer.valueAria', { label })}
+              </label>
               <input
                 id={valueId}
                 className="input"
                 type="password"
                 style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
-                placeholder={valuePlaceholder ?? 'value'}
+                placeholder={valuePlaceholder ?? t('installer.valuePlaceholder')}
                 value={row.value}
                 onChange={(e) => onUpdate(row.id, 'value', e.target.value)}
               />
@@ -370,8 +404,8 @@ function KvEditor({
                 className="btn"
                 style={{ padding: '2px 6px', fontSize: 'var(--fs-xs)', flexShrink: 0 }}
                 onClick={() => onRemove(row.id)}
-                title="Remove"
-                aria-label="Remove"
+                title={t('installer.remove')}
+                aria-label={t('installer.remove')}
               >
                 <IconX size={12} />
               </button>
@@ -383,7 +417,7 @@ function KvEditor({
           style={{ fontSize: 'var(--fs-xs)', alignSelf: 'flex-start', padding: '2px 8px' }}
           onClick={onAdd}
         >
-          + Add
+          {t('installer.addRow')}
         </button>
       </div>
     </div>

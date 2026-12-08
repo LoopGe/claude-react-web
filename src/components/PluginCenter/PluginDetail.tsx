@@ -39,10 +39,13 @@ export function PluginDetail({
 }) {
   const text = useLocalizedText()
   const tStatus = useT('status')
+  const t = useT('pluginCenter')
   const name = text(plugin.name) ?? plugin.id
   const bundled = plugin.bundled === true
   const status = getAppPluginRowStatus(plugin, tStatus)
-  const toggleLabel = plugin.enabled ? `Disable ${name}` : `Enable ${name}`
+  const toggleLabel = plugin.enabled
+    ? t('card.disable', { name })
+    : t('card.enable', { name })
   const [modelList, setModelList] = useState<string[]>([])
 
   useEffect(() => {
@@ -55,9 +58,9 @@ export function PluginDetail({
 
   return (
     <div className="plugin-detail">
-      <nav className="plugin-detail-breadcrumb" aria-label="Plugin navigation">
+      <nav className="plugin-detail-breadcrumb" aria-label={t('detail.navAria')}>
         <button type="button" className="btn btn-icon" onClick={onBack}>
-          <IconChevronLeft size={14} /> Plugins
+          <IconChevronLeft size={14} /> {t('detail.plugins')}
         </button>
         <span aria-hidden="true">/</span>
         <span>{name}</span>
@@ -68,7 +71,7 @@ export function PluginDetail({
         <div className="plugin-detail-head-main">
           <div className="plugin-detail-title-row">
             <h3>{name}</h3>
-            {busy && <StatusBadge tone="warn">Applying…</StatusBadge>}
+            {busy && <StatusBadge tone="warn">{t('detail.applying')}</StatusBadge>}
             <span role="status" aria-live="polite">
               <StatusBadge tone={status.runtime.tone}>{status.runtime.label}</StatusBadge>
             </span>
@@ -87,9 +90,9 @@ export function PluginDetail({
               className="btn"
               disabled={busy}
               onClick={onRequestRemove}
-              aria-label={`Remove ${plugin.name}`}
+              aria-label={t('detail.removeAria', { name })}
             >
-              Remove
+              {t('detail.remove')}
             </button>
           )}
         </div>
@@ -153,6 +156,7 @@ function Section({
 }
 
 function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
+  const t = useT('pluginCenter')
   const text = useLocalizedText()
   const c = plugin.contributions
   const empty = c.commands.length === 0 && c.contextMenus.length === 0 && c.actions.length === 0
@@ -160,21 +164,21 @@ function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
     && c.widgets.length === 0 && c.settingsPages.length === 0
   return (
     <Section
-      title="Components"
-      description="Commands, menus, panels and widgets declared by this plugin."
+      title={t('detail.components')}
+      description={t('detail.componentsDesc')}
     >
       {empty ? (
-        <p className="app-plugins-empty">No components declared.</p>
+        <p className="app-plugins-empty">{t('detail.noComponents')}</p>
       ) : (
         <ul className="plugin-detail-components">
-          {c.commands.map((cmd) => <li key={cmd.id}>command: <code>{cmd.id}</code> — {text(cmd.title)}</li>)}
-          {c.contextMenus.map((m) => <li key={m.id}>menu: <code>{m.id}</code> @ {m.location}</li>)}
-          {c.actions.map((a) => <li key={a.id}>action: <code>{a.id}</code> @ {a.location}</li>)}
-          {c.panels.map((p) => <li key={p.id}>panel: <code>{p.id}</code> — {text(p.title)}</li>)}
-          {c.headerChips.map((h) => <li key={h.id}>header chip: <code>{h.id}</code> — {text(h.title)}</li>)}
-          {c.statusIndicators.map((s) => <li key={s.id}>status indicator: <code>{s.id}</code> — {s.asset}</li>)}
-          {c.widgets.map((w) => <li key={w.id}>widget: <code>{w.id}</code> @ {w.location}</li>)}
-          {c.settingsPages.map((s) => <li key={s.id}>settings page: <code>{s.id}</code> — {text(s.title)}</li>)}
+          {c.commands.map((cmd) => <li key={cmd.id}>{t('detail.kind.command')} <code>{cmd.id}</code> — {text(cmd.title)}</li>)}
+          {c.contextMenus.map((m) => <li key={m.id}>{t('detail.kind.menu')} <code>{m.id}</code> @ {m.location}</li>)}
+          {c.actions.map((a) => <li key={a.id}>{t('detail.kind.action')} <code>{a.id}</code> @ {a.location}</li>)}
+          {c.panels.map((p) => <li key={p.id}>{t('detail.kind.panel')} <code>{p.id}</code> — {text(p.title)}</li>)}
+          {c.headerChips.map((h) => <li key={h.id}>{t('detail.kind.headerChip')} <code>{h.id}</code> — {text(h.title)}</li>)}
+          {c.statusIndicators.map((s) => <li key={s.id}>{t('detail.kind.statusIndicator')} <code>{s.id}</code> — {s.asset}</li>)}
+          {c.widgets.map((w) => <li key={w.id}>{t('detail.kind.widget')} <code>{w.id}</code> @ {w.location}</li>)}
+          {c.settingsPages.map((s) => <li key={s.id}>{t('detail.kind.settingsPage')} <code>{s.id}</code> — {text(s.title)}</li>)}
         </ul>
       )}
       {c.diagnostics.length > 0 && (
@@ -189,6 +193,7 @@ function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
 }
 
 function PermissionsSection({ plugin }: { plugin: AppPluginClientInfo }) {
+  const t = useT('pluginCenter')
   const [granted, setGranted] = useState<NormalisedPermission[]>(plugin.grantedPermissions)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -228,8 +233,8 @@ function PermissionsSection({ plugin }: { plugin: AppPluginClientInfo }) {
 
   return (
     <Section
-      title="Permissions"
-      description="Consent is separate from the enable switch. Saving rewrites the granted set."
+      title={t('detail.permissions')}
+      description={t('detail.permissionsDesc')}
     >
       {error && <div className="modal-error">{error}</div>}
       <ul className="plugin-detail-permissions">
@@ -248,26 +253,27 @@ function PermissionsSection({ plugin }: { plugin: AppPluginClientInfo }) {
             </label>
           </li>
         ))}
-        {declared.length === 0 && <li>No permissions declared.</li>}
+        {declared.length === 0 && <li>{t('detail.noPermissions')}</li>}
       </ul>
-      <button className="btn" disabled={saving} onClick={save}>Save permissions</button>
-      <p className="app-plugins-trust">
-        Background plugins run as trusted local programs. Permissions are consent + feature
-        flags, not a sandbox — a plugin can still use Node built-ins directly.
-      </p>
+      <button className="btn" disabled={saving} onClick={save}>
+        {t('detail.savePermissions')}
+      </button>
+      <p className="app-plugins-trust">{t('detail.trust')}</p>
     </Section>
   )
 }
 
 function SettingsSection({ plugin, modelList }: { plugin: AppPluginClientInfo; modelList: string[] }) {
+  const t = useT('pluginCenter')
   return (
-    <Section title="Settings" description="Saved separately from permissions and enablement.">
+    <Section title={t('detail.settings')} description={t('detail.settingsDesc')}>
       <ConfigurationEditor plugin={plugin} modelList={modelList} />
     </Section>
   )
 }
 
 function ConfigurationEditor({ plugin, modelList }: { plugin: AppPluginClientInfo; modelList: string[] }) {
+  const t = useT('pluginCenter')
   const text = useLocalizedText()
   const properties = plugin.contributions.configuration.properties
   const [values, setValues] = useState<Record<string, unknown>>({})
@@ -309,7 +315,7 @@ function ConfigurationEditor({ plugin, modelList }: { plugin: AppPluginClientInf
     }
   }
 
-  if (loading) return <p className="app-plugins-empty">Loading…</p>
+  if (loading) return <p className="app-plugins-empty">{t('detail.loading')}</p>
   return (
     <div className="app-plugins-config">
       {error && <div className="modal-error">{error}</div>}
@@ -331,7 +337,9 @@ function ConfigurationEditor({ plugin, modelList }: { plugin: AppPluginClientInf
           </li>
         ))}
       </ul>
-      <button className="btn" disabled={saving} onClick={save}>Save settings</button>
+      <button className="btn" disabled={saving} onClick={save}>
+        {t('detail.saveSettings')}
+      </button>
     </div>
   )
 }
@@ -384,17 +392,28 @@ function ConfigInput({ prop, value, onChange, modelList }: {
 
 function SourceSection({ plugin }: { plugin: AppPluginClientInfo }) {
   const tStatus = useT('status')
+  const t = useT('pluginCenter')
   const status = getAppPluginRowStatus(plugin, tStatus)
   return (
-    <Section title="Source">
+    <Section title={t('detail.source')}>
       <dl className="plugin-detail-source">
-        <div><dt>ID</dt><dd><code>{plugin.id}</code></dd></div>
-        <div><dt>Version</dt><dd>v{plugin.version}</dd></div>
-        <div><dt>Source</dt><dd>{sourceLabel(plugin.sourceMode, tStatus)}</dd></div>
-        {plugin.publisher && <div><dt>Publisher</dt><dd>{plugin.publisher}</dd></div>}
-        {plugin.license && <div><dt>License</dt><dd>{plugin.license}</dd></div>}
+        <div><dt>{t('detail.id')}</dt><dd><code>{plugin.id}</code></dd></div>
         <div>
-          <dt>Files</dt>
+          <dt>{t('detail.version')}</dt>
+          <dd>{t('detail.versionValue', { version: plugin.version })}</dd>
+        </div>
+        <div>
+          <dt>{t('detail.sourceLabel')}</dt>
+          <dd>{sourceLabel(plugin.sourceMode, tStatus)}</dd>
+        </div>
+        {plugin.publisher && (
+          <div><dt>{t('detail.publisher')}</dt><dd>{plugin.publisher}</dd></div>
+        )}
+        {plugin.license && (
+          <div><dt>{t('detail.license')}</dt><dd>{plugin.license}</dd></div>
+        )}
+        <div>
+          <dt>{t('detail.files')}</dt>
           <dd>
             <HoverHint label={status.files.hint}>
               <span tabIndex={0} className={status.files.tone === 'danger' ? 'app-plugins-err' : undefined}>

@@ -15,6 +15,7 @@
 // this control for them.
 
 import { IconAlertTriangle } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 export function MarketplaceUpdateButton({
   hasUpdate,
@@ -35,13 +36,14 @@ export function MarketplaceUpdateButton({
   error?: string
   onUpdate: () => void
 }) {
+  const t = useT('pluginCenter')
   return (
     <>
       {error && (
         <span
           className="marketplace-update-error"
-          title={`Couldn't check for updates: ${error}`}
-          aria-label={`Couldn't check for updates: ${error}`}
+          title={t('marketplace.checkFailed', { error })}
+          aria-label={t('marketplace.checkFailed', { error })}
         >
           <IconAlertTriangle size={12} />
         </span>
@@ -52,12 +54,12 @@ export function MarketplaceUpdateButton({
         disabled={busy || disabled}
         title={
           hasUpdate
-            ? 'Update available — sync this marketplace from upstream'
-            : 'Sync this marketplace from upstream'
+            ? t('marketplace.updateAvailableTitle')
+            : t('marketplace.syncTitle')
         }
       >
         {hasUpdate && <span className="marketplace-update-dot" aria-hidden />}
-        {busy ? 'Updating…' : 'Update'}
+        {busy ? t('marketplace.updating') : t('marketplace.update')}
       </button>
     </>
   )
