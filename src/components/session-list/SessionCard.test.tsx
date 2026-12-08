@@ -3,20 +3,6 @@ import { render, act, fireEvent } from '@testing-library/react'
 import { SessionCard, type SessionCardProps } from './SessionCard'
 import type { SessionInfo } from '../../types'
 
-// jsdom doesn't implement window.matchMedia; usePresenceValue probes it on
-// each exit. Report "no reduced motion" so the animate-exit path is exercised
-// (matches the stub in SettingsPanel.test.tsx).
-vi.stubGlobal('matchMedia', () => ({
-  matches: false,
-  media: '',
-  onchange: null,
-  addEventListener: () => {},
-  removeEventListener: () => {},
-  addListener: () => {},
-  removeListener: () => {},
-  dispatchEvent: () => false,
-}))
-
 function makeSession(overrides: Partial<SessionInfo> = {}): SessionInfo {
   return {
     id: 'abc12345-xxxx',
@@ -38,7 +24,6 @@ function makeSession(overrides: Partial<SessionInfo> = {}): SessionInfo {
 
 const baseProps: SessionCardProps = {
   session: makeSession(),
-  slotIdx: 0,
   isOpen: false,
   isFocused: false,
   isResuming: false,
@@ -149,14 +134,13 @@ describe('SessionCard single-line layout', () => {
     }
   })
 
-  it('shows the open slot and pending requests in the hover card', () => {
+  it('shows pending requests in the hover card', () => {
     vi.useFakeTimers()
     try {
       const { container } = render(
         <SessionCard
           {...baseProps}
           isOpen
-          slotIdx={1}
           session={makeSession({ pendingPermissionCount: 2 })}
         />,
       )
@@ -165,8 +149,8 @@ describe('SessionCard single-line layout', () => {
         vi.advanceTimersByTime(200)
       })
       const hover = document.querySelector<HTMLElement>('.hover-pop')
-      expect(hover?.textContent).toContain('Slot 2 · open')
       expect(hover?.textContent).toContain('2 requests awaiting your response')
+      expect(hover?.textContent).not.toContain('Slot')
     } finally {
       vi.useRealTimers()
     }
@@ -432,114 +416,25 @@ describe('SessionCard interactions', () => {
   })
 })
 
-describe('SessionCard open slot and pending badge', () => {
+describe('SessionCard pending badge', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it('renders the slot number when isOpen', () => {
-    const { container } = render(
-      <SessionCard {...baseProps} isOpen slotIdx={1} />,
-    )
-    const slot = container.querySelector('.session-item-slot')
-    expect(slot?.textContent).toBe('2') // slotIdx + 1
-  })
-
-  it('plays the slot entrance only on a closed → open transition', () => {
-    const { container, rerender } = render(
-      <SessionCard {...baseProps} isOpen={false} slotIdx={0} />,
-    )
-    expect(container.querySelector('.session-item-slot')).toBeNull()
-
-    rerender(<SessionCard {...baseProps} isOpen slotIdx={0} />)
-    const slot = container.querySelector('.session-item-slot')
-    expect(slot?.textContent).toBe('1')
-    expect(slot?.classList.contains('slot-in')).toBe(true)
-  })
-
-  it('does not replay the slot entrance when the card mounts already open', () => {
-    // Virtuoso unmounts off-screen cards and remounts them on scroll; a plain
-    // CSS mount animation would replay every time a card scrolls back into
-    // view. Only a genuine false→true isOpen transition should pop.
-    const { container } = render(
-      <SessionCard {...baseProps} isOpen slotIdx={1} />,
-    )
-    const slot = container.querySelector('.session-item-slot')
-    expect(slot).not.toBeNull()
-    expect(slot?.classList.contains('slot-in')).toBe(false)
-  })
-
-  it('drops the slot entrance class shortly after the pop', () => {
-    vi.useFakeTimers()
-    try {
-      const { container, rerender } = render(
-        <SessionCard {...baseProps} isOpen={false} slotIdx={0} />,
-      )
-      rerender(<SessionCard {...baseProps} isOpen slotIdx={0} />)
-      const slot = container.querySelector('.session-item-slot')
-      expect(slot?.classList.contains('slot-in')).toBe(true)
-      act(() => { vi.advanceTimersByTime(300) })
-      expect(slot?.classList.contains('slot-in')).toBe(false)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('keeps the slot pill mounted through the exit, then unmounts it', () => {
-    vi.useFakeTimers()
-    try {
-      const { container, rerender } = render(
-        <SessionCard {...baseProps} isOpen slotIdx={0} />,
-      )
-      expect(container.querySelector('.session-item-slot')).not.toBeNull()
-
-      rerender(<SessionCard {...baseProps} isOpen={false} slotIdx={0} />)
-      const exiting = container.querySelector('.session-item-slot')
-      expect(exiting).not.toBeNull()
-      expect(exiting?.classList.contains('slot-out')).toBe(true)
-      expect(exiting?.classList.contains('slot-in')).toBe(false)
-
-      act(() => { vi.advanceTimersByTime(300) })
-      expect(container.querySelector('.session-item-slot')).toBeNull()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('keeps the last real slot number during the exit', () => {
-    vi.useFakeTimers()
-    try {
-      const { container, rerender } = render(
-        <SessionCard {...baseProps} isOpen slotIdx={1} />,
-      )
-      expect(container.querySelector('.session-item-slot')?.textContent).toBe('2')
-
-      rerender(<SessionCard {...baseProps} isOpen={false} slotIdx={-1} />)
-      const exiting = container.querySelector('.session-item-slot')
-      expect(exiting?.classList.contains('slot-out')).toBe(true)
-      expect(exiting?.textContent).toBe('2')
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('folds pending responses into the slot badge when open', () => {
+  it('renders the count badge for an open session with pending responses', () => {
     const { container } = render(
       <SessionCard
         {...baseProps}
         isOpen
-        slotIdx={1}
         session={makeSession({ pendingPermissionCount: 3 })}
       />,
     )
-    const slot = container.querySelector('.session-item-slot')
-    expect(slot?.textContent).toBe('2')
-    expect(slot?.classList.contains('pending')).toBe(true)
-    expect(container.querySelector('.session-item-perm-badge')).toBeNull()
-    expect(slot?.getAttribute('aria-label')).toContain('3 requests awaiting your response')
+    const badge = container.querySelector('.session-item-perm-badge')
+    expect(badge?.textContent).toBe('3')
+    expect(badge?.getAttribute('aria-label')).toBe('3 requests awaiting your response')
   })
 
-  it('keeps the standalone count badge for a closed session with pending responses', () => {
+  it('renders the count badge for a closed session with pending responses', () => {
     const { container } = render(
       <SessionCard
         {...baseProps}
@@ -549,6 +444,20 @@ describe('SessionCard open slot and pending badge', () => {
     )
     const badge = container.querySelector('.session-item-perm-badge')
     expect(badge?.textContent).toBe('3')
-    expect(container.querySelector('.session-item-slot')).toBeNull()
+  })
+
+  it('caps the badge at 9+', () => {
+    const { container } = render(
+      <SessionCard
+        {...baseProps}
+        session={makeSession({ pendingPermissionCount: 12 })}
+      />,
+    )
+    expect(container.querySelector('.session-item-perm-badge')?.textContent).toBe('9+')
+  })
+
+  it('renders no badge without pending responses', () => {
+    const { container } = render(<SessionCard {...baseProps} isOpen />)
+    expect(container.querySelector('.session-item-perm-badge')).toBeNull()
   })
 })

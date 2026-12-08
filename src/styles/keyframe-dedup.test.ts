@@ -39,7 +39,7 @@ const GROUPS = [
   {
     canonical: 'opacity-pulse-40',
     retired: ['workflow-pulse', 'session-await-pulse'],
-    references: { 'chat.css': 1, 'session-list.css': 2 },
+    references: { 'chat.css': 1, 'session-list.css': 1 },
   },
   {
     canonical: 'accent-wash-pulse',

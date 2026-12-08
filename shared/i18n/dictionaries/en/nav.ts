@@ -160,10 +160,6 @@ export const en = {
 
   // ── Sidebar / session-card extras ──
   'strip.activate': 'Activate {name} · {count} {sessions}',
-  'sessionCard.focusedSlot': 'focused slot {index}',
-  'sessionCard.openSlot': 'open slot {index}',
-  'sessionCard.pendingSuffix.one': ', {count} request awaiting your response',
-  'sessionCard.pendingSuffix.other': ', {count} requests awaiting your response',
   'sessionCard.pendingAria.one': '{count} request awaiting your response',
   'sessionCard.pendingAria.other': '{count} requests awaiting your response',
   'deletePermanent.label': 'Delete permanently',

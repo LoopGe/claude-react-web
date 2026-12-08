@@ -41,7 +41,6 @@ import { useIsMobile } from './hooks/useIsMobile'
 import { useSwipeToClose } from './hooks/useSwipeToClose'
 import { useVisualViewportHeight } from './hooks/useVisualViewportHeight'
 import { useKeyboardShortcuts, type Shortcut } from './hooks/useKeyboardShortcuts'
-import { useHeldModifiers } from './hooks/useHeldModifiers'
 import { useLocalStorage } from './hooks/useLocalStorage'
 import { useComposerSnippets } from './hooks/useComposerSnippets'
 import { nextPanelShowEpoch } from './components/panel-transition'
@@ -363,9 +362,6 @@ export function App() {
    *  `focusSignal` prop changes). Monotonic counters — only the value
    *  *changing* matters, never the value itself. */
   const [panelFocusSignals, setPanelFocusSignals] = useState<[number, number, number]>([0, 0, 0])
-  /** Held key-hint modifiers. Ctrl/Cmd lights up the slot pills (mod+1/2/3).
-   *  Re-renders only on actual modifier press/release. */
-  const heldModifiers = useHeldModifiers()
   /** Mobile drawer (sidebar) open state. Desktop ignores this — the sidebar
    *  is always a static grid column there. */
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -4490,7 +4486,7 @@ export function App() {
      *  shows the at-rest card. runFirst/runLast replicate the list's
      *  `.session-item-shell` corner rounding per run position. */
     const ghostCard = (s: SessionInfo, runFirst: boolean, runLast: boolean) => {
-      const slotIdx = openIds.indexOf(s.id)
+      const openIdx = openIds.indexOf(s.id)
       return (
         <div
           key={s.id}
@@ -4498,8 +4494,7 @@ export function App() {
         >
           <SessionCard
             session={s}
-            slotIdx={slotIdx}
-            isOpen={slotIdx >= 0}
+            isOpen={openIdx >= 0}
             isFocused={focusedId === s.id}
             isResuming={resuming.has(s.id)}
             hasUnread={!!unread[s.id]}
@@ -5526,8 +5521,7 @@ export function App() {
               single visible panel always owns the one grid track. */}
           {/* eslint-disable-next-line react-hooks/refs -- intentional: entering flag read during render */}
           {renderedSessions.map((s) => {
-            // Visible index drives the slot pill number and the composer
-            // focus signal; cached panels render hidden.
+            // Visible index drives the composer focus signal; cached panels render hidden.
             const openIdx = resolvedOpenIds.indexOf(s.id)
             const visible = openIdx >= 0
             const entering = enteringSetRef.current.has(s.id)
@@ -5547,11 +5541,9 @@ export function App() {
                       globalPrefs={globalPrefs}
                       clearing={clearing}
                       hasUnread={!!unread[s.id]}
-                      slot={visible ? openIdx + 1 : 0}
                       panelVisible={visible}
                       showEpoch={panelShowEpochsRef.current.get(s.id)}
                       composerFocusSignal={visible ? panelFocusSignals[openIdx] : undefined}
-                      showSlotHints={heldModifiers.ctrlOrMeta}
                       entering={entering}
                       enteringReplay={enteringReplay}
                       onAnimEnd={entering || enteringReplay ? handlePanelAnimEnd : undefined}

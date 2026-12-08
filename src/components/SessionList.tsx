@@ -455,7 +455,6 @@ export const SessionList = memo(function SessionList({
 
   /** O(1) lookups for open-session state. */
   const openIdSet = useMemo(() => new Set(openIds), [openIds])
-  const openIdSlotMap = useMemo(() => new Map(openIds.map((id, i) => [id, i])), [openIds])
 
   /** Wrapped cross-section move (context-menu "Move to group" / "Remove from
    *  group"; the drag-drop path is resolved by App's DndContext). Without
@@ -494,7 +493,6 @@ export const SessionList = memo(function SessionList({
           {({ isDragging, listeners }) => (
             <SessionCard
               session={s}
-              slotIdx={openIdSlotMap.get(s.id) ?? -1}
               isOpen={openIdSet.has(s.id)}
               isFocused={s.id === focusedId}
               isResuming={isResuming}
@@ -516,7 +514,7 @@ export const SessionList = memo(function SessionList({
         </SortableNode>
       )
     },
-    [isMobile, openIdSlotMap, openIdSet, focusedId, resumingIds, unread, deletingIds, renamingId, onSelect, handleCardContextMenu, onReorder, onReorderInGroup, renameDraft, handleRenameDraftChange, commitRename, cancelRename, startRename],
+    [isMobile, openIdSet, focusedId, resumingIds, unread, deletingIds, renamingId, onSelect, handleCardContextMenu, onReorder, onReorderInGroup, renameDraft, handleRenameDraftChange, commitRename, cancelRename, startRename],
   )
 
   /** Resolve which ordered list a session belongs to and, when it lives in

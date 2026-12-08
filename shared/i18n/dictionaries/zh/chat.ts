@@ -198,8 +198,6 @@ export const zh = {
   'panel.thinking.reasoningHidden': '推理：隐藏',
   'panel.drop.swap': '松开以交换面板',
   'panel.drop.replace': '松开以替换此面板',
-  'panel.slot.hint': '槽位 {slot} · Ctrl/Cmd+{slot} 聚焦',
-  'panel.slot.aria': '槽位 {slot}',
   'panel.unread.hint': '此面板未聚焦时完成了新回合',
   'panel.unread.aria': '未读',
   'panel.model.switchHint': '模型：正在切换到 {model}…',

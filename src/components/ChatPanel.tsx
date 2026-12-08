@@ -118,7 +118,7 @@ export interface ChatPanelProps {
    *  resolution) and <SettingsPanel> (override UI hints). */
   globalPrefs: GlobalPrefs
   /** True when a turn has completed on this session since the user last
-   *  looked at it. Rendered as a small dot next to the slot pill on
+   *  looked at it. Rendered as a small dot next to the title on
    *  non-focused open panels — so in a 2-up/3-up layout the user notices
    *  a reply landed on a sibling they aren't currently watching. Ignored
    *  when `focused` is true (the user is already looking). */
@@ -134,10 +134,6 @@ export interface ChatPanelProps {
   clearing?: boolean
   /** Called when the enter animation ends so the parent can clear the flag. */
   onAnimEnd?: (id: string) => void
-  /** Slot number (1-indexed) in the main grid. Shown as a pill in the
-   *  header so the user can tell this panel apart from the sidebar card
-   *  and map it to the Ctrl+<n> shortcut. */
-  slot: number
   /** False while this panel is in the keep-alive cache — forwarded to
    *  <Chat> → <MessageList> for the row-entrance replay on re-show. */
   panelVisible?: boolean
@@ -148,9 +144,6 @@ export interface ChatPanelProps {
    *  slot shortcuts. Forwarded to <Chat> → <Composer> so switching panels
    *  also refocuses the target panel's composer. */
   composerFocusSignal?: number
-  /** True while Ctrl/Cmd is held — paints the slot pill with a key-hint
-   *  highlight so the mod+<n> mapping is discoverable. */
-  showSlotHints?: boolean
   onFocus: (sessionId: string) => void
   onClose: (sessionId: string) => void
   /** Resume a dormant session directly from the panel's dormant empty-state
@@ -312,9 +305,7 @@ export const ChatPanel = memo(function ChatPanel({
   entering,
   enteringReplay,
   onAnimEnd,
-  slot,
   composerFocusSignal,
-  showSlotHints,
   onFocus,
   panelVisible,
   showEpoch,
@@ -1144,18 +1135,6 @@ export const ChatPanel = memo(function ChatPanel({
         {...(isMobile ? {} : pointerOnlyListeners(panelDrag.listeners))}
       >
         <div className="chat-panel-header-row1">
-        <HoverHint
-          label={t('panel.slot.hint', { slot })}
-          side="bottom"
-          align="start"
-        >
-          <span
-            className={`chat-panel-slot ${focused ? 'focused' : ''} ${showSlotHints ? 'key-hint' : ''}`}
-            aria-label={t('panel.slot.aria', { slot })}
-          >
-            {slot}
-          </span>
-        </HoverHint>
         {hasUnread && !focused && (
           <HoverHint label={t('panel.unread.hint')} side="bottom" align="start">
             <span

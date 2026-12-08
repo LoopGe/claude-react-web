@@ -717,7 +717,7 @@ body.resizing-col .app {
   --msg-user-pre-border: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 .chat-panel.focused { border-top-color: var(--accent); }
-/* Two-row panel header. Row 1 is the strong signal (slot, status dot,
+/* Two-row panel header. Row 1 is the strong signal (status dot,
    title, chips, close). Row 2 is muted supplementary metadata (cwd,
    message count, working label). An error band slots in between them
    when session.error is set. */
@@ -774,31 +774,9 @@ body.resizing-col .app {
 /* (The old click-to-regenerate title affordance — .clickable / .regenerating /
    .chat-panel-title-spinner — went away with the AI auto-title feature.) */
 
-/* Slot pill — same numeric label as the sidebar card, so users can
-   mentally link "card 2 in sidebar" with "panel 2 in grid". Filled when
-   this panel is focused; hollow otherwise. */
-.chat-panel-slot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--size-18px);
-  height: var(--size-18px);
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--accent);
-  color: var(--accent-text);
-  background: transparent;
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-  font-weight: 700;
-  flex-shrink: 0;
-}
-.chat-panel-slot.focused {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-/* Unread dot on a non-focused open panel's header. Sits between the slot
-   badge and the title — an 8px accent dot with a bg ring. (The sidebar card
-   shows its own unread in the status slot at the row's right end.) */
+/* Unread dot on a non-focused open panel's header. Leads row 1 — an 8px
+   accent dot with a bg ring. (The sidebar card shows its own unread in the
+   status slot at the row's right end.) */
 .chat-panel-unread {
   display: inline-block;
   width: var(--size-8px);
@@ -807,21 +785,6 @@ body.resizing-col .app {
   background: var(--accent);
   flex-shrink: 0;
   box-shadow: 0 0 0 2px var(--bg);
-}
-/* Key-hint mode (Ctrl/Cmd held): a breathing accent halo around the slot
-   number so the mod+<n> focus shortcut is discoverable without permanent
-   chrome. Animates box-shadow only — never background/color — so the
-   focused/unfocused fill underneath is preserved. Mirrors the perm-badge
-   halo pulse; frozen under reduced-motion. */
-.chat-panel-slot.key-hint {
-  animation: chat-panel-slot-hint 1.2s ease-in-out infinite;
-}
-@keyframes chat-panel-slot-hint {
-  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
-  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .chat-panel-slot.key-hint { animation: none; }
 }
 
 /* Status dot — one of live/working/terminated/err/dormant. Colour and

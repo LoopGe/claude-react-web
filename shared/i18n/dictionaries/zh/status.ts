@@ -34,11 +34,6 @@ export const zh = {
   'session.hover.permissionModeLabel': '权限模式',
   'session.hover.pendingRequestsSuffix.one': '个请求等待你的响应',
   'session.hover.pendingRequestsSuffix.other': '个请求等待你的响应',
-  'session.hover.slotLabel': '槽位',
-  'session.hover.focused': '已聚焦',
-  'session.hover.open': '已打开',
-  'session.hover.focusHint': 'Ctrl+{index} 聚焦',
-  'session.hover.refocusHint': 'Ctrl+{index} 重新聚焦',
 
   'plugin.intent.enabled': '已启用',
   'plugin.intent.disabled': '已禁用',

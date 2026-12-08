@@ -15,13 +15,10 @@ import type { SessionInfo } from '../../types'
 export function SessionHoverContent({
   session,
   statusText,
-  slot,
 }: {
   session: SessionInfo
   /** App-only state the SessionInfo does not carry (a resume in flight). */
   statusText?: string
-  /** The sidebar card's open-panel slot; omitted on header-tab surfaces. */
-  slot?: { index: number; focused: boolean } | null
 }) {
   const tStatus = useT('status')
   const model = sessionHoverModel(session, tStatus, statusText)
@@ -44,16 +41,6 @@ export function SessionHoverContent({
           </>
         )}
       </div>
-      {slot != null && (
-        <div>
-          {tStatus('session.hover.slotLabel')} <HoverValue>{slot.index}</HoverValue> ·{' '}
-          {tStatus(slot.focused ? 'session.hover.focused' : 'session.hover.open')}
-          {' · '}
-          {tStatus(slot.focused ? 'session.hover.refocusHint' : 'session.hover.focusHint', {
-            index: slot.index,
-          })}
-        </div>
-      )}
       <div>
         {tStatus('session.hover.permissionModeLabel')}:{' '}
         <HoverValue>{permissionModeLabel(session.permissionMode ?? 'default', tStatus)}</HoverValue>

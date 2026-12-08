@@ -229,8 +229,6 @@ export const en = {
   'panel.thinking.reasoningHidden': 'reasoning: hidden',
   'panel.drop.swap': 'Release to swap panels',
   'panel.drop.replace': 'Release to replace this panel',
-  'panel.slot.hint': 'Slot {slot} · Ctrl/Cmd+{slot} to focus',
-  'panel.slot.aria': 'slot {slot}',
   'panel.unread.hint': "New turn completed while this panel wasn't focused",
   'panel.unread.aria': 'unread',
   'panel.model.switchHint': 'Model: switching to {model}…',

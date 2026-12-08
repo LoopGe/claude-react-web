@@ -3,14 +3,13 @@
 // when only a single card's props change (e.g. a session's `working` flag
 // flips during streaming).
 //
-// One line only: slot / pending badge, permission-mode glyph, title, and the
+// One line only: pending badge, permission-mode glyph, title, and the
 // status dot shared with the header tabs. Everything else (cwd, model, message
 // and viewer counts, sleep/delete) is deliberately absent — the HoverPopover
 // carries the full status/path/counter detail and the right-click menu carries
 // the actions, so the row stays scannable.
 
 import { memo, useEffect, useRef, useState } from 'react'
-import { usePresenceValue } from '../../hooks/useExitPresence'
 import { useT } from '../../i18n/useT'
 import { statusLabel, tabDotStatus } from '../../utils/session-status'
 import { cx } from '../../utils/cx'
@@ -21,7 +20,6 @@ import { PermissionModeIcon, permissionModeLabel } from '../permission-mode-disp
 
 export interface SessionCardProps {
   session: SessionInfo
-  slotIdx: number
   isOpen: boolean
   isFocused: boolean
   isResuming: boolean
@@ -55,7 +53,6 @@ export interface SessionCardProps {
 
 export const SessionCard = memo(function SessionCard({
   session: s,
-  slotIdx,
   isOpen,
   isFocused,
   isResuming,
@@ -102,49 +99,8 @@ export const SessionCard = memo(function SessionCard({
     }
   }, [isRenaming])
 
-  // Slot-pill open/close animation. The pill is the title row's leading
-  // in-flow badge: when a session opens, `.slot-in` expands its width 0→18px
-  // (plus margin) so the mode badge + title text glide right with the reveal;
-  // when it closes, the standard `usePresenceValue` keeps the pill mounted for
-  // one exit cycle (`.slot-out`, width 18→0) so the title glides back, then it
-  // unmounts. The hook retains the slot number through the exit, cancels the
-  // exit on a reopen, and probes prefers-reduced-motion fresh on each close.
-  //
-  // The `.slot-in` entrance is gated on a genuine closed→open edge via
-  // `prevOpen`, adjusted during render so it's in place in the same commit. A
-  // scroll remount that mounts already-open initialises prevOpen===isOpen and
-  // renders the pill static (no entrance replay).
-  const presence = usePresenceValue(isOpen ? slotIdx + 1 : null, 260)
-  const [prevOpen, setPrevOpen] = useState(isOpen)
-  const [slotIn, setSlotIn] = useState(false)
-  // Snapshot of the pill's style modifiers from the last open frame, so the
-  // exit clone doesn't restyle (filled↔hollow / amber) the instant it starts
-  // contracting. Populated by an effect below (never during render).
-  const lastModsRef = useRef('')
-  if (prevOpen !== isOpen) {
-    setPrevOpen(isOpen)
-    // Entrance on a genuine open edge; on close, drop any in-flight entrance
-    // so the exit clone never carries a stale `.slot-in`.
-    setSlotIn(isOpen)
-  }
-  useEffect(() => {
-    if (!slotIn) return
-    const t = setTimeout(() => setSlotIn(false), 260)
-    return () => clearTimeout(t)
-  }, [slotIn])
-
-  const showSlot = presence.value != null
   const dormant = !s.running && !s.terminated
   const pendingCount = s.pendingPermissionCount ?? 0
-  // Slot-pill modifiers shared by the open pill and its exit clone, so the
-  // pill doesn't restyle (filled↔hollow, amber) the instant it starts exiting.
-  const slotMods = `${isFocused ? ' focused' : ''}${pendingCount > 0 ? ' pending' : ''}`
-  // Snapshot the modifiers of the last OPEN frame (the close frame's props
-  // have already moved focus/closed-state away), then the exit clone reuses
-  // them via lastModsRef.
-  useEffect(() => {
-    if (isOpen) lastModsRef.current = slotMods
-  }, [isOpen, slotMods])
 
   // Status presentation is the header tabs' fold, not a second vocabulary:
   // tabDotStatus() folds a plain live session to null (dot-free = normal),
@@ -224,50 +180,15 @@ export const SessionCard = memo(function SessionCard({
       ) : (
         <div className="session-item-row">
           <strong className="session-item-title">
-            {showSlot ? (
-              // A slot-number pill is on screen (open, or the exit frame right
-              // after closing). Open → the slot badge is the leading numeric
-              // badge. When it also has pending responses, fold the pending
-              // signal INTO the slot badge (amber fill + breathing, via the
-              // `pending` modifier) instead of rendering a second, visually
-              // duplicate square. The slot number stays — it still drives Ctrl+N
-              // focus; the pending count/label moves to the tooltip/aria (it
-              // mixes tool-permission requests and AskUserQuestion questions, so
-              // "awaiting your response" reads correctly for both).
-              isOpen ? (
-                <span
-                  className={`session-item-slot${slotMods}${slotIn ? ' slot-in' : ''}`}
-                  aria-label={
-                    (isFocused
-                      ? t('sessionCard.focusedSlot', { index: slotIdx + 1 })
-                      : t('sessionCard.openSlot', { index: slotIdx + 1 })) +
-                    (pendingCount > 0
-                      ? t.plural('sessionCard.pendingSuffix', pendingCount)
-                      : '')
-                  }
-                >
-                  {slotIdx + 1}
-                </span>
-              ) : (
-                // Closing: keep the slot number mounted (usePresenceValue retains
-                // it) for the exit cycle so it contracts (`.slot-out`) and pulls
-                // the title back instead of vanishing. Uses the last OPEN frame's
-                // modifiers so it doesn't restyle mid-exit. Decorative.
-                <span className={`session-item-slot${lastModsRef.current} slot-out`} aria-hidden>
-                  {presence.value}
-                </span>
-              )
-            ) : (
-              // Closed session has no slot badge to carry a pending signal, so
-              // keep the standalone count badge as the attention cue.
-              pendingCount > 0 && (
-                <span
-                  className="session-item-perm-badge"
-                  aria-label={t.plural('sessionCard.pendingAria', pendingCount)}
-                >
-                  {pendingCount > 9 ? '9+' : pendingCount}
-                </span>
-              )
+            {pendingCount > 0 && (
+              // Pending = tool-permission requests + AskUserQuestion questions
+              // waiting on the user; the label reads correctly for both.
+              <span
+                className="session-item-perm-badge"
+                aria-label={t.plural('sessionCard.pendingAria', pendingCount)}
+              >
+                {pendingCount > 9 ? '9+' : pendingCount}
+              </span>
             )}
             <span
               className={`session-item-mode-badge mode-${permissionMode}`}
@@ -309,7 +230,6 @@ export const SessionCard = memo(function SessionCard({
         <SessionHoverContent
           session={s}
           statusText={isResuming ? tStatus('session.resuming') : undefined}
-          slot={isOpen ? { index: slotIdx + 1, focused: isFocused } : null}
         />
       </HoverPopover>
     </>

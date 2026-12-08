@@ -238,11 +238,6 @@
   background: var(--bt-yellow);
   color: var(--bt-on-yellow);
 }
-[data-skin="brutalist"] .chat-panel-slot.focused,
-[data-skin="brutalist"] .session-item-slot.focused {
-  background: var(--bt-yellow);
-  color: var(--bt-on-yellow);
-}
 /* Meter / progress fills = yellow (no text sits on them; the ink track
    around each fill is its pairing). Semantic tiers are re-asserted below
    where a same-element modifier would otherwise lose to this remap. */

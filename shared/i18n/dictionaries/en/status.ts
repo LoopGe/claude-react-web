@@ -37,11 +37,6 @@ export const en = {
   'session.hover.permissionModeLabel': 'Permission mode',
   'session.hover.pendingRequestsSuffix.one': 'request awaiting your response',
   'session.hover.pendingRequestsSuffix.other': 'requests awaiting your response',
-  'session.hover.slotLabel': 'Slot',
-  'session.hover.focused': 'focused',
-  'session.hover.open': 'open',
-  'session.hover.focusHint': 'Ctrl+{index} to focus',
-  'session.hover.refocusHint': 'Ctrl+{index} to refocus',
 
   // App plugins
   'plugin.intent.enabled': 'Enabled',

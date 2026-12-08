@@ -117,7 +117,6 @@ function makeSession(id: string, overrides: Partial<SessionInfo> = {}): SessionI
 
 const basePanelProps = {
   focused: true,
-  slot: 1,
   globalPrefs: {
     ...DEFAULT_GLOBAL_PREFS,
     autoRecap: false,
