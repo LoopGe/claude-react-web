@@ -62,7 +62,7 @@ export function ToolServerRow({
   const enabled = defaultEnabled ?? server.defaultEnabled
   return (
     <li className="app-plugins-row">
-      <div className="app-plugins-card">
+      <div className="app-plugins-card app-tool-server-card">
         <div className="app-plugins-card-main">
           <div className="app-plugins-row-head">
             <span className="app-plugins-name">{title}</span>

@@ -628,6 +628,12 @@
 
 /* Plugin Center → Tool servers: a read-only diagnostic list. Reuses the
    plugin card language; tools are monospace because the model sees the FQN. */
+/* Tool-server cards have no icon or trailing action column, so they opt out
+   of the plugin card's 3-track grid — otherwise the main cell lands in the
+   34px icon track and wraps one character per line. */
+.app-plugins-card.app-tool-server-card {
+  grid-template-columns: minmax(0, 1fr);
+}
 .app-tool-server-tools {
   display: flex;
   flex-direction: column;
