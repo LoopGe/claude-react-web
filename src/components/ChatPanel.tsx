@@ -28,6 +28,7 @@ import { GIT_PANEL_PANEL_ID, GIT_PANEL_PLUGIN_ID } from '../app-plugins/gitPanel
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { ResourcePaneContext, useOptionalOpenResource } from '../resources/context'
 import { closeSidePage, usePageSlot } from '../side-panel/page-slots'
+import { SidePanelToggle } from '../side-panel/SidePanelToggle'
 import { createPortal } from 'react-dom'
 import { pageResource } from '../../shared/resource-address'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
@@ -1156,6 +1157,8 @@ export const ChatPanel = memo(function ChatPanel({
         >
           <span className="chat-panel-title">{sessionTitleOrFallback(session)}</span>
         </HoverHint>
+        {/* Wide viewports: show / hide the side panel, at the row's right end. */}
+        <SidePanelToggle sessionId={session.id} />
         <div className="chat-panel-meta">
           <HoverHint
             label={

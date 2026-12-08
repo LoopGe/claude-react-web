@@ -8,7 +8,7 @@ import { HoverHint } from '../components/HoverHint'
 import { useResourcePaneStore } from './context'
 import type { ResourcePaneState } from './tab-store'
 
-const EMPTY_STATE: ResourcePaneState = { tabs: [], activeTabId: null, expanded: false }
+const EMPTY_STATE: ResourcePaneState = { tabs: [], activeTabId: null, expanded: false, closed: [] }
 
 export function ResourcePreviewButton({ sessionId }: { sessionId: string | null }) {
   const store = useResourcePaneStore()

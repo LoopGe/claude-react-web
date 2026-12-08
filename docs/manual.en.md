@@ -97,7 +97,7 @@ A row of chips sits in each panel header, left to right:
 | Thinking | Thinking budget menu | `auto` / `off` / `4k`/`8k`/`16k`/`32k tokens` + `reasoning: default/summarized/hidden` |
 | Model | Open `ModelPicker` | Switch models (applies to the next assistant turn) |
 
-The second header row now only hosts plugin-contributed chips. The Git workbench opens from the side panel's activity rail on wide viewports; the Git and worktree header chips were removed, so narrow viewports have no Git UI and Worktree status no longer appears in the header.
+The second header row now only hosts plugin-contributed chips. The Git workbench opens from the side panel's `+` menu on wide viewports; the Git and worktree header chips were removed, so narrow viewports have no Git UI and Worktree status no longer appears in the header.
 
 > `Thinking` and `Effort` only appear on models that support them. The model used for these screenshots (`mimo-v2.5-pro`) supports neither, so those two chips are absent in the images — that's expected, not a missing feature.
 

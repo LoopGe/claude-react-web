@@ -100,7 +100,8 @@ import { shouldAutoResumeOnSelect } from './utils/select-resume'
 import { openTargetForSession } from './utils/open-target'
 import { groupActivationTarget, rememberActiveSession } from './utils/group-active'
 import { SidePanel } from './side-panel/SidePanel'
-import { SidePanelDockContext } from './side-panel/dock-context'
+import { REOPEN_TAB_COMBO } from './side-panel/pages'
+import { SidePanelDockContext, SidePanelToggleContext, type SidePanelToggleValue } from './side-panel/dock-context'
 import { useSidePanelLayout } from './side-panel/useSidePanelLayout'
 import { pageResource, type SidePanelPage } from '../shared/resource-address'
 
@@ -750,6 +751,7 @@ export function App() {
   const handleSelectRef = useRef<(id: string, opts?: { auto?: boolean }) => void>(() => {})
   const showGroupSessionRef = useRef<(index: number) => void>(() => {})
   const sidePanelSetOpenRef = useRef<(next: (open: boolean) => boolean) => void>(() => {})
+  const reopenClosedTabRef = useRef<() => void>(() => {})
   const handleDeleteRef = useRef<(id: string) => void>(() => {})
   const jumpNonceRef = useRef(0)
   /** Ids mid-/clear. While a clear is in flight, the server broadcasts
@@ -2729,6 +2731,13 @@ export function App() {
   }
   // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync
   sidePanelSetOpenRef.current = (next) => sidePanel.setOpen(next(sidePanel.open))
+  // The session header's show/hide button reads this (null without a dock).
+  const sidePanelOpen = sidePanel.open
+  const sidePanelSetOpen = sidePanel.setOpen
+  const sidePanelToggle = useMemo<SidePanelToggleValue | null>(
+    () => (sidePanelDocked ? { open: sidePanelOpen, toggle: () => sidePanelSetOpen(!sidePanelOpen) } : null),
+    [sidePanelDocked, sidePanelOpen, sidePanelSetOpen],
+  )
 
   // Manual search opens clear any previous palette target; the palette sets a
   // fresh target immediately after calling this.
@@ -2823,6 +2832,13 @@ export function App() {
     [resolvedOpenIds, sessions],
   )
   const resolvedOpenIdSet = useMemo(() => new Set(resolvedOpenIds), [resolvedOpenIds])
+  // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync
+  reopenClosedTabRef.current = () => {
+    // Reopens into the shown session's resource pane (the dock or, on narrow
+    // viewports, the resource modal); open() raises the reveal request.
+    const id = openSessions[0]?.id
+    if (id) resourcePaneStore.reopenClosed(id)
+  }
 
   /** Titlebar session tabs: the live members of the shown session's group in
    *  group order, or the open view itself when it is ungrouped / empty. */
@@ -3245,6 +3261,12 @@ export function App() {
           allowInInput: true,
           handler: () => sidePanelSetOpenRef.current((v) => !v),
           description: tNav('shortcut.toggleSidePanel'),
+        },
+        {
+          combo: REOPEN_TAB_COMBO,
+          allowInInput: true,
+          handler: () => reopenClosedTabRef.current(),
+          description: tNav('shortcut.reopenClosedTab'),
         },
         {
           combo: 'alt+w',
@@ -5118,6 +5140,7 @@ export function App() {
     {/* Which resource host is live (dock vs modal) — read by every
         ResourceModal and by dialogs that open previews. */}
     <SidePanelDockContext.Provider value={sidePanelDocked}>
+    <SidePanelToggleContext.Provider value={sidePanelToggle}>
     <div
       className={[
         'app',
@@ -5875,6 +5898,7 @@ export function App() {
       )}
     </div>
     <DragOverlayPortal>{renderDndGhost()}</DragOverlayPortal>
+    </SidePanelToggleContext.Provider>
     </SidePanelDockContext.Provider>
     </ActiveDragContext.Provider>
     </DndContext>

@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest'
 import {
+  CLOSED_TAB_LIMIT,
   RESOURCE_PANE_KEY_PREFIX,
   ResourcePaneStore,
   type ResourceTab,
@@ -31,6 +32,7 @@ const keyFor = (sessionId: string) => `${RESOURCE_PANE_KEY_PREFIX}${sessionId}`
 const A = fileResource('s1', '/repo/a.ts')
 const B = fileResource('s1', '/repo/b.ts')
 const C = fileResource('s1', '/repo/c.ts')
+const PAGE = 'crw-resource://page/overview'
 
 describe('ResourcePaneStore', () => {
   it('opening the same address twice keeps one tab and refocuses it', () => {
@@ -279,7 +281,6 @@ describe('ResourcePaneStore', () => {
 })
 
 describe('ResourcePaneStore.ensureLeading', () => {
-  const PAGE = 'crw-resource://page/overview'
 
   it('inserts a pinned tab at the front without stealing focus or revealing', () => {
     const store = new ResourcePaneStore({ storage: memoryStorage().storage })
@@ -305,5 +306,106 @@ describe('ResourcePaneStore.ensureLeading', () => {
     const store = new ResourcePaneStore({ storage: memoryStorage().storage, canOpen: (kind) => kind === 'file' })
     store.ensureLeading('s1', PAGE)
     expect(store.getState('s1').tabs).toEqual([])
+  })
+})
+
+describe('ResourcePaneStore pinned tabs', () => {
+  it('ensureLeading pins the page, and pins an existing unpinned copy in place', () => {
+    const store = new ResourcePaneStore({ storage: memoryStorage().storage })
+    store.open('s1', A)
+    store.open('s1', PAGE)
+    expect(store.getState('s1').tabs.find((t) => t.address === PAGE)?.pinned).toBeUndefined()
+    store.ensureLeading('s1', PAGE)
+    const tabs = store.getState('s1').tabs
+    expect(tabs.map((t) => t.address)).toEqual([PAGE, A])
+    expect(tabs[0].pinned).toBe(true)
+  })
+
+  it('pinning moves a tab to the end of the pinned group; unpinning to the front of the rest', () => {
+    const store = new ResourcePaneStore({ storage: memoryStorage().storage })
+    store.ensureLeading('s1', PAGE)
+    const a = store.open('s1', A) as { tabId: string }
+    store.open('s1', B)
+    const c = store.open('s1', C) as { tabId: string }
+    store.setPinned('s1', c.tabId, true)
+    expect(store.getState('s1').tabs.map((t) => t.address)).toEqual([PAGE, C, A, B])
+    store.setPinned('s1', c.tabId, false)
+    expect(store.getState('s1').tabs.map((t) => t.address)).toEqual([PAGE, C, A, B])
+    expect(store.getState('s1').tabs[1].pinned).toBeUndefined()
+    store.setPinned('s1', a.tabId, true)
+    expect(store.getState('s1').tabs.map((t) => t.address)).toEqual([PAGE, A, C, B])
+  })
+
+  it('persists pins and restores pinned tabs first', () => {
+    const { storage } = memoryStorage({
+      [keyFor('s1')]: JSON.stringify({
+        tabs: [
+          { id: 't1', kind: 'file', address: A },
+          { id: 't2', kind: 'page', address: PAGE, pinned: true },
+        ],
+        activeTabId: 't1',
+      }),
+    })
+    const store = new ResourcePaneStore({ storage })
+    expect(store.getState('s1').tabs.map((t) => t.id)).toEqual(['t2', 't1'])
+    expect(store.getState('s1').activeTabId).toBe('t1')
+  })
+})
+
+describe('ResourcePaneStore closed-tab history', () => {
+  it('records closed tabs newest first, skips pinned ones, and reopens in order', () => {
+    const store = new ResourcePaneStore({ storage: memoryStorage().storage })
+    store.ensureLeading('s1', PAGE)
+    const ids = [A, B, C].map((address) => (store.open('s1', address) as { tabId: string }).tabId)
+    ids.forEach((id) => store.close('s1', id))
+    store.close('s1', store.getState('s1').tabs[0].id) // the pinned page
+    expect(store.getState('s1').closed.map((e) => e.address)).toEqual([C, B, A])
+
+    store.reopenClosed('s1')
+    store.reopenClosed('s1')
+    store.reopenClosed('s1')
+    expect(store.getState('s1').tabs.map((t) => t.address)).toEqual([C, B, A])
+    expect(store.getState('s1').closed).toEqual([])
+    expect(store.reopenClosed('s1').status).toBe('none')
+  })
+
+  it('keeps at most CLOSED_TAB_LIMIT entries and drops the oldest', () => {
+    const store = new ResourcePaneStore({ storage: memoryStorage().storage })
+    for (let i = 0; i < CLOSED_TAB_LIMIT + 2; i++) {
+      const r = store.open('s1', fileResource('s1', `/repo/f${i}.ts`)) as { tabId: string }
+      store.close('s1', r.tabId)
+    }
+    const closed = store.getState('s1').closed
+    expect(closed).toHaveLength(CLOSED_TAB_LIMIT)
+    expect(closed[0].address).toBe(fileResource('s1', `/repo/f${CLOSED_TAB_LIMIT + 1}.ts`))
+  })
+
+  it('opening an address drops it from the history; remember:false skips it', () => {
+    const store = new ResourcePaneStore({ storage: memoryStorage().storage })
+    const a = store.open('s1', A) as { tabId: string }
+    store.close('s1', a.tabId)
+    store.open('s1', A)
+    expect(store.getState('s1').closed).toEqual([])
+    const b = store.open('s1', B) as { tabId: string }
+    store.close('s1', b.tabId, { remember: false })
+    expect(store.getState('s1').closed).toEqual([])
+  })
+
+  it('persists the history and ignores malformed entries on load', () => {
+    const { storage, data } = memoryStorage()
+    const store = new ResourcePaneStore({ storage })
+    const a = store.open('s1', A) as { tabId: string }
+    store.close('s1', a.tabId)
+    expect(JSON.parse(data.get(keyFor('s1'))!).closed).toEqual([{ kind: 'file', address: A }])
+
+    const seeded = memoryStorage({
+      [keyFor('s2')]: JSON.stringify({
+        tabs: [],
+        activeTabId: null,
+        closed: [{ kind: 'file', address: B }, { kind: 1 }, 'x', { kind: 'file', address: 'nope' }],
+      }),
+    })
+    const restored = new ResourcePaneStore({ storage: seeded.storage })
+    expect(restored.getState('s2').closed).toEqual([{ kind: 'file', address: B }])
   })
 })

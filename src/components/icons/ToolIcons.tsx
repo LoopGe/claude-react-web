@@ -96,6 +96,8 @@ import {
   PanelLeft,
   Paperclip,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   Quote,
   RefreshCw,
@@ -224,6 +226,8 @@ export const IconChevronUp = L(ChevronUp)
 export const IconChevronLeft = L(ChevronLeft)
 export const IconChevronsUpDown = L(ChevronsUpDown)
 export const IconPlus = L(Plus)
+export const IconPin = L(Pin)
+export const IconPinOff = L(PinOff)
 export const IconMinus = L(Minus)
 export const IconArrowUp = L(ArrowUp)
 export const IconTrash = L(Trash2)

@@ -316,6 +316,7 @@ export const en = {
   'shortcut.commandPalette': 'Command palette',
   'shortcut.toggleSidebar': 'Toggle sidebar',
   'shortcut.toggleSidePanel': 'Toggle side panel',
+  'shortcut.reopenClosedTab': 'Reopen closed side-panel tab',
   'shortcut.inputHistory': 'Browse input history',
   'shortcut.keyboardShortcuts': 'Keyboard shortcuts',
   'shortcut.cyclePermission': 'Cycle permission mode',

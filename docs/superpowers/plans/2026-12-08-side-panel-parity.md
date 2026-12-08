@@ -72,6 +72,12 @@ Q1、Q2、Q3 互不依赖。
 
 **决定：** 删掉竖排活动栏（`.side-rail`）。侧栏顶部只有一行 Tab 条：左边是固定 Tab（只显示图标），中间是普通 Tab，末尾是 `+`。所有页都从 `+` 菜单打开（参照 KiroCrew 的 `+` 菜单与固定视图）。
 
+> **执行记录（已做）：**
+> - T2.0：活动栏删除；开合按钮 `SidePanelToggle` 按用户要求放在**会话头部**（`chat-panel-header-row1`）最右端，不在顶栏——经 `SidePanelToggleContext`（App 提供，窄屏为 null 不渲染）。在飞计数在开合按钮角上和任务 Tab 上。768–1280 px 抽屉改为贴右边（原先让出活动栏的 44 px）。
+> - T2.1：`ResourceTab.pinned`（持久化，读入时固定的排最前）；`setPinned`；`ensureLeading` 改为插入固定 Tab，已有未固定的就地固定（旧数据迁移）。与计划的偏差：概览**始终固定、不能取消**（右键不给"取消固定"），因为侧栏总要保留它；其他页和资源 Tab 都能固定。
+> - T2.2：`closed`（最多 10 条，**只存地址**——params 本来就不持久化）；`reopenClosed(sessionId, index)`；`close(…, { remember: false })` 供 Q5 插件卸载用；再次 `open()` 同地址会移出记录。没有批量关闭 API，所以没有"批量入栈"。
+> - T2.3：`+` 菜单用现有 `ContextMenu`（键盘、Esc、视口避让都已有），没有新建 `AddTabMenu.tsx`；分组表在 `src/side-panel/pages.tsx`。终端暂时是"开关下格"这一项，Q4 后改为终端页。`Mod+Alt+T` 重开（App 快捷键表，命令面板可见）。没做"空侧栏页"：概览始终存在，侧栏不会没有 Tab。E2E 只用到 `Hide side panel` 按钮（名字不变），不需要改。
+
 ### T2.0 删掉活动栏，开合按钮搬家
 
 **文件：** `src/side-panel/SidePanel.tsx`（+ 测试）、`src/styles/side-panel.css`、会话 Tab 条组件（顶栏）、i18n

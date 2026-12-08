@@ -17,13 +17,27 @@ export interface ResourceTab {
   kind: string
   /** The verbatim `crw-resource://` address; tab identity is `(kind, address)`. */
   address: string
+  /** Pinned tabs sit at the front of the strip (icon-only in the side panel)
+   *  and never enter the closed-tab history. Absent = not pinned. */
+  pinned?: boolean
+}
+
+/** A recently closed tab, newest first in `ResourcePaneState.closed`. Only
+ *  the address is kept; navigation params are never persisted. */
+export interface ClosedTab {
+  kind: string
+  address: string
 }
 
 export interface ResourcePaneState {
   tabs: ResourceTab[]
   activeTabId: string | null
   expanded: boolean
+  /** Recently closed tabs, newest first, at most `CLOSED_TAB_LIMIT`. */
+  closed: ClosedTab[]
 }
+
+export const CLOSED_TAB_LIMIT = 10
 
 export interface StorageLike {
   getItem(key: string): string | null
@@ -73,7 +87,28 @@ function nextTabId(): string {
 }
 
 function initialState(): ResourcePaneState {
-  return { tabs: [], activeTabId: null, expanded: false }
+  return { tabs: [], activeTabId: null, expanded: false, closed: [] }
+}
+
+/** Pinned tabs first, each group keeping its relative order. */
+function pinnedFirst(tabs: ResourceTab[]): ResourceTab[] {
+  const pinned = tabs.filter((tab) => tab.pinned)
+  if (pinned.length === 0 || pinned.length === tabs.length) return tabs
+  return [...pinned, ...tabs.filter((tab) => !tab.pinned)]
+}
+
+function coerceClosed(value: unknown): ClosedTab[] {
+  if (!Array.isArray(value)) return []
+  const out: ClosedTab[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const raw = entry as Record<string, unknown>
+    if (typeof raw.kind !== 'string' || typeof raw.address !== 'string') continue
+    if (!parseResourceAddress(raw.address)) continue
+    out.push({ kind: raw.kind, address: raw.address })
+    if (out.length >= CLOSED_TAB_LIMIT) break
+  }
+  return out
 }
 
 /** Narrow an unknown persisted value. Addresses that no longer parse are
@@ -91,16 +126,22 @@ function coerceState(value: unknown): ResourcePaneState | null {
       continue
     }
     if (!parseResourceAddress(tab.address)) continue
-    tabs.push({ id: tab.id, kind: tab.kind, address: tab.address })
+    tabs.push({
+      id: tab.id,
+      kind: tab.kind,
+      address: tab.address,
+      ...(tab.pinned === true ? { pinned: true } : {}),
+    })
   }
+  const ordered = pinnedFirst(tabs)
   const activeTabId =
-    typeof raw.activeTabId === 'string' && tabs.some((tab) => tab.id === raw.activeTabId)
+    typeof raw.activeTabId === 'string' && ordered.some((tab) => tab.id === raw.activeTabId)
       ? raw.activeTabId
-      : (tabs[0]?.id ?? null)
+      : (ordered[0]?.id ?? null)
   // A persisted resource surface must NOT auto-open on load — the host is a
   // modal, and popping one open on reload is intrusive. Tabs are restored and
   // the reopen control lets the user bring the surface back.
-  return { tabs, activeTabId, expanded: false }
+  return { tabs: ordered, activeTabId, expanded: false, closed: coerceClosed(raw.closed) }
 }
 
 export class ResourcePaneStore {
@@ -186,26 +227,36 @@ export class ResourcePaneStore {
 
     const tab: ResourceTab = { id: nextTabId(), kind, address }
     this.setNavigation(tab.id, options.params)
+    // An address that is open again is no longer "recently closed".
+    const closed = state.closed.some((entry) => entry.address === address)
+      ? state.closed.filter((entry) => entry.address !== address)
+      : state.closed
     this.write(sessionId, {
       ...state,
       tabs: [...state.tabs, tab],
       activeTabId: tab.id,
       expanded: true,
+      closed,
     })
     return { status: 'opened', tabId: tab.id }
   }
 
-  /** Ensure a tab for `address` exists, inserting it at the FRONT of the strip
-   *  without focusing it or raising the reveal request (`expanded`) — the
-   *  side panel's pinned pages. An empty strip makes it the active tab.
-   *  No-op when the address is invalid, unopenable or already present. */
+  /** Ensure a PINNED tab for `address` exists, inserting it at the front of
+   *  the strip without focusing it or raising the reveal request
+   *  (`expanded`) — the side panel's always-present pages. An existing tab
+   *  for the address is pinned in place. An empty strip makes it the active
+   *  tab. No-op when the address is invalid or unopenable. */
   ensureLeading(sessionId: string, address: string): void {
     const parsed = parseResourceAddress(address)
     if (!parsed || !this.canOpen(parsed.protocol)) return
     const kind = parsed.protocol
     const state = this.getState(sessionId)
-    if (state.tabs.some((tab) => tab.kind === kind && tab.address === address)) return
-    const tab: ResourceTab = { id: nextTabId(), kind, address }
+    const existing = state.tabs.find((tab) => tab.kind === kind && tab.address === address)
+    if (existing) {
+      if (!existing.pinned) this.setPinned(sessionId, existing.id, true)
+      return
+    }
+    const tab: ResourceTab = { id: nextTabId(), kind, address, pinned: true }
     this.setNavigation(tab.id, undefined)
     this.write(sessionId, {
       ...state,
@@ -214,24 +265,62 @@ export class ResourcePaneStore {
     })
   }
 
-  close(sessionId: string, tabId: string): void {
+  /** Pin or unpin a tab. A pin moves it to the end of the pinned group; an
+   *  unpin moves it to the start of the unpinned group. */
+  setPinned(sessionId: string, tabId: string, pinned: boolean): void {
+    const state = this.getState(sessionId)
+    const tab = state.tabs.find((t) => t.id === tabId)
+    if (!tab || Boolean(tab.pinned) === pinned) return
+    const rest = state.tabs.filter((t) => t.id !== tabId)
+    const nextTab: ResourceTab = pinned ? { ...tab, pinned: true } : { id: tab.id, kind: tab.kind, address: tab.address }
+    const split = rest.findIndex((t) => !t.pinned)
+    const at = split === -1 ? rest.length : split
+    this.write(sessionId, {
+      ...state,
+      tabs: [...rest.slice(0, at), nextTab, ...rest.slice(at)],
+    })
+  }
+
+  /** Close a tab. Unpinned tabs enter the closed-tab history unless
+   *  `remember` is false (e.g. a tab whose content went away). */
+  close(sessionId: string, tabId: string, options: { remember?: boolean } = {}): void {
     const state = this.getState(sessionId)
     const index = state.tabs.findIndex((tab) => tab.id === tabId)
     if (index === -1) return
-    this.onTabClosed?.(state.tabs[index])
+    const closing = state.tabs[index]
+    this.onTabClosed?.(closing)
     const tabs = state.tabs.filter((tab) => tab.id !== tabId)
     this.navigation.delete(tabId)
     const activeTabId =
       state.activeTabId === tabId
         ? (tabs[index - 1]?.id ?? tabs[index]?.id ?? null)
         : state.activeTabId
+    const remember = options.remember !== false && !closing.pinned
+    const closed = remember
+      ? [
+          { kind: closing.kind, address: closing.address },
+          ...state.closed.filter((entry) => entry.address !== closing.address),
+        ].slice(0, CLOSED_TAB_LIMIT)
+      : state.closed
     this.write(sessionId, {
       ...state,
       tabs,
       activeTabId,
+      closed,
       // Closing the last tab collapses; an already-collapsed pane stays so.
       expanded: tabs.length === 0 ? false : state.expanded,
     })
+  }
+
+  /** Reopen a closed tab (`index` into `closed`, default the newest). Drops
+   *  the entry; an address that is open again is only focused. */
+  reopenClosed(sessionId: string, index = 0): OpenResult {
+    const state = this.getState(sessionId)
+    const entry = state.closed[index]
+    if (!entry) return { status: 'none', reason: 'invalid-address' }
+    this.write(sessionId, { ...state, closed: state.closed.filter((_, i) => i !== index) })
+    const result = this.open(sessionId, entry.address)
+    return result
   }
 
   focus(sessionId: string, tabId: string): void {
@@ -282,7 +371,7 @@ export class ResourcePaneStore {
     if (raw == null) return initialState()
     const state = this.stateFromRaw(raw)
     // A corrupt key is dropped; other sessions' keys are untouched.
-    if (state.tabs.length === 0) {
+    if (state.tabs.length === 0 && state.closed.length === 0) {
       try {
         this.storage?.removeItem(key)
       } catch {
@@ -319,7 +408,10 @@ export class ResourcePaneStore {
     // Visibility is host-only state and is not persisted, so a pure
     // expand/collapse must not rewrite storage.
     const layoutChanged =
-      !previous || previous.tabs !== next.tabs || previous.activeTabId !== next.activeTabId
+      !previous ||
+      previous.tabs !== next.tabs ||
+      previous.activeTabId !== next.activeTabId ||
+      previous.closed !== next.closed
     if (layoutChanged) {
       try {
         this.storage?.setItem(
@@ -327,6 +419,7 @@ export class ResourcePaneStore {
           JSON.stringify({
             tabs: next.tabs,
             activeTabId: next.activeTabId,
+            closed: next.closed,
           }),
         )
       } catch {

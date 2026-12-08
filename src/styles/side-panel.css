@@ -1,8 +1,8 @@
-/* Side activity panel (wide viewports): rail + docked panel beside the chat.
+/* Side activity panel (wide viewports): a docked panel beside the chat.
    Theme variables only; light/dark come from shared tokens. Decision record:
    .agents/notes/implemented/architecture/2026-12-07-single-session-group-with-side-panel.md */
 
-/* Row under the app header: chat | rail | panel. The header spans all three. */
+/* Row under the app header: chat | panel. The header spans both. */
 .main-workspace {
   flex: 1;
   min-height: 0;
@@ -15,50 +15,17 @@
   min-width: 0;
 }
 
-/* ── Activity rail ─────────────────────────────────────────────── */
-.side-rail {
-  flex: none;
-  width: 44px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2) 0;
-  border-left: 1px solid var(--border);
-  background: var(--bg-elev-1);
-}
-
-.side-rail-spacer {
-  flex: 1;
-}
-
-.side-rail-btn {
+/* ── Show / hide toggle (right end of the session header row) ──── */
+.side-panel-toggle {
   position: relative;
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-muted);
+  flex: none;
+  margin-left: auto;
   cursor: pointer;
 }
 
-.side-rail-btn:hover:not(:disabled) {
-  background: var(--bg-elev-2);
-  color: var(--fg);
-}
-
-.side-rail-btn.on {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-
-.side-rail-badge {
-  position: absolute;
-  top: 2px;
-  right: 2px;
+/* In-flight count: on the header toggle (corner) and the Tasks tab (inline). */
+.side-badge,
+.side-tab-badge {
   min-width: 14px;
   padding: 0 3px;
   border-radius: 7px;
@@ -70,14 +37,10 @@
   text-align: center;
 }
 
-.side-rail-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.side-rail-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+.side-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
 
 /* ── Panel ─────────────────────────────────────────────────────── */
@@ -178,14 +141,17 @@
 
 .side-tab-actions {
   flex: none;
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: var(--space-1);
   padding: 0 var(--space-1);
 }
 
+/* The strip only takes the room its tabs need so `+` follows the last tab;
+   it scrolls once the tabs outgrow the row. */
 .side-tabs {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: stretch;
@@ -249,6 +215,41 @@
 
 .side-tab-close:hover {
   color: var(--fg);
+}
+
+/* Pinned tabs: icon only (the name is the tooltip / accessible name). */
+.side-tab.pinned .side-tab-label {
+  padding-inline: var(--space-2);
+}
+
+.side-tab-label svg {
+  flex: none;
+}
+
+/* `+`: opens every page and the recently closed tabs. */
+.side-tab-add {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: 0 var(--space-1);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.side-tab-add:hover,
+.side-tab-add.on {
+  background: var(--bg-elev-2);
+  color: var(--fg);
+}
+
+.side-tab-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .side-body {
@@ -692,8 +693,8 @@
 }
 
 /* Medium widths (docked, but too narrow for chat + panel side by side): the
-   panel floats over the chat as a drawer beside the rail instead of taking a
-   column, so the transcript keeps its reading width. */
+   panel floats over the chat as a drawer at the right edge instead of taking
+   a column, so the transcript keeps its reading width. */
 .main-workspace {
   position: relative;
 }
@@ -703,9 +704,9 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    right: 44px;
+    right: 0;
     z-index: 6;
-    max-width: calc(100% - 44px - var(--space-6));
+    max-width: calc(100% - var(--space-6));
     box-shadow: var(--overlay-shadow);
   }
 }
@@ -714,7 +715,7 @@
    Durations are the shared motion tokens, so the app's Off preset (0.01ms
    tokens) and the OS reduced-motion query below both stop them. */
 
-/* Panel: slide in from the rail, slide back out on close (the exit runs
+/* Panel: slide in from the right edge, slide back out on close (the exit runs
    while useExitPresence keeps the aside rendered). */
 .side-panel[data-state='open'] {
   animation: side-panel-in var(--motion-duration-moderate) var(--motion-ease-enter) both;
@@ -765,14 +766,14 @@
   }
 }
 
-/* Tab underline and rail state ease instead of snapping. */
+/* Tab underline and button state ease instead of snapping. */
 .side-tab {
   transition: border-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .side-tab-label,
 .side-tab-close,
-.side-rail-btn,
+.side-tab-add,
 .side-list-row,
 .side-tree-row {
   transition:
@@ -781,7 +782,8 @@
 }
 
 /* The running badge pops in when work starts. */
-.side-rail-badge {
+.side-badge,
+.side-tab-badge {
   animation: side-badge-in var(--motion-duration-moderate) var(--motion-ease-emphasized) both;
 }
 
@@ -798,7 +800,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .side-rail-btn,
+  .side-tab-add,
   .side-panel-resizer,
   .side-tab,
   .side-tab-label,
@@ -815,7 +817,8 @@
   .side-body > .side-page-slot,
   .side-body > .side-resource,
   .side-terminal:not([hidden]),
-  .side-rail-badge {
+  .side-badge,
+  .side-tab-badge {
     animation: none;
   }
 }

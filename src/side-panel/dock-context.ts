@@ -6,3 +6,11 @@ import { createContext } from 'react'
  *  Default false: a tree without the dock (tests, narrow viewports) keeps the
  *  modal host. */
 export const SidePanelDockContext = createContext(false)
+
+/** Show / hide control for the side panel, read by the session header's
+ *  toggle button. Null where there is no dock (narrow viewports, tests). */
+export interface SidePanelToggleValue {
+  open: boolean
+  toggle: () => void
+}
+export const SidePanelToggleContext = createContext<SidePanelToggleValue | null>(null)

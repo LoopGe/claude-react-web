@@ -24,7 +24,8 @@ Status: implemented
 
 ### 侧边面板（宽于 768px）
 
-- 布局：`.main-workspace` 行 = Chat │ 活动栏 │ 面板；顶栏（会话 Tab）横跨三者。768–1280px 面板浮在 Chat 上方作抽屉。开合、宽度（280–720）、终端下格开合与高度是全局 localStorage（`src/side-panel/useSidePanelLayout.ts`）。
+- 布局：`.main-workspace` 行 = Chat │ 面板；顶栏（会话 Tab）横跨两者。768–1280px 面板浮在 Chat 上方作抽屉。
+- **入口（2026-12-08 改，[补齐计划](../../../../docs/superpowers/plans/2026-12-08-side-panel-parity.md) Q2）**：去掉竖排活动栏。面板顶部只有一行 Tab：左边固定 Tab（只显示图标、没有 ×），中间普通 Tab，末尾 `+`。`+` 菜单分组列出所有页、终端下格开关、最近关闭（最多 5 条）；Tab 右键可固定 / 取消固定、关闭、重开。开合按钮放在会话头部（`chat-panel-header-row1`）最右端，带在飞计数，侧栏收起时也看得到；`Mod+Alt+B` 开合、`Mod+Alt+T` 重开最近关闭的 Tab。参照 KiroCrew 的 `+` 菜单、固定视图和标题行开关。代价：开一个页要两次点击（`+` 再选），换来侧栏少占一列宽度。概览始终固定、不能取消；其他页都能固定。store 新增 `pinned`（持久化，固定的排最前）和 `closed`（最多 10 条，只存地址；固定 Tab 不入栈；再次 `open()` 同地址会移出）。开合、宽度（280–720）、终端下格开合与高度是全局 localStorage（`src/side-panel/useSidePanelLayout.ts`）。
 - **Tab 模型复用资源窗格**：`shared/resource-address.ts` 的 `crw-resource://` 地址与 `src/resources/tab-store.ts`（`(kind, address)` 身份、按会话持久化）。页面是 `crw-resource://page/<kind>`（`overview` 固定，用 `ensureLeading` 插到最前；`git` / `files` / `tasks` / `search` / `settings`），与 file / diff / task / subagent / upload 资源 Tab 同条。store 的 `expanded` 作为"揭示请求"：每次 `open()` 置位，dock 打开后清零。
 - **宿主切换**：`SidePanelDockContext`（App 根部）为真时 `ResourceModal` 不渲染，窄屏它仍是宿主。上传管理器在 dock 模式下"查看"后自动关闭，避免预览被模态挡住。dock 补上模态头部的 Download 与"在系统浏览器打开"。
 - **dock 自己渲染的页**：概览（环境、上下文、Todo、运行中、最近一轮改动、引用文件、已打开预览；读数在 `src/side-panel/overview-data.ts`）与文件（懒加载树，后端 `GET /sessions/:id/fs/list`，见 `server/workspace-list.ts`：只列名字 / 类型 / 大小，≤2000 项，`.git` 隐藏，git 忽略项标记，`..` / 绝对路径 400、realpath 逃出 cwd 403；收到 `git-snapshot` 帧刷新）。

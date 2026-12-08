@@ -86,10 +86,11 @@ describe('SidePanel', () => {
       grabbed.open?.('s1', fileResource('s1', '/repo/a.ts'))
     })
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((t) => t.textContent)).toEqual(['Overview', 'a.ts'])
+    // The pinned overview is icon-only: its name is the accessible label.
+    expect(tabs.map((t) => t.getAttribute('aria-label') ?? t.textContent)).toEqual(['Overview', 'a.ts'])
     expect(screen.getByTestId('resource-body').textContent).toContain('/repo/a.ts')
     fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }))
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview'])
+    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('aria-label') ?? t.textContent)).toEqual(['Overview'])
   })
 
   it('carries the upload Download action in the tab header', () => {
@@ -104,7 +105,7 @@ describe('SidePanel', () => {
 
   it('opens chat-owned pages as closable tabs with a portal slot', () => {
     const { container } = renderPanel(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    addPage('Settings')
     expect(screen.getByRole('tab', { name: 'Settings' }).getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('[data-side-page="settings"]')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Close Settings' }))
@@ -114,7 +115,7 @@ describe('SidePanel', () => {
   it('keeps an open chat-owned page slot mounted while another page shows', () => {
     const { container } = renderPanel(true)
     const shown = renderHook(() => useDockPageShown('settings'))
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    addPage('Settings')
     const slot = container.querySelector<HTMLElement>('[data-side-page="settings"]')!
     expect(slot.hidden).toBe(false)
     expect(shown.result.current).toBe(true)
@@ -152,7 +153,7 @@ describe('SidePanel', () => {
     const { container, rerender } = render(
       <ResourcePaneProvider><SidePanel {...props} open /></ResourcePaneProvider>,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Tasks' }))
+    addPage('Tasks')
     const slot = container.querySelector('[data-side-page="tasks"]')
     expect(slot).not.toBeNull()
     expect(shown.result.current).toBe(true)
@@ -162,18 +163,62 @@ describe('SidePanel', () => {
     return vi.waitFor(() => expect(shown.result.current).toBe(false))
   })
 
-  it('keeps a hidden terminal pane slot mounted and toggles it from the rail', () => {
+  it('keeps a hidden terminal pane slot mounted and toggles it from the + menu', () => {
     const onToggle = vi.fn()
     const { container } = renderPanel(true, vi.fn(), onToggle)
     expect(container.querySelector('.side-terminal-slot')).not.toBeNull()
     expect((container.querySelector('.side-terminal') as HTMLElement).hidden).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Show terminal' }))
+    addPage('Terminal')
     expect(onToggle).toHaveBeenCalledOnce()
   })
 
-  it('clicking the active rail page closes the panel', () => {
-    const { onOpenChange } = renderPanel(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Overview' }))
-    expect(onOpenChange).toHaveBeenCalledWith(false)
+  it('has no activity rail; the + menu lists every page in groups', () => {
+    const { container } = renderPanel(true)
+    expect(container.querySelector('.side-rail')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'New tab' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Overview', 'Git', 'Files', 'Tasks', 'Search', 'Side chat', 'Terminal', 'Settings',
+    ])
+  })
+
+  it('shows the overview as a pinned, icon-only tab without a close button', () => {
+    const { container } = renderPanel(true)
+    const tab = container.querySelector('.side-tab.pinned')!
+    expect(tab.querySelector('.side-tab-text')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Overview' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Close Overview' })).toBeNull()
+  })
+
+  it('pins a tab from its context menu and unpins it again', () => {
+    const { container } = renderPanel(true)
+    addPage('Files')
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'Files' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pin tab' }))
+    expect(container.querySelectorAll('.side-tab.pinned')).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: 'Close Files' })).toBeNull()
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'Files' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unpin tab' }))
+    expect(container.querySelectorAll('.side-tab.pinned')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Close Files' })).toBeTruthy()
+  })
+
+  it('lists a closed tab under Recently closed and reopens it', () => {
+    renderPanel(true)
+    act(() => {
+      grabbed.open?.('s1', fileResource('s1', '/repo/a.ts'))
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }))
+    expect(screen.queryByRole('tab', { name: 'a.ts' })).toBeNull()
+    addPage('a.ts')
+    expect(screen.getByRole('tab', { name: 'a.ts' }).getAttribute('aria-selected')).toBe('true')
+    // Reopened = no longer recently closed.
+    fireEvent.click(screen.getByRole('button', { name: 'New tab' }))
+    expect(screen.queryByText('Recently closed')).toBeNull()
   })
 })
+
+/** Open the `+` menu and pick an item by its visible name. */
+function addPage(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'New tab' }))
+  fireEvent.click(screen.getByRole('menuitem', { name }))
+}

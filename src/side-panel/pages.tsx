@@ -1,0 +1,58 @@
+// Side-panel page metadata: the label and icon each page shows on its tab
+// chip and in the `+` menu, and how the `+` menu groups them. One table so
+// the strip and the menu cannot drift.
+
+import type { ReactNode } from 'react'
+import type { SidePanelPage } from '../../shared/resource-address'
+import {
+  IconFolder,
+  IconGitBranch,
+  IconLayers,
+  IconListTodo,
+  IconMessageCircle,
+  IconSearch,
+  IconSettings,
+} from '../components/icons/ToolIcons'
+
+export const PAGE_LABELS: Record<SidePanelPage, string> = {
+  overview: 'Overview',
+  git: 'Git',
+  files: 'Files',
+  'side-chat': 'Side chat',
+  tasks: 'Tasks',
+  search: 'Search',
+  settings: 'Settings',
+}
+
+export function pageIcon(page: SidePanelPage, size = 14): ReactNode {
+  switch (page) {
+    case 'overview':
+      return <IconLayers size={size} />
+    case 'git':
+      return <IconGitBranch size={size} />
+    case 'files':
+      return <IconFolder size={size} />
+    case 'side-chat':
+      return <IconMessageCircle size={size} />
+    case 'tasks':
+      return <IconListTodo size={size} />
+    case 'search':
+      return <IconSearch size={size} />
+    case 'settings':
+      return <IconSettings size={size} />
+  }
+}
+
+/** Reopen the most recently closed side-panel tab. Browsers keep
+ *  Ctrl+Shift+T for themselves. */
+export const REOPEN_TAB_COMBO = 'mod+alt+t'
+
+/** Pages that are always present and always pinned (no close, no unpin). */
+export const FIXED_PAGES: ReadonlySet<SidePanelPage> = new Set<SidePanelPage>(['overview'])
+
+/** The `+` menu's page groups, in order (separators between groups). */
+export const ADD_MENU_GROUPS: ReadonlyArray<readonly SidePanelPage[]> = [
+  ['overview', 'git', 'files', 'tasks'],
+  ['search', 'side-chat'],
+  ['settings'],
+]

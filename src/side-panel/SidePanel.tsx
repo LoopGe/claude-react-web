@@ -1,12 +1,14 @@
 // The right-hand activity panel for the shown session (wide viewports).
-// Layout: an activity rail (always visible) + the panel itself (tab strip +
-// active body). Tabs come from the per-session resource pane store: side-panel
-// pages (`crw-resource://page/<kind>`) and resource tabs (file / diff / task /
-// subagent / upload …) share one strip, one identity rule and one persistence
-// key. Decision record: .agents/notes/implemented/architecture/
-// 2026-12-07-single-session-group-with-side-panel.md.
+// One tab strip on top: pinned tabs (icon-only) on the left, ordinary tabs,
+// then `+`, which opens every page and the recently closed tabs. There is no
+// activity rail; the show/hide toggle sits at the right end of the app header
+// (SidePanelToggle). Tabs come from the per-session resource pane store:
+// side-panel pages (`crw-resource://page/<kind>`) and resource tabs (file /
+// diff / task / subagent / upload …) share one strip, one identity rule and
+// one persistence key. Decision record: .agents/notes/implemented/
+// architecture/2026-12-07-single-session-group-with-side-panel.md.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type { SessionInfo } from '../types'
 import { pageResource, parseFileResource, parsePageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
 import { useResourcePaneStore } from '../resources/context'
@@ -16,40 +18,24 @@ import { api } from '../hooks/useApi'
 import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { formatError } from '../utils/format-error'
 import { resourceTabLabels } from '../resources/tab-labels'
-import type { ResourceTab } from '../resources/tab-store'
-import { IconDownload, IconFolder, IconGitBranch, IconLayers, IconListTodo, IconMessageCircle, IconSearch, IconSettings, IconSidebar, IconTerminal, IconX } from '../components/icons/ToolIcons'
+import type { ClosedTab, ResourceTab } from '../resources/tab-store'
+import { IconDownload, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconTerminal, IconX } from '../components/icons/ToolIcons'
+import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { OverviewPage } from './OverviewPage'
 import { FilesPage } from './FilesPage'
 import { isChatOwnedPage, registerPageSlot, setShownDockPage, type ChatOwnedPage } from './page-slots'
-import { runningItems } from './overview-data'
-import { useSessionField } from '../session-store/selectors'
 import { useExitPresence } from '../hooks/useExitPresence'
+import { ADD_MENU_GROUPS, FIXED_PAGES, PAGE_LABELS, REOPEN_TAB_COMBO, pageIcon } from './pages'
+import { RunningBadge } from './RunningBadge'
+import { useRunningCount } from './useRunningCount'
+import { formatCombo } from '../utils/format-combo'
 
 /** Matches the CSS exit animation (--motion-duration-base). */
 const SIDE_PANEL_EXIT_MS = 180
 import { SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH } from './useSidePanelLayout'
 
-const PAGE_LABELS: Record<SidePanelPage, string> = {
-  overview: 'Overview',
-  git: 'Git',
-  files: 'Files',
-  'side-chat': 'Side chat',
-  tasks: 'Tasks',
-  search: 'Search',
-  settings: 'Settings',
-}
-/** Pages that always keep a tab (no close button). */
-const PINNED_PAGES: ReadonlySet<SidePanelPage> = new Set<SidePanelPage>(['overview'])
-
-const RAIL: Array<{ page: SidePanelPage; label: string; icon: React.ReactNode }> = [
-  { page: 'overview', label: 'Overview', icon: <IconLayers size={18} /> },
-  { page: 'git', label: 'Git', icon: <IconGitBranch size={18} /> },
-  { page: 'files', label: 'Files', icon: <IconFolder size={18} /> },
-  { page: 'side-chat', label: 'Side chat', icon: <IconMessageCircle size={18} /> },
-  { page: 'tasks', label: 'Tasks', icon: <IconListTodo size={18} /> },
-  { page: 'search', label: 'Search', icon: <IconSearch size={18} /> },
-  { page: 'settings', label: 'Settings', icon: <IconSettings size={18} /> },
-]
+/** How many recently closed tabs the `+` menu lists. */
+const ADD_MENU_CLOSED = 5
 
 export interface SidePanelProps {
   session: SessionInfo | null
@@ -87,78 +73,21 @@ export function SidePanel(props: SidePanelProps) {
     store.setExpanded(sessionId, false)
   }, [sessionId, expanded, onOpenChange, store])
 
-  // Every session's panel starts from the overview page.
-  const hasOverview = state?.tabs.some((tab) => parsePageResource(tab.address) === 'overview') ?? true
+  // Every session's panel keeps a pinned overview page (older layouts stored
+  // it unpinned; ensureLeading pins it in place).
+  const overviewPinned =
+    state?.tabs.some((tab) => tab.pinned && parsePageResource(tab.address) === 'overview') ?? true
   useEffect(() => {
-    if (!sessionId || hasOverview) return
+    if (!sessionId || overviewPinned) return
     store.ensureLeading(sessionId, pageResource('overview'))
-  }, [sessionId, hasOverview, store])
-
-  const activePage = (() => {
-    if (!state) return null
-    const active = state.tabs.find((tab) => tab.id === state.activeTabId)
-    return active ? parsePageResource(active.address) : null
-  })()
+  }, [sessionId, overviewPinned, store])
 
   // Close plays a short exit (slide + fade) before the panel hides; the aside
   // itself never unmounts (the terminal pane's slot lives in it).
   const presence = useExitPresence(open, SIDE_PANEL_EXIT_MS)
 
-  const onRail = (page: SidePanelPage) => {
-    if (!sessionId) return
-    if (open && activePage === page) {
-      onOpenChange(false)
-      return
-    }
-    store.open(sessionId, pageResource(page))
-    onOpenChange(true)
-  }
-
   return (
     <>
-      <nav className="side-rail" aria-label="Side panel">
-        {RAIL.map((item) => {
-          const on = open && activePage === item.page
-          const badge = item.page === 'tasks' && sessionId ? <RunningBadge sessionId={sessionId} /> : null
-          return (
-            <button
-              key={item.page}
-              type="button"
-              className={`side-rail-btn${on ? ' on' : ''}`}
-              aria-label={item.label}
-              aria-pressed={on}
-              title={item.label}
-              disabled={!sessionId}
-              onClick={() => onRail(item.page)}
-            >
-              {item.icon}
-              {badge}
-            </button>
-          )
-        })}
-        <div className="side-rail-spacer" />
-        <button
-          type="button"
-          className={`side-rail-btn${props.terminalOpen ? ' on' : ''}`}
-          aria-label={props.terminalOpen ? 'Hide terminal' : 'Show terminal'}
-          aria-pressed={props.terminalOpen}
-          title={`${props.terminalOpen ? 'Hide' : 'Show'} terminal (Ctrl+\`)`}
-          disabled={!sessionId}
-          onClick={props.onToggleTerminal}
-        >
-          <IconTerminal size={18} />
-        </button>
-        <button
-          type="button"
-          className={`side-rail-btn${open ? ' on' : ''}`}
-          aria-label={open ? 'Hide side panel' : 'Show side panel'}
-          aria-pressed={open}
-          title={open ? 'Hide side panel' : 'Show side panel'}
-          onClick={() => onOpenChange(!open)}
-        >
-          <IconSidebar size={18} />
-        </button>
-      </nav>
       {session && state && (
         // Kept mounted while hidden so the terminal pane's slot — and the
         // xterm the Chat portals into it — survives hiding the panel.
@@ -191,7 +120,10 @@ export function SidePanel(props: SidePanelProps) {
               session={session}
               tabs={state.tabs}
               activeTabId={state.activeTabId}
+              closed={state.closed}
               shown={presence.shouldRender}
+              terminalOpen={props.terminalOpen}
+              onToggleTerminal={props.onToggleTerminal}
             />
           </div>
           <div
@@ -219,31 +151,50 @@ function tabLabel(tab: ResourceTab, fallback: string): string {
   return page ? PAGE_LABELS[page] : fallback
 }
 
+/** Label + icon for a recently closed entry (a page or a resource). */
+function closedEntryView(entry: ClosedTab, label: string): { label: string; icon: React.ReactNode } {
+  const page = parsePageResource(entry.address)
+  if (page) return { label: PAGE_LABELS[page], icon: pageIcon(page) }
+  return { label, icon: <TabGlyph address={entry.address} /> }
+}
+
+type MenuState =
+  | { kind: 'add'; x: number; y: number }
+  | { kind: 'tab'; tabId: string; x: number; y: number }
+
 function SidePanelTabs({
   session,
   tabs,
   activeTabId,
+  closed,
   shown,
+  terminalOpen,
+  onToggleTerminal,
 }: {
   session: SessionInfo
   tabs: ResourceTab[]
   activeTabId: string | null
+  closed: ClosedTab[]
   /** The panel is on screen (false while hidden or after its exit). */
   shown: boolean
+  terminalOpen: boolean
+  onToggleTerminal: () => void
 }) {
+  const [menu, setMenu] = useState<MenuState | null>(null)
+  const addRef = useRef<HTMLButtonElement>(null)
+  const runningCount = useRunningCount(session.id)
   const store = useResourcePaneStore()
-  const tablistRef = useRef<HTMLDivElement>(null)
   const baseId = useId()
   const panelId = `${baseId}-panel`
   const tabIdOf = (id: string) => `${baseId}-tab-${id}`
   const active = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0]
   const labels = resourceTabLabels(tabs)
 
+  // Tab ids are unique app-wide, so a document lookup finds the chip (and
+  // keeps this callable from the menu builders that run during render).
   const focusChip = (tabId: string) =>
     requestAnimationFrame(() => {
-      tablistRef.current
-        ?.querySelector<HTMLElement>(`[data-side-tab="${CSS.escape(tabId)}"]`)
-        ?.focus()
+      document.querySelector<HTMLElement>(`[data-side-tab="${CSS.escape(tabId)}"]`)?.focus()
     })
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
@@ -280,6 +231,91 @@ function SidePanelTabs({
     return out
   }, [tabs])
 
+  const openPage = (p: SidePanelPage) => {
+    store.open(session.id, pageResource(p))
+  }
+
+  const reopen = (index: number) => {
+    const result = store.reopenClosed(session.id, index)
+    if (result.status !== 'none') focusChip(result.tabId)
+  }
+
+  const closedLabels = resourceTabLabels(closed.map((entry, i) => ({ id: `closed-${i}`, ...entry })))
+
+  /** The `+` menu: every page (grouped), the terminal pane, recently closed. */
+  const addMenuItems = (): ContextMenuItem[] => {
+    const items: ContextMenuItem[] = []
+    for (const group of ADD_MENU_GROUPS) {
+      if (items.length > 0) items.push({ label: '' })
+      for (const p of group) {
+        items.push({
+          label: PAGE_LABELS[p],
+          icon: pageIcon(p),
+          description: p === 'tasks' && runningCount > 0 ? `${runningCount} running` : undefined,
+          onClick: () => openPage(p),
+        })
+      }
+      // The terminal is still the lower pane (not a tab); it sits with the
+      // tools until it becomes a page of its own.
+      if (group.includes('search')) {
+        items.push({
+          label: terminalOpen ? 'Hide terminal' : 'Terminal',
+          icon: <IconTerminal size={14} />,
+          onClick: onToggleTerminal,
+        })
+      }
+    }
+    const recent = closed.slice(0, ADD_MENU_CLOSED)
+    if (recent.length > 0) {
+      items.push({ label: '' })
+      items.push({ label: 'Recently closed', disabled: true })
+      recent.forEach((entry, i) => {
+        const view = closedEntryView(entry, closedLabels[i])
+        items.push({ label: view.label, icon: view.icon, onClick: () => reopen(i) })
+      })
+    }
+    return items
+  }
+
+  /** Right-click menu of one tab: pin / unpin, close, reopen closed. */
+  const tabMenuItems = (tabId: string): ContextMenuItem[] => {
+    const tab = tabs.find((t) => t.id === tabId)
+    if (!tab) return []
+    const tabPage = parsePageResource(tab.address)
+    const fixed = tabPage !== null && FIXED_PAGES.has(tabPage)
+    const items: ContextMenuItem[] = []
+    if (!fixed) {
+      items.push(
+        tab.pinned
+          ? { label: 'Unpin tab', icon: <IconPinOff size={14} />, onClick: () => store.setPinned(session.id, tab.id, false) }
+          : { label: 'Pin tab', icon: <IconPin size={14} />, onClick: () => store.setPinned(session.id, tab.id, true) },
+      )
+    }
+    if (!tab.pinned) {
+      items.push({ label: 'Close tab', icon: <IconX size={14} />, onClick: () => closeTab(tab.id) })
+    }
+    if (closed.length > 0) {
+      if (items.length > 0) items.push({ label: '' })
+      items.push({
+        label: `Reopen closed tab (${formatCombo(REOPEN_TAB_COMBO)})`,
+        icon: <IconRotateCcw size={14} />,
+        onClick: () => reopen(0),
+      })
+    }
+    return items
+  }
+
+  const openAddMenu = () => {
+    const rect = addRef.current?.getBoundingClientRect()
+    if (!rect) return
+    setMenu((current) => (current?.kind === 'add' ? null : { kind: 'add', x: rect.left, y: rect.bottom + 4 }))
+  }
+
+  const onTabContextMenu = (event: ReactMouseEvent, tabId: string) => {
+    event.preventDefault()
+    setMenu({ kind: 'tab', tabId, x: event.clientX, y: event.clientY })
+  }
+
   if (!active) return null
   const page = parsePageResource(active.address)
   const navigation = store.getNavigation(active.id)
@@ -292,30 +328,38 @@ function SidePanelTabs({
   return (
     <>
       <div className="side-tabs-row">
-      <div className="side-tabs" role="tablist" aria-label="Side panel tabs" ref={tablistRef} onKeyDown={onKeyDown}>
+      <div className="side-tabs" role="tablist" aria-label="Side panel tabs" onKeyDown={onKeyDown}>
         {tabs.map((tab, index) => {
           const selected = tab.id === active.id
           const tabPage = parsePageResource(tab.address)
-          const closable = !(tabPage && PINNED_PAGES.has(tabPage))
+          const pinned = Boolean(tab.pinned)
           const label = tabLabel(tab, labels[index])
+          const glyph = tabPage ? pageIcon(tabPage) : <TabGlyph address={tab.address} />
           return (
-            <div key={tab.id} role="presentation" className={`side-tab${selected ? ' on' : ''}`}>
+            <div
+              key={tab.id}
+              role="presentation"
+              className={`side-tab${selected ? ' on' : ''}${pinned ? ' pinned' : ''}`}
+              onContextMenu={(event) => onTabContextMenu(event, tab.id)}
+            >
               <button
                 type="button"
                 role="tab"
                 id={tabIdOf(tab.id)}
                 aria-controls={panelId}
                 aria-selected={selected}
+                aria-label={pinned ? label : undefined}
                 tabIndex={selected ? 0 : -1}
                 data-side-tab={tab.id}
                 className="side-tab-label"
                 title={tabPage ? label : resourceDescription(tab.address)}
                 onClick={() => store.focus(session.id, tab.id)}
               >
-                {!tabPage && <TabGlyph address={tab.address} />}
-                <span className="side-tab-text">{label}</span>
+                {glyph}
+                {!pinned && <span className="side-tab-text">{label}</span>}
+                {tabPage === 'tasks' && <RunningBadge sessionId={session.id} className="side-tab-badge" />}
               </button>
-              {closable && (
+              {!pinned && (
                 <button
                   type="button"
                   className="side-tab-close"
@@ -329,6 +373,29 @@ function SidePanelTabs({
           )
         })}
       </div>
+        <button
+          type="button"
+          ref={addRef}
+          className={`side-tab-add${menu?.kind === 'add' ? ' on' : ''}`}
+          aria-label="New tab"
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === 'add'}
+          title="New tab"
+          onClick={openAddMenu}
+        >
+          <IconPlus size={14} />
+        </button>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menu.kind === 'add' ? addMenuItems() : tabMenuItems(menu.tabId)}
+          onClose={() => setMenu(null)}
+          triggerRef={menu.kind === 'add' ? addRef : undefined}
+          autoFocus={menu.kind === 'add'}
+          nonPrimary={menu.kind === 'add' ? 'close' : 'ignore'}
+        />
+      )}
       {(upload || browserPath) && (
         <div className="side-tab-actions">
           {browserPath && <BrowserAction path={browserPath} />}
@@ -397,20 +464,6 @@ function BrowserAction({ path }: { path: string }) {
 function PageSlot({ page, hidden }: { page: ChatOwnedPage; hidden: boolean }) {
   const ref = useCallback((el: HTMLDivElement | null) => registerPageSlot(page, el), [page])
   return <div className="side-page-slot" data-side-page={page} hidden={hidden} ref={ref} />
-}
-
-/** In-flight task / subagent count on the Tasks rail button. Its own
- *  component so task churn re-renders the badge, not the whole panel. */
-function RunningBadge({ sessionId }: { sessionId: string }) {
-  const tasks = useSessionField(sessionId, 'tasks')
-  const subagents = useSessionField(sessionId, 'activeSubagents')
-  const count = useMemo(() => runningItems(tasks, subagents).length, [tasks, subagents])
-  if (count === 0) return null
-  return (
-    <span className="side-rail-badge" aria-label={`${count} running`}>
-      {count > 9 ? '9+' : count}
-    </span>
-  )
 }
 
 /** Mount point for the shown session's terminal (portaled by its Chat). */
