@@ -31,6 +31,13 @@ const imageBlock = { type: 'image', attachment: { id: 'sha256:' + 'a'.repeat(64)
 const fileBlock = { type: 'file', attachment: { id: 'u1', name: 'a.txt', size: 1 } }
 
 describe('QueuedMessages', () => {
+  it('attaches the project overlay scrollbar to the capped list', () => {
+    const { container } = render(<QueuedMessages items={[queuedItem('q1', 'first')]} />)
+    const list = container.querySelector('.queued-messages') as HTMLElement
+    expect(list.hasAttribute('data-os-native-hidden')).toBe(true)
+    expect(list.parentElement?.querySelector('.os-track-vertical')).not.toBeNull()
+  })
+
   it('renders nothing when empty', () => {
     const { container } = render(<QueuedMessages items={[]} />)
     expect(container.firstChild).toBeNull()

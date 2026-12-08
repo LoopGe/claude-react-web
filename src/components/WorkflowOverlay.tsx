@@ -19,6 +19,7 @@
 //   the user selects (defaulting to the Workflow's own direct children).
 
 import { memo, useMemo, useState } from 'react'
+import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { MessageList } from './MessageList'
 import { TranscriptDrawerShell } from './TranscriptDrawerShell'
 import { ElapsedTimer } from './ElapsedTimer'
@@ -71,6 +72,7 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
   questionAnswers,
 }: Props) {
   const t = useT('transcript')
+  const setPhaseTreeOs = useOverlayScrollbar({ autoHide: 'leave' })
   // Focused child: null = show the Workflow's direct children (phase tree
   // level). A child's toolUseId = drill into THAT child's inner conversation.
   const [focusedChild, setFocusedChild] = useState<string | null>(null)
@@ -190,7 +192,7 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
     >
       <div className="workflow-overlay-body">
         {/* Left column: phase tree. */}
-        <aside className="workflow-phase-tree">
+        <aside className="workflow-phase-tree" ref={setPhaseTreeOs}>
           {phaseGroups.length === 0 ? (
             <div className="workflow-phase-empty">{t('workflow.noPhases')}</div>
           ) : (

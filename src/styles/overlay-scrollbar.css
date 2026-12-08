@@ -180,11 +180,16 @@
    `.diff-line` rows (`white-space: pre` + `min-width: max-content`), so wide
    lines routinely overflow; the scroller moved onto `.tool-card-body`
    (utilities.css) when the diff moved into the ToolCard chrome and this
-   list didn't follow. */
+   list didn't follow. `.quote-chip-popover` is a passive HoverPopover
+   (pointer-events: none): a thumb could never be hovered or dragged, and the
+   full quote is already in the transcript. `.settings-raw-pre` always rides
+   the `.tool-input` class, but is named here so the scrollbar-coverage guard
+   sees the scroller as handled without source-level class co-occurrence. */
 .os-hidden,
 .md pre,
 .md table,
 .tool-input,
+.settings-raw-pre,
 .thinking-body,
 .bash-tool-full,
 .tool-card-diff .tool-card-body,
@@ -192,6 +197,7 @@
 .monitor-event-pre,
 .perm-raw,
 .question-option-preview,
+.quote-chip-popover,
 .todo-panel .animated-collapse,
 .monitor-bar .animated-collapse {
   scrollbar-width: none;
@@ -200,6 +206,7 @@
 .md pre::-webkit-scrollbar,
 .md table::-webkit-scrollbar,
 .tool-input::-webkit-scrollbar,
+.settings-raw-pre::-webkit-scrollbar,
 .thinking-body::-webkit-scrollbar,
 .bash-tool-full::-webkit-scrollbar,
 .tool-card-diff .tool-card-body::-webkit-scrollbar,
@@ -207,6 +214,7 @@
 .monitor-event-pre::-webkit-scrollbar,
 .perm-raw::-webkit-scrollbar,
 .question-option-preview::-webkit-scrollbar,
+.quote-chip-popover::-webkit-scrollbar,
 .todo-panel .animated-collapse::-webkit-scrollbar,
 .monitor-bar .animated-collapse::-webkit-scrollbar {
   width: 0;

@@ -1256,6 +1256,11 @@ button.chat-empty-env-chip:hover {
   flex: 1;
   display: flex;
   flex-direction: column;
+  /* QueuedMessages and the editor each attach an overlay controller whose
+     track is appended HERE. Both promote a static parent, and the queued list
+     unmounting would restore this to static under the still-live editor
+     controller. Declaring the context up front keeps either detach harmless. */
+  position: relative;
   /* Deliberately NO `gap`. The rows live in an AnimatedCollapse wrapper whose
      box still exists — at height 0 — for the length of the exit tween, and a
      flex `gap` is paid on a 0-height item. That added 6px the instant a fold

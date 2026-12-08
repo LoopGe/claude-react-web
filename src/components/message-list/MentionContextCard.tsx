@@ -1,9 +1,12 @@
+import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
+
 /** Provenance card for a user message that carried mention context. The
  *  injected `[mention-context …]` prefix is shown here — collapsed, never as
  *  prose — so the bubble reads as what the human typed (spec §7.1). The
  *  summary counts payload references and action directives separately: a
  *  message may have either, both, or only actions. */
 export function MentionContextCard({ context }: { context: string }) {
+  const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
   const header = /^\[mention-context[^\]]*refs=(\d+)[^\]]*kept=(\d+)[^\]]*bytes=(\d+)(?:\s+actions=(\d+))?/.exec(context)
   const refs = header ? Number(header[1]) : null
   const actions = header?.[4] ? Number(header[4]) : 0
@@ -17,7 +20,7 @@ export function MentionContextCard({ context }: { context: string }) {
   return (
     <details className="mention-context-card" data-text-interaction-exclude="">
       <summary className="mention-context-card-summary">{summary}</summary>
-      <pre className="mention-context-card-body">{context}</pre>
+      <pre className="mention-context-card-body" ref={setBodyOs}>{context}</pre>
     </details>
   )
 }

@@ -33,6 +33,15 @@ afterEach(() => {
   __resetForTests()
 })
 
+describe('WorkflowOverlay phase tree', () => {
+  it('uses the project overlay scrollbar, not the native one', () => {
+    const { container } = render(<WorkflowOverlay record={record()} items={[]} onClose={vi.fn()} />)
+    const tree = container.querySelector('.workflow-phase-tree') as HTMLElement
+    expect(tree.hasAttribute('data-os-native-hidden')).toBe(true)
+    expect(tree.parentElement?.querySelector('.os-track-vertical')).not.toBeNull()
+  })
+})
+
 describe('WorkflowOverlay escape stack', () => {
   it('passes a workflow-specific emptyStateContent, never the new-chat default', () => {
     // MessageList's default empty state ("Start a conversation") is for a

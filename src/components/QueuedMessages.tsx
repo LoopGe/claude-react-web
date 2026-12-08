@@ -11,6 +11,7 @@ import { memo } from 'react'
 import type { TranscriptItem } from '../session-store/types'
 import type { SdkMessage } from '../types'
 import { useT } from '../i18n/useT'
+import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { IconClock, IconImage, IconPaperclip } from './icons/ToolIcons'
 
 /** Raw text preview + attachment counts for a queued prompt. Deliberately NO
@@ -34,10 +35,12 @@ export function queuedPreviewOf(msg: SdkMessage): { text: string; images: number
 
 export const QueuedMessages = memo(function QueuedMessages({ items }: { items: TranscriptItem[] }) {
   const t = useT('chat')
+  const setListOs = useOverlayScrollbar({ autoHide: 'leave' })
   if (items.length === 0) return null
   return (
     <div
       className="queued-messages"
+      ref={setListOs}
       role="status"
       aria-label={t.plural('queued.count', items.length)}
     >
