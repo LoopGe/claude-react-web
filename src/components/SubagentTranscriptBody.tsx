@@ -18,6 +18,7 @@ import { useSubagentSyntheticRows } from './message-list/useSubagentSyntheticRow
 import { useTaskResult } from '../hooks/useTaskResult'
 import { TaskResultView, type TaskResultState } from './TaskResultView'
 import { canonicalResultText, hasRicherCanonicalResult as hasRicherResult } from '../utils/task-result'
+import { useT } from '../i18n/useT'
 
 function taskAsSubagent(task: TaskRecordUi, resultPreview = task.result): ActiveSubagent | undefined {
   if (!task.toolUseId) return undefined
@@ -72,6 +73,7 @@ export function SubagentTranscriptBody({
   /** 'dialog' keeps the historical fixed-height body; 'fill' fills its host. */
   variant?: 'dialog' | 'fill'
 }) {
+  const t = useT('transcript')
   const { replayReady, error } = useSubagentTranscriptStore(sessionId, agentId)
   const storeId = subagentStoreId(sessionId, agentId)
   const items = useSessionField(storeId, 'items')
@@ -199,7 +201,7 @@ export function SubagentTranscriptBody({
           />
         )}
         {error && items.length === 0 ? (
-          <div className="subagent-transcript-error">Failed to load transcript: {error}</div>
+          <div className="subagent-transcript-error">{t('subagent.loadFailed', { error })}</div>
         ) : (
           <MessageList
             items={displayItems}
@@ -217,12 +219,8 @@ export function SubagentTranscriptBody({
             questionAnswers={questionAnswers}
             emptyStateContent={
               <div className="chat-messages-empty-side">
-                <div className="chat-messages-empty-title">
-                  No transcript on disk for this subagent.
-                </div>
-                <div className="chat-messages-empty-hint">
-                  Background subagents write their transcript when they run — nothing was recorded.
-                </div>
+                <div className="chat-messages-empty-title">{t('subagent.noTranscript')}</div>
+                <div className="chat-messages-empty-hint">{t('subagent.noTranscriptHint')}</div>
               </div>
             }
           />

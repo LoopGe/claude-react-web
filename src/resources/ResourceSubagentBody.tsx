@@ -13,6 +13,7 @@ import { SubagentTranscriptBody } from '../components/SubagentTranscriptBody'
 import { useOptionalOpenResource } from './context'
 import { useSubagentTaskResult } from '../hooks/useSubagentTaskResult'
 import { TaskResultView } from '../components/TaskResultView'
+import { useT } from '../i18n/useT'
 
 export function ResourceSubagentBody({
   address,
@@ -23,8 +24,9 @@ export function ResourceSubagentBody({
    *  against it (tool-row open buttons / Markdown links). */
   cwd?: string
 }) {
+  const t = useT('transcript')
   const parsed = useMemo(() => parseSubagentResource(address), [address])
-  if (!parsed) return <div className="hint">Nothing can open this address.</div>
+  if (!parsed) return <div className="hint">{t('subagent.invalidAddress')}</div>
   return <AgentBody sessionId={parsed.sessionId} toolUseId={parsed.toolUseId} cwd={cwd} />
 }
 
@@ -37,6 +39,7 @@ function AgentBody({
   toolUseId: string
   cwd?: string
 }) {
+  const t = useT('transcript')
   const index = useSessionField(sessionId, 'subagentIndex')
   const ready = useSessionField(sessionId, 'replayReady')
   const openResource = useOptionalOpenResource()
@@ -45,7 +48,7 @@ function AgentBody({
   if (!current) {
     return (
       <div className="hint">
-        {ready ? 'Subagent not found (history may have been compacted).' : 'Loading subagent…'}
+        {ready ? t('subagent.notFound') : t('subagent.loading')}
       </div>
     )
   }
@@ -64,7 +67,9 @@ function AgentBody({
         </span>
         <span className="resource-agent-meta">
           {current.status}
-          {current.toolCount > 0 ? ` · ${current.toolCount} tools` : ''}
+          {current.toolCount > 0
+            ? ` · ${current.toolCount} ${t.plural('subagent.tool', current.toolCount)}`
+            : ''}
         </span>
         {current.startedAt != null && (
           <span className="resource-agent-elapsed">
@@ -82,7 +87,7 @@ function AgentBody({
             className="btn"
             onClick={() => openResource(sessionId, taskResource(sessionId, taskId))}
           >
-            Open task
+            {t('subagent.openTask')}
           </button>
         )}
       </header>

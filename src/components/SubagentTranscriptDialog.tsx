@@ -8,6 +8,7 @@
 import { SubagentTranscriptBody } from './SubagentTranscriptBody'
 import { Overlay } from './Overlay'
 import { IconX } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 export const SubagentTranscriptDialog = function SubagentTranscriptDialog({
   sessionId,
@@ -26,12 +27,13 @@ export const SubagentTranscriptDialog = function SubagentTranscriptDialog({
   cwd?: string
   onClose: () => void
 }) {
+  const t = useT('transcript')
   return (
     <Overlay
       variant="modal"
       open={visible}
       onClose={onClose}
-      ariaLabel={`Subagent transcript: ${label}`}
+      ariaLabel={t('subagent.transcriptAria', { label })}
       // ~860px: tool cards need more width than the old 620px text renderer.
       cardStyle={{ maxWidth: 860, maxHeight: '80vh' }}
       // Portal to body: opened from inside the TasksPanel overlay (an
@@ -43,9 +45,9 @@ export const SubagentTranscriptDialog = function SubagentTranscriptDialog({
           <span className="subagent-transcript-title" title={agentId}>
             {label || agentId}
           </span>
-          <span className="subagent-transcript-sub">disk transcript</span>
+          <span className="subagent-transcript-sub">{t('subagent.diskTranscript')}</span>
           <span className="subagent-transcript-spacer" />
-          <button type="button" className="subagent-transcript-close" onClick={onClose} aria-label="Close">
+          <button type="button" className="subagent-transcript-close" onClick={onClose} aria-label={t('action.close')}>
             <IconX size={14} />
           </button>
         </header>

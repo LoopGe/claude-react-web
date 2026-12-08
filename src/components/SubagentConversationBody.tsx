@@ -15,6 +15,7 @@ import type {
   TranscriptItem,
 } from '../session-store/types'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
+import { useT } from '../i18n/useT'
 
 export function SubagentConversationBody({
   sessionId,
@@ -45,6 +46,7 @@ export function SubagentConversationBody({
   /** Gates the empty state until the main history replay lands. */
   replayReady?: boolean
 }) {
+  const t = useT('transcript')
   return (
     // Same-session MCP Apps context: a subagent can call the session's mcp
     // tools too, and its transcript renders through the same ToolUseBlock.
@@ -74,13 +76,10 @@ export function SubagentConversationBody({
               {current.status === 'running' ||
               current.status === 'background' ||
               current.status === 'pending'
-                ? 'This subagent is working'
-                : 'No subagent output'}
+                ? t('subagent.working')
+                : t('subagent.noOutput')}
             </div>
-            <div className="chat-messages-empty-hint">
-              Subagents run autonomously — you can follow its progress here, but can't send messages to
-              it.
-            </div>
+            <div className="chat-messages-empty-hint">{t('subagent.autonomousHint')}</div>
           </div>
         }
       />

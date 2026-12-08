@@ -1,5 +1,5 @@
 {
-  "total": 445,
+  "total": 391,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -38,7 +38,6 @@
     "components/markdown-components.tsx": 3,
     "components/message-list/FoldableBody.tsx": 2,
     "components/message-list/MessageView.tsx": 2,
-    "components/message-list/SubagentSwarm.tsx": 8,
     "components/message-list/tool-grouping.ts": 1,
     "components/message-list/ToolGroupCard.tsx": 1,
     "components/message-list/TurnChangesCard.tsx": 7,
@@ -58,11 +57,6 @@
     "components/SetupWebImport.tsx": 1,
     "components/Skeleton.tsx": 1,
     "components/StructuredPanel.tsx": 32,
-    "components/SubagentCard.tsx": 15,
-    "components/SubagentConversationBody.tsx": 3,
-    "components/SubagentOverlay.tsx": 17,
-    "components/SubagentTranscriptBody.tsx": 3,
-    "components/SubagentTranscriptDialog.tsx": 3,
     "components/terminal/TerminalOverlay.tsx": 14,
     "components/ToastHost.tsx": 4,
     "components/TodoChecklist.tsx": 7,
@@ -84,7 +78,6 @@
     "resources/ResourceModal.tsx": 10,
     "resources/ResourcePreviewButton.tsx": 4,
     "resources/ResourceSnapshotDiffBody.tsx": 8,
-    "resources/ResourceSubagentBody.tsx": 5,
     "session-sync/useSessionStreamError.ts": 1,
     "setup-required.ts": 1
   }

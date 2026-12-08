@@ -23,6 +23,7 @@ import type { QuestionAnswerEntry } from '../utils/question-answers'
 import { cx } from '../utils/cx'
 import { useSubagentTaskResult } from '../hooks/useSubagentTaskResult'
 import { TaskResultView } from './TaskResultView'
+import { useT } from '../i18n/useT'
 
 interface Props {
   /** Stack of toolUseIds: stack[0] is the outermost subagent the user
@@ -91,6 +92,7 @@ export const SubagentOverlay = memo(function SubagentOverlay({
   cwd,
   visible = true,
 }: Props) {
+  const t = useT('transcript')
   const currentId = stack[stack.length - 1]
   const current = currentId ? index.get(currentId) : undefined
   const openResource = useOptionalOpenResource()
@@ -123,23 +125,23 @@ export const SubagentOverlay = memo(function SubagentOverlay({
 
   const statusText =
     current.status === 'running'
-      ? 'running'
+      ? t('subagent.status.running')
       : current.status === 'background'
-        ? 'background'
+        ? t('subagent.status.background')
         : current.status === 'pending'
-          ? 'pending'
+          ? t('subagent.status.pending')
           : current.status === 'dismissed'
-            ? 'dismissed'
+            ? t('subagent.status.dismissed')
             : current.status === 'done'
-              ? 'done'
+              ? t('subagent.status.done')
               : current.status === 'rejected'
-                ? 'rejected'
-                : 'interrupted'
+                ? t('subagent.status.rejected')
+                : t('subagent.status.interrupted')
 
   return (
     <TranscriptDrawerShell
       variant="subagent"
-      ariaLabel="Subagent details"
+      ariaLabel={t('subagent.detailsAria')}
       isExiting={isExiting}
       visible={visible}
       onClose={onClose}
@@ -151,7 +153,7 @@ export const SubagentOverlay = memo(function SubagentOverlay({
       header={
         <div className="subagent-overlay-header">
           <HoverHint
-            label={stack.length > 1 ? 'Back to outer subagent' : 'Back to conversation'}
+            label={stack.length > 1 ? t('subagent.backOuter') : t('subagent.backConversation')}
             side="top"
           >
             <button
@@ -159,7 +161,7 @@ export const SubagentOverlay = memo(function SubagentOverlay({
               className="subagent-overlay-back"
               onClick={stack.length > 1 ? onPop : onClose}
               disabled={isExiting}
-              aria-label="Back"
+              aria-label={t('dialog.back')}
             >
               <IconArrowLeft size={14} />
             </button>
@@ -169,7 +171,7 @@ export const SubagentOverlay = memo(function SubagentOverlay({
               <span className="subagent-overlay-breadcrumb truncate">
                 {stack.slice(0, -1).map((id) => {
                   const r = index.get(id)
-                  return (r?.label ?? 'subagent') + ' › '
+                  return (r?.label ?? t('subagent.breadcrumbFallback')) + ' › '
                 })}
               </span>
             )}
@@ -193,7 +195,7 @@ export const SubagentOverlay = memo(function SubagentOverlay({
               )}
           </div>
           {openResource && (
-          <HoverHint label="Open in resource preview" side="top">
+          <HoverHint label={t('subagent.openResource')} side="top">
           <button
             type="button"
             className="subagent-overlay-open"
@@ -202,7 +204,7 @@ export const SubagentOverlay = memo(function SubagentOverlay({
               onClose()
             }}
             disabled={isExiting}
-            aria-label="Open in resource preview"
+            aria-label={t('subagent.openResource')}
           >
             <IconEye size={14} />
           </button>
@@ -215,8 +217,8 @@ export const SubagentOverlay = memo(function SubagentOverlay({
                 current.status === 'background' ||
                 current.status === 'pending') &&
               onDismiss
-                ? 'Dismiss and close'
-                : 'Close (Esc)'
+                ? t('subagent.dismissClose')
+                : t('subagent.closeEsc')
             }
             side="top"
           >
@@ -237,8 +239,8 @@ export const SubagentOverlay = memo(function SubagentOverlay({
                   current.status === 'background' ||
                   current.status === 'pending') &&
                 onDismiss
-                  ? 'Dismiss and close'
-                  : 'Close'
+                  ? t('subagent.dismissClose')
+                  : t('action.close')
               }
             >
               <IconX size={14} />

@@ -13,6 +13,7 @@ import { BackgroundToolButton } from './ToolCard'
 import { GridClipEnter } from './GridClipEnter'
 import type { SubagentChildCall } from '../session-store/types'
 import { IconCheck, IconAlertTriangle, IconChevronRight } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 interface Props {
   toolUseId: string
@@ -22,6 +23,7 @@ interface Props {
 }
 
 export const SubagentCard = memo(function SubagentCard({ toolUseId, fallbackLabel }: Props) {
+  const t = useT('transcript')
   const ctx = useSubagentContext()
   // Session-level per-tool background action (same context the Bash card
   // reads). Only used for synchronous subagents.
@@ -30,7 +32,7 @@ export const SubagentCard = memo(function SubagentCard({ toolUseId, fallbackLabe
   // back to a minimal inline display rather than crashing.
   const record = ctx?.index.get(toolUseId)
   const status = record?.status ?? 'running'
-  const label = record?.label ?? fallbackLabel ?? 'Subagent'
+  const label = record?.label ?? fallbackLabel ?? t('subagent.fallbackLabel')
   const startedAt = record?.startedAt
   const endedAt = record?.endedAt
   const isAsync = record?.isAsync
@@ -81,25 +83,23 @@ export const SubagentCard = memo(function SubagentCard({ toolUseId, fallbackLabe
           className="subagent-card-details"
           onClick={handleOpen}
           disabled={!ctx}
-          title={ctx ? `Open subagent details — ${label}` : 'Subagent details unavailable'}
+          title={ctx ? t('subagent.openDetails', { label }) : t('subagent.detailsUnavailable')}
         >
-          <span className="subagent-card-status" role="img" aria-label={`Subagent status: ${status}`}>
+          <span className="subagent-card-status" role="img" aria-label={t('subagent.statusAria', { status })}>
             {terminalStatusIcon
               ? <span className="subagent-card-status-icon" aria-hidden>{terminalStatusIcon}</span>
               : <span className="subagent-card-status-dot" aria-hidden />}
           </span>
           <span className="subagent-card-label">{label}</span>
-          <span className="subagent-card-title">Subagent</span>
+          <span className="subagent-card-title">{t('subagent.title')}</span>
           <span className="subagent-card-meta">
             {isAsync != null && (
               <HoverHint
-                label={isAsync
-                  ? 'Background/async — the subagent runs independently and the result returns immediately'
-                  : 'Synchronous — the parent agent waits for this subagent to finish'}
+                label={isAsync ? t('subagent.asyncHint') : t('subagent.syncHint')}
                 side="top"
               >
                 <span className={`subagent-card-mode subagent-card-mode-${isAsync ? 'async' : 'sync'}`}>
-                  {isAsync ? 'async' : 'sync'}
+                  {isAsync ? t('subagent.async') : t('subagent.sync')}
                 </span>
               </HoverHint>
             )}
@@ -112,11 +112,14 @@ export const SubagentCard = memo(function SubagentCard({ toolUseId, fallbackLabe
             {toolCount > 0 && (
               <span
                 className="subagent-card-tools"
-                title={`${toolCount} ${toolCount === 1 ? 'tool' : 'tools'}`}
+                title={`${toolCount} ${t.plural('subagent.tool', toolCount)}`}
               >
-                <span className="subagent-card-tools-full">{toolCount} {toolCount === 1 ? 'tool' : 'tools'}</span>
+                <span className="subagent-card-tools-full">
+                  {toolCount} {t.plural('subagent.tool', toolCount)}
+                </span>
                 <span className="subagent-card-tools-compact">
-                  {toolCount}<span className="sr-only"> {toolCount === 1 ? 'tool' : 'tools'}</span>
+                  {toolCount}
+                  <span className="sr-only"> {t.plural('subagent.tool', toolCount)}</span>
                 </span>
               </span>
             )}
@@ -128,8 +131,8 @@ export const SubagentCard = memo(function SubagentCard({ toolUseId, fallbackLabe
             <div className="subagent-card-background-action">
               <BackgroundToolButton
                 onClick={() => backgroundTool(toolUseId)}
-                title="Background this subagent — the turn continues while it runs in the background task list (Alt+B backgrounds every running task)"
-                ariaLabel="Background this subagent"
+                title={t('subagent.backgroundHint')}
+                ariaLabel={t('subagent.backgroundAria')}
               />
             </div>
           </GridClipEnter>

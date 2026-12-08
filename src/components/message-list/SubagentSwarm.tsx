@@ -34,7 +34,7 @@ import { useListSelection } from '../../hooks/useListSelection'
 import { useOutsideMouseDown } from '../../hooks/useOutsideMouseDown'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../../utils/mergedRef'
-import { useT } from '../../i18n/useT'
+import { useT, type TFunction } from '../../i18n/useT'
 import { useAnchorPosition } from '../../hooks/useAnchorPosition'
 import { PANEL_SELECTOR, markPortaledSurface } from '../../theme'
 import { ElapsedTimer } from '../ElapsedTimer'
@@ -44,9 +44,9 @@ import type { ActiveSubagent } from '../../session-store/types'
 /** The secondary line for a row: the agent's own words about what it is doing
  *  (refreshed ~every 30s by task_progress) with the last tool it ran as the
  *  fallback. Empty when the store has neither yet. */
-function rowDetail(a: ActiveSubagent): string {
+function rowDetail(a: ActiveSubagent, t: TFunction<'transcript'>): string {
   if (a.progressSummary) return a.progressSummary
-  if (a.lastToolName) return `Running ${a.lastToolName}`
+  if (a.lastToolName) return t('subagent.runningTool', { tool: a.lastToolName })
   return ''
 }
 
@@ -131,12 +131,11 @@ export const SubagentSwarmPill = memo(function SubagentSwarmPill({
   // suffix is shared by this component's two strings so they can't drift; the
   // popover derives its own (it is a separate component, and the dialog's name
   // is a phrase — "Subagent in flight" — rather than a count plus noun).
-  const plural = total === 1 ? '' : 's'
   const a11yLabel =
     waiting > 0
-      ? `${total} subagent${plural} in flight, ${waiting} waiting in the background — open the list`
-      : `${total} subagent${plural} in flight — open the list`
-  const pillLabel = `${total} agent${plural}`
+      ? t.plural('subagent.ariaWaiting', total, { count: total, waiting })
+      : t.plural('subagent.aria', total, { count: total })
+  const pillLabel = t.plural('subagent.pill', total, { count: total })
 
   return (
     <>
@@ -209,6 +208,7 @@ function SubagentSwarmPopover({
   onOpenSubagent?: (toolUseId: string) => void
   onClose: () => void
 }) {
+  const t = useT('transcript')
   const listRef = useRef<HTMLDivElement>(null)
   const setListOs = useOverlayScrollbar({ autoHide: 'leave' })
   const listRefMerged = useMergedRef(listRef, setListOs)
@@ -242,7 +242,7 @@ function SubagentSwarmPopover({
   // Singular-aware for the same reason the pill's label is (see above): the
   // dialog must not announce the plural straight after the button announced
   // the singular for the same one-agent set.
-  const popoverLabel = subagents.length === 1 ? 'Subagent in flight' : 'Subagents in flight'
+  const popoverLabel = t.plural('subagent.popover', subagents.length)
 
   // Measure after layout, clamp into the viewport, and stamp the owning
   // panel. The anchor hook owns the geometry; it re-runs while the popover is
@@ -316,14 +316,14 @@ function SubagentSwarmPopover({
       <div className="subagent-swarm-pop-head">
         <span className="subagent-swarm-pop-title">{popoverLabel}</span>
         <span className="subagent-swarm-pop-meta">
-          {running > 0 && `${running} running`}
+          {running > 0 && t('subagent.popover.running', { count: running })}
           {running > 0 && waiting > 0 && ' · '}
-          {waiting > 0 && `${waiting} waiting`}
+          {waiting > 0 && t('subagent.popover.waiting', { count: waiting })}
         </span>
       </div>
       <div className="subagent-swarm-pop-list" ref={listRefMerged}>
         {subagents.map((a, i) => {
-          const detail = rowDetail(a)
+          const detail = rowDetail(a, t)
           const Tag = clickable ? 'button' : 'div'
           return (
             <Tag
@@ -331,7 +331,7 @@ function SubagentSwarmPopover({
               type={clickable ? 'button' : undefined}
               data-row={i}
               className={`subagent-swarm-row${clickable ? ' subagent-swarm-row-clickable' : ''}${i === activeIndex ? ' selected' : ''}${a.status === 'pending' ? ' subagent-swarm-row-waiting' : ''}`}
-              title={clickable ? `Open ${a.label}` : a.label}
+              title={clickable ? t('subagent.popover.open', { label: a.label }) : a.label}
               onMouseEnter={() => hover(i)}
               onClick={clickable ? () => open(a.toolUseId) : undefined}
             >
@@ -354,7 +354,7 @@ function SubagentSwarmPopover({
                   )}
                 </span>
                 <span className="subagent-swarm-row-sub">
-                  {detail || (a.status === 'pending' ? 'Waiting — running in the background' : 'Starting…')}
+                  {detail || (a.status === 'pending' ? t('subagent.popover.pending') : t('subagent.popover.starting'))}
                 </span>
               </span>
               {clickable && (
