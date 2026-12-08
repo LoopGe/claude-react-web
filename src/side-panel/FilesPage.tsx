@@ -15,6 +15,7 @@ import { useOptionalOpenResource } from '../resources/context'
 import { FileGlyph } from '../components/FileGlyph'
 import { IconChevronDown, IconChevronRight, IconRefresh } from '../components/icons/ToolIcons'
 import { formatError } from '../utils/format-error'
+import { useT } from '../i18n/useT'
 
 type DirState =
   | { status: 'loading' }
@@ -31,6 +32,7 @@ function joinAbs(root: string, rel: string): string {
 }
 
 export function FilesPage({ session }: { session: SessionInfo }) {
+  const t = useT('chat')
   const sessionId = session.id
   const hub = useOptionalWsHub()
   const openResource = useOptionalOpenResource()
@@ -118,13 +120,13 @@ export function FilesPage({ session }: { session: SessionInfo }) {
   const renderDir = (dir: string, depth: number): React.ReactNode => {
     const state = dirs.get(dir)
     if (!state || state.status === 'loading') {
-      return <div className="side-tree-note" style={{ paddingLeft: 8 + depth * 14 }}>Loading…</div>
+      return <div className="side-tree-note" style={{ paddingLeft: 8 + depth * 14 }}>{t('state.loading')}</div>
     }
     if (state.status === 'error') {
       return <div className="side-tree-note side-tree-error" style={{ paddingLeft: 8 + depth * 14 }}>{state.message}</div>
     }
     if (state.entries.length === 0) {
-      return <div className="side-tree-note" style={{ paddingLeft: 8 + depth * 14 }}>Empty folder</div>
+      return <div className="side-tree-note" style={{ paddingLeft: 8 + depth * 14 }}>{t('sidePanel.emptyFolder')}</div>
     }
     return (
       <>
@@ -154,14 +156,14 @@ export function FilesPage({ session }: { session: SessionInfo }) {
           )
         })}
         {state.truncated && (
-          <div className="side-tree-note" style={{ paddingLeft: 8 + depth * 14 }}>More entries not shown</div>
+          <div className="side-tree-note" style={{ paddingLeft: 8 + depth * 14 }}>{t('sidePanel.moreEntries')}</div>
         )}
       </>
     )
   }
 
   if (!session.cwd) {
-    return <div className="side-page"><p className="side-card-empty">This session has no working directory.</p></div>
+    return <div className="side-page"><p className="side-card-empty">{t('sidePanel.noWorkingDir')}</p></div>
   }
 
   return (
@@ -170,19 +172,21 @@ export function FilesPage({ session }: { session: SessionInfo }) {
         <input
           type="search"
           className="side-files-search"
-          placeholder="Search files"
-          aria-label="Search files"
+          placeholder={t('sidePanel.searchFiles')}
+          aria-label={t('sidePanel.searchFiles')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button type="button" className="btn btn-icon-sm" aria-label="Refresh files" title="Refresh" onClick={refreshAll}>
+        <button type="button" className="btn btn-icon-sm" aria-label={t('sidePanel.refreshFiles')} title={t('sidePanel.refresh')} onClick={refreshAll}>
           <IconRefresh size={14} />
         </button>
       </div>
       {query.trim() !== '' ? (
-        <div className="side-tree" role="listbox" aria-label="File search results">
+        <div className="side-tree" role="listbox" aria-label={t('sidePanel.fileSearchResults')}>
           {search.results.length === 0 ? (
-            <div className="side-tree-note">{search.loading ? 'Searching…' : 'No matching files'}</div>
+            <div className="side-tree-note">
+              {search.loading ? t('sidePanel.searching') : t('sidePanel.noMatchingFiles')}
+            </div>
           ) : (
             search.results.map((result) => (
               <button
@@ -202,7 +206,7 @@ export function FilesPage({ session }: { session: SessionInfo }) {
           )}
         </div>
       ) : (
-        <div className="side-tree" role="tree" aria-label="Files">
+        <div className="side-tree" role="tree" aria-label={t('sidePanel.page.files')}>
           {renderDir('', 0)}
         </div>
       )}

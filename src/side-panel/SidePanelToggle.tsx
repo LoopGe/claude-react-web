@@ -9,12 +9,14 @@ import { IconSidebar } from '../components/icons/ToolIcons'
 import { formatCombo } from '../utils/format-combo'
 import { SidePanelToggleContext } from './dock-context'
 import { RunningBadge } from './RunningBadge'
+import { useT } from '../i18n/useT'
 
 export function SidePanelToggle({ sessionId }: { sessionId: string }) {
+  const t = useT('chat')
   const control = useContext(SidePanelToggleContext)
   if (!control) return null
   const { open, toggle } = control
-  const label = open ? 'Hide side panel' : 'Show side panel'
+  const label = open ? t('sidePanel.hide') : t('sidePanel.show')
   return (
     <HoverHint label={`${label} (${formatCombo('mod+alt+b')})`} side="bottom" align="end">
       <button

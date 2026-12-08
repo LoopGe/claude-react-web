@@ -212,6 +212,7 @@ export const zh = {
 
   'skill.loadFailed': '无法加载技能',
   'resource.invalidAddress': '此地址不是上传文件。',
+  'resource.invalidTurnReview': '此地址不是回合审查。',
   'resource.reading': '读取中…',
   'resource.loadFailed': '无法加载此上传文件。',
   'resource.imageFailed': '无法加载图片——文件可能已被删除。',

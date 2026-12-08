@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatCompactTimestamp, formatRelativeTime } from './format'
+import { formatCompactTimestamp, formatRelativeFromMsLocalized, formatRelativeTime } from './format'
 
 describe('formatCompactTimestamp', () => {
   // Local-time construction so same-day comparisons never depend on the
@@ -94,5 +94,27 @@ describe('formatRelativeTime', () => {
     expect(formatRelativeTime(undefined, now)).toBe('')
     expect(formatRelativeTime(null, now)).toBe('')
     expect(formatRelativeTime('not a date', now)).toBe('')
+  })
+})
+
+describe('formatRelativeFromMsLocalized', () => {
+  const now = Date.parse('2026-05-25T12:00:00.000Z')
+
+  it('localizes the relative ladder instead of hardcoding English', () => {
+    expect(formatRelativeFromMsLocalized(now - 30 * 60_000, 'en', now)).toBe('30m ago')
+    expect(formatRelativeFromMsLocalized(now - 30 * 60_000, 'zh', now)).toBe('30分钟前')
+    expect(formatRelativeFromMsLocalized(now - 2 * 24 * 60 * 60_000, 'en', now)).toBe('2d ago')
+    expect(formatRelativeFromMsLocalized(now - 2 * 24 * 60 * 60_000, 'zh', now)).toBe('前天')
+  })
+
+  it('keeps the first minute as "now" in both locales', () => {
+    expect(formatRelativeFromMsLocalized(now - 20_000, 'en', now)).toBe('now')
+    expect(formatRelativeFromMsLocalized(now - 20_000, 'zh', now)).toBe('现在')
+  })
+
+  it('returns empty for invalid input and clamps future timestamps', () => {
+    expect(formatRelativeFromMsLocalized(undefined, 'en', now)).toBe('')
+    expect(formatRelativeFromMsLocalized(Number.NaN, 'en', now)).toBe('')
+    expect(formatRelativeFromMsLocalized(now + 5_000, 'en', now)).toBe('now')
   })
 })

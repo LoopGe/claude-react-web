@@ -84,35 +84,42 @@ function SessionCard({ session }: { session: SessionInfo }) {
 }
 
 function EnvironmentCard({ session, git }: { session: SessionInfo; git: UseGitStatusReturn }) {
+  const t = useT('chat')
   const status = git.data
   const changed = status?.isRepo
     ? new Set([...status.staged, ...status.unstaged, ...status.untracked].map((f) => f.path)).size
     : 0
-  const branch = status?.isRepo ? (status.branch ?? (status.detached ? 'detached HEAD' : '—')) : null
+  const branch = status?.isRepo
+    ? (status.branch ?? (status.detached ? t('sidePanel.detachedHead') : '—'))
+    : null
   return (
-    <Card title="Environment" aside={branch ?? undefined}>
+    <Card title={t('sidePanel.environment')} aside={branch ?? undefined}>
       <dl className="side-kv">
-        <dt>Directory</dt>
+        <dt>{t('sidePanel.directory')}</dt>
         <dd title={session.cwd}>{session.cwd || '—'}</dd>
-        <dt>Model</dt>
+        <dt>{t('sidePanel.model')}</dt>
         <dd>{session.model || '—'}</dd>
-        <dt>Mode</dt>
+        <dt>{t('sidePanel.mode')}</dt>
         <dd>{session.permissionMode || '—'}</dd>
         {status?.isRepo && (
           <>
-            <dt>Branch</dt>
+            <dt>{t('sidePanel.branch')}</dt>
             <dd>
               {branch}
               {(status.ahead > 0 || status.behind > 0) && ` · ↑${status.ahead} ↓${status.behind}`}
             </dd>
-            <dt>Changes</dt>
-            <dd>{changed === 0 ? 'clean' : `${changed} file${changed === 1 ? '' : 's'}`}</dd>
+            <dt>{t('sidePanel.changes')}</dt>
+            <dd>
+              {changed === 0
+                ? t('sidePanel.clean')
+                : t.plural('sidePanel.changedFiles', changed, { count: changed })}
+            </dd>
           </>
         )}
         {status && !status.isRepo && (
           <>
             <dt>Git</dt>
-            <dd>not a repository</dd>
+            <dd>{t('sidePanel.notRepository')}</dd>
           </>
         )}
       </dl>
@@ -263,6 +270,7 @@ function ContextCard({ sessionId }: { sessionId: string }) {
 }
 
 function TodoCard({ session }: { session: SessionInfo }) {
+  const t = useT('chat')
   const messages = useSessionField(session.id, 'messages')
   const serverTasks = useTaskList(session.id)
   const working = session.working === true
@@ -271,7 +279,7 @@ function TodoCard({ session }: { session: SessionInfo }) {
   const done = extracted.todos.filter((todo) => todo.status === 'completed').length
   return (
     <Card
-      title={extracted.source === 'todowrite' ? 'TodoList' : 'TaskList'}
+      title={extracted.source === 'todowrite' ? t('sidePanel.todoList') : t('sidePanel.taskList')}
       aside={`${done}/${extracted.todos.length}`}
       count
     >
@@ -308,6 +316,7 @@ function TodoMark({ status }: { status: Todo['status'] }) {
 }
 
 function RunningCard({ sessionId }: { sessionId: string }) {
+  const t = useT('chat')
   const tasks = useSessionField(sessionId, 'tasks')
   const subagents = useSessionField(sessionId, 'activeSubagents')
   const openResource = useOptionalOpenResource()
@@ -323,7 +332,7 @@ function RunningCard({ sessionId }: { sessionId: string }) {
     )
   }
   return (
-    <Card title="Running" aside={String(items.length)} count>
+    <Card title={t('sidePanel.running')} aside={String(items.length)} count>
       <ul className="side-list">
         {items.map((item) => (
           <li key={item.key}>
@@ -339,13 +348,14 @@ function RunningCard({ sessionId }: { sessionId: string }) {
 }
 
 function LastTurnCard({ session }: { session: SessionInfo }) {
+  const t = useT('chat')
   const messages = useSessionField(session.id, 'messages')
   const resultUuid = useMemo(() => lastResultUuid(messages) ?? undefined, [messages])
   const { summary } = useTurnChanges(session.id, resultUuid)
   const openResource = useOptionalOpenResource()
   if (!summary || summary.total === 0) return null
   return (
-    <Card title="Last turn" aside={`+${summary.added} −${summary.deleted}`}>
+    <Card title={t('sidePanel.lastTurn')} aside={`+${summary.added} −${summary.deleted}`}>
       <ul className="side-list">
         {summary.files.map((file) => (
           <li key={file.path}>
@@ -370,12 +380,13 @@ function LastTurnCard({ session }: { session: SessionInfo }) {
 }
 
 function MentionsCard({ session }: { session: SessionInfo }) {
+  const t = useT('chat')
   const messages = useSessionField(session.id, 'messages')
   const mentions = useMemo(() => mentionedPaths(messages), [messages])
   const openResource = useOptionalOpenResource()
   if (mentions.length === 0) return null
   return (
-    <Card title="Referenced files" aside={String(mentions.length)} count>
+    <Card title={t('sidePanel.referencedFiles')} aside={String(mentions.length)} count>
       <ul className="side-list">
         {mentions.map((mention) => (
           <li key={mention.path}>

@@ -48,6 +48,8 @@ import {
   IconChevronRight,
 } from './icons/ToolIcons'
 import type { GitDiff, GitRangeFile, GitStatus } from '../../shared/git-types'
+import type { GitKey } from '../../shared/i18n/dictionaries/en/git'
+import { useT, type TFunction } from '../i18n/useT'
 
 type Tab = 'uncommitted' | 'branch' | 'base'
 
@@ -69,20 +71,25 @@ interface Props {
   docked?: boolean
 }
 
-const TABS: Array<{ id: Tab; label: string }> = [
-  { id: 'uncommitted', label: 'Uncommitted' },
-  { id: 'branch', label: 'Branch' },
-  { id: 'base', label: 'vs base' },
+const TABS: Array<{ id: Tab; label: GitKey }> = [
+  { id: 'uncommitted', label: 'worktree.uncommitted' },
+  { id: 'branch', label: 'worktree.branch' },
+  { id: 'base', label: 'worktree.vsBase' },
 ]
 
-function diffTitle(files: RangeRow[] | undefined): string {
-  if (!files || files.length === 0) return 'No file changes'
-  const ins = files.reduce((n, f) => n + f.insertions, 0)
-  const del = files.reduce((n, f) => n + f.deletions, 0)
-  return `+${ins} −${del} across ${files.length} file${files.length === 1 ? '' : 's'}`
+function diffTitle(files: RangeRow[] | undefined, t: TFunction<'git'>): string {
+  if (!files || files.length === 0) return t('worktree.noFileChanges')
+  const additions = files.reduce((n, f) => n + f.insertions, 0)
+  const deletions = files.reduce((n, f) => n + f.deletions, 0)
+  return t.plural('worktree.summary', files.length, {
+    additions,
+    deletions,
+    files: files.length,
+  })
 }
 
 export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayName, onClose, docked = false }: Props) {
+  const t = useT('git')
   const [tab, setTab] = useState<Tab>('uncommitted')
   const [expanded, setExpanded] = useState<string | null>(null)
   const openResource = useOpenResource()
@@ -179,36 +186,36 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
   })
 
   const panel = (
-      <div className={cx('git-panel', docked ? 'git-panel-docked' : '')} role="region" aria-label="Worktree changes">
+      <div className={cx('git-panel', docked ? 'git-panel-docked' : '')} role="region" aria-label={t('worktree.title')}>
         <header className="git-panel-header">
           <span className="git-panel-branch">
             <IconGitFork size={14} />
-            {cwd ? branchName ?? displayName : `${displayName} (unconfirmed)`}
+            {cwd ? branchName ?? displayName : `${displayName} ${t('worktree.unconfirmed')}`}
           </span>
           <div
             className="git-panel-tabs"
             role="tablist"
-            aria-label="Change scope"
+            aria-label={t('worktree.scope')}
             ref={tablistRef}
             onKeyDown={handleTablistKeyDown}
           >
-            {TABS.map((t) => (
+            {TABS.map((entry) => (
               <button
-                key={t.id}
+                key={entry.id}
                 role="tab"
-                id={tabIdOf(t.id)}
-                aria-selected={tab === t.id}
+                id={tabIdOf(entry.id)}
+                aria-selected={tab === entry.id}
                 aria-controls={tabpanelId}
-                tabIndex={tab === t.id ? 0 : -1}
-                className={cx('git-tab', tab === t.id ? 'active' : '')}
-                onClick={() => setTab(t.id)}
+                tabIndex={tab === entry.id ? 0 : -1}
+                className={cx('git-tab', tab === entry.id ? 'active' : '')}
+                onClick={() => setTab(entry.id)}
               >
-                {t.label}
+                {t(entry.label)}
               </button>
             ))}
           </div>
           <span className="git-panel-spacer" />
-          <HoverHint label={diffTitle(tab === 'uncommitted' ? (uncommittedFiles as RangeRow[]) : rangeFiles)} side="bottom">
+          <HoverHint label={diffTitle(tab === 'uncommitted' ? (uncommittedFiles as RangeRow[]) : rangeFiles, t)} side="bottom">
             <span className="git-panel-total-changes">
               {tab === 'uncommitted' && uncommittedFiles.length > 0 && (
                 <>
@@ -224,13 +231,13 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
               )}
             </span>
           </HoverHint>
-          <HoverHint label={loading ? 'Refreshing…' : 'Refresh'} side="bottom">
-            <button className="git-panel-icon-btn" onClick={refresh} disabled={loading} aria-label="Refresh">
+          <HoverHint label={loading ? t('action.refreshing') : t('action.refresh')} side="bottom">
+            <button className="git-panel-icon-btn" onClick={refresh} disabled={loading} aria-label={t('action.refresh')}>
               {loading ? <IconLoader size={14} className="git-panel-spin" /> : <IconRefresh size={14} />}
             </button>
           </HoverHint>
-          <HoverHint label="Close" side="bottom">
-            <button className="git-panel-icon-btn" onClick={onClose} aria-label="Close"><IconX size={14} /></button>
+          <HoverHint label={t('action.close')} side="bottom">
+            <button className="git-panel-icon-btn" onClick={onClose} aria-label={t('action.close')}><IconX size={14} /></button>
           </HoverHint>
         </header>
 
@@ -247,16 +254,14 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
         >
           <div className="git-panel-scroll-content" ref={scrollContentRef}>
           {!cwd || !branchName ? (
-            <div className="git-panel-empty">
-              No matching worktree confirmed in git yet (a timing gap right after EnterWorktree, or the claim is stale).
-            </div>
+            <div className="git-panel-empty">{t('worktree.noConfirmed')}</div>
           ) : error ? (
             <div className="git-panel-error">{error}</div>
           ) : loading ? (
-            <div className="git-panel-empty">Loading…</div>
+            <div className="git-panel-empty">{t('state.loading')}</div>
           ) : tab === 'uncommitted' ? (
             uncommittedFiles.length === 0 ? (
-              <div className="git-panel-empty">No uncommitted changes in the worktree.</div>
+              <div className="git-panel-empty">{t('worktree.noUncommitted')}</div>
             ) : (
               <UncommittedList
                 sessionId={sessionId}
@@ -269,7 +274,7 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
               />
             )
           ) : rangeFiles.length === 0 ? (
-            <div className="git-panel-empty">No file changes in this range.</div>
+            <div className="git-panel-empty">{t('worktree.noRangeChanges')}</div>
           ) : (
             <RangeList
               sessionId={sessionId}
@@ -294,7 +299,7 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
   if (docked) return panel
 
   return (
-    <Overlay variant="git" ariaLabel="Worktree changes" open onClose={onClose} renderCard={false} trapRefTarget="backdrop" focusEscapeSelector=".chat-panel">
+    <Overlay variant="git" ariaLabel={t('worktree.title')} open onClose={onClose} renderCard={false} trapRefTarget="backdrop" focusEscapeSelector=".chat-panel">
       {panel}
     </Overlay>
   )
@@ -426,6 +431,7 @@ function RowShell(props: {
   fetchFullText: (signal?: AbortSignal) => Promise<string>
 }) {
   const { row, open, onToggle, onOpen, onOpenDiff, diff, fetchFullText } = props
+  const t = useT('git')
   const path = row.path
   // Escape hatch state lives here so both row kinds share one viewer.
   const [showFull, setShowFull] = useState(false)
@@ -452,8 +458,8 @@ function RowShell(props: {
               type="button"
               className="git-action-btn"
               onClick={() => onOpen(path)}
-              aria-label={`Open ${path}`}
-              title="Open file"
+              aria-label={t('worktree.openAria', { path })}
+              title={t('worktree.openFile')}
             >
               <IconSearch size={13} />
             </button>
@@ -470,7 +476,7 @@ function RowShell(props: {
           className="git-file-row-toggle"
           onClick={onToggle}
           aria-expanded={open}
-          aria-label={`Toggle diff for ${path}`}
+          aria-label={t('worktree.toggleDiff', { path })}
           title={path}
         >
           <span className={`git-file-status status-${row.status[0]}`}>{row.status[0]}</span>
@@ -495,8 +501,8 @@ function RowShell(props: {
               type="button"
               className="git-action-btn"
               onClick={() => onOpen(path)}
-              aria-label={`Open ${path}`}
-              title="Open file"
+              aria-label={t('worktree.openAria', { path })}
+              title={t('worktree.openFile')}
             >
               <IconSearch size={13} />
             </button>
@@ -510,15 +516,15 @@ function RowShell(props: {
               <button
                 type="button"
                 className="git-diff-open-preview"
-                aria-label={`Open diff preview for ${path}`}
+                aria-label={t('row.openDiffPreviewFor', { path })}
                 onClick={() => onOpenDiff(path, row.staged)}
               >
-                Open diff preview
+                {t('row.openDiffPreview')}
               </button>
             </div>
-            {diff.loading && <div className="git-file-diff-loading">Loading…</div>}
+            {diff.loading && <div className="git-file-diff-loading">{t('state.loading')}</div>}
             {diff.error && <div className="git-file-diff-error">{diff.error}</div>}
-            {diff.data && diff.data.isBinary && <div className="git-file-diff-binary">(binary file)</div>}
+            {diff.data && diff.data.isBinary && <div className="git-file-diff-binary">{t('worktree.binary')}</div>}
             {diff.data && !diff.data.isBinary && (
               <DiffView
                 text={diff.data.text}

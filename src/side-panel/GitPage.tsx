@@ -6,6 +6,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { WorktreeChanges } from '../components/WorktreeChanges'
+import { useT } from '../i18n/useT'
 
 export interface DockedWorktreeView {
   cwd: string | null
@@ -27,12 +28,13 @@ export function GitPage({
   /** The repository workbench (the built-in GitPanel). */
   children: ReactNode
 }) {
+  const t = useT('chat')
   const [segment, setSegment] = useState<Segment>('repo')
   const shown: Segment = worktree ? segment : 'repo'
   return (
     <div className="side-git-page">
       {worktree && (
-        <div className="side-git-segments" role="tablist" aria-label="Git scope">
+        <div className="side-git-segments" role="tablist" aria-label={t('sidePanel.gitScope')}>
           <button
             type="button"
             role="tab"
@@ -40,7 +42,7 @@ export function GitPage({
             className={`side-git-segment${shown === 'repo' ? ' on' : ''}`}
             onClick={() => setSegment('repo')}
           >
-            Repository
+            {t('sidePanel.repository')}
           </button>
           <button
             type="button"
@@ -50,7 +52,7 @@ export function GitPage({
             title={worktree.displayName}
             onClick={() => setSegment('worktree')}
           >
-            Worktree
+            {t('sidePanel.worktree')}
           </button>
         </div>
       )}

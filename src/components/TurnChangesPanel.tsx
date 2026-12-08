@@ -15,6 +15,7 @@ import { ENTER_TRANSITION, useMotionTransition } from '../utils/transitions'
 import { TurnDiffView } from './TurnDiffView'
 import { FullDiffViewer } from './FullDiffViewer'
 import { FieldPicker } from './FieldPicker'
+import { useT } from '../i18n/useT'
 
 export interface TurnChangesPanelProps {
   sessionId: string
@@ -25,6 +26,7 @@ export interface TurnChangesPanelProps {
 }
 
 export function TurnChangesPanel({ sessionId, resultUuid, initialIndex }: TurnChangesPanelProps) {
+  const t = useT('git')
   // Per-key diff switch: snap under suppressed motion (OS preference or the
   // in-app Off preset) like every other migrated motion surface.
   const enterTransition = useMotionTransition(ENTER_TRANSITION)
@@ -41,10 +43,10 @@ export function TurnChangesPanel({ sessionId, resultUuid, initialIndex }: TurnCh
   const [fullOpen, setFullOpen] = useState(false)
 
   if (loading) {
-    return <div className="turn-review"><div className="turn-review-loading">Loading turn changes…</div></div>
+    return <div className="turn-review"><div className="turn-review-loading">{t('review.loading')}</div></div>
   }
   if (summary === null || summary.files.length === 0) {
-    return <div className="turn-review"><div className="turn-review-loading">No changed files recorded for this turn.</div></div>
+    return <div className="turn-review"><div className="turn-review-loading">{t('review.empty')}</div></div>
   }
 
   const selectedFile = summary.files[selected] ?? summary.files[0]!
@@ -66,16 +68,20 @@ export function TurnChangesPanel({ sessionId, resultUuid, initialIndex }: TurnCh
   return (
     <div className="turn-review" data-changes-review>
       <header className="turn-review-head">
-        <span className="turn-review-title">Turn changes</span>
+        <span className="turn-review-title">{t('review.title')}</span>
         <span className="turn-review-stat">
-          {summary.total} file{summary.total === 1 ? '' : 's'} · +{summary.added} −{summary.deleted}
+          {t.plural('review.summary', summary.total, {
+            count: summary.total,
+            added: summary.added,
+            deleted: summary.deleted,
+          })}
         </span>
         <div className="turn-review-file-select">
           <FieldPicker
             id={pickerId}
             label={selectedFile.display}
             sub={countsLabel(selectedFile)}
-            menuLabel="Changed files in this turn"
+            menuLabel={t('review.filesMenu')}
             options={summary.files.map((file, index) => ({
               key: file.display,
               label: file.display,
@@ -85,9 +91,9 @@ export function TurnChangesPanel({ sessionId, resultUuid, initialIndex }: TurnCh
             }))}
           />
         </div>
-        <div className="turn-review-diff-modes" role="group" aria-label="Diff view">
-          <button type="button" aria-pressed={view === 'changes'} onClick={() => { selectView('changes') }}>Part</button>
-          <button type="button" aria-pressed={view === 'full-file'} onClick={() => { selectView('full-file') }}>Full</button>
+        <div className="turn-review-diff-modes" role="group" aria-label={t('review.viewAria')}>
+          <button type="button" aria-pressed={view === 'changes'} onClick={() => { selectView('changes') }}>{t('review.part')}</button>
+          <button type="button" aria-pressed={view === 'full-file'} onClick={() => { selectView('full-file') }}>{t('review.full')}</button>
         </div>
       </header>
       <div className="turn-review-diff">
@@ -99,15 +105,19 @@ export function TurnChangesPanel({ sessionId, resultUuid, initialIndex }: TurnCh
           transition={enterTransition}
         >
           {diffLoading ? (
-            <span className="turn-changes-note">Loading comparison…</span>
+            <span className="turn-changes-note">{t('review.loadingComparison')}</span>
           ) : diff === null || !diff.available ? (
             <span className="turn-changes-note">
-              {diff?.reason === 'binary' ? 'Binary file' : diff?.reason === 'oversized' ? 'File too large to preview' : 'No comparison available.'}
+              {diff?.reason === 'binary'
+                ? t('review.binary')
+                : diff?.reason === 'oversized'
+                  ? t('review.oversized')
+                  : t('review.noComparison')}
             </span>
           ) : diff.reason === 'binary' ? (
-            <span className="turn-changes-note">Binary file</span>
+            <span className="turn-changes-note">{t('review.binary')}</span>
           ) : diff.reason === 'oversized' ? (
-            <span className="turn-changes-note">File too large to preview</span>
+            <span className="turn-changes-note">{t('review.oversized')}</span>
           ) : (
             <TurnDiffView
               text={diff.patch ?? ''}

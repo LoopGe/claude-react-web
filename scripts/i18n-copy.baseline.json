@@ -1,5 +1,5 @@
 {
-  "total": 681,
+  "total": 639,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -81,14 +81,12 @@
     "components/tool-views/TaskOutputToolView.tsx": 3,
     "components/ToolCard.tsx": 4,
     "components/ToolUseBlock.tsx": 3,
-    "components/TurnChangesPanel.tsx": 15,
     "components/TurnDiffView.tsx": 5,
     "components/UploadPdfModal.tsx": 8,
     "components/UploadsManagerDialog.tsx": 31,
     "components/UserDialog.tsx": 14,
     "components/WorkflowCard.tsx": 14,
     "components/WorkflowOverlay.tsx": 15,
-    "components/WorktreeChanges.tsx": 27,
     "dnd/payload.ts": 3,
     "error-capture-boundary.tsx": 3,
     "error-capture.ts": 2,

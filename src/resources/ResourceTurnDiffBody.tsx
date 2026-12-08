@@ -6,6 +6,7 @@
 import { Suspense, lazy } from 'react'
 import { parseTurnDiffResource } from '../../shared/resource-address'
 import type { ResourceParams } from './tab-store'
+import { useT } from '../i18n/useT'
 
 // Keep the review panel out of the startup bundle — same reason Chat loaded
 // it lazily when it was an overlay.
@@ -28,9 +29,10 @@ export function ResourceTurnDiffBody({
   params?: ResourceParams
   revision: number
 }) {
+  const tRuntime = useT('runtime')
   const resource = parseTurnDiffResource(address)
   if (!resource) {
-    return <div className="hint">This address does not name a turn review.</div>
+    return <div className="hint">{tRuntime('resource.invalidTurnReview')}</div>
   }
   return (
     <div className="resource-turn-diff">

@@ -26,6 +26,7 @@ import { FilesPage } from './FilesPage'
 import { isChatOwnedPage, pluginSlotKey, registerPageSlot, setShownDockPage, type DockSlotKey } from './page-slots'
 import { pluginPageIcon, useSidePluginPages, type SidePluginPage } from './plugin-pages'
 import { useLocalizedText } from '../i18n/localizedText'
+import { useT, type TFunction } from '../i18n/useT'
 import type { LocalizedText } from '../../shared/app-plugins/localized-text'
 import { useExitPresence } from '../hooks/useExitPresence'
 import { ADD_MENU_GROUPS, FIXED_PAGES, PAGE_LABELS, REOPEN_TAB_COMBO, pageIcon } from './pages'
@@ -74,6 +75,7 @@ export interface SidePanelProps {
 
 export function SidePanel(props: SidePanelProps) {
   const { session, open, onOpenChange } = props
+  const t = useT('chat')
   const store = useResourcePaneStore()
   const sessionId = session?.id ?? null
   const getSnapshot = useCallback(
@@ -126,13 +128,13 @@ export function SidePanel(props: SidePanelProps) {
           style={{ width: open ? width : 0 }}
           inert={!open}
           aria-hidden={!open}
-          aria-label="Session side panel"
+          aria-label={t('sidePanel.aria')}
         >
           <div
             className={`side-panel-resizer${props.resizing ? ' dragging' : ''}`}
             role="separator"
             aria-orientation="vertical"
-            aria-label="Resize side panel"
+            aria-label={t('sidePanel.resizeAria')}
             aria-valuemin={SIDE_PANEL_MIN_WIDTH}
             aria-valuemax={SIDE_PANEL_MAX_WIDTH}
             aria-valuenow={width}
@@ -140,7 +142,7 @@ export function SidePanel(props: SidePanelProps) {
             onMouseDown={(e) => props.onResizeStart(e, width)}
             onKeyDown={(e) => props.onResizeKeyDown(e, width)}
             onDoubleClick={props.onResizeReset}
-            title="Drag to resize · double-click to reset"
+            title={t('sidePanel.resizeTitle')}
           />
           {/* Always mounted: the Chat-owned page slots inside must outlive
               hiding the panel and switching pages. Dock-rendered bodies
@@ -169,9 +171,10 @@ function tabView(
   fallback: string,
   pluginByAddress: ReadonlyMap<string, SidePluginPage>,
   text: (value: LocalizedText) => string | undefined,
+  t: TFunction<'chat'>,
 ): { label: string; icon: React.ReactNode } {
   const page = parsePageResource(address)
-  if (page) return { label: PAGE_LABELS[page], icon: pageIcon(page) }
+  if (page) return { label: t(PAGE_LABELS[page]), icon: pageIcon(page) }
   const pluginRef = parsePluginPageResource(address)
   if (pluginRef) {
     const plugin = pluginByAddress.get(address)
@@ -212,6 +215,7 @@ function SidePanelTabs({
   /** Enabled plugins' `session.side` panels (the `+` menu's plugin group). */
   pluginPages: SidePluginPage[]
 }) {
+  const t = useT('chat')
   const text = useLocalizedText()
   const pluginByAddress = useMemo(
     () => new Map(pluginPages.map((p) => [p.address, p] as const)),
@@ -288,9 +292,12 @@ function SidePanelTabs({
       if (items.length > 0) items.push({ label: '' })
       for (const p of group) {
         items.push({
-          label: PAGE_LABELS[p],
+          label: t(PAGE_LABELS[p]),
           icon: pageIcon(p),
-          description: p === 'tasks' && runningCount > 0 ? `${runningCount} running` : undefined,
+          description:
+            p === 'tasks' && runningCount > 0
+              ? t.plural('sidePanel.runningCount', runningCount, { count: runningCount })
+              : undefined,
           onClick: () => openPage(p),
         })
       }
@@ -310,9 +317,9 @@ function SidePanelTabs({
     const recent = closed.slice(0, ADD_MENU_CLOSED)
     if (recent.length > 0) {
       items.push({ label: '' })
-      items.push({ label: 'Recently closed', disabled: true })
+      items.push({ label: t('sidePanel.recentlyClosed'), disabled: true })
       recent.forEach((entry, i) => {
-        const view = tabView(entry.address, closedLabels[i], pluginByAddress, text)
+        const view = tabView(entry.address, closedLabels[i], pluginByAddress, text, t)
         items.push({ label: view.label, icon: view.icon, onClick: () => reopen(i) })
       })
     }
@@ -329,17 +336,17 @@ function SidePanelTabs({
     if (!fixed) {
       items.push(
         tab.pinned
-          ? { label: 'Unpin tab', icon: <IconPinOff size={14} />, onClick: () => store.setPinned(session.id, tab.id, false) }
-          : { label: 'Pin tab', icon: <IconPin size={14} />, onClick: () => store.setPinned(session.id, tab.id, true) },
+          ? { label: t('sidePanel.unpinTab'), icon: <IconPinOff size={14} />, onClick: () => store.setPinned(session.id, tab.id, false) }
+          : { label: t('sidePanel.pinTab'), icon: <IconPin size={14} />, onClick: () => store.setPinned(session.id, tab.id, true) },
       )
     }
     if (!tab.pinned) {
-      items.push({ label: 'Close tab', icon: <IconX size={14} />, onClick: () => closeTab(tab.id) })
+      items.push({ label: t('sidePanel.closeTabMenu'), icon: <IconX size={14} />, onClick: () => closeTab(tab.id) })
     }
     if (closed.length > 0) {
       if (items.length > 0) items.push({ label: '' })
       items.push({
-        label: `Reopen closed tab (${formatCombo(REOPEN_TAB_COMBO)})`,
+        label: t('sidePanel.reopenClosedTab', { combo: formatCombo(REOPEN_TAB_COMBO) }),
         icon: <IconRotateCcw size={14} />,
         onClick: () => reopen(0),
       })
@@ -370,12 +377,12 @@ function SidePanelTabs({
   return (
     <>
       <div className="side-tabs-row">
-      <div className="side-tabs" role="tablist" aria-label="Side panel tabs" onKeyDown={onKeyDown}>
+      <div className="side-tabs" role="tablist" aria-label={t('sidePanel.tabsAria')} onKeyDown={onKeyDown}>
         {tabs.map((tab, index) => {
           const selected = tab.id === active.id
           const tabPage = parsePageResource(tab.address)
           const pinned = Boolean(tab.pinned)
-          const { label, icon: glyph } = tabView(tab.address, labels[index], pluginByAddress, text)
+          const { label, icon: glyph } = tabView(tab.address, labels[index], pluginByAddress, text, t)
           const named = tabPage !== null || tab.kind === 'plugin'
           return (
             <div
@@ -405,7 +412,7 @@ function SidePanelTabs({
                 <button
                   type="button"
                   className="side-tab-close"
-                  aria-label={`Close ${label}`}
+                  aria-label={t('sidePanel.closeTab', { label })}
                   onClick={() => closeTab(tab.id)}
                 >
                   <IconX size={11} />
@@ -419,10 +426,10 @@ function SidePanelTabs({
           type="button"
           ref={addRef}
           className={`side-tab-add${menu?.kind === 'add' ? ' on' : ''}`}
-          aria-label="New tab"
+          aria-label={t('sidePanel.newTab')}
           aria-haspopup="menu"
           aria-expanded={menu?.kind === 'add'}
-          title="New tab"
+          title={t('sidePanel.newTab')}
           onClick={openAddMenu}
         >
           <IconPlus size={14} />
@@ -446,8 +453,8 @@ function SidePanelTabs({
               className="btn btn-icon-sm"
               href={`/api/uploads/${encodeURIComponent(upload.id)}/content?download=1`}
               download={upload.name}
-              aria-label="Download file"
-              title="Download file"
+              aria-label={t('sidePanel.downloadFile')}
+              title={t('sidePanel.downloadFile')}
             >
               <IconDownload />
             </a>
@@ -485,6 +492,7 @@ function SidePanelTabs({
 /** Open an HTML preview in the system browser (local hosts only — the button
  *  itself hides when the open-path capability is absent). */
 function BrowserAction({ path }: { path: string }) {
+  const t = useT('chat')
   const toast = useToast()
   const [pending, setPending] = useState(false)
   const open = (target: string) => {
@@ -493,7 +501,10 @@ function BrowserAction({ path }: { path: string }) {
     api
       .post('/open-path', { path: target, target: 'browser' })
       .catch((error: unknown) => {
-        toast.error(`Couldn't open in system browser: ${formatError(error)}`, apiErrorToastOpts(error))
+        toast.error(
+          t('sidePanel.openBrowserFailed', { error: formatError(error) }),
+          apiErrorToastOpts(error),
+        )
       })
       .finally(() => setPending(false))
   }

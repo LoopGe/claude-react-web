@@ -1,3 +1,5 @@
+import type { LocaleId } from '../../shared/i18n/locales'
+
 /** Format a token count for display: 1234 → "1.2k", 15000 → "15k". */
 export function formatTokens(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k`
@@ -95,6 +97,36 @@ export function formatRelativeFromMs(ms: number | undefined | null, now: number 
     return new Date(ms).toLocaleDateString()
   } catch {
     return ''
+  }
+}
+
+/** Locale-aware relative time for user-facing surfaces (the turn minimap's
+ *  card). Same ladder as {@link formatRelativeFromMs}, but Intl supplies the
+ *  wording, so zh reads "30分钟前" instead of "30m ago". The absolute-date
+ *  fallback past ~5 weeks stays locale-aware too. Falls back to the English
+ *  helper if the runtime lacks RelativeTimeFormat. */
+export function formatRelativeFromMsLocalized(
+  ms: number | undefined | null,
+  locale: LocaleId,
+  now: number = Date.now(),
+): string {
+  if (ms == null || !Number.isFinite(ms)) return ''
+  const deltaMs = Math.max(0, now - ms)
+  const sec = Math.floor(deltaMs / 1000)
+  try {
+    const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' })
+    if (sec < 60) return rtf.format(0, 'second')
+    const min = Math.floor(sec / 60)
+    if (min < 60) return rtf.format(-min, 'minute')
+    const hr = Math.floor(min / 60)
+    if (hr < 24) return rtf.format(-hr, 'hour')
+    const day = Math.floor(hr / 24)
+    if (day < 7) return rtf.format(-day, 'day')
+    const week = Math.floor(day / 7)
+    if (week < 5) return rtf.format(-week, 'week')
+    return new Date(ms).toLocaleDateString(locale)
+  } catch {
+    return formatRelativeFromMs(ms, now)
   }
 }
 

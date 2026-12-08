@@ -227,6 +227,7 @@ export const en = {
 
   'skill.loadFailed': 'Failed to load skills',
   'resource.invalidAddress': 'This address does not name an upload.',
+  'resource.invalidTurnReview': 'This address does not name a turn review.',
   'resource.reading': 'Reading…',
   'resource.loadFailed': 'Failed to load this upload.',
   'resource.imageFailed': 'Failed to load image — the file may have been deleted.',

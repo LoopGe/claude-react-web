@@ -4,6 +4,7 @@
 
 import type { ReactNode } from 'react'
 import type { SidePanelPage } from '../../shared/resource-address'
+import type { ChatKey } from '../../shared/i18n/dictionaries/en/chat'
 import {
   IconFolder,
   IconGitBranch,
@@ -15,15 +16,15 @@ import {
   IconTerminal,
 } from '../components/icons/ToolIcons'
 
-export const PAGE_LABELS: Record<SidePanelPage, string> = {
-  overview: 'Overview',
-  git: 'Git',
-  files: 'Files',
-  'side-chat': 'Side chat',
-  tasks: 'Tasks',
-  search: 'Search',
-  settings: 'Settings',
-  terminal: 'Terminal',
+export const PAGE_LABELS: Record<SidePanelPage, ChatKey> = {
+  overview: 'sidePanel.page.overview',
+  git: 'sidePanel.page.git',
+  files: 'sidePanel.page.files',
+  'side-chat': 'sidePanel.page.sideChat',
+  tasks: 'sidePanel.page.tasks',
+  search: 'sidePanel.page.search',
+  settings: 'sidePanel.page.settings',
+  terminal: 'sidePanel.page.terminal',
 }
 
 export function pageIcon(page: SidePanelPage, size = 14): ReactNode {
