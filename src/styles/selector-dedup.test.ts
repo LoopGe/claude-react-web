@@ -9,19 +9,19 @@ const GROUPS = [
   {
     name: 'accent scrollbar normal',
     file: 'overlay-scrollbar.css',
-    selectors: ['.chat-panel .os-thumb', '.sidebar .os-thumb', '[data-portaled] .os-thumb'],
+    selectors: ['.chat-panel .os-thumb', '.sidebar .os-thumb', '.side-panel .os-thumb', '[data-portaled] .os-thumb'],
     body: 'background: color-mix(in srgb, var(--accent) 35%, transparent);',
   },
   {
     name: 'accent scrollbar hover',
     file: 'overlay-scrollbar.css',
-    selectors: ['.chat-panel .os-thumb:hover', '.sidebar .os-thumb:hover', '[data-portaled] .os-thumb:hover'],
+    selectors: ['.chat-panel .os-thumb:hover', '.sidebar .os-thumb:hover', '.side-panel .os-thumb:hover', '[data-portaled] .os-thumb:hover'],
     body: 'background: color-mix(in srgb, var(--accent) 70%, transparent);',
   },
   {
     name: 'accent scrollbar active',
     file: 'overlay-scrollbar.css',
-    selectors: ['.chat-panel .os-thumb:active', '.sidebar .os-thumb:active', '[data-portaled] .os-thumb:active'],
+    selectors: ['.chat-panel .os-thumb:active', '.sidebar .os-thumb:active', '.side-panel .os-thumb:active', '[data-portaled] .os-thumb:active'],
     body: 'background: var(--accent);',
   },
   {

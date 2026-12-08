@@ -243,6 +243,15 @@ body.resizing-col .side-panel {
   overflow: auto;
 }
 
+/* A docked Chat-owned page fills the body and scrolls internally; the body
+   must not gain a scrollbar from the slot's sub-pixel rounding. Resource tabs
+   and the dock-rendered pages (overview / files) have no visible slot and keep
+   the body as their scroller. The body's overlay uses respectHiddenOverflow:
+   true, so this hidden state also suppresses the floating thumb. */
+.side-body:has(> .side-page-slot:not([hidden])) {
+  overflow: hidden;
+}
+
 .side-resource {
   min-height: 100%;
   padding: var(--space-2);
@@ -257,6 +266,10 @@ body.resizing-col .side-panel {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* Docked panels fill the slot and scroll internally; clip their sub-pixel /
+     absolutely-positioned overflow so the page body (which owns the tab-level
+     overlay scrollbar) never scrolls a few px just to reveal a stray edge. */
+  overflow: hidden;
 }
 
 .side-page-slot > .settings-panel,

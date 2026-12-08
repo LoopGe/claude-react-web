@@ -17,6 +17,7 @@ import { isHtmlFilePath } from '../../shared/open-path'
 import { api } from '../hooks/useApi'
 import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { formatError } from '../utils/format-error'
+import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { resourceTabLabels } from '../resources/tab-labels'
 import type { ClosedTab, ResourceTab } from '../resources/tab-store'
 import { IconChevronDown, IconDownload, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconX } from '../components/icons/ToolIcons'
@@ -229,6 +230,14 @@ function SidePanelTabs({
   const store = useResourcePaneStore()
   const baseId = useId()
   const panelId = `${baseId}-panel`
+  // The tab body is the side panel's page-level scroller. Inner panels
+  // (Git / Tasks / Search / Settings / previews) already attach this overlay;
+  // the outer body used to keep the native bar, which is the one scrollbar a
+  // side-panel tab could show in the browser's own style. `respectHiddenOverflow`
+  // pairs with the `.side-body:has(> .side-page-slot:not([hidden]))` rule below:
+  // a docked page fills the body and scrolls internally, so the body's few-px
+  // slot-rounding overflow must not grow a stray thumb.
+  const setBodyScroller = useOverlayScrollbar({ autoHide: 'leave', respectHiddenOverflow: true })
   const tabIdOf = (id: string) => `${baseId}-tab-${id}`
   const active = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0]
   const labels = resourceTabLabels(tabs)
@@ -503,7 +512,7 @@ function SidePanelTabs({
         </div>
       )}
       </div>
-      <div id={panelId} role="tabpanel" aria-labelledby={tabIdOf(active.id)} className="side-body">
+      <div id={panelId} role="tabpanel" aria-labelledby={tabIdOf(active.id)} className="side-body" ref={setBodyScroller}>
         {/* The shown session's Chat portals its own panels into these. Every
             open page keeps its slot; only the active one is visible. */}
         {slotKeys.map((key) => (

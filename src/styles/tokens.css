@@ -1549,19 +1549,25 @@ html, body, #root { height: 100%; margin: 0; }
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
-/* Accent-tinted scrollbar inside the chat panel: --accent cascades from
-   :root (the global accent), so all descendants — including Virtuoso's
-   internal scroll container — pick it up. */
-.chat-panel * {
+/* Accent-tinted scrollbar inside the chat panel and the right side panel:
+   --accent cascades from :root (the global accent), so all descendants —
+   including Virtuoso's internal scroll container and scrollers the side-panel
+   panels own — pick it up. The side panel is a sibling of .chat-panel, not a
+   descendant, so it needs its own selector list. */
+.chat-panel *,
+.side-panel * {
   scrollbar-color: color-mix(in srgb, var(--accent) 45%, transparent) transparent;
 }
-.chat-panel ::-webkit-scrollbar-thumb {
+.chat-panel ::-webkit-scrollbar-thumb,
+.side-panel ::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
 }
-.chat-panel ::-webkit-scrollbar-thumb:hover {
+.chat-panel ::-webkit-scrollbar-thumb:hover,
+.side-panel ::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--accent) 70%, transparent);
 }
-.chat-panel ::-webkit-scrollbar-thumb:active {
+.chat-panel ::-webkit-scrollbar-thumb:active,
+.side-panel ::-webkit-scrollbar-thumb:active {
   background: var(--accent);
 }
 body {

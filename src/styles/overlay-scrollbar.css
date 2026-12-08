@@ -82,20 +82,23 @@
   background: var(--fg-muted);
 }
 
-/* Accent-tinted custom scrollbar in chat, sidebar, and portaled surfaces.
-   Native counterparts live in tokens.css (scrollbar-color block). */
+/* Accent-tinted custom scrollbar in chat, sidebar, side panel, and portaled
+   surfaces. Native counterparts live in tokens.css (scrollbar-color block). */
 .chat-panel .os-thumb,
 .sidebar .os-thumb,
+.side-panel .os-thumb,
 [data-portaled] .os-thumb {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .chat-panel .os-thumb:hover,
 .sidebar .os-thumb:hover,
+.side-panel .os-thumb:hover,
 [data-portaled] .os-thumb:hover {
   background: color-mix(in srgb, var(--accent) 70%, transparent);
 }
 .chat-panel .os-thumb:active,
 .sidebar .os-thumb:active,
+.side-panel .os-thumb:active,
 [data-portaled] .os-thumb:active {
   background: var(--accent);
 }

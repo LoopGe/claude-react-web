@@ -234,6 +234,15 @@ describe('SidePanel', () => {
     expect(screen.getByRole('tab', { name: 'a.ts' }).getAttribute('aria-selected')).toBe('true')
   })
 
+  it('uses the project overlay scrollbar on the tab body', () => {
+    const { container } = renderPanel(true)
+    const body = container.querySelector('.side-body')!
+    // Presence marker hides the native bar; the floating track is the
+    // project's own scrollbar (inner panels already attach it).
+    expect(body.hasAttribute('data-os-native-hidden')).toBe(true)
+    expect(container.querySelector('.side-main .os-track')).toBeTruthy()
+  })
+
   it('pins a tab from its context menu and unpins it again', () => {
     const { container } = renderPanel(true)
     addPage('Files')
