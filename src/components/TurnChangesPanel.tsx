@@ -1,8 +1,9 @@
 /**
  * Per-turn change review: the changed-file picker lives in the header (a
  * FieldPicker dropdown — the whole body belongs to the diff), showing the
- * selected file's turn-start / turn-end comparison. Opened from the
- * transcript's changed-files card.
+ * selected file's turn-start / turn-end comparison. Hosted as a `turn-diff`
+ * resource body, so the tab strip (wide) or the resource modal (narrow) owns
+ * the title and close affordance.
  */
 import { useId, useState } from 'react'
 import { motion } from 'motion/react'
@@ -19,12 +20,11 @@ export interface TurnChangesPanelProps {
   sessionId: string
   /** The result frame that closed the turn. */
   resultUuid: string
-  /** File index selected by the card row that opened the panel. */
+  /** File index selected by the card row that opened the review. */
   initialIndex: number
-  onClose: () => void
 }
 
-export function TurnChangesPanel({ sessionId, resultUuid, initialIndex, onClose }: TurnChangesPanelProps) {
+export function TurnChangesPanel({ sessionId, resultUuid, initialIndex }: TurnChangesPanelProps) {
   // Per-key diff switch: snap under suppressed motion (OS preference or the
   // in-app Off preset) like every other migrated motion surface.
   const enterTransition = useMotionTransition(ENTER_TRANSITION)
@@ -89,9 +89,6 @@ export function TurnChangesPanel({ sessionId, resultUuid, initialIndex, onClose 
           <button type="button" aria-pressed={view === 'changes'} onClick={() => { selectView('changes') }}>Part</button>
           <button type="button" aria-pressed={view === 'full-file'} onClick={() => { selectView('full-file') }}>Full</button>
         </div>
-        <button type="button" className="turn-review-close" aria-label="Close turn changes" onClick={onClose}>
-          ×
-        </button>
       </header>
       <div className="turn-review-diff">
         <motion.div

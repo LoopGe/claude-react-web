@@ -1,8 +1,9 @@
 // @vitest-environment node
-// The content-browsing in-panel overlays (Git / Worktree / Turn changes /
-// Tasks) align to the transcript's READING COLUMN: their backdrop insets
-// horizontally by --chat-reading-inset and the card fills the resulting
-// content box, capped by --chat-reading-max-width.
+// The content-browsing in-panel overlays (Git / Worktree / Tasks) align to
+// the transcript's READING COLUMN: their backdrop insets horizontally by
+// --chat-reading-inset and the card fills the resulting content box, capped by
+// --chat-reading-max-width. (Turn changes left this group: it is a `turn-diff`
+// resource body now, owned by the side-panel tab strip / resource modal.)
 //
 // Both halves have to stay in place — a backdrop left on `padding:
 // var(--space-4)` shifts the card 4px off the message cards, and a card left
@@ -29,7 +30,6 @@ const CARDS = [
   { selector: '.tasks-overlay > .tasks-panel', file: 'tasks-panel.css' },
   { selector: '.search-overlay > .search-panel', file: 'search-panel.css' },
   { selector: '.terminal-overlay > .terminal-panel', file: 'terminal.css' },
-  { selector: '.turn-review', file: 'turn-changes.css' },
 ] as const
 
 const selectorsOf = (sel: string) => sel.split(',').map((s) => s.trim())

@@ -53,7 +53,7 @@ describe('TurnChangesPanel', () => {
   }
 
   it('defaults to Full file and preserves it while following the file dropdown', () => {
-    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={1} onClose={vi.fn()} />)
+    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={1} />)
     expect(screen.getByText('Turn changes')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Full' }).getAttribute('aria-pressed')).toBe('true')
     expect(hooks.diffCalls.at(-1)).toEqual({ index: 1, opts: { view: 'full-file', full: true } })
@@ -67,7 +67,7 @@ describe('TurnChangesPanel', () => {
   })
 
   it('switches to Changes and preserves that view across files', () => {
-    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={0} onClose={vi.fn()} />)
+    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={0} />)
     fireEvent.click(screen.getByRole('button', { name: /^Part$/ }))
     expect(screen.getByRole('button', { name: /^Part$/ }).getAttribute('aria-pressed')).toBe('true')
     expect(hooks.diffCalls.at(-1)).toEqual({ index: 0, opts: { view: 'changes', full: false } })
@@ -79,7 +79,7 @@ describe('TurnChangesPanel', () => {
   it('shows a note for a binary file instead of a diff', () => {
     hooks.summary = summaryOf([{ ...fileA, binary: true, additions: 0, deletions: 0 }])
     hooks.diffs = { 0: { available: true, reason: 'binary' } }
-    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={0} onClose={vi.fn()} />)
+    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={0} />)
     expect(screen.getByText('Binary file')).toBeTruthy()
     // The trigger labels the file instead of showing a meaningless `+0 −0`.
     expect(screen.getByRole('button', { name: /src\/a\.ts binary/ })).toBeTruthy()
@@ -94,7 +94,7 @@ describe('TurnChangesPanel', () => {
       truncated: false,
       totalLines: 3,
     })
-    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={0} onClose={vi.fn()} />)
+    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={0} />)
 
     expect(screen.queryByRole('button', { name: 'View full diff' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /^Part$/ }))
@@ -108,15 +108,8 @@ describe('TurnChangesPanel', () => {
 
   it('shows a loading note instead of a missing comparison while the view loads', () => {
     hooks.diffLoading = true
-    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={0} onClose={vi.fn()} />)
+    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={0} />)
     expect(screen.getByText('Loading comparison…')).toBeTruthy()
     expect(screen.queryByText('No comparison available.')).toBeNull()
-  })
-
-  it('closes from the header button', () => {
-    const onClose = vi.fn()
-    render(<TurnChangesPanel sessionId="s" resultUuid="r" initialIndex={0} onClose={onClose} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Close turn changes' }))
-    expect(onClose).toHaveBeenCalled()
   })
 })

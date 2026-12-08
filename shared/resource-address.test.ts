@@ -24,6 +24,8 @@ import {
   snapshotDiffResource,
   subagentResource,
   taskResource,
+  turnDiffResource,
+  parseTurnDiffResource,
   uploadResource,
 } from './resource-address'
 
@@ -204,6 +206,26 @@ describe('snapshot-diff addresses', () => {
     expect(parseSnapshotDiffResource('crw-resource://snapshot-diff/s1')).toBeNull()
     expect(parseSnapshotDiffResource('crw-resource://snapshot-diff//abc')).toBeNull()
     expect(parseSnapshotDiffResource('crw-resource://snapshot-diff/s1/m1/junk')).toBeNull()
+  })
+})
+
+describe('turn-diff addresses', () => {
+  it('round-trips and derives a short title', () => {
+    const address = turnDiffResource('s1', 'fedcba9876543210')
+    expect(address).toBe('crw-resource://turn-diff/s1/fedcba9876543210')
+    expect(parseTurnDiffResource(address)).toEqual({
+      sessionId: 's1',
+      resultUuid: 'fedcba9876543210',
+    })
+    expect(resourceTitle(address)).toBe('Changes fedcba98')
+    expect(resourceDescription(address)).toBe('turn changes fedcba9876543210')
+    expect(resourcePathSegments(address)).toEqual(['fedcba9876543210'])
+  })
+
+  it('rejects malformed turn-diff addresses', () => {
+    expect(parseTurnDiffResource('crw-resource://turn-diff/s1')).toBeNull()
+    expect(parseTurnDiffResource('crw-resource://turn-diff//abc')).toBeNull()
+    expect(parseTurnDiffResource('crw-resource://turn-diff/s1/r1/junk')).toBeNull()
   })
 })
 

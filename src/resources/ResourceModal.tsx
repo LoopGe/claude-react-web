@@ -51,6 +51,7 @@ import { ResourceDiffBody } from './ResourceDiffBody'
 import { ResourceSnapshotDiffBody } from './ResourceSnapshotDiffBody'
 import { ResourceTaskBody } from './ResourceTaskBody'
 import { ResourceSubagentBody } from './ResourceSubagentBody'
+import { ResourceTurnDiffBody } from './ResourceTurnDiffBody'
 import { ResourceUploadBody } from './ResourceUploadBody'
 import { ResourceLinkProvider } from './ResourceLinkContext'
 import { measureResourceModalBodyHeight } from './resource-modal-measure'
@@ -417,6 +418,8 @@ export function ResourceBody({
       return <ResourceDiffBody address={tab.address} />
     case 'snapshot-diff':
       return <ResourceSnapshotDiffBody address={tab.address} params={params} revision={revision} />
+    case 'turn-diff':
+      return <ResourceTurnDiffBody address={tab.address} params={params} revision={revision} />
     case 'task':
       return <ResourceTaskBody address={tab.address} cwd={cwd} />
     case 'subagent':

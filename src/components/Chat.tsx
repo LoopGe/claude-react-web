@@ -24,7 +24,6 @@ const SettingsPanel = lazy(() => import('./SettingsPanel').then((m) => ({ defaul
 // mounted once opened (keep-alive) so the xterm body never remounts on
 // open/close — first mount is gated on `terminalEverOpened`.
 const TerminalOverlay = lazy(() => import('./terminal/TerminalOverlay').then((m) => ({ default: m.TerminalOverlay })))
-const TurnChangesPanel = lazy(() => import('./TurnChangesPanel').then((m) => ({ default: m.TurnChangesPanel })))
 const TasksPanel = lazy(() => import('./TasksPanel').then((m) => ({ default: m.TasksPanel })))
 // ResumeSessionDialog is also a per-panel overlay (its 'panel' variant,
 // rendered here) — lazy so the picker code stays out of the main bundle for
@@ -47,7 +46,7 @@ const QuoteSelectionToolbar = lazy(() =>
 import { RecapWindow } from './RecapWindow'
 import { ResourceModal } from '../resources/ResourceModal'
 import { useOptionalOpenResource } from '../resources/context'
-import { snapshotDiffResource, subagentResource, taskResource } from '../../shared/resource-address'
+import { snapshotDiffResource, subagentResource, taskResource, turnDiffResource } from '../../shared/resource-address'
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { closeSidePage, useDockPageShown, usePageSlot, type ChatOwnedPage } from '../side-panel/page-slots'
 import { GitPage } from '../side-panel/GitPage'
@@ -698,11 +697,16 @@ export const Chat = memo(function Chat({
   // the message first paints. Stored as the start timestamp so the elapsed
   // timer has something to count from until `workingSince` arrives.
   const [pendingTurnSince, setPendingTurnSince] = useState<number | null>(null)
-  // Per-turn change review, opened by the changed-files card under a result row.
-  const [turnReview, setTurnReview] = useState<{ resultUuid: string; index: number } | null>(null)
+  // Per-turn change review. It is a `turn-diff` resource: the right side
+  // panel gets one tab per turn on wide viewports, the resource modal hosts it
+  // on narrow ones. The clicked row's index rides navigation params, so
+  // reopening the same turn for another file focuses the existing tab and
+  // selects there.
   const openTurnReview = useCallback((resultUuid: string, index: number) => {
-    setTurnReview({ resultUuid, index })
-  }, [])
+    openResource?.(session.id, turnDiffResource(session.id, resultUuid), {
+      params: { index: String(index) },
+    })
+  }, [openResource, session.id])
   const turnChangesContext = useMemo(() => ({ openTurnReview }), [openTurnReview])
   // Non-stale mirror of session.working: handleSend's useCallback deps don't
   // include `session.working`, so reading it directly there would be stale.
@@ -3087,30 +3091,6 @@ export const Chat = memo(function Chat({
           />
         </Suspense>
       ))}
-
-      <Overlay
-        variant="git"
-        ariaLabel={tChat('panel.turnChangesAria')}
-        open={turnReview !== null}
-        onClose={() => { setTurnReview(null) }}
-        renderCard={false}
-        trapRefTarget="backdrop"
-        focusEscapeSelector=".chat-panel"
-      >
-        <Suspense fallback={null}>
-          <ErrorBoundary resetKey={session.id}>
-            {turnReview !== null && (
-              <TurnChangesPanel
-                key={`${turnReview.resultUuid}:${turnReview.index}`}
-                sessionId={session.id}
-                resultUuid={turnReview.resultUuid}
-                initialIndex={turnReview.index}
-                onClose={() => { setTurnReview(null) }}
-              />
-            )}
-          </ErrorBoundary>
-        </Suspense>
-      </Overlay>
 
       {/* Docked Git page: the built-in workbench, mounted into the side
           panel's slot. */}

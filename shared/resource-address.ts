@@ -229,6 +229,28 @@ export function parseSnapshotDiffResource(address: string): SnapshotDiffResource
   return { sessionId, messageId }
 }
 
+export interface TurnDiffResource {
+  sessionId: string
+  /** The result frame that closed the reviewed turn. */
+  resultUuid: string
+}
+
+/** One turn's change review, keyed by the result frame that closed it. The
+ *  reviewed file is navigation state (`params.index`), not identity: picking
+ *  another file re-focuses the same tab. */
+export function turnDiffResource(sessionId: string, resultUuid: string): string {
+  return buildResourceAddress('turn-diff', [sessionId, resultUuid])
+}
+
+export function parseTurnDiffResource(address: string): TurnDiffResource | null {
+  const parsed = parseResourceAddress(address)
+  if (!parsed || parsed.protocol !== 'turn-diff') return null
+  if (parsed.segments.length !== 2) return null
+  const [sessionId, resultUuid] = parsed.segments
+  if (!sessionId || !resultUuid) return null
+  return { sessionId, resultUuid }
+}
+
 export interface TaskResource {
   sessionId: string
   taskId: string
@@ -357,6 +379,11 @@ export function resourceTitle(address: string): string {
       if (!messageId) break
       return `Changes ${messageId.slice(0, 8)}`
     }
+    case 'turn-diff': {
+      const resultUuid = parsed.segments[1]
+      if (!resultUuid) break
+      return `Changes ${resultUuid.slice(0, 8)}`
+    }
     case 'task': {
       const taskId = parsed.segments[1]
       if (!taskId) break
@@ -386,6 +413,10 @@ export function resourcePathSegments(address: string): string[] {
       const messageId = parsed.segments[1]
       return messageId ? [messageId] : []
     }
+    case 'turn-diff': {
+      const resultUuid = parsed.segments[1]
+      return resultUuid ? [resultUuid] : []
+    }
     case 'task':
     case 'subagent': {
       const id = parsed.segments[1]
@@ -414,6 +445,10 @@ export function resourceDescription(address: string): string {
     case 'snapshot-diff': {
       const messageId = parsed.segments[1]
       return messageId ? `snapshot diff ${messageId}` : address
+    }
+    case 'turn-diff': {
+      const resultUuid = parsed.segments[1]
+      return resultUuid ? `turn changes ${resultUuid}` : address
     }
     case 'task': {
       const taskId = parsed.segments[1]
