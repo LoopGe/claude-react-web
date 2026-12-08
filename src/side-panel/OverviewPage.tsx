@@ -14,13 +14,26 @@ import { resolveAbsolutePath } from '../utils/paths'
 import { lastResultUuid, mentionedPaths, runningItems, type RunningItem } from './overview-data'
 import { TabGlyph } from '../resources/ResourceModal'
 import { resourceTabLabels } from '../resources/tab-labels'
+import { IconCheck, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
+import type { Todo } from '../components/TodoChecklist'
 
-function Card({ title, aside, children }: { title: string; aside?: string; children: React.ReactNode }) {
+function Card({
+  title,
+  aside,
+  count,
+  children,
+}: {
+  title: string
+  aside?: string
+  /** Render the aside as the same count chip the docked TaskList header uses. */
+  count?: boolean
+  children: React.ReactNode
+}) {
   return (
     <section className="side-card">
       <header className="side-card-head">
         <h3>{title}</h3>
-        {aside && <span className="side-card-aside">{aside}</span>}
+        {aside && <span className={count ? 'side-card-count' : 'side-card-aside'}>{aside}</span>}
       </header>
       <div className="side-card-body">{children}</div>
     </section>
@@ -72,7 +85,7 @@ function OpenResourcesCard({ sessionId }: { sessionId: string }) {
   const tabs = state.tabs.filter((tab) => tab.kind !== 'page')
   const labels = resourceTabLabels(tabs)
   return (
-    <Card title="Open previews" aside={tabs.length > 0 ? String(tabs.length) : undefined}>
+    <Card title="Open previews" aside={tabs.length > 0 ? String(tabs.length) : undefined} count>
       {tabs.length === 0 ? (
         <p className="side-card-empty">Files, diffs and agents you open from the chat appear here.</p>
       ) : (
@@ -119,8 +132,6 @@ function ContextCard({ sessionId }: { sessionId: string }) {
   )
 }
 
-const TODO_MARK = { completed: '✓', in_progress: '◐', pending: '○' } as const
-
 function TodoCard({ session }: { session: SessionInfo }) {
   const messages = useSessionField(session.id, 'messages')
   const serverTasks = useTaskList(session.id)
@@ -129,16 +140,40 @@ function TodoCard({ session }: { session: SessionInfo }) {
   if (!extracted || extracted.todos.length === 0) return null
   const done = extracted.todos.filter((todo) => todo.status === 'completed').length
   return (
-    <Card title="Todo" aside={`${done} / ${extracted.todos.length}`}>
+    <Card
+      title={extracted.source === 'todowrite' ? 'TodoList' : 'TaskList'}
+      aside={`${done}/${extracted.todos.length}`}
+      count
+    >
       <ul className="side-todo">
         {extracted.todos.map((todo) => (
-          <li key={todo.key} className={`side-todo-${todo.status}`}>
-            <span className="side-todo-mark" aria-hidden>{TODO_MARK[todo.status]}</span>
-            <span>{todo.status === 'in_progress' && todo.activeForm ? todo.activeForm : todo.content}</span>
+          <li key={todo.key} className={`todo-item todo-${todo.status}`}>
+            <TodoMark status={todo.status} />
+            <span className="todo-text truncate">
+              <span className="todo-text-shimmer">
+                {todo.status === 'in_progress' && todo.activeForm ? todo.activeForm : todo.content}
+              </span>
+            </span>
           </li>
         ))}
       </ul>
     </Card>
+  )
+}
+
+/** Same 12px status glyphs as the docked TaskList card, so one task list reads
+ *  identically whether it is seen over the transcript or in the side panel. */
+function TodoMark({ status }: { status: Todo['status'] }) {
+  return (
+    <span className="todo-icon" aria-hidden>
+      {status === 'completed' ? (
+        <IconCheck size={12} />
+      ) : status === 'in_progress' ? (
+        <IconCircleDot size={12} />
+      ) : (
+        <IconCircle size={12} />
+      )}
+    </span>
   )
 }
 
@@ -158,7 +193,7 @@ function RunningCard({ sessionId }: { sessionId: string }) {
     )
   }
   return (
-    <Card title="Running" aside={String(items.length)}>
+    <Card title="Running" aside={String(items.length)} count>
       <ul className="side-list">
         {items.map((item) => (
           <li key={item.key}>
@@ -210,7 +245,7 @@ function MentionsCard({ session }: { session: SessionInfo }) {
   const openResource = useOptionalOpenResource()
   if (mentions.length === 0) return null
   return (
-    <Card title="Referenced files" aside={String(mentions.length)}>
+    <Card title="Referenced files" aside={String(mentions.length)} count>
       <ul className="side-list">
         {mentions.map((mention) => (
           <li key={mention.path}>

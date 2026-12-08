@@ -494,27 +494,32 @@ body.resizing-col .side-panel {
   padding: var(--space-3);
 }
 
+/* Overview cards share the docked TaskList card's internal language: one
+   padded surface, a borderless small accent title, the count chip on the
+   right, and rows on the card's own padding. The shell stays flat (these sit
+   in the side panel, not over the transcript), but the header/rows read as
+   the same family as `.todo-panel` in messages.css. */
 .side-card {
+  padding: var(--space-2-5) var(--space-3-5);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xl);
   background: var(--bg);
   color: var(--fg);
 }
 
 .side-card-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-3);
-  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--space-1-5);
 }
 
 .side-card-head h3 {
   margin: 0;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   font-weight: 600;
-  color: var(--fg-muted);
+  color: var(--accent-text);
 }
 
 .side-card-aside {
@@ -522,12 +527,26 @@ body.resizing-col .side-panel {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--fs-xs);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
   color: var(--fg-muted);
 }
 
+/* Count asides use the same pill as `.todo-panel-count`; the fill differs
+   because this card's face is --bg, so the chip needs the elevated step to
+   stay visible. */
+.side-card-count {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+  background: var(--bg-elev-2);
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-pill);
+}
+
 .side-card-body {
-  padding: var(--space-2) var(--space-3);
+  min-width: 0;
 }
 
 .side-card-empty {
@@ -541,7 +560,7 @@ body.resizing-col .side-panel {
   grid-template-columns: auto 1fr;
   gap: var(--space-1) var(--space-3);
   margin: 0;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-base);
 }
 
 .side-kv dt {
@@ -573,7 +592,7 @@ body.resizing-col .side-panel {
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-base);
   text-align: left;
   cursor: pointer;
 }
@@ -619,32 +638,17 @@ body.resizing-col .side-panel {
   background: var(--accent);
 }
 
+/* Rows are the shared `.todo-item` primitives (messages.css) at the docked
+   card's rhythm, so both task lists render the same mark, status colour and
+   strikethrough. */
 .side-todo {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--fs-sm);
-}
-
-.side-todo li {
   display: flex;
-  gap: var(--space-1-5);
-  padding: var(--space-0-5) 0;
-}
-
-.side-todo-mark {
-  flex: none;
-  width: 1em;
-  text-align: center;
-}
-
-.side-todo-completed {
-  color: var(--fg-muted);
-  text-decoration: line-through;
-}
-
-.side-todo-in_progress {
-  color: var(--accent);
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--fs-base);
 }
 
 .side-live-dot {
