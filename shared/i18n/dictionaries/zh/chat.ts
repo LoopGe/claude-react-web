@@ -267,4 +267,12 @@ export const zh = {
   'panel.expandSideChat': '展开侧聊',
   'panel.sideChatWorkingTitle': '侧聊正在运行——点击查看',
   'panel.expandSideChatTitle': '展开侧聊',
+  // ── 侧栏概览：会话统计卡 ──
+  'sidePanel.session': '会话',
+  'sidePanel.turns': '回合',
+  'sidePanel.messages': '消息',
+  'sidePanel.active': '活跃',
+  'sidePanel.tools': '工具',
+  'sidePanel.cost': '费用',
+  'sidePanel.started': '开始于',
 } satisfies Record<ChatKey, string>

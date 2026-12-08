@@ -2,10 +2,9 @@
 // already holds (the session mirror's messages / tasks / subagents); nothing
 // here fetches.
 
-import type { SdkMessage } from '../types'
+import type { Block, SdkMessage, SessionInfo } from '../types'
 import type { TaskRecordUi } from '../../shared/tasks'
 import type { ActiveSubagent } from '../session-store/types'
-import type { Block } from '../types'
 import { splitUserContentSegments } from '../utils/file-blocks'
 
 /** The uuid of the most recent `result` frame (the turn the "last turn"
@@ -97,4 +96,36 @@ export function runningItems(
     })
   }
   return out
+}
+
+export interface SessionStats {
+  /** Completed user turns from the latest recap; null while no recap exists. */
+  turns: number | null
+  /** Live message count from the session itself (never recap-stale). */
+  messages: number
+  /** Summed model-turn duration from the latest recap; null without one. */
+  activeMs: number | null
+  /** Tool names used across the session, from the latest recap. */
+  tools: string[]
+  /** Session cost from the latest recap; 0 when the provider reports none. */
+  costUsd: number
+  startedAt: number
+  lastActiveAt: number
+}
+
+/** Headline numbers for the Session card. Turns / active time / tools / cost
+ *  come from the server-computed recap stats (accurate for the whole
+ *  transcript, including history the client window no longer holds); the
+ *  message count is read live so it never lags the recap. */
+export function sessionStats(session: SessionInfo): SessionStats {
+  const stats = session.recap?.stats
+  return {
+    turns: stats ? stats.userTurns : null,
+    messages: session.messageCount,
+    activeMs: stats ? stats.durationMs : null,
+    tools: stats?.toolsUsed ?? [],
+    costUsd: stats?.totalCostUsd ?? 0,
+    startedAt: session.createdAt,
+    lastActiveAt: session.lastActivityAt,
+  }
 }

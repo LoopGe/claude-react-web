@@ -567,6 +567,39 @@ body.resizing-col .side-panel {
   color: var(--fg-muted);
 }
 
+/* Session card: a compact two-column stat grid. Labels stay quiet; values
+   use the app's mono/tabular treatment so numbers line up between cells. */
+.side-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+}
+
+.side-stat {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.side-stat-label {
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.side-stat-value {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: var(--fs-base);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
 .side-kv {
   display: grid;
   grid-template-columns: auto 1fr;

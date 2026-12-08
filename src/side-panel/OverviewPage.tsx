@@ -11,7 +11,9 @@ import { useSessionField } from '../session-store/selectors'
 import { extractTodos } from '../components/TodoChecklist'
 import { fileResource, subagentResource, taskResource } from '../../shared/resource-address'
 import { resolveAbsolutePath } from '../utils/paths'
-import { lastResultUuid, mentionedPaths, runningItems, type RunningItem } from './overview-data'
+import { formatElapsed, formatRelativeFromMsLocalized } from '../utils/format'
+import { useLocale, useT } from '../i18n/useT'
+import { lastResultUuid, mentionedPaths, runningItems, sessionStats, type RunningItem } from './overview-data'
 import { IconCheck, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
 import type { Todo } from '../components/TodoChecklist'
 
@@ -35,6 +37,47 @@ function Card({
       </header>
       <div className="side-card-body">{children}</div>
     </section>
+  )
+}
+
+function Stat({ label, value, title }: { label: string; value: string; title?: string }) {
+  return (
+    <div className="side-stat">
+      <dt className="side-stat-label">{label}</dt>
+      <dd className="side-stat-value" title={title}>{value}</dd>
+    </div>
+  )
+}
+
+/** Session headline numbers. Turns / active time / tools / cost come from the
+ *  server-computed recap stats; messages and timestamps are live. Without a
+ *  recap the card still answers "how big and how recent is this session". */
+function SessionCard({ session }: { session: SessionInfo }) {
+  const t = useT('chat')
+  const locale = useLocale()
+  const stats = sessionStats(session)
+  const ago = (ms: number) => formatRelativeFromMsLocalized(ms, locale)
+  return (
+    <Card title={t('sidePanel.session')} aside={ago(stats.lastActiveAt)}>
+      <dl className="side-stats">
+        {stats.turns != null && <Stat label={t('sidePanel.turns')} value={String(stats.turns)} />}
+        <Stat label={t('sidePanel.messages')} value={String(stats.messages)} />
+        {stats.activeMs != null && (
+          <Stat label={t('sidePanel.active')} value={formatElapsed(stats.activeMs)} />
+        )}
+        {stats.tools.length > 0 && (
+          <Stat
+            label={t('sidePanel.tools')}
+            value={String(stats.tools.length)}
+            title={stats.tools.join(', ')}
+          />
+        )}
+        {stats.costUsd > 0 && (
+          <Stat label={t('sidePanel.cost')} value={`$${stats.costUsd.toFixed(4)}`} />
+        )}
+        <Stat label={t('sidePanel.started')} value={ago(stats.startedAt)} />
+      </dl>
+    </Card>
   )
 }
 
@@ -242,6 +285,7 @@ function MentionsCard({ session }: { session: SessionInfo }) {
 export function OverviewPage({ session }: { session: SessionInfo }) {
   return (
     <div className="side-page side-page-overview">
+      <SessionCard session={session} />
       <EnvironmentCard session={session} />
       <ContextCard sessionId={session.id} />
       <TodoCard session={session} />

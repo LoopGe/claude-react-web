@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { lastResultUuid, mentionedPaths, runningItems } from './overview-data'
-import type { SdkMessage } from '../types'
+import { lastResultUuid, mentionedPaths, runningItems, sessionStats } from './overview-data'
+import type { SdkMessage, SessionInfo } from '../types'
 import type { TaskRecordUi } from '../../shared/tasks'
 import type { ActiveSubagent } from '../session-store/types'
 
@@ -61,5 +61,61 @@ describe('runningItems', () => {
     )
     expect(items.map((i) => i.key)).toEqual(['task:t9', 'agent:tu2'])
     expect(items[0].open).toEqual({ kind: 'subagent', toolUseId: 'tu1' })
+  })
+})
+
+describe('sessionStats', () => {
+  const session = (over: Partial<SessionInfo>): SessionInfo =>
+    ({
+      id: 's1',
+      createdAt: 1_000,
+      lastActivityAt: 9_000,
+      subscribers: 1,
+      messageCount: 42,
+      running: true,
+      terminated: false,
+      working: false,
+      phase: 'idle',
+      ...over,
+    }) as SessionInfo
+
+  it('falls back to live session facts without a recap', () => {
+    expect(sessionStats(session({}))).toEqual({
+      turns: null,
+      messages: 42,
+      activeMs: null,
+      tools: [],
+      costUsd: 0,
+      startedAt: 1_000,
+      lastActiveAt: 9_000,
+    })
+  })
+
+  it('reads turns / active / tools / cost from recap stats but keeps messages live', () => {
+    const stats = sessionStats(
+      session({
+        messageCount: 120,
+        recap: {
+          status: 'ready',
+          stats: {
+            messageCount: 100,
+            userTurns: 7,
+            assistantTurns: 9,
+            totalCostUsd: 0.1234,
+            durationMs: 654_000,
+            toolsUsed: ['Bash', 'Edit'],
+          },
+        },
+      }),
+    )
+    expect(stats).toEqual({
+      turns: 7,
+      messages: 120,
+      activeMs: 654_000,
+      tools: ['Bash', 'Edit'],
+      costUsd: 0.1234,
+      startedAt: 1_000,
+      lastActiveAt: 9_000,
+    })
   })
 })

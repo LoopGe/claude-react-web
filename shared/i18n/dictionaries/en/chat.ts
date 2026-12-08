@@ -301,6 +301,14 @@ export const en = {
   'panel.expandSideChat': 'Expand Side Chat',
   'panel.sideChatWorkingTitle': 'Side Chat is working — click to view',
   'panel.expandSideChatTitle': 'Expand Side Chat',
+  // ── Side-panel overview: Session stats card ──
+  'sidePanel.session': 'Session',
+  'sidePanel.turns': 'Turns',
+  'sidePanel.messages': 'Messages',
+  'sidePanel.active': 'Active',
+  'sidePanel.tools': 'Tools',
+  'sidePanel.cost': 'Cost',
+  'sidePanel.started': 'Started',
 } as const
 
 export type ChatKey = keyof typeof en
