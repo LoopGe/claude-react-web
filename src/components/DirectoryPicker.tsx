@@ -15,6 +15,7 @@ import { buildCrumbs } from '../utils/paths'
 import { IconFolder, IconX } from './icons/ToolIcons'
 import { AnimatedCollapse } from './AnimatedCollapse'
 import { Overlay } from './Overlay'
+import { useT } from '../i18n/useT'
 
 interface DirEntry {
   name: string
@@ -47,12 +48,16 @@ interface Props {
 export function DirectoryPicker({
   open = true,
   initialPath,
-  title = 'Pick a working directory',
-  selectLabel = 'Select this folder',
-  footerHint = 'Double-click to enter · Click to select path · Enter confirms',
+  title,
+  selectLabel,
+  footerHint,
   onPick,
   onClose,
 }: Props) {
+  const t = useT('files')
+  const resolvedTitle = title ?? t('directory.title')
+  const resolvedSelectLabel = selectLabel ?? t('directory.select')
+  const resolvedFooterHint = footerHint ?? t('directory.hint')
   const [path, setPath] = useState<string>(initialPath ?? '')
   const [draft, setDraft] = useState<string>(initialPath ?? '')
   const [home, setHome] = useState<HomeResult | null>(null)
@@ -158,7 +163,7 @@ export function DirectoryPicker({
   return (
     <Overlay
       variant="modal"
-      ariaLabel={title}
+      ariaLabel={resolvedTitle}
       open={open}
       onClose={onClose}
       // The create row is the topmost layer: one Escape dismisses it before
@@ -175,29 +180,29 @@ export function DirectoryPicker({
       inertOnExit
     >
         <div className="modal-header">
-          <h3>{title}</h3>
-          <button className="btn" onClick={onClose} style={{ padding: '2px 10px' }} aria-label="Close">
+          <h3>{resolvedTitle}</h3>
+          <button className="btn" onClick={onClose} style={{ padding: '2px 10px' }} aria-label={t('action.close')}>
             <IconX size={14} />
           </button>
         </div>
 
         <div className="modal-toolbar">
-          <HoverHint label="Home directory" side="top">
+          <HoverHint label={t('directory.homeHint')} side="top">
             <button
               className="btn"
               onClick={() => home && void loadList(home.home, showHidden)}
               disabled={!home || creating}
             >
-              Home
+              {t('directory.home')}
             </button>
           </HoverHint>
-          <HoverHint label="Server working directory" side="top">
+          <HoverHint label={t('directory.cwdHint')} side="top">
             <button
               className="btn"
               onClick={() => home && void loadList(home.cwd, showHidden)}
               disabled={!home || creating}
             >
-              Server CWD
+              {t('directory.cwd')}
             </button>
           </HoverHint>
           <button
@@ -205,22 +210,22 @@ export function DirectoryPicker({
             onClick={() => list?.parent && void loadList(list.parent, showHidden)}
             disabled={!list?.parent || creating}
           >
-            ↑ Up
+            ↑ {t('directory.up')}
           </button>
           <label className="toggle">
             <input type="checkbox" checked={showHidden} onChange={(e) => {
               setShowHidden(e.target.checked)
               void loadList(path, e.target.checked)
             }} />
-            Hidden
+            {t('directory.hidden')}
           </label>
-          <HoverHint label="Create a new folder here" side="top">
+          <HoverHint label={t('directory.newFolderHint')} side="top">
             <button
               className="btn"
               onClick={() => { setShowCreateRow(true); setCreateName('') }}
               disabled={loading || !list || creating}
             >
-              + New folder
+              + {t('directory.newFolder')}
             </button>
           </HoverHint>
         </div>
@@ -237,12 +242,12 @@ export function DirectoryPicker({
                 gotoDraft()
               }
             }}
-            aria-label="Path"
+            aria-label={t('directory.pathAria')}
             placeholder="/absolute/path"
             spellCheck={false}
           />
           <button className="btn" onClick={gotoDraft} disabled={loading || creating}>
-            Go
+            {t('directory.go')}
           </button>
         </div>
 
@@ -268,8 +273,8 @@ export function DirectoryPicker({
               <input
                 className="input modal-create-input"
                 autoFocus
-                aria-label="New folder name"
-                placeholder="Folder name"
+                aria-label={t('directory.newFolderNameAria')}
+                placeholder={t('directory.newFolderNamePlaceholder')}
                 value={createName}
                 disabled={creating}
                 onChange={(e) => setCreateName(e.target.value)}
@@ -286,13 +291,13 @@ export function DirectoryPicker({
                 onClick={() => void createFolder()}
                 disabled={creating || !createName.trim()}
               >
-                {creating ? 'Creating…' : 'Create'}
+                {creating ? t('directory.creating') : t('action.create')}
               </button>
               <button
                 className="btn btn-icon-sm"
                 onClick={() => { setShowCreateRow(false); setCreateName('') }}
                 disabled={creating}
-                aria-label="Cancel create folder"
+                aria-label={t('directory.cancelCreateAria')}
               >
                 <IconX size={12} />
               </button>
@@ -300,7 +305,7 @@ export function DirectoryPicker({
           )}
           <div className="modal-list-content" ref={listContentRef}>
             {loading ? (
-              <div className="modal-empty">Loading...</div>
+              <div className="modal-empty">{t('directory.loading')}</div>
             ) : list && list.entries.length > 0 ? (
               list.entries.map((e) => (
                 <button
@@ -315,23 +320,25 @@ export function DirectoryPicker({
                 </button>
               ))
             ) : (
-              <div className="modal-empty">{list ? '(empty directory)' : 'Loading...'}</div>
+              <div className="modal-empty">
+                {list ? t('directory.empty') : t('directory.loading')}
+              </div>
             )}
           </div>
         </div>
 
         <div className="modal-footer">
-          <span className="hint">{footerHint}</span>
+          <span className="hint">{resolvedFooterHint}</span>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn" onClick={onClose}>
-              Cancel
+              {t('action.cancel')}
             </button>
             <button
               className="btn btn-primary"
               onClick={() => onPick((draft.trim() || path))}
               disabled={!draft.trim() && !path}
             >
-              {selectLabel}
+              {resolvedSelectLabel}
             </button>
           </div>
         </div>

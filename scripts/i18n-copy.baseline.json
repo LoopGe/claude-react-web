@@ -1,5 +1,5 @@
 {
-  "total": 591,
+  "total": 511,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -21,7 +21,6 @@
     "components/DesktopTitlebarTabs.tsx": 7,
     "components/DevTraceButton.tsx": 17,
     "components/DiffView.tsx": 3,
-    "components/DirectoryPicker.tsx": 23,
     "components/EasterEggGame.tsx": 5,
     "components/EffortSlider.tsx": 3,
     "components/ElapsedTimer.tsx": 1,
@@ -33,7 +32,6 @@
     "components/file-preview/PdfBody.tsx": 8,
     "components/file-preview/PdfZoomControls.tsx": 5,
     "components/FileGlyph.tsx": 1,
-    "components/FilePicker.tsx": 18,
     "components/FindingsCard.tsx": 9,
     "components/FullDiffViewer.tsx": 5,
     "components/Lightbox.tsx": 9,
@@ -79,8 +77,6 @@
     "components/ToolCard.tsx": 4,
     "components/ToolUseBlock.tsx": 3,
     "components/TurnDiffView.tsx": 5,
-    "components/UploadPdfModal.tsx": 8,
-    "components/UploadsManagerDialog.tsx": 31,
     "components/UserDialog.tsx": 14,
     "components/WorkflowCard.tsx": 14,
     "components/WorkflowOverlay.tsx": 15,

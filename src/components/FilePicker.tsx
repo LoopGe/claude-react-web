@@ -22,6 +22,7 @@ import type { AtPickerRow } from './at-picker-rows'
 import { formatActionMention } from '../../shared/mention-actions'
 import { formatPluginMention } from '../../shared/app-plugins/mention-sources'
 import { IconFolder, IconFileText, IconChevronRight, IconMessageCircle, IconQuote, IconExternalLink, IconBot, IconZap, IconLayers } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 interface Props {
   /** Flat render order: quotes, sessions, actions, folders, files, then the
@@ -49,6 +50,7 @@ export default function FilePicker({
   onDrill,
   onClose,
 }: Props) {
+  const t = useT('files')
   const rootRef = useRef<HTMLDivElement>(null)
   const activeRef = useRef<HTMLDivElement>(null)
 
@@ -98,13 +100,13 @@ export default function FilePicker({
   // any row mix, including a plugin source whose title is only known at runtime.
   const sectionTitle = (r: AtPickerRow): string => {
     switch (r.kind) {
-      case 'quote': return 'Quotes'
-      case 'session': return 'Sessions'
-      case 'action': return r.action === 'agent' ? 'Agents' : r.action === 'skill' ? 'Skills' : 'Plugins'
+      case 'quote': return t('picker.quotes')
+      case 'session': return t('picker.sessions')
+      case 'action': return r.action === 'agent' ? t('picker.agents') : r.action === 'skill' ? t('picker.skills') : t('picker.plugins')
       case 'source': return r.title
-      case 'sourceHint': return 'Mentions'
-      case 'file': return r.result.dir ? 'Folders' : 'Files'
-      case 'url': return 'Link'
+      case 'sourceHint': return t('picker.mentions')
+      case 'file': return r.result.dir ? t('picker.folders') : t('picker.files')
+      case 'url': return t('picker.link')
     }
   }
   const sections: Array<{ title: string; rows: AtPickerRow[]; base: number }> = []
@@ -154,8 +156,8 @@ export default function FilePicker({
         {r.kind === 'url' ? (
           <>
             <IconExternalLink size={14} aria-hidden />
-            <span className="file-picker-name">Link</span>
-            <span className="file-picker-subtitle">paste a URL after @url:</span>
+            <span className="file-picker-name">{t('picker.link')}</span>
+            <span className="file-picker-subtitle">{t('picker.urlHint')}</span>
           </>
         ) : r.kind === 'quote' ? (
           <>
@@ -218,7 +220,7 @@ export default function FilePicker({
           className="file-picker os-hidden"
           ref={rootRef}
           role="listbox"
-          aria-label="Quote, link, session, action, file and folder candidates"
+          aria-label={t('picker.listAria')}
           aria-activedescendant={rows.length > 0 ? `file-picker-opt-${idx}` : undefined}
         >
           {query.endsWith('/') && (
@@ -228,7 +230,7 @@ export default function FilePicker({
                 className="file-picker-crumb"
                 onMouseDown={(e) => { e.preventDefault(); onDrill({ path: '', dir: true }) }}
               >
-                root
+                {t('picker.root')}
               </button>
               {segments.map((seg, i) => (
                 <Fragment key={`${seg}-${i}`}>
@@ -249,16 +251,16 @@ export default function FilePicker({
           )}
           {rows.length === 0 ? (
             query === '' ? (
-              <div className="file-picker-empty">Type to search files and folders</div>
+              <div className="file-picker-empty">{t('picker.typeToSearch')}</div>
             ) : (
               <div className="file-picker-empty">
-                {loading ? 'Searching…' : isActionQuery ? 'No matching mentions' : 'No matching files'}
+                {loading ? t('picker.searching') : isActionQuery ? t('picker.noMentions') : t('picker.noFiles')}
               </div>
             )
           ) : query === '' && !rows.some((r) => r.kind !== 'file') ? (
             // Bare `@` with nothing but (invisible) file rows to offer: the
             // hint, while those rows stay navigable for a Tab drill.
-            <div className="file-picker-empty">Type to search files and folders</div>
+            <div className="file-picker-empty">{t('picker.typeToSearch')}</div>
           ) : (
             <>
               {sections.map((section) => (

@@ -13,6 +13,7 @@
 import type { LocaleDictionaries } from '../translate'
 import { en as chatEn, type ChatKey } from './en/chat'
 import { en as errorsEn, type ErrorsKey } from './en/errors'
+import { en as filesEn, type FilesKey } from './en/files'
 import { en as commonEn, type CommonKey } from './en/common'
 import { en as gitEn, type GitKey } from './en/git'
 import { en as helpEn, type HelpKey } from './en/help'
@@ -29,6 +30,7 @@ import { en as tasksEn, type TasksKey } from './en/tasks'
 import { en as transcriptEn, type TranscriptKey } from './en/transcript'
 import { zh as chatZh } from './zh/chat'
 import { zh as errorsZh } from './zh/errors'
+import { zh as filesZh } from './zh/files'
 import { zh as commonZh } from './zh/common'
 import { zh as gitZh } from './zh/git'
 import { zh as helpZh } from './zh/help'
@@ -62,6 +64,7 @@ export interface NamespaceKeys {
   pluginCenter: PluginCenterKey
   mcp: McpKey
   tasks: TasksKey
+  files: FilesKey
 }
 
 export type Namespace = keyof NamespaceKeys
@@ -84,6 +87,7 @@ export const DICTIONARIES: LocaleDictionaries = {
     pluginCenter: pluginCenterEn,
     mcp: mcpEn,
     tasks: tasksEn,
+    files: filesEn,
   },
   zh: {
     common: commonZh,
@@ -102,5 +106,6 @@ export const DICTIONARIES: LocaleDictionaries = {
     pluginCenter: pluginCenterZh,
     mcp: mcpZh,
     tasks: tasksZh,
+    files: filesZh,
   },
 }

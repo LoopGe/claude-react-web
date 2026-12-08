@@ -63,6 +63,7 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
   const { uploads, error, refresh, remove, removeMany } = useUploads(open)
   const toast = useToast()
   const tRuntime = useT('runtime')
+  const t = useT('files')
   const openResource = useOpenResource()
   const sidePanelDocked = useContext(SidePanelDockContext)
   const { items, lastCompletion } = useUploadQueue()
@@ -163,7 +164,10 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
 
   // Shared by the header text and its title: the span ellipsizes on narrow
   // viewports, so the tooltip keeps the full aggregate readable.
-  const statsText = `${stats.count} ${stats.count === 1 ? 'file' : 'files'} · ${formatBytes(stats.bytes)}`
+  const statsText = t.plural('uploads.stats', stats.count, {
+    count: stats.count,
+    size: formatBytes(stats.bytes),
+  })
 
   // The body height tweens between content changes: the fetch-on-open
   // loading→list swap, the in-flight progress section mounting/clearing, the
@@ -249,7 +253,7 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
       variant="perm"
       open={open}
       onClose={onClose}
-      ariaLabel="Uploaded files"
+      ariaLabel={t('uploads.aria')}
       cardClassName={`uploads-manager-card${dragOver ? ' uploads-manager-drag' : ''}`}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -257,7 +261,7 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
     >
       <div className="modal-header">
         <h3>
-          <IconFolderSearch size={16} aria-hidden /> Uploaded files
+          <IconFolderSearch size={16} aria-hidden /> {t('uploads.title')}
         </h3>
         <HoverHint label={statsText} side="bottom">
           <span className="uploads-stats truncate">
@@ -267,17 +271,17 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
         {/* Paperclip: dialog-level action, so it lives in the header next
             to Close rather than in the toolbar row (where the conditional
             "Clean missing entries" button pushed it into the middle). */}
-        <HoverHint label="Upload files" side="bottom">
+        <HoverHint label={t('uploads.uploadFiles')} side="bottom">
           <button
             type="button"
             className="btn btn-icon"
-            aria-label="Upload files"
+            aria-label={t('uploads.uploadFiles')}
             onClick={() => fileInputRef.current?.click()}
           >
             <IconPaperclip size={16} />
           </button>
         </HoverHint>
-        <button type="button" className="btn btn-icon" onClick={onClose} aria-label="Close">
+        <button type="button" className="btn btn-icon" onClick={onClose} aria-label={t('action.close')}>
           <IconX size={16} />
         </button>
         {/* Hidden file input driven by the paperclip button above. Kept at
@@ -319,7 +323,7 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
                     <button
                       type="button"
                       className="btn btn-icon uploads-progress-dismiss"
-                      aria-label="Dismiss"
+                      aria-label={t('uploads.dismiss')}
                       onClick={() => dismissItem(it.key)}
                     >
                       <IconX size={12} />
@@ -334,7 +338,7 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
 
       {uploads === null && error === null && (
         <div className="modal-section uploads-state">
-          <IconLoader size={16} className="glyph-spin" /> Loading…
+          <IconLoader size={16} className="glyph-spin" /> {t('state.loading')}
         </div>
       )}
 
@@ -342,7 +346,7 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
         <div className="modal-section uploads-state">
           <span>{error}</span>
           <button type="button" className="btn" onClick={() => void refresh()}>
-            Retry
+            {t('action.retry')}
           </button>
         </div>
       )}
@@ -353,35 +357,32 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
             <input
               className="input"
               type="text"
-              placeholder="Filter by name, cwd, or session…"
+              placeholder={t('uploads.filterPlaceholder')}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              aria-label="Filter uploads"
+              aria-label={t('uploads.filterAria')}
             />
             {stats.missing > 0 && (
               <button type="button" className="btn" onClick={() => setCleanMissingOpen(true)}>
-                Clean missing entries
+                {t('uploads.cleanMissing')}
               </button>
             )}
           </div>
 
           {uploads.length === 0 && items.length === 0 && (
-            <div className="modal-section uploads-state uploads-empty">
-              No files uploaded yet. Attach files from any composer's paperclip, or drop files here
-              to add them to the shared folder.
-            </div>
+            <div className="modal-section uploads-state uploads-empty">{t('uploads.empty')}</div>
           )}
 
           {uploads.length > 0 && (
             <div className="uploads-list">
-              {rows.length === 0 && <div className="uploads-state">No uploads match the filter.</div>}
+              {rows.length === 0 && <div className="uploads-state">{t('uploads.noMatches')}</div>}
               {rows.map((u) => (
               <div key={u.id} className={`uploads-row${u.exists ? '' : ' uploads-row-missing'}`}>
                 <div className="uploads-row-main">
                   <span className="uploads-name">
                     {u.name}
-                    {!u.exists && <span className="uploads-missing-badge">missing</span>}
-                    {u.origin === 'common' && <span className="uploads-common-badge">common</span>}
+                    {!u.exists && <span className="uploads-missing-badge">{t('uploads.missingBadge')}</span>}
+                    {u.origin === 'common' && <span className="uploads-common-badge">{t('uploads.commonBadge')}</span>}
                   </span>
                   <HoverHint label={u.path} side="top" align="start">
                     <span className="uploads-meta truncate">
@@ -400,36 +401,36 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
                   <HoverHint
                     label={
                       resourceSessionId === null
-                        ? 'Preview opens in a chat panel — open one first'
-                        : 'View file'
+                        ? t('uploads.previewNoPanel')
+                        : t('uploads.viewFile')
                     }
                     side="left"
                   >
                     <button
                       type="button"
                       className="btn btn-icon"
-                      aria-label="View file"
+                      aria-label={t('uploads.viewFile')}
                       disabled={!u.exists || resourceSessionId === null}
                       onClick={() => viewFile(u)}
                     >
                       <IconEye size={14} />
                     </button>
                   </HoverHint>
-                  <HoverHint label="Copy absolute path" side="left">
+                  <HoverHint label={t('uploads.copyAbsolute')} side="left">
                     <button
                       type="button"
                       className="btn btn-icon"
-                      aria-label="Copy path"
+                      aria-label={t('uploads.copyPath')}
                       onClick={() => void copyPath(u)}
                     >
                       <IconCopy size={14} />
                     </button>
                   </HoverHint>
-                  <HoverHint label="Delete file" side="left">
+                  <HoverHint label={t('uploads.deleteFile')} side="left">
                     <button
                       type="button"
                       className="btn btn-icon"
-                      aria-label="Delete file"
+                      aria-label={t('uploads.deleteFile')}
                       onClick={() => setDeleteTarget(u)}
                     >
                       <IconTrash size={14} />
@@ -447,15 +448,15 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
 
       {deleteTarget && (
         <ConfirmDialog
-          title="Delete uploaded file?"
+          title={t('uploads.deleteTitle')}
           message={
             <>
-              This permanently deletes the file from disk:
+              {t('uploads.deleteMessage')}
               <br />
               <code>{deleteTarget.path}</code>
             </>
           }
-          confirmLabel="Delete"
+          confirmLabel={t('action.delete')}
           destructive
           busy={busy}
           onConfirm={() => void confirmDelete()}
@@ -465,15 +466,9 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
 
       {cleanMissingOpen && (
         <ConfirmDialog
-          title="Clean missing entries?"
-          message={
-            <>
-              {stats.missing} registry {stats.missing === 1 ? 'entry' : 'entries'} point to files
-              that no longer exist on disk. They will be removed from the list (the files are
-              already gone).
-            </>
-          }
-          confirmLabel={`Clean ${stats.missing} ${stats.missing === 1 ? 'entry' : 'entries'}`}
+          title={t('uploads.cleanTitle')}
+          message={t.plural('uploads.cleanMessage', stats.missing, { count: stats.missing })}
+          confirmLabel={t.plural('uploads.cleanConfirm', stats.missing, { count: stats.missing })}
           destructive
           busy={busy}
           onConfirm={() => void confirmCleanMissing()}

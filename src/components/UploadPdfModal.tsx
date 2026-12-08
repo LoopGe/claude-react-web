@@ -20,6 +20,7 @@ import { formatBytes } from '../utils/format'
 import type { FileAttachmentRef } from '../../shared/attachments'
 import { PDF_PREVIEW_MAX_BYTES } from '../../shared/read-file'
 import { IconDownload, IconFileText, IconLoader, IconX } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 /** Raw bytes of one recorded upload, fetched by id. The content route
  *  verifies the bytes against the registry digest before serving, so a
@@ -63,23 +64,24 @@ function useUploadPdfBytes(id: string | null): { bytes: Uint8Array | null; error
  *  refusal posture (PDF_PREVIEW_MAX_BYTES), with the chrome's Download
  *  button as the hatch. */
 export function UploadPdfViewer({ id, name, size }: { id: string; name: string; size: number }) {
+  const t = useT('files')
   const overCap = size > PDF_PREVIEW_MAX_BYTES
   const { bytes, error } = useUploadPdfBytes(overCap ? null : id)
   return (
     <div className="upload-pdf-viewer">
       {overCap && (
         <div className="pdf-status pdf-status-center">
-          PDF is too large to preview (over {PDF_PREVIEW_MAX_BYTES / (1024 * 1024)}&nbsp;MB).
+          {t('pdf.tooLarge', { mb: PDF_PREVIEW_MAX_BYTES / (1024 * 1024) })}
         </div>
       )}
       {!overCap && bytes === null && error === null && (
         <div className="pdf-status pdf-status-center" role="status">
-          <IconLoader size={16} className="glyph-spin" /> Loading document…
+          <IconLoader size={16} className="glyph-spin" /> {t('pdf.loading')}
         </div>
       )}
       {error !== null && (
         <div className="pdf-status pdf-status-center" role="alert">
-          Failed to load: {error}
+          {t('pdf.failed', { error })}
         </div>
       )}
       {bytes !== null && (
@@ -102,13 +104,14 @@ export function UploadPdfModal({
   file: FileAttachmentRef
   onClose: () => void
 }) {
+  const t = useT('files')
   const contentUrl = `/api/uploads/${encodeURIComponent(file.id)}/content`
   return (
     <Overlay
       variant="modal"
       open
       onClose={onClose}
-      ariaLabel="PDF preview"
+      ariaLabel={t('pdf.aria')}
       cardClassName="upload-pdf-modal"
     >
       <div className="modal-header">
@@ -121,12 +124,12 @@ export function UploadPdfModal({
           className="btn btn-icon"
           href={`${contentUrl}?download=1`}
           download={file.name}
-          title="Download file"
-          aria-label="Download file"
+          title={t('pdf.download')}
+          aria-label={t('pdf.download')}
         >
           <IconDownload size={16} />
         </a>
-        <button type="button" className="btn btn-icon" onClick={onClose} aria-label="Close preview">
+        <button type="button" className="btn btn-icon" onClick={onClose} aria-label={t('pdf.closePreview')}>
           <IconX size={16} />
         </button>
       </div>
