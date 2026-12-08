@@ -32,7 +32,36 @@ import { formatCombo } from '../utils/format-combo'
 
 /** Matches the CSS exit animation (--motion-duration-base). */
 const SIDE_PANEL_EXIT_MS = 180
-import { SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH } from './useSidePanelLayout'
+import {
+  SIDE_PANEL_MAX_WIDTH,
+  SIDE_PANEL_MIN_WIDTH,
+  fitSidePanelWidth,
+  sidePanelWidthGroup,
+  type SidePanelWidthGroup,
+} from './useSidePanelLayout'
+
+/** Above this viewport width the panel docks beside the chat (it floats as
+ *  a drawer below it — see side-panel.css). */
+const DRAWER_QUERY = '(max-width: 1280px)'
+
+/** Width of the workspace row while the panel docks side by side; null in
+ *  drawer mode (the panel overlays the chat, so no room is reserved). */
+function useDockedRowWidth(aside: HTMLElement | null): number | null {
+  const [rowWidth, setRowWidth] = useState<number | null>(null)
+  useEffect(() => {
+    const row = aside?.parentElement
+    if (!row || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const drawer = typeof window.matchMedia === 'function' && window.matchMedia(DRAWER_QUERY).matches
+      setRowWidth(drawer ? null : row.clientWidth)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [aside])
+  return rowWidth
+}
 
 /** How many recently closed tabs the `+` menu lists. */
 const ADD_MENU_CLOSED = 5
@@ -41,11 +70,12 @@ export interface SidePanelProps {
   session: SessionInfo | null
   open: boolean
   onOpenChange: (open: boolean) => void
-  width: number
+  /** Stored width of a width group (see useSidePanelLayout). */
+  widthFor: (group: SidePanelWidthGroup) => number
   resizing: boolean
-  onResizeStart: (e: React.MouseEvent) => void
-  onResizeKeyDown: (e: React.KeyboardEvent) => void
-  onResizeReset: () => void
+  onResizeStart: (e: React.MouseEvent, group: SidePanelWidthGroup, drawnWidth: number) => void
+  onResizeKeyDown: (e: React.KeyboardEvent, group: SidePanelWidthGroup, drawnWidth: number) => void
+  onResizeReset: (group: SidePanelWidthGroup) => void
   /** Lower terminal pane (the shown session's terminal portals into it). */
   terminalOpen: boolean
   terminalHeight: number
@@ -63,6 +93,7 @@ export function SidePanel(props: SidePanelProps) {
     [store, sessionId],
   )
   const state = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot)
+  const [asideEl, setAsideEl] = useState<HTMLElement | null>(null)
 
   // `expanded` is the store's "reveal" request (set by every open()): the dock
   // answers it by opening, then clears it so the next open() reveals again.
@@ -86,16 +117,26 @@ export function SidePanel(props: SidePanelProps) {
   // itself never unmounts (the terminal pane's slot lives in it).
   const presence = useExitPresence(open, SIDE_PANEL_EXIT_MS)
 
+  // Width follows the active tab's width group, shrunk (when docked side by
+  // side) so the conversation keeps its minimum. A drag starts from the
+  // DRAWN width and writes to the active group only.
+  const activeTab = state ? (state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0]) : undefined
+  const group = sidePanelWidthGroup(activeTab)
+  const rowWidth = useDockedRowWidth(asideEl)
+  const width = fitSidePanelWidth(props.widthFor(group), rowWidth)
+
   return (
     <>
       {session && state && (
         // Kept mounted while hidden so the terminal pane's slot — and the
         // xterm the Chat portals into it — survives hiding the panel.
         <aside
+          ref={setAsideEl}
           className="side-panel"
           hidden={!presence.shouldRender}
           data-state={presence.isExiting ? 'closing' : 'open'}
-          style={{ width: props.width }}
+          data-width-group={group}
+          style={{ width }}
           aria-label="Session side panel"
         >
           <div
@@ -105,12 +146,12 @@ export function SidePanel(props: SidePanelProps) {
             aria-label="Resize side panel"
             aria-valuemin={SIDE_PANEL_MIN_WIDTH}
             aria-valuemax={SIDE_PANEL_MAX_WIDTH}
-            aria-valuenow={props.width}
+            aria-valuenow={width}
             tabIndex={0}
-            onMouseDown={props.onResizeStart}
-            onKeyDown={props.onResizeKeyDown}
-            onDoubleClick={props.onResizeReset}
-            title="Drag to resize · double-click to reset"
+            onMouseDown={(e) => props.onResizeStart(e, group, width)}
+            onKeyDown={(e) => props.onResizeKeyDown(e, group, width)}
+            onDoubleClick={() => props.onResizeReset(group)}
+            title="Drag to resize · double-click to reset (this kind of page)"
           />
           {/* Always mounted: the Chat-owned page slots inside must outlive
               hiding the panel and switching pages. Dock-rendered bodies

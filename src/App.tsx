@@ -5666,7 +5666,7 @@ export function App() {
             session={openSessions[0] ?? null}
             open={sidePanel.open}
             onOpenChange={sidePanel.setOpen}
-            width={sidePanel.width}
+            widthFor={sidePanel.widthFor}
             resizing={sidePanel.dragging}
             onResizeStart={sidePanel.startResize}
             onResizeKeyDown={sidePanel.onResizeKeyDown}

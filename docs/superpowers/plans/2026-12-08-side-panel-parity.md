@@ -130,6 +130,8 @@ Q1、Q2、Q3 互不依赖。
 
 ## Q3 按页面记宽度
 
+> **执行记录（已做）：** 宽度组 `preview` / `git` / `files` / `settings` / `default`（`terminal` 组已预留给 Q4）。与计划的偏差：`default` 组不迁移，直接沿用旧的 `crw.side-panel.width`，其余组存 `crw.side-panel.widths`；`default` 默认仍是 400（不是 360），`files` 360、`settings` 400。对话保底 400 px 只在并排（> 1280 px）时生效，抽屉模式不缩。拖动起点用"绘制宽度"，避免被保底缩过的面板一拖就跳回存储值。
+
 **文件：** `src/side-panel/useSidePanelLayout.ts`（+ 测试）、`src/side-panel/SidePanel.tsx`
 
 - [ ] 宽度按"宽度组"存：`preview`（file / diff / upload / pdf）、`git`、`files`、`settings`、`terminal`（Q4）、其余用默认组。存一个 localStorage 对象，全局生效（同 opencode 按面板、全应用）。

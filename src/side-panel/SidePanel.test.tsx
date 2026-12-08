@@ -46,7 +46,7 @@ function renderPanel(open: boolean, onOpenChange = vi.fn(), onToggleTerminal = v
         session={session}
         open={open}
         onOpenChange={onOpenChange}
-        width={400}
+        widthFor={() => 400}
         resizing={false}
         onResizeStart={() => {}}
         onResizeKeyDown={() => {}}
@@ -91,6 +91,40 @@ describe('SidePanel', () => {
     expect(screen.getByTestId('resource-body').textContent).toContain('/repo/a.ts')
     fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }))
     expect(screen.getAllByRole('tab').map((t) => t.getAttribute('aria-label') ?? t.textContent)).toEqual(['Overview'])
+  })
+
+  it('takes the width of the active tab’s width group and resizes that group only', () => {
+    window.localStorage.clear()
+    const onResizeReset = vi.fn()
+    const { container } = render(
+      <ResourcePaneProvider>
+        <Grab onReady={setGrabbed} />
+        <SidePanel
+          session={session}
+          open
+          onOpenChange={vi.fn()}
+          widthFor={(group) => (group === 'preview' ? 600 : 400)}
+          resizing={false}
+          onResizeStart={() => {}}
+          onResizeKeyDown={() => {}}
+          onResizeReset={onResizeReset}
+          terminalOpen={false}
+          terminalHeight={260}
+          terminalResizing={false}
+          onTerminalResizeStart={() => {}}
+          onToggleTerminal={() => {}}
+        />
+      </ResourcePaneProvider>,
+    )
+    const aside = container.querySelector<HTMLElement>('.side-panel')!
+    expect(aside.style.width).toBe('400px')
+    act(() => {
+      grabbed.open?.('s1', fileResource('s1', '/repo/a.ts'))
+    })
+    expect(aside.style.width).toBe('600px')
+    expect(aside.dataset.widthGroup).toBe('preview')
+    fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize side panel' }))
+    expect(onResizeReset).toHaveBeenCalledWith('preview')
   })
 
   it('carries the upload Download action in the tab header', () => {
@@ -138,7 +172,7 @@ describe('SidePanel', () => {
     const props = {
       session,
       onOpenChange: vi.fn(),
-      width: 400,
+      widthFor: () => 400,
       resizing: false,
       onResizeStart: () => {},
       onResizeKeyDown: () => {},
