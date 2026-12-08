@@ -100,6 +100,16 @@ beforeEach(() => {
 })
 
 describe('SessionSearchPanel', () => {
+  it('focuses the input only while shown (docked keep-alive)', () => {
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 0 })
+    const { rerender } = renderPanel({}, { shown: false })
+    const input = screen.getByRole('textbox') as HTMLInputElement
+    expect(document.activeElement).not.toBe(input)
+    rerender(<SessionSearchPanel sessionId="s1" initialQuery="search" onClose={() => {}} shown />)
+    expect(document.activeElement).toBe(input)
+    raf.mockRestore()
+  })
+
   it('renders hits grouped by turn with the query marked', () => {
     renderPanel()
     expect(screen.getAllByText(/^Turn \d+$/)).toHaveLength(2)

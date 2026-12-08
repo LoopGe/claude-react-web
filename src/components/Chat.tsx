@@ -49,7 +49,7 @@ import { ResourceModal } from '../resources/ResourceModal'
 import { useOptionalOpenResource } from '../resources/context'
 import { snapshotDiffResource, subagentResource, taskResource } from '../../shared/resource-address'
 import { SidePanelDockContext } from '../side-panel/dock-context'
-import { closeSidePage, usePageSlot, type ChatOwnedPage } from '../side-panel/page-slots'
+import { closeSidePage, useDockPageShown, usePageSlot, type ChatOwnedPage } from '../side-panel/page-slots'
 import { GitPage } from '../side-panel/GitPage'
 import { ResourcePaneContext } from '../resources/context'
 import { openMentionResource } from '../utils/mention-resource'
@@ -1513,10 +1513,15 @@ export const Chat = memo(function Chat({
   // ── Search preview ────────────────────────────────────────────────
   // The panel owns the hit preview; the transcript is never re-anchored.
   const [searchSeed, setSearchSeed] = useState('')
+  // Bumped per seeded open: the docked search panel stays mounted across
+  // page switches, so a new seed must remount it to take the new query.
+  const [searchSeedNonce, setSearchSeedNonce] = useState(0)
   const openSearch = useCallback((query = '') => {
     const seed = query.trim()
     // A multi-line or oversized selection is not a useful query.
-    setSearchSeed(seed && !seed.includes('\n') && seed.length <= 200 ? seed : '')
+    const usable = seed && !seed.includes('\n') && seed.length <= 200 ? seed : ''
+    setSearchSeed(usable)
+    if (usable) setSearchSeedNonce((n) => n + 1)
     onOpenSearch(session.id)
   }, [onOpenSearch, session.id])
   useEffect(() => {
@@ -2251,8 +2256,12 @@ export const Chat = memo(function Chat({
   // ── Side-panel pages (wide viewports) ───────────────────────────────
   // Settings / Tasks / Search render the same panels either in their
   // overlay (narrow) or portaled into the dock's page slot. Only the VISIBLE
-  // Chat portals; the slot exists only while the dock shows that page.
+  // Chat portals; a slot exists while its page tab is open (shown or not), so
+  // a portaled panel keeps its state across page switches. `*Shown` says
+  // whether that page is on screen, for panels that pause while hidden.
   const dockSlotsEnabled = sidePanelDocked && panelVisible !== false
+  const tasksShown = useDockPageShown('tasks')
+  const searchShown = useDockPageShown('search')
   const settingsSlot = usePageSlot('settings', dockSlotsEnabled)
   const tasksSlot = usePageSlot('tasks', dockSlotsEnabled)
   const searchSlot = usePageSlot('search', dockSlotsEnabled)
@@ -2282,16 +2291,17 @@ export const Chat = memo(function Chat({
       key={session.id}
       sessionId={session.id}
       cwd={session.cwd}
-      panelVisible={panelVisible !== false}
+      panelVisible={panelVisible !== false && (!tasksSlot || tasksShown)}
       liveOutputSupported={session.taskOutputStreamSupported !== false}
       onClose={onClose}
     />
   )
   const renderSearchPanel = (onClose: () => void) => (
     <SessionSearchPanel
-      key={messageJumpTarget?.nonce ?? 'search'}
+      key={`${messageJumpTarget?.nonce ?? 'search'}:${searchSeedNonce}`}
       sessionId={session.id}
       initialQuery={searchSeed}
+      shown={!searchSlot || searchShown}
       initialTarget={initialSearchTarget}
       toolGroupCards={effectiveToolGroupCards}
       autoExpandRunningGroups={effectiveAutoExpandRunningGroups}

@@ -20,7 +20,7 @@ import type { ResourceTab } from '../resources/tab-store'
 import { IconDownload, IconFolder, IconGitBranch, IconLayers, IconListTodo, IconMessageCircle, IconSearch, IconSettings, IconSidebar, IconTerminal, IconX } from '../components/icons/ToolIcons'
 import { OverviewPage } from './OverviewPage'
 import { FilesPage } from './FilesPage'
-import { isChatOwnedPage, registerPageSlot, type ChatOwnedPage } from './page-slots'
+import { isChatOwnedPage, registerPageSlot, setShownDockPage, type ChatOwnedPage } from './page-slots'
 import { runningItems } from './overview-data'
 import { useSessionField } from '../session-store/selectors'
 import { useExitPresence } from '../hooks/useExitPresence'
@@ -183,11 +183,17 @@ export function SidePanel(props: SidePanelProps) {
             onDoubleClick={props.onResizeReset}
             title="Drag to resize · double-click to reset"
           />
-          {presence.shouldRender && (
-            <div className="side-main">
-              <SidePanelTabs session={session} tabs={state.tabs} activeTabId={state.activeTabId} />
-            </div>
-          )}
+          {/* Always mounted: the Chat-owned page slots inside must outlive
+              hiding the panel and switching pages. Dock-rendered bodies
+              (overview, files, resources) still mount only while shown. */}
+          <div className="side-main">
+            <SidePanelTabs
+              session={session}
+              tabs={state.tabs}
+              activeTabId={state.activeTabId}
+              shown={presence.shouldRender}
+            />
+          </div>
           <div
             className="side-terminal"
             hidden={!props.terminalOpen}
@@ -217,10 +223,13 @@ function SidePanelTabs({
   session,
   tabs,
   activeTabId,
+  shown,
 }: {
   session: SessionInfo
   tabs: ResourceTab[]
   activeTabId: string | null
+  /** The panel is on screen (false while hidden or after its exit). */
+  shown: boolean
 }) {
   const store = useResourcePaneStore()
   const tablistRef = useRef<HTMLDivElement>(null)
@@ -252,6 +261,24 @@ function SidePanelTabs({
     const nextId = store.getState(session.id).activeTabId
     if (nextId) focusChip(nextId)
   }
+
+  const activeAddress = active?.address
+  const shownPage = shown && activeAddress ? parsePageResource(activeAddress) : null
+  const shownSlot = isChatOwnedPage(shownPage) ? shownPage : null
+  useEffect(() => {
+    setShownDockPage(shownSlot)
+  }, [shownSlot])
+  useEffect(() => () => setShownDockPage(null), [])
+
+  // One slot per open Chat-owned page tab, in strip order.
+  const slotPages = useMemo(() => {
+    const out: ChatOwnedPage[] = []
+    for (const tab of tabs) {
+      const p = parsePageResource(tab.address)
+      if (isChatOwnedPage(p) && !out.includes(p)) out.push(p)
+    }
+    return out
+  }, [tabs])
 
   if (!active) return null
   const page = parsePageResource(active.address)
@@ -320,13 +347,15 @@ function SidePanelTabs({
       )}
       </div>
       <div id={panelId} role="tabpanel" aria-labelledby={tabIdOf(active.id)} className="side-body">
-        {page === 'overview' ? (
+        {/* The shown session's Chat portals its own panels into these. Every
+            open page keeps its slot; only the active one is visible. */}
+        {slotPages.map((p) => (
+          <PageSlot key={p} page={p} hidden={p !== page} />
+        ))}
+        {!shown || isChatOwnedPage(page) ? null : page === 'overview' ? (
           <OverviewPage session={session} />
         ) : page === 'files' ? (
           <FilesPage session={session} />
-        ) : isChatOwnedPage(page) ? (
-          // The shown session's Chat portals its own panel in here.
-          <PageSlot key={page} page={page} />
         ) : (
           // Keyed per tab so a tab switch remounts the wrapper and replays
           // the enter fade (the body inside is per-kind anyway).
@@ -365,9 +394,9 @@ function BrowserAction({ path }: { path: string }) {
 /** Empty mount point a Chat-owned page portals into (see page-slots.ts).
  *  The ref callback is stable per page so a re-render does not
  *  unregister/re-register the slot. */
-function PageSlot({ page }: { page: ChatOwnedPage }) {
+function PageSlot({ page, hidden }: { page: ChatOwnedPage; hidden: boolean }) {
   const ref = useCallback((el: HTMLDivElement | null) => registerPageSlot(page, el), [page])
-  return <div className="side-page-slot" data-side-page={page} ref={ref} />
+  return <div className="side-page-slot" data-side-page={page} hidden={hidden} ref={ref} />
 }
 
 /** In-flight task / subagent count on the Tasks rail button. Its own

@@ -5,7 +5,8 @@
 // Rather than lift all of it, the dock renders an empty slot element for the
 // active page and the visible Chat portals its existing panel into it — the
 // same component, the same data, a different host. One dock exists at a time,
-// so the registry is module-level.
+// so the registry is module-level. A slot lives as long as its page tab is
+// open, so switching pages hides a panel instead of unmounting it.
 
 import { useSyncExternalStore } from 'react'
 import { parsePageResource, type SidePanelPage } from '../../shared/resource-address'
@@ -48,8 +49,7 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-/** The live slot element for `page`, or null while the dock does not show
- *  that page. `enabled: false` (a hidden, keep-alive-cached Chat) always
+/** The live slot element for `page`, or null while the page has no open tab. `enabled: false` (a hidden, keep-alive-cached Chat) always
  *  reads null so only the visible Chat portals. */
 export function usePageSlot(page: DockSlotKey, enabled: boolean): HTMLElement | null {
   const el = useSyncExternalStore(
@@ -58,6 +58,36 @@ export function usePageSlot(page: DockSlotKey, enabled: boolean): HTMLElement | 
     () => null,
   )
   return enabled ? el : null
+}
+
+// The dock keeps a slot for EVERY open Chat-owned page tab (not just the
+// active one), so a portaled panel keeps its state while another page shows.
+// Hidden slots still hold a live panel; this records which page is actually
+// on screen so a panel can pause work (polling, focus) while hidden.
+let shownPage: DockSlotKey | null = null
+const shownListeners = new Set<() => void>()
+
+/** Dock-side: the page currently on screen (null while the panel is hidden). */
+export function setShownDockPage(page: DockSlotKey | null): void {
+  if (shownPage === page) return
+  shownPage = page
+  for (const listener of [...shownListeners]) listener()
+}
+
+function subscribeShown(listener: () => void): () => void {
+  shownListeners.add(listener)
+  return () => {
+    shownListeners.delete(listener)
+  }
+}
+
+/** Whether `page` is the page the dock shows right now. */
+export function useDockPageShown(page: DockSlotKey): boolean {
+  return useSyncExternalStore(
+    subscribeShown,
+    () => shownPage === page,
+    () => false,
+  )
 }
 
 /** Close a page's tab for `sessionId` (the portaled panel's own close button). */

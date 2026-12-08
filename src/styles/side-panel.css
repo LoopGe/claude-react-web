@@ -288,6 +288,11 @@
 
 /* Empty slot = the owning surface is unavailable (e.g. the Git plugin is
    disabled); say so instead of showing a blank page. */
+/* A hidden slot keeps its portaled panel mounted (page keep-alive). */
+.side-page-slot[hidden] {
+  display: none;
+}
+
 .side-page-slot:empty::after {
   content: 'Not available for this session.';
   padding: var(--space-3);

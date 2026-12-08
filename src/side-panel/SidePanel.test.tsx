@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { useDockPageShown } from './page-slots'
 import { useContext, useEffect } from 'react'
 import { SidePanel } from './SidePanel'
 import { ResourcePaneProvider } from '../resources/ResourcePaneProvider'
@@ -108,6 +109,57 @@ describe('SidePanel', () => {
     expect(container.querySelector('[data-side-page="settings"]')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Close Settings' }))
     expect(container.querySelector('[data-side-page="settings"]')).toBeNull()
+  })
+
+  it('keeps an open chat-owned page slot mounted while another page shows', () => {
+    const { container } = renderPanel(true)
+    const shown = renderHook(() => useDockPageShown('settings'))
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    const slot = container.querySelector<HTMLElement>('[data-side-page="settings"]')!
+    expect(slot.hidden).toBe(false)
+    expect(shown.result.current).toBe(true)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
+    // Same element, only hidden: the panel portaled into it keeps its state.
+    expect(container.querySelector('[data-side-page="settings"]')).toBe(slot)
+    expect(slot.hidden).toBe(true)
+    expect(shown.result.current).toBe(false)
+    expect(screen.getByText('Environment')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
+    expect(container.querySelector('[data-side-page="settings"]')).toBe(slot)
+    expect(slot.hidden).toBe(false)
+    expect(shown.result.current).toBe(true)
+  })
+
+  it('keeps page slots mounted while the panel itself is hidden', () => {
+    window.localStorage.clear()
+    const props = {
+      session,
+      onOpenChange: vi.fn(),
+      width: 400,
+      resizing: false,
+      onResizeStart: () => {},
+      onResizeKeyDown: () => {},
+      onResizeReset: () => {},
+      terminalOpen: false,
+      terminalHeight: 260,
+      terminalResizing: false,
+      onTerminalResizeStart: () => {},
+      onToggleTerminal: () => {},
+    }
+    const shown = renderHook(() => useDockPageShown('tasks'))
+    const { container, rerender } = render(
+      <ResourcePaneProvider><SidePanel {...props} open /></ResourcePaneProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Tasks' }))
+    const slot = container.querySelector('[data-side-page="tasks"]')
+    expect(slot).not.toBeNull()
+    expect(shown.result.current).toBe(true)
+    rerender(<ResourcePaneProvider><SidePanel {...props} open={false} /></ResourcePaneProvider>)
+    expect(container.querySelector('[data-side-page="tasks"]')).toBe(slot)
+    // Not on screen once the exit animation finishes.
+    return vi.waitFor(() => expect(shown.result.current).toBe(false))
   })
 
   it('keeps a hidden terminal pane slot mounted and toggles it from the rail', () => {

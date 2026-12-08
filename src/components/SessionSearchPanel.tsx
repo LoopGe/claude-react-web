@@ -23,6 +23,9 @@ interface Props {
   autoExpandRunningGroups?: boolean
   /** Session cwd for resource/file links in the preview. */
   cwd?: string
+  /** The panel is on screen. A docked panel stays mounted while another
+   *  side-panel page shows; it re-focuses its input when shown again. */
+  shown?: boolean
   onClose: () => void
 }
 
@@ -53,6 +56,7 @@ export function SessionSearchPanel({
   toolGroupCards,
   autoExpandRunningGroups,
   cwd,
+  shown = true,
   onClose,
 }: Props) {
   const t = useT('transcript')
@@ -81,10 +85,10 @@ export function SessionSearchPanel({
     },
   })
 
-  // Focus the input whenever the results view is showing (initial mount and
-  // returning from a preview).
+  // Focus the input whenever the results view is showing (initial mount,
+  // returning from a preview, and the docked page being shown again).
   useEffect(() => {
-    if (preview) return
+    if (preview || !shown) return
     const frame = requestAnimationFrame(() => {
       inputRef.current?.focus()
       inputRef.current?.select()
@@ -98,7 +102,7 @@ export function SessionSearchPanel({
     // moment: re-focusing on every hover would violate useListSelection's
     // no-scroll-on-hover contract.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preview])
+  }, [preview, shown])
 
   const groups = useMemo(() => {
     const out: Array<{ turnNo: number; turnPrompt: string; rows: Array<{ hit: SessionSearchHit; index: number }> }> = []

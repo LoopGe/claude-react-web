@@ -56,7 +56,7 @@ Status: implemented
 - 得到：组可放任意数量 session；对话与 Git、文件、设置、任务、搜索、终端、子代理可以并排看；资源 Tab、页面 Tab 共用一套身份与持久化规则；`App.tsx` 删掉了列宽和面板互换。
 - 放弃：不能同屏对比两个会话；组内 cwd 不同时文件树 / Git 不跨会话共享，切会话时面板整体切换。
 - 会话设置只留会话级子页。审计结果：`appearance`（本会话覆盖，可"继承全局"）、`diagnostics`（按 sessionId）、`skills`（本会话策略）、`usage`、`tools`、`mcp`、`plugins`、`hooks`、`context`、`general` 都是会话级，留在侧栏设置页；`agents`（全应用共用的定义库）与 `performance`（服务器级指标，组件不带 sessionId）移到 `GlobalSettingsModal`（Extensions / System 组）。没有深链指向这两页（`SettingsTabName` 不含它们）。
-- 页面切走后，portal 进来的设置 / 任务 / 搜索面板会卸载，不再保留浮层模式下的 keep-alive 状态。切换显示的会话会重挂终端主体，内容由服务端快照重新播种。
+- 页面保活（2026-12-08，[补齐计划](../../../../docs/superpowers/plans/2026-12-08-side-panel-parity.md) Q1）：dock 为每个**已打开**的 Chat 页 Tab 保留一个槽，非活动的只加 `hidden`，侧栏收起时槽也不卸载；关掉 Tab 才卸载。所以设置子页、任务、搜索词、Git、侧聊在切页后状态不丢。`useDockPageShown(page)` 告诉面板自己是否在屏上：任务页隐藏时停掉输出订阅，搜索页重新显示时再聚焦输入框；带种子词的打开（`openSearch(query)`）换 key 重挂搜索面板以换新词。代价：已打开的页一直占内存（数量由用户开的 Tab 决定）；dock 自己渲染的页（概览、文件、资源）仍只在显示时挂载。切换显示的会话仍会重挂这些面板和终端主体，终端内容由服务端快照重新播种。
 - Git 入口收敛到侧栏 Git 页：git-panel 的 `headerChips` 已从清单删除，会话头部不再有 Git chip；窄屏没有侧栏，因此没有 Git UI（`PluginHeaderChipSlot` 的挂载点保留给第三方插件）。
 - Worktree 的头部指示也全部移除（隔离徽标与可点击的 agent-worktree chip，组件一并删除）。`WorktreeChanges` 浮层与 `ChatPanel → Chat` 的数据链、App 的 `handleOpenWorktree` 都保留。宽屏的入口是 Git 页的 Worktree 分段；窄屏的浮层暂时没有入口。
 - 部分取代：[嵌入式终端](../feature/2026-11-21-embedded-terminal.md)的"per-panel overlay"落点（宽屏改为侧栏下格）、[文件引用](../feature/2026-11-23-file-reference.md)的"点击 → ResourceModal"（宽屏改为 dock）、[ResourceModal 高度动画](../feature/2026-11-24-resource-modal-height-animation.md)与[上传资源预览](../feature/2026-11-28-uploads-resource-preview.md)的宽屏宿主。窄屏下这些记录仍成立。
