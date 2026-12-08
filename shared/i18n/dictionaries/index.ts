@@ -25,6 +25,7 @@ import { en as settingsPanelEn, type SettingsPanelKey } from './en/settingsPanel
 import { en as setupEn, type SetupKey } from './en/setup'
 import { en as statusEn, type StatusKey } from './en/status'
 import { en as runtimeEn, type RuntimeKey } from './en/runtime'
+import { en as tasksEn, type TasksKey } from './en/tasks'
 import { en as transcriptEn, type TranscriptKey } from './en/transcript'
 import { zh as chatZh } from './zh/chat'
 import { zh as errorsZh } from './zh/errors'
@@ -40,6 +41,7 @@ import { zh as settingsPanelZh } from './zh/settingsPanel'
 import { zh as setupZh } from './zh/setup'
 import { zh as statusZh } from './zh/status'
 import { zh as runtimeZh } from './zh/runtime'
+import { zh as tasksZh } from './zh/tasks'
 import { zh as transcriptZh } from './zh/transcript'
 
 /** namespace → its key union. The single source of typing for `useT`. */
@@ -59,6 +61,7 @@ export interface NamespaceKeys {
   help: HelpKey
   pluginCenter: PluginCenterKey
   mcp: McpKey
+  tasks: TasksKey
 }
 
 export type Namespace = keyof NamespaceKeys
@@ -80,6 +83,7 @@ export const DICTIONARIES: LocaleDictionaries = {
     help: helpEn,
     pluginCenter: pluginCenterEn,
     mcp: mcpEn,
+    tasks: tasksEn,
   },
   zh: {
     common: commonZh,
@@ -97,5 +101,6 @@ export const DICTIONARIES: LocaleDictionaries = {
     help: helpZh,
     pluginCenter: pluginCenterZh,
     mcp: mcpZh,
+    tasks: tasksZh,
   },
 }

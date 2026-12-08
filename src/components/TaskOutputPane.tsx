@@ -13,6 +13,7 @@
 
 import { renderTaskOutput, useTaskOutputStore } from '../hooks/useTaskOutputStore'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useT } from '../i18n/useT'
 
 export function TaskOutputPane({
   sessionId,
@@ -29,6 +30,7 @@ export function TaskOutputPane({
    *  losing the row's expand state. */
   enabled: boolean
 }) {
+  const t = useT('tasks')
   const { state, loadEarlier } = useTaskOutputStore(sessionId, taskId, enabled)
   const setOutputOs = useOverlayScrollbar({ autoHide: 'leave' })
   const text = renderTaskOutput(state.chunks)
@@ -40,13 +42,13 @@ export function TaskOutputPane({
       <div className="task-output-head">
         {exitCode != null && (
           <span className="task-output-exit" data-exit={exitCode === 0 ? 'ok' : 'failed'}>
-            {`exit ${exitCode}`}
+            {t('output.exit', { code: exitCode })}
           </span>
         )}
         <div className="task-output-head-tools">
           {state.live && (
-            <span className="task-output-live" aria-label="Streaming">
-              live
+            <span className="task-output-live" aria-label={t('output.streamingAria')}>
+              {t('output.live')}
             </span>
           )}
           {canLoadEarlier && (
@@ -56,14 +58,14 @@ export function TaskOutputPane({
               disabled={state.loadingEarlier}
               onClick={loadEarlier}
             >
-              {state.loadingEarlier ? 'Loading…' : 'Load earlier'}
+              {state.loadingEarlier ? t('state.loading') : t('output.loadEarlier')}
             </button>
           )}
         </div>
       </div>
       {state.chunks.length === 0 ? (
         <div className="task-output-note">
-          {state.live ? 'Waiting for output…' : 'No output was captured.'}
+          {state.live ? t('output.waiting') : t('output.none')}
         </div>
       ) : (
         <div className="task-output" ref={setOutputOs}>
@@ -71,13 +73,13 @@ export function TaskOutputPane({
         </div>
       )}
       {state.truncatedHead && (
-        <div className="task-output-note">The head of this view was dropped to keep it bounded.</div>
+        <div className="task-output-note">{t('output.headDropped')}</div>
       )}
       {state.pruned && state.exhausted && (
-        <div className="task-output-note">Earlier output was dropped to keep the run bounded.</div>
+        <div className="task-output-note">{t('output.pruned')}</div>
       )}
       {state.capReached && (
-        <div className="task-output-note">Older output not loaded — the pane keeps 1 MiB.</div>
+        <div className="task-output-note">{t('output.capReached')}</div>
       )}
       {state.error && <div className="task-output-note task-output-error">{state.error}</div>}
     </div>

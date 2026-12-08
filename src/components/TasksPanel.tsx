@@ -39,6 +39,7 @@ import { TaskStatusIcon, TaskTypeIcon } from './task-parts'
 import { TaskResultView } from './TaskResultView'
 import { TaskOutputPane } from './TaskOutputPane'
 import { formatError } from '../utils/format-error'
+import { useT } from '../i18n/useT'
 
 /** A run with a byte lane: only shell / monitor produce stdout+stderr; a
  *  subagent's progress rides its transcript instead. */
@@ -77,6 +78,7 @@ export const TasksPanel = memo(function TasksPanel({
   liveOutputSupported?: boolean
   onClose: () => void
 }) {
+  const t = useT('tasks')
   const tasks = useSessionField(sessionId, 'tasks')
   const setPanelOs = useOverlayScrollbar({ autoHide: 'leave' })
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -102,7 +104,7 @@ export const TasksPanel = memo(function TasksPanel({
         await api.post(`/sessions/${encodeURIComponent(sessionId)}/tasks/${encodeURIComponent(taskId)}/stop`, {})
       } catch (err) {
         const msg = formatError(err)
-        toast.error(`Stop task: ${msg}`)
+        toast.error(t('panel.stopFailed', { message: msg }))
         setStopping((prev) => {
           const next = new Set(prev)
           next.delete(taskId)
@@ -113,7 +115,7 @@ export const TasksPanel = memo(function TasksPanel({
       // tasks-snapshot path; leave the stop button disabled (spinner)
       // until then. A wedged notification is recovered by closing the panel.
     },
-    [sessionId, toast],
+    [sessionId, toast, t],
   )
 
   const active = tasks.filter((t) => !isTerminalTaskStatus(t.status))
@@ -147,24 +149,21 @@ export const TasksPanel = memo(function TasksPanel({
   })
 
   return (
-    <aside className="tasks-panel" role="region" aria-label="Tasks">
+    <aside className="tasks-panel" role="region" aria-label={t('panel.aria')}>
       <header className="tasks-panel-header">
-        <span className="tasks-panel-title">Tasks</span>
+        <span className="tasks-panel-title">{t('panel.title')}</span>
         <span className="tasks-panel-count">
-          {animatedActive > 0 ? `${animatedActive} running` : 'idle'}
+          {animatedActive > 0 ? t('panel.running', { count: animatedActive }) : t('panel.idle')}
           {ambientActive > 0 && (
-            <HoverHint
-              label="Housekeeping tasks the CLI runs itself — listed here, excluded from activity counts"
-              side="top"
-            >
+            <HoverHint label={t('panel.ambientHint')} side="top">
               <span className="tasks-panel-count-ambient">
-                {` +${ambientActive} ambient`}
+                {' '}{t('panel.ambient', { count: ambientActive })}
               </span>
             </HoverHint>
           )}
         </span>
         <span className="tasks-panel-spacer" />
-        <button className="icon-btn tasks-panel-icon-btn" onClick={onClose} aria-label="Close">
+        <button className="icon-btn tasks-panel-icon-btn" onClick={onClose} aria-label={t('action.close')}>
           <IconX size={14} />
         </button>
       </header>
@@ -177,9 +176,7 @@ export const TasksPanel = memo(function TasksPanel({
       <div className="tasks-panel-scroll" ref={scrollRefMerged}>
         <div className="tasks-panel-body" ref={bodyRef}>
           {tasks.length === 0 && (
-            <div className="tasks-panel-empty">
-              No tasks yet. Background commands and subagents the model launches appear here.
-            </div>
+            <div className="tasks-panel-empty">{t('panel.empty')}</div>
           )}
           {active.length > 0 && (
             <section className="tasks-panel-section">
@@ -190,7 +187,7 @@ export const TasksPanel = memo(function TasksPanel({
           )}
           {finished.length > 0 && (
             <section className="tasks-panel-section">
-              <div className="tasks-panel-section-title">Finished</div>
+              <div className="tasks-panel-section-title">{t('panel.finished')}</div>
               {finished.map((t) => (
                 <TaskRow key={`${t.taskId}:${t.runId ?? ''}`} sessionId={sessionId} task={t} panelVisible={panelVisible} liveOutputSupported={liveOutputSupported} stopping={false} onStop={stopTask} onViewTranscript={openTranscript} />
               ))}
@@ -230,6 +227,7 @@ const TaskRow = memo(function TaskRow({
   onStop: (taskId: string) => void
   onViewTranscript?: (task: TaskRecordUi) => void
 }) {
+  const t = useT('tasks')
   const openResource = useOptionalOpenResource()
   const terminal = isTerminalTaskStatus(task.status)
   // A subagent row opens the transcript viewer. On the native provider the
@@ -283,7 +281,7 @@ const TaskRow = memo(function TaskRow({
           </HoverHint>
           {((task.subagentType || task.workflowName || task.taskType) || elapsedNode) && (
             <span className="tasks-row-meta">
-              {[task.subagentType ?? task.workflowName ?? task.taskType, task.isBackgrounded ? 'background' : null, task.skipTranscript || task.ambient ? 'ambient' : null, task.reason === 'worker_restart' ? 'worker restarted' : null]
+              {[task.subagentType ?? task.workflowName ?? task.taskType, task.isBackgrounded ? t('row.background') : null, task.skipTranscript || task.ambient ? t('row.ambient') : null, task.reason === 'worker_restart' ? t('row.workerRestarted') : null]
                 .filter(Boolean)
                 .join(' · ')}
               {elapsedNode && (task.subagentType || task.workflowName || task.taskType) && ' · '}
@@ -307,11 +305,11 @@ const TaskRow = memo(function TaskRow({
           )}
         </span>
         {openResource && (
-          <HoverHint label={`Open preview: ${task.description || task.taskId}`} side="top">
+          <HoverHint label={t('row.openPreviewHint', { label: task.description || task.taskId })} side="top">
             <button
               type="button"
               className="icon-btn tasks-row-open"
-              aria-label="Open task preview"
+              aria-label={t('row.openPreviewAria')}
               onClick={() => openResource(sessionId, taskResource(sessionId, task.taskId))}
             >
               <IconEye size={12} />
@@ -319,11 +317,11 @@ const TaskRow = memo(function TaskRow({
           </HoverHint>
         )}
         {canViewTranscript && onViewTranscript && (
-          <HoverHint label={`View on-disk transcript: ${task.description || task.taskId}`} side="top">
+          <HoverHint label={t('row.transcriptHint', { label: task.description || task.taskId })} side="top">
             <button
               type="button"
               className="icon-btn tasks-row-view"
-              aria-label="View subagent transcript"
+              aria-label={t('row.transcriptAria')}
               onClick={() => onViewTranscript(task)}
             >
               <IconFileText size={12} />
@@ -332,13 +330,13 @@ const TaskRow = memo(function TaskRow({
         )}
         {hasOutputLane && (
           <HoverHint
-            label={outputOpen ? 'Hide output' : terminal ? 'Show output' : 'Watch output'}
+            label={outputOpen ? t('row.hideOutput') : terminal ? t('row.showOutput') : t('row.watchOutput')}
             side="top"
           >
             <button
               type="button"
               className="icon-btn tasks-row-output-toggle"
-              aria-label={outputOpen ? 'Hide output' : 'Show output'}
+              aria-label={outputOpen ? t('row.hideOutput') : t('row.showOutput')}
               aria-pressed={outputOpen}
               onClick={() => setOutputOpen((v) => !v)}
             >
@@ -347,11 +345,11 @@ const TaskRow = memo(function TaskRow({
           </HoverHint>
         )}
         {hasResultBody && (
-          <HoverHint label={resultOpen ? 'Hide output' : 'Show output'} side="top">
+          <HoverHint label={resultOpen ? t('row.hideOutput') : t('row.showOutput')} side="top">
             <button
               type="button"
               className="icon-btn tasks-row-result-toggle"
-              aria-label={resultOpen ? 'Hide output' : 'Show output'}
+              aria-label={resultOpen ? t('row.hideOutput') : t('row.showOutput')}
               aria-pressed={resultOpen}
               onClick={() => setResultOpen((v) => !v)}
             >
@@ -360,7 +358,7 @@ const TaskRow = memo(function TaskRow({
           </HoverHint>
         )}
         {!terminal && (
-          <HoverHint label={`Stop ${task.description || task.taskId}`} side="top">
+          <HoverHint label={t('row.stopHint', { label: task.description || task.taskId })} side="top">
             <button
               type="button"
               className="icon-btn tasks-row-stop"

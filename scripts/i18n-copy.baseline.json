@@ -1,5 +1,5 @@
 {
-  "total": 639,
+  "total": 591,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -68,9 +68,6 @@
     "components/SubagentOverlay.tsx": 17,
     "components/SubagentTranscriptBody.tsx": 3,
     "components/SubagentTranscriptDialog.tsx": 3,
-    "components/TaskOutputPane.tsx": 10,
-    "components/TaskResultView.tsx": 5,
-    "components/TasksPanel.tsx": 24,
     "components/terminal/TerminalOverlay.tsx": 14,
     "components/ToastHost.tsx": 4,
     "components/TodoChecklist.tsx": 7,
@@ -96,7 +93,6 @@
     "resources/ResourcePreviewButton.tsx": 4,
     "resources/ResourceSnapshotDiffBody.tsx": 8,
     "resources/ResourceSubagentBody.tsx": 5,
-    "resources/ResourceTaskBody.tsx": 9,
     "session-sync/useSessionStreamError.ts": 1,
     "setup-required.ts": 1
   }

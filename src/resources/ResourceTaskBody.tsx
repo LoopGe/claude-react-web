@@ -17,6 +17,7 @@ import { TaskResultView, type TaskResultState } from '../components/TaskResultVi
 import { useTaskResult } from '../hooks/useTaskResult'
 import { canonicalResultText, hasRicherCanonicalResult as hasRicherResult } from '../utils/task-result'
 import { useOptionalOpenResource } from './context'
+import { useT } from '../i18n/useT'
 
 export function ResourceTaskBody({
   address,
@@ -27,8 +28,9 @@ export function ResourceTaskBody({
    *  resolve against it. */
   cwd?: string
 }) {
+  const t = useT('tasks')
   const parsed = useMemo(() => parseTaskResource(address), [address])
-  if (!parsed) return <div className="hint">Nothing can open this address.</div>
+  if (!parsed) return <div className="hint">{t('resource.invalidAddress')}</div>
   return <TaskBody sessionId={parsed.sessionId} taskId={parsed.taskId} cwd={cwd} />
 }
 
@@ -41,6 +43,7 @@ function TaskBody({
   taskId: string
   cwd?: string
 }) {
+  const t = useT('tasks')
   const tasks = useSessionField(sessionId, 'tasks')
   const subagentIndex = useSessionField(sessionId, 'subagentIndex')
   const ready = useSessionField(sessionId, 'replayReady')
@@ -67,9 +70,7 @@ function TaskBody({
   if (!record) {
     return (
       <div className="hint">
-        {ready
-          ? 'Task not found — finished tasks are capped at 50 and may have been evicted.'
-          : 'Loading task…'}
+        {ready ? t('resource.notFound') : t('resource.loading')}
       </div>
     )
   }
@@ -89,9 +90,9 @@ function TaskBody({
           {record.description || record.taskId}
         </span>
         <span className="resource-task-kind">
-          <TaskTypeIcon task={record} /> {record.taskType ?? 'task'}
+          <TaskTypeIcon task={record} /> {record.taskType ?? t('resource.kindFallback')}
         </span>
-        {record.isBackgrounded && <span className="resource-task-badge">background</span>}
+        {record.isBackgrounded && <span className="resource-task-badge">{t('row.background')}</span>}
         {record.startedAt != null && (
           <span className="resource-task-elapsed">
             <ElapsedTimer
@@ -108,7 +109,7 @@ function TaskBody({
             className="btn"
             onClick={() => openResource(sessionId, subagentResource(sessionId, record.toolUseId!))}
           >
-            Open agent
+            {t('resource.openAgent')}
           </button>
         )}
       </header>
@@ -158,6 +159,7 @@ function TaskDetails({
   compact?: boolean
   showEmpty?: boolean
 }) {
+  const t = useT('tasks')
   return (
     <div
       className={`resource-task-details${compact ? ' resource-task-details-compact' : ''}`}
@@ -165,8 +167,10 @@ function TaskDetails({
       {record.progressSummary && (
         <div className="resource-task-progress">{record.progressSummary}</div>
       )}
-      {record.lastToolName && <div className="hint">Last tool: {record.lastToolName}</div>}
-      {record.reason && <div className="hint">Reason: {record.reason}</div>}
+      {record.lastToolName && (
+        <div className="hint">{t('resource.lastTool', { name: record.lastToolName })}</div>
+      )}
+      {record.reason && <div className="hint">{t('resource.reason', { reason: record.reason })}</div>}
       {record.resourceLinks && record.resourceLinks.length > 0 && (
         <ul className="resource-task-links">
           {record.resourceLinks.map((link) => (
@@ -189,7 +193,7 @@ function TaskDetails({
       ) : (record.resultRef?.totalChars ?? record.result?.length ?? 0) > 0 ? (
         <TaskResultView sessionId={sessionId} task={record} enabled state={resultState} />
       ) : showEmpty ? (
-        <div className="hint">No output recorded yet.</div>
+        <div className="hint">{t('resource.noOutput')}</div>
       ) : null}
     </div>
   )
