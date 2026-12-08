@@ -15,6 +15,8 @@ import { useMergedRef } from '../utils/mergedRef'
 import { IconX } from './icons/ToolIcons'
 import type { StructuredPermissionMode, StructuredRunRequest, StructuredRunResult } from '../../shared/structured'
 import { formatError } from '../utils/format-error'
+import { useT, type TFunction } from '../i18n/useT'
+import type { StructuredKey } from '../../shared/i18n/dictionaries/en/structured'
 
 const DEFAULT_SCHEMA = JSON.stringify(
   { type: 'object', properties: { result: { type: 'string' } } },
@@ -22,28 +24,33 @@ const DEFAULT_SCHEMA = JSON.stringify(
   2,
 )
 
-const PERMISSION_MODES: { value: StructuredPermissionMode; label: string }[] = [
-  { value: 'default', label: 'Default (read: auto-allow, risky: denied)' },
-  { value: 'acceptEdits', label: 'Accept edits' },
-  { value: 'dontAsk', label: 'Don’t ask (deny unless pre-approved)' },
-  { value: 'auto', label: 'Auto (model classifier)' },
-  { value: 'bypassPermissions', label: 'Bypass permissions (dangerous)' },
+const PERMISSION_MODES: { value: StructuredPermissionMode; key: StructuredKey }[] = [
+  { value: 'default', key: 'mode.default' },
+  { value: 'acceptEdits', key: 'mode.acceptEdits' },
+  { value: 'dontAsk', key: 'mode.dontAsk' },
+  { value: 'auto', key: 'mode.auto' },
+  { value: 'bypassPermissions', key: 'mode.bypass' },
 ]
 
-function errorMessage(sub?: StructuredRunResult['errorSubtype'], errors?: string[]): string {
+function errorMessage(
+  sub: StructuredRunResult['errorSubtype'] | undefined,
+  errors: string[] | undefined,
+  t: TFunction<'structured'>,
+): string {
   if (errors && errors.length > 0) return errors.join('; ')
   switch (sub) {
     case 'error_max_structured_output_retries':
-      return 'The agent could not produce output matching the JSON-schema (retry limit reached).'
+      return t('error.retries')
     case 'error_max_turns':
-      return 'The run exceeded the turn limit.'
+      return t('error.maxTurns')
     case 'error_during_execution':
     default:
-      return 'The run failed during execution.'
+      return t('error.execution')
   }
 }
 
 export function StructuredPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const t = useT('structured')
   const { running, result, error, run, cancel, reset } = useStructuredRun()
 
   const [prompt, setPrompt] = useState('')
@@ -116,7 +123,7 @@ export function StructuredPanel({ open, onClose }: { open: boolean; onClose: () 
     try {
       schema = JSON.parse(schemaText)
       if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) {
-        throw new Error('schema must be a JSON object')
+        throw new Error(t('schema.mustBeObject'))
       }
     } catch (err) {
       setSchemaError(formatError(err))
@@ -144,31 +151,31 @@ export function StructuredPanel({ open, onClose }: { open: boolean; onClose: () 
       open={open}
       onClose={close}
       variant="modal"
-      ariaLabel="Structured output"
+      ariaLabel={t('dialog.title')}
       cardClassName="structured-panel"
       cardStyle={{ width: 720, maxWidth: '92vw' }}
     >
       <div className="modal-header">
-        <h3>Structured output</h3>
-        <button className="btn btn-icon-sm" onClick={close} aria-label="Close">
+        <h3>{t('dialog.title')}</h3>
+        <button className="btn btn-icon-sm" onClick={close} aria-label={t('action.close')}>
           <IconX />
         </button>
       </div>
 
       <div className="modal-section structured-body" ref={bodyRefMerged}>
         <div className="structured-body-content" ref={bodyContentRef}>
-        <label className="field-label">Prompt</label>
+        <label className="field-label">{t('prompt.label')}</label>
         <textarea
           className="textarea"
           rows={3}
-          placeholder="e.g. List all API endpoints in this repository…"
+          placeholder={t('prompt.placeholder')}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           disabled={running}
         />
 
         <div className="structured-subrow">
-          <label className="field-label">JSON-schema</label>
+          <label className="field-label">{t('schema.label')}</label>
         </div>
         <textarea
           className="textarea structured-schema"
@@ -184,30 +191,30 @@ export function StructuredPanel({ open, onClose }: { open: boolean; onClose: () 
         {schemaError && <div className="field-error">{schemaError}</div>}
 
         <button className="btn btn-sm" onClick={() => setShowAdvanced((s) => !s)}>
-          {showAdvanced ? 'Hide' : 'Show'} advanced options
+          {showAdvanced ? t('advanced.hide') : t('advanced.show')}
         </button>
 
         {showAdvanced && (
           <div className="structured-advanced">
             <div className="structured-grid">
               <label className="field-label">
-                Model
-                <input className="input" value={model} onChange={(e) => setModel(e.target.value)} placeholder="(default)" disabled={running} />
+                {t('field.model')}
+                <input className="input" value={model} onChange={(e) => setModel(e.target.value)} placeholder={t('field.defaultPlaceholder')} disabled={running} />
               </label>
               <label className="field-label">
-                CWD
-                <input className="input" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="(default)" disabled={running} />
+                {t('field.cwd')}
+                <input className="input" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder={t('field.defaultPlaceholder')} disabled={running} />
               </label>
               <label className="field-label">
-                Max turns
-                <input className="input" value={maxTurns} onChange={(e) => setMaxTurns(e.target.value)} placeholder="(unset)" disabled={running} />
+                {t('field.maxTurns')}
+                <input className="input" value={maxTurns} onChange={(e) => setMaxTurns(e.target.value)} placeholder={t('field.unsetPlaceholder')} disabled={running} />
               </label>
             </div>
             <label className="field-label">
-              Permission mode
+              {t('mode.label')}
               <select className="select" value={permissionMode} onChange={(e) => setPermissionMode(e.target.value as StructuredPermissionMode)} disabled={running}>
                 {PERMISSION_MODES.map((m) => (
-                  <option key={m.value} value={m.value}>{m.label}</option>
+                  <option key={m.value} value={m.value}>{t(m.key)}</option>
                 ))}
               </select>
             </label>
@@ -221,24 +228,24 @@ export function StructuredPanel({ open, onClose }: { open: boolean; onClose: () 
           <div className="structured-result-content" ref={resultContentRef}>
           {error && <div className="field-error">{error}</div>}
           {result && !result.ok && (
-            <div className="field-error">{errorMessage(result.errorSubtype, result.errors)}</div>
+            <div className="field-error">{errorMessage(result.errorSubtype, result.errors, t)}</div>
           )}
           {result && result.ok && (
             <>
               <div className="structured-subrow">
-                <label className="field-label">Result</label>
+                <label className="field-label">{t('result.label')}</label>
                 <button className="btn btn-sm" onClick={handleCopy} disabled={!result.structuredOutput}>
-                  {copied ? 'Copied' : 'Copy'}
+                  {copied ? t('result.copied') : t('action.copy')}
                 </button>
               </div>
-              <pre className="code-block structured-json" ref={setJsonOs}>{result.structuredOutput !== undefined ? formatJson(result.structuredOutput) : result.rawText ?? '(no output)'}</pre>
+              <pre className="code-block structured-json" ref={setJsonOs}>{result.structuredOutput !== undefined ? formatJson(result.structuredOutput) : result.rawText ?? t('result.noOutput')}</pre>
               <div className="hint structured-meta">
-                {typeof result.numTurns === 'number' && `turns: ${result.numTurns}`}
-                {typeof result.totalCostUsd === 'number' && ` · cost: $${result.totalCostUsd.toFixed(4)}`}
+                {typeof result.numTurns === 'number' && t('result.turns', { count: result.numTurns })}
+                {typeof result.totalCostUsd === 'number' && ` · ${t('result.cost', { cost: result.totalCostUsd.toFixed(4) })}`}
               </div>
             </>
           )}
-          {running && <div className="hint">Running…</div>}
+          {running && <div className="hint">{t('run.running')}</div>}
           </div>
         </div>
       )}
@@ -246,11 +253,11 @@ export function StructuredPanel({ open, onClose }: { open: boolean; onClose: () 
       <div className="modal-footer">
         <span className="modal-footer-actions">
           {running ? (
-            <button className="btn btn-danger" onClick={cancel}>Cancel</button>
+            <button className="btn btn-danger" onClick={cancel}>{t('action.cancel')}</button>
           ) : (
             <>
-              <button className="btn" onClick={close}>Close</button>
-              <button className="btn btn-primary" onClick={submit} disabled={!prompt.trim()}>Run</button>
+              <button className="btn" onClick={close}>{t('action.close')}</button>
+              <button className="btn btn-primary" onClick={submit} disabled={!prompt.trim()}>{t('run.run')}</button>
             </>
           )}
         </span>
