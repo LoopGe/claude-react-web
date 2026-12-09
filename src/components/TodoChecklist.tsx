@@ -34,6 +34,7 @@ import { AnimatePresence } from 'motion/react'
 import { BottomCardMotion } from './BottomCardMotion'
 import { useLocalStorage } from '../hooks/useLocalStorage'
 import { useRotor } from '../hooks/useRotor'
+import { useT } from '../i18n/useT'
 import { TodoDetailPopover } from './TodoDetailPopover'
 import {
   buildTaskStateMap,
@@ -89,6 +90,7 @@ function keyCollapsed(sid?: string): string | null {
 }
 
 export const TodoChecklist = memo(function TodoChecklist({ messages, working, skin, clearing, sessionId, serverTasks }: Props) {
+  const t = useT('chat')
   const result = useMemo(() => extractTodos(messages, !!working, serverTasks), [messages, working, serverTasks])
   const hc = skin === 'hc'
   // Cap the list height so a long checklist doesn't dominate the viewport
@@ -287,14 +289,14 @@ export const TodoChecklist = memo(function TodoChecklist({ messages, working, sk
           <div
             className={`todo-panel${working ? ' todo-panel-working' : ''}${clearing ? ' todo-panel-clearing' : ''}${collapsed ? ' todo-panel-collapsed' : ''}`}
             role="status"
-            aria-label="Task checklist"
+            aria-label={t('todo.aria')}
           >
             <div
               className="todo-panel-header"
               onMouseEnter={rotor.hoverStart}
               onMouseLeave={rotor.hoverEnd}
             >
-              <span className="todo-panel-title">{renderResult.source === 'todowrite' ? 'TodoList' : 'TaskList'}</span>
+              <span className="todo-panel-title">{renderResult.source === 'todowrite' ? t('sidePanel.todoList') : t('sidePanel.taskList')}</span>
               {rotorActive && (
                 <DockRotor
                   slideKey={rotorTask?.key ?? ''}
@@ -309,10 +311,10 @@ export const TodoChecklist = memo(function TodoChecklist({ messages, working, sk
                   type="button"
                   className={`todo-panel-collapse${collapsed ? '' : ' open'}`}
                   onClick={() => setCollapsed((c) => !c)}
-                  title={collapsed ? 'Expand task list' : 'Collapse task list'}
+                  title={collapsed ? t('todo.expand') : t('todo.collapse')}
                   aria-expanded={!collapsed}
                   aria-controls="todo-panel-list"
-                  aria-label={collapsed ? 'Expand task list' : 'Collapse task list'}
+                  aria-label={collapsed ? t('todo.expand') : t('todo.collapse')}
                 >
                   <IconChevronDown size={16} />
                 </button>

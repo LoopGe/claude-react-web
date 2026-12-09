@@ -371,4 +371,35 @@ export const zh = {
   'userDialog.fallbackModel': '回退模型',
   'userDialog.retractHint': '无论选择哪一项，此请求已流式输出的部分回复都会被撤回。',
   'userDialog.cancelHint': '取消会应用对话框的默认行为。',
+
+  // ── 聊天底部卡片 + 上下文栏 ──
+  'contextBar.used': '已用',
+  'contextBar.compact': '压缩',
+  'contextBar.until': '距压缩',
+  'contextBar.off': '关闭',
+  'contextBar.ariaOff': '{label} 关闭',
+  'contextBar.ariaPct': '{label}：{pct}%',
+  'contextBar.ariaEmpty': '{label}：—',
+  'contextBar.outputTitle': '本次调用输出 token：{tokens}',
+  'contextBar.output': '{tokens} 输出',
+  'contextBar.cacheTitle': '缓存命中：读取 {read} · 写入 {written}',
+  'contextBar.cache': '缓存 {read}',
+
+  'recap.title': '会话摘要',
+  'recap.unavailable': '摘要不可用',
+  'recap.retry': '重试摘要',
+  'recap.close': '关闭摘要',
+  'recap.loading': '正在为你梳理此会话…',
+  'recap.unknownError': '未知错误',
+
+  'monitor.aria': '运行中的监控',
+  'monitor.title': '监控',
+  'monitor.expand': '展开监控列表',
+  'monitor.collapse': '收起监控列表',
+  'monitor.persistent': '常驻',
+  'monitor.fallback': '后台监控',
+
+  'todo.aria': '任务清单',
+  'todo.expand': '展开任务列表',
+  'todo.collapse': '收起任务列表',
 } satisfies Record<ChatKey, string>

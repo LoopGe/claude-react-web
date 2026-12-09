@@ -21,6 +21,7 @@ import {
 import type { ContextUsage } from '../types/context-usage'
 import { contextUsageStats } from '../utils/context-usage'
 import { formatTokens } from '../utils/format'
+import { useT } from '../i18n/useT'
 
 /** The percentage-cells show bare numbers (25% · 84% · 70%) by default; the
  *  "used · compact · until" word labels are revealed on hover and revert to
@@ -33,6 +34,7 @@ interface Props {
 }
 
 export const ContextBar = memo(function ContextBar({ usage }: Props) {
+  const t = useT('chat')
   // Prefer rawMaxTokens (the model's real advertised context window) over
   // maxTokens (which may be reduced by compaction headroom reserves).
   // Shared used%/threshold/level math — one ladder for the bar and the orb.
@@ -107,13 +109,13 @@ export const ContextBar = memo(function ContextBar({ usage }: Props) {
     lvl?: 'warn' | 'danger',
   ) => {
     const text =
-      value === 'off' ? 'off' : value != null ? `${Math.round(value)}%` : '—'
+      value === 'off' ? t('contextBar.off') : value != null ? `${Math.round(value)}%` : '—'
     const aria =
       value === 'off'
-        ? `${label} off`
+        ? t('contextBar.ariaOff', { label })
         : value != null
-          ? `${label} ${Math.round(value)}%`
-          : `${label} —`
+          ? t('contextBar.ariaPct', { label, pct: Math.round(value) })
+          : t('contextBar.ariaEmpty', { label })
     return (
       <span
         className={`ctx-bar-stat ctx-bar-stat-${name}${lvl ? ` ctx-bar-stat-${lvl}` : ''}`}
@@ -143,17 +145,17 @@ export const ContextBar = memo(function ContextBar({ usage }: Props) {
             onPointerEnter={revealLabels}
             onPointerLeave={hideLabelsAfterDelay}
           >
-            {stat('used', 'used', bounded)}
+            {stat('used', t('contextBar.used'), bounded)}
             <span className="ctx-bar-sep" aria-hidden>
               {' '}·{' '}
             </span>
-            {stat('compact', 'compact', compactStat)}
+            {stat('compact', t('contextBar.compact'), compactStat)}
             <span className="ctx-bar-sep" aria-hidden>
               {' '}·{' '}
             </span>
             {stat(
               'until',
-              'until',
+              t('contextBar.until'),
               untilStat,
               // When compact is off the placeholder is not a warning — never
               // paint the '—' with warn/danger from the unused-headroom math.
@@ -166,13 +168,22 @@ export const ContextBar = memo(function ContextBar({ usage }: Props) {
         <span className="ctx-bar-nums">
           {hasData ? `${formatTokens(usedTokens!)} / ${formatTokens(max!)}` : '— / —'}
           {usage?.outputTokens != null && usage.outputTokens > 0 && (
-            <span className="ctx-bar-out" title={`Output tokens this call: ${formatTokens(usage.outputTokens)}`}>
-              {' '}· {formatTokens(usage.outputTokens)} out
+            <span
+              className="ctx-bar-out"
+              title={t('contextBar.outputTitle', { tokens: formatTokens(usage.outputTokens) })}
+            >
+              {' '}· {t('contextBar.output', { tokens: formatTokens(usage.outputTokens) })}
             </span>
           )}
           {usage?.cacheReadTokens != null && usage.cacheReadTokens > 0 && (
-            <span className="ctx-bar-cache" title={`Cache hit: ${formatTokens(usage.cacheReadTokens)} read · ${formatTokens(usage.cacheCreationTokens ?? 0)} written`}>
-              {' '}· cache {formatTokens(usage.cacheReadTokens)}
+            <span
+              className="ctx-bar-cache"
+              title={t('contextBar.cacheTitle', {
+                read: formatTokens(usage.cacheReadTokens),
+                written: formatTokens(usage.cacheCreationTokens ?? 0),
+              })}
+            >
+              {' '}· {t('contextBar.cache', { read: formatTokens(usage.cacheReadTokens) })}
             </span>
           )}
         </span>

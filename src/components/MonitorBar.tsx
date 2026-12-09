@@ -46,6 +46,7 @@ import { parseMonitorTaskId } from '../../shared/user-frames'
 import { extractTags } from './message-list/rendering'
 import { MonitorDetailPopover, type MonitorDetail } from './MonitorDetailPopover'
 import type { AnchorRect } from './AnchoredPopover'
+import { useT, type TFunction } from '../i18n/useT'
 
 interface MonitorInfo {
   /** tool_use id of the Monitor call — stable key. */
@@ -83,6 +84,7 @@ function keyCollapsed(sid?: string): string | null {
 }
 
 export const MonitorBar = memo(function MonitorBar({ messages, clearing, sessionId }: Props) {
+  const t = useT('chat')
   const [now, setNow] = useState(() => Date.now())
 
   // Overlay scrollbar for the list (same treatment as .todo-panel-list: the
@@ -107,7 +109,7 @@ export const MonitorBar = memo(function MonitorBar({ messages, clearing, session
     return () => clearInterval(t)
   }, [])
 
-  const monitors = useMemo(() => extractRunningMonitors(messages, now), [messages, now])
+  const monitors = useMemo(() => extractRunningMonitors(messages, now, t), [messages, now, t])
 
   // Freeze the last non-empty monitor list so a /clear can keep rendering it
   // (fading) after the store wipes `messages`. Updated only while NOT
@@ -213,14 +215,14 @@ export const MonitorBar = memo(function MonitorBar({ messages, clearing, session
           <div
             className={`monitor-bar${clearing ? ' monitor-bar-clearing' : ''}${collapsed ? ' monitor-bar-collapsed' : ''}`}
             role="status"
-            aria-label="Running monitors"
+            aria-label={t('monitor.aria')}
           >
             <div
               className="monitor-bar-header"
               onMouseEnter={rotor.hoverStart}
               onMouseLeave={rotor.hoverEnd}
             >
-              <span className="monitor-bar-title">Monitors</span>
+              <span className="monitor-bar-title">{t('monitor.title')}</span>
               {rotorActive && (
                 <DockRotor
                   slideKey={rotorItem?.key ?? ''}
@@ -235,10 +237,10 @@ export const MonitorBar = memo(function MonitorBar({ messages, clearing, session
                   type="button"
                   className={`monitor-bar-collapse${collapsed ? '' : ' open'}`}
                   onClick={() => setCollapsed((c) => !c)}
-                  title={collapsed ? 'Expand monitor list' : 'Collapse monitor list'}
+                  title={collapsed ? t('monitor.expand') : t('monitor.collapse')}
                   aria-expanded={!collapsed}
                   aria-controls={listId}
-                  aria-label={collapsed ? 'Expand monitor list' : 'Collapse monitor list'}
+                  aria-label={collapsed ? t('monitor.expand') : t('monitor.collapse')}
                 >
                   <IconChevronDown size={16} />
                 </button>
@@ -280,7 +282,7 @@ export const MonitorBar = memo(function MonitorBar({ messages, clearing, session
                     <span className="monitor-text truncate">
                       <span className="monitor-text-shimmer">{m.description}</span>
                     </span>
-                    {m.persistent && <span className="pill tool-chip tool-chip-accent">persistent</span>}
+                    {m.persistent && <span className="pill tool-chip tool-chip-accent">{t('monitor.persistent')}</span>}
                   </li>
                 ))}
               </ul>
@@ -311,7 +313,7 @@ const TASK_STOP = 'TaskStop'
 /** Walk the message stream and return the Monitor calls that appear to still
  *  be running. Mirrors the tool_use/tool_result correlation approach used by
  *  TodoChecklist's extractFromTaskEvents. */
-function extractRunningMonitors(messages: SdkMessage[], now: number): MonitorInfo[] {
+function extractRunningMonitors(messages: SdkMessage[], now: number, t: TFunction<'chat'>): MonitorInfo[] {
   // 1) Index every tool_result text by the tool_use_id it answers.
   const resultByToolUseId = new Map<string, string>()
   for (const msg of messages) {
@@ -359,7 +361,7 @@ function extractRunningMonitors(messages: SdkMessage[], now: number): MonitorInf
       const start = typeof msg.receivedAt === 'number' ? msg.receivedAt : undefined
 
       const description =
-        str(input?.description) ?? firstLine(str(input?.command)) ?? 'Background monitor'
+        str(input?.description) ?? firstLine(str(input?.command)) ?? t('monitor.fallback')
 
       candidates.push({
         key: toolUseId ?? `monitor:${candidates.length}`,

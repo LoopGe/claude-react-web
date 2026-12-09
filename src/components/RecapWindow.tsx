@@ -17,6 +17,7 @@ import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useTopBannerMotion, useTopCardMotion } from '../utils/transitions'
 import { Markdown } from './Markdown'
 import { IconSparkles, IconAlertTriangle, IconX, IconRotateCcw } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 interface Props {
   recap: SessionRecap
@@ -33,6 +34,7 @@ interface Props {
 }
 
 export const RecapWindow = memo(function RecapWindow({ recap, clearing, onClose, onRetry }: Props) {
+  const t = useT('chat')
   const windowRef = useRef<HTMLDivElement>(null)
   const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
   // Natural height captured at the end of the previous render's layout pass.
@@ -151,7 +153,7 @@ export const RecapWindow = memo(function RecapWindow({ recap, clearing, onClose,
       ref={windowRef}
       className={`recap-window${clearing ? ' recap-window-clearing' : ''}`}
       role="dialog"
-      aria-label="Session recap"
+      aria-label={t('recap.title')}
       initial={card.initial}
       animate={card.animate}
       // Normal close fades + folds the height away (useTopCardMotion) so the
@@ -170,7 +172,7 @@ export const RecapWindow = memo(function RecapWindow({ recap, clearing, onClose,
           ) : (
             <IconSparkles size={14} />
           )}
-          {recap.status === 'error' ? 'Recap unavailable' : 'Session recap'}
+          {recap.status === 'error' ? t('recap.unavailable') : t('recap.title')}
         </span>
         {/* Actions cluster hugs the right edge (header is space-between):
             retry sits directly beside close instead of floating mid-header. */}
@@ -180,8 +182,8 @@ export const RecapWindow = memo(function RecapWindow({ recap, clearing, onClose,
               type="button"
               className="recap-window-retry"
               onClick={onRetry}
-              aria-label="Retry recap"
-              title="Retry recap"
+              aria-label={t('recap.retry')}
+              title={t('recap.retry')}
             >
               <IconRotateCcw size={14} />
             </button>
@@ -190,7 +192,7 @@ export const RecapWindow = memo(function RecapWindow({ recap, clearing, onClose,
             type="button"
             className="recap-window-close"
             onClick={onClose}
-            aria-label="Close recap"
+            aria-label={t('recap.close')}
           >
             <IconX size={14} />
           </button>
@@ -213,10 +215,10 @@ export const RecapWindow = memo(function RecapWindow({ recap, clearing, onClose,
           {recap.status === 'pending' ? (
             <div className="recap-msg-loading-body">
               <span className="recap-msg-loading-bar" aria-hidden />
-              <span>Catching you up on this session…</span>
+              <span>{t('recap.loading')}</span>
             </div>
           ) : recap.status === 'error' ? (
-            <div className="recap-window-error">{recap.error ?? 'Unknown error'}</div>
+            <div className="recap-window-error">{recap.error ?? t('recap.unknownError')}</div>
           ) : (
             <RecapBody recap={recap} />
           )}

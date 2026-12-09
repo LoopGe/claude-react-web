@@ -407,6 +407,37 @@ export const en = {
   'userDialog.retractHint':
     'The partial replies already streamed for this request will be retracted, whichever option you choose.',
   'userDialog.cancelHint': 'Cancelling applies the dialog default behavior.',
+
+  // ── Chat bottom cards + context bar ──
+  'contextBar.used': 'used',
+  'contextBar.compact': 'compact',
+  'contextBar.until': 'until',
+  'contextBar.off': 'off',
+  'contextBar.ariaOff': '{label} off',
+  'contextBar.ariaPct': '{label} {pct}%',
+  'contextBar.ariaEmpty': '{label} —',
+  'contextBar.outputTitle': 'Output tokens this call: {tokens}',
+  'contextBar.output': '{tokens} out',
+  'contextBar.cacheTitle': 'Cache hit: {read} read · {written} written',
+  'contextBar.cache': 'cache {read}',
+
+  'recap.title': 'Session recap',
+  'recap.unavailable': 'Recap unavailable',
+  'recap.retry': 'Retry recap',
+  'recap.close': 'Close recap',
+  'recap.loading': 'Catching you up on this session…',
+  'recap.unknownError': 'Unknown error',
+
+  'monitor.aria': 'Running monitors',
+  'monitor.title': 'Monitors',
+  'monitor.expand': 'Expand monitor list',
+  'monitor.collapse': 'Collapse monitor list',
+  'monitor.persistent': 'persistent',
+  'monitor.fallback': 'Background monitor',
+
+  'todo.aria': 'Task checklist',
+  'todo.expand': 'Expand task list',
+  'todo.collapse': 'Collapse task list',
 } as const
 
 export type ChatKey = keyof typeof en
