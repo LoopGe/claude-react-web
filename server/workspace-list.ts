@@ -21,9 +21,13 @@ const HIDDEN_NAMES = new Set(['.git'])
 
 /** Resolve and validate `rel` under `cwd`. Returns both real paths. */
 async function resolveInside(cwd: string, rel: string): Promise<{ root: string; target: string }> {
-  const normalized = rel.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-  if (normalized !== '') {
-    const issue = validateRelativePath(normalized, { isWindows: IS_WINDOWS })
+  const raw = rel.replace(/\\/g, '/')
+  const normalized = raw.replace(/^\/+|\/+$/g, '')
+  // Validate BEFORE stripping the leading slash: `/tmp/x` must stay an
+  // absolute-path rejection (400), not silently become the relative `tmp/x`
+  // and 404 when nothing matches under the root.
+  if (raw !== '') {
+    const issue = validateRelativePath(raw, { isWindows: IS_WINDOWS })
     if (issue) throw new HttpError(400, `invalid path: ${issue}`)
   }
   let root: string
