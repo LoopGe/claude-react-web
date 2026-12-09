@@ -185,6 +185,24 @@ describe('ContextMenu', () => {
     expect(menu.style.top).toBe('300px')
   })
 
+  it('aligns the menu right edge to x when align="end"', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 160,
+      height: 100,
+      top: 0,
+      left: 0,
+      right: 160,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect)
+    const items: ContextMenuItem[] = [{ label: 'Run', onClick: () => {} }]
+    render(<ContextMenu x={500} y={40} align="end" items={items} onClose={() => {}} />)
+    const menu = document.querySelector<HTMLElement>('.ctx-menu')!
+    expect(menu.style.left).toBe('340px')
+  })
+
   it('keeps an above-placed menu anchored when items are added', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const height = this.classList.contains('ctx-menu')

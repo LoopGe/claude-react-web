@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import { getAppPluginRowStatus } from '../../utils/app-plugin-status'
+import type { ContextMenuItem } from '../ContextMenu'
 import { HoverHint } from '../HoverHint'
 import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
-import { IconLayers } from '../icons/ToolIcons'
+import { IconInfo, IconLayers, IconTrash } from '../icons/ToolIcons'
 import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
+import { RowMenu } from './RowMenu'
 import { sourceLabel } from './plugin-labels'
 
 export function PluginCard({
@@ -57,12 +59,34 @@ export function PluginCard({
     </button>
   )
 
+  // Normal file diagnostics are noise in a summary row; keep them for the
+  // states where the file check itself is the problem. Everything else stays
+  // in the detail page's Source section.
+  const showFilesStatus = plugin.runtimeState === 'incompatible' || status.files.tone === 'danger'
+
+  const menuItems: ContextMenuItem[] = [
+    {
+      label: t('card.details'),
+      icon: <IconInfo size={14} />,
+      onClick: onOpen,
+    },
+    ...(!bundled
+      ? [{
+          label: `${t('page.removeConfirm')}…`,
+          icon: <IconTrash size={14} />,
+          danger: true,
+          disabled: busy,
+          onClick: onRequestRemove,
+        }]
+      : []),
+  ]
+
   return (
     <li
       className={`app-plugins-row${!plugin.compatible ? ' app-plugins-row-error' : ''}${highlighted ? ' app-plugins-row-highlight' : ''}`}
       data-plugin-id={plugin.id}
     >
-      <div className="app-plugins-card">
+      <div className="app-plugins-card app-plugins-card--menu-track">
         <span className="app-plugins-card-icon" aria-hidden="true"><IconLayers size={18} /></span>
         <div className="app-plugins-card-main">
           <div className="app-plugins-row-head">
@@ -77,12 +101,13 @@ export function PluginCard({
             <span><code>{plugin.id}</code></span>
             <span>{t('card.version', { version: plugin.version })}</span>
             <span>{sourceLabel(plugin.sourceMode, tStatus)}</span>
-            {plugin.publisher && <span>{plugin.publisher}</span>}
-            <HoverHint label={status.files.hint}>
-              <span tabIndex={0} className={status.files.tone === 'danger' ? 'app-plugins-err' : undefined}>
-                {status.files.label}
-              </span>
-            </HoverHint>
+            {showFilesStatus && (
+              <HoverHint label={status.files.hint}>
+                <span tabIndex={0} className={status.files.tone === 'danger' ? 'app-plugins-err' : undefined}>
+                  {status.files.label}
+                </span>
+              </HoverHint>
+            )}
           </div>
 
           {status.reason && (
@@ -104,17 +129,11 @@ export function PluginCard({
             disabled={busy || (!plugin.enabled && !plugin.compatible)}
             onChange={onToggleEnabled}
           />
-          {!bundled && (
-            <button
-              className="btn"
-              disabled={busy}
-              onClick={onRequestRemove}
-              aria-label={t('card.removeAria', { name })}
-            >
-              {t('card.remove')}
-            </button>
-          )}
         </div>
+
+        {!bundled
+          ? <RowMenu label={t('card.moreAria', { name })} items={menuItems} disabled={busy} />
+          : <span className="app-plugins-row-menu-slot" aria-hidden="true" />}
       </div>
     </li>
   )

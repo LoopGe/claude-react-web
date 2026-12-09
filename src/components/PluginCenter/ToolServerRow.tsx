@@ -1,6 +1,9 @@
 // One server row shared by the global Tool servers tab and each plugin detail.
+// Rows use the same row-list surface as the Installed plugins: fixed trailing
+// switch column, one entity per row.
 import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
+import { IconWorkflow } from '../icons/ToolIcons'
 import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
 import type { ToolServerDiagnostic } from './tool-server-diagnostics'
@@ -63,30 +66,23 @@ export function ToolServerRow({
   return (
     <li className="app-plugins-row">
       <div className="app-plugins-card app-tool-server-card">
+        <span className="app-plugins-card-icon" aria-hidden="true"><IconWorkflow size={18} /></span>
         <div className="app-plugins-card-main">
           <div className="app-plugins-row-head">
-            <span className="app-plugins-name">{title}</span>
-            <StatusBadge tone="muted">
-              {server.source === 'bundled' ? tStatus('toolServer.bundled') : tStatus('toolServer.installed')}
-            </StatusBadge>
-            <StatusBadge tone={server.active ? 'accent' : 'warn'}>
-              {server.active ? tStatus('toolServer.active') : tStatus('toolServer.inactive')}
-            </StatusBadge>
-            {server.requiresCwd && <StatusBadge tone="warn">{tStatus('toolServer.requiresCwd')}</StatusBadge>}
-            {onToggleDefault && (
-              <span className="app-tool-server-switch">
-                <Switch
-                  checked={enabled}
-                  onChange={(next) => onToggleDefault(server.id, next)}
-                  label={tStatus('toolServer.toggleDefault', { name: title })}
-                  disabled={busy}
-                />
-              </span>
-            )}
+            <div className="app-plugins-row-toggle">
+              <span className="app-plugins-name">{title}</span>
+              <StatusBadge tone="muted">
+                {server.source === 'bundled' ? tStatus('toolServer.bundled') : tStatus('toolServer.installed')}
+              </StatusBadge>
+              <StatusBadge tone={server.active ? 'accent' : 'warn'}>
+                {server.active ? tStatus('toolServer.active') : tStatus('toolServer.inactive')}
+              </StatusBadge>
+              {server.requiresCwd && <StatusBadge tone="warn">{tStatus('toolServer.requiresCwd')}</StatusBadge>}
+            </div>
           </div>
+          {description && <p className="app-plugins-desc">{description}</p>}
           <div className="app-plugins-meta">
             <code>{server.id}</code>
-            {description && <span>— {description}</span>}
           </div>
           <ul className="app-tool-server-tools">
             {server.tools.map((tool) => (
@@ -99,6 +95,16 @@ export function ToolServerRow({
             {server.tools.length === 0 && <li>{tStatus('toolServer.none')}</li>}
           </ul>
         </div>
+        {onToggleDefault && (
+          <div className="app-plugins-row-actions">
+            <Switch
+              checked={enabled}
+              onChange={(next) => onToggleDefault(server.id, next)}
+              label={tStatus('toolServer.toggleDefault', { name: title })}
+              disabled={busy}
+            />
+          </div>
+        )}
       </div>
     </li>
   )

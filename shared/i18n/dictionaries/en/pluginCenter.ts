@@ -24,10 +24,10 @@ export const en = {
   'card.disable': 'Disable {name}',
   'card.enable': 'Enable {name}',
   'card.openAria': 'Open {name}',
+  'card.details': 'View details',
+  'card.moreAria': 'More actions for {name}',
   'card.applying': 'Applying…',
   'card.version': 'v{version}',
-  'card.removeAria': 'Remove {name}',
-  'card.remove': 'Remove',
 
   'installed.title': 'Installed',
   'installed.desc': 'Available to this workspace. Disable a plugin to stop loading it.',

@@ -107,6 +107,10 @@ interface Props {
   /** Place the menu below the anchor (default) or above it using the measured
    *  menu height. Composer-anchored menus use 'above'. */
   placement?: 'above' | 'below'
+  /** Which edge of the menu `x` anchors. 'start' (default) puts the menu's
+   *  left edge at x; 'end' puts its right edge there, for menu buttons that
+   *  sit at the right end of a row. */
+  align?: 'start' | 'end'
   items: ContextMenuItem[]
   onClose: (reason?: FloatingDismissReason) => void
   /** The control that opened the menu, when it ALSO toggles it closed.
@@ -128,6 +132,7 @@ export const ContextMenu = memo(function ContextMenu({
   x,
   y,
   placement = 'below',
+  align = 'start',
   items,
   onClose,
   triggerRef,
@@ -188,10 +193,10 @@ export const ContextMenu = memo(function ContextMenu({
       const rect = el.getBoundingClientRect()
       const vw = window.innerWidth
       const vh = window.innerHeight
-      const nx = Math.min(x, vw - rect.width - 4)
+      const nx = align === 'end' ? x - rect.width : x
       const anchorY = placement === 'above' ? y - rect.height : y
       const ny = Math.min(anchorY, vh - rect.height - 4)
-      setPos({ x: Math.max(4, nx), y: Math.max(4, ny) })
+      setPos({ x: Math.max(4, Math.min(nx, vw - rect.width - 4)), y: Math.max(4, ny) })
     }
     clampToViewport()
     const observer = new ResizeObserver(clampToViewport)
@@ -206,7 +211,7 @@ export const ContextMenu = memo(function ContextMenu({
         ?.focus({ preventScroll: true })
     }
     return () => observer.disconnect()
-  }, [x, y, placement, itemsLayoutKey, autoFocus])
+  }, [x, y, placement, align, itemsLayoutKey, autoFocus])
 
   // Flyout placement, measured after the submenu mounts: vertically aligned
   // to the parent row (clamped to the viewport), opening to the menu's right

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { PluginCenterPage } from './PluginCenterPage'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 
@@ -63,7 +63,12 @@ describe('PluginCenterPage status projection', () => {
   it('separates enabled intent from an inactive runtime', () => {
     renderPlugin()
     expect(screen.getByText('Not running')).toBeTruthy()
+    // The summary row omits the healthy file diagnostic; the detail page's
+    // Source section still carries it.
+    expect(screen.queryByText('No recorded file error')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
     expect(screen.getByText('No recorded file error')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Plugins' }))
     const toggle = screen.getByRole('switch', { name: 'Disable Example Plugin' })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     expect(screen.queryByText('Enabled')).toBeNull()
@@ -165,9 +170,13 @@ describe('PluginCenterPage status projection', () => {
     render(<PluginCenterPage open onClose={() => {}} />)
     expect(screen.queryByText('Bundled', { selector: 'h4' })).toBeNull()
     expect(screen.getByText('Installed', { selector: 'h4' })).toBeTruthy()
-    expect(document.querySelectorAll('.app-plugins-list .app-plugins-row')).toHaveLength(2)
-    expect(screen.queryByRole('button', { name: /Remove Bundled One/ })).toBeNull()
-    expect(screen.getByRole('button', { name: /Remove Third Party/ })).toBeTruthy()
+    expect(document.querySelectorAll('.app-plugins-installed-list .app-plugins-row')).toHaveLength(2)
+
+    const bundledRow = screen.getByText('Bundled One').closest('li') as HTMLLIElement
+    const thirdPartyRow = screen.getByText('Third Party').closest('li') as HTMLLIElement
+    expect(within(bundledRow).queryByRole('button', { name: /More actions for Bundled One/ })).toBeNull()
+    fireEvent.click(within(thirdPartyRow).getByRole('button', { name: /More actions for Third Party/ }))
+    expect(screen.getByRole('menuitem', { name: /Remove plugin/ })).toBeTruthy()
     expect(screen.queryByText('Ships with the app — disable to turn it off.')).toBeNull()
   })
 
@@ -183,7 +192,9 @@ describe('PluginCenterPage status projection', () => {
     mockRegistry.plugins = [makePlugin({ id: 'user.third', name: 'Third Party' })]
     render(<PluginCenterPage open onClose={() => {}} />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Remove Third Party/ }))
+    const row = screen.getByText('Third Party').closest('li') as HTMLLIElement
+    fireEvent.click(within(row).getByRole('button', { name: /More actions for Third Party/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Remove plugin/ }))
     expect(screen.getByText(/will be uninstalled and disabled/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('checkbox'))

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
+import { render, fireEvent, waitFor, cleanup, act, screen } from '@testing-library/react'
 import { AppPluginMarketplaceSection } from './AppPluginMarketplaceSection'
 import type { AppPluginMarketplaceInfo, AppPluginMarketplaceUpdateStatus } from '../../shared/app-plugins/marketplace.js'
 
@@ -222,15 +222,16 @@ describe('AppPluginMarketplaceSection row Update control', () => {
     fireEvent.click(updateBtnOf(container, 'MP mp1')!)
     // The server is inside `git pull` on this clone dir — a DELETE would remove
     // the directory underneath it.
-    const removeOf = () =>
-      Array.from(rowOf(container, 'MP mp1')!.querySelectorAll('button'))
-        .find((b) => b.textContent?.trim() === 'Remove')!
-    await waitFor(() => expect(removeOf().disabled).toBe(true))
+    const more = Array.from(rowOf(container, 'MP mp1')!.querySelectorAll('button'))
+      .find((b) => b.getAttribute('aria-label') === 'More actions for MP mp1')!
+    fireEvent.click(more)
+    const remove = screen.getByRole('menuitem', { name: 'Remove' }) as HTMLButtonElement
+    await waitFor(() => expect(remove.disabled).toBe(true))
 
     await act(async () => {
       resolveRefresh({ ok: true, updated: true, marketplace: mkMp('mp1', 'https') })
     })
-    await waitFor(() => expect(removeOf().disabled).toBe(false))
+    await waitFor(() => expect((screen.getByRole('menuitem', { name: 'Remove' }) as HTMLButtonElement).disabled).toBe(false))
   })
 
   it('surfaces a whole-check failure with a Retry instead of claiming everything is current', async () => {
@@ -355,8 +356,9 @@ describe('AppPluginMarketplaceSection check/pull races', () => {
     // Remove while the check is still in flight.
     fireEvent.click(
       Array.from(rowOf(container, 'MP mp1')!.querySelectorAll('button'))
-        .find((b) => b.textContent?.trim() === 'Remove')!,
+        .find((b) => b.getAttribute('aria-label') === 'More actions for MP mp1')!,
     )
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
     await waitFor(() => expect(container.textContent).toContain('No marketplaces added.'))
 
     // The late response still names mp1 — it must not badge anything.

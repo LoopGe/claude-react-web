@@ -12,8 +12,17 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, apiRequest } from '../hooks/useApi'
-import { IconAlertTriangle, IconLayers } from './icons/ToolIcons'
+import {
+  IconAlertTriangle,
+  IconChevronDown,
+  IconChevronUp,
+  IconGlobe,
+  IconLayers,
+  IconTrash,
+} from './icons/ToolIcons'
+import type { ContextMenuItem } from './ContextMenu'
 import { HoverHint } from './HoverHint'
+import { RowMenu } from './PluginCenter/RowMenu'
 import type {
   AppPluginMarketplaceInfo,
   AppPluginMarketplacePlugin,
@@ -538,6 +547,16 @@ function MarketplaceRow(props: {
   const [installing, setInstalling] = useState<string | null>(null)
   const [installError, setInstallError] = useState<string | null>(null)
   const [pluginsError, setPluginsError] = useState<string | null>(null)
+  const menuItems: ContextMenuItem[] = [{
+    label: t('appMp.remove'),
+    icon: <IconTrash size={14} />,
+    danger: true,
+    // Blocked while this row's own pull runs: the server is inside `git pull`
+    // on this very clone dir, and a DELETE would remove the directory
+    // underneath it.
+    disabled: props.updating || props.busy,
+    onClick: props.onRemove,
+  }]
 
   const fetchPlugins = useCallback(async (): Promise<AppPluginMarketplacePlugin[]> => {
     const res = await api.get<{ plugins: AppPluginMarketplacePlugin[] }>(`/app-plugins/marketplaces/${encodeURIComponent(mp.id)}/plugins`)
@@ -595,57 +614,42 @@ function MarketplaceRow(props: {
 
   return (
     <li className="app-plugins-row">
-      <div className="app-plugins-row-head">
-        <button className="app-plugins-row-toggle" onClick={() => { setInstallError(null); setPluginsError(null); props.onToggle() }} aria-expanded={expanded}>
-          <span className="app-plugins-name">{mp.displayName}</span>
-          {mp.sourceType === 'local' && (
-            <StatusBadge tone="muted">{t('appMp.bundled')}</StatusBadge>
-          )}
-          <StatusBadge tone="muted">
-            {t('appMp.pluginsBadge', { count: mp.pluginCount })}
-          </StatusBadge>
-        </button>
-        <div className="app-plugins-row-actions">
-          {/* A bundled (`local`) marketplace has no upstream — no Update
-              control at all, rather than a button that can never do anything. */}
-          {mp.sourceType === 'https' && (
-            <MarketplaceUpdateButton
-              hasUpdate={props.updateStatus?.hasUpdate === true}
-              // Only THIS row's sync may say "Updating…"; a panel-wide Add /
-              // Remove or a bulk run merely disables the control.
-              busy={props.updating}
-              disabled={props.updating || props.busy}
-              error={props.updateStatus?.error}
-              onUpdate={props.onUpdate}
-            />
-          )}
-          {/* Blocked while this row's own pull runs: the server is inside
-              `git pull` on this very clone dir, and a DELETE would remove the
-              directory underneath it. */}
-          <button className="btn" disabled={props.updating || props.busy} onClick={props.onRemove}>{t('appMp.remove')}</button>
-        </div>
-      </div>
-      <div className="app-plugins-meta">
-        {mp.sourceType === 'local' ? (
-          <span>{t('appMp.bundledWithApp')}</span>
-        ) : (
-          <span>{mp.url}{mp.subdir ? ` / ${mp.subdir}` : ''}</span>
-        )}
-        {mp.sourceType !== 'local' && mp.ref && <span>@ {mp.ref}</span>}
-      </div>
-      {expanded && (
-        <>
-          {pluginsError && (
-            <div className="modal-error" role="alert">
-              {t('appMp.readPluginsFailed', { message: pluginsError })}
-            </div>
-          )}
-          {installError && (
-            <div className="modal-error" role="alert">
-              {t('appMp.installFailed', { message: installError })}
-            </div>
-          )}
-          <ul className="app-plugins-mp-plugins">
+      <div className="app-plugins-card app-plugins-card--menu-track">
+        <span className="app-plugins-card-icon" aria-hidden="true"><IconGlobe size={18} /></span>
+        <div className="app-plugins-card-main">
+          <div className="app-plugins-row-head">
+            <button className="app-plugins-row-toggle" onClick={() => { setInstallError(null); setPluginsError(null); props.onToggle() }} aria-expanded={expanded}>
+              <span className="app-plugins-name">{mp.displayName}</span>
+              {mp.sourceType === 'local' && (
+                <StatusBadge tone="muted">{t('appMp.bundled')}</StatusBadge>
+              )}
+              <StatusBadge tone="muted">
+                {t('appMp.pluginsBadge', { count: mp.pluginCount })}
+              </StatusBadge>
+              {expanded ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+            </button>
+          </div>
+          <div className="app-plugins-meta">
+            {mp.sourceType === 'local' ? (
+              <span>{t('appMp.bundledWithApp')}</span>
+            ) : (
+              <span>{mp.url}{mp.subdir ? ` / ${mp.subdir}` : ''}</span>
+            )}
+            {mp.sourceType !== 'local' && mp.ref && <span>@ {mp.ref}</span>}
+          </div>
+          {expanded && (
+            <div className="app-plugins-mp-expanded">
+              {pluginsError && (
+                <div className="modal-error" role="alert">
+                  {t('appMp.readPluginsFailed', { message: pluginsError })}
+                </div>
+              )}
+              {installError && (
+                <div className="modal-error" role="alert">
+                  {t('appMp.installFailed', { message: installError })}
+                </div>
+              )}
+              <ul className="app-plugins-list app-plugins-mp-plugins">
             {plugins === null && (
               <li className="app-plugins-empty" role="status">
                 {t('appMp.loadingPlugins')}
@@ -730,8 +734,26 @@ function MarketplaceRow(props: {
               )
             })}
           </ul>
-        </>
-      )}
+            </div>
+          )}
+        </div>
+        <div className="app-plugins-row-actions">
+          {/* A bundled (`local`) marketplace has no upstream — no Update
+              control at all, rather than a button that can never do anything. */}
+          {mp.sourceType === 'https' && (
+            <MarketplaceUpdateButton
+              hasUpdate={props.updateStatus?.hasUpdate === true}
+              // Only THIS row's sync may say "Updating…"; a panel-wide Add /
+              // Remove or a bulk run merely disables the control.
+              busy={props.updating}
+              disabled={props.updating || props.busy}
+              error={props.updateStatus?.error}
+              onUpdate={props.onUpdate}
+            />
+          )}
+        </div>
+        <RowMenu label={t('card.moreAria', { name: mp.displayName })} items={menuItems} />
+      </div>
     </li>
   )
 }

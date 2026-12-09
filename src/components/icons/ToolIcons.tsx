@@ -91,6 +91,7 @@ import {
   MessageCircleQuestion,
   Minus,
   Monitor,
+  MoreHorizontal,
   Moon,
   Notebook,
   OctagonAlert,
@@ -251,6 +252,7 @@ export const IconMonitor = L(Monitor)
 export const IconScissors = L(Scissors)
 export const IconLock = L(Lock)
 export const IconMenu = L(Menu)
+export const IconMore = L(MoreHorizontal)
 export const IconSidebar = L(PanelLeft)
 /** Theatre mask (lucide's venetian-mask) — the main thread's PERSONA
  *  (custom agent). Deliberately not IconBot: that glyph is already the

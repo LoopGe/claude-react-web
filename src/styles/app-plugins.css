@@ -35,8 +35,19 @@
   flex-shrink: 0;
   gap: var(--space-2);
 }
+/* Header actions share one box: the icon-only close must be the same height as
+   Refresh / Add plugin even though it has no text line to size against. */
+.plugin-center-header-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
 .plugin-center-close {
-  padding: var(--space-0-5) var(--space-2-5);
+  width: 34px;
+  padding-inline: 0;
 }
 @media (max-width: 720px) {
   .plugin-center-header {
@@ -71,64 +82,93 @@
     flex: 1 1 auto;
   }
 }
+/* Every Plugin Center list — Installed, a marketplace catalog and Tool
+   servers — shares ONE row-list surface: a bordered container with divider
+   lines, one entity per row, and fixed trailing control columns. The fixed
+   tracks are what keep every switch and action on the same vertical line
+   instead of letting each card size its own control column. */
 .app-plugins-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
-  gap: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elev);
+  overflow: hidden;
 }
 .app-plugins-empty {
-  grid-column: 1 / -1;
   color: var(--fg-muted);
   font-size: var(--fs-sm);
   padding: var(--space-3) 0;
 }
+.app-plugins-list > .app-plugins-empty {
+  padding: var(--space-3) var(--space-3-5);
+}
 .app-plugins-row {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--space-2-5) var(--space-3);
-  background: var(--bg-elev);
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-3-5);
+  background: transparent;
+}
+.app-plugins-row + .app-plugins-row {
+  border-top: 1px solid var(--border);
 }
 .app-plugins-row-error {
-  border-color: var(--danger-text);
+  box-shadow: inset 3px 0 0 var(--danger);
 }
 /* A freshly installed plugin gets focus + a short accent wash so the user can
    see where the Add dialog's result landed in the sorted list. */
 .app-plugins-row-highlight {
-  border-color: var(--accent);
   animation: plugin-row-highlight 2.8s ease-out;
 }
 @keyframes plugin-row-highlight {
   0% {
-    background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
   }
   100% {
-    background: var(--bg-elev);
+    background: transparent;
     box-shadow: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .app-plugins-row-highlight {
     animation: none;
-    background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
   }
 }
 .app-plugins-card {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+}
+/* A row with a trailing ⋯ menu reserves a fixed fourth track so the switch /
+   action column never drifts between removable and bundled plugins. */
+.app-plugins-card--menu-track {
+  grid-template-columns: 30px minmax(0, 1fr) auto var(--size-28px);
+}
+/* Long rows (a marketplace with an expanded catalog, a tool server with many
+   tools) keep the icon and action column pinned to the title line instead of
+   floating them beside the middle of a tall row. */
+.app-plugins-mp-list > .app-plugins-row > .app-plugins-card,
+.app-plugins-card.app-tool-server-card {
   align-items: start;
-  gap: var(--space-2-5);
+}
+.app-plugins-mp-list > .app-plugins-row > .app-plugins-card > .app-plugins-row-actions,
+.app-plugins-card.app-tool-server-card > .app-plugins-row-actions {
+  align-self: start;
 }
 .app-plugins-card-icon {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-sm);
   background: var(--bg-elev-2);
   color: var(--fg-muted);
@@ -140,10 +180,13 @@
   min-width: 0;
 }
 .app-plugins-desc {
-  margin: var(--space-1-5) 0 0;
+  margin: var(--space-0-5) 0 0;
   color: var(--fg-muted);
   font-size: var(--fs-sm);
-  line-height: 1.5;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .app-plugins-row-head {
   display: flex;
@@ -154,7 +197,7 @@
 }
 .app-plugins-row-toggle {
   display: flex;
-  flex: 1 1 320px;
+  flex: 0 1 auto;
   align-items: center;
   flex-wrap: wrap;
   min-width: 0;
@@ -167,6 +210,11 @@
   font: inherit;
   text-align: left;
 }
+/* Only a real button (installed plugin, marketplace expander) opens a detail;
+   the same class on a non-interactive title group must not imply a click. */
+.app-plugins-row-toggle:not(button) {
+  cursor: default;
+}
 .app-plugins-name {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -175,22 +223,16 @@
 .app-plugins-row-actions {
   display: flex;
   flex-shrink: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--space-1-5);
 }
-/* Cards put the controls in their own grid column, aligned with the middle of
-   the card, rather than wrapping them onto a second title row. */
-.app-plugins-card > .app-plugins-row-actions {
-  flex-direction: column;
-  align-self: center;
-  align-items: flex-end;
-}
 .app-plugins-meta {
   display: flex;
-  gap: var(--space-3);
+  gap: 2px var(--space-2-5);
   flex-wrap: wrap;
-  margin-top: var(--space-1-5);
+  margin-top: var(--space-0-5);
   color: var(--fg-muted);
   font-size: var(--fs-xs);
 }
@@ -217,6 +259,32 @@
 }
 .app-plugins-reason-detail {
   overflow-wrap: anywhere;
+}
+.app-plugins-row-menu-slot {
+  width: var(--size-26px);
+  height: var(--size-26px);
+}
+/* An expanded marketplace sits under the marketplace row's main column, so
+   its catalog reads as a panel inside the row, not another top-level list. */
+.app-plugins-mp-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.app-plugins-mp-plugins {
+  background: var(--bg);
+}
+@media (max-width: 720px) {
+  .app-plugins-row {
+    padding: var(--space-2) var(--space-2-5) var(--space-2) var(--space-3);
+  }
+  .app-plugins-card {
+    gap: var(--space-2);
+  }
+  .app-plugins-card--menu-track {
+    grid-template-columns: 30px minmax(0, 1fr) auto var(--size-26px);
+  }
 }
 .app-plugins-hosts,
 .app-plugins-trust {
@@ -385,25 +453,11 @@
 /* ── Marketplace section ─────────────────────────────────────────── */
 /* The section renders as a settings-group (AppPluginMarketplaceSection). */
 
-/* Marketplace rows stay full-width so their nested catalog can use the grid
-   below; only the plugin cards themselves go multi-column. */
-.app-plugins-mp-list {
-  display: flex;
-  flex-direction: column;
-}
+/* The marketplace list uses the shared row-list surface; an expanded catalog
+   is the same surface nested one level down (white panel so it separates from
+   the marketplace row's --bg-elev ground). */
 .app-plugins-mp-plugins {
-  list-style: none;
   margin: var(--space-2) 0 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
-  gap: var(--space-2);
-}
-.app-plugins-mp-plugins .app-plugins-empty {
-  grid-column: 1 / -1;
-}
-.app-plugins-mp-plugins .app-plugins-row {
-  background: var(--bg);
 }
 
 /* ── Command result popover ─────────────────────────────────────── */
@@ -626,18 +680,14 @@
 .stat-row[data-tone='warn'] .stat-bar-fill { background: var(--warn); }
 .stat-row[data-tone='danger'] .stat-bar-fill { background: var(--danger); }
 
-/* Plugin Center → Tool servers: a read-only diagnostic list. Reuses the
-   plugin card language; tools are monospace because the model sees the FQN. */
-/* Tool-server cards have no icon or trailing action column, so they opt out
-   of the plugin card's 3-track grid — otherwise the main cell lands in the
-   34px icon track and wraps one character per line. */
-.app-plugins-card.app-tool-server-card {
-  grid-template-columns: minmax(0, 1fr);
-}
+/* Plugin Center → Tool servers: read-only diagnostic rows on the shared row
+   list. Tools are monospace (the model sees the FQN) and wrap as inline chips
+   instead of one FQN per line, so a server with a long tool list stays a row,
+   not a full-height card. */
 .app-tool-server-tools {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
   margin: var(--space-2) 0 0;
   padding: 0;
   list-style: none;
@@ -645,15 +695,18 @@
   color: var(--fg-muted);
 }
 .app-tool-server-tools li {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-/* The global-default enable switch on a tool-server row: pinned to the row's
-   trailing edge, matching the badge cluster's rhythm. */
-.app-tool-server-switch {
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  max-width: 100%;
+}
+.app-tool-server-tools li code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.app-plugins-meta > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

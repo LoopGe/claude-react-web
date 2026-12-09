@@ -171,6 +171,15 @@ describe('PluginCenterPage', () => {
     expect(screen.getByText('Installed', { selector: 'h4' })).toBeTruthy()
   })
 
+  it('opens a plugin from the row action menu', () => {
+    mockRegistry.plugins = [makePlugin()]
+    render(<PluginCenterPage open onClose={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Example Plugin' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }))
+    expect(screen.getByRole('heading', { name: 'Example Plugin' })).toBeTruthy()
+  })
+
   it('restores the list scroll position after returning from detail', async () => {
     mockRegistry.plugins = [makePlugin()]
     render(<PluginCenterPage open onClose={() => {}} />)

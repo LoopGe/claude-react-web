@@ -36,7 +36,7 @@ export function PluginCenterInstalledPane({
           <span className="settings-group-desc">{t('installed.desc')}</span>
         </div>
         <div className="settings-group-body">
-          <ul className="app-plugins-list">
+          <ul className="app-plugins-list app-plugins-installed-list">
             {sorted.length === 0 && (
               <li className="app-plugins-empty">{t('installed.empty')}</li>
             )}

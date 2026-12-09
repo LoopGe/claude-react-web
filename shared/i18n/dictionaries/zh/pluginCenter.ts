@@ -22,10 +22,10 @@ export const zh = {
   'card.disable': '停用 {name}',
   'card.enable': '启用 {name}',
   'card.openAria': '打开 {name}',
+  'card.details': '查看详情',
+  'card.moreAria': '更多操作：{name}',
   'card.applying': '应用中…',
   'card.version': 'v{version}',
-  'card.removeAria': '移除 {name}',
-  'card.remove': '移除',
 
   'installed.title': '已安装',
   'installed.desc': '可供此工作区使用。停用插件即可停止加载。',
