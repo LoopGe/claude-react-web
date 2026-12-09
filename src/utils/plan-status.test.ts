@@ -39,6 +39,14 @@ describe('computePlanStatus', () => {
     expect(out.get('tu_1')).toBe('pending')
   })
 
+  it('maps the current SubmitPlan tool through the same lifecycle', () => {
+    const out = computePlanStatus([
+      asstWithToolUse('SubmitPlan', 'tu_1'),
+      userToolResult('tu_1', '{"approved":true}'),
+    ])
+    expect(out.get('tu_1')).toBe('approved')
+  })
+
   it('marks approved from the tool approved marker', () => {
     const out = computePlanStatus([
       asstWithToolUse('ExitPlanMode', 'tu_1'),

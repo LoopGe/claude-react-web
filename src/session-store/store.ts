@@ -3,7 +3,7 @@ import { reduceSessionState } from './reducer'
 import { consumesSubagentRootResult } from './sidechain-index'
 import { mergePlaceholdersChronologically } from './placeholder-placement'
 import type { SdkMessage } from '../types'
-import { PLAN_TOOL_NAMES, SUBAGENT_TOOL_NAMES, ENTER_PLAN_MODE_TOOL_NAME } from '../constants/toolNames'
+import { PLAN_PROPOSAL_TOOL_NAMES, SUBAGENT_TOOL_NAMES, LEGACY_ENTER_PLAN_TOOL_NAMES } from '../constants/toolNames'
 
 type Listener = () => void
 
@@ -491,9 +491,9 @@ function buildToolIndex(messages: readonly SdkMessage[]): ToolIndex {
 function isExcludedFromMerge(toolName: string | null): boolean {
   if (!toolName) return false
   return (
-    PLAN_TOOL_NAMES.has(toolName) ||
+    PLAN_PROPOSAL_TOOL_NAMES.has(toolName) ||
     SUBAGENT_TOOL_NAMES.has(toolName) ||
-    toolName === ENTER_PLAN_MODE_TOOL_NAME ||
+    LEGACY_ENTER_PLAN_TOOL_NAMES.has(toolName) ||
     toolName === 'AskUserQuestion'
   )
 }
@@ -564,13 +564,13 @@ function dumpToolStatus(): ToolStatusDump[] {
           diagnosis,
         })
       }
-      // EnterPlanMode ids — it has no lifecycle map (renders as a stateless
-      // marker) yet still emits a tool_result. MessageList's predicate folds
-      // these in to suppress the stray bubble; mirror that here so the
-      // diagnostic agrees with what's actually rendered.
+      // Retired EnterPlanMode ids — no lifecycle map (renders as a stateless
+      // marker) yet the old stream still emitted a tool_result. MessageList's
+      // predicate folds these in to suppress the stray bubble; mirror that
+      // here so the diagnostic agrees with what's actually rendered.
       const enterPlanIds = new Set<string>()
       for (const [id, name] of index.nameById) {
-        if (name === ENTER_PLAN_MODE_TOOL_NAME) enterPlanIds.add(id)
+        if (LEGACY_ENTER_PLAN_TOOL_NAMES.has(name)) enterPlanIds.add(id)
       }
       // Orphan scan: the inverse of the loop above. Instead of starting
       // from seeded ids, walk every tool_result block in the live log and

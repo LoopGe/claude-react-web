@@ -67,7 +67,6 @@ export const en = {
   'chatPanel.workspaceFailed': "Couldn't change the workspace: {message}",
   'chatPanel.modelFailed': "Couldn't change model",
   'chatPanel.permissionModeFailed': "Couldn't change permission mode",
-  'chatPanel.planModeFailed': "Couldn't change plan mode",
   'chatPanel.fastModeFailed': "Couldn't toggle fast mode",
   'chatPanel.effortFailed': "Couldn't change effort level",
   'chatPanel.agentFailed': "Couldn't change agent",

@@ -481,8 +481,6 @@ export class NativeProvider implements AgentProvider {
         system,
         subagentSystem,
         canUseTool: opts.canUseTool,
-        requestPlanModeChange: opts.requestPlanModeChange,
-        planMode: opts.planMode === true,
         requestCompact: opts.requestCompact,
         onPluginErrors: opts.onPluginErrors,
         onElicitation: hostElicitation,

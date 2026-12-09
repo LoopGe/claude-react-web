@@ -30,6 +30,7 @@ import { createLogger } from './log.js'
 import { isAutoApprovableEditBash, isInScopeEditTool } from './accept-edits-bash.js'
 import { isMemoryRootWrite, isMemoryRootRead, type MemoryRoots } from './memory-permission.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
+import { SUBMIT_PLAN_TOOL_NAME } from '../shared/interactive-tools.js'
 
 /** In-process tool FQNs declared read-only (e.g. `mcp__git-tools__git_status`,
  *  `mcp__appdebug__logs`). These are safe in every permission mode the way the
@@ -118,7 +119,7 @@ const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
 
 /** Tools that are always safe in auto-mode — they either only read,
  *  manage internal task state, or are interactive signals that are
- *  already intercepted above (AskUserQuestion, ExitPlanMode).
+ *  already intercepted above (AskUserQuestion, SubmitPlan).
  *  Aligned with SDK's SAFE_YOLO_ALLOWLISTED_TOOLS. */
 const SAFE_AUTO_TOOLS: ReadonlySet<string> = new Set([
   // Read-only
@@ -129,8 +130,9 @@ const SAFE_AUTO_TOOLS: ReadonlySet<string> = new Set([
   'LSP', 'ToolSearch', 'ListMcpResources', 'ReadMcpResource',
   // Task management
   'TaskCreate', 'TaskGet', 'TaskUpdate', 'TaskList', 'TaskStop', 'TaskOutput',
-  // Plan mode (ExitPlanMode is intercepted above, listed here for defense-in-depth)
-  'EnterPlanMode', 'ExitPlanMode',
+  // Plan proposal (SubmitPlan is intercepted above, listed here for
+  // defense-in-depth)
+  SUBMIT_PLAN_TOOL_NAME,
   // Inter-agent messaging
   'SendMessage', 'TeamCreate', 'TeamDelete',
   // User interaction (intercepted above but guard just in case)
@@ -155,7 +157,7 @@ export class PermissionBroker {
   constructor(
     auxTargetFor: (sessionId: string) => AuxLlmTarget | undefined,
     // Retained for call-site compatibility. Plan is now a soft session flag,
-    // so the broker no longer branches on the provider's CLI-side plan mode.
+    // so the broker no longer branches on provider-side planning state.
     _cliSidePlanSteeringOf: (provider: string) => boolean,
   ) {
     this.auxTargetFor = auxTargetFor
@@ -312,32 +314,18 @@ export class PermissionBroker {
           abortHandler,
         }), `AskUserQuestion permission request ?${questions.length} question(s)`)
       }
-      // EnterPlanMode is the plan-mode ENTRY signal — the model announces it
-      // is about to start planning. Its input is empty (no plan to review), so
-      // it is NOT a permission request and must NOT raise a plan-review card.
-      // Auto-allow it (the transcript renders a lightweight inline marker).
-      // NOTE: semantically opposite to ExitPlanMode below ?see
-      // src/constants/toolNames.ts (PLAN_TOOL_NAMES vs ENTER_PLAN_MODE_TOOL_NAME).
-      if (toolName === 'EnterPlanMode') {
-        return {
-          behavior: 'allow',
-          updatedInput: toolInput,
-          toolUseID: ctx.toolUseID,
-        }
-      }
-      // ExitPlanMode is a plan PROPOSAL: "I'm done planning, here's the plan —
-      // should I start executing?" It requires human review regardless of
-      // permission mode. This check MUST come before the bypassPermissions
-      // early-return so that even in bypass mode the user sees the plan card.
-      // The review is its own pending kind, NOT a permission: its three
-      // outcomes (approve / revise / dismiss) must never grow permission
-      // semantics such as "always allow".
-      if (toolName === 'ExitPlanMode') {
+      // SubmitPlan is a plan PROPOSAL: "here's the plan — should I start
+      // executing?" It requires human review regardless of permission mode.
+      // This check MUST come before the bypassPermissions early-return so that
+      // even in bypass mode the user sees the plan card. The review is its own
+      // pending kind, NOT a permission: its three outcomes (approve / revise /
+      // dismiss) must never grow permission semantics such as "always allow".
+      if (toolName === SUBMIT_PLAN_TOOL_NAME) {
         const plan = (toolInput as { plan?: unknown }).plan
         if (typeof plan !== 'string' || !plan.trim()) {
           return {
             behavior: 'deny',
-            message: 'ExitPlanMode requires a non-empty markdown plan.',
+            message: 'SubmitPlan requires a non-empty markdown plan.',
             interrupt: false,
             toolUseID: ctx.toolUseID,
           } satisfies PermissionResult
@@ -349,15 +337,7 @@ export class PermissionBroker {
         if (!/^#\s+\S/.test(plan.trim())) {
           return {
             behavior: 'deny',
-            message: 'ExitPlanMode requires a markdown plan starting with a "#" heading.',
-            interrupt: false,
-            toolUseID: ctx.toolUseID,
-          } satisfies PermissionResult
-        }
-        if (session.planMode !== true) {
-          return {
-            behavior: 'deny',
-            message: 'ExitPlanMode is only available in plan mode.',
+            message: 'SubmitPlan requires a markdown plan starting with a "#" heading.',
             interrupt: false,
             toolUseID: ctx.toolUseID,
           } satisfies PermissionResult
@@ -365,7 +345,7 @@ export class PermissionBroker {
         return this.createPendingRequest(session, ctx, broadcastReq, broadcastRes, onPendingChanged, (pid, resolve, abortHandler) => ({
           kind: 'plan-review' as const,
           id: pid,
-          toolName: 'ExitPlanMode' as const,
+          toolName: SUBMIT_PLAN_TOOL_NAME,
           plan,
           toolUseID: ctx.toolUseID,
           createdAt: Date.now(),
@@ -432,7 +412,7 @@ export class PermissionBroker {
       // (not via the SDK's permissionMode flag) for the same reason as
       // bypassPermissions: with a canUseTool callback present the SDK routes
       // EVERY tool through us, so its built-in acceptEdits auto-allow never
-      // fires. Placed AFTER the ExitPlanMode check so plan review is never
+      // fires. Placed AFTER the SubmitPlan check so plan review is never
       // skipped.
       if (mode === 'acceptEdits') {
         // When the global `allowSensitivePathEdits` opt-in is on, the
@@ -490,7 +470,7 @@ export class PermissionBroker {
         // Explicit "Allow everything". The UI promises unrestricted internet
         // access and edits anywhere on this computer, so the host adds no
         // second-guessing: no sensitive-path exceptions, no `.git` / `.claude`
-        // / shell-rc fallback to a prompt. ExitPlanMode review and
+        // / shell-rc fallback to a prompt. SubmitPlan review and
         // AskUserQuestion are handled above and are NOT permissions — bypass
         // must never swallow those interactions.
         return {
@@ -503,7 +483,7 @@ export class PermissionBroker {
       // otherwise prompt, allowing ONLY read-only built-in tools and read-only
       // Bash commands (this app has no permissions.allow rule system, so those
       // are the sole auto-approve paths). Mirrors official Claude Code
-      // semantics. Placed AFTER ExitPlanMode/AskUserQuestion so interactive
+      // semantics. Placed AFTER SubmitPlan/AskUserQuestion so interactive
       // and plan-review flows are never silently denied.
       if (mode === 'dontAsk') {
         const isReadOnlyTool = READONLY_TOOL_NAMES.has(toolName) || firstPartyReadOnlyTools().has(toolName)
@@ -531,7 +511,7 @@ export class PermissionBroker {
       // `auto` mode: AI classifier decides whether the tool call is safe.
       // Pipeline: safe-tool allowlist → acceptEdits fast path → denial
       // circuit-breaker → AI classifier → fall back to human prompt.
-      // Placed AFTER ExitPlanMode/AskUserQuestion so interactive and
+      // Placed AFTER SubmitPlan/AskUserQuestion so interactive and
       // plan-review flows are never silently handled by the classifier.
       if (mode === 'auto') {
         const tracker = this.getDenialTracker(session.id)
@@ -718,12 +698,12 @@ export class PermissionBroker {
   }
 
   /** Settle a `plan-review` pending. Three outcomes, no permission semantics:
-   *  - approve: allow the ExitPlanMode call (the tool then reports the
-   *    approved marker); the manager clears the soft plan flag.
+   *  - approve: allow the SubmitPlan call (the tool then reports the
+   *    approved marker).
    *  - revise: deny with the user's feedback as the tool result and DO NOT
    *    interrupt — the model reads the feedback and revises in the same turn.
-   *  - dismiss: deny and interrupt the turn; the plan stays active so the
-   *    user's next message continues in planning.
+   *  - dismiss: deny and interrupt the turn, handing the composer back to the
+   *    user for a direct reply.
    */
   resolvePlanReview(
     session: Session,

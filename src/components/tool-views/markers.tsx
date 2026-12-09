@@ -1,4 +1,4 @@
-// Lightweight inline markers for mode-transition tool calls (EnterPlanMode,
+// Lightweight inline markers for transition tool calls (the retired EnterPlanMode,
 // EnterWorktree, ExitWorktree). These are signal-only tool_use blocks with
 // empty or minimal input — not actionable calls with rich content — so they
 // render as thin divider-style cues instead of full ToolCard chrome.
@@ -13,7 +13,8 @@ import { useT } from '../../i18n/useT'
 // ---------------------------------------------------------------------------
 
 /**
- * Lightweight inline marker for the EnterPlanMode tool. The model emits this
+ * Lightweight inline marker for the retired EnterPlanMode tool. Historical
+ * transcripts emit this
  * when it is about to start planning — the input is empty and there is nothing
  * to approve, so this is intentionally NOT a card with a body or status badge.
  * It reads as a thin divider-style cue ("Entered plan mode") so the transcript

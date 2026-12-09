@@ -11,7 +11,7 @@ function planReview(): PlanReviewRequest {
   return {
     kind: 'plan-review',
     id: 'p1',
-    toolName: 'ExitPlanMode',
+    toolName: 'SubmitPlan',
     plan: '# Refactor\n- simplify approval',
     toolUseID: 'tu1',
     createdAt: 0,
@@ -24,7 +24,7 @@ describe('PlanReviewDialog', () => {
     const { container } = render(<PlanReviewDialog request={planReview()} onDecide={onDecide} />)
     fireEvent.click(within(container).getByRole('button', { name: 'Approve plan' }))
     expect(onDecide).toHaveBeenCalledWith('approve', undefined)
-    expect(container.textContent).toContain('plan mode never changes them')
+    expect(container.textContent).toContain('with your current permissions')
   })
 
   it('keeps feedback hidden until Request changes is selected', () => {

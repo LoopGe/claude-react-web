@@ -202,7 +202,7 @@ interface ConfigFile {
    *  edits/commands targeting "sensitive" config paths (.git/, .claude/,
    *  .vscode/, .idea/, shell & git config files) that otherwise still prompt
    *  even in those modes. Default false preserves the safe behavior. Does NOT
-   *  affect ExitPlanMode / AskUserQuestion (interactive review is never
+   *  affect SubmitPlan / AskUserQuestion (interactive review is never
    *  bypassed) or the dontAsk lockdown mode. */
   allowSensitivePathEdits: boolean
   /** Global default per-request output cap for the native provider (the

@@ -12,7 +12,7 @@ is that a question is an interaction, not a permission check, so no permission
 mode suppresses it.
 
 Root cause, by ordering. The host permission broker deliberately intercepts
-`AskUserQuestion` and `ExitPlanMode` BEFORE its own `bypassPermissions`
+`AskUserQuestion` and `SubmitPlan` BEFORE its own `bypassPermissions`
 auto-allow (`permission-broker.ts` — the interceptors sit at the top of the
 callback, the bypass gate is ~200 lines later), so on the claude path bypass
 still parks a question card. Native owns its own engine and re-implemented the
@@ -20,7 +20,7 @@ bypass decision upstream: `NativeSession.decidePermission` began with
 `if (permissionMode === 'bypassPermissions') return { allowed: true, input }`,
 AHEAD of the `this.opts.canUseTool` call. Bypass therefore short-circuited the
 broker, the call reached the tool's own `run`, and `run` is the deliberate
-loud-failure fallback (it refuses to fabricate an answer). `ExitPlanMode`
+loud-failure fallback (it refuses to fabricate an answer). `SubmitPlan`
 carried the identical defect — in bypass it ran without the plan-review card,
 starting execution on an unapproved plan.
 
@@ -39,7 +39,7 @@ honored and no native test ever stated.
 One shared contract + one exemption, not per-tool special-casing in native.
 
 - `shared/interactive-tools.ts` declares `BYPASS_IMMUNE_INTERACTIVE_TOOLS`
-  (`AskUserQuestion`, `ExitPlanMode`) and `isBypassImmuneInteractiveTool()`.
+  (`AskUserQuestion`, `SubmitPlan`) and `isBypassImmuneInteractiveTool()`.
   It is a neutral module (no imports) on purpose: the native core may not
   value-import `server/permission-broker.ts` (the `host-free.test.ts` pin), so
   the set has to live where both sides can read it.
@@ -62,10 +62,10 @@ One shared contract + one exemption, not per-tool special-casing in native.
 - Remove `AskUserQuestion` from the native tool list while the mode is bypass
   (the model then never tries to call it): rejected — it makes a capability
   vanish based on a mode that the UI can flip mid-session, so the model's tool
-  surface would churn, and it still leaves `ExitPlanMode`'s silent-plan-execution
+  surface would churn, and it still leaves `SubmitPlan`'s silent-plan-execution
   bug. Bypass means "don't ask permission for tools", not "don't talk to the
   user".
-- Exempt only `AskUserQuestion` and leave `ExitPlanMode` to the bypass
+- Exempt only `AskUserQuestion` and leave `SubmitPlan` to the bypass
   auto-allow: rejected — the broker already declares both bypass-immune with an
   explicit "this check MUST come before the bypassPermissions early-return"
   comment, and the plan case is the more dangerous one (an unapproved plan
@@ -88,6 +88,6 @@ One shared contract + one exemption, not per-tool special-casing in native.
   `permissionMode === 'bypassPermissions'`", which was never true
   (`session-manager.ts` builds the broker for every mode; the bypass decision
   lives inside it). It now states the real rule — the callback is built
-  unconditionally and `AskUserQuestion` / `ExitPlanMode` are bypass-immune — so
+  unconditionally and `AskUserQuestion` / `SubmitPlan` are bypass-immune — so
   the doc and both providers agree. That doc line landed on `main` alongside an
   unrelated commit; this note is its rationale.

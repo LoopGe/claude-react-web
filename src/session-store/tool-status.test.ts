@@ -83,7 +83,7 @@ describe('getToolUseStarts', () => {
     expect(getToolUseStarts(msg)).toEqual(['tu_bash', 'tu_read'])
   })
 
-  it('excludes ExitPlanMode (PLAN_TOOL_NAMES) — PlanCard owns its status', () => {
+  it('excludes ExitPlanMode (PLAN_PROPOSAL_TOOL_NAMES) — PlanCard owns its status', () => {
     const msg = assistant([
       toolUse('ExitPlanMode', 'tu_plan'),
       toolUse('Bash', 'tu_bash'),
@@ -95,13 +95,22 @@ describe('getToolUseStarts', () => {
     expect(getToolUseStarts(msg)).toEqual(['tu_bash'])
   })
 
+  it('excludes SubmitPlan — PlanCard owns its status', () => {
+    const msg = assistant([
+      toolUse('SubmitPlan', 'tu_plan'),
+      toolUse('Bash', 'tu_bash'),
+    ])
+    expect(getToolUseStarts(msg)).toEqual(['tu_bash'])
+  })
+
   it('excludes EnterPlanMode (renders as inline marker, no status badge)', () => {
     const msg = assistant([
       toolUse('EnterPlanMode', 'tu_enter'),
       toolUse('Bash', 'tu_bash'),
     ])
-    // EnterPlanMode is not in PLAN_TOOL_NAMES but is explicitly excluded so it
-    // never gets a generic running badge next to its inline marker.
+    // EnterPlanMode is the retired entry signal, kept for historical
+    // transcripts; it is explicitly excluded so it never gets a generic
+    // running badge next to its inline marker.
     expect(getToolUseStarts(msg)).toEqual(['tu_bash'])
   })
 

@@ -6,7 +6,7 @@
 // severity-ordered list (verdict chips + expandable failure scenarios) instead
 // of the generic ToolCard / raw-JSON fallback. The tool itself is provided
 // out-of-band (MCP / plugin / SDK custom tool); this component only owns the
-// rendering, mirroring ExitPlanMode→PlanCard / Agent→SubagentCard.
+// rendering, mirroring SubmitPlan→PlanCard / Agent→SubagentCard.
 //
 // All parsing is defensive: the SDK's input shape drifts, so a malformed/
 // missing findings array degrades to a placeholder rather than crashing.

@@ -298,19 +298,17 @@ npm i -g claude-react-web && claude-react-web
 
 `Show raw input` / `Hide raw input` 可以看模型传给工具的原始参数。提示写着：`Deny returns a message to the model — it keeps thinking, but won't execute this tool.` —— 拒绝**不会**中断整轮，模型会换个思路继续。按 `Esc` 等于软拒绝。
 
-### 5.3 计划评审（软 plan mode）
+### 5.3 计划评审
 
 ![计划评审弹窗](screenshots/manual/ch5-plan-dialog.png)
 
-计划模式**不再是一个权限模式**，而是与权限模式正交的会话开关：`/plan`、`/plan off` 或模型调用 `EnterPlanMode` 切换。它只影响提示词与计划评审，**从不限制任何工具**——你在计划阶段仍可手动改文件、跑命令，权限完全按当前模式走。
-
-模型用 `ExitPlanMode` 提交计划（必须以 `# ` 标题开头）后弹出评审框：
+计划评审是一个工作流检查点，**不是权限模式**：它从不限制任何工具，也不会改变你的权限模式。面对非平凡改动时，助手可以用 `SubmitPlan` 提交计划（必须以 `# ` 标题开头），随后弹出评审框：
 
 | 按钮 | 作用 |
 | --- | --- |
-| `Approve plan` | 批准。计划以当前权限执行，`planMode` 关闭，权限模式不变 |
-| `Request changes` | 退回计划让模型改。反馈可留空；留在本轮继续，`planMode` 保持开启 |
-| `Dismiss` | 结束本轮计划评审，把输入框交还给你；`planMode` 保持开启，你下一条消息继续规划 |
+| `Approve plan` | 批准。助手以当前权限执行计划，权限模式不变 |
+| `Request changes` | 退回计划让助手修改。反馈可留空；助手会在本轮内修订并重新提交计划 |
+| `Dismiss` | 结束这次评审，把输入框交还给你，由你直接回复 |
 
 `Approve` 不会顺手改你的权限模式（旧版的 auto-accept / bypass 三个批准按钮已移除）。按 `Esc` 等于 `Dismiss`。
 

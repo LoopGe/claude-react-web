@@ -8623,16 +8623,16 @@ describe('SessionManager', () => {
     )
   })
 
-  it('approving a plan review clears planMode without touching the permission mode', async () => {
-    const info = await sm.create({ permissionMode: 'acceptEdits', planMode: true })
+  it('approving a plan review allows SubmitPlan without touching the permission mode', async () => {
+    const info = await sm.create({ permissionMode: 'acceptEdits' })
     const canUseTool = mockHandles[0].options.canUseTool as (
       tool: string,
       input: unknown,
       ctx: { signal: AbortSignal; toolUseID: string },
     ) => Promise<unknown>
     const ctrl = new AbortController()
-    void canUseTool(
-      'ExitPlanMode',
+    const decision = canUseTool(
+      'SubmitPlan',
       { plan: '# Plan\n\n1. Do the thing' },
       { signal: ctrl.signal, toolUseID: 'tu-plan' },
     )
@@ -8640,27 +8640,24 @@ describe('SessionManager', () => {
     const pid = sm.listPending(info.id)[0].id
     expect(sm.listPending(info.id)[0].kind).toBe('plan-review')
     await sm.resolvePlanReview(info.id, pid, { action: 'approve' })
-    // Planning ended; the session's permission mode is untouched.
-    expect(sm.get(info.id).planMode).toBe(false)
+    await expect(decision).resolves.toMatchObject({ behavior: 'allow' })
     expect(sm.get(info.id).permissionMode).toBe('acceptEdits')
     expect(mockHandles[0].setPermissionMode).not.toHaveBeenCalled()
-    expect(mockHandles[0].setPlanMode).toHaveBeenCalledWith(false)
   })
 
-  it('dismissing a plan review keeps planMode on', async () => {
-    const info = await sm.create({ planMode: true })
+  it('dismissing a plan review denies and interrupts the turn', async () => {
+    const info = await sm.create({})
     const canUseTool = mockHandles[0].options.canUseTool as (
       tool: string,
       input: unknown,
       ctx: { signal: AbortSignal; toolUseID: string },
     ) => Promise<unknown>
     const ctrl = new AbortController()
-    void canUseTool('ExitPlanMode', { plan: '# Plan' }, { signal: ctrl.signal, toolUseID: 'tu-plan2' })
+    const decision = canUseTool('SubmitPlan', { plan: '# Plan' }, { signal: ctrl.signal, toolUseID: 'tu-plan2' })
     await tick()
     const pid = sm.listPending(info.id)[0].id
     await sm.resolvePlanReview(info.id, pid, { action: 'dismiss' })
-    expect(sm.get(info.id).planMode).toBe(true)
-    expect(mockHandles[0].setPlanMode).not.toHaveBeenCalled()
+    await expect(decision).resolves.toMatchObject({ behavior: 'deny', interrupt: true })
   })
 
   it('AskUserQuestion is never auto-allowed under bypassPermissions (interactive is not bypassable)', async () => {

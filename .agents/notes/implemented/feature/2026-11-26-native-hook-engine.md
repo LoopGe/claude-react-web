@@ -83,7 +83,7 @@ consumption ack + result), SessionStart at init {startup, resume, fork} and afte
 the compact splice {compact} (NOT clear — CRW clear is a fresh spawn = startup),
 StopFailure in the pump catch (fire-and-forget), and PermissionRequest /
 PermissionDenied inside the permission flow (main-path allow for non-personOnly
-asks, no `hooksMayAllow` gate; the personOnly floor — plan-mode / ExitPlanMode —
+asks, no `hooksMayAllow` gate; the personOnly floor — the plan review / SubmitPlan —
 skips the hook entirely). The subagent runner dispatches SubagentStart /
 SubagentStop with sidechain activity attribution. The MANAGER owns PreCompact
 (before summarization, so exit-0 stdout shapes the summary and exit-2 aborts before
@@ -174,7 +174,7 @@ Behavioral deviations:
   profile, cap-bounded) vs Stop's single budget; `numTurns` undercounts.
 - **acceptEdits/auto sensitive-path fall-through ask** (`.git`/`.claude`/shell
   configs) is hook-allowable — not a confirmed RS personOnly source; the PreToolUse
-  seam already short-circuits, and the personOnly floor is plan-mode + ExitPlanMode.
+  seam already short-circuits, and the personOnly floor is the plan review + SubmitPlan.
 - **additionalContext / Stop feedback / SessionStart seed are live-history-only**
   (not persisted to log/frame) — a replay/resume gap; the CLI persists them.
 - **classifierContext** is carried to the `persistToolResult` boundary but dropped

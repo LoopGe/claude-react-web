@@ -25,8 +25,8 @@ const MAX_CONCURRENT = 4
  *  expiry the subprocess is aborted and the client gets a 408. */
 const TIMEOUT_MS = 120_000
 
-// Derived from the shared vocabulary, not hand-copied. Plan mode is a session
-// workflow toggle (`SessionInfo.planMode`), not a permission mode a headless
+// Derived from the shared vocabulary, not hand-copied. Plan review is a
+// conversation-level workflow (SubmitPlan), not a permission mode a headless
 // run can select, so it is already absent from this set.
 const PERMISSION_MODES: ReadonlySet<StructuredPermissionMode> = new Set(ACCEPTED_PERMISSION_MODES)
 
@@ -64,7 +64,7 @@ function validateBody(body: unknown): StructuredRunRequest {
   if (b.permissionMode !== undefined) {
     if (typeof b.permissionMode !== 'string' || !PERMISSION_MODES.has(b.permissionMode as StructuredPermissionMode)) {
       // Narrower than USER_SELECTABLE (no plan — a headless run would block
-      // on ExitPlanMode). Error wording reuses the shared formatter so all
+      // on SubmitPlan). Error wording reuses the shared formatter so all
       // permissionMode 400s read the same.
       throw new HttpError(400, `permissionMode must be one of: ${permissionModeList([...PERMISSION_MODES])}`)
     }

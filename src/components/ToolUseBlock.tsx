@@ -17,13 +17,13 @@
 // (PlanCard's pending/approved/rejected, QuestionCard's pending/answered
 // /skipped, SubagentCard's child-conversation drill-in):
 //
-//   - ExitPlanMode                 → PlanCard (plan proposal, review lifecycle)
+//   - SubmitPlan (legacy ExitPlanMode) → PlanCard (plan proposal, review lifecycle)
 //   - AskUserQuestion              → QuestionCard
 //   - Agent / Task / Explore       → SubagentCard
 //
-// EnterPlanMode is NOT a bespoke-card tool despite the similar name — it is the
+// The retired EnterPlanMode is NOT a bespoke-card tool — it is the
 // plan-mode ENTRY signal (empty input, nothing to review) and renders as a
-// lightweight inline marker (EnterPlanModeMarker), distinct from ExitPlanMode.
+// lightweight inline marker (EnterPlanModeMarker), distinct from SubmitPlan.
 //
 // Everything else routes through TOOL_VIEWS below.
 //
@@ -44,7 +44,7 @@ import { FindingsCard } from './FindingsCard'
 import { ToolCard } from './ToolCard'
 import { IconShield } from './icons/ToolIcons'
 import { formatJson } from '../utils/format'
-import { SUBAGENT_TOOL_NAMES, PLAN_TOOL_NAMES, ENTER_PLAN_MODE_TOOL_NAME, ENTER_WORKTREE_TOOL_NAME, EXIT_WORKTREE_TOOL_NAME, WORKFLOW_TOOL_NAME, REPORT_FINDINGS_TOOL_NAME } from '../constants/toolNames'
+import { SUBAGENT_TOOL_NAMES, PLAN_PROPOSAL_TOOL_NAMES, LEGACY_ENTER_PLAN_TOOL_NAMES, ENTER_WORKTREE_TOOL_NAME, EXIT_WORKTREE_TOOL_NAME, WORKFLOW_TOOL_NAME, REPORT_FINDINGS_TOOL_NAME } from '../constants/toolNames'
 import { QUESTION_TOOL_NAME } from '../utils/question-answers'
 import { truncate } from '../utils/text'
 import { extractToolUseId } from '../session-store/normalize'
@@ -109,16 +109,17 @@ export const ToolUseBlock = memo(function ToolUseBlock({ block, searchQuery, act
   // knows this exact `mcp__<server>__<tool>` name as an MCP Apps tool.
   const mcpApp = useMcpAppTool(name ?? '')
 
-  // EnterPlanMode → lightweight inline marker. It only signals "the model is
-  // about to start planning" (empty input, no plan to show) — NOT a plan
-  // proposal, so it must NOT render a PlanCard. Check before PLAN_TOOL_NAMES.
-  if (name === ENTER_PLAN_MODE_TOOL_NAME) {
+  // The retired EnterPlanMode → lightweight inline marker. It only signals
+  // "the model started planning" (empty input, no plan to show) — NOT a plan
+  // proposal, so it must NOT render a PlanCard. New sessions never emit it;
+  // this keeps historical transcripts rendering.
+  if (name != null && LEGACY_ENTER_PLAN_TOOL_NAMES.has(name)) {
     return <EnterPlanModeMarker />
   }
 
   // EnterWorktree / ExitWorktree → lightweight inline markers (no card, no
-  // status badge). Like EnterPlanMode these are mode-transition signals, not
-  // actionable tool calls with rich input to display.
+  // status badge). Like the retired plan marker these are transition signals,
+  // not actionable tool calls with rich input to display.
   if (name === ENTER_WORKTREE_TOOL_NAME) {
     return <WorktreeMarker input={input} action="enter" />
   }
@@ -126,8 +127,8 @@ export const ToolUseBlock = memo(function ToolUseBlock({ block, searchQuery, act
     return <WorktreeMarker input={input} action="exit" />
   }
 
-  // ExitPlanMode → bespoke PlanCard (own pending/approved/rejected lifecycle).
-  if (name && PLAN_TOOL_NAMES.has(name)) {
+  // SubmitPlan (and the retired ExitPlanMode alias) → bespoke PlanCard.
+  if (name && PLAN_PROPOSAL_TOOL_NAMES.has(name)) {
     return <PlanCard input={input} toolUseId={id} />
   }
 

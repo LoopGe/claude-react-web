@@ -638,7 +638,7 @@ When `true`, `acceptEdits` and `bypassPermissions` modes also auto-approve edits
 
 This only relaxes the sensitive-path safety check — it does **not** affect:
 
-- `ExitPlanMode` (plan review) or `AskUserQuestion` — these always prompt regardless of mode.
+- `SubmitPlan` (plan review) or `AskUserQuestion` — these always prompt regardless of mode.
 - The `dontAsk` lockdown mode.
 - The `auto` mode classifier path (sensitive paths there still go to the classifier).
 - The "path must be inside the session cwd" requirement in `acceptEdits` — out-of-cwd edits still prompt.

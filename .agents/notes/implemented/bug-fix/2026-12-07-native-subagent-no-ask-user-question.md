@@ -5,8 +5,7 @@ Status: implemented
 ## Problem
 
 A nested Agent run kept `AskUserQuestion` on its tool surface. The nested
-filter removed only `Agent`/`Task` (depth cap) and `EnterPlanMode`/
-`ExitPlanMode` (one reviewer, on the parent turn), so a subagent could open a
+filter removed only `Agent`/`Task` (depth cap) and `SubmitPlan` (one reviewer, on the parent turn), so a subagent could open a
 question dialog through the session's permission broker while the parent turn
 was blocked on the Agent call. The subagent then owned the human interface and
 could resolve a decision the parent never saw, bypassing the parent's

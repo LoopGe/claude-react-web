@@ -97,7 +97,7 @@ function buildFullSummary(all: ToolGroupEntry[]): string {
 /** Build a one-line summary for a collapsed group header.
  *
  *  `toolBlocks` are the tool_use blocks extracted from the group's member
- *  messages. ExitPlanMode and AskUserQuestion never appear here — both are
+ *  messages. SubmitPlan and AskUserQuestion never appear here — both are
  *  run boundaries in isToolGroupEligible and render as their own cards.
  *  Status maps come from the context providers that MessageList
  *  already wraps the transcript in. */

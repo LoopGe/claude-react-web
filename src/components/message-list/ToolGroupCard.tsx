@@ -2,7 +2,7 @@
 // (see ./transcript-rows.ts foldToolGroupRows).
 //
 // Settled groups collapse to a one-line header; a running tool keeps the
-// group open. AskUserQuestion and ExitPlanMode never enter a group at all (they
+// group open. AskUserQuestion and SubmitPlan never enter a group at all (they
 // are run boundaries in isToolGroupEligible and render as their own
 // QuestionCard / PlanCard). Search force-expands when the group's own
 // name/input OR a member's consumed tool_result may match (the result
@@ -14,7 +14,7 @@
 //
 // Collapsed header still surfaces running / failed so a failure is never
 // hidden. (A pending decision can no longer be buried either — AskUserQuestion
-// and ExitPlanMode are run boundaries and render as their own always-visible
+// and SubmitPlan are run boundaries and render as their own always-visible
 // cards.) The automatic post-turn fold also waits out a pointer resting on
 // the card or a selection running through it — see isEngaged.
 //
@@ -90,7 +90,7 @@ interface ToolGroupCardProps {
   subagentStatuses?: ReadonlyMap<string, ActiveSubagent>
   workflowStatuses?: ReadonlyMap<string, WorkflowRecord>
   /** True when a non-foldable row (assistant text / thinking / a user message
-   *  / AskUserQuestion / ExitPlanMode) follows this group. The row model folds
+   *  / AskUserQuestion / SubmitPlan) follows this group. The row model folds
    *  ALL consecutive tool-only rows into one group, so once a boundary row
    *  lands the group's membership is FINAL — future tool-only rows start a NEW
    *  group. Under that signal a settled group folds mid-turn instead of

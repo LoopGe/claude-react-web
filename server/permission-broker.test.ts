@@ -438,20 +438,20 @@ describe('PermissionBroker', () => {
       expect(session.pending.size).toBe(2)
     })
 
-    it('still raises a plan review for ExitPlanMode while planning, in acceptEdits mode', () => {
-      const session = makeFakeSession({ permissionMode: 'acceptEdits', planMode: true })
+    it('still raises a plan review for SubmitPlan in acceptEdits mode', () => {
+      const session = makeFakeSession({ permissionMode: 'acceptEdits' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
-      canUseTool('ExitPlanMode', { plan: '# do the thing' }, {
+      canUseTool('SubmitPlan', { plan: '# do the thing' }, {
         toolUseID: 'tu-1',
         requestId: 'req-tu-1',
         signal: new AbortController().signal,
         title: 'Plan',
-        displayName: 'ExitPlanMode',
+        displayName: 'SubmitPlan',
         description: '',
         suggestions: [],
       })
       expect(session.pending.size).toBe(1)
-      expect(Array.from(session.pending.values())[0].toolName).toBe('ExitPlanMode')
+      expect(Array.from(session.pending.values())[0].toolName).toBe('SubmitPlan')
     })
 
     it('carries the SDK defaultToNo / suppressAlwaysAllowRule hints onto the request snapshot', () => {
@@ -612,12 +612,12 @@ describe('PermissionBroker', () => {
       expect(session.pending.size).toBe(0)
     })
 
-    it('dontAsk still raises a plan review for ExitPlanMode while planning (ordering preserved)', () => {
-      const session = makeFakeSession({ permissionMode: 'dontAsk', planMode: true })
+    it('dontAsk still raises a plan review for SubmitPlan (ordering preserved)', () => {
+      const session = makeFakeSession({ permissionMode: 'dontAsk' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
-      canUseTool('ExitPlanMode', { plan: '# p' }, ctx())
+      canUseTool('SubmitPlan', { plan: '# p' }, ctx())
       expect(session.pending.size).toBe(1)
-      expect(Array.from(session.pending.values())[0].toolName).toBe('ExitPlanMode')
+      expect(Array.from(session.pending.values())[0].toolName).toBe('SubmitPlan')
     })
 
     it('creates a pending permission for tool calls in default mode', () => {
@@ -764,12 +764,11 @@ describe('PermissionBroker', () => {
     // The two interceptors sit BEFORE the bypassPermissions auto-allow, so
     // even a full-bypass session parks a pending dialog. The native provider
     // mirrors this ordering via shared/interactive-tools.ts (pinned below).
-    it.each(['AskUserQuestion', 'ExitPlanMode'] as const)(
+    it.each(['AskUserQuestion', 'SubmitPlan'] as const)(
       'still parks a dialog for %s under bypassPermissions',
       async (toolName) => {
         const session = makeFakeSession({
           permissionMode: 'bypassPermissions',
-          planMode: toolName === 'ExitPlanMode' ? true : undefined,
         })
         const canUseTool = broker.buildCanUseTool(session, vi.fn())
         const ac = new AbortController()
@@ -805,7 +804,6 @@ describe('PermissionBroker', () => {
       for (const toolName of BYPASS_IMMUNE_INTERACTIVE_TOOLS) {
         const session = makeFakeSession({
           permissionMode: 'bypassPermissions',
-          planMode: toolName === 'ExitPlanMode' ? true : undefined,
         })
         const canUseTool = broker.buildCanUseTool(session, vi.fn())
         void canUseTool(
@@ -994,11 +992,11 @@ describe('PermissionBroker', () => {
     })
   })
 
-  // ─── soft plan review ────────────────────────────────────────────
+  // ─── plan review ─────────────────────────────────────────────────
   //
-  // Plan mode is a workflow flag, not a permission mode: it never restricts
-  // tools. The only broker involvement is ExitPlanMode, which parks a
+  // A plan review is not a permission: SubmitPlan always parks a
   // `plan-review` pending settled by resolvePlanReview (approve/revise/dismiss).
+  // It must reach the user even under bypassPermissions.
 
   describe('soft plan review', () => {
     const ctx = () => ({
@@ -1006,52 +1004,42 @@ describe('PermissionBroker', () => {
       requestId: 'req-tu-plan',
       signal: new AbortController().signal,
       title: '',
-      displayName: 'ExitPlanMode',
+      displayName: 'SubmitPlan',
       description: '',
       suggestions: [],
     })
 
-    it('denies ExitPlanMode when the session is not planning', async () => {
-      const session = makeFakeSession({ permissionMode: 'default' })
-      const canUseTool = broker.buildCanUseTool(session, vi.fn())
-      await expect(canUseTool('ExitPlanMode', { plan: '# Plan' }, ctx())).resolves.toMatchObject({
-        behavior: 'deny',
-        interrupt: false,
-      })
-      expect(session.pending.size).toBe(0)
-    })
-
     it('denies a plan without a markdown heading before creating a pending', async () => {
-      const session = makeFakeSession({ planMode: true })
+      const session = makeFakeSession()
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
-      await expect(canUseTool('ExitPlanMode', { plan: 'do the thing' }, ctx())).resolves.toMatchObject({
+      await expect(canUseTool('SubmitPlan', { plan: 'do the thing' }, ctx())).resolves.toMatchObject({
         behavior: 'deny',
         interrupt: false,
       })
       expect(session.pending.size).toBe(0)
     })
 
-    it('parks a plan-review (not a permission) for a valid plan while planning', async () => {
-      const session = makeFakeSession({ planMode: true, permissionMode: 'bypassPermissions' })
+    it('parks a plan-review (not a permission) for a valid plan', async () => {
+      const session = makeFakeSession({ permissionMode: 'bypassPermissions' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
-      void canUseTool('ExitPlanMode', { plan: '# Plan\n\n1. Do it' }, ctx())
+      void canUseTool('SubmitPlan', { plan: '# Plan\n\n1. Do it' }, ctx())
       expect(session.pending.size).toBe(1)
       const pending = Array.from(session.pending.values())[0]
       expect(pending.kind).toBe('plan-review')
-      expect(pending.toolName).toBe('ExitPlanMode')
+      expect(pending.toolName).toBe('SubmitPlan')
       expect('suggestions' in pending).toBe(false)
     })
 
-    it('does not restrict Edit while planning (no hard gate)', async () => {
-      const session = makeFakeSession({ planMode: true, permissionMode: 'default' })
+    it('does not restrict Edit (plan review is not a permission gate)', async () => {
+      const session = makeFakeSession({ permissionMode: 'default' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       void canUseTool('Edit', { file_path: '/work/app/x.ts' }, ctx())
       expect(session.pending.size).toBe(1)
       expect(Array.from(session.pending.values())[0].kind).toBe('permission')
     })
 
-    it('does not restrict mutating Bash while planning', async () => {
-      const session = makeFakeSession({ planMode: true, permissionMode: 'default' })
+    it('does not restrict mutating Bash', async () => {
+      const session = makeFakeSession({ permissionMode: 'default' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       void canUseTool('Bash', { command: 'rm -rf x' }, ctx())
       expect(session.pending.size).toBe(1)
@@ -1059,10 +1047,10 @@ describe('PermissionBroker', () => {
     })
 
     it('approve resolves allow with the plan echoed back', async () => {
-      const session = makeFakeSession({ planMode: true })
+      const session = makeFakeSession()
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       let result: BrokerPermissionResult | null = null
-      const promise = canUseTool('ExitPlanMode', { plan: '# Plan' }, ctx())
+      const promise = canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
       void promise.then((r) => { result = r })
       await Promise.resolve()
       const pid = Array.from(session.pending.keys())[0]
@@ -1073,10 +1061,10 @@ describe('PermissionBroker', () => {
     })
 
     it('revise with empty feedback sends a generic revision message without interrupting', async () => {
-      const session = makeFakeSession({ planMode: true })
+      const session = makeFakeSession()
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       let result: BrokerPermissionResult | null = null
-      const promise = canUseTool('ExitPlanMode', { plan: '# Plan' }, ctx())
+      const promise = canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
       void promise.then((r) => { result = r })
       await Promise.resolve()
       const pid = Array.from(session.pending.keys())[0]
@@ -1089,10 +1077,10 @@ describe('PermissionBroker', () => {
     })
 
     it('revise forwards the feedback text', async () => {
-      const session = makeFakeSession({ planMode: true })
+      const session = makeFakeSession()
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       let result: BrokerPermissionResult | null = null
-      const promise = canUseTool('ExitPlanMode', { plan: '# Plan' }, ctx())
+      const promise = canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
       void promise.then((r) => { result = r })
       await Promise.resolve()
       const pid = Array.from(session.pending.keys())[0]
@@ -1101,24 +1089,23 @@ describe('PermissionBroker', () => {
       expect((result as { message?: string } | null)?.message).toBe('Plan revision requested: add tests')
     })
 
-    it('dismiss interrupts the turn and keeps plan mode for the next message', async () => {
-      const session = makeFakeSession({ planMode: true })
+    it('dismiss interrupts the turn so the user can reply directly', async () => {
+      const session = makeFakeSession()
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       let result: BrokerPermissionResult | null = null
-      const promise = canUseTool('ExitPlanMode', { plan: '# Plan' }, ctx())
+      const promise = canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
       void promise.then((r) => { result = r })
       await Promise.resolve()
       const pid = Array.from(session.pending.keys())[0]
       broker.resolvePlanReview(session, pid, { action: 'dismiss' })
       await promise
       expect(result).toMatchObject({ behavior: 'deny', interrupt: true })
-      expect(session.planMode).toBe(true)
     })
 
     it('rejects using the permission decide path on a plan review', async () => {
-      const session = makeFakeSession({ planMode: true })
+      const session = makeFakeSession()
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
-      void canUseTool('ExitPlanMode', { plan: '# Plan' }, ctx())
+      void canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
       const pid = Array.from(session.pending.keys())[0]
       expect(() => broker.decide(session, pid, { behavior: 'allow' })).toThrow()
     })
@@ -1222,12 +1209,12 @@ describe('PermissionBroker', () => {
     })
 
     // ─── allowedPrompts verification ───
-    // ExitPlanMode's tool_use input may carry `allowedPrompts` (legacy plan
+    // SubmitPlan's tool_use input may carry `allowedPrompts` (legacy plan
     // approvals rendered it as "On approval, allow:"). Soft plan review no
     // longer creates a permission pending, but decide() must still echo any
     // legacy pending's input unchanged and must NOT derive updatedPermissions
     // from allowedPrompts.
-    it('ExitPlanMode approval: echoes allowedPrompts in updatedInput but does NOT derive updatedPermissions', () => {
+    it('SubmitPlan approval: echoes allowedPrompts in updatedInput but does NOT derive updatedPermissions', () => {
       const session = makeFakeSession()
       const allowedPrompts = [
         { tool: 'Bash', prompt: 'run tests' },
@@ -1235,10 +1222,10 @@ describe('PermissionBroker', () => {
       ]
       const pending = makeToolPermission({
         id: 'perm-plan',
-        toolName: 'ExitPlanMode',
+        toolName: 'SubmitPlan',
         input: { plan: 'do the thing', allowedPrompts },
         title: 'Plan ready',
-        displayName: 'ExitPlanMode',
+        displayName: 'SubmitPlan',
         description: '',
         suggestions: [],
         toolUseID: 'tu-plan',
@@ -1612,10 +1599,9 @@ describe('memory-root exemption', () => {
     expect(session.pending.size).toBe(0)
   })
 
-  it('soft plan mode: Write inside ownDir is still allowed (plan is not a permission gate)', async () => {
+  it('default mode: Write inside ownDir is allowed', async () => {
     const { own, claude, outside } = await memoryLayout()
     const session = nativeSession({ own, claude }, 'default', outside)
-    session.planMode = true
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-plan'))
     expect(result.behavior).toBe('allow')

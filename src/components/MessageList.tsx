@@ -188,7 +188,7 @@ interface Props {
   static?: boolean
   /** Precomputed plan status keyed by toolUseId. */
   planStatus?: ReadonlyMap<string, PlanStatus>
-  /** Plan body text extracted from ExitPlanMode tool_result outputs. */
+  /** Plan body text extracted from retired CLI ExitPlanMode tool_result outputs. */
   planContent?: ReadonlyMap<string, string>
   /** Parsed AskUserQuestion answers keyed by tool_use_id. Empty array
    *  means pending (tool_use seen, answer not yet submitted). */

@@ -56,7 +56,7 @@ import { extractToolUseId, getBlocks, userMessageHasToolResult } from '../../ses
 import { extractMessagePlainText } from '../../search'
 import { isToolRun, splitMixedAssistantMessage } from './message-split'
 import { QUESTION_TOOL_NAME } from '../../utils/question-answers'
-import { MARKER_TOOL_NAMES, PLAN_TOOL_NAMES } from '../../constants/toolNames'
+import { MARKER_TOOL_NAMES, PLAN_PROPOSAL_TOOL_NAMES } from '../../constants/toolNames'
 import { parseMonitorEventBatch, parseMonitorTaskId, parseUnroutableCompletion } from '../../../shared/user-frames'
 import { toolResultTextRuns } from '../../../shared/tool-result-text'
 import { taskResultVersionForText } from '../../../shared/tasks'
@@ -467,12 +467,12 @@ function pushRow(
  *  AskUserQuestion is also a boundary — like thinking, it always renders
  *  as its own QuestionCard so the prompt is never buried in a fold.
  *
- *  ExitPlanMode (PLAN_TOOL_NAMES) is a boundary for the same reason: a plan
+ *  SubmitPlan (PLAN_PROPOSAL_TOOL_NAMES) is a boundary for the same reason: a plan
  *  proposal is a decision the turn parks on, and it renders as its own full
  *  PlanCard. The plan-approval transition also separates the planning work
  *  before it from the execution work after it, so it splits the run.
  *
- *  The inline-marker tools (MARKER_TOOL_NAMES: EnterPlanMode plus the
+ *  The inline-marker tools (MARKER_TOOL_NAMES: the retired EnterPlanMode plus the
  *  worktree pair) are boundaries too: they render as thin mode-transition
  *  cues (tool-views/markers.tsx), not tool cards, and a mode transition
  *  separates the work done before it from the work done after it — so they
@@ -488,7 +488,7 @@ export function isToolGroupEligible(row: TranscriptRow): boolean {
     if (b == null) return false
     if (b.type === 'tool_use') {
       if (b.name === QUESTION_TOOL_NAME) return false
-      if (b.name != null && PLAN_TOOL_NAMES.has(b.name)) return false
+      if (b.name != null && PLAN_PROPOSAL_TOOL_NAMES.has(b.name)) return false
       if (b.name != null && MARKER_TOOL_NAMES.has(b.name)) return false
       hasToolUse = true
       continue

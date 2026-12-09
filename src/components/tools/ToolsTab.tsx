@@ -9,7 +9,7 @@ import { TOOLS_ALLOWED_PLACEHOLDER, TOOLS_DISALLOWED_PLACEHOLDER } from '../sett
  *  list is illustrative — unknown names are forwarded to the SDK verbatim. */
 const BUILTIN_TOOLS = [
   'Bash', 'Read', 'Edit', 'Write', 'NotebookEdit', 'Grep', 'Glob',
-  'WebFetch', 'WebSearch', 'AskUserQuestion', 'ExitPlanMode',
+  'WebFetch', 'WebSearch', 'AskUserQuestion', 'SubmitPlan',
   'TodoWrite', 'Agent', 'Task', 'Skill',
 ]
 

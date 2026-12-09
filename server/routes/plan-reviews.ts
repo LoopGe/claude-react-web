@@ -1,4 +1,4 @@
-// Plan review routes: settle an ExitPlanMode proposal with one of three
+// Plan review routes: settle a SubmitPlan proposal with one of three
 // outcomes. Deliberately separate from /permissions: a plan review is not a
 // permission decision and carries no permission-mode change.
 

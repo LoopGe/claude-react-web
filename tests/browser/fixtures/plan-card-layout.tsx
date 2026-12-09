@@ -39,7 +39,7 @@ const longPlan = [
 const request: Extract<PermissionRequest, { kind: 'plan-review' }> = {
   kind: 'plan-review',
   id: 'plan-layout-request',
-  toolName: 'ExitPlanMode',
+  toolName: 'SubmitPlan',
   plan: params.has('short') ? '# Short plan' : longPlan,
   toolUseID: 'plan-layout-tool',
   createdAt: 0,

@@ -11,7 +11,7 @@
 
 import type { Block, SdkMessage } from '../types'
 import { classifyPlanResult } from '../session-store/normalize'
-import { PLAN_TOOL_NAMES } from '../constants/toolNames'
+import { PLAN_PROPOSAL_TOOL_NAMES } from '../constants/toolNames'
 
 /** Lookup: tool_use_id → 'approved' | 'revising' | 'dismissed' | 'pending'. */
 export type PlanStatusMap = ReadonlyMap<string, 'approved' | 'revising' | 'dismissed' | 'pending'>
@@ -31,7 +31,7 @@ export function computePlanStatus(messages: readonly SdkMessage[]): PlanStatusMa
     if (m.type !== 'assistant') continue
     const blocks = blocksFromMessage(m)
     for (const b of blocks) {
-      if (b.type === 'tool_use' && PLAN_TOOL_NAMES.has(b.name ?? '')) {
+      if (b.type === 'tool_use' && PLAN_PROPOSAL_TOOL_NAMES.has(b.name ?? '')) {
         const id = typeof b.tool_use_id === 'string' ? b.tool_use_id : b.id
         if (id) out.set(id, 'pending')
       }

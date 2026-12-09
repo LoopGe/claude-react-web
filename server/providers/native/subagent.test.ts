@@ -648,7 +648,7 @@ describe('createAgentTool', () => {
     expect(JSON.stringify(nestedResult)).toContain('nested-bash-output')
   })
 
-  it('removes AskUserQuestion and the plan pair from the nested surface, even when a profile allows them', async () => {
+  it('removes AskUserQuestion and SubmitPlan from the nested surface, even when a profile allows them', async () => {
     const s = scriptedStreamer([
       [startStop, ...textBlock(0, 'ok'), deltaStop('end_turn')],
       [startStop, ...textBlock(0, 'ok'), deltaStop('end_turn')],
@@ -658,8 +658,7 @@ describe('createAgentTool', () => {
       tools: () => [
         namedTool('Read'),
         namedTool('AskUserQuestion'),
-        namedTool('EnterPlanMode'),
-        namedTool('ExitPlanMode'),
+        namedTool('SubmitPlan'),
         namedTool('Bash'),
       ],
       agentStore: fakeStore({

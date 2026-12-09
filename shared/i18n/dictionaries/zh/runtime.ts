@@ -61,7 +61,6 @@ export const zh = {
   'chatPanel.workspaceFailed': '无法切换工作区：{message}',
   'chatPanel.modelFailed': '无法切换模型',
   'chatPanel.permissionModeFailed': '无法切换权限模式',
-  'chatPanel.planModeFailed': '无法切换计划模式',
   'chatPanel.fastModeFailed': '无法切换快速模式',
   'chatPanel.effortFailed': '无法切换推理强度',
   'chatPanel.agentFailed': '无法切换智能体',

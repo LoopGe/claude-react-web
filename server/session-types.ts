@@ -320,10 +320,6 @@ export interface Session {
    *  active profile. Persisted via SessionMeta; resolved at spawn. */
   profileId?: string
   permissionMode?: SdkAgentPermissionMode
-  /** Soft planning state (orthogonal to permissionMode). While true the native
-   *  provider appends planning guidance and ExitPlanMode opens a plan review;
-   *  no tool is denied on account of this flag. */
-  planMode?: boolean
   title?: string
   /** Anthropic beta flags the session was spawned with (e.g.
    *  `context-1m-...`). Stored on the live session so restart / resume

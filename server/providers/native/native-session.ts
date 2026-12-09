@@ -109,7 +109,7 @@ import type { ToolHookPort } from './tools/hook-port.js'
 import { createTaskUpdateTool } from './tools/task-update.js'
 import { createTaskGetTool } from './tools/task-get.js'
 import { createTaskListTool } from './tools/task-list.js'
-import { createEnterPlanModeTool, createExitPlanModeTool, PLAN_MODE_GUIDANCE } from './tools/plan-mode.js'
+import { createSubmitPlanTool } from './tools/planning.js'
 import type { AgentDefinitionStore } from '../../agent-definition-store.js'
 import { agentUnusableReason, type StoredAgentDefinition } from '../../../shared/agent-definitions.js'
 import { PluginAgentLookup, pluginAgentDefs } from './agent-lookup.js'
@@ -137,7 +137,7 @@ import {
 import { prefilterCandidates, PREFILTER_POOL } from './memory-prefilter.js'
 import { startDreamRun as startDreamRunCore, runDreamTrigger, type DreamRunHandle } from './dream.js'
 import { isQuestionResult } from '../../../shared/question-result.js'
-import { isBypassImmuneInteractiveTool } from '../../../shared/interactive-tools.js'
+import { isBypassImmuneInteractiveTool, SUBMIT_PLAN_TOOL_NAME } from '../../../shared/interactive-tools.js'
 import { sanitizeGeneratedTitle, AUTO_TITLE_MAX_IMAGES } from '../../../shared/auto-title.js'
 import type { ImageAttachmentRef } from '../../../shared/image-attachment.js'
 import type { PluginLoadError, SessionMemorySettings, ThinkingDisplay, ThinkingSetting } from '../../../shared/session-info.js'
@@ -410,39 +410,6 @@ function compactControlInvocation(content: unknown): { instructions?: string } |
   return instructions ? { instructions } : {}
 }
 
-/** `/plan` is a CONTROL ACTION for the soft planning phase:
- *   - `/plan`            → turn planning on, no model round
- *   - `/plan off`        → turn planning off, no model round
- *   - `/plan <message>`  → turn planning on and run THIS turn with `<message>`
- *                          as the prompt (the `/plan` token is stripped)
- *  Null = not a plan control invocation. Name matching is case-insensitive
- *  and shares the slash grammar with command lookup. */
-type PlanControl = { action: 'on' | 'off' } | { action: 'message'; message: string }
-function planControlInvocation(content: unknown): PlanControl | null {
-  const text = invocationTextOf(content)
-  if (text === undefined) return null
-  const match = SKILL_COMMAND_RE.exec(text)
-  if (match === null || match[1].toLowerCase() !== 'plan') return null
-  const rest = (match[2] ?? '').trim()
-  if (!rest) return { action: 'on' }
-  if (rest.toLowerCase() === 'off') return { action: 'off' }
-  return { action: 'message', message: rest }
-}
-
-/** Replace the slash-invocation text block with the remaining message, leaving
- *  every other block (image / file) untouched. String content is replaced
- *  wholesale. */
-function replaceInvocationText(content: unknown, text: string): unknown {
-  if (typeof content === 'string') return text
-  if (!Array.isArray(content)) return content
-  return content.map((block) => {
-    if (typeof block === 'object' && block !== null && (block as { type?: unknown }).type === 'text') {
-      return { ...(block as Record<string, unknown>), text }
-    }
-    return block
-  })
-}
-
 /** Fire-and-forget flush: a persistence failure must never become an
  *  unhandled rejection or a second terminal frame, but it must be visible. */
 function flushInBackground(sessionLog: NativeSessionLog, sessionId: string, what: string): void {
@@ -471,12 +438,11 @@ function addUsage(a: Usage, b: Usage): Usage {
 
 /** RS §13.1 personOnly floor: a personOnly ask is NEVER hook-allowed — the CLI
  *  skips the PermissionRequest hook (`qMt`) for it entirely, so native skips the
- *  dispatch and the ask always reaches the user prompt. Native keeps a person
- *  floor only for the ExitPlanMode plan review (the broker forces a human
- *  prompt for it regardless of mode). Plan is a soft phase now, so there is
- *  deliberately NO `plan`-mode write floor. */
+ *  dispatch and the ask always reaches the user prompt. The plan review is the
+ *  only person floor: the broker forces a human review for SubmitPlan
+ *  regardless of mode. */
 function isPersonOnlyAsk(toolName: string, _permissionMode: string): boolean {
-  return toolName === 'ExitPlanMode'
+  return toolName === SUBMIT_PLAN_TOOL_NAME
 }
 
 /** RS §3 PermissionDenied `retry:true` tells the model it may retry the denied
@@ -622,13 +588,6 @@ export interface NativeSessionOptions {
   subagentSystem?: string
   /** Loose canUseTool from CreateSessionOptions — (toolName, input, {signal}) => PermissionResult. */
   canUseTool?: (...args: unknown[]) => Promise<unknown>
-  /** Host-bound soft planning-state change, threaded from
-   *  CreateSessionOptions. Consumed by `/plan` and EnterPlanMode; routes
-   *  through the host manager so the session flag and UI badge update. Absent
-   *  in unit sessions (a no-op). Never changes the permission mode. */
-  requestPlanModeChange?: (active: boolean) => Promise<void>
-  /** Initial soft planning state (resume/fork restore). Defaults to false. */
-  planMode?: boolean
   /** Host-bound in-place compaction request, threaded from
    *  CreateSessionOptions. The `/compact` control interception calls it
    *  instead of expanding a prompt, carrying the command's trailing focus
@@ -870,9 +829,6 @@ export class NativeSession implements NativeSessionCore {
    *  of the session — the spawn-time opts value is only the starting point, so
    *  a bypass-spawned session can be downgraded mid-flight. */
   private permissionMode: string
-  /** Soft planning state. Read per API round to append PLAN_MODE_GUIDANCE.
-   *  NEVER gates a tool: permissions are the permission layer's job. */
-  private planMode: boolean
   /** Live extended-thinking config, read when the next request is built.
    *  `undefined` = no explicit choice (API/model default). */
   private thinking: ThinkingSetting | undefined
@@ -1050,7 +1006,6 @@ export class NativeSession implements NativeSessionCore {
     this.model = this.baseModel
     this.profile = opts.profile ?? opts.ports.config.activeProfile()
     this.permissionMode = this.basePermissionMode ?? 'default'
-    this.planMode = opts.planMode === true
     this.thinking = opts.thinking
     this.thinkingDisplay = opts.thinking && 'display' in opts.thinking ? opts.thinking.display : undefined
     this.effortLevel = this.baseEffortLevel
@@ -2367,7 +2322,6 @@ export class NativeSession implements NativeSessionCore {
       enabled: this.opts.promptSuggestions !== false,
       assistantCount: this.history.filter((m) => m.role === 'assistant').length,
       turnIsError: turnResult === null || turnResult.isError,
-      planMode: this.planMode,
       currentModel: this.model,
       snapshot: this.suggestionSnapshot,
       lastRoundUsage: this.lastRoundUsage,
@@ -2859,14 +2813,13 @@ export class NativeSession implements NativeSessionCore {
   } {
     // Agent, Task and Skill ride EVERY list, MCP-less sessions included —
     // otherwise the model loses delegation exactly when it has no servers to
-    // call, and a subagent could never load a skill. The plan tools ride every
-    // list too (main AND nested): a subagent inherits plan enforcement, and
-    // EnterPlanMode binds to the session's host-bound entry hook so a
-    // tool-driven mode change routes through the manager. Stateless, so a
-    // fresh instance per rebuild is fine (the hook reads live opts at call).
-    // The Task* family rides every list as well (both main and nested derive
-    // from this array): a subagent can create and update tasks in the session
-    // store. TaskGet/TaskList are read-only queries — never backgroundable.
+    // call, and a subagent could never load a skill. The plan proposal tool is
+    // built here too and stripped from nested runs by
+    // stripMainThreadOnlyTools: there is exactly one reviewer, on the parent
+    // turn. The Task* family rides every list as well (both main and nested
+    // derive from this array): a subagent can create and update tasks in the
+    // session store. TaskGet/TaskList are read-only queries — never
+    // backgroundable.
     const tools: ToolDef[] = [
       ...this.opts.tools,
       this.webFetchTool,
@@ -2885,8 +2838,7 @@ export class NativeSession implements NativeSessionCore {
       this.refreshMcpToolsTool,
       ...(this.enterWorktreeTool && this.exitWorktreeTool ? [this.enterWorktreeTool, this.exitWorktreeTool] : []),
       skillTool,
-      createEnterPlanModeTool({ enterPlanMode: () => this.enterPlanMode() }),
-      createExitPlanModeTool({ isPlanActive: () => this.planMode }),
+      createSubmitPlanTool(),
     ]
     const mcpToolServers = new Map<string, { name: string; source: 'sdk' | 'dynamic' }>()
     if (this.mcp) {
@@ -3033,9 +2985,6 @@ export class NativeSession implements NativeSessionCore {
         // The focus instructions ride alongside the outer-scoped compactControl
         // flag: the control turn delivers them to requestCompact.
         let compactInstructions: string | undefined
-        // `/plan` / `/plan off` control turn (no model round). `/plan <message>`
-        // is NOT a control turn: it sets the flag and rewrites the prompt.
-        let planControl: 'on' | 'off' | null = null
         // Branch on `pending` so the user branch narrows it to non-null;
         // pending === null ⇔ wake !== null by the construction above.
         if (pending === null) {
@@ -3101,7 +3050,7 @@ export class NativeSession implements NativeSessionCore {
           if (skillError !== undefined) throw skillError
         } else {
           const next = pending.message
-          let effectiveMessage = next
+          const effectiveMessage = next
           let invocation: { name: string; body: string } | null = null
           let catalogError: unknown
           try {
@@ -3121,20 +3070,9 @@ export class NativeSession implements NativeSessionCore {
             // command wins a same-name collision); an unknown name matches
             // neither and passes through as ordinary text. The command list is
             // captured once so a later reload cannot mix into this turn.
-            const planCtl = planControlInvocation(next.content)
-            if (planCtl?.action === 'message') {
-              // `/plan <message>`: turn planning on and run this turn with the
-              // message as the prompt. No control turn — the model responds.
-              await this.requestPlanMode(true)
-              effectiveMessage = { ...next, content: replaceInvocationText(next.content, planCtl.message) as typeof next.content }
-            } else if (planCtl) {
-              planControl = planCtl.action
-              compactControl = true
-            } else {
-              const compact = compactControlInvocation(effectiveMessage.content)
-              compactControl = compact !== null
-              compactInstructions = compact?.instructions
-            }
+            const compact = compactControlInvocation(effectiveMessage.content)
+            compactControl = compact !== null
+            compactInstructions = compact?.instructions
             if (!compactControl) {
               // Prompt rows come from the connected servers: when the typed
               // command could be one, settle the MCP connect pass before
@@ -3378,21 +3316,7 @@ export class NativeSession implements NativeSessionCore {
           // check abort first; the manager's interrupt() clear covers the
           // record-then-interrupt ordering.
           if (turnAbort.signal.aborted) throw new Error('interrupted by user')
-          if (planControl) {
-            await this.requestPlanMode(planControl === 'on')
-            if (turnAbort.signal.aborted) throw new Error('interrupted by user')
-            this.output.push({
-              type: 'informational',
-              sessionId: this.opts.id,
-              uuid: this.ctx.uuid(),
-              parentToolUseId: null,
-              text: planControl === 'on'
-                ? 'Plan mode on. Explore and design; submit the plan with ExitPlanMode. Send /plan off to leave.'
-                : 'Plan mode off.',
-            })
-          } else {
-            await this.opts.requestCompact?.(compactInstructions)
-          }
+          await this.opts.requestCompact?.(compactInstructions)
           // A Stop can land while the host callback is in flight. Throw into
           // the shared catch so the control turn settles as the interrupted
           // turn it is (one terminal frame), never as a completed one.
@@ -3415,7 +3339,7 @@ export class NativeSession implements NativeSessionCore {
             isError: false,
             reason: 'completed',
             fastMode: this.fastMode,
-            localCommand: planControl ? 'plan' : 'compact',
+            localCommand: 'compact',
           })
           endReason = 'completed'
         } else {
@@ -3464,21 +3388,13 @@ export class NativeSession implements NativeSessionCore {
                   tools: req.tools,
                   messages: req.messages,
                 }
-                // Plan guidance is appended PER ROUND from the LIVE soft flag,
-                // not baked into turnSystem: a mid-turn EnterPlanMode adds it to
-                // the very next round and an approval removes it. The snapshot
-                // above keeps the base system (the suggestion fork is
-                // suppressed while planning, so it never replays this prefix).
-                const system = this.planMode
-                  ? `${req.system}\n\n${PLAN_MODE_GUIDANCE}`
-                  : req.system
                 // supportsRestart: a mid-stream drop of THIS round's response
                 // (transient upstream close) is re-requested and replayed via the
                 // restart marker rather than ending the turn — runTurn rewinds the
                 // round. Rounds are the idempotency unit (history is committed only
                 // after a round completes, tools run after that), so a dropped round
                 // never executed a tool. api_retry frames ride the existing affordance.
-                return this.streamFor({ ...req, system }, { effortLevel: () => turnEffortLevel, supportsRestart: true })
+                return this.streamFor(req, { effortLevel: () => turnEffortLevel, supportsRestart: true })
               },
               tools: [...turnTools],
               maxTurns: turnProfile?.maxTurns,
@@ -4443,33 +4359,6 @@ export class NativeSession implements NativeSessionCore {
     if (this._closed) throw new Error('session is closed')
     if (this.turnAbort !== null) throw new Error('a turn is in flight')
     this.additionalDirectories = [...dirs]
-  }
-
-  /** Planning entry signal: route the soft-state change through the host so
-   *  the manager's session flag and UI badge update together. A bare unit
-   *  core with no host callback flips the local flag directly. Never changes
-   *  permissionMode. */
-  async enterPlanMode(): Promise<void> {
-    await this.requestPlanMode(true)
-  }
-
-  /** Host-facing soft switch (manager → handle). Updates the local flag used
-   *  by the per-round guidance; does NOT call back into the host. */
-  async setPlanMode(active: boolean): Promise<void> {
-    this.planMode = active === true
-  }
-
-  getPlanMode(): boolean {
-    return this.planMode
-  }
-
-  /** Shared entry/exit plumbing for the host callback (or its absence). */
-  private async requestPlanMode(active: boolean): Promise<void> {
-    if (this.opts.requestPlanModeChange) {
-      await this.opts.requestPlanModeChange(active)
-      return
-    }
-    this.planMode = active
   }
 
   async setPermissionMode(mode: string): Promise<void> {

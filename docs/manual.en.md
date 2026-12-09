@@ -298,19 +298,17 @@ Three buttons:
 
 `Show raw input` / `Hide raw input` reveals the exact arguments the model passed. As the hint says: `Deny returns a message to the model — it keeps thinking, but won't execute this tool.` A denial does **not** abort the turn; the model re-plans. `Esc` is a soft deny.
 
-### 5.3 Plan review (soft plan mode)
+### 5.3 Plan review
 
 ![Plan review dialog](screenshots/manual/ch5-plan-dialog.png)
 
-Plan mode is **not a permission mode** any more; it is a session flag orthogonal to the permission mode, toggled by `/plan`, `/plan off`, or the model's `EnterPlanMode`. It only affects guidance and plan review and **never restricts a tool** — you can still edit files or run commands while planning, under your current permissions.
-
-When the model submits a plan via `ExitPlanMode` (it must start with a `# ` heading), the review dialog offers:
+A plan review is a workflow checkpoint, **not a permission mode**: it never restricts a tool and never changes your permission mode. Before a non-trivial change, the assistant can submit a plan with `SubmitPlan`; the plan must start with a `# ` heading. The review dialog offers:
 
 | Button | Effect |
 | --- | --- |
-| `Approve plan` | Approve. The plan runs under the current permissions; `planMode` turns off and the permission mode is untouched |
-| `Request changes` | Send the plan back for revision. Feedback may be empty; the model revises in the same turn and `planMode` stays on |
-| `Dismiss` | End this review and hand the composer back; `planMode` stays on for your next message |
+| `Approve plan` | Approve. The assistant executes the plan under the current permissions; the permission mode is untouched |
+| `Request changes` | Send the plan back for revision. Feedback may be empty; the assistant revises and submits the plan again in the same turn |
+| `Dismiss` | End this review and hand the composer back so you can reply directly |
 
 `Approve` never changes your permission mode (the old auto-accept / bypass approval variants are gone). `Esc` acts as `Dismiss`.
 

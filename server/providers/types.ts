@@ -101,14 +101,6 @@ export interface CreateSessionOptions {
    *  turn 结束的余量由 drainSupplements + 宿主 requeue 处理，不经此回调。 */
   onSupplementDelivered?: (uuid: string, outcome: SupplementOutcome) => void
   canUseTool?: (...args: unknown[]) => Promise<unknown>
-  /** Host-bound soft planning-state change (native `/plan` + EnterPlanMode).
-   *  Routes through the manager so the session field, the handle's per-round
-   *  guidance and the UI badge update together. Never touches permissionMode.
-   *  Absent on a bare neutral core (no host). */
-  requestPlanModeChange?: (active: boolean) => Promise<void>
-  /** Soft planning state at spawn (resume/fork restore). Native consumes it;
-   *  the claude provider has no soft plan state. */
-  planMode?: boolean
   /** Host-bound in-place compaction request (native `/compact` control
    *  action). The native session intercepts a leading `/compact` before
    *  command/skill expansion and calls this instead of running a model turn,

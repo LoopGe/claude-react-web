@@ -1,4 +1,5 @@
-// Bespoke card for ExitPlanMode (the plan PROPOSAL) — has its own
+// Bespoke card for SubmitPlan (the plan PROPOSAL; the retired ExitPlanMode is
+// accepted as a legacy alias) — has its own
 // pending/approved/rejected lifecycle that doesn't map onto the generic
 // ToolCard running/success/error model, so it renders standalone rather
 // than through TOOL_VIEWS.
@@ -20,8 +21,9 @@ import { useT } from '../../i18n/useT'
  * is unreadable for that. `allowedPrompts` (the prompt-permission
  * rules the SDK proposes when approving) gets a small chip row.
  *
- * Only `ExitPlanMode` (the plan PROPOSAL) routes here. `EnterPlanMode` is a
- * separate, semantically-opposite tool and renders as EnterPlanModeMarker.
+ * Only `SubmitPlan` (and the retired `ExitPlanMode` seen in historical
+ * transcripts) routes here. `EnterPlanMode` was the retired entry signal and
+ * renders as EnterPlanModeMarker.
  *
  * Wrapped in <details> so long plans (the common case) collapse by
  * default once they've been resolved. Pending plans auto-expand —

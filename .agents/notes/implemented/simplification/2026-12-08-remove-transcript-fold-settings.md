@@ -25,7 +25,7 @@ behaviors are unconditional.
    a running member force-opens the group and the turn latch keeps it open
    through the turn, then the settle-hold collapses it. A running group's
    header badge remains the standing signal while folded.
-3. AskUserQuestion and ExitPlanMode still never enter a group — they render
+3. AskUserQuestion and SubmitPlan still never enter a group — they render
    as their own QuestionCard / PlanCard, so plan/question decisions keep
    auto-expanding independent of the tool-group machinery.
 4. Both keys were removed from `ConfigFile` / `ServerConfig` defaults and

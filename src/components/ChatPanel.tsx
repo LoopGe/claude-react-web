@@ -726,19 +726,6 @@ export const ChatPanel = memo(function ChatPanel({
     )
   }
 
-  const commitPlanMode = useCallback((active: boolean) => {
-    if ((session.planMode === true) === active) return
-    commitWithRollback(
-      session,
-      `/sessions/${session.id}/plan-mode`,
-      { active },
-      { planMode: session.planMode },
-      tRuntime('chatPanel.planModeFailed'),
-      onSessionUpdate,
-      toast.error,
-    )
-  }, [session, onSessionUpdate, toast.error, tRuntime])
-
   const commitFastMode = useCallback(() => {
     const next = !(session.fastMode ?? false)
     commitWithRollback(
@@ -902,28 +889,6 @@ export const ChatPanel = memo(function ChatPanel({
   // menu/popover wiring remains unchanged.
   const composerControls = useMemo(() => (
     <>
-      {/* Soft planning badge. Planning is orthogonal to the permission mode:
-          the badge never changes the mode chip, and its × only turns planning
-          off. */}
-      {session.planMode === true && (
-        <HoverHint
-          label={t('panel.plan.hint')}
-          side="top"
-        >
-          <span className="chat-panel-plan-badge-wrap" onMouseDown={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="btn chat-panel-plan-badge"
-              disabled={chipsDisabled}
-              aria-label={t('panel.plan.aria')}
-              onClick={() => commitPlanMode(false)}
-            >
-              {t('panel.plan.label')}
-              <span aria-hidden className="chat-panel-plan-badge-x">×</span>
-            </button>
-          </span>
-        </HoverHint>
-      )}
       {/* Permission-mode control. Doubles as the at-a-glance cue and the
           switch control — clicking opens the mode menu. */}
       <HoverHint label={tCommon('permissionMode.chipHint', { mode: permissionModeLabel(permMode, tCommon) })} side="top">
@@ -1112,7 +1077,6 @@ export const ChatPanel = memo(function ChatPanel({
   ), [
     chipsDisabled,
     commitFastMode,
-    commitPlanMode,
     currentDisplay,
     effortLevel,
     effortMenu,

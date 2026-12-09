@@ -286,7 +286,7 @@ export const zh = {
   'global.server.sensitiveHintPrefix':
     '开启后，acceptEdits 与 auto 模式也会自动批准针对',
   'global.server.sensitiveHintSuffix':
-    '以及 shell/git 配置文件的编辑与命令，不再询问。关闭（默认）则保持安全行为。Bypass 模式本就允许一切。计划审阅（ExitPlanMode）与提问（AskUserQuestion）在任何模式下仍会提示。',
+    '以及 shell/git 配置文件的编辑与命令，不再询问。关闭（默认）则保持安全行为。Bypass 模式本就允许一切。计划审阅（SubmitPlan）与提问（AskUserQuestion）在任何模式下仍会提示。',
   'global.server.steering': '转向注入',
   'global.server.steeringDesc': '智能体工作中途的消息注入。',
   'global.server.steeringTitle': '注入到正在进行的回合（中途转向）',

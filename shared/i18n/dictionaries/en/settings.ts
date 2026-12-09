@@ -302,7 +302,7 @@ export const en = {
   'global.server.sensitiveHintPrefix':
     'When on, acceptEdits and auto also auto-approve edits and commands targeting',
   'global.server.sensitiveHintSuffix':
-    ', and shell/git config files instead of prompting. Off (default) keeps the safe behavior. Bypass already allows everything. Plan review (ExitPlanMode) and questions (AskUserQuestion) still prompt regardless.',
+    ', and shell/git config files instead of prompting. Off (default) keeps the safe behavior. Bypass already allows everything. Plan review (SubmitPlan) and questions (AskUserQuestion) still prompt regardless.',
   'global.server.steering': 'Steering',
   'global.server.steeringDesc': 'Mid-run message injection while an agent is working.',
   'global.server.steeringTitle': 'Inject into the running turn (mid-run steering)',

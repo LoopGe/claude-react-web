@@ -21,7 +21,7 @@ beforeEach(() => {
 
 const TOOLS_PLACEHOLDER = [
   'Bash', 'Read', 'Edit', 'Write', 'NotebookEdit', 'Grep', 'Glob',
-  'WebFetch', 'WebSearch', 'AskUserQuestion', 'ExitPlanMode',
+  'WebFetch', 'WebSearch', 'AskUserQuestion', 'SubmitPlan',
   'TodoWrite', 'Agent', 'Task', 'Skill',
 ].join(', ')
 

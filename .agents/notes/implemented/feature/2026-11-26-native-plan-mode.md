@@ -4,6 +4,8 @@ Status: implemented
 
 ## Problem
 
+**Superseded by [Plan review is one workflow tool, not a planning mode](2026-12-09-plan-review-submit-tool.md).** The hard-enforcement design below no longer ships; planning state was removed and the proposal tool is now `SubmitPlan`.
+
 The native provider (direct Anthropic API, no CLI subprocess) had no plan
 mode. The permission-mode chip could be set to `plan`, but nothing enforced
 it: native registered neither `EnterPlanMode` nor `ExitPlanMode`, appended no

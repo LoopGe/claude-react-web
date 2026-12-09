@@ -1102,18 +1102,6 @@ export function buildSessionRouter(
     return c.json({ session: info })
   })
 
-  // Toggle the soft planning phase. Orthogonal to /permission-mode: this
-  // never changes the permission mode, it only appends planning guidance and
-  // opens the three-outcome plan review on ExitPlanMode.
-  app.post('/sessions/:id/plan-mode', async (c) => {
-    const body = await safeJson<{ active?: unknown }>(c.req)
-    if (typeof body.active !== 'boolean') {
-      return c.json({ error: 'active must be a boolean' }, 400)
-    }
-    const info = await sm.setPlanMode(c.req.param('id'), body.active)
-    return c.json({ session: info })
-  })
-
   // Apply flag settings
   app.post('/sessions/:id/settings', async (c) => {
     const body = await safeJson<{ settings?: Settings }>(c.req)

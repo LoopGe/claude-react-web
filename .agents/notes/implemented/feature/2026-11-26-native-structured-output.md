@@ -60,7 +60,7 @@ section — because `promptOrder` alone cannot guarantee trailing position once
 MCP guidance is connected.
 
 **Naming:** PascalCase `StructuredOutput`, matching this repo's tool
-vocabulary (`Read`, `ExitPlanMode`, …). DSH's snake_case is its vocabulary,
+vocabulary (`Read`, `SubmitPlan`, …). DSH's snake_case is its vocabulary,
 not borrowed.
 
 ### Bounded validator, two failure classes

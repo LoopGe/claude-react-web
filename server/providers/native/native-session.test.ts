@@ -41,7 +41,6 @@ import { SKILL_GUIDANCE } from './tools/skill.js'
 import { TASK_OUTPUT_GUIDANCE } from './tools/task-output.js'
 import { globTool } from './tools/glob.js'
 import { lsTool } from './tools/ls.js'
-import { createEnterPlanModeTool } from './tools/plan-mode.js'
 import { setFakeWebHandler } from './tools/web-test-transport.js'
 import { WEB_FETCH_GUIDANCE } from './tools/web-fetch.js'
 import { WEB_SEARCH_GUIDANCE } from './tools/web-search.js'
@@ -252,11 +251,11 @@ function webFetchTurn(toolUseId: string): CanonicalEvent[] {
   ]
 }
 
-/** An ExitPlanMode tool_use turn with a valid markdown plan. */
-function exitPlanTurn(toolUseId: string): CanonicalEvent[] {
+/** A SubmitPlan tool_use turn with a valid markdown plan. */
+function submitPlanTurn(toolUseId: string): CanonicalEvent[] {
   return [
     { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
-    { kind: 'block_start', index: 0, block: { type: 'tool_use', id: toolUseId, name: 'ExitPlanMode' } },
+    { kind: 'block_start', index: 0, block: { type: 'tool_use', id: toolUseId, name: 'SubmitPlan' } },
     {
       kind: 'block_delta',
       index: 0,
@@ -765,32 +764,6 @@ describe('NativeSession', () => {
     expect(result.num_turns).toBe(1)
     expect(typeof result.duration_ms).toBe('number')
     expect(result.terminal_reason).toBe('completed')
-    await session.destroy()
-  })
-
-  it('EnterPlanMode tool callback routes through requestPlanModeChange', async () => {
-    const dir = await tempDir('native-plan-callback-')
-    const requestPlanModeChange = vi.fn(async () => {})
-    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
-    const session = provider.createSession({ id: 'plan-cb', cwd: dir, requestPlanModeChange })
-    // The session exposes a bound enter-plan hook; the EnterPlanMode tool deps
-    // bind to it. Drive the real tool body.
-    const core = nativeCoreOf(session)!
-    const tool = createEnterPlanModeTool({ enterPlanMode: () => core.enterPlanMode!() })
-    const out = await tool.run({}, { cwd: dir, signal: new AbortController().signal })
-    expect(requestPlanModeChange).toHaveBeenCalledOnce()
-    expect(requestPlanModeChange).toHaveBeenCalledWith(true)
-    expect(out.isError).toBeFalsy()
-    await session.destroy()
-  })
-
-  it('enterPlanMode flips the local flag when no host callback is bound', async () => {
-    const dir = await tempDir('native-plan-noop-')
-    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
-    const session = provider.createSession({ id: 'plan-noop', cwd: dir })
-    const core = nativeCoreOf(session)!
-    await expect(core.enterPlanMode!()).resolves.toBeUndefined()
-    expect((core as unknown as { getPlanMode(): boolean }).getPlanMode()).toBe(true)
     await session.destroy()
   })
 
@@ -2052,7 +2025,7 @@ describe('NativeSession', () => {
 
     // The first API request advertises the builtins plus the discovered tool.
     expect(requests[0].tools.map((t) => t.name)).toEqual([
-      'Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'EnterPlanMode', 'ExitPlanMode', 'mcp__a__echo',
+      'Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan', 'mcp__a__echo',
     ])
     // The permission request carries the server OWNED BY the tool's FQN,
     // resolved from discovery metadata (never parsed back out of the name).
@@ -2202,7 +2175,7 @@ describe('NativeSession', () => {
     // (no reviewer in a sub-agent) and AskUserQuestion (no human interface
     // below the parent), but keeps MCP and Skill.
     expect(requests[0].tools.map((t) => t.name)).toEqual([
-      'Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'EnterPlanMode', 'ExitPlanMode', 'mcp__a__echo',
+      'Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan', 'mcp__a__echo',
     ])
     const nestedRequests = requests.filter((r) => !r.tools.some((t) => t.name === 'Agent'))
     expect(nestedRequests).toHaveLength(2)
@@ -3503,7 +3476,7 @@ describe('NativeSession', () => {
     session.enqueueUserMessage(userMsg('review') as never)
     await vi.waitFor(() => expect(frames.some((f) => f.type === 'result' && f.result === 'DONE')).toBe(true))
 
-    expect(requests[0].tools.map((t) => t.name)).toEqual(['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'EnterPlanMode', 'ExitPlanMode'])
+    expect(requests[0].tools.map((t) => t.name)).toEqual(['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan'])
     const nested = requests.find((r) => !r.tools.some((t) => t.name === 'Agent'))!
     // The definition's prompt is the nested instruction suffix and its model the
     // default nested model...
@@ -3678,11 +3651,11 @@ describe('NativeSession', () => {
     }
   })
 
-  it('still raises the plan review for ExitPlanMode under bypassPermissions while planning', async () => {
+  it('still raises the plan review for SubmitPlan under bypassPermissions', async () => {
     const dir = await tempDir('native-plan-bypass-')
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
     const scripts: CanonicalEvent[][] = [
-      exitPlanTurn('plan-1'),
+      submitPlanTurn('plan-1'),
       textTurn('DONE'),
     ]
     ;(provider as unknown as { _testStream: unknown })._testStream = async function* () {
@@ -3693,7 +3666,6 @@ describe('NativeSession', () => {
       id: 'plan-bypass',
       cwd: dir,
       permissionMode: 'bypassPermissions',
-      planMode: true,
       canUseTool: async (toolName: unknown, input: unknown) => {
         asked.push(String(toolName))
         return { behavior: 'allow', updatedInput: input as Record<string, unknown> }
@@ -3704,7 +3676,7 @@ describe('NativeSession', () => {
     try {
       session.enqueueUserMessage(userMsg('plan') as never)
       await vi.waitFor(() => expect(frames.some((f) => f.type === 'result' && f.result === 'DONE')).toBe(true))
-      expect(asked).toEqual(['ExitPlanMode'])
+      expect(asked).toEqual(['SubmitPlan'])
     } finally {
       await session.destroy()
     }
@@ -3782,7 +3754,7 @@ describe('NativeSession', () => {
     // The effective tool list holds from construction (rebuildTools runs in the
     // constructor), not builtins-only until the first turn.
     expect((coreOf(session) as unknown as { tools: Array<{ name: string }> }).tools.map((t) => t.name))
-      .toEqual(['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'EnterPlanMode', 'ExitPlanMode'])
+      .toEqual(['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan'])
     expect(await session.supportedAgents?.()).toEqual([
       { name: 'general-purpose', description: 'General-purpose subagent for self-contained tasks.' },
       { name: 'Explore', description: 'Read-only codebase exploration with concrete file references.' },

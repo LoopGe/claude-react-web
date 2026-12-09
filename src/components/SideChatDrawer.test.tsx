@@ -640,7 +640,7 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
     const request = (id: string, toolUseID: string): UsePermissionChannel['pending'][number] => ({
       kind: 'plan-review',
       id,
-      toolName: 'ExitPlanMode',
+      toolName: 'SubmitPlan',
       plan: `# Plan for ${id}`,
       toolUseID,
       createdAt: 0,

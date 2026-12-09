@@ -46,7 +46,7 @@ export type PermissionRequestBase<S> =
   | {
       kind: 'plan-review'
       id: string
-      toolName: 'ExitPlanMode'
+      toolName: 'SubmitPlan'
       plan: string
       toolUseID: string
       createdAt: number

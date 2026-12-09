@@ -12,9 +12,10 @@
 import type { PermissionMode } from './sdk-shapes/index.js'
 
 /** Every SDK permission mode this host accepts on the wire. `plan` is NOT
- *  here: planning is a soft workflow phase (`planMode`), orthogonal to
- *  permissions. Legacy values stay accepted for persisted sessions, old
- *  clients and agent definitions; they are no longer offered to users. */
+ *  here: planning is not a permission mode or a session state — the model
+ *  submits individual plans for human review with SubmitPlan instead. Legacy
+ *  values stay accepted for persisted sessions, old clients and agent
+ *  definitions; they are no longer offered to users. */
 export const SDK_PERMISSION_MODES = [
   'default',
   'acceptEdits',

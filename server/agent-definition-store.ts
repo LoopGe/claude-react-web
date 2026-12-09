@@ -189,11 +189,11 @@ export function coerceStoredAgentDefinition(raw: unknown): StoredAgentDefinition
       delete out.permissionMode
       out.enabled = false
     } else if (pm === LEGACY_PLAN_PERMISSION_MODE) {
-      // Plan mode is a per-session soft toggle now, not an SDK PermissionMode.
-      // Keep the agent usable and let it inherit the session's mode.
+      // Planning is not a permission mode any more. Keep the agent usable and
+      // let it inherit the session's mode.
       log.warn(
         `agent "${name}": permissionMode 'plan' is no longer a permission mode — ` +
-          `dropping it; use /plan in the session to enter plan mode`,
+          `dropping it`,
       )
       delete out.permissionMode
     } else {

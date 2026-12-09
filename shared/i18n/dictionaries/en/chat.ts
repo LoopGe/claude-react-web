@@ -206,9 +206,6 @@ export const en = {
   'panel.thinking.auto': 'auto',
   'panel.thinking.off': 'off',
   'panel.thinking.budget': '{value}k',
-  'panel.plan.hint': 'Planning — tools are not restricted. Click × to leave plan mode.',
-  'panel.plan.aria': 'Planning — click to leave plan mode',
-  'panel.plan.label': 'Planning',
   'panel.fast.cooldown': 'Fast mode: rate-limited (cooldown) · resumes automatically',
   'panel.fast.hint':
     'Fast mode: {state} · Opus-only · faster output, premium pricing · click to toggle',

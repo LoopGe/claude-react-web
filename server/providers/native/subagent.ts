@@ -17,6 +17,7 @@ import type { SessionEvent } from './vocabulary/session-event.js'
 import type { RequestMessage } from './vocabulary/message.js'
 import type { HookDecision, HookEvent } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
+import { SUBMIT_PLAN_TOOL_NAME } from '../../../shared/interactive-tools.js'
 import {
   EXPLORE_AGENT_INSTRUCTION,
   EXPLORE_AGENT_NAME,
@@ -162,13 +163,12 @@ export const AGENT_GUIDANCE =
   "Delegate self-contained subtasks to a subagent via Agent when it saves context; the result is the subagent's final report."
 
 /** Tools whose interactive surface belongs to the parent turn. A nested run
- *  must not enter plan review or open a user-question dialog, and its prompt
- *  must not advertise either. One predicate filters both the nested tool
- *  snapshot and the subagent prompt so the two cannot drift. */
+ *  must not submit plans for review or open a user-question dialog, and its
+ *  prompt must not advertise either. One predicate filters both the nested
+ *  tool snapshot and the subagent prompt so the two cannot drift. */
 export const MAIN_THREAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'AskUserQuestion',
-  'EnterPlanMode',
-  'ExitPlanMode',
+  SUBMIT_PLAN_TOOL_NAME,
 ])
 
 export function stripMainThreadOnlyTools(tools: readonly ToolDef[]): ToolDef[] {

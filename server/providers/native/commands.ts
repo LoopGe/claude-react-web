@@ -162,15 +162,6 @@ export const BUILTIN_COMMANDS: NativeCommand[] = [
     // No body: a control action intercepted before expansion, never a prompt.
     // Trailing arguments are focus instructions for the host summarizer.
   },
-  {
-    name: 'plan',
-    description: 'Enter planning: explore and design before implementing',
-    argumentHint: '[off|<message>]',
-    builtin: true,
-    // No body: a control action intercepted before expansion. `/plan` and
-    // `/plan off` flip the soft planning flag with no model round; `/plan <message>`
-    // strips the token and runs the turn with the message as the prompt.
-  },
 ]
 
 /** User root first, project second — the dedupe below lets the project win.

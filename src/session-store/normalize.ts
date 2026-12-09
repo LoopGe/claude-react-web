@@ -10,7 +10,7 @@ import type {
   WorkflowPhaseMeta,
   WorkflowRecord,
 } from './types'
-import { PLAN_TOOL_NAMES, SUBAGENT_TOOL_NAMES, SKILL_TOOL_NAME, ENTER_PLAN_MODE_TOOL_NAME, WORKFLOW_TOOL_NAME, ENTER_WORKTREE_TOOL_NAME, EXIT_WORKTREE_TOOL_NAME } from '../constants/toolNames'
+import { PLAN_PROPOSAL_TOOL_NAMES, SUBAGENT_TOOL_NAMES, SKILL_TOOL_NAME, LEGACY_ENTER_PLAN_TOOL_NAMES, WORKFLOW_TOOL_NAME, ENTER_WORKTREE_TOOL_NAME, EXIT_WORKTREE_TOOL_NAME } from '../constants/toolNames'
 import { randomId } from '../utils/uuid'
 import { extractMessagePlainText, extractMessageSearchSegments } from '../search'
 import { countMessageSearchMatches, type MessageSearchSegment } from '../../shared/search/segments.js'
@@ -392,26 +392,27 @@ export function getPlanToolUseIds(msg: SdkMessage): string[] {
   if (msg.type !== 'assistant') return []
   const ids: string[] = []
   for (const block of getBlocks(msg)) {
-    if (block.type !== 'tool_use' || !PLAN_TOOL_NAMES.has(block.name ?? '')) continue
+    if (block.type !== 'tool_use' || !PLAN_PROPOSAL_TOOL_NAMES.has(block.name ?? '')) continue
     const id = extractToolUseId(block)
     if (id) ids.push(id)
   }
   return ids
 }
 
-/** Scan an assistant message for EnterPlanMode tool_use ids.
+/** Scan an assistant message for retired EnterPlanMode tool_use ids.
  *
- *  EnterPlanMode is unusual: unlike ExitPlanMode / AskUserQuestion it has
- *  NO lifecycle map (it renders as a stateless inline marker and its
- *  tool_result is consumed by nothing). But the SDK still emits a
- *  tool_result for it, which would otherwise fall through to a standalone
- *  orphan bubble. MessageList collects these ids to fold them into the
- *  result-consumed predicate, suppressing that duplicate bubble. */
+ *  New sessions never emit it (planning is not a session state), but
+ *  historical transcripts do. It has NO lifecycle map (it renders as a
+ *  stateless inline marker and its tool_result is consumed by nothing), yet
+ *  the old stream emitted a tool_result for it, which would otherwise fall
+ *  through to a standalone orphan bubble. MessageList collects these ids to
+ *  fold them into the result-consumed predicate, suppressing that duplicate
+ *  bubble. */
 export function getEnterPlanToolUseIds(msg: SdkMessage): string[] {
   if (msg.type !== 'assistant') return []
   const ids: string[] = []
   for (const block of getBlocks(msg)) {
-    if (block.type !== 'tool_use' || block.name !== ENTER_PLAN_MODE_TOOL_NAME) continue
+    if (block.type !== 'tool_use' || !LEGACY_ENTER_PLAN_TOOL_NAMES.has(block.name ?? '')) continue
     const id = extractToolUseId(block)
     if (id) ids.push(id)
   }
@@ -855,8 +856,8 @@ export function getWorkflowChildStarts(
  *  Used by the reducer to seed the toolStatus map with 'running' for
  *  every tool call as soon as the assistant emits it.
  *
- *  PLAN_TOOL_NAMES, SUBAGENT_TOOL_NAMES, and AskUserQuestion are
- *  EXCLUDED — those have their own (more semantic) status maps and
+ *  Plan proposals (PLAN_PROPOSAL_TOOL_NAMES), subagents and AskUserQuestion
+ *  are EXCLUDED — those have their own (more semantic) status maps and
  *  rendering their generic status badge alongside the specific one
  *  would be redundant and confusing. */
 /** Exported because readers of `toolStatus` need to know which absences are BY
@@ -865,12 +866,13 @@ export function getWorkflowChildStarts(
  *  default a generic tool_use gets. ToolGroupCard's header learnt that the
  *  hard way: a settled subagent kept its group pinned open, spinning. */
 export const TOOL_STATUS_EXCLUDE = new Set<string>([
-  ...PLAN_TOOL_NAMES,
+  ...PLAN_PROPOSAL_TOOL_NAMES,
   ...SUBAGENT_TOOL_NAMES,
-  // EnterPlanMode renders as a standalone inline marker (no card), so it must
-  // not also seed a generic running/success badge. PLAN_TOOL_NAMES no longer
-  // includes it, so exclude it explicitly here.
-  ENTER_PLAN_MODE_TOOL_NAME,
+  // The retired EnterPlanMode renders as a standalone inline marker (no
+  // card), so it must not also seed a generic running/success badge. It only
+  // appears in historical transcripts now, but the exclusion still matters
+  // for replaying those.
+  ...LEGACY_ENTER_PLAN_TOOL_NAMES,
   'AskUserQuestion',
   // Workflow renders its own WorkflowCard (bespoke lifecycle) — excluding it
   // here keeps it out of the generic toolStatus badge map, same rationale as

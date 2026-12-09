@@ -1601,7 +1601,6 @@ export class SessionManager {
       // active.
       profileId: s.profileId,
       permissionMode: s.permissionMode,
-      planMode: s.planMode === true ? true : undefined,
       title: s.title,
       betas: s.betas,
       fastMode: s.fastMode,
@@ -1695,7 +1694,7 @@ export class SessionManager {
   }
 
   /** Options we store and expose on SessionInfo (subset of full SDK Options). */
-  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; profileId?: string; permissionMode?: SdkAgentPermissionMode; planMode?: boolean; title?: string; betas?: string[]; additionalDirectories?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
+  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; profileId?: string; permissionMode?: SdkAgentPermissionMode; title?: string; betas?: string[]; additionalDirectories?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
     const settingsHooks = typeof opts.settings === 'object' && opts.settings && !Array.isArray(opts.settings)
       ? (opts.settings as { hooks?: SessionHooksConfig }).hooks
       : undefined
@@ -1708,7 +1707,6 @@ export class SessionManager {
       agent: opts.agent,
       profileId: (opts as { profileId?: string }).profileId,
       permissionMode: opts.permissionMode === 'plan' ? 'default' : opts.permissionMode,
-      planMode: (opts as { planMode?: boolean }).planMode === true || opts.permissionMode === 'plan' ? true : undefined,
       title: opts.title,
       // `betas` carries flags like `context-1m-...` that change the
       // model's context window. Must survive restart / resume / fork
@@ -1782,7 +1780,7 @@ export class SessionManager {
    *  For resume, use `resume()` instead — this path always allocates a
    *  fresh UUID and won't wire up SDK `resume`. */
   async create(
-    opts: Options & { provider?: string; planMode?: boolean },
+    opts: Options & { provider?: string },
     customEnv?: Record<string, string>,
     /** Set by the restart flow: the id of the session Y joins. Threaded
      *  through to spawn() so the `created` broadcast carries `joinGroupOf`,
@@ -2654,7 +2652,6 @@ export class SessionManager {
       cwd: meta.worktree?.mainRepoPath ?? meta.cwd,
       model: meta.model,
       permissionMode: meta.permissionMode,
-      planMode: meta.planMode === true,
       title,
       // Carry effort + thinking forward so the fork matches the source.
       // Thinking is a spawn-time Options key, so unlike fastMode (re-applied
@@ -3502,12 +3499,9 @@ export class SessionManager {
       // activates another profile (RAM-only — see Session.spawnProfile).
       spawnProfile: profile,
       model: metaSnapshot.model,
-      // Legacy callers may still send permissionMode 'plan'; fold it into the
-      // soft plan flag so no live session ever runs under the retired mode.
+      // Legacy callers may still send permissionMode 'plan'; fold it to
+      // 'default' so no live session ever runs under the retired mode.
       permissionMode: requestedMode === 'plan' ? 'default' : requestedMode,
-      planMode: existingMeta?.planMode === true
-        || (fullOpts as { planMode?: boolean }).planMode === true
-        || requestedMode === 'plan',
       handle: undefined as unknown as ProviderSessionHandle,
       canUseTool: undefined,
       subscribers: new Map(),
@@ -3774,7 +3768,6 @@ export class SessionManager {
       model: fullOpts.model,
       agent: fullOpts.agent,
       permissionMode: requestedMode === 'plan' ? 'default' : requestedMode,
-      planMode: session.planMode === true,
       title: fullOpts.title,
       betas: Array.isArray(fullOpts.betas) ? fullOpts.betas : undefined,
       effortLevel: session.effortLevel,
@@ -3808,12 +3801,6 @@ export class SessionManager {
       },
       onSupplementDelivered: (uuid, outcome) => this.onSupplementDelivered(id, uuid, outcome),
       canUseTool: fullOpts.canUseTool as ((...args: unknown[]) => Promise<unknown>) | undefined,
-      // Soft planning-state change (native EnterPlanMode / `/plan`). Routes
-      // through the manager so the session flag, the handle guidance and the
-      // UI badge update together. NEVER touches permissionMode.
-      requestPlanModeChange: async (active) => {
-        await this.setPlanMode(id, active)
-      },
       // Native `/compact` control action: record the request (with its focus
       // instructions) on the session; the post-settle trigger (onTurnSettling's
       // setImmediate — the same point as the auto-compact trigger) runs the
@@ -8518,33 +8505,9 @@ export class SessionManager {
     this.persist(s)
   }
 
-  /** Toggle the soft planning state. NEVER changes permissionMode: plan is a
-   *  workflow phase, not a permission gate. Persisted so resume/fork/restart
-   *  keep it; forwarded to the handle for the per-round guidance. */
-  async setPlanMode(sid: string, active: boolean): Promise<SessionInfo> {
-    return this.opLock.run(sid, async () => {
-      const s = this.require(sid)
-      const next = active === true
-      const changed = s.planMode !== next
-      s.planMode = next
-      if (changed) {
-        s.lastActivityAt = Date.now()
-        try {
-          await s.handle?.setPlanMode?.(next)
-        } catch (err) {
-          // Local state is authoritative for the UI and guidance; a failed
-          // provider write is logged and corrected on the next spawn.
-          log.warn(`[session ${sid}] setPlanMode(${next}) failed:`, err)
-        }
-      }
-      this.persist(s)
-      return this.info(s)
-    })
-  }
-
-  /** Resolve a pending plan review with one of the three outcomes. Approve
-   *  additionally clears the soft plan flag; revise/dismiss keep it so the
-   *  feedback loop (or the user's next message) continues in planning. */
+  /** Resolve a pending plan review with one of the three outcomes. A plan
+   *  review carries no session state: approve allows the SubmitPlan call,
+   *  revise returns feedback for the same turn, and dismiss interrupts it. */
   async resolvePlanReview(
     sid: string,
     pid: string,
@@ -8554,9 +8517,6 @@ export class SessionManager {
     this.permBroker.resolvePlanReview(s, pid, decision)
     s.lastActivityAt = Date.now()
     this.persist(s)
-    if (decision.action === 'approve') {
-      await this.setPlanMode(sid, false)
-    }
   }
 
   /**
@@ -12154,7 +12114,6 @@ export class SessionManager {
     agent?: string
     profileId?: string
     permissionMode?: SdkAgentPermissionMode
-    planMode?: boolean
     title?: string
     fastMode?: boolean
     memory?: SessionMemorySettings
@@ -12194,7 +12153,6 @@ export class SessionManager {
       profileId: x.profileId,
       profileName: this.profileNameFor(x.profileId),
       permissionMode: x.permissionMode,
-      planMode: x.planMode === true,
       title: x.title,
       fastMode: x.fastMode,
       memory: x.memory,
@@ -12871,7 +12829,6 @@ export class SessionManager {
     worktree?: WorktreeInfo
     model?: string
     permissionMode?: SdkAgentPermissionMode
-    planMode?: boolean
     title?: string
     effortLevel?: EffortLevel
     thinking?: ThinkingSetting
@@ -12882,7 +12839,7 @@ export class SessionManager {
     additionalDirectories?: string[]
     enabledPlugins?: string[]
     cliDebug?: boolean
-  }): Options & { provider?: string; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo; planMode?: boolean } {
+  }): Options & { provider?: string; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
     return {
       provider: source.provider,
       cwd: source.cwd,
@@ -12893,7 +12850,6 @@ export class SessionManager {
       worktree: source.worktree,
       model: source.model,
       permissionMode: source.permissionMode,
-      planMode: source.planMode,
       title: source.title,
       effort: source.effortLevel,
       thinking: thinkingForSpawn(source.thinking),
@@ -12922,13 +12878,12 @@ export class SessionManager {
    *  semantics — MCP re-apply, Side Chat systemPrompt re-injection, skill
    *  policy, beta flags, canUseTool. Async because MCP OAuth tokens may need
    *  refreshing. */
-  private async buildResumeOpts(session: Session): Promise<Options & { planMode?: boolean }> {
-    const resumeOpts: Options & { planMode?: boolean } = {
+  private async buildResumeOpts(session: Session): Promise<Options> {
+    const resumeOpts: Options = {
       resume: session.id,
       cwd: session.cwd,
       model: session.model,
       permissionMode: session.permissionMode,
-      planMode: session.planMode === true,
       title: session.title,
       effort: session.effortLevel,
       thinking: thinkingForSpawn(session.thinking),
@@ -13043,7 +12998,6 @@ export class SessionManager {
       // would otherwise set Options.agent to an absent entry.
       agent: this.effectiveStartAsAgent({ agent: session.agent }, 'respawn', session.id),
       permissionMode: session.permissionMode,
-      planMode: session.planMode === true,
       title: session.title,
       betas: session.betas,
       effortLevel: session.effortLevel,
@@ -13069,16 +13023,6 @@ export class SessionManager {
       },
       onSupplementDelivered: (uuid, outcome) => this.onSupplementDelivered(session.id, uuid, outcome),
       canUseTool: session.canUseTool as ((...args: unknown[]) => Promise<unknown>) | undefined,
-      // Same tool-driven mode-change binding as the spawn funnel: an in-place
-      // respawn (autoResume) must re-bind it or the resumed native session
-      // loses tool-driven plan entry. See the funnel site (including the mode
-      // validation).
-      // Same soft plan binding as the spawn funnel: an in-place respawn
-      // (autoResume) must re-bind it or the resumed native session loses
-      // tool-driven planning entry and `/plan`.
-      requestPlanModeChange: async (active) => {
-        await this.setPlanMode(session.id, active)
-      },
       // Same /compact request binding as the spawn funnel: an in-place respawn
       // must re-bind it or a recovered native session loses the control action.
       requestCompact: async (instructions) => {
