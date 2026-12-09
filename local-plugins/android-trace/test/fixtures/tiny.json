@@ -1,0 +1,5 @@
+{"traceEvents":[
+  {"ph":"X","ts":1000,"dur":500,"pid":1,"tid":1,"name":"Alpha"},
+  {"ph":"X","ts":2000,"dur":300,"pid":1,"tid":1,"name":"Beta"},
+  {"ph":"X","ts":3000,"dur":100,"pid":1,"tid":1,"name":"Gamma"}
+],"displayTimeUnit":"ns"}

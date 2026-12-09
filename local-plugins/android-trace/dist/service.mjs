@@ -8,7 +8,7 @@ function definePlugin(module) {
 
 // local-plugins/android-trace/src/service.ts
 var service_default = definePlugin({
-  activate(_ctx) {
+  activate() {
   },
   deactivate() {
   }

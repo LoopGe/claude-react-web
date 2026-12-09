@@ -104,6 +104,11 @@ export default defineConfig({
       '@claude-react-web/plugin-client': fileURLToPath(
         new URL('./packages/plugin-client/src/index.ts', import.meta.url),
       ),
+      // The vendored Perfetto engine imports three immer config functions;
+      // the local shim keeps the personal plugin dependency-free.
+      immer: fileURLToPath(
+        new URL('./local-plugins/android-trace/vendor/perfetto/immer-shim.js', import.meta.url),
+      ),
     },
   },
   test: {

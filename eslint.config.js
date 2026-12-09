@@ -95,6 +95,8 @@ export default [
       'build/**/*.ts',
       'playwright.config.ts',
       'build.mjs',
+      'local-plugins/**/*.ts',
+      'local-plugins/**/build.mjs',
       'tests/browser/**/*.ts',
       'tests/*.ts',
       'scripts/**/*.mjs',

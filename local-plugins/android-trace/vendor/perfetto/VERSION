@@ -1,0 +1,13 @@
+Vendored from @lynx-js/trace-processor@0.0.1 (npm tarball).
+The package bundles a Perfetto Trace Processor WebAssembly build and the
+JavaScript bindings extracted from the Perfetto UI.
+
+Files:
+  engine.js               sha256 b4f36b5437541f48ebf710c036a645e25df9d7faa559d3a9e8a05bb1b93b7658
+  wasm_bridge.js          (see npm tarball; unmodified)
+  trace_processor.wasm    sha256 c433e8daeed7ce3d176756fa5bf30eaa57eb037403eaeec4c2577dbc4b731375
+  LICENSE                 Apache-2.0 (Perfetto)
+
+Local modification: none to the vendored files. `immer-shim.js` supplies the
+three no-op configuration functions engine.js imports from `immer`; the engine
+uses no other immer API.

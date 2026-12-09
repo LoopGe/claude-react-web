@@ -35,5 +35,10 @@ Read-only tools only (`readOnlyHint`). No `process.execute`, no network, no
 workspace writes, no adb capture in M1. Missing data sources are reported as
 `available: false`, never as silent zero rows.
 
-The vendored engine version is pinned in `vendor/perfetto/LICENSE` and noted
-here when Task 4 lands.
+The vendored engine is `@lynx-js/trace-processor@0.0.1` (its Perfetto WASM
+build): `trace_processor.wasm` sha256
+`c433e8daeed7ce3d176756fa5bf30eaa57eb037403eaeec4c2577dbc4b731375`,
+Apache-2.0. Provenance and file hashes live in `vendor/perfetto/VERSION`.
+The vendored `engine.js` imports three immer configuration functions;
+`vendor/perfetto/immer-shim.js` supplies no-ops (the engine uses no other
+immer API), and both esbuild and vitest alias `immer` to it.
