@@ -6,6 +6,8 @@
 // arrives. The shimmer respects prefers-reduced-motion (see styles.css —
 // the animation is disabled there, leaving a static muted bar).
 
+import { useT } from '../i18n/useT'
+
 interface SkeletonProps {
   /** Number of placeholder rows to render. Default 3. */
   rows?: number
@@ -14,12 +16,13 @@ interface SkeletonProps {
 }
 
 export function Skeleton({ rows = 3, className }: SkeletonProps) {
+  const t = useT('common')
   return (
     <div
       className={`skeleton-group${className ? ` ${className}` : ''}`}
       aria-busy="true"
       aria-live="polite"
-      aria-label="Loading…"
+      aria-label={t('state.loading')}
     >
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="skeleton-row" aria-hidden />

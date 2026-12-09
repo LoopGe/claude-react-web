@@ -8,6 +8,7 @@
 import { useRef, useState } from 'react'
 import { Overlay } from './Overlay'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useT } from '../i18n/useT'
 
 interface Props {
   title: string
@@ -26,12 +27,14 @@ export function PromptDialog({
   message,
   defaultValue,
   confirmLabel,
-  cancelLabel = 'Cancel',
+  cancelLabel,
   placeholder,
   busy = false,
   onConfirm,
   onCancel,
 }: Props) {
+  const t = useT('common')
+  const resolvedCancelLabel = cancelLabel ?? t('action.cancel')
   const inputRef = useRef<HTMLInputElement>(null)
   const [value, setValue] = useState(defaultValue)
   // Same overlay scrollbar every other dialog uses; without it the body shows
@@ -94,7 +97,7 @@ export function PromptDialog({
           onClick={onCancel}
           disabled={busy}
         >
-          {cancelLabel}
+          {resolvedCancelLabel}
         </button>
         <button
           type="button"
@@ -102,7 +105,7 @@ export function PromptDialog({
           onClick={handleSubmit}
           disabled={!canSubmit}
         >
-          {busy ? 'Working…' : confirmLabel}
+          {busy ? t('state.working') : confirmLabel}
         </button>
       </div>
     </Overlay>

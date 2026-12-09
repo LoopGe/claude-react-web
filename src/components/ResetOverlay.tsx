@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ElapsedTimer } from './ElapsedTimer'
+import { useT } from '../i18n/useT'
 
 /** Center-of-transcript reset pill, mounted by Chat while a session reset POST
  *  (`/clear`, `/clear-permanent`, `/discard`, `/handoff`) is in flight. The
@@ -15,7 +16,7 @@ import { ElapsedTimer } from './ElapsedTimer'
  *  so the blurred transcript behind stays inert. The tick lives in the shared
  *  memoized ElapsedTimer leaf (startedAt absent → falls back to mount time), so
  *  this card does not re-render each second; mount/unmount IS the reset. */
-export function ResetOverlay({ label, onCancel, cancelLabel = 'Cancel' }: {
+export function ResetOverlay({ label, onCancel, cancelLabel }: {
   label: string
   onCancel?: () => Promise<boolean>
   /** Accessible name for the Cancel button. The generic visible text is
@@ -27,6 +28,8 @@ export function ResetOverlay({ label, onCancel, cancelLabel = 'Cancel' }: {
   // double-click must not race two cancel POSTs against the summarize
   // window's closing edge. A FAILED cancel (resolved false) re-enables the
   // button so the user can retry instead of waiting out the deadline.
+  const t = useT('common')
+  const resolvedCancelLabel = cancelLabel ?? t('action.cancel')
   const [cancelling, setCancelling] = useState(false)
   return (
     <div className="reset-veil">
@@ -42,14 +45,14 @@ export function ResetOverlay({ label, onCancel, cancelLabel = 'Cancel' }: {
         <button
           type="button"
           className="reset-veil-cancel"
-          aria-label={cancelLabel}
+          aria-label={resolvedCancelLabel}
           disabled={cancelling}
           onClick={() => {
             setCancelling(true)
             void onCancel().then((ok) => { if (!ok) setCancelling(false) })
           }}
         >
-          Cancel
+          {resolvedCancelLabel}
         </button>
       ) : null}
     </div>

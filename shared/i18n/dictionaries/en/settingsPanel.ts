@@ -96,6 +96,7 @@ export const en = {
   'panel.context.agentsSummary': 'Agents: {count}, {tokens}',
   'panel.context.detailed': 'Detailed breakdown',
   'panel.context.detailedLoading': 'Detailed breakdown (loading…)',
+  'panel.locked.native': 'This feature is not supported by the native provider.',
   'panel.context.loading': 'Loading breakdown…',
   'panel.context.mcpServers': 'MCP servers',
   'panel.context.tools': 'tools {tokens}',

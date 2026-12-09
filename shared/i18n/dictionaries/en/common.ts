@@ -30,9 +30,11 @@ export const en = {
   'action.edit': 'Edit',
   'action.moveUp': 'Move up',
   'action.moveDown': 'Move down',
+  'markdown.code': 'code',
   'action.clearSearch': 'Clear search',
 
   'state.loading': 'Loading…',
+  'state.working': 'Working…',
   'state.failed': 'Failed',
 
   // App-level crash fallbacks. The root boundary sits above LocaleProvider,

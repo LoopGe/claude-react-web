@@ -5,6 +5,7 @@
  * the startup-zero build gate (build/pdfjs-assets-plugin.ts) enforces it. */
 import { lazy, Suspense, type ReactNode } from 'react'
 import type { PdfBodyProps } from './PdfBody'
+import { useT } from '../../i18n/useT'
 
 const LoadedPdfBody = lazy(() => import('./PdfBody'))
 
@@ -15,11 +16,12 @@ const LoadedPdfBody = lazy(() => import('./PdfBody'))
  * @returns the deferred PDF reader behind its loading fallback.
  */
 export default function LazyPdfBody(props: PdfBodyProps): ReactNode {
+  const t = useT('files')
   return (
     <Suspense
       fallback={
         <div className="pdf-status pdf-status-center" role="status">
-          Rendering document…
+          {t('pdf.renderingDocument')}
         </div>
       }
     >

@@ -54,7 +54,7 @@ describe('ConfirmDialog', () => {
     expect(onCancel).not.toHaveBeenCalled()
     fireEvent.mouseDown(container.querySelector('.perm-overlay')!)
     expect(onCancel).not.toHaveBeenCalled()
-    const confirmBtn = getByText('Working...') as HTMLButtonElement
+    const confirmBtn = getByText('Working…') as HTMLButtonElement
     expect(confirmBtn.disabled).toBe(true)
   })
 

@@ -154,6 +154,8 @@ export const en = {
   'credentials.label': 'Credentials and models ({count})',
   'credentials.hint': "The token and model list are copied into this app's active profile.",
   'credentials.meta': 'credentials + models',
+  'credentials.modelCount.one': '{count} model',
+  'credentials.modelCount.other': '{count} models',
   'credentials.emptyProfile': 'No token or model list to copy from this profile.',
   'credentials.unavailable': 'Credentials unavailable: {error}',
 

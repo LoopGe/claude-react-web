@@ -17,6 +17,7 @@
 import { useState } from 'react'
 import { Overlay } from './Overlay'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useT } from '../i18n/useT'
 
 interface Props {
   title: string
@@ -60,7 +61,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel,
-  cancelLabel = 'Cancel',
+  cancelLabel,
   destructive = false,
   busy = false,
   confirmDisabled = false,
@@ -72,6 +73,8 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: Props) {
+  const t = useT('common')
+  const resolvedCancelLabel = cancelLabel ?? t('action.cancel')
   // Uncontrolled checkbox state (the shared dialog hosts have no place to keep
   // per-dialog state; the controlled pair above stays for callers that do).
   const [uncontrolledChecked, setUncontrolledChecked] = useState(checkboxDefaultChecked)
@@ -137,7 +140,7 @@ export function ConfirmDialog({
           // action ("Discard", "Drop stash", "Abort merge", …).
           autoFocus={destructive}
         >
-          {cancelLabel}
+          {resolvedCancelLabel}
         </button>
         <button
           type="button"
@@ -147,7 +150,7 @@ export function ConfirmDialog({
           // Non-destructive dialogs focus confirm so Enter confirms.
           autoFocus={!destructive}
         >
-          {busy ? 'Working...' : confirmLabel}
+          {busy ? t('state.working') : confirmLabel}
         </button>
       </div>
     </Overlay>

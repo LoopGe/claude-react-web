@@ -10,6 +10,7 @@ import { defaultUrlTransform, type Components } from 'react-markdown'
 import { MsgImage } from './MsgImage'
 import { useMergedRef } from '../utils/mergedRef'
 import { useCopy } from '../hooks/useCopy'
+import { useT } from '../i18n/useT'
 import { fileResource } from '../../shared/resource-address'
 import { parseFileLink } from '../../shared/file-link'
 import { resolveAbsolutePath } from '../utils/paths'
@@ -156,6 +157,7 @@ export const CodeBlock = memo(function CodeBlock({
   preRef,
   ...props
 }: { lang?: string; label?: string; showCopy?: boolean; preRef?: Ref<HTMLPreElement> } & ComponentPropsWithoutRef<'pre'>) {
+  const t = useT('common')
   const { copied, copy } = useCopy()
   const innerRef = useRef<HTMLPreElement>(null)
   // External consumers (e.g. FilePreviewBody's useOverlayScrollbar) need the
@@ -172,10 +174,10 @@ export const CodeBlock = memo(function CodeBlock({
   return (
     <div className="code-block">
       <div className="code-block-bar">
-        <span className="code-block-lang">{label ?? lang ?? 'code'}</span>
+        <span className="code-block-lang">{label ?? lang ?? t('markdown.code')}</span>
         {showCopy && (
           <button type="button" className="action-btn action-btn-sm code-block-copy" onClick={handleCopy}>
-            {copied ? 'Copied!' : 'Copy'}
+            {copied ? t('action.copiedConfirmation') : t('action.copy')}
           </button>
         )}
       </div>

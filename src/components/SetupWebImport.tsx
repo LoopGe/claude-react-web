@@ -416,7 +416,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                         {data.credentials.authTokenMasked ? ` · ${data.credentials.authTokenMasked}` : ''}
                         {/* 源里没有可用列表时服务端就不报条数（那时的列表是
                             fallback），这里跟着不显示——报默认值条数是谎报。 */}
-                        {data.credentials.modelCount !== undefined ? ` · ${data.credentials.modelCount} model(s)` : ''}
+                        {data.credentials.modelCount !== undefined ? <>{' · '}{t.plural('credentials.modelCount', data.credentials.modelCount, { count: data.credentials.modelCount })}</> : ''}
                       </span>
                     </div>
                     {!data.credentials.available && (

@@ -131,6 +131,8 @@ export const zh = {
   'credentials.label': '凭证与模型（{count}）',
   'credentials.hint': '令牌与模型列表会复制到本应用的当前配置档。',
   'credentials.meta': '凭证 + 模型',
+  'credentials.modelCount.one': '{count} 个模型',
+  'credentials.modelCount.other': '{count} 个模型',
   'credentials.emptyProfile': '该配置档没有可复制的令牌或模型列表。',
   'credentials.unavailable': '凭证不可用：{error}',
 

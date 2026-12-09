@@ -80,6 +80,7 @@ export const zh = {
   'panel.context.agentsSummary': '代理：{count} 个，{tokens}',
   'panel.context.detailed': '详细构成',
   'panel.context.detailedLoading': '详细构成（加载中…）',
+  'panel.locked.native': '原生 provider 不支持此功能。',
   'panel.context.loading': '正在加载构成…',
   'panel.context.mcpServers': 'MCP 服务器',
   'panel.context.tools': '工具 {tokens}',
