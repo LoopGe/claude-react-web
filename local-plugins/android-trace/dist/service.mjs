@@ -186,7 +186,7 @@ function buildTraceTools(z, defineTool, service) {
 // local-plugins/android-trace/src/trace-service.ts
 import { createHash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, resolve as resolvePath } from "node:path";
+import { isAbsolute, resolve as resolvePath2 } from "node:path";
 
 // shared/app-plugins/path-security.ts
 function validateRelativePath(rel, opts = {}) {
@@ -228,14 +228,278 @@ function isPathInside(child, parent, opts = {}) {
   return true;
 }
 
+// local-plugins/android-trace/src/engine/native.ts
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { createServer } from "node:net";
+import { dirname, resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
+
 // local-plugins/android-trace/src/engine/types.ts
 var DEFAULT_QUERY_LIMIT = 5e3;
 var DEFAULT_QUERY_TIMEOUT_MS = 3e4;
 var MAX_CELL_CHARS = 4096;
 
+// local-plugins/android-trace/src/engine/native.ts
+var IS_WINDOWS = process.platform === "win32";
+var SHELL_NAME = IS_WINDOWS ? "trace_processor_shell.exe" : "trace_processor_shell";
+var STARTUP_TIMEOUT_MS = 18e4;
+var CLIENT_MAX_BUFFER = 64 * 1024 * 1024;
+function resolveNativeShellPath(override) {
+  const candidates = override ? [override] : [
+    fileURLToPath(new URL(`./${SHELL_NAME}`, import.meta.url)),
+    // Bundled service: dist/service.mjs → plugin root/vendor.
+    fileURLToPath(new URL(`../vendor/perfetto/bin/${SHELL_NAME}`, import.meta.url)),
+    // Source tests: src/engine/native.ts → plugin root/vendor.
+    fileURLToPath(new URL(`../../vendor/perfetto/bin/${SHELL_NAME}`, import.meta.url))
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return resolvePath(candidate);
+  }
+  throw new Error(`native trace_processor_shell not found (tried: ${candidates.join(", ")})`);
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.unref();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close(() => port > 0 ? resolve(port) : reject(new Error("no free port")));
+    });
+  });
+}
+function parseFirstCsvTable(text) {
+  const records = [];
+  let field = "";
+  let row = [];
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          quoted = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      quoted = true;
+    } else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\n") {
+      row.push(field);
+      field = "";
+      records.push(row);
+      row = [];
+    } else if (ch !== "\r") {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    records.push(row);
+  }
+  const header = records.shift();
+  if (!header || header.length === 0) return null;
+  const rows = [];
+  for (const record of records) {
+    if (record.length === 1 && record[0] === "") break;
+    const obj = {};
+    header.forEach((column, index) => {
+      const value = record[index] ?? "";
+      obj[column] = value === "" ? null : value;
+    });
+    rows.push(obj);
+  }
+  return { columns: header, rows };
+}
+function toNumber(value) {
+  if (typeof value === "number") return value;
+  if (typeof value === "string") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+var NativeTraceEngine = class {
+  kind = "native";
+  id;
+  shellPath;
+  startupTimeoutMs;
+  child = null;
+  port = 0;
+  disposed = false;
+  exited = false;
+  exitCode = null;
+  stderrTail = "";
+  constructor(id, opts = {}) {
+    this.id = id;
+    this.shellPath = resolveNativeShellPath(opts.shellPath);
+    this.startupTimeoutMs = opts.startupTimeoutMs ?? STARTUP_TIMEOUT_MS;
+  }
+  async open(path) {
+    await this.startServer(path);
+    const stats = await this.tryQuery(
+      `select
+         (select count(*) from process) as processes,
+         (select count(*) from thread) as threads,
+         (select coalesce(max(ts + dur), 0) from slice) as duration_ns`
+    );
+    const row = stats?.rows[0] ?? {};
+    const fingerprint = await this.tryQuery(
+      `select str_value from metadata where name = 'android_build_fingerprint' limit 1`
+    );
+    const value = fingerprint?.rows[0]?.str_value;
+    return {
+      platform: typeof value === "string" && value.length > 0 ? "android" : "unknown",
+      durationNs: toNumber(row.duration_ns),
+      processCount: toNumber(row.processes),
+      threadCount: toNumber(row.threads),
+      ...typeof value === "string" && value.length > 0 ? { androidBuildFingerprint: value } : {}
+    };
+  }
+  async query(sql, opts = {}) {
+    if (this.disposed) throw new Error("trace engine is disposed");
+    if (!this.port) throw new Error("native trace engine is not open");
+    const limit = opts.limit ?? DEFAULT_QUERY_LIMIT;
+    const timeoutMs = opts.timeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS;
+    const { stdout, stderr } = await this.runClient(sql, limit, timeoutMs);
+    const table = parseFirstCsvTable(stdout);
+    if (!table) return { columns: [], rows: [], rowCount: 0, truncated: false };
+    const truncated = /first \d+ of \d+ rows/.test(stderr);
+    return {
+      columns: table.columns,
+      rows: table.rows,
+      rowCount: table.rows.length,
+      truncated
+    };
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    const child = this.child;
+    this.child = null;
+    if (!child) return;
+    try {
+      child.kill();
+    } catch {
+    }
+    const timer = setTimeout(() => {
+      if (child.exitCode === null && child.pid) {
+        const kill = spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+          windowsHide: true,
+          stdio: "ignore"
+        });
+        kill.on("error", () => {
+        });
+      }
+    }, 500);
+    timer.unref();
+  }
+  async startServer(tracePath) {
+    const port = await getFreePort();
+    this.port = port;
+    const child = spawn(
+      this.shellPath,
+      ["server", "http", "--port", String(port), "--ip-address", "127.0.0.1", "--no-ftrace-raw", "--quiet", tracePath],
+      {
+        cwd: dirname(this.shellPath),
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"]
+      }
+    );
+    this.child = child;
+    child.stdout?.on("data", () => {
+    });
+    child.stderr?.on("data", (data) => {
+      this.stderrTail = `${this.stderrTail}${data.toString()}`.slice(-4e3);
+    });
+    child.on("exit", (code) => {
+      this.exited = true;
+      this.exitCode = code;
+    });
+    child.on("error", (err) => {
+      this.exited = true;
+      this.stderrTail = `${this.stderrTail}${err.message}`.slice(-4e3);
+    });
+    const deadline = Date.now() + this.startupTimeoutMs;
+    while (Date.now() < deadline) {
+      if (this.exited) {
+        this.dispose();
+        throw new Error(
+          `native trace_processor_shell exited (${this.exitCode ?? "unknown"}): ${this.stderrTail.trim()}`
+        );
+      }
+      try {
+        await this.runClient("select 1 as ok", 1, 3e3);
+        return;
+      } catch {
+        await sleep(300);
+      }
+    }
+    this.dispose();
+    throw new Error(
+      `native trace_processor_shell did not become ready in ${this.startupTimeoutMs} ms: ${this.stderrTail.trim()}`
+    );
+  }
+  runClient(sql, limit, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      execFile(
+        this.shellPath,
+        [
+          "query",
+          "--remote",
+          `127.0.0.1:${this.port}`,
+          "--format",
+          "csv",
+          "--max-rows",
+          String(limit),
+          "--quiet",
+          sql
+        ],
+        {
+          cwd: dirname(this.shellPath),
+          windowsHide: true,
+          timeout: timeoutMs,
+          maxBuffer: CLIENT_MAX_BUFFER
+        },
+        (err, stdout, stderr) => {
+          if (err) {
+            const timedOut = err.killed === true || err.code === "ETIMEDOUT";
+            if (timedOut) {
+              reject(new Error(`query timed out after ${timeoutMs} ms`));
+              return;
+            }
+            reject(new Error(stderr.trim() || err.message));
+            return;
+          }
+          resolve({ stdout, stderr });
+        }
+      );
+    });
+  }
+  async tryQuery(sql) {
+    try {
+      return await this.query(sql, { limit: 1, timeoutMs: DEFAULT_QUERY_TIMEOUT_MS });
+    } catch {
+      return null;
+    }
+  }
+};
+
 // local-plugins/android-trace/src/engine/wasm.ts
-import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { existsSync as existsSync2, readFileSync } from "node:fs";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // local-plugins/android-trace/vendor/perfetto/immer-shim.js
 function enableMapSet() {
@@ -802,7 +1066,7 @@ var require_longbits = __commonJS({
       }
       return value.low || value.high ? new LongBits(value.low >>> 0, value.high >>> 0) : zero;
     };
-    LongBits.prototype.toNumber = function toNumber2(unsigned) {
+    LongBits.prototype.toNumber = function toNumber3(unsigned) {
       if (!unsigned && this.hi >>> 31) {
         var lo = ~this.lo + 1 >>> 0, hi = ~this.hi >>> 0;
         if (!lo)
@@ -47569,13 +47833,15 @@ ${err.stack}`;
 };
 
 // local-plugins/android-trace/src/engine/wasm.ts
+var DEFAULT_CHUNK_BYTES = 32 * 1024 * 1024;
+var MAX_CHUNK_BYTES = 48 * 1024 * 1024;
 function resolveWasmPath(override) {
   const candidates = override ? [override] : [
-    fileURLToPath(new URL("./trace_processor.wasm", import.meta.url)),
-    fileURLToPath(new URL("../../vendor/perfetto/trace_processor.wasm", import.meta.url))
+    fileURLToPath2(new URL("./trace_processor.wasm", import.meta.url)),
+    fileURLToPath2(new URL("../../vendor/perfetto/trace_processor.wasm", import.meta.url))
   ];
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+    if (existsSync2(candidate)) return candidate;
   }
   throw new Error(`trace_processor.wasm not found (tried: ${candidates.join(", ")})`);
 }
@@ -47587,7 +47853,7 @@ function normalizeCell(value) {
   }
   return value;
 }
-function toNumber(value) {
+function toNumber2(value) {
   if (typeof value === "number") return value;
   if (typeof value === "string") {
     const parsed = Number(value);
@@ -47628,11 +47894,14 @@ var PerfettoWasmEngine = class extends EngineBase {
   }
 };
 var WasmTraceEngine = class {
+  kind = "wasm";
   id;
   engine;
   disposed = false;
+  chunkBytes;
   constructor(id, opts = {}) {
     this.id = id;
+    this.chunkBytes = Math.min(Math.max(1, opts.chunkBytes ?? DEFAULT_CHUNK_BYTES), MAX_CHUNK_BYTES);
     const wasm = readFileSync(resolveWasmPath(opts.wasmPath));
     this.engine = new PerfettoWasmEngine(id, new Uint8Array(wasm));
   }
@@ -47640,7 +47909,10 @@ var WasmTraceEngine = class {
   async open(path) {
     const engine = this.requireEngine();
     const bytes = readFileSync(path);
-    await engine.parse(new Uint8Array(bytes));
+    for (let offset = 0; offset < bytes.length; offset += this.chunkBytes) {
+      const end = Math.min(offset + this.chunkBytes, bytes.length);
+      await engine.parse(new Uint8Array(bytes.buffer, bytes.byteOffset + offset, end - offset));
+    }
     await engine.notifyEof();
     const stats = await this.tryQuery(
       `select
@@ -47655,9 +47927,9 @@ var WasmTraceEngine = class {
     const value = fingerprint?.rows[0]?.str_value;
     return {
       platform: typeof value === "string" && value.length > 0 ? "android" : "unknown",
-      durationNs: toNumber(row.duration_ns),
-      processCount: toNumber(row.processes),
-      threadCount: toNumber(row.threads),
+      durationNs: toNumber2(row.duration_ns),
+      processCount: toNumber2(row.processes),
+      threadCount: toNumber2(row.threads),
       ...typeof value === "string" && value.length > 0 ? { androidBuildFingerprint: value } : {}
     };
   }
@@ -47722,11 +47994,13 @@ var WasmTraceEngine = class {
 
 // local-plugins/android-trace/src/trace-service.ts
 var MAX_TOTAL_TRACES = 4;
+var MAX_NATIVE_TRACES = 1;
 var MAX_SQL_CHARS = 2e4;
 var MAX_ACTIVITY_ENTRIES = 100;
 var SQL_TIMEOUT_MS = 2e4;
-var DEFAULT_MAX_TRACE_BYTES = 512 * 1024 * 1024;
-var IS_WINDOWS = process.platform === "win32";
+var NATIVE_THRESHOLD_BYTES = 48 * 1024 * 1024;
+var DEFAULT_MAX_TRACE_BYTES = 2 * 1024 * 1024 * 1024;
+var IS_WINDOWS2 = process.platform === "win32";
 var DATA_SOURCE_TABLES = [
   ["startup", ["android_startups"]],
   ["frames", ["actual_frame_timeline_slice", "frame_slice"]],
@@ -47743,24 +48017,30 @@ var TraceService = class {
   activityLog = /* @__PURE__ */ new Map();
   startedAt = Date.now();
   maxTraceBytes;
+  nativeThresholdBytes;
+  shellPath;
+  nativeStartupTimeoutMs;
   sequence = 0;
   clock = 0;
   constructor(opts = {}) {
     this.maxTraceBytes = opts.maxTraceBytes ?? DEFAULT_MAX_TRACE_BYTES;
+    this.nativeThresholdBytes = opts.nativeThresholdBytes ?? NATIVE_THRESHOLD_BYTES;
+    this.shellPath = opts.shellPath;
+    this.nativeStartupTimeoutMs = opts.nativeStartupTimeoutMs;
   }
   /** Resolve a session-cwd-relative path, realpath it, and enforce containment. */
   resolvePath(cwd, path) {
-    const problem = validateRelativePath(path, { isWindows: IS_WINDOWS });
+    const problem = validateRelativePath(path, { isWindows: IS_WINDOWS2 });
     if (problem) throw new Error(`trace path must be relative to the session cwd: ${problem}`);
     if (isAbsolute(path)) throw new Error("trace path must be relative to the session cwd (got absolute)");
     const realCwd = realpathSync(cwd);
     let realTarget;
     try {
-      realTarget = realpathSync(resolvePath(cwd, path));
+      realTarget = realpathSync(resolvePath2(cwd, path));
     } catch {
       throw new Error(`trace file not found: ${path}`);
     }
-    if (!isPathInside(realTarget, realCwd, { isWindows: IS_WINDOWS })) {
+    if (!isPathInside(realTarget, realCwd, { isWindows: IS_WINDOWS2 })) {
       throw new Error("trace path is outside the session cwd");
     }
     const stat = statSync(realTarget);
@@ -47802,7 +48082,11 @@ var TraceService = class {
   async open(sessionId, cwd, path) {
     const realPath = this.resolvePath(cwd, path);
     const traceId = this.nextTraceId(realPath);
-    const engine = new WasmTraceEngine(traceId);
+    const size = statSync(realPath).size;
+    const engine = size >= this.nativeThresholdBytes ? new NativeTraceEngine(traceId, {
+      shellPath: this.shellPath,
+      startupTimeoutMs: this.nativeStartupTimeoutMs
+    }) : new WasmTraceEngine(traceId);
     try {
       const summary = await engine.open(realPath);
       const dataSources = await this.detectDataSources(engine);
@@ -47888,6 +48172,15 @@ var TraceService = class {
       if (trace.sessionId === loaded.sessionId && trace.traceId !== loaded.traceId) {
         this.remove(trace.traceId);
       }
+    }
+    while ([...this.traces.values()].filter((trace) => trace.engine.kind === "native").length > MAX_NATIVE_TRACES) {
+      let oldestNative;
+      for (const trace of this.traces.values()) {
+        if (trace.engine.kind !== "native") continue;
+        if (!oldestNative || trace.lastUsed < oldestNative.lastUsed) oldestNative = trace;
+      }
+      if (!oldestNative) break;
+      this.remove(oldestNative.traceId);
     }
     while (this.traces.size > MAX_TOTAL_TRACES) {
       let oldest;

@@ -2,6 +2,7 @@ import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nativeShellAvailable } from '../src/engine/native.js'
 import { WasmTraceEngine } from '../src/engine/wasm.js'
 import { TraceService } from '../src/trace-service.js'
 
@@ -125,5 +126,20 @@ describe('TraceService', () => {
     expect(service.close('sess-1')).toEqual({ ok: true, closed: opened.trace_id })
     expect(service.status('sess-1')).toEqual({ session_id: 'sess-1', active_trace_id: null, loaded: 0 })
     expect(service.list('sess-1').traces).toEqual([])
+  }, 60_000)
+
+  it.skipIf(!nativeShellAvailable())('routes large traces to the native engine', async () => {
+    const native = new TraceService({ nativeThresholdBytes: 1 })
+    try {
+      const opened = await native.open('sess-native', cwd, 'tiny.json')
+      expect(opened.summary.processCount).toBeGreaterThanOrEqual(1)
+      const result = await native.sql('sess-native', {
+        sql: 'select name from slice order by ts',
+        traceId: opened.trace_id,
+      })
+      expect(result.rows.map((row) => row.name)).toEqual(['Alpha', 'Beta', 'Gamma'])
+    } finally {
+      native.dispose()
+    }
   }, 60_000)
 })

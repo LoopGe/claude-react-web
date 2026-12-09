@@ -32,3 +32,11 @@ export const DEFAULT_QUERY_LIMIT = 5_000
 export const DEFAULT_QUERY_TIMEOUT_MS = 30_000
 /** Per-cell text cap so one huge string cannot dominate a tool result. */
 export const MAX_CELL_CHARS = 4_096
+
+/** Common surface for the WASM and native engine adapters. */
+export interface TraceEngine {
+  readonly kind: 'wasm' | 'native'
+  open(path: string): Promise<TraceSummary>
+  query(sql: string, opts?: EngineQueryOptions): Promise<EngineQueryResult>
+  dispose(): void
+}

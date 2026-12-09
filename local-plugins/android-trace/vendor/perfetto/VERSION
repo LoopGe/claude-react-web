@@ -11,3 +11,7 @@ Files:
 Local modification: none to the vendored files. `immer-shim.js` supplies the
 three no-op configuration functions engine.js imports from `immer`; the engine
 uses no other immer API.
+Native shell (vendor/perfetto/bin/trace_processor_shell.exe):
+  Perfetto v59.1-1e9c61e98 (commit 1e9c61e9844affd7dccd3d42d9ea9f3a3d10cf6d)
+  sha256 3acc5aca1c764541033a82ba3bb0a47524b5c3c0aa194eea8d9a7b0cdb346bdc
+  Windows x64 build from the pip `perfetto` prebuilt cache; Apache-2.0.

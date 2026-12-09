@@ -24,7 +24,14 @@ export interface WasmTraceEngineOptions {
   /** Override the wasm path (tests). Defaults to `dist/trace_processor.wasm`
    *  beside the bundled service, then `vendor/perfetto/` for source runs. */
   wasmPath?: string
+  /** Parse chunk size. The engine RPC frames a message at 64 MiB; larger
+   *  files must be streamed in chunks. Default 32 MiB. */
+  chunkBytes?: number
 }
+
+/** Keep every parse RPC comfortably under the engine's 64 MiB frame cap. */
+const DEFAULT_CHUNK_BYTES = 32 * 1024 * 1024
+const MAX_CHUNK_BYTES = 48 * 1024 * 1024
 
 /** Resolve the vendored wasm for both the bundled service and source tests. */
 export function resolveWasmPath(override?: string): string {
@@ -99,12 +106,15 @@ class PerfettoWasmEngine extends EngineBase {
 }
 
 export class WasmTraceEngine {
+  readonly kind = 'wasm' as const
   readonly id: string
   private engine: PerfettoWasmEngine | null
   private disposed = false
+  private readonly chunkBytes: number
 
   constructor(id: string, opts: WasmTraceEngineOptions = {}) {
     this.id = id
+    this.chunkBytes = Math.min(Math.max(1, opts.chunkBytes ?? DEFAULT_CHUNK_BYTES), MAX_CHUNK_BYTES)
     const wasm = readFileSync(resolveWasmPath(opts.wasmPath))
     this.engine = new PerfettoWasmEngine(id, new Uint8Array(wasm))
   }
@@ -113,7 +123,12 @@ export class WasmTraceEngine {
   async open(path: string): Promise<TraceSummary> {
     const engine = this.requireEngine()
     const bytes = readFileSync(path)
-    await engine.parse(new Uint8Array(bytes))
+    // Stream the file in views: the engine RPC frames one message at 64 MiB,
+    // so a real Android trace (hundreds of MB) cannot be parsed in one call.
+    for (let offset = 0; offset < bytes.length; offset += this.chunkBytes) {
+      const end = Math.min(offset + this.chunkBytes, bytes.length)
+      await engine.parse(new Uint8Array(bytes.buffer, bytes.byteOffset + offset, end - offset))
+    }
     await engine.notifyEof()
 
     const stats = await this.tryQuery(

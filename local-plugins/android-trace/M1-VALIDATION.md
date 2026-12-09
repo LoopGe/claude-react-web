@@ -8,12 +8,10 @@ fail-closed disable, the panel RPC bridge, and the iframe spike. It does
 
 - Plugin: `local-plugins/android-trace` (built from source, dev-linked
   install), id `dev.example.android-trace`, server `example-android-trace`.
-- Engine: vendored `@lynx-js/trace-processor@0.0.1` WASM.
-- Trace fixture: `test/fixtures/tiny.json` (Chrome JSON, 3 slices:
-  Alpha/Beta/Gamma, 3,100,000 ns). The 57 MB Android sample was not loaded in
-  this run.
+- Engine: vendored `@lynx-js/trace-processor@0.0.1` WASM for traces <48 MiB; vendored native `trace_processor_shell` (Perfetto v59.1, Windows x64) for larger traces.
+- Trace fixture: `test/fixtures/tiny.json` (Chrome JSON, 3 slices: Alpha/Beta/Gamma). A real 1.05 GB DENVER trace was also validated through the native engine (see below).
 - Host code was validated on a throwaway instance (port 3457, temp state
-  dir); the shared server on :3456 was not restarted.
+  dir); the shared :3456 server was not restarted for the native-adapter run.
 
 ## Results
 
@@ -34,6 +32,9 @@ fail-closed disable, the panel RPC bridge, and the iframe spike. It does
 | 13 | Iframe spike handshake + trace load | PASS | Clicked "Open Perfetto UI" → "Perfetto UI ready"; picked `tiny.json` → Perfetto log "Opening trace using built-in WASM engine"; the timeline rendered Process 1 / Thread 1 with slices. **Expand** gives the iframe the full side-panel height. |
 | 14 | Iframe cleanup on unmount | PASS (unit) | The panel cleanup stops polling, removes the message listener, stops the handshake, and removes the iframe; handshake unit test pins stop-on-PONG/timeout. |
 | 15 | Panel copy follows the host locale | PASS | The panel renders through the host's `pluginPanels` namespace with English fallbacks; on the zh UI the tab is 追踪, buttons 刷新/打开/选择 trace 文件, cards 平台/时长/进程/线程, badges 启动不可用 etc. |
+| 16 | Large trace routes to the native engine | PASS | 1,049,759,550-byte trace; `NativeTraceEngine` spawned the vendored shell and parsed it with `--no-ftrace-raw`. |
+| 17 | Native open + summary on the real trace | PASS | `open` completed in ~40.4 s: platform android, 1783 processes, 11519 threads, duration 15.526 s, fingerprint `Redmi/denver/…STABLE-MTBF`. |
+| 18 | Agent reproduces the documented hif_thread window | PASS | Live agent turn on a throwaway instance: `trace_sql` over `thread_state` returned hif_thread tid 2793, **195.426692 ms Running @CPU0**, ts 15499193738225; zero other threads on CPU0 in that window; the agent reported it as a single no-sleep run. |
 
 ## Findings / deviations
 
@@ -59,12 +60,12 @@ fail-closed disable, the panel RPC bridge, and the iframe spike. It does
   file picker is a styled paperclip button over a hidden native input, matching
   the composer's attach control. Copy goes through the host `pluginPanels`
   i18n namespace with English fallbacks (zh UI shows 刷新/打开/追踪/etc.).
-- **57 MB Android sample:** not run in this validation; the engine adapter
+- **Real trace validation:** the WASM engine cannot ingest the 1.05 GB DENVER trace (64 MiB RPC frames, then the 32-bit WASM heap aborts). The native engine parsed it in ~40.4 s and reproduced **195.426692 ms @CPU0**; the M0 57 MB sample is no longer the ceiling.
   was only exercised with the tiny JSON fixture. The M0 57 MB result
   (14.7 s, 786 processes) still stands.
-- **Input size cap:** a trace file over 512 MiB is rejected before reading.
+- **Input size cap:** traces are capped at 2 GiB. WASM handles <48 MiB; native handles the rest.
   This is a footgun guard for the host's memory, not a WASM limit.
-- **RPC open envelope:** panel `open` runs inside the host's 30 s command
+- **RPC open envelope:** panel `open` runs inside the host's 30 s command envelope. A native parse of the real 1.05 GB trace takes ~40 s, so such a trace must be opened through the agent tool; the panel then reads the stored summary/data sources. The agent `trace_open` tool has no such envelope.
   envelope. The plugin's SQL timeout was lowered to 20 s so its typed timeout
   wins, but a trace whose parse alone takes over 30 s can still return
   `command-timeout` from the panel; the agent's `trace_open` tool has no such

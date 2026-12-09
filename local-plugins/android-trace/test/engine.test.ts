@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { EngineBase } from '../vendor/perfetto/engine.js'
 import { WasmTraceEngine } from '../src/engine/wasm.js'
 
 const fixture = resolve(__dirname, 'fixtures/tiny.json')
@@ -37,6 +38,20 @@ describe('WasmTraceEngine', () => {
       expect(result.truncated).toBe(true)
     } finally {
       engine.dispose()
+    }
+  }, 60_000)
+
+  it('streams the file in chunks under the engine RPC frame limit', async () => {
+    const parse = vi.spyOn(EngineBase.prototype, 'parse')
+    const engine = new WasmTraceEngine('engine-test-chunks', { chunkBytes: 100 })
+    try {
+      await engine.open(fixture)
+      expect(parse.mock.calls.length).toBeGreaterThan(1)
+      const result = await engine.query('select count(*) as n from slice', { limit: 1, timeoutMs: 30_000 })
+      expect(result.rows[0]?.n).toBe('3')
+    } finally {
+      engine.dispose()
+      parse.mockRestore()
     }
   }, 60_000)
 })

@@ -45,5 +45,10 @@ const wasm = resolve(root, 'vendor/perfetto/trace_processor.wasm')
 if (existsSync(wasm)) {
   copyFileSync(wasm, resolve(outdir, 'trace_processor.wasm'))
 } else {
-  console.warn('[android-trace] vendor/perfetto/trace_processor.wasm is missing; service will fail to open traces')
+  console.warn('[android-trace] vendor/perfetto/trace_processor.wasm is missing; WASM traces will fail to open')
+}
+
+const shellName = process.platform === 'win32' ? 'trace_processor_shell.exe' : 'trace_processor_shell'
+if (!existsSync(resolve(root, 'vendor/perfetto/bin', shellName))) {
+  console.warn(`[android-trace] vendor/perfetto/bin/${shellName} is missing; only small WASM traces will work`)
 }

@@ -1,29 +1,36 @@
 // Per-session trace registry. One active trace per session, at most four
-// loaded engines globally (LRU). A trace owns one WASM engine; eviction or
-// dispose closes it.
+// loaded engines globally (LRU), and at most one native engine (a native shell
+// holds the trace plus its parsed tables in memory). Eviction or dispose
+// closes the engine.
 
 import { createHash } from 'node:crypto'
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute, resolve as resolvePath } from 'node:path'
 import { isPathInside, validateRelativePath } from '../../../shared/app-plugins/path-security.js'
-import { DEFAULT_QUERY_LIMIT, type TraceSummary } from './engine/types.js'
+import { NativeTraceEngine } from './engine/native.js'
+import { DEFAULT_QUERY_LIMIT, type TraceEngine, type TraceSummary } from './engine/types.js'
 import { WasmTraceEngine } from './engine/wasm.js'
 
 const MAX_TOTAL_TRACES = 4
+const MAX_NATIVE_TRACES = 1
 const MAX_SQL_CHARS = 20_000
 const MAX_ACTIVITY_ENTRIES = 100
 /** Kept below the host's 30 s command envelope so the plugin's typed SQL
  *  timeout wins and the panel gets a real error instead of command-timeout. */
 const SQL_TIMEOUT_MS = 20_000
-/** Input-size footgun guard: a whole trace is read into memory and copied
- *  into WASM. Android traces are routinely hundreds of MB; 512 MiB is the
- *  ceiling this personal plugin will attempt. */
-const DEFAULT_MAX_TRACE_BYTES = 512 * 1024 * 1024
+/** Native shell handles real Android traces (hundreds of MB to >1 GB);
+ *  the WASM engine is only used below the native threshold. */
+const NATIVE_THRESHOLD_BYTES = 48 * 1024 * 1024
+const DEFAULT_MAX_TRACE_BYTES = 2 * 1024 * 1024 * 1024
 const IS_WINDOWS = process.platform === 'win32'
 
 export interface TraceServiceOptions {
   /** Override the input trace-size cap (tests). */
   maxTraceBytes?: number
+  /** Files at or above this size use the native shell (tests). */
+  nativeThresholdBytes?: number
+  shellPath?: string
+  nativeStartupTimeoutMs?: number
 }
 
 export type DataSourceKey = 'startup' | 'frames' | 'binder' | 'gc'
@@ -105,7 +112,7 @@ interface LoadedTrace {
   path: string
   summary: TraceSummary
   dataSources: DataSources
-  engine: WasmTraceEngine
+  engine: TraceEngine
   lastUsed: number
 }
 
@@ -127,11 +134,17 @@ export class TraceService {
   private readonly activityLog = new Map<string, ActivityEntry[]>()
   private readonly startedAt = Date.now()
   private readonly maxTraceBytes: number
+  private readonly nativeThresholdBytes: number
+  private readonly shellPath: string | undefined
+  private readonly nativeStartupTimeoutMs: number | undefined
   private sequence = 0
   private clock = 0
 
   constructor(opts: TraceServiceOptions = {}) {
     this.maxTraceBytes = opts.maxTraceBytes ?? DEFAULT_MAX_TRACE_BYTES
+    this.nativeThresholdBytes = opts.nativeThresholdBytes ?? NATIVE_THRESHOLD_BYTES
+    this.shellPath = opts.shellPath
+    this.nativeStartupTimeoutMs = opts.nativeStartupTimeoutMs
   }
 
   /** Resolve a session-cwd-relative path, realpath it, and enforce containment. */
@@ -166,7 +179,7 @@ export class TraceService {
     return `trace_${hash}`
   }
 
-  private async detectDataSources(engine: WasmTraceEngine): Promise<DataSources> {
+  private async detectDataSources(engine: TraceEngine): Promise<DataSources> {
     const out = {} as DataSources
     for (const [key, tables] of DATA_SOURCE_TABLES) {
       let status: DataSourceStatus | undefined
@@ -198,7 +211,14 @@ export class TraceService {
   async open(sessionId: string, cwd: string, path: string): Promise<OpenedTrace> {
     const realPath = this.resolvePath(cwd, path)
     const traceId = this.nextTraceId(realPath)
-    const engine = new WasmTraceEngine(traceId)
+    const size = statSync(realPath).size
+    const engine: TraceEngine =
+      size >= this.nativeThresholdBytes
+        ? new NativeTraceEngine(traceId, {
+            shellPath: this.shellPath,
+            startupTimeoutMs: this.nativeStartupTimeoutMs,
+          })
+        : new WasmTraceEngine(traceId)
     try {
       const summary = await engine.open(realPath)
       const dataSources = await this.detectDataSources(engine)
@@ -299,6 +319,16 @@ export class TraceService {
       if (trace.sessionId === loaded.sessionId && trace.traceId !== loaded.traceId) {
         this.remove(trace.traceId)
       }
+    }
+    // Native shells hold the parsed tables in the server process; keep at most one.
+    while ([...this.traces.values()].filter((trace) => trace.engine.kind === 'native').length > MAX_NATIVE_TRACES) {
+      let oldestNative: LoadedTrace | undefined
+      for (const trace of this.traces.values()) {
+        if (trace.engine.kind !== 'native') continue
+        if (!oldestNative || trace.lastUsed < oldestNative.lastUsed) oldestNative = trace
+      }
+      if (!oldestNative) break
+      this.remove(oldestNative.traceId)
     }
     // Global LRU.
     while (this.traces.size > MAX_TOTAL_TRACES) {

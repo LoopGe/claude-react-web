@@ -17,7 +17,7 @@
     "client": "dist/client.mjs"
   },
   "activationEvents": ["onStartup"],
-  "permissions": ["workspace.read"],
+  "permissions": ["workspace.read", "process.execute"],
   "contributes": {
     "commands": [
       {
