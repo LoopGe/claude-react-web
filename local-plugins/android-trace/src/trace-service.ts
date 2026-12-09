@@ -12,8 +12,19 @@ import { WasmTraceEngine } from './engine/wasm.js'
 const MAX_TOTAL_TRACES = 4
 const MAX_SQL_CHARS = 20_000
 const MAX_ACTIVITY_ENTRIES = 100
-const SQL_TIMEOUT_MS = 30_000
+/** Kept below the host's 30 s command envelope so the plugin's typed SQL
+ *  timeout wins and the panel gets a real error instead of command-timeout. */
+const SQL_TIMEOUT_MS = 20_000
+/** Input-size footgun guard: a whole trace is read into memory and copied
+ *  into WASM. Android traces are routinely hundreds of MB; 512 MiB is the
+ *  ceiling this personal plugin will attempt. */
+const DEFAULT_MAX_TRACE_BYTES = 512 * 1024 * 1024
 const IS_WINDOWS = process.platform === 'win32'
+
+export interface TraceServiceOptions {
+  /** Override the input trace-size cap (tests). */
+  maxTraceBytes?: number
+}
 
 export type DataSourceKey = 'startup' | 'frames' | 'binder' | 'gc'
 
@@ -115,8 +126,13 @@ export class TraceService {
   private readonly active = new Map<string, string>()
   private readonly activityLog = new Map<string, ActivityEntry[]>()
   private readonly startedAt = Date.now()
+  private readonly maxTraceBytes: number
   private sequence = 0
   private clock = 0
+
+  constructor(opts: TraceServiceOptions = {}) {
+    this.maxTraceBytes = opts.maxTraceBytes ?? DEFAULT_MAX_TRACE_BYTES
+  }
 
   /** Resolve a session-cwd-relative path, realpath it, and enforce containment. */
   private resolvePath(cwd: string, path: string): string {
@@ -134,7 +150,11 @@ export class TraceService {
     if (!isPathInside(realTarget, realCwd, { isWindows: IS_WINDOWS })) {
       throw new Error('trace path is outside the session cwd')
     }
-    if (!statSync(realTarget).isFile()) throw new Error(`trace path is not a file: ${path}`)
+    const stat = statSync(realTarget)
+    if (!stat.isFile()) throw new Error(`trace path is not a file: ${path}`)
+    if (stat.size > this.maxTraceBytes) {
+      throw new Error(`trace file exceeds ${this.maxTraceBytes} bytes (size ${stat.size})`)
+    }
     return realTarget
   }
 

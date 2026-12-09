@@ -18,7 +18,7 @@ The first consumer is the Android Trace panel, which reads the same
 ## Decision
 
 A command may opt into the client-safe bridge with `clientData: true` in its
-manifest contribution. The host adds one route:
+manifest contribution (plugin API 2.3.0). The host adds one route:
 
 ```
 POST /api/app-plugins/:pluginId/sessions/:sessionId/rpc

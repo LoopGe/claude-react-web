@@ -9,7 +9,7 @@
   "license": "MIT",
   "engines": {
     "claudeReactWeb": "^0.8.0",
-    "pluginApi": "^2.2.0",
+    "pluginApi": "^2.3.0",
     "node": ">=20"
   },
   "runtime": {

@@ -149,6 +149,7 @@
         "icon": { "type": "string" },
         "category": { "enum": ["global", "session", "message", "message.selection", "git.file"] },
         "showInPalette": { "type": "boolean" },
+        "clientData": { "type": "boolean", "description": "Opt into the client-safe session RPC route; the command must return notification JSON text." },
         "when": { "type": "string" },
         "order": { "type": "number" }
       }

@@ -11,6 +11,9 @@ import type { PluginCommandContext, PluginCommandResult, PluginEffectHost } from
  *  working against an older host with its own fallback. */
 export interface PluginPanelServices {
   notify?(level: 'info' | 'success' | 'error', message: string): void
+  /** Pushed Git snapshots. `@claude-react-web/plugin-client` provides the
+   *  typed `watchGitSnapshots` wrapper and frame type. */
+  watchGitSnapshot?(listener: (frame: unknown) => void): () => void
   translate?(key: string, params?: Record<string, string | number>): string
   translatePlural?(base: string, count: number, params?: Record<string, string | number>): string
 }
@@ -32,13 +35,22 @@ export type PluginPanelMount = (
   context: PluginPanelContext,
 ) => void | (() => void) | Promise<void | (() => void)>
 
+/** The error `sessionRpc` throws. The host's class carries the same `code`
+ *  and `status`; this published interface lets a plugin type its catch
+ *  branches without importing host internals. */
+export interface SessionRpcError extends Error {
+  readonly code: string
+  readonly status?: number
+}
+
 export interface PluginClientHostApi extends PluginEffectHost {
   readonly pluginId: string
   readonly version: string
   executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
   /** Read this plugin's session-scoped data through the client-safe session
    *  RPC route. Only the plugin's declared `clientData` command is reachable;
-   *  the result is data, never a host-rendered command result. */
+   *  the result is data, never a host-rendered command result. Throws a
+   *  `SessionRpcError` on failure. */
   sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
   registerPanel(panelId: string, mount: PluginPanelMount): () => void

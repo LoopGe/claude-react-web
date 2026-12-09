@@ -53,6 +53,13 @@ fail-closed disable, the panel RPC bridge, and the iframe spike. It does
 - **57 MB Android sample:** not run in this validation; the engine adapter
   was only exercised with the tiny JSON fixture. The M0 57 MB result
   (14.7 s, 786 processes) still stands.
+- **Input size cap:** a trace file over 512 MiB is rejected before reading.
+  This is a footgun guard for the host's memory, not a WASM limit.
+- **RPC open envelope:** panel `open` runs inside the host's 30 s command
+  envelope. The plugin's SQL timeout was lowered to 20 s so its typed timeout
+  wins, but a trace whose parse alone takes over 30 s can still return
+  `command-timeout` from the panel; the agent's `trace_open` tool has no such
+  envelope. Not exercised with a large trace in this run.
 - Perfetto's own console noise (`ERR_CONNECTION_REFUSED` on localhost:9001,
   a CORS probe to `perfetto-gae-internal.googleplex.com`) is non-fatal and
   comes from the remote UI, not the plugin.

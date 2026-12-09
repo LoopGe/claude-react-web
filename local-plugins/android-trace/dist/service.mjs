@@ -47724,7 +47724,8 @@ var WasmTraceEngine = class {
 var MAX_TOTAL_TRACES = 4;
 var MAX_SQL_CHARS = 2e4;
 var MAX_ACTIVITY_ENTRIES = 100;
-var SQL_TIMEOUT_MS = 3e4;
+var SQL_TIMEOUT_MS = 2e4;
+var DEFAULT_MAX_TRACE_BYTES = 512 * 1024 * 1024;
 var IS_WINDOWS = process.platform === "win32";
 var DATA_SOURCE_TABLES = [
   ["startup", ["android_startups"]],
@@ -47741,8 +47742,12 @@ var TraceService = class {
   active = /* @__PURE__ */ new Map();
   activityLog = /* @__PURE__ */ new Map();
   startedAt = Date.now();
+  maxTraceBytes;
   sequence = 0;
   clock = 0;
+  constructor(opts = {}) {
+    this.maxTraceBytes = opts.maxTraceBytes ?? DEFAULT_MAX_TRACE_BYTES;
+  }
   /** Resolve a session-cwd-relative path, realpath it, and enforce containment. */
   resolvePath(cwd, path) {
     const problem = validateRelativePath(path, { isWindows: IS_WINDOWS });
@@ -47758,7 +47763,11 @@ var TraceService = class {
     if (!isPathInside(realTarget, realCwd, { isWindows: IS_WINDOWS })) {
       throw new Error("trace path is outside the session cwd");
     }
-    if (!statSync(realTarget).isFile()) throw new Error(`trace path is not a file: ${path}`);
+    const stat = statSync(realTarget);
+    if (!stat.isFile()) throw new Error(`trace path is not a file: ${path}`);
+    if (stat.size > this.maxTraceBytes) {
+      throw new Error(`trace file exceeds ${this.maxTraceBytes} bytes (size ${stat.size})`);
+    }
     return realTarget;
   }
   nextTraceId(realPath) {

@@ -61,8 +61,9 @@ already holds. It POSTs
 
 The route is deliberately narrow:
 
-- Only a command declared with `clientData: true` (the plugin's local `rpc`
-  command) is invocable. A manifest without it gets **403**.
+- Only the plugin's local `rpc` command (declared as `<pluginId>.rpc`) with
+  `clientData: true` is invocable. A manifest without that exact command and
+  flag gets **403**.
 - The call is bound to a real session with a cwd (**404** otherwise); a
   disabled or unusable plugin is **409**.
 - The command runs with a `SessionCommandContext` plus `op` / `params` and
@@ -74,8 +75,8 @@ The route is deliberately narrow:
 
 This is DATA, not a host-rendered result: the host never turns a
 client-initiated result into a toast, popover, or dialog. `sessionRpc`
-throws a `SessionRpcError` carrying the server's `code` and the HTTP
-`status`.
+throws an error implementing the SDK's `SessionRpcError` interface, carrying
+the server's `code` and the HTTP `status`.
 
 ## Host services
 
@@ -88,7 +89,8 @@ or WebSocket hub. The frame type is the SDK's `GitSnapshotFrame`.
 interface PluginPanelServices {
   notify?(level: 'info' | 'success' | 'error', message: string): void
   watchGitSnapshot?(listener: (frame: GitSnapshotFrame) => void): () => void
-  locale?: string
+  translate?(key: string, params?: Record<string, string | number>): string
+  translatePlural?(base: string, count: number, params?: Record<string, string | number>): string
 }
 ```
 
@@ -121,8 +123,8 @@ no-op unsubscribe when the host has no live channel. See
 ## Shared scope
 
 - React / ReactDOM are provided by the host. Do not bundle them.
-- The plugin may use native DOM or React components rendered into
-  `mount.element`.
+- The plugin may use native DOM or React components rendered inside the
+  container passed to its panel mount function.
 - CSS must use the host theme variables (`--bg`, `--fg`, `--border`, …). The
   host does not sandbox styles; a plugin that hardcodes colors will break in
   the other theme.

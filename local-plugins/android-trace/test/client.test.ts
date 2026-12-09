@@ -83,10 +83,28 @@ describe('trace panel client', () => {
       close: vi.fn(),
       services: { notify: vi.fn() },
     }
-    const cleanup = mount(container, context)
-    if (typeof cleanup === 'function') cleanups.push(cleanup)
-    return { container, calls, host }
+    const result = mount(container, context)
+    const cleanup = typeof result === 'function' ? result : () => {}
+    cleanups.push(cleanup)
+    return { container, calls, host, cleanup }
   }
+
+  it('stops polling and removes the message listener on unmount', async () => {
+    const { container, cleanup } = setup({ active: true })
+    await vi.waitFor(() => expect(container.textContent).toContain('3.1 µs'))
+
+    const remove = vi.spyOn(window, 'removeEventListener')
+    const clear = vi.spyOn(globalThis, 'clearInterval')
+    try {
+      cleanup()
+      cleanups.length = 0
+      expect(remove).toHaveBeenCalledWith('message', expect.any(Function))
+      expect(clear).toHaveBeenCalled()
+    } finally {
+      remove.mockRestore()
+      clear.mockRestore()
+    }
+  })
 
   it('renders the active trace summary, data sources, sql result, and activity', async () => {
     const { container, calls } = setup({ active: true })

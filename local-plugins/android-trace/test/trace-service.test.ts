@@ -1,7 +1,8 @@
 import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WasmTraceEngine } from '../src/engine/wasm.js'
 import { TraceService } from '../src/trace-service.js'
 
 const fixture = resolve(__dirname, 'fixtures/tiny.json')
@@ -52,6 +53,15 @@ describe('TraceService', () => {
     await expect(service.open('sess-1', cwd, outside)).rejects.toThrow(/must be relative to the session cwd/)
   })
 
+  it('rejects a trace larger than the configured byte cap', async () => {
+    const capped = new TraceService({ maxTraceBytes: 100 })
+    try {
+      await expect(capped.open('sess-1', cwd, 'tiny.json')).rejects.toThrow(/exceeds 100 bytes/)
+    } finally {
+      capped.dispose()
+    }
+  })
+
   it('caps SQL length and row count', async () => {
     const opened = await service.open('sess-1', cwd, 'tiny.json')
     await expect(
@@ -69,11 +79,17 @@ describe('TraceService', () => {
   }, 60_000)
 
   it('evicts the previous trace when a session opens a new one', async () => {
-    const first = await service.open('sess-1', cwd, 'tiny.json')
-    const second = await service.open('sess-1', cwd, 'tiny.json')
-    expect(second.trace_id).not.toBe(first.trace_id)
-    expect(() => service.summary('sess-1', first.trace_id)).toThrow(/unknown trace/)
-    expect(service.summary('sess-1').trace_id).toBe(second.trace_id)
+    const dispose = vi.spyOn(WasmTraceEngine.prototype, 'dispose')
+    try {
+      const first = await service.open('sess-1', cwd, 'tiny.json')
+      const second = await service.open('sess-1', cwd, 'tiny.json')
+      expect(second.trace_id).not.toBe(first.trace_id)
+      expect(() => service.summary('sess-1', first.trace_id)).toThrow(/unknown trace/)
+      expect(service.summary('sess-1').trace_id).toBe(second.trace_id)
+      expect(dispose).toHaveBeenCalled()
+    } finally {
+      dispose.mockRestore()
+    }
   }, 60_000)
 
   it('keeps the last 100 activity entries per session', () => {
