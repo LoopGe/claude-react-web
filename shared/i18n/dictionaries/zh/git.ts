@@ -240,6 +240,7 @@ export const zh = {
   'notify.createdWorktree': '已创建工作树 {name}',
 
   'panel.aria': 'Git',
+  'composer.openBranch': '打开 Git 页面（分支 {branch}）',
 
   'worktree.namePlaceholder': '工作树名称',
   'worktree.branchPlaceholder': '分支名',

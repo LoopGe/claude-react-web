@@ -1520,6 +1520,41 @@ button.chat-empty-env-chip:hover {
   flex-shrink: 0;
   opacity: 0.7;
 }
+/* Checked-out branch readout, immediately right of the project chip. Same
+   quiet 12px metadata voice as its neighbours. When the docked Git page is
+   reachable it is a button (jump to the workbench); otherwise a plain span. */
+.composer-shelf > .composer-shelf-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  flex-shrink: 1;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: none;
+  background: none;
+  border-radius: var(--radius-xs);
+  color: var(--fg-muted);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
+button.composer-shelf-branch {
+  cursor: pointer;
+}
+button.composer-shelf-branch:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--bg-elev-2) 84%, var(--fg));
+}
+.composer-shelf .composer-shelf-branch-icon {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+.composer-shelf .composer-shelf-branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* Model label anchors the right end of the shelf; it is the only child with
    an auto margin, so a session without a cwd still right-aligns it. */
 .composer-shelf > .chat-panel-model-badge {

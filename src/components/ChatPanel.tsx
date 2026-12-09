@@ -28,7 +28,7 @@ import { ResourcePaneContext, useOptionalOpenResource } from '../resources/conte
 import { closeSidePage, usePageSlot } from '../side-panel/page-slots'
 import { SidePanelToggle } from '../side-panel/SidePanelToggle'
 import { createPortal } from 'react-dom'
-import { pluginPageResource } from '../../shared/resource-address'
+import { pageResource, pluginPageResource } from '../../shared/resource-address'
 import { useIsSidePanelLocation } from '../side-panel/plugin-pages'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { usePermissionChannel } from '../hooks/usePermissionChannel'
@@ -45,7 +45,7 @@ import { ModelPicker } from './ModelPicker'
 import { EffortSlider } from './EffortSlider'
 import { basenameOf } from '../utils/paths'
 import { ProjectPopover } from './ProjectPopover'
-import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask } from './icons/ToolIcons'
+import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask, IconGitBranch } from './icons/ToolIcons'
 import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 import { PermissionModeIcon, permissionModeLabel } from './permission-mode-display'
 import {
@@ -537,6 +537,7 @@ export const ChatPanel = memo(function ChatPanel({
   const tCommon = useT('common')
   const t = useT('chat')
   const tNav = useT('nav')
+  const tGit = useT('git')
   // Options for the model picker. We only start fetching when the user
   // opens the picker — no need to ping /sessions/:id/models + /config for
   // every panel that happens to be open. The hook keeps recents from
@@ -1102,7 +1103,16 @@ export const ChatPanel = memo(function ChatPanel({
   // the model picker on the right, exactly where KiroCrew keeps them. Both keep
   // their existing state/menus; only their mount point moved off the header /
   // toolbar.
-  const composerShelf = useMemo(() => (
+  const composerShelf = useMemo(() => {
+    const gitBranch = gitStatus.data?.isRepo === true
+      ? (gitStatus.data.detached
+          ? tGit('status.detached')
+          : (gitStatus.data.branch ?? tGit('status.unknown')))
+      : null
+    // The Git workbench lives in the docked side panel; without the dock
+    // (mobile) or the resource host (tests) the chip stays a readout.
+    const gitPageOpenable = gitBranch !== null && sidePanelDocked && openResource !== null
+    return (
     <>
       {/* Project chip — the session's working directory. Click opens the
           project popover: full path, open-in actions, and the project
@@ -1125,6 +1135,28 @@ export const ChatPanel = memo(function ChatPanel({
           <span className="chat-panel-project-name">{basenameOf(session.cwd)}</span>
         </button>
       )}
+      {/* Checked-out branch, read from the same git snapshot the header chip
+          uses. Click jumps to the Git page in the side panel. */}
+      {gitBranch !== null && (gitPageOpenable ? (
+        <button
+          type="button"
+          className="composer-shelf-branch"
+          aria-label={tGit('composer.openBranch', { branch: gitBranch })}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            openResource(session.id, pageResource('git'))
+          }}
+        >
+          <IconGitBranch size={12} className="composer-shelf-branch-icon" aria-hidden />
+          <span className="composer-shelf-branch-name">{gitBranch}</span>
+        </button>
+      ) : (
+        <span className="composer-shelf-branch">
+          <IconGitBranch size={12} className="composer-shelf-branch-icon" aria-hidden />
+          <span className="composer-shelf-branch-name">{gitBranch}</span>
+        </span>
+      ))}
       <HoverHint
         label={
           modelSwitchLabel !== null
@@ -1172,7 +1204,8 @@ export const ChatPanel = memo(function ChatPanel({
         </button>
       </HoverHint>
     </>
-  ), [chipsDisabled, modelMenu, modelSwitchLabel, modelSwitching, projectOpen, session, t, tNav, tStatus])
+    )
+  }, [chipsDisabled, gitStatus.data, modelMenu, modelSwitchLabel, modelSwitching, openResource, projectOpen, session, sidePanelDocked, t, tGit, tNav, tStatus])
 
   return (
     <section

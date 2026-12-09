@@ -252,6 +252,7 @@ export const en = {
   'notify.createdWorktree': 'Created worktree {name}',
 
   'panel.aria': 'Git',
+  'composer.openBranch': 'Open the Git page (branch {branch})',
 
   'worktree.namePlaceholder': 'worktree-name',
   'worktree.branchPlaceholder': 'worktree-branch',
