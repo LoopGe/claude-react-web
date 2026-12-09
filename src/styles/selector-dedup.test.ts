@@ -82,6 +82,31 @@ const GROUPS = [
     body: 'outline: var(--focus-ring); outline-offset: 1px;',
   },
   {
+    name: 'bottom-card text shimmer',
+    file: 'messages.css',
+    selectors: [
+      '.todo-panel-working .todo-in_progress .todo-text-shimmer',
+      '.todo-panel-working .dock-rotor .todo-text-shimmer',
+      '.monitor-text-shimmer',
+    ],
+    body: `
+      display: inline-block;
+      vertical-align: bottom;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      background: linear-gradient(90deg,
+        var(--fg) 0%, var(--fg) 35%, var(--shimmer-accent) 50%, var(--fg) 65%, var(--fg) 100%);
+      background-size: 200% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      color: transparent;
+      animation: todo-text-shimmer 2s linear infinite;
+    `,
+  },
+  {
     name: 'drawer root',
     file: 'chat.css',
     selectors: ['.subagent-overlay', '.workflow-overlay'],

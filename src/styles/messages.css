@@ -2669,14 +2669,18 @@
      the two read as one synchronized "working" rhythm. */
   animation: todo-icon-pulse 2s ease-in-out infinite;
 }
-/* Second selector: the collapsed-header rotor slide text joins the rows'
-   shimmer while working — the identical recipe (the "original loading
-   animation"), gated on `.todo-panel-working` exactly like the rows', so an
-   idle stale in_progress label stays static there too. The class renders
-   unconditionally on the rotor's inner span; only this rule's gate decides
-   whether the sweep runs. */
+/* Shared single-line sweep for the bottom cards' live labels: the TaskList's
+   working rows, BOTH collapsed-header rotors (the class renders
+   unconditionally on the rotor's inner span; only the working gate decides
+   whether the sweep runs there), and the monitor rows (which always sweep).
+   One rule, NOT two copies — the monitor copy had drifted and lost
+   `vertical-align: bottom`, the baseline trap documented below. The highlight
+   colour differs per card via --shimmer-accent: accent for the checklist,
+   warn for the monitor bar (set next to each card's own rules). */
+.todo-text-shimmer { --shimmer-accent: var(--accent); }
 .todo-panel-working .todo-in_progress .todo-text-shimmer,
-.todo-panel-working .dock-rotor .todo-text-shimmer {
+.todo-panel-working .dock-rotor .todo-text-shimmer,
+.monitor-text-shimmer {
   display: inline-block;
   /* An inline-block with overflow:hidden uses its BOTTOM EDGE as the
      baseline (per CSS 2.1 §10.8.1), so with default vertical-align it sits
@@ -2689,7 +2693,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   background: linear-gradient(90deg,
-    var(--fg) 0%, var(--fg) 35%, var(--accent) 50%, var(--fg) 65%, var(--fg) 100%);
+    var(--fg) 0%, var(--fg) 35%, var(--shimmer-accent) 50%, var(--fg) 65%, var(--fg) 100%);
   background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -2809,9 +2813,9 @@
   border-bottom-right-radius: var(--radius-xl);
 }
 /* The collapsed-header rotor's STRUCTURE is the shared .dock-rotor* block in
-   the TaskList section above (rendered by src/components/DockRotor.tsx) —
-   only the shimmer class differs here, and it is already this card's own
-   `.monitor-text-shimmer`. */
+   the TaskList section above (rendered by src/components/DockRotor.tsx); its
+   sweep recipe is the shared single-line shimmer rule there too. This card
+   only retints the highlight via --shimmer-accent (see .monitor-text-shimmer). */
 .monitor-bar-list {
   list-style: none;
   margin: 0;
@@ -2876,20 +2880,10 @@
   min-width: 0;
   /* truncation comes from the `.truncate` utility */
 }
+/* Sweep GEOMETRY + animation are the shared single-line rule in the TaskList
+   section above; the bar only retints the highlight. */
 .monitor-text-shimmer {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  background: linear-gradient(90deg,
-    var(--fg) 0%, var(--fg) 35%, var(--warn) 50%, var(--fg) 65%, var(--fg) 100%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
-  animation: todo-text-shimmer 2s linear infinite;
+  --shimmer-accent: var(--warn);
 }
 /* During a /clear, reuse the transcript's `clear-blur-fade` keyframes
    (defined in chat.css — @keyframes are global) so the monitor bar dissolves
