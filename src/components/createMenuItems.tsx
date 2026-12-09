@@ -8,8 +8,10 @@
 import { ContextMenuItem } from './ContextMenu'
 import { IconMessageCircle, IconFolder } from './icons/ToolIcons'
 import type { PromptRequest } from '../hooks/useDialogHosts'
+import type { TFunction } from '../i18n/useT'
 
 export function buildCreateMenuItems(opts: {
+  t: TFunction<'nav'>
   onNewSession: () => void
   /** Immediate create from server defaults. When omitted the menu keeps the
    *  two-row form; every create entry point supplies it. */
@@ -21,32 +23,32 @@ export function buildCreateMenuItems(opts: {
    *  New group… stays available — it consumes no panel slot. */
   newSessionDisabled?: boolean
 }): ContextMenuItem[] {
-  const { onNewSession, onNewDefaultSession, onCreateGroup, askPrompt, newSessionDisabled = false } = opts
+  const { t, onNewSession, onNewDefaultSession, onCreateGroup, askPrompt, newSessionDisabled = false } = opts
   return [
     {
-      label: 'New session…',
+      label: t('createMenu.newSession'),
       icon: <IconMessageCircle size={14} />,
       disabled: newSessionDisabled,
       onClick: () => onNewSession(),
     },
     ...(onNewDefaultSession
       ? [{
-          label: 'New Session (Default)',
+          label: t('createMenu.newDefault'),
           icon: <IconMessageCircle size={14} />,
           disabled: newSessionDisabled,
           onClick: () => onNewDefaultSession(),
         }]
       : []),
     {
-      label: 'New group…',
+      label: t('createMenu.newGroup'),
       icon: <IconFolder size={14} />,
       onClick: () => {
         askPrompt({
-          title: 'New group',
-          message: <p>Name the new group.</p>,
+          title: t('createMenu.promptTitle'),
+          message: <p>{t('createMenu.promptMessage')}</p>,
           defaultValue: '',
-          confirmLabel: 'Create',
-          placeholder: 'Group name',
+          confirmLabel: t('action.create'),
+          placeholder: t('createMenu.promptPlaceholder'),
           onConfirm: async (value) => {
             onCreateGroup(value)
           },

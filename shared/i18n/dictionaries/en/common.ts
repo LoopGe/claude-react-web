@@ -48,6 +48,10 @@ export const en = {
   'errorBoundary.retry': 'Try again',
 
   'toast.notifications': 'Notifications',
+  'toast.kind.error': 'Error',
+  'toast.kind.success': 'Success',
+  'toast.kind.info': 'Info',
+  'toast.dismiss': 'Dismiss {kind}',
 
   // Titlebar ☰ trigger and the menu's own labels. Every entry in
   // shared/desktop-menu.ts carries a `menu.item.*` / `menu.group.*` key here;

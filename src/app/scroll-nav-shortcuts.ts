@@ -35,10 +35,12 @@
 import type { Shortcut } from '../hooks/useKeyboardShortcuts'
 import type { CallbackRegistry } from '../utils/callbackRegistry'
 import type { ScrollNavigator } from '../components/MessageList'
+import type { TFunction } from '../i18n/useT'
 
 export function scrollNavShortcuts(
   registry: CallbackRegistry<ScrollNavigator>,
   focusedId: string | null,
+  t: TFunction<'nav'>,
 ): Shortcut[] {
   const jump = (method: 'prev' | 'next' | 'prevTurn' | 'nextTurn') => {
     if (focusedId == null) return
@@ -49,25 +51,25 @@ export function scrollNavShortcuts(
       combo: 'alt+arrowup',
       handler: () => jump('prev'),
       allowInInput: true,
-      description: 'Scroll to previous user message',
+      description: t('shortcut.prevUser'),
     },
     {
       combo: 'alt+arrowdown',
       handler: () => jump('next'),
       allowInInput: true,
-      description: 'Scroll to next user message',
+      description: t('shortcut.nextUser'),
     },
     {
       combo: 'mod+arrowup',
       handler: () => jump('prevTurn'),
       allowInInput: true,
-      description: 'Scroll to previous turn’s reply',
+      description: t('shortcut.prevTurn'),
     },
     {
       combo: 'mod+arrowdown',
       handler: () => jump('nextTurn'),
       allowInInput: true,
-      description: 'Scroll to next turn’s reply',
+      description: t('shortcut.nextTurn'),
     },
   ]
 }

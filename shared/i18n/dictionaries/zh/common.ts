@@ -31,6 +31,10 @@ export const zh = {
   'errorBoundary.retry': '重试',
 
   'toast.notifications': '通知',
+  'toast.kind.error': '错误',
+  'toast.kind.success': '成功',
+  'toast.kind.info': '信息',
+  'toast.dismiss': '关闭{kind}',
 
   'menu.appMenu': '应用菜单',
   'menu.title': '菜单',

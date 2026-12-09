@@ -15,6 +15,7 @@ import { buildCreateMenuItems } from './createMenuItems'
 import { useMergedRef } from '../utils/mergedRef'
 import type { FloatingDismissReason } from '../hooks/floating-surface-registry'
 import type { PromptRequest } from '../hooks/useDialogHosts'
+import { useT } from '../i18n/useT'
 
 interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'children'> {
   onNewSession: () => void
@@ -47,6 +48,7 @@ export function CreateMenuButton({
   ref: externalRef,
   ...buttonProps
 }: Props) {
+  const t = useT('nav')
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   // Both refs are stable across renders (useRef objects), so useMergedRef's
@@ -54,8 +56,8 @@ export function CreateMenuButton({
   const mergedTriggerRef = useMergedRef(triggerRef, externalRef)
 
   const items = useMemo(
-    () => buildCreateMenuItems({ onNewSession, onNewDefaultSession, onCreateGroup, askPrompt, newSessionDisabled }),
-    [onNewSession, onNewDefaultSession, onCreateGroup, askPrompt, newSessionDisabled],
+    () => buildCreateMenuItems({ t, onNewSession, onNewDefaultSession, onCreateGroup, askPrompt, newSessionDisabled }),
+    [t, onNewSession, onNewDefaultSession, onCreateGroup, askPrompt, newSessionDisabled],
   )
   const close = useCallback((reason?: FloatingDismissReason) => {
     setAnchor(null)

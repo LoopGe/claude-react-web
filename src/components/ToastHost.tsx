@@ -36,11 +36,12 @@ import { useT } from '../i18n/useT'
 import { type ToastKind } from '../hooks/toastContext'
 import { useToastDismiss, useToastHoverPause, useToastList } from '../hooks/useToast'
 import { IconX, IconAlertTriangle, IconCheckCircle, IconInfo } from './icons/ToolIcons'
+import type { CommonKey } from '../../shared/i18n/dictionaries/en/common'
 
-const KIND_LABEL: Record<ToastKind, string> = {
-  error: 'Error',
-  success: 'Success',
-  info: 'Info',
+const KIND_LABEL: Record<ToastKind, CommonKey> = {
+  error: 'toast.kind.error',
+  success: 'toast.kind.success',
+  info: 'toast.kind.info',
 }
 
 const KIND_ICON: Record<ToastKind, ReactNode> = {
@@ -89,55 +90,53 @@ export function ToastHost() {
 
   return (
     <div className="toast-host" role="region" aria-label={t('toast.notifications')} ref={hostRef}>
-      {/* NB: the map item shadows the translator binding as `t` below — inside
-          the map only toast fields are read, never `t('…')`. */}
-      {toasts.map((t, i) => {
-        const interactive = !!t.onClick
-        const inlineButton = interactive && !t.actionLabel
+      {toasts.map((toast, i) => {
+        const interactive = !!toast.onClick
+        const inlineButton = interactive && !toast.actionLabel
         const handleAction = () => {
-          t.onClick?.()
-          dismiss(t.id)
+          toast.onClick?.()
+          dismiss(toast.id)
         }
         const shellStyle: CSSProperties = {
           top: topFor(i),
           zIndex: toasts.length - i,
         }
-        const body = t.title ? (
+        const body = toast.title ? (
           <>
-            <span className="toast-title">{t.title}</span>
-            <span className="toast-message">{t.message}</span>
-            {t.detail && <span className="toast-detail">{t.detail}</span>}
+            <span className="toast-title">{toast.title}</span>
+            <span className="toast-message">{toast.message}</span>
+            {toast.detail && <span className="toast-detail">{toast.detail}</span>}
           </>
         ) : (
           <>
-            <span className="toast-message toast-message-main">{t.message}</span>
-            {t.detail && <span className="toast-detail">{t.detail}</span>}
+            <span className="toast-message toast-message-main">{toast.message}</span>
+            {toast.detail && <span className="toast-detail">{toast.detail}</span>}
           </>
         )
         return (
-          <div key={t.id} className="toast-shell" style={shellStyle}>
+          <div key={toast.id} className="toast-shell" style={shellStyle}>
             <div
-              className={`toast toast-${t.kind}${interactive ? ' toast-interactive' : ''}${t.exiting ? ' toast-exiting' : ''}`}
+              className={`toast toast-${toast.kind}${interactive ? ' toast-interactive' : ''}${toast.exiting ? ' toast-exiting' : ''}`}
               // Errors are assertive so screen readers read them immediately;
               // success/info are polite and queue behind any in-flight read.
-              role={t.kind === 'error' ? 'alert' : 'status'}
-              aria-live={t.kind === 'error' ? 'assertive' : 'polite'}
+              role={toast.kind === 'error' ? 'alert' : 'status'}
+              aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}
               // Hover pauses the auto-dismiss countdown so users get time to
               // read; the CSS background wash pauses in lockstep via :hover.
-              onMouseEnter={() => { if (!t.exiting) pause(t.id) }}
-              onMouseLeave={() => { if (!t.exiting) resume(t.id) }}
+              onMouseEnter={() => { if (!toast.exiting) pause(toast.id) }}
+              onMouseLeave={() => { if (!toast.exiting) resume(toast.id) }}
             >
               {/* Full-card countdown wash — only for auto-dismissing toasts.
                   Sticky toasts (durationMs === 0) show nothing. */}
-              {t.durationMs > 0 && (
+              {toast.durationMs > 0 && (
                 <span
                   className="toast-progress"
-                  style={{ animationDuration: `${t.durationMs}ms` }}
+                  style={{ animationDuration: `${toast.durationMs}ms` }}
                   aria-hidden="true"
                 />
               )}
               <span className="toast-icon" aria-hidden="true">
-                {KIND_ICON[t.kind]}
+                {KIND_ICON[toast.kind]}
               </span>
               {inlineButton ? (
                 // Whole-body click target. Native <button> so keyboard
@@ -146,44 +145,44 @@ export function ToastHost() {
                   type="button"
                   className="toast-body toast-body-button"
                   onClick={handleAction}
-                  disabled={t.exiting}
+                  disabled={toast.exiting}
                 >
                   {body}
                 </button>
               ) : (
                 <div className="toast-body">{body}</div>
               )}
-              {interactive && t.actionLabel && (
+              {interactive && toast.actionLabel && (
                 <button
                   type="button"
                   className="toast-action"
                   onClick={handleAction}
-                  disabled={t.exiting}
+                  disabled={toast.exiting}
                 >
-                  {t.actionLabel}
+                  {toast.actionLabel}
                 </button>
               )}
-              {t.actions?.map((action) => (
+              {toast.actions?.map((action) => (
                 <button
                   key={action.label}
                   type="button"
                   className="toast-action"
                   onClick={() => {
                     action.onClick()
-                    dismiss(t.id)
+                    dismiss(toast.id)
                   }}
-                  disabled={t.exiting}
+                  disabled={toast.exiting}
                 >
                   {action.label}
                 </button>
               ))}
-              {!t.hideDismiss && (
+              {!toast.hideDismiss && (
                 <button
                   type="button"
                   className="toast-dismiss"
-                  onClick={() => dismiss(t.id)}
-                  aria-label={`Dismiss ${KIND_LABEL[t.kind]}`}
-                  disabled={t.exiting}
+                  onClick={() => dismiss(toast.id)}
+                  aria-label={t('toast.dismiss', { kind: t(KIND_LABEL[toast.kind]) })}
+                  disabled={toast.exiting}
                 >
                   <IconX size={12} />
                 </button>

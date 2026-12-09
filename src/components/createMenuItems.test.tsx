@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { buildCreateMenuItems } from './createMenuItems'
+import { DEFAULT_LOCALE } from '../../shared/i18n/locales'
+import { bindT } from '../../shared/i18n/runtime'
+import type { TFunction } from '../i18n/useT'
+
+const t = bindT(DEFAULT_LOCALE, 'nav') as TFunction<'nav'>
 
 function build(overrides?: Partial<Parameters<typeof buildCreateMenuItems>[0]>) {
   const calls = {
@@ -16,6 +21,7 @@ function build(overrides?: Partial<Parameters<typeof buildCreateMenuItems>[0]>) 
     },
   }
   const items = buildCreateMenuItems({
+    t,
     onNewSession: () => {
       calls.newSession += 1
     },

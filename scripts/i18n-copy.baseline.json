@@ -1,5 +1,5 @@
 {
-  "total": 137,
+  "total": 115,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -8,7 +8,6 @@
     "app-plugins/PluginSurfaceBoundary.tsx": 3,
     "app-plugins/StatGridWidget.tsx": 1,
     "app-plugins/usePluginCommands.ts": 2,
-    "app/scroll-nav-shortcuts.ts": 4,
     "app/terminal-shortcut.ts": 1,
     "components/CommandPicker.tsx": 1,
     "components/ComposerFilePreviews.tsx": 3,
@@ -16,8 +15,6 @@
     "components/ConfirmDialog.tsx": 2,
     "components/ContextComposition.tsx": 8,
     "components/ContextOrb.tsx": 3,
-    "components/createMenuItems.tsx": 7,
-    "components/DesktopTitlebarTabs.tsx": 7,
     "components/EasterEggGame.tsx": 5,
     "components/EffortSlider.tsx": 3,
     "components/ElapsedTimer.tsx": 1,
@@ -39,7 +36,6 @@
     "components/SearchField.tsx": 1,
     "components/SetupWebImport.tsx": 1,
     "components/Skeleton.tsx": 1,
-    "components/ToastHost.tsx": 4,
     "components/tool-views/BashToolView.tsx": 2,
     "components/tool-views/EditWriteViews.tsx": 1,
     "components/tool-views/GrepToolView.tsx": 2,

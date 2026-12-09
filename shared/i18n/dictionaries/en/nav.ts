@@ -14,6 +14,12 @@ export const en = {
   'newButton.hint':
     'New session, default session, or group · drop a folder here to prefill cwd · Alt+N opens New session',
   'newButton.title': 'New session, default session, or group',
+  'createMenu.newSession': 'New session…',
+  'createMenu.newDefault': 'New Session (Default)',
+  'createMenu.newGroup': 'New group…',
+  'createMenu.promptTitle': 'New group',
+  'createMenu.promptMessage': 'Name the new group.',
+  'createMenu.promptPlaceholder': 'Group name',
 
   'plugins.open': 'Plugins',
   'plugins.hint': 'Install, enable and configure app plugins',
@@ -280,6 +286,9 @@ export const en = {
   'shell.chatPanelsAria': 'Chat panels',
   'shell.chatHeading': 'Chat',
   'shell.openSessionsAria': 'Open sessions',
+  'titlebar.createAria': 'Create',
+  'titlebar.closeTab': 'Close {label}',
+  'titlebar.fallback': 'Session',
   'shell.showSidebar': 'Show sidebar',
   'shell.hideSidebar': 'Hide sidebar',
   'shell.appActionsAria': 'App actions',
@@ -325,6 +334,10 @@ export const en = {
   'shortcut.refreshRecap': 'Refresh session recap',
   'shortcut.backgroundTasks': 'Background current tasks',
   'shortcut.escape': 'Close overlay / Interrupt (or resume picker when idle)',
+  'shortcut.prevUser': 'Scroll to previous user message',
+  'shortcut.nextUser': 'Scroll to next user message',
+  'shortcut.prevTurn': 'Scroll to previous turn’s reply',
+  'shortcut.nextTurn': 'Scroll to next turn’s reply',
 } as const
 
 export type NavKey = keyof typeof en

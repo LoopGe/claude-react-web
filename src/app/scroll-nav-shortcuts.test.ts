@@ -14,6 +14,11 @@ import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts'
 import { scrollNavShortcuts } from './scroll-nav-shortcuts'
 import { createCallbackRegistry } from '../utils/callbackRegistry'
 import type { ScrollNavigator } from '../components/MessageList'
+import { DEFAULT_LOCALE } from '../../shared/i18n/locales'
+import { bindT } from '../../shared/i18n/runtime'
+import type { TFunction } from '../i18n/useT'
+
+const t = bindT(DEFAULT_LOCALE, 'nav') as TFunction<'nav'>
 
 function press(key: string, opts: Partial<KeyboardEventInit> = {}) {
   window.dispatchEvent(new KeyboardEvent('keydown', { key, ...opts }))
@@ -36,7 +41,7 @@ function fakeNav(): ScrollNavigator {
 function setup(focusedId: string | null) {
   const registry = createCallbackRegistry<ScrollNavigator>()
   renderHook(
-    (fid: string | null) => useKeyboardShortcuts(scrollNavShortcuts(registry, fid)),
+    (fid: string | null) => useKeyboardShortcuts(scrollNavShortcuts(registry, fid, t)),
     { initialProps: focusedId },
   )
   return registry
@@ -122,7 +127,7 @@ describe('scrollNavShortcuts', () => {
     // a focus change (it is a useMemo dep) — modeled here by rerendering
     // with a new prop, exactly like App re-renders on setFocusedId.
     const { rerender } = renderHook(
-      (fid: string | null) => useKeyboardShortcuts(scrollNavShortcuts(registry, fid)),
+      (fid: string | null) => useKeyboardShortcuts(scrollNavShortcuts(registry, fid, t)),
       { initialProps: 'a' as string | null },
     )
     registry.register('a', navA)

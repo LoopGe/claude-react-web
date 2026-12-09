@@ -41,12 +41,12 @@ interface Props {
   resumingIds?: ReadonlySet<string>
 }
 
-function tabLabel(s: SessionInfo): string {
+function tabLabel(s: SessionInfo, fallback: string): string {
   const title = s.title?.trim()
   if (title) return title
   // Fall back to cwd basename so an untitled session is still identifiable.
   const cwd = s.cwd?.split(/[\\/]/).filter(Boolean).pop()
-  return cwd || 'Session'
+  return cwd || fallback
 }
 
 /** One open-panel tab. Owns its own anchor ref so it can mount its
@@ -71,7 +71,8 @@ function TitlebarTab({
   onClose: (id: string) => void
 }) {
   const tStatus = useT('status')
-  const label = tabLabel(session)
+  const t = useT('nav')
+  const label = tabLabel(session, t('titlebar.fallback'))
   // ONE fold per tab: 'working' covers an active turn, a crash recovery
   // (statusClass's documented fold) and a resume in flight — all three pulse
   // instead of reading dead. 'dormant' dims the label, the rest carry a status
@@ -103,8 +104,8 @@ function TitlebarTab({
           <button
             type="button"
             className="titlebar-tab-close"
-            aria-label={`Close ${label}`}
-            title="Close panel"
+            aria-label={t('titlebar.closeTab', { label })}
+            title={t('menu.closePanel')}
             onClick={(e) => {
               e.stopPropagation()
               onClose(session.id)
@@ -131,11 +132,12 @@ function NewButton(props: {
   askPrompt: (config: PromptRequest) => void
   newSessionDisabled: boolean
 }) {
+  const t = useT('nav')
   return (
     <CreateMenuButton
       className="titlebar-tab-new btn btn-icon"
-      aria-label="Create"
-      title="New session, default session, or group"
+      aria-label={t('titlebar.createAria')}
+      title={t('newButton.title')}
       onNewSession={props.onNewSession}
       onNewDefaultSession={props.onNewDefaultSession}
       onCreateGroup={props.onCreateGroup}
@@ -160,6 +162,7 @@ export const DesktopTitlebarTabs = memo(function DesktopTitlebarTabs({
   maxOpen,
   resumingIds,
 }: Props) {
+  const t = useT('nav')
   // New session… is parked at panel capacity; the + itself stays so
   // New group… (no panel slot) remains reachable from the titlebar.
   const newSessionDisabled = sessions.length >= maxOpen
@@ -167,7 +170,7 @@ export const DesktopTitlebarTabs = memo(function DesktopTitlebarTabs({
   if (sessions.length === 0) {
     // Still render the + so the empty titlebar offers a create path.
     return (
-      <div className="titlebar-tabs" role="group" aria-label="Open sessions">
+      <div className="titlebar-tabs" role="group" aria-label={t('shell.openSessionsAria')}>
         <NewButton
           onNewSession={onNewSession}
           onNewDefaultSession={onNewDefaultSession}
@@ -183,7 +186,7 @@ export const DesktopTitlebarTabs = memo(function DesktopTitlebarTabs({
     // role="group" not "tablist": the ARIA tab pattern promises Left/Right
     // roving focus, which this strip does not implement (same call as
     // App.tsx's .main-toolbar). Tabs remain clickable/focusable buttons.
-    <div className="titlebar-tabs" role="group" aria-label="Open sessions">
+    <div className="titlebar-tabs" role="group" aria-label={t('shell.openSessionsAria')}>
       {sessions.map((s) => (
         <TitlebarTab
           key={s.id}

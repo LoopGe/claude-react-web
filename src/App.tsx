@@ -3475,6 +3475,7 @@ export function App() {
           sideChat != null && !sideChat.collapsed && sideChat.parentId === focusedId
             ? null
             : focusedId,
+          tNav,
         ),
         // Ctrl+` toggles the focused panel's terminal overlay. Platform-fixed
         // ctrl (Cmd+` is macOS window cycling); allowInInput covers the xterm
