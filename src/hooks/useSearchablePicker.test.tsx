@@ -52,6 +52,7 @@ function Harness({
     rows: (query) => rows.filter((row) => row.label.toLowerCase().includes(query.toLowerCase())),
     searchable,
     disabled,
+    menuLabel: 'Options',
     listMaxVar: '--test-picker-list-max',
     enterOnButtons,
     onReset,

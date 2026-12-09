@@ -8,6 +8,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { SlashCommand } from '../types'
 import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
+import { useT } from '../i18n/useT'
 import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { PANEL_SELECTOR, markPortaledSurface } from '../theme'
@@ -77,6 +78,7 @@ export function pickerFlatCommands(commands: SlashCommand[]): SlashCommand[] {
 }
 
 export function CommandPicker({ commands, query, selectedIndex, anchorRef, onSelect, onClose }: Props) {
+  const t = useT('chat')
   const filtered = commands.filter((c) => matches(c, query))
   const groups = useMemo(() => groupCommands(filtered), [filtered])
   const rootRef = useRef<HTMLDivElement>(null)
@@ -187,7 +189,7 @@ export function CommandPicker({ commands, query, selectedIndex, anchorRef, onSel
       <div className="cmd-picker-list os-hidden" ref={listRef} role="listbox">
         <div className="cmd-picker-list-content" ref={listContentRef} role="presentation">
           {filtered.length === 0 ? (
-            <div className="cmd-picker-empty">No matching commands</div>
+            <div className="cmd-picker-empty">{t('composer.commands.empty')}</div>
           ) : (
             groups.map((group) => (
               <div key={group.plugin ?? '__builtin__'}>

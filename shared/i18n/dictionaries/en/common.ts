@@ -30,6 +30,7 @@ export const en = {
   'action.edit': 'Edit',
   'action.moveUp': 'Move up',
   'action.moveDown': 'Move down',
+  'action.clearSearch': 'Clear search',
 
   'state.loading': 'Loading…',
   'state.failed': 'Failed',

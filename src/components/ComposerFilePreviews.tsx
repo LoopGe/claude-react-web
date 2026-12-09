@@ -21,6 +21,7 @@ export function ComposerFilePreviews({
   onRetry: (key: string) => void
 }) {
   const tRuntime = useT('runtime')
+  const t = useT('chat')
   const [pdfPreview, setPdfPreview] = useState<FileAttachmentRef | null>(null)
   return (
     <div className="file-previews">
@@ -41,7 +42,7 @@ export function ComposerFilePreviews({
             <span className="file-preview-name">{name}</span>
             <span className="file-preview-meta">
               {file.status === 'uploading'
-                ? 'Uploading…'
+                ? t('composer.file.uploading')
                 : file.status === 'error'
                   ? file.error ?? tRuntime('upload.failed')
                   : formatBytes(size)}
@@ -77,13 +78,13 @@ export function ComposerFilePreviews({
             )}
             {file.status === 'error' && file.file !== undefined && (
               <button type="button" className="file-preview-retry" onClick={() => onRetry(file.key)}>
-                Retry
+                {t('action.retry')}
               </button>
             )}
             <button
               type="button"
               className="file-preview-remove"
-              aria-label={`Remove ${name}`}
+              aria-label={t('composer.file.removeAria', { name })}
               onClick={() => onRemove(file.key)}
             >
               <IconX size={12} />

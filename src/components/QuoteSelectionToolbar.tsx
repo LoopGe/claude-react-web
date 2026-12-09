@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import { useT } from '../i18n/useT'
 import { readTextSelection, selectedText } from '../utils/text-selection'
 import { QUOTE_MARK_PATHS, QUOTE_MARK_TRANSFORM, QUOTE_MARK_VIEWBOX } from '../utils/richPromptDom'
 
@@ -80,6 +81,7 @@ function visibleBounds(root: HTMLElement, source: HTMLElement, view: Window): Bo
 }
 
 export function QuoteSelectionToolbar({ rootRef, onQuote }: Props) {
+  const t = useT('chat')
   const [target, setTarget] = useState<Target | null>(null)
   const targetRef = useRef<Target | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -237,7 +239,7 @@ export function QuoteSelectionToolbar({ rootRef, onQuote }: Props) {
       ref={buttonRef}
       type="button"
       className="quote-selection-toolbar"
-      aria-label="Quote selection"
+      aria-label={t('composer.quote.aria')}
       // Keep focus (and the transcript selection) on pointerdown so the click
       // reads a stable target; the click handler clears the selection itself.
       onPointerDown={(e) => e.preventDefault()}
@@ -250,7 +252,7 @@ export function QuoteSelectionToolbar({ rootRef, onQuote }: Props) {
           ))}
         </g>
       </svg>
-      Quote
+      {t('composer.quote.action')}
     </button>,
     document.body,
   )

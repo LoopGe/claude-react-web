@@ -16,7 +16,7 @@ interface Options<T> {
   rows: (query: string) => readonly T[]
   searchable?: boolean
   disabled?: boolean
-  menuLabel?: string
+  menuLabel: string
   listMaxVar: string
   /** Project keeps native button Enter; Field activates the highlighted row. */
   enterOnButtons?: 'activate-row' | 'native'
@@ -34,7 +34,7 @@ export function useSearchablePicker<T>({
   rows: getRows,
   searchable = true,
   disabled = false,
-  menuLabel = 'Options',
+  menuLabel,
   listMaxVar,
   enterOnButtons = 'activate-row',
   onActivate,

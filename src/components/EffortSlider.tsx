@@ -16,6 +16,7 @@ import { motion, useIsPresent } from 'motion/react'
 import { usePopoverMotion } from '../utils/transitions'
 import { clamp } from '../utils/clamp'
 import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
+import { useT } from '../i18n/useT'
 import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import { markPortaledSurface } from '../theme'
 import type { EffortLevel } from '../types'
@@ -37,6 +38,7 @@ interface Props {
 }
 
 export function EffortSlider({ anchor, placement = 'below', levels, current, disabled, onSelect, onClose }: Props) {
+  const t = useT('chat')
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ x: number; y: number }>(anchor)
   // Under reduced motion, snap (duration:0) instead of fading — see
@@ -146,7 +148,7 @@ export function EffortSlider({ anchor, placement = 'below', levels, current, dis
       className="effort-slider"
       style={{ left: pos.x, top: pos.y }}
       role="dialog"
-      aria-label="Select effort level"
+      aria-label={t('panel.effort.selectAria')}
       // Pop in/out from the anchor — mirrors ctx-menu-in/ctx-menu-out
       // (scale 0.98 + small y nudge). pointerEvents:'none' on exit replaces
       // the old [data-state="closing"]{pointer-events:none} rule. Animate
@@ -168,7 +170,7 @@ export function EffortSlider({ anchor, placement = 'below', levels, current, dis
       }}
     >
       <div className="effort-slider-head">
-        <span className="effort-slider-title">Effort</span>
+        <span className="effort-slider-title">{t('panel.effort.title')}</span>
         <span className="effort-slider-value">{previewLevel}</span>
       </div>
       <input
@@ -181,7 +183,7 @@ export function EffortSlider({ anchor, placement = 'below', levels, current, dis
         step={0.01}
         value={value}
         disabled={disabled}
-        aria-label="Effort level"
+        aria-label={t('panel.effort.levelAria')}
         aria-valuetext={previewLevel}
         onChange={(e) => {
           // Grabbing the thumb mid-snap cancels the in-flight animation so

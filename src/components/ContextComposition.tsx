@@ -16,15 +16,16 @@ import { memo } from 'react'
 import type { ContextUsage } from '../types/context-usage'
 import { contextWindowTokens } from '../utils/context-usage'
 import { formatTokens } from '../utils/format'
+import { useT } from '../i18n/useT'
 
-/** Legend copy per canonical kind. `deferred` = an out-of-window tool
+/** Legend key per canonical kind. `deferred` = an out-of-window tool
  *  schema listed for awareness — it does NOT occupy the window. */
-const KIND_LEGEND: Record<string, string> = {
-  used: 'occupies the window',
-  free: 'remaining space',
-  buffer: 'auto-compact reserve',
-  deferred: 'not injected (awareness only)',
-}
+const KIND_LEGEND = {
+  used: 'panel.context.legend.used',
+  free: 'panel.context.legend.free',
+  buffer: 'panel.context.legend.buffer',
+  deferred: 'panel.context.legend.deferred',
+} as const
 
 interface CompositionRow {
   key: string
@@ -102,6 +103,7 @@ export const ContextComposition = memo(function ContextComposition({
   /** Retry callback for the error hint (loadDetailedUsage). */
   onRetry?: () => void
 }) {
+  const t = useT('settingsPanel')
   // Share-of-window math: same window preference as ContextBar — one
   // owner (contextWindowTokens), no drift between the bar and this table.
   const windowTokens = contextWindowTokens(usage)
@@ -130,10 +132,10 @@ export const ContextComposition = memo(function ContextComposition({
         }))
       : [
           ...(memoryFallbackTokens != null
-            ? [{ key: 'memory-files', name: 'Memory files', kind: null, tokens: memoryFallbackTokens }]
+            ? [{ key: 'memory-files', name: t('panel.context.memoryFiles'), kind: null, tokens: memoryFallbackTokens }]
             : []),
           ...(mcpFallbackTokens != null
-            ? [{ key: 'mcp-tools', name: 'MCP tools', kind: null, tokens: mcpFallbackTokens }]
+            ? [{ key: 'mcp-tools', name: t('panel.context.mcpTools'), kind: null, tokens: mcpFallbackTokens }]
             : []),
         ]
 
@@ -186,14 +188,14 @@ export const ContextComposition = memo(function ContextComposition({
                 .map((kind) => (
                   <span key={kind} className="ctx-kind-legend-item">
                     <span className={`ctx-kind-badge ctx-kind-${kind}`}>{kind}</span>
-                    {KIND_LEGEND[kind]}
+                    {t(KIND_LEGEND[kind as keyof typeof KIND_LEGEND])}
                   </span>
                 ))}
             </div>
           )}
         </div>
       ) : loading ? (
-        <div className="settings-empty-note">Loading breakdown…</div>
+        <div className="settings-empty-note">{t('panel.context.loading')}</div>
       ) : null}
       {/* Per-server MCP breakdown — a server's tool schemas plus its share
           of the instructions row. Column semantics mirror the composition
@@ -204,7 +206,7 @@ export const ContextComposition = memo(function ContextComposition({
           than a rounding-to-zero '0%'. */}
       {mcpServers.length > 0 && (
         <div className="ctx-mcp-servers">
-          <div className="ctx-mcp-servers-title">MCP servers</div>
+          <div className="ctx-mcp-servers-title">{t('panel.context.mcpServers')}</div>
           {mcpServers.map((s) => {
             const inWindow = s.toolsTokens - s.deferredTokens + (s.instructionsTokens ?? 0)
             return (
@@ -213,17 +215,17 @@ export const ContextComposition = memo(function ContextComposition({
                 <span className="ctx-mcp-server-detail">
                   {s.toolsTokens > 0 && (
                     <>
-                      tools {formatTokens(s.toolsTokens)}
+                      {t('panel.context.tools', { tokens: formatTokens(s.toolsTokens) })}
                       {s.deferredTokens > 0 && (
                         <span className="ctx-mcp-server-deferred">
                           {' '}
-                          ({formatTokens(s.deferredTokens)} deferred)
+                          {t('panel.context.deferred', { tokens: formatTokens(s.deferredTokens) })}
                         </span>
                       )}
                     </>
                   )}
                   {s.instructionsTokens != null && (
-                    <>{s.toolsTokens > 0 ? ' · ' : ''}instructions {formatTokens(s.instructionsTokens)}</>
+                    <>{s.toolsTokens > 0 ? ' · ' : ''}{t('panel.context.instructions', { tokens: formatTokens(s.instructionsTokens) })}</>
                   )}
                 </span>
                 <span className="ctx-kind-share">
@@ -245,10 +247,10 @@ export const ContextComposition = memo(function ContextComposition({
       {error && (
         <span className="hint">
           {rows.length > 0
-            ? "Couldn't refresh the breakdown — showing last known numbers. "
-            : "Couldn't load the breakdown — "}
+            ? t('panel.context.refreshFailed')
+            : t('panel.context.loadFailed')}
           {onRetry && (
-            <button type="button" className="settings-reset-link" onClick={onRetry}>retry</button>
+            <>{' '}<button type="button" className="settings-reset-link" onClick={onRetry}>{t('panel.context.retry')}</button></>
           )}
         </span>
       )}

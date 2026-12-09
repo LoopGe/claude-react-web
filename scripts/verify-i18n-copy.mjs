@@ -93,8 +93,9 @@ const COPY_ATTRIBUTE_SUFFIX = /(?:Aria|Copy|Description|Heading|Hint|Label|Messa
 /** Names that end in a copy suffix but hold a dictionary key, not copy. */
 const KEY_ATTRIBUTE_SUFFIX = /(?:Key|Id)$/
 
-/** Whole-string values that are product/protocol nouns, not translated text.
- *  Only an exact match is excused — "API key" is still copy. */
+/** Whole-string values that are product/protocol nouns or drawn glyph marks,
+ *  not translated text. Only an exact match is excused — "API key" is still
+ *  copy. */
 const NON_TRANSLATABLE = new Set([
   'API',
   'CLI',
@@ -133,6 +134,8 @@ const NON_TRANSLATABLE = new Set([
   'stderr',
   // Example directory name in the marketplace subfolder placeholder.
   'plugins',
+  // Drawn mark inside the Markdown file glyph (SVG <text>, not prose).
+  'M↓',
 ])
 
 /** Values that are syntax, not prose. A copy-named slot may legitimately hold

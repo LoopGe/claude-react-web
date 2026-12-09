@@ -202,6 +202,16 @@ export const en = {
   'composer.terminal.openAria': 'Open terminal',
   'composer.interruptAria': 'Interrupt the current turn',
   'composer.sendAria': 'Send message',
+  'composer.file.uploading': 'Uploading…',
+  'composer.file.removeAria': 'Remove {name}',
+  'composer.image.alt': 'Pasted image',
+  'composer.image.removeAria': 'Remove image',
+  'composer.image.previewAria': 'Preview image {index}',
+  'composer.image.originalTitle': 'Original {width}×{height} ({size})',
+  'composer.image.compressed': 'Compressed',
+  'composer.commands.empty': 'No matching commands',
+  'composer.quote.aria': 'Quote selection',
+  'composer.quote.action': 'Quote',
 
   // Chat panel header chips.
   'panel.thinking.auto': 'auto',
@@ -217,6 +227,9 @@ export const en = {
   'panel.effort.hint':
     'Effort: {level} · controls reasoning depth & token spend · click to change',
   'panel.effort.aria': 'Effort: {level} · click to change',
+  'panel.effort.title': 'Effort',
+  'panel.effort.selectAria': 'Select effort level',
+  'panel.effort.levelAria': 'Effort level',
   'panel.persona.hint':
     'Persona: {name} · its prompt, model and tool limits drive the main thread · click to change',
   'panel.persona.noneHint':
@@ -420,6 +433,13 @@ export const en = {
   'contextBar.output': '{tokens} out',
   'contextBar.cacheTitle': 'Cache hit: {read} read · {written} written',
   'contextBar.cache': 'cache {read}',
+
+  // ── Context orb ──
+  'contextOrb.aria': 'Context usage details',
+  'contextOrb.titlePct': 'Context {percent}%',
+  'contextOrb.title': 'Context usage',
+  'contextOrb.activatePct': 'Context usage {percent} percent. Activate for details.',
+  'contextOrb.activate': 'Context usage. Activate for details.',
 
   'recap.title': 'Session recap',
   'recap.unavailable': 'Recap unavailable',

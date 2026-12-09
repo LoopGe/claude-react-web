@@ -16,6 +16,7 @@ export const zh = {
   'action.edit': '编辑',
   'action.moveUp': '上移',
   'action.moveDown': '下移',
+  'action.clearSearch': '清除搜索',
 
   'state.loading': '加载中…',
   'state.failed': '失败',

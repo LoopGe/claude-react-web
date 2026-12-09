@@ -28,6 +28,7 @@ import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import type { ContextUsage } from '../types/context-usage'
 import { ContextBar } from './ContextBar'
 import { ContextComposition } from './ContextComposition'
+import { useT } from '../i18n/useT'
 import { AnimatedCollapse } from './AnimatedCollapse'
 import { contextUsageStats } from '../utils/context-usage'
 import { useDetailedContextUsage } from '../hooks/useDetailedContextUsage'
@@ -85,6 +86,7 @@ function OrbPopover({
   onPointerEnter: () => void
   onPointerLeave: () => void
 }) {
+  const t = useT('chat')
   const { popover: popMotion } = usePopoverMotion()
   // The orb's panel is deliberately BOTTOM/RIGHT anchored (the ::after arrow
   // points down at the orb, and the async breakdown grows upward), so it does
@@ -154,7 +156,7 @@ function OrbPopover({
       ref={mergedPopRef}
       className="ctx-orb-pop"
       role="dialog"
-      aria-label="Context usage details"
+      aria-label={t('contextOrb.aria')}
       initial={popMotion.initial}
       animate={popMotion.animate}
       exit={popMotion.exit}
@@ -187,6 +189,7 @@ export const ContextOrb = memo(function ContextOrb({
   sessionId,
   disabled = false,
 }: Props) {
+  const t = useT('chat')
   const wrapRef = useRef<HTMLSpanElement>(null)
   // The portaled panel's ref is OWNED here: the button's blur dismissal must
   // check containment against the panel too (focus can move into it).
@@ -265,11 +268,13 @@ export const ContextOrb = memo(function ContextOrb({
 
   const { hasData, bounded, level } = contextUsageStats(usage)
 
-  const title = hasData && bounded != null ? `Context ${Math.round(bounded)}%` : 'Context usage'
+  const title = hasData && bounded != null
+    ? t('contextOrb.titlePct', { percent: Math.round(bounded) })
+    : t('contextOrb.title')
   const aria =
     hasData && bounded != null
-      ? `Context usage ${Math.round(bounded)} percent. Activate for details.`
-      : 'Context usage. Activate for details.'
+      ? t('contextOrb.activatePct', { percent: Math.round(bounded) })
+      : t('contextOrb.activate')
 
   const fillOffset = bounded != null ? 100 - bounded : null
 

@@ -1,4 +1,5 @@
 import { useImageViewerTrigger, type ViewerImage } from '../hooks/image-viewer-context'
+import { useT } from '../i18n/useT'
 import { formatBytes } from '../utils/format'
 import { IconX } from './icons/ToolIcons'
 import type { PastedImage } from '../types'
@@ -22,7 +23,8 @@ export function ComposerImagePreviews({
   images: readonly PastedImage[]
   onRemove: (id: string) => void
 }) {
-  const group: readonly ViewerImage[] = images.map((img) => ({ src: img.previewUrl, alt: 'Pasted image' }))
+  const t = useT('chat')
+  const group: readonly ViewerImage[] = images.map((img) => ({ src: img.previewUrl, alt: t('composer.image.alt') }))
 
   return (
     <div className="image-previews">
@@ -33,7 +35,7 @@ export function ComposerImagePreviews({
             type="button"
             className="image-preview-remove"
             onClick={() => onRemove(img.id)}
-            aria-label="Remove image"
+            aria-label={t('composer.image.removeAria')}
           >
             <IconX size={12} />
           </button>
@@ -55,6 +57,7 @@ function ComposerImageThumb({
   group: readonly ViewerImage[]
 }) {
   const trigger = useImageViewerTrigger(group, index)
+  const t = useT('chat')
   const original = img.original !== undefined && img.original.size > img.size
     ? img.original
     : undefined
@@ -62,16 +65,16 @@ function ComposerImageThumb({
     <>
       <img
         src={img.previewUrl}
-        alt="Pasted image"
-        aria-label={`Preview image ${index + 1}`}
+        alt={t('composer.image.alt')}
+        aria-label={t('composer.image.previewAria', { index: index + 1 })}
         {...trigger}
       />
       {original && (
         <span
           className="image-preview-compressed"
-          title={`Original ${original.width}×${original.height} (${formatBytes(original.size)})`}
+          title={t('composer.image.originalTitle', { width: original.width, height: original.height, size: formatBytes(original.size) })}
         >
-          Compressed
+          {t('composer.image.compressed')}
         </span>
       )}
     </>

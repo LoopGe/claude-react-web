@@ -1,5 +1,6 @@
 import type { RefObject } from 'react'
 import { IconSearch, IconX } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
 
 interface SearchFieldProps {
   value: string
@@ -46,6 +47,7 @@ export function SearchField({
   ariaActiveDescendant,
   ariaAutocomplete,
 }: SearchFieldProps) {
+  const t = useT('common')
   return (
     <div className={wrapperClassName}>
       <IconSearch size={iconSize} aria-hidden />
@@ -68,7 +70,7 @@ export function SearchField({
         <button
           type="button"
           className="search-field-clear"
-          aria-label="Clear search"
+          aria-label={t('action.clearSearch')}
           disabled={disabled}
           onClick={() => {
             onChange('')
