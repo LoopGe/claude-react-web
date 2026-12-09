@@ -98,4 +98,16 @@ describe('TraceService', () => {
     service.dispose()
     expect(() => service.summary('sess-1', opened.trace_id)).toThrow(/no active trace|unknown trace/)
   }, 60_000)
+
+  it('reports status, lists the session traces, and closes them', async () => {
+    expect(service.status('sess-1')).toEqual({ session_id: 'sess-1', active_trace_id: null, loaded: 0 })
+
+    const opened = await service.open('sess-1', cwd, 'tiny.json')
+    expect(service.status('sess-1')).toEqual({ session_id: 'sess-1', active_trace_id: opened.trace_id, loaded: 1 })
+    expect(service.list('sess-1').traces.map((trace) => trace.trace_id)).toEqual([opened.trace_id])
+
+    expect(service.close('sess-1')).toEqual({ ok: true, closed: opened.trace_id })
+    expect(service.status('sess-1')).toEqual({ session_id: 'sess-1', active_trace_id: null, loaded: 0 })
+    expect(service.list('sess-1').traces).toEqual([])
+  }, 60_000)
 })

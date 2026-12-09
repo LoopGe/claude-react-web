@@ -67,6 +67,27 @@ export interface ActivityEntry {
   ts: number
 }
 
+export interface TraceStatusView {
+  session_id: string
+  active_trace_id: string | null
+  loaded: number
+}
+
+export interface TraceListEntry {
+  trace_id: string
+  path: string
+  summary: TraceSummary
+}
+
+export interface TraceListView {
+  traces: TraceListEntry[]
+}
+
+export interface CloseView {
+  ok: true
+  closed: string
+}
+
 interface LoadedTrace {
   traceId: string
   sessionId: string
@@ -186,6 +207,24 @@ export class TraceService {
   dataSources(sessionId: string, traceId?: string): DataSourcesView {
     const trace = this.resolveTrace(sessionId, traceId)
     return { trace_id: trace.traceId, data_sources: trace.dataSources }
+  }
+
+  status(sessionId: string): TraceStatusView {
+    const loaded = [...this.traces.values()].filter((trace) => trace.sessionId === sessionId).length
+    return { session_id: sessionId, active_trace_id: this.active.get(sessionId) ?? null, loaded }
+  }
+
+  list(sessionId: string): TraceListView {
+    const traces = [...this.traces.values()]
+      .filter((trace) => trace.sessionId === sessionId)
+      .map((trace) => ({ trace_id: trace.traceId, path: trace.path, summary: trace.summary }))
+    return { traces }
+  }
+
+  close(sessionId: string, traceId?: string): CloseView {
+    const trace = this.resolveTrace(sessionId, traceId)
+    this.remove(trace.traceId)
+    return { ok: true, closed: trace.traceId }
   }
 
   async sql(sessionId: string, params: TraceSqlParams): Promise<SqlView> {

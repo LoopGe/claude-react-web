@@ -1,4 +1,5 @@
 import { definePlugin, defineToolServer } from '@claude-react-web/plugin-api'
+import { registerTraceRpc } from './rpc.js'
 import { buildTraceTools } from './tools.js'
 import { TraceService } from './trace-service.js'
 
@@ -11,7 +12,7 @@ export default definePlugin({
     ctx.effect(() => () => service.dispose(), 'android-trace engines')
     const tools = buildTraceTools(ctx.tools.z, ctx.tools.defineTool, service)
     ctx.tools.register('example-android-trace', defineToolServer({ tools }))
-    // Task 6 registers the `rpc` command on the same service.
+    registerTraceRpc(ctx, service)
   },
   deactivate() {
     // The host disposes effects and drops tool registrations on teardown.

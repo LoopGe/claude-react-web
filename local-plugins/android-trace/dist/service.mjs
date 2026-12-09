@@ -24,6 +24,68 @@ function fail(message) {
   return { isError: true, content: [{ type: "text", text: message }] };
 }
 
+// local-plugins/android-trace/src/rpc.ts
+function paramsOf(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function optionalString(value) {
+  return typeof value === "string" && value.length > 0 ? value : void 0;
+}
+function requiredString(value, name) {
+  const text = optionalString(value);
+  if (!text) throw new Error(`${name} is required`);
+  return text;
+}
+function registerTraceRpc(ctx, service) {
+  ctx.commands.register("rpc", async (context) => {
+    if (context.source !== "session") throw new Error("trace rpc requires a session context");
+    const rpc = context;
+    const op = optionalString(rpc.op);
+    if (!op) throw new Error("op is required");
+    const params = paramsOf(rpc.params);
+    const sessionId = rpc.sessionId;
+    let data;
+    switch (op) {
+      case "status":
+        data = service.status(sessionId);
+        break;
+      case "list":
+        data = service.list(sessionId);
+        break;
+      case "open":
+        data = await service.open(sessionId, rpc.session.cwd, requiredString(params.path, "path"));
+        break;
+      case "summary":
+        data = service.summary(sessionId, optionalString(params.traceId));
+        break;
+      case "dataSources":
+        data = service.dataSources(sessionId, optionalString(params.traceId));
+        break;
+      case "sql":
+        data = await service.sql(sessionId, {
+          sql: requiredString(params.sql, "sql"),
+          limit: typeof params.limit === "number" ? params.limit : void 0,
+          traceId: optionalString(params.traceId)
+        });
+        break;
+      case "activity":
+        data = service.activity(sessionId);
+        break;
+      case "close":
+        data = service.close(sessionId, optionalString(params.traceId));
+        break;
+      default:
+        throw new Error(`unknown rpc op '${op}'`);
+    }
+    return {
+      type: "notification",
+      invocationId: context.invocationId,
+      level: "info",
+      content: { kind: "text", text: JSON.stringify(data) }
+    };
+  });
+}
+
 // local-plugins/android-trace/src/tools.ts
 var ARGS_SUMMARY_MAX = 200;
 function summarize(value) {
@@ -47759,6 +47821,19 @@ var TraceService = class {
     const trace = this.resolveTrace(sessionId, traceId);
     return { trace_id: trace.traceId, data_sources: trace.dataSources };
   }
+  status(sessionId) {
+    const loaded = [...this.traces.values()].filter((trace) => trace.sessionId === sessionId).length;
+    return { session_id: sessionId, active_trace_id: this.active.get(sessionId) ?? null, loaded };
+  }
+  list(sessionId) {
+    const traces = [...this.traces.values()].filter((trace) => trace.sessionId === sessionId).map((trace) => ({ trace_id: trace.traceId, path: trace.path, summary: trace.summary }));
+    return { traces };
+  }
+  close(sessionId, traceId) {
+    const trace = this.resolveTrace(sessionId, traceId);
+    this.remove(trace.traceId);
+    return { ok: true, closed: trace.traceId };
+  }
   async sql(sessionId, params) {
     if (!params.sql || params.sql.trim() === "") throw new Error("sql is required");
     if (params.sql.length > MAX_SQL_CHARS) {
@@ -47840,6 +47915,7 @@ var service_default = definePlugin({
     ctx.effect(() => () => service.dispose(), "android-trace engines");
     const tools = buildTraceTools(ctx.tools.z, ctx.tools.defineTool, service);
     ctx.tools.register("example-android-trace", defineToolServer({ tools }));
+    registerTraceRpc(ctx, service);
   },
   deactivate() {
   }
