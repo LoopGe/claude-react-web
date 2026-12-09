@@ -1,0 +1,12 @@
+{
+  "name": "android-trace-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal App Plugin: Android trace analysis over a vendored Perfetto engine.",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  }
+}

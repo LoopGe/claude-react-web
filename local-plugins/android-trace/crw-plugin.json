@@ -1,0 +1,56 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "dev.example.android-trace",
+  "name": "Android Trace",
+  "description": "Read-only Perfetto trace analysis tools plus a session side-panel viewer.",
+  "version": "0.1.0",
+  "publisher": "personal",
+  "license": "MIT",
+  "engines": {
+    "claudeReactWeb": "^0.8.0",
+    "pluginApi": "^2.2.0",
+    "node": ">=20"
+  },
+  "runtime": {
+    "service": "dist/service.mjs",
+    "client": "dist/client.mjs"
+  },
+  "activationEvents": ["onStartup"],
+  "permissions": ["workspace.read"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "dev.example.android-trace.rpc",
+        "title": "Android Trace RPC",
+        "showInPalette": false,
+        "clientData": true
+      }
+    ],
+    "toolServers": [
+      {
+        "id": "example-android-trace",
+        "title": "Android Trace",
+        "defaultEnabled": true,
+        "requiresCwd": true
+      }
+    ],
+    "panels": [
+      {
+        "id": "trace",
+        "title": "Trace",
+        "icon": "layers",
+        "location": "session.side",
+        "order": 50
+      }
+    ],
+    "headerChips": [
+      {
+        "id": "trace",
+        "title": "Trace",
+        "panelId": "trace",
+        "when": "session.active == true"
+      }
+    ]
+  }
+}

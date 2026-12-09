@@ -4,12 +4,16 @@ A client plugin is a pre-built ESM bundle that default-exports
 `activate(hostApi)`:
 
 ```ts
-export default function activate(host: PluginClientHostApi) {
-  const disposer = host.registerPanel('git', {
-    element: document.createElement('div'),
-    dispose() {},
-  })
-  return () => disposer()
+export default {
+  activate(host: PluginClientHostApi) {
+    const disposer = host.registerPanel('git', (container, ctx) => {
+      const el = document.createElement('div')
+      el.textContent = `Git for ${ctx.sessionId}`
+      container.append(el)
+      return () => el.remove()
+    })
+    return () => disposer()
+  },
 }
 ```
 
