@@ -46,7 +46,7 @@ export const en = {
   'workRun.replies.one': '{count} reply',
   'workRun.replies.other': '{count} replies',
   'workRun.more': '+{count} more',
-  'workRun.separator': ' · ',
+  'workRun.separator': '·',
 
   // ── Thinking / subagent swarms ──
   'msg.thinking': 'thinking',

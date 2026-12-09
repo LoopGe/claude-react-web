@@ -46,7 +46,7 @@ export const zh = {
   'workRun.replies.one': '{count} 条中间回复',
   'workRun.replies.other': '{count} 条中间回复',
   'workRun.more': '另有 {count} 项',
-  'workRun.separator': ' · ',
+  'workRun.separator': '·',
 
   // ── 思考 / 子代理 ──
   'msg.thinking': '思考中',

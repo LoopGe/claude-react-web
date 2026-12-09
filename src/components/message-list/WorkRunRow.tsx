@@ -71,7 +71,7 @@ export const WorkRunRow = memo(function WorkRunRow({
   const counts = [
     ...parts,
     ...(overflow > 0 ? [t('workRun.more', { count: overflow })] : []),
-  ].join(t('workRun.separator'))
+  ].join(` ${t('workRun.separator')} `)
 
   const duration = workRun.state === 'running' ? (
     <ElapsedTimer
@@ -84,7 +84,7 @@ export const WorkRunRow = memo(function WorkRunRow({
     <span className="work-run-duration">{formatElapsed(summary.durationMs)}</span>
   ) : null
 
-  const ariaLabel = counts === '' ? title : `${title}${t('workRun.separator')}${counts}`
+  const ariaLabel = counts === '' ? title : `${title} ${t('workRun.separator')} ${counts}`
 
   return (
     <div

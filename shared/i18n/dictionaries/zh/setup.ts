@@ -41,7 +41,7 @@ export const zh = {
   'token.required': '必须填写认证令牌',
   'token.requiredFix': '必须填写认证令牌 —— 请回到第 1 步重新填写。',
 
-  'baseUrl.label': 'Base URL',
+  'baseUrl.label': '基础 URL',
   'baseUrl.hintPrefix': '使用代理或中转时，可覆盖 API 端点。默认为',
 
   // ── 第 2 步：模型 ──
