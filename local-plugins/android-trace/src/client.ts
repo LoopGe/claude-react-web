@@ -1,8 +1,12 @@
 import type { PluginClientHostApi } from '@claude-react-web/plugin-api'
+import { createPerfettoHandshake, type PerfettoHandshake } from './perfetto-embed.js'
 
 // Plain-DOM panel: no React, no bundler-shared component library. Every piece
 // of state comes from the client-safe session RPC route; the panel never
 // talks to arbitrary session endpoints.
+
+const PERFETTO_ORIGIN = 'https://ui.perfetto.dev'
+const PERFETTO_URL = `${PERFETTO_ORIGIN}/#!/?mode=embedded`
 
 interface TraceStatus {
   session_id: string
@@ -83,6 +87,8 @@ const STYLE = `
 .at-sql-result { max-height:240px; overflow:auto; border:1px solid var(--border); border-radius:var(--radius-sm); }
 .at-sql-result table { border-collapse:collapse; width:100%; font-family:var(--mono); font-size:var(--fs-xs); }
 .at-sql-result th, .at-sql-result td { border-bottom:1px solid var(--border); padding:3px 6px; text-align:left; white-space:nowrap; }
+.at-iframe-wrap:empty { display:none; }
+.at-iframe-wrap iframe { width:100%; height:420px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-elev); }
 .at-footer { display:flex; justify-content:flex-end; }
 `
 
@@ -142,17 +148,93 @@ export default {
       const sqlResult = h('div', 'at-sql-result')
       sqlBox.append(sqlRow, sqlResult)
 
+      // Perfetto UI iframe spike: lazy-loaded remote page, PING/PONG handshake,
+      // user-picked trace streamed into the embedded page (never uploaded).
+      const embedBox = h('div', 'at-embed-box')
+      embedBox.append(h('div', 'at-section-title', 'Perfetto timeline (spike)'))
+      const embedRow = h('div', 'at-row')
+      const embedBtn = h('button', 'at-btn at-embed', 'Open Perfetto UI')
+      const fileInput = h('input', 'at-file')
+      fileInput.type = 'file'
+      fileInput.accept = '.perfetto-trace,.pftrace,.trace,.json,application/octet-stream'
+      fileInput.disabled = true
+      embedRow.append(embedBtn, fileInput)
+      const embedNote = h(
+        'div',
+        'at-status',
+        'Spike: ui.perfetto.dev is a remote page (requires network). Trace bytes stay in the embedded page context; the plugin does not upload them.',
+      )
+      const iframeWrap = h('div', 'at-iframe-wrap')
+      embedBox.append(embedRow, embedNote, iframeWrap)
+
       const footer = h('div', 'at-footer')
       const closeBtn = h('button', 'at-btn at-close', 'Close trace')
       footer.append(closeBtn)
 
-      root.append(header, statusLine, openRow, summaryBox, sourcesBox, activity, sqlBox, footer)
+      root.append(header, statusLine, openRow, summaryBox, sourcesBox, activity, sqlBox, embedBox, footer)
       container.append(root)
 
       let closed = false
       let refreshing = false
 
       const rpc = (op: string, params?: unknown) => host.sessionRpc(ctx.sessionId, op, params)
+
+      let iframe: HTMLIFrameElement | null = null
+      let handshake: PerfettoHandshake | null = null
+      let embedReady = false
+
+      const onEmbedMessage = (event: MessageEvent) => {
+        if (iframe && event.source !== iframe.contentWindow) return
+        handshake?.onMessage(event.data)
+      }
+      const stopEmbedListener = host.effect(() => {
+        window.addEventListener('message', onEmbedMessage)
+        return () => window.removeEventListener('message', onEmbedMessage)
+      })
+
+      function startEmbed() {
+        if (iframe) return
+        const frame = h('iframe', 'at-iframe')
+        frame.title = 'Perfetto UI'
+        frame.addEventListener('load', () => {
+          handshake?.stop()
+          handshake = createPerfettoHandshake({
+            post: (message) => frame.contentWindow?.postMessage(message, PERFETTO_ORIGIN),
+          })
+          handshake.promise
+            .then(() => {
+              if (closed) return
+              embedReady = true
+              fileInput.disabled = false
+              embedNote.textContent = 'Perfetto UI ready. Pick a trace file to view it in the embedded timeline.'
+            })
+            .catch((err: unknown) => {
+              if (closed) return
+              embedNote.textContent = `Perfetto UI handshake failed: ${messageOf(err)}`
+            })
+        })
+        frame.src = PERFETTO_URL
+        iframeWrap.append(frame)
+        iframe = frame
+        embedBtn.disabled = true
+        embedNote.textContent = 'Connecting to ui.perfetto.dev…'
+      }
+
+      embedBtn.addEventListener('click', startEmbed)
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files?.[0]
+        if (!file) return
+        if (!embedReady || !iframe?.contentWindow) {
+          showError('Perfetto UI is not ready yet', false)
+          return
+        }
+        const stream = file.stream()
+        iframe.contentWindow.postMessage(
+          { perfetto: { stream, title: file.name } },
+          PERFETTO_ORIGIN,
+          [stream] as Transferable[],
+        )
+      })
 
       function showError(message: string, notify = true) {
         statusLine.textContent = message
@@ -330,6 +412,11 @@ export default {
       return () => {
         closed = true
         stopPolling()
+        stopEmbedListener()
+        handshake?.stop()
+        handshake = null
+        iframe?.remove()
+        iframe = null
         root.remove()
       }
     })
