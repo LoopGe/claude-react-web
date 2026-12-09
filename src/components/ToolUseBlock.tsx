@@ -38,6 +38,7 @@
 // TOOL_VIEWS below.
 
 import { memo, useContext, useState, type ComponentType, type ReactNode } from 'react'
+import { useT } from '../i18n/useT'
 import { SubagentCard } from './SubagentCard'
 import { WorkflowCard } from './WorkflowCard'
 import { FindingsCard } from './FindingsCard'
@@ -102,6 +103,7 @@ const TOOL_VIEWS: Record<string, ToolInputView> = {
 // ---------------------------------------------------------------------------
 
 export const ToolUseBlock = memo(function ToolUseBlock({ block, searchQuery, activeMatchIdx, diffActiveMatchIdx }: { block: Block; searchQuery?: string; activeMatchIdx?: number; diffActiveMatchIdx?: number }) {
+  const t = useT('transcript')
   const name = block.name
   const input = block.input as Record<string, unknown> | undefined
   const id = extractToolUseId(block)
@@ -185,10 +187,10 @@ export const ToolUseBlock = memo(function ToolUseBlock({ block, searchQuery, act
   const card = (
     <ToolCard
       icon={<IconShield />}
-      title={name ? <code className="tool-card-title-code">{name}</code> : 'tool'}
+      title={name ? <code className="tool-card-title-code">{name}</code> : t('tool.fallbackName')}
       toolUseId={id}
       copyValue={() => formatJson(input)}
-      copyLabel="Copy raw input"
+      copyLabel={t('tool.copyRawInput')}
       className="tool-card-unknown"
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
@@ -212,6 +214,7 @@ function McpAppSection({ toolName, app, children }: {
   app: { server: string; uri: string }
   children: ReactNode
 }) {
+  const t = useT('transcript')
   const apps = useContext(McpAppsContext)
   const [open, setOpen] = useState(false)
   if (!apps) return <>{children}</>
@@ -219,7 +222,7 @@ function McpAppSection({ toolName, app, children }: {
     <div className="mcp-app-block">
       {children}
       <details className="mcp-app-details" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-        <summary className="mcp-app-summary">App UI</summary>
+        <summary className="mcp-app-summary">{t('tool.appUi')}</summary>
         {open && (
           <McpAppFrame sessionId={apps.sessionId} server={app.server} resourceUri={app.uri} toolName={toolName} />
         )}

@@ -131,8 +131,8 @@ export const SubagentCard = memo(function SubagentCard({ toolUseId, fallbackLabe
             <div className="subagent-card-background-action">
               <BackgroundToolButton
                 onClick={() => backgroundTool(toolUseId)}
-                title={t('subagent.backgroundHint')}
-                ariaLabel={t('subagent.backgroundAria')}
+                title={t('tool.backgroundHint')}
+                ariaLabel={t('tool.backgroundAria')}
               />
             </div>
           </GridClipEnter>

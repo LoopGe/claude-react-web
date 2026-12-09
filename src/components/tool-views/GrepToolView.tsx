@@ -39,7 +39,7 @@ export const GrepToolView = memo(function GrepToolView({ input, toolUseId, searc
     <>
       {(glob || type) && (
         <span className="pill tool-chip tool-chip-accent">
-          {glob ? `glob:${glob}` : `type:${type}`}
+          {glob ? t('tool.globPrefix', { glob }) : t('tool.typePrefix', { type: type ?? '' })}
         </span>
       )}
       {path && <CopyablePathChip path={path} />}

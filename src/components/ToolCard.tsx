@@ -228,6 +228,7 @@ export const ToolResultDetails = memo(function ToolResultDetails({
   searchQuery?: string
   activeMatchIdx?: number
 }) {
+  const t = useT('transcript')
   const preview = toolResultPreview(content)
   // One shared derivation (shared/tool-result-text) is the single writer of the
   // rendered runs; the server search segments and client match walks consume
@@ -289,7 +290,7 @@ export const ToolResultDetails = memo(function ToolResultDetails({
           return (
             <div key={`imgs-${i}`} className="tool-result-images">
               {part.srcs.map((src, j) => (
-                <MsgImage key={j} src={src} alt="tool result image" decoding="async" group={group} index={j} />
+                <MsgImage key={j} src={src} alt={t('tool.resultImageAlt')} decoding="async" group={group} index={j} />
               ))}
             </div>
           )
@@ -399,6 +400,7 @@ export const ToolCard = memo(function ToolCard({
   // the bottom of this card. `useToolResult` returns undefined while the
   // result is still pending or for tools that own their result rendering
   // (Plan/Question/Subagent never reach ToolCard anyway).
+  const t = useT('transcript')
   const result = useToolResult(toolUseId)
   // Arms a one-shot entrance animation on the merged result section when the
   // result genuinely lands (never on scroll-back remounts — see the hook).
@@ -434,14 +436,14 @@ export const ToolCard = memo(function ToolCard({
                 className="tool-card-perm-reopen"
                 onClick={() => onReopenPermission(toolUseId)}
               >
-                Review permission
+                {t('tool.reviewPermission')}
               </button>
             )}
             {showBackground && (
               <BackgroundToolButton
                 onClick={onBackground}
-                title="Background this task — the turn continues while it detaches to the background task list (Alt+B backgrounds every running task)"
-                ariaLabel="Background this task"
+                title={t('tool.backgroundHint')}
+                ariaLabel={t('tool.backgroundAria')}
               />
             )}
             {actions}

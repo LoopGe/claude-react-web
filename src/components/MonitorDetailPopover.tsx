@@ -11,6 +11,7 @@
 
 import { memo } from 'react'
 import { AnchoredPopover, type AnchorRect } from './AnchoredPopover'
+import { useT } from '../i18n/useT'
 
 export interface MonitorDetail {
   /** Short label shown on the row (description, else the command's first
@@ -38,18 +39,19 @@ interface Props {
 }
 
 export const MonitorDetailPopover = memo(function MonitorDetailPopover({ detail, anchor, triggerRef, onClose }: Props) {
+  const t = useT('transcript')
   return (
     <AnchoredPopover
       className="monitor-detail-pop"
-      ariaLabel={`Monitor details: ${detail.description}`}
+      ariaLabel={t('monitor.detailsAria', { description: detail.description })}
       anchor={anchor}
       triggerRef={triggerRef}
       onClose={onClose}
     >
       <div className="monitor-detail-head">
-        <span className="monitor-detail-status">Running</span>
+        <span className="monitor-detail-status">{t('monitor.running')}</span>
         {detail.taskId !== undefined && <span className="monitor-detail-id">{detail.taskId}</span>}
-        {detail.persistent && <span className="pill tool-chip tool-chip-accent">persistent</span>}
+        {detail.persistent && <span className="pill tool-chip tool-chip-accent">{t('monitor.persistent')}</span>}
       </div>
       <div className="monitor-detail-subject">{detail.description}</div>
       {detail.command && <pre className="monitor-detail-cmd">{detail.command}</pre>}

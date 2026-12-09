@@ -92,7 +92,7 @@ export function UsageReportCard({ report }: { report: StructuredUsageReport }) {
         {session && (
           <span className="report-card-metric">
             {cost(num(session.total_cost_usd))}
-            {num(session.total_duration_ms) !== undefined ? ` · ${Math.round((num(session.total_duration_ms) ?? 0) / 1000)}s` : ''}
+            {num(session.total_duration_ms) !== undefined ? <>{' '}{t('report.duration', { seconds: Math.round((num(session.total_duration_ms) ?? 0) / 1000) })}</> : ''}
           </span>
         )}
       </div>
@@ -109,7 +109,7 @@ export function UsageReportCard({ report }: { report: StructuredUsageReport }) {
           {limits.map((l, i) => (
             <div key={`${l.kind ?? 'limit'}:${i}`} className="report-card-row">
               <span className="report-card-row-name">
-                {l.scope?.model?.display_name ?? l.scope?.surface?.display_name ?? l.group ?? l.kind ?? 'limit'}
+                {l.scope?.model?.display_name ?? l.scope?.surface?.display_name ?? l.group ?? l.kind ?? t('report.limitFallback')}
                 {l.is_active ? ' ·' : ''}
               </span>
               <span className={`report-card-row-kind ${SEVERITY_CLASS[l.severity ?? ''] ?? ''}`}>
@@ -135,7 +135,7 @@ export function UsageReportCard({ report }: { report: StructuredUsageReport }) {
             <div key={model} className="report-card-row">
               <span className="report-card-row-name" title={model}>{model}</span>
               <span className="report-card-row-kind">
-                {num(m.thinkingTokens) !== undefined ? `${formatTokens(num(m.thinkingTokens) ?? 0)} think` : ''}
+                {num(m.thinkingTokens) !== undefined ? t('report.thinking', { tokens: formatTokens(num(m.thinkingTokens) ?? 0) }) : ''}
               </span>
               <span className="report-card-row-value">{cost(num(m.costUSD))}</span>
             </div>

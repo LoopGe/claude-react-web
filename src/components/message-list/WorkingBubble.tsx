@@ -127,7 +127,7 @@ function RetryPill({ msg }: { msg: SdkMessage }) {
   // is mid-flight; it shows "0s" until the frame is replaced or cleared.
   // Suppress the "/0" tail when max_retries is missing — better to show
   // just the attempt number than a nonsense fraction.
-  const waitText = `${seconds}s`
+  const waitText = t('time.seconds', { value: seconds })
   const attemptText = maxRetries > 0 ? `${attempt}/${maxRetries}` : `${attempt}`
   return (
     <span className="pill pill--bar working-retry-pill">

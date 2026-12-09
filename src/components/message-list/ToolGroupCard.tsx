@@ -341,9 +341,17 @@ function ToolGroupCardInner({
     seenMembersRef.current = flatMembers.length
   }, [flatMembers.length])
 
+  const t = useT('transcript')
   const summary = useMemo(
-    () => summarizeToolGroup(toolBlocks, toolStatuses, subagentStatuses, workflowStatuses, monitorMembers),
-    [toolBlocks, toolStatuses, subagentStatuses, workflowStatuses, monitorMembers],
+    () => summarizeToolGroup(
+      toolBlocks,
+      toolStatuses,
+      subagentStatuses,
+      workflowStatuses,
+      monitorMembers,
+      (count) => t('workRun.more', { count }),
+    ),
+    [t, toolBlocks, toolStatuses, subagentStatuses, workflowStatuses, monitorMembers],
   )
 
   const hasSearchHit = useMemo(() => {
@@ -502,7 +510,6 @@ function ToolGroupCardInner({
     )
   }
 
-  const t = useT('transcript')
   const badge = summary.anyRunning ? (
     <HoverHint label={t('msg.groupRunningHint')} side="top">
       <span className="tool-status-slot">
@@ -544,7 +551,7 @@ function ToolGroupCardInner({
           className="tool-group-toggle"
           aria-expanded={open}
           aria-controls={bodyMounted ? bodyId : undefined}
-          aria-label={`${summary.count} tool call${summary.count === 1 ? '' : 's'}${summary.fullSummary ? `: ${summary.fullSummary}` : ''}`}
+          aria-label={`${t.plural('workRun.toolCalls', summary.count, { count: summary.count })}${summary.fullSummary ? `: ${summary.fullSummary}` : ''}`}
           onClick={() => dispatch({ type: 'toggle', open: !open })}
           // Hover on the WHOLE title row (not just the names text) surfaces
           // the full summary — a nowrap ellipsis line whose tail the budget

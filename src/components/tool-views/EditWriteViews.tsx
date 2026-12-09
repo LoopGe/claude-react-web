@@ -243,7 +243,7 @@ function EditFileCard({ path, editList, diffInfos, delta, copyValue, toolUseId, 
                 oldText={e.old}
                 newText={e.new}
                 filePath={path}
-                label={editList.length > 1 ? `edit ${i + 1}` : undefined}
+                label={editList.length > 1 ? t('edit.chunkLabel', { index: i + 1 }) : undefined}
                 info={diffInfos[i]}
                 searchQuery={searchQuery}
                 activeMatchIdx={i === activeEdit?.segment ? activeEdit.local : undefined}
@@ -403,7 +403,7 @@ function WriteReopenRow({ toolUseId }: { toolUseId?: string }) {
   return (
     <div className="file-card-reopen">
       <button type="button" className="tool-card-perm-reopen" onClick={() => onReopenPermission(toolUseId)}>
-        {t('edit.reviewPermission')}
+        {t('tool.reviewPermission')}
       </button>
     </div>
   )

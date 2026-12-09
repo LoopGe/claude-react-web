@@ -474,7 +474,7 @@ export const MessageView = memo(function MessageView({
       // 'subagent' only for a genuine subagent frame with no orphan result
       // to show; everything else (orphan results, or a merged-only
       // tool-result frame carrying stray text) reads as 'tool result'.
-      const label = isSubagent && !hasOrphanResults ? 'subagent' : 'tool result'
+      const label = isSubagent && !hasOrphanResults ? t('msg.subagent') : t('msg.toolResult')
       // The text portion owns the first N matches (same walk order as
       // toolResultActiveMatchIdx above); light its mark only when the active
       // hit lands in the text, not in an orphan tool result below it.

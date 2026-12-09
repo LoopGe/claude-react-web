@@ -128,7 +128,7 @@ export const PlanCard = memo(function PlanCard({
           <ul className="plan-card-allowed-list">
             {allowedPrompts.map((p, i) => (
               <li key={i} className="plan-card-allowed-item">
-                <code>{p.tool ?? t('plan.toolFallback')}</code> · {p.prompt ?? t('plan.noDescription')}
+                <code>{p.tool ?? t('tool.fallbackName')}</code> · {p.prompt ?? t('plan.noDescription')}
               </li>
             ))}
           </ul>

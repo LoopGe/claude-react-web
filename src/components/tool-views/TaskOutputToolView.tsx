@@ -39,10 +39,10 @@ export function TaskOutputToolView({ input, toolUseId, searchQuery, activeMatchI
   // raw ms is preserved in the title for copy/debug.
   const timeoutChip =
     timeout != null ? (
-      <span className="pill tool-chip" title={`${timeout}ms`}>
+      <span className="pill tool-chip" title={t('time.millis', { value: timeout })}>
         {timeout >= 1000
-          ? `${(timeout / 1000).toFixed(timeout % 1000 === 0 ? 0 : 1)}s`
-          : `${timeout}ms`}
+          ? t('time.seconds', { value: (timeout / 1000).toFixed(timeout % 1000 === 0 ? 0 : 1) })
+          : t('time.millis', { value: timeout })}
       </span>
     ) : null
 

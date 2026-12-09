@@ -88,10 +88,10 @@ function fitEntries(all: ToolGroupEntry[]): { entries: ToolGroupEntry[]; overflo
   return { entries, overflow }
 }
 
-function buildFullSummary(all: ToolGroupEntry[]): string {
+function buildFullSummary(all: ToolGroupEntry[], moreFormatter: (count: number) => string): string {
   const spoken = all.slice(0, SPOKEN_ENTRY_CAP).map(toolGroupEntryText).join(SEPARATOR)
   const rest = all.slice(SPOKEN_ENTRY_CAP).reduce((n, e) => n + e.extra + 1, 0)
-  return rest > 0 ? `${spoken}${SEPARATOR}+${rest} more` : spoken
+  return rest > 0 ? `${spoken}${SEPARATOR}${moreFormatter(rest)}` : spoken
 }
 
 /** Build a one-line summary for a collapsed group header.
@@ -115,6 +115,9 @@ export function summarizeToolGroup(
    *  tally and spoken summary all count them through the SAME machinery.
    *  They carry no lifecycle: running/error stay the tool members' facts. */
   monitorBatches: readonly MonitorEventBatch[] = [],
+  /** Renders the `+N` tail of the spoken summary; the UI passes the active
+   *  locale's plural. Defaults to English so the pure tests stay locale-free. */
+  moreFormatter: (count: number) => string = (count) => `+${count} more`,
 ): ToolGroupSummary {
   // First-seen order, one entry per tool NAME. Repeats fold into `extra`
   // rather than adding entries: `Read App.tsx +2` beats three near-identical
@@ -194,7 +197,7 @@ export function summarizeToolGroup(
     count: toolBlocks.length + monitorBatches.length,
     entries,
     overflow,
-    fullSummary: buildFullSummary(all),
+    fullSummary: buildFullSummary(all, moreFormatter),
     anyRunning,
     anyError,
     firstErrorToolUseId,

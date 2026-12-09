@@ -53,6 +53,9 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
     ? command.slice(0, BASH_MSG_SINGLE_LINE_PREVIEW) + '…'
     : cmdLines.slice(0, BASH_MSG_PREVIEW_LINES).join('\n')
   const remainingLines = cmdLines.length - BASH_MSG_PREVIEW_LINES
+  const foldHint = remainingLines > 0
+    ? t.plural('diff.moreLines', remainingLines, { count: remainingLines, total: cmdLines.length })
+    : t('cmd.showFull', { chars: command.length })
   const stdout = extractTag(text, 'bash-stdout')
   const stderr = extractTag(text, 'bash-stderr')
   const q = searchQuery?.trim()
@@ -136,9 +139,7 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
               className="bash-tool-collapsible"
               summary={(
                 <span className="bash-tool-fold-hint">
-                  {remainingLines > 0
-                    ? `... show ${remainingLines} more line${remainingLines === 1 ? '' : 's'} (${cmdLines.length} total)`
-                    : `... show full command (${command.length} chars)`}
+                  {foldHint}
                 </span>
               )}
             >
@@ -332,6 +333,7 @@ export function PermissionDeniedView({ msg }: { msg: SdkMessage }) {
  *  + a semantic left accent bar, instead of a standalone glyph. `content` is
  *  plaintext per the SDK contract — render as text, not markdown. */
 export function InformationalView({ msg }: { msg: SdkMessage }) {
+  const t = useT('transcript')
   const m = msg as { content?: unknown; level?: unknown; prevent_continuation?: unknown }
   const body = typeof m.content === 'string' ? m.content : ''
   if (!body) return null
@@ -341,7 +343,7 @@ export function InformationalView({ msg }: { msg: SdkMessage }) {
   return (
     <div
       className={`msg informational${prominent ? ` informational--${level}` : ''}`}
-      aria-label={`informational (${level})`}
+      aria-label={t('msg.informationalAria', { level })}
     >
       {label && (
         <div className="msg-header">

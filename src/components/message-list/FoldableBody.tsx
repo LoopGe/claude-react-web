@@ -30,6 +30,7 @@ import { motionSuppressed } from '../../utils/reduced-motion'
 import { isRendered } from '../../utils/rendered'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { IconChevronDown } from '../icons/ToolIcons'
+import { useT } from '../../i18n/useT'
 import { FOLD_MAX_PX } from './fold-key'
 
 // Height-tween duration. The inline transition reads the same tokens the CSS
@@ -83,6 +84,7 @@ interface Props {
 }
 
 export function FoldableBody({ expanded, forceOpen = false, onToggle, children }: Props) {
+  const t = useT('transcript')
   const measureRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const [overflows, setOverflows] = useState(false)
@@ -408,7 +410,7 @@ export function FoldableBody({ expanded, forceOpen = false, onToggle, children }
             onClick={onToggle}
           >
             <IconChevronDown size={12} className={open ? 'fold-toggle-chev open' : 'fold-toggle-chev'} />
-            {open ? 'Show less' : 'Show more'}
+            {open ? t('msg.showLess') : t('msg.showMore')}
           </button>
         </div>
       )}

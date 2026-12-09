@@ -100,8 +100,8 @@ export const BashToolView = memo(function BashToolView({ input, toolName, toolUs
               summary={(
                 <span className="bash-tool-fold-hint">
                   {remaining > 0
-                    ? `... show ${remaining} more line${remaining === 1 ? '' : 's'} (${lines.length} total)`
-                    : `... show full command (${command.length} chars)`}
+                    ? t.plural('diff.moreLines', remaining, { count: remaining, total: lines.length })
+                    : t('cmd.showFull', { chars: command.length })}
                 </span>
               )}
             >

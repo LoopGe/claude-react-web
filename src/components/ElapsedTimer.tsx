@@ -14,6 +14,7 @@
 
 import { memo, useEffect, useRef, useState } from 'react'
 import { formatElapsed } from '../utils/format'
+import { useT } from '../i18n/useT'
 
 interface Props {
   /** Start of the measured span (ms epoch). */
@@ -42,6 +43,7 @@ export const ElapsedTimer = memo(function ElapsedTimer({
   fallbackToMount = false,
   className,
 }: Props) {
+  const t = useT('transcript')
   // Date.now() in the initializer is intentional: an un-stamped span still
   // needs a baseline to tick from when fallbackToMount is set.
   const mountedAtRef = useRef<number>(Date.now())
@@ -66,7 +68,7 @@ export const ElapsedTimer = memo(function ElapsedTimer({
   const text = formatElapsed(Math.max(0, end - base))
 
   return (
-    <span className={className} aria-label={`elapsed ${text}`}>
+    <span className={className} aria-label={t('time.elapsed', { time: text })}>
       {text}
     </span>
   )
