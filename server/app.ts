@@ -277,6 +277,7 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
       maxPastedImageBytes: MAX_PASTED_IMAGE_BYTES,
       showPinnedUserMessage: serverConfig.showPinnedUserMessage,
       autoRecap: serverConfig.autoRecap,
+      transcriptDetail: serverConfig.transcriptDetail,
       appToolsGit: serverConfig.appToolsGit,
       firstPartyTools: serverConfig.firstPartyTools,
       rowGap: serverConfig.rowGap,

@@ -27,6 +27,9 @@ import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
 import { useToast } from '../hooks/useToast'
 import { useExitPresence, usePresenceValue } from '../hooks/useExitPresence'
+import { TRANSCRIPT_DETAIL_MODES } from '../../shared/transcript-detail'
+import { TRANSCRIPT_DETAIL_LABEL_KEYS } from './transcript-detail-labels'
+import { Segmented } from './Segmented'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
@@ -696,6 +699,7 @@ function ServerTab({
  *  that merges a Partial — each control patches only its own key, so an edit to
  *  one field never clobbers the others. Exported for direct unit testing of the
  *  values/onPatch contract. */
+
 export function AppearanceTab({
   values,
   onPatch,
@@ -763,6 +767,19 @@ export function AppearanceTab({
             label={t('display.recapTitle')}
             checked={values.autoRecap}
             onChange={(on) => onPatch({ autoRecap: on })}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={t('global.display.transcriptDetail')}
+          hint={t('global.display.transcriptDetailHint')}
+        >
+          <Segmented
+            variant="grid"
+            ariaLabel={t('global.display.transcriptDetail')}
+            value={values.transcriptDetail}
+            options={TRANSCRIPT_DETAIL_MODES}
+            labelFor={(mode) => t(TRANSCRIPT_DETAIL_LABEL_KEYS[mode])}
+            onChange={(mode) => onPatch({ transcriptDetail: mode })}
           />
         </SettingsRow>
       </section>

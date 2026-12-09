@@ -23,6 +23,8 @@ import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { validateSessionHooksConfig, type SessionHooksConfig } from '../shared/hooks.js'
 import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { migrateLegacyGitToolsKey } from '../shared/first-party.js'
+import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
+import { isTranscriptDetailMode } from '../shared/transcript-detail.js'
 
 const log = createLogger('persistence')
 
@@ -138,6 +140,9 @@ export interface SessionMeta {
   /** Per-session override for idle auto-recap. Undefined = inherit the
    *  global config default. Persisted so the override survives reload. */
   autoRecap?: boolean
+  /** Per-session transcript detail override. Undefined = inherit the global
+   *  config default. Persisted so the override survives reload. */
+  transcriptDetail?: TranscriptDetailMode
   /** User intent: per-session CLI debug logging. undefined = inherit the
    *  global config default. Persisted so resume/fork/restart keep the intent.
    *  Spawn-time only — takes effect on the next spawn. */
@@ -315,6 +320,7 @@ function coerceMeta(raw: unknown): SessionMeta | null {
       : undefined,
     showPinnedUserMessage: typeof r.showPinnedUserMessage === 'boolean' ? r.showPinnedUserMessage : undefined,
     autoRecap: typeof r.autoRecap === 'boolean' ? r.autoRecap : undefined,
+    transcriptDetail: isTranscriptDetailMode(r.transcriptDetail) ? r.transcriptDetail : undefined,
     cliDebug: typeof r.cliDebug === 'boolean' ? r.cliDebug : undefined,
     appToolsGit: typeof r.appToolsGit === 'boolean' ? r.appToolsGit : undefined,
     firstPartyTools: (() => {

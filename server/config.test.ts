@@ -583,6 +583,30 @@ describe('config', () => {
     expect(WRITABLE_CONFIG_KEYS).toContain('rowGap')
   })
 
+  it('defaults transcriptDetail to standard', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.transcriptDetail).toBe('standard')
+  })
+
+  it('honors a transcriptDetail override from config.json', async () => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ transcriptDetail: 'detailed' }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.transcriptDetail).toBe('detailed')
+  })
+
+  it('ignores an invalid transcriptDetail value', async () => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ transcriptDetail: 'loud' }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.transcriptDetail).toBe('standard')
+  })
+
+  it('exposes transcriptDetail as a writable config key', () => {
+    expect(WRITABLE_CONFIG_KEYS).toContain('transcriptDetail')
+  })
+
   it('defaults textSpacing to spacious', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     await loadConfig(dir)

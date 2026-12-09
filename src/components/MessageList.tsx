@@ -25,7 +25,13 @@ import type { ActiveSubagent, PlanStatus, ToolResultEntry, ToolStatus, Transcrip
 import type { QuestionAnswerEntry } from '../utils/question-answers'
 import type { LoadedUserRow, PinnedMessageRow } from '../utils/outline-merge'
 import type { SdkMessage } from '../types'
-import { countCachedMessageSearchMatches, getEnterPlanToolUseIds, isHumanUserMessage } from '../session-store/normalize'
+import {
+  countCachedMessageSearchMatches,
+  extractToolUseId,
+  getBlocks,
+  getEnterPlanToolUseIds,
+  isHumanUserMessage,
+} from '../session-store/normalize'
 import { consumesSubagentRootResult } from '../session-store/sidechain-index'
 import { useOptionalSessionField, useTaskResultVersions } from '../session-store/selectors'
 import { useSubagentContext } from '../hooks/useSubagentContext'
@@ -54,8 +60,18 @@ import {
   type TranscriptRow,
 } from './message-list/transcript-rows'
 import type { ForkAnchor } from './message-list/fork-anchor'
-import { foldTurnWorkRows, type WorkRunPresentation } from './message-list/work-run'
+import {
+  foldTurnWorkRows,
+  type WorkRunMeta,
+  type WorkRunPresentation,
+  type WorkRunState,
+} from './message-list/work-run'
 import { WorkRunRow } from './message-list/WorkRunRow'
+import {
+  TranscriptPresentationProvider,
+  transcriptPresentationFor,
+} from './message-list/transcript-presentation'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { useSubagentSyntheticRows } from './message-list/useSubagentSyntheticRows'
 import { TRANSCRIPT_REVEAL_ROW_CLASS, TRANSCRIPT_ROW_CLASS, useTranscriptAnimations } from './message-list/useTranscriptAnimations'
 import { useTranscriptScroll } from './message-list/useTranscriptScroll'
@@ -99,17 +115,28 @@ export { WorkingBubble, LiveWorkingBubble } from './message-list/WorkingBubble'
  *  times per second for nothing. */
 const EMPTY_VIRT_IDX = new Map<number, number>()
 
-/** Step 2 wires the Work Run pipeline but keeps it flat until WorkRunRow
- *  exists. The pass still runs so the final row contract (nextItemTypeMap /
- *  first / last) is exercised on the real MessageList path. */
-const STEP2_WORK_RUN_PRESENTATION: WorkRunPresentation = {
+/** Production default until the detail policy is wired (step 7): the Work Run
+ *  pipeline still runs, but emits no headers. */
+const FLAT_WORK_RUN_PRESENTATION: WorkRunPresentation = {
   workRun: 'flat',
   intermediateReplies: 'visible',
   liveTailRows: 0,
+  settleHoldMs: 0,
 }
 
 const EMPTY_WORK_RUN_BY_ITEM_INDEX: ReadonlyMap<number, string> = new Map()
 const EMPTY_WORK_RUN_BY_ROW_ID: ReadonlyMap<string, string> = new Map()
+const EMPTY_WORK_RUN_METAS: readonly WorkRunMeta[] = []
+
+/** The reader's position captured before an auto-collapse removes rows. */
+interface WorkRunViewportAnchor {
+  rowId?: string
+  runId?: string
+  index: number
+  offset: number
+  scrollTop: number
+  following: boolean
+}
 
 /** Commit band for the bottom-stack height (see the hysteresis comment on the
  *  measuring effect): sub-4px wobble never re-fires the spacer re-pin. */
@@ -352,9 +379,12 @@ interface Props {
    *  window-only (pre-snapshot behavior). Lets TaskMutationView resolve
    *  subjects for updates whose create is out of the retained window. */
   tasklist?: TasklistSnapshotPayload | null
-  /** Work Run presentation. Defaults to flat until the detail policy and
-   *  WorkRunRow ship; tests pass a non-flat policy to exercise the pipeline. */
+  /** Work Run presentation override for tests/embedders. Production passes
+   *  `transcriptDetail` instead so all three consumers share one policy. */
   workRunPresentation?: WorkRunPresentation
+  /** Persisted Transcript detail mode. Undefined keeps the legacy flat Work
+   *  Run path for lists that have not been wired to the setting yet. */
+  transcriptDetail?: TranscriptDetailMode
 }
 
 /** Stable empty-Map sentinels. Using `= new Map()` in the parameter
@@ -443,7 +473,7 @@ function resolveSplitRoute(
   return null
 }
 
-export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation = STEP2_WORK_RUN_PRESENTATION }: Props) {
+export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation, transcriptDetail }: Props) {
   const virtuosoRef = useRef<VirtuosoHandle>(null)
 
   // Overlay scrollbar: hides the native bar and floats a thumb over
@@ -521,6 +551,14 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       return next
     })
   }, [])
+  // Post-completion grace: a run that just finished stays open for
+  // `settleHoldMs` so the last tool result/answer is readable. The hold is
+  // separate from the user override map — the timer must not erase an
+  // explicit choice.
+  const [heldWorkRuns, setHeldWorkRuns] = useState<ReadonlySet<string>>(() => new Set())
+  const holdTimersRef = useRef(new Map<string, number>())
+  const prevWorkRunStatesRef = useRef<ReadonlyMap<string, WorkRunState>>(new Map())
+  const pendingViewportAnchorRef = useRef<WorkRunViewportAnchor | null>(null)
   // Clear expansions when the transcript identity changes (session switch /
   // overlay retarget). Stale keys from one transcript can never match rows
   // in the next (content-keyed), but they would otherwise accumulate for
@@ -533,6 +571,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     setPrevRevealKey(transcriptRevealKey)
     if (expandedBodies.size > 0) setExpandedBodies(new Set())
     if (workRunOverrides.size > 0) setWorkRunOverrides(new Map())
+    if (heldWorkRuns.size > 0) setHeldWorkRuns(new Set())
   }
   // Live-turn text never flows through this component's render: the growing
   // draft card owns `draft.text` as a leaf (DraftTextBody), keeping
@@ -591,6 +630,32 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     }
     return set
   }, [workflowCtx]))
+
+  // A turn's result frame can arrive while a background subagent or workflow
+  // is still working. The Work Run must stay in its running/live-tail form
+  // until those records settle, otherwise the density fold hides live work.
+  const isLiveWorkRow = useCallback((row: TranscriptRow): boolean => {
+    const group = row.toolGroup
+    if (!group) return false
+    for (const message of group.members) {
+      if (message.type !== 'assistant') continue
+      for (const block of getBlocks(message)) {
+        if (block.type !== 'tool_use') continue
+        const id = extractToolUseId(block)
+        if (!id) continue
+        if (toolStatus.get(id) === 'running') return true
+        const subagent = subagentCtx?.index.get(id)
+        if (subagent && (subagent.status === 'running'
+          || subagent.status === 'background'
+          || subagent.status === 'pending')) return true
+        const workflow = workflowCtx?.index.get(id)
+        if (workflow && (workflow.status === 'running'
+          || workflow.status === 'background'
+          || workflow.status === 'pending')) return true
+      }
+    }
+    return false
+  }, [toolStatus, subagentCtx, workflowCtx])
 
   // The result-consumed predicate. TWO identities, on purpose:
   //
@@ -661,6 +726,20 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   // rows hang under; a session SWITCH resets it inside the hook (the panel is
   // memo'd and does NOT remount on swap).
   const mentionStat = useMentionStatValue(sessionId)
+
+  // One policy for Work Run / ToolGroupCard / ThinkingBody. `transcriptDetail`
+  // is the production input; `workRunPresentation` is the test/embed override
+  // (and also keeps legacy callers flat until they pass a detail mode).
+  const transcriptPresentation = useMemo(() => {
+    if (workRunPresentation !== undefined) {
+      return { ...transcriptPresentationFor('standard'), workRun: workRunPresentation }
+    }
+    if (transcriptDetail !== undefined) {
+      return transcriptPresentationFor(transcriptDetail)
+    }
+    return { ...transcriptPresentationFor('standard'), workRun: FLAT_WORK_RUN_PRESENTATION }
+  }, [transcriptDetail, workRunPresentation])
+
   const builtRows = useMemo(
     () => buildTranscriptRows({
       items,
@@ -670,8 +749,12 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       trailingItems,
       taskResultVersions,
       toolResults,
+      toolGrouping: transcriptPresentation.toolGroups.grouping,
     }),
-    [items, parentToolUseIdFilter, isResultConsumed, leadingItems, trailingItems, taskResultVersions, toolResults],
+    [
+      items, parentToolUseIdFilter, isResultConsumed, leadingItems, trailingItems,
+      taskResultVersions, toolResults, transcriptPresentation.toolGroups.grouping,
+    ],
   )
 
   // In-place draft rows (the growing card + frozen interrupted half-cards).
@@ -698,6 +781,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     nextItemTypeMap,
     workRunByItemIndex,
     workRunByRowId,
+    workRuns: workRunMetas,
   } = useMemo(() => {
     const base = builtRows
     let rows: TranscriptRow[] = base.rows
@@ -723,22 +807,30 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     // built here rather than in buildTranscriptRows. Flat mode returns the
     // input array unchanged, so the memo keeps its identity while disabled.
     const folded = foldTurnWorkRows(rows, {
-      presentation: workRunPresentation,
+      presentation: transcriptPresentation.workRun,
       workRunOverrides,
+      heldWorkRuns,
       working: working === true,
       searchActiveMsgIdx,
       isStatic,
+      isLiveWorkRow,
     })
-    // Stable empty maps: a fresh Map per flat pass would churn every consumer
-    // that reads the reveal maps as memo dependencies.
+    // Stable empty maps/arrays: a fresh object per flat pass would churn every
+    // consumer that reads these as memo/effect dependencies.
     const byItemIndex = folded.workRunByItemIndex.size === 0
       ? EMPTY_WORK_RUN_BY_ITEM_INDEX
       : folded.workRunByItemIndex
     const byRowId = folded.workRunByRowId.size === 0
       ? EMPTY_WORK_RUN_BY_ROW_ID
       : folded.workRunByRowId
+    const metas = folded.workRuns.length === 0 ? EMPTY_WORK_RUN_METAS : folded.workRuns
     if (folded.rows === base.rows && folded.workRuns.length === 0) {
-      return { ...base, workRunByItemIndex: byItemIndex, workRunByRowId: byRowId }
+      return {
+        ...base,
+        workRunByItemIndex: byItemIndex,
+        workRunByRowId: byRowId,
+        workRuns: metas,
+      }
     }
 
     const finalRows = folded.rows
@@ -756,10 +848,12 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       nextItemTypeMap,
       workRunByItemIndex: byItemIndex,
       workRunByRowId: byRowId,
+      workRuns: metas,
     }
   }, [
     builtRows, showsRootDrafts, draftKey, frozenDrafts, thinkingDraftKey, items,
-    working, searchActiveMsgIdx, isStatic, workRunPresentation, workRunOverrides,
+    working, searchActiveMsgIdx, isStatic, transcriptPresentation, workRunOverrides,
+    heldWorkRuns, isLiveWorkRow,
   ])
 
   // The easter-egg game can only open from the default empty state, so fetch
@@ -1080,6 +1174,173 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   useEffect(() => {
     pendingWorkRunSeekRef.current = null
   }, [transcriptRevealKey])
+
+  // ── Work Run completion hold + viewport anchor ──────────────────────
+  // A run that just finished keeps its members visible for a short grace so
+  // the last result is readable. When the hold expires, the row model removes
+  // those rows; capture the reader's top row first and restore it after the
+  // commit. Off-screen runs are not held (their header is not mounted).
+  const workRunAnchorContextRef = useRef({
+    rows: renderableItems,
+    byRowId: workRunByRowId,
+    scroller: restoreScroller,
+    following,
+  })
+  useLayoutEffect(() => {
+    workRunAnchorContextRef.current = {
+      rows: renderableItems,
+      byRowId: workRunByRowId,
+      scroller: restoreScroller,
+      following,
+    }
+  }, [renderableItems, workRunByRowId, restoreScroller, following])
+
+  const captureWorkRunAnchor = useCallback((): WorkRunViewportAnchor => {
+    const ctx = workRunAnchorContextRef.current
+    const index = topVisibleIdxRef.current
+    const scroller = ctx.scroller
+    if (!scroller) return { index, offset: 0, scrollTop: 0, following: ctx.following }
+    const scrollTop = scroller.scrollTop
+    if (ctx.following) return { index, offset: 0, scrollTop, following: true }
+    const row = ctx.rows[index]
+    if (!row) return { index, offset: 0, scrollTop, following: false }
+    const el = Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]'))
+      .find((node) => node.getAttribute('data-message-id') === row.id)
+    const offset = el
+      ? el.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      : 0
+    return {
+      rowId: row.id,
+      runId: ctx.byRowId.get(row.id),
+      index,
+      offset,
+      scrollTop,
+      following: false,
+    }
+  }, [])
+
+  useEffect(() => {
+    const anchor = pendingViewportAnchorRef.current
+    if (!anchor) return
+    pendingViewportAnchorRef.current = null
+    if (anchor.following) {
+      jumpToBottom()
+      return
+    }
+    if (renderableItems.length === 0) return
+    let index = anchor.rowId
+      ? renderableItems.findIndex((row) => row.id === anchor.rowId)
+      : -1
+    const exact = index >= 0
+    if (index < 0 && anchor.runId) {
+      index = renderableItems.findIndex((row) => row.id === anchor.runId)
+    }
+    if (index < 0) {
+      index = Math.min(Math.max(0, anchor.index), renderableItems.length - 1)
+    }
+    // Exact row: keep its relative offset. Header fallback / index fallback:
+    // align its top (the original offset no longer describes it).
+    restoreScrollToIndex(index, exact ? anchor.offset : 0, anchor.scrollTop)
+  }, [renderableItems, jumpToBottom, restoreScrollToIndex])
+
+  const workRunHoldMs = Math.max(0, transcriptPresentation.workRun.settleHoldMs ?? 0)
+  useLayoutEffect(() => {
+    const nextStates = new Map<string, WorkRunState>()
+    for (const run of workRunMetas) {
+      nextStates.set(run.id, run.state)
+      const previous = prevWorkRunStatesRef.current.get(run.id)
+      const timer = holdTimersRef.current.get(run.id)
+      const override = workRunOverrides.get(run.id)
+      const holdEligible = transcriptPresentation.workRun.workRun === 'auto' && workRunHoldMs > 0
+      const blocked = run.state === 'running' || override !== undefined || !holdEligible
+      if (blocked) {
+        if (timer !== undefined) {
+          window.clearTimeout(timer)
+          holdTimersRef.current.delete(run.id)
+        }
+        continue
+      }
+      // A timer already running belongs to an earlier completion; re-running
+      // this effect (streaming, held-state commit) must not restart or cancel
+      // it. Only the running→completed edge starts a hold.
+      if (timer !== undefined) continue
+      if (previous !== 'running') continue
+
+      const mounted = restoreScroller
+        ? Array.from(restoreScroller.querySelectorAll('[data-work-run-id]'))
+          .some((node) => node.getAttribute('data-work-run-id') === run.id)
+        : false
+      // Off-screen completed runs fold immediately; holding them would only
+      // grow the data array for nobody.
+      if (!mounted) continue
+
+      // The hold must be committed before paint; the completion render
+      // otherwise collapses the run for one frame. Idempotent and gated by
+      // the timer.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- see above
+      setHeldWorkRuns((prevHeld) => {
+        if (prevHeld.has(run.id)) return prevHeld
+        const next = new Set(prevHeld)
+        next.add(run.id)
+        return next
+      })
+      const timerId = window.setTimeout(() => {
+        holdTimersRef.current.delete(run.id)
+        pendingViewportAnchorRef.current = captureWorkRunAnchor()
+        setHeldWorkRuns((prevHeld) => {
+          if (!prevHeld.has(run.id)) return prevHeld
+          const next = new Set(prevHeld)
+          next.delete(run.id)
+          return next
+        })
+      }, workRunHoldMs)
+      holdTimersRef.current.set(run.id, timerId)
+    }
+
+    // Removed runs, and runs the reader explicitly overrode, release their
+    // timer/hold immediately.
+    for (const [id, timer] of holdTimersRef.current) {
+      if (!nextStates.has(id) || workRunOverrides.has(id)) {
+        window.clearTimeout(timer)
+        holdTimersRef.current.delete(id)
+      }
+    }
+    const holdAllowed = transcriptPresentation.workRun.workRun === 'auto' && workRunHoldMs > 0
+    // Stale-hold cleanup is not paint-critical; deferring it avoids a second
+    // synchronous state write in this layout effect.
+    queueMicrotask(() => {
+      setHeldWorkRuns((prevHeld) => {
+        let changed = false
+        const next = new Set<string>()
+        for (const id of prevHeld) {
+          const state = nextStates.get(id)
+          if (holdAllowed && state !== undefined && state !== 'running'
+            && !workRunOverrides.has(id)) next.add(id)
+          else changed = true
+        }
+        return changed ? next : prevHeld
+      })
+    })
+    prevWorkRunStatesRef.current = nextStates
+  }, [
+    workRunMetas, workRunOverrides, transcriptPresentation, workRunHoldMs,
+    restoreScroller, captureWorkRunAnchor,
+  ])
+
+  // Timers and captured anchors belong to one transcript; a session switch
+  // must not let them fire into the next one.
+  useEffect(() => {
+    for (const timer of holdTimersRef.current.values()) window.clearTimeout(timer)
+    holdTimersRef.current.clear()
+    prevWorkRunStatesRef.current = new Map()
+    pendingViewportAnchorRef.current = null
+    // heldWorkRuns is reset in the render-phase transcriptRevealKey block;
+    // this effect only owns the timers/refs that cannot be touched in render.
+  }, [transcriptRevealKey])
+  useEffect(() => () => {
+    for (const timer of holdTimersRef.current.values()) window.clearTimeout(timer)
+    holdTimersRef.current.clear()
+  }, [])
 
   // App owns scroll-memory snapshots; this transcript owns every write. A
   // restore request becomes a distinct lifecycle owner and never changes the
@@ -1984,6 +2245,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   const defaultEmptyState = <ChatEmptyState onUnlockEasterEgg={openEasterEgg} env={emptyStateExtra} />
 
   return (
+    <TranscriptPresentationProvider value={transcriptPresentation}>
     <SessionCwdProvider value={cwd}>
     <ResourceLinkProvider sessionId={sessionId} baseDir={cwd}>
     <BackgroundToolProvider value={onBackgroundTool}>
@@ -2148,5 +2410,6 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     </BackgroundToolProvider>
     </ResourceLinkProvider>
     </SessionCwdProvider>
+    </TranscriptPresentationProvider>
   )
 })

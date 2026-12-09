@@ -604,6 +604,7 @@ export const Chat = memo(function Chat({
   const sessionPrefs = resolveSessionPrefs(session, globalPrefs)
   const effectiveShowPinned = sessionPrefs.showPinnedUserMessage
   const effectiveAutoRecap = sessionPrefs.autoRecap
+  const effectiveTranscriptDetail = sessionPrefs.transcriptDetail
   // Pinned "current question" header — the user message of the turn in view,
   // shown when it has scrolled above the viewport. The pinned value lives in a
   // per-panel store, NOT Chat state: a scroll that crosses a user-message
@@ -2567,6 +2568,7 @@ export const Chat = memo(function Chat({
         <TurnNavProvider value={turnNavValue}>
         <SessionMessageList
           sessionId={session.id}
+          transcriptDetail={effectiveTranscriptDetail}
           loadingOlder={paging.loadingOlder}
           loadOlder={paging.loadOlder}
           working={turnActive}

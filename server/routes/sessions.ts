@@ -8,6 +8,8 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { Options, PermissionMode, Settings } from '../../shared/sdk-shapes/index.js'
 import { SessionManager, cwdMissing, workingDirMissingMsg } from '../session-manager.js'
 import { safeJson, safeJsonOptional } from './index.js'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail.js'
+import { TRANSCRIPT_DETAIL_MODES, isTranscriptDetailMode } from '../../shared/transcript-detail.js'
 import type { MpStore } from '../mp-store.js'
 import { agentUnusableReason, normalizeAgentName, type AgentDefinitionStore } from '../agent-definition-store.js'
 import { isAcceptedPermissionMode, permissionModeList } from '../permission-modes.js'
@@ -125,7 +127,7 @@ const CREATE_BODY_FIELDS = new Set([
   'tools', 'allowedTools', 'disallowedTools', 'toolAliases', 'toolConfig',
   'includePartialMessages', 'includeHookEvents', 'settings', 'memory',
   'cliDebug', 'firstPartyTools',
-  'showPinnedUserMessage', 'autoRecap',
+  'showPinnedUserMessage', 'autoRecap', 'transcriptDetail',
   'mcpServers', 'enabledMcpServers', 'enabledPlugins',
   'isolateWorktree',
 ])
@@ -306,6 +308,9 @@ function narrowCreateBody(body: Record<string, unknown>): { ok: true; value: Rec
     if (v !== undefined && typeof v !== 'boolean') {
       return { ok: false, error: `${name} must be a boolean` }
     }
+  }
+  if (rest.transcriptDetail !== undefined && !isTranscriptDetailMode(rest.transcriptDetail)) {
+    return { ok: false, error: `transcriptDetail must be one of ${TRANSCRIPT_DETAIL_MODES.join(', ')}` }
   }
   return { ok: true, value: rest, dropped }
 }
@@ -1230,10 +1235,12 @@ export function buildSessionRouter(
     const body = await safeJson<{
       showPinnedUserMessage?: boolean | null
       autoRecap?: boolean | null
+      transcriptDetail?: string | null
     }>(c.req)
     const partial: {
       showPinnedUserMessage?: boolean | undefined
       autoRecap?: boolean | undefined
+      transcriptDetail?: TranscriptDetailMode | undefined
     } = {}
     if (body && Object.prototype.hasOwnProperty.call(body, 'showPinnedUserMessage')) {
       const v = body.showPinnedUserMessage
@@ -1248,6 +1255,13 @@ export function buildSessionRouter(
         return c.json({ error: 'autoRecap must be a boolean or null' }, 400)
       }
       partial.autoRecap = v ?? undefined
+    }
+    if (body && Object.prototype.hasOwnProperty.call(body, 'transcriptDetail')) {
+      const v = body.transcriptDetail
+      if (v !== null && !isTranscriptDetailMode(v)) {
+        return c.json({ error: `transcriptDetail must be one of ${TRANSCRIPT_DETAIL_MODES.join(', ')} or null` }, 400)
+      }
+      partial.transcriptDetail = v ?? undefined
     }
     const info = await sm.setPrefs(c.req.param('id'), partial)
     return c.json({ session: info })

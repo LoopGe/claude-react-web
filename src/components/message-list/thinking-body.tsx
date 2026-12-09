@@ -24,6 +24,7 @@ import { useStickToBottom, syncScrollState } from '../../hooks/useStickToBottom'
 import { DraftBlocks } from './draft-body'
 import { thinkingPreviewText } from './thinking-preview'
 import { useT } from '../../i18n/useT'
+import { useTranscriptPresentation } from './transcript-presentation'
 
 /** The three modes the body renders in. Frozen precedence (below) is real
  *  behavior, not just a prop-shape rule: a frozen row stays in the transcript
@@ -51,26 +52,17 @@ export const ThinkingBody = memo(function ThinkingBody(props: ThinkingBodyProps)
   const done = !live || (thinkingDraft?.done ?? false)
   const streaming = live && !done
 
-  const [userOpened, setUserOpened] = useState(false)
+  const presentation = useTranscriptPresentation()
+  const thinkingPolicy = presentation.thinking
+  // Tri-state: null follows the mode, true/false pins the reader's choice.
+  // A settled run under Detailed starts open but can still be closed.
+  const [userOpen, setUserOpen] = useState<boolean | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   useStickToBottom(scrollRef, text, streaming)
-  // A settled/frozen block the user expands starts at the TOP: the streamed
-  // viewport was parked on the tail, and the fold hand-off deliberately keeps
-  // that viewport (no mid-fold content jump), so the reset belongs on open.
-  // `userOpened` can only flip true once the block is past streaming.
-  useLayoutEffect(() => {
-    if (!userOpened) return
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollTop = 0
-    syncScrollState(el)
-  }, [userOpened])
-
   // Live streaming forces open (a summary click is swallowed by the controlled
   // value); the hand-off into settled mode flips this true→false and the same
-  // AnimatedDetails instance animates the fold. Settled/frozen blocks are
-  // collapsed until the user opens them.
-  const open = live ? (!done || userOpened) : userOpened
+  // AnimatedDetails instance animates the fold.
+  const open = live ? (!done || userOpen === true) : (userOpen ?? thinkingPolicy.settled === 'open')
   // Compile the markdown body only when it can be seen: a settled/frozen row
   // mounts collapsed (the body is hidden), so eager compilation would make
   // history load pay a markdown parse per thinking row. `bodyShown` latches
@@ -81,9 +73,19 @@ export const ThinkingBody = memo(function ThinkingBody(props: ThinkingBodyProps)
     if ((streaming || open) && !bodyShown) setBodyShown(true)
   }, [streaming, open, bodyShown])
   const showBody = streaming || open || bodyShown
+  // A settled/frozen block the user expands starts at the TOP: the streamed
+  // viewport was parked on the tail, and the fold hand-off deliberately keeps
+  // that viewport (no mid-fold content jump), so the reset belongs on open.
+  useLayoutEffect(() => {
+    if (live || !open) return
+    const el = scrollRef.current
+    if (!el) return
+    el.scrollTop = 0
+    syncScrollState(el)
+  }, [live, open, bodyShown])
   // The summary hides the preview while open; computing it only when it is
   // displayed keeps the 80ms stream off a whole-accumulator regex.
-  const preview = open ? '' : thinkingPreviewText(text)
+  const preview = open || !thinkingPolicy.preview ? '' : thinkingPreviewText(text)
   const t = useT('transcript')
   return (
     <AnimatedDetails
@@ -102,7 +104,7 @@ export const ThinkingBody = memo(function ThinkingBody(props: ThinkingBodyProps)
         </>
       )}
       open={open}
-      onOpenChange={setUserOpened}
+      onOpenChange={setUserOpen}
     >
       <div className="thinking-body" ref={scrollRef} data-text-interaction-source="">
         {showBody && <DraftBlocks text={text} animate={streaming} cursor={false} />}

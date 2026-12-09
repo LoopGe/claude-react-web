@@ -48,6 +48,12 @@ export const WorkRunRow = memo(function WorkRunRow({
     if (summary.subagents > 0) {
       all.push(t.plural('workRun.subagents', summary.subagents, { count: summary.subagents }))
     }
+    // Generic/MCP calls are real work even when they match no category.
+    const categorized = summary.commands + summary.reads + summary.edits + summary.subagents
+    const otherTools = Math.max(0, summary.toolCalls - categorized)
+    if (otherTools > 0) {
+      all.push(t.plural('workRun.toolCalls', otherTools, { count: otherTools }))
+    }
     if (summary.thoughts > 0) {
       all.push(t.plural('workRun.thoughts', summary.thoughts, { count: summary.thoughts }))
     }
@@ -56,11 +62,6 @@ export const WorkRunRow = memo(function WorkRunRow({
     }
     if (summary.replies > 0) {
       all.push(t.plural('workRun.replies', summary.replies, { count: summary.replies }))
-    }
-    // No category counts (e.g. only generic/MCP calls): fall back to the
-    // total so the header still says something quantitative.
-    if (all.length === 0 && summary.toolCalls > 0) {
-      all.push(t.plural('workRun.toolCalls', summary.toolCalls, { count: summary.toolCalls }))
     }
     return {
       parts: all.slice(0, SUMMARY_PART_CAP),
@@ -84,8 +85,6 @@ export const WorkRunRow = memo(function WorkRunRow({
     <span className="work-run-duration">{formatElapsed(summary.durationMs)}</span>
   ) : null
 
-  const ariaLabel = counts === '' ? title : `${title} ${t('workRun.separator')} ${counts}`
-
   return (
     <div
       className="work-run-card"
@@ -99,7 +98,6 @@ export const WorkRunRow = memo(function WorkRunRow({
         className="work-run-toggle"
         data-testid="work-run-toggle"
         aria-expanded={workRun.open}
-        aria-label={ariaLabel}
         onClick={() => onToggle(!workRun.open)}
       >
         <span className="work-run-chevron" aria-hidden>

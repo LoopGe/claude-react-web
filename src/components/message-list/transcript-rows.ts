@@ -57,7 +57,7 @@ import { extractToolUseId, getBlocks, userMessageHasToolResult } from '../../ses
 import { extractMessagePlainText } from '../../search'
 import { isToolRun, splitMixedAssistantMessage } from './message-split'
 import { QUESTION_TOOL_NAME } from '../../utils/question-answers'
-import { MARKER_TOOL_NAMES, PLAN_PROPOSAL_TOOL_NAMES } from '../../constants/toolNames'
+import { MARKER_TOOL_NAMES, PLAN_PROPOSAL_TOOL_NAMES, REPORT_FINDINGS_TOOL_NAME } from '../../constants/toolNames'
 import { parseMonitorEventBatch, parseMonitorTaskId, parseUnroutableCompletion } from '../../../shared/user-frames'
 import { toolResultTextRuns } from '../../../shared/tool-result-text'
 import { taskResultVersionForText } from '../../../shared/tasks'
@@ -297,6 +297,9 @@ export interface BuildTranscriptRowsInput {
    *  that launched the watch. Omit it (static transcripts) and attribution
    *  falls back to adjacency. */
   toolResults?: ReadonlyMap<string, ToolResultEntry>
+  /** 'flat' keeps every tool-only assistant row separate (Verbose mode);
+   *  'grouped' (default) folds consecutive runs into ToolGroupCard rows. */
+  toolGrouping?: 'grouped' | 'flat'
 }
 
 export interface TranscriptRowsResult {
@@ -492,6 +495,7 @@ export function isToolGroupEligible(row: TranscriptRow): boolean {
     if (b == null) return false
     if (b.type === 'tool_use') {
       if (b.name === QUESTION_TOOL_NAME) return false
+      if (b.name === REPORT_FINDINGS_TOOL_NAME) return false
       if (b.name != null && PLAN_PROPOSAL_TOOL_NAMES.has(b.name)) return false
       if (b.name != null && MARKER_TOOL_NAMES.has(b.name)) return false
       hasToolUse = true
@@ -689,6 +693,7 @@ export function buildTranscriptRows({
   trailingItems,
   taskResultVersions,
   toolResults,
+  toolGrouping = 'grouped',
 }: BuildTranscriptRowsInput): TranscriptRowsResult {
   const out: TranscriptRow[] = []
 
@@ -743,7 +748,7 @@ export function buildTranscriptRows({
 
   // Fold tool-only assistant runs. Must run before nextItemTypeMap so the
   // map keys on the surviving (group) ids.
-  const folded = foldToolGroupRows(out, toolResults)
+  const folded = toolGrouping === 'flat' ? out : foldToolGroupRows(out, toolResults)
 
   const nextItemTypeMap = new Map<string, string>()
   for (let i = 0; i < folded.length - 1; i++) {

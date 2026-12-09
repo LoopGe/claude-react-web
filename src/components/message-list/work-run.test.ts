@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SdkMessage } from '../../types'
 import type { TranscriptItem } from '../../session-store/types'
-import { buildTranscriptRows, type TranscriptRow } from './transcript-rows'
+import { advanceRowAnchor, buildTranscriptRows, initialRowAnchor, type TranscriptRow } from './transcript-rows'
 import {
   foldTurnWorkRows,
   hasAssistantText,
@@ -71,6 +71,18 @@ function question(id: string): TranscriptItem {
     message: {
       role: 'assistant',
       content: [{ type: 'tool_use', id: `${id}-tu`, name: 'AskUserQuestion', input: { questions: [] } }],
+    },
+  } as unknown as SdkMessage, '')
+}
+
+function namedTool(id: string, name: string): TranscriptItem {
+  return item(id, {
+    type: 'assistant',
+    uuid: id,
+    parent_tool_use_id: null,
+    message: {
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: `${id}-tu`, name, input: {} }],
     },
   } as unknown as SdkMessage, '')
 }
@@ -524,6 +536,27 @@ describe('work-run classification', () => {
     expect(isAlwaysVisibleRow(monitorRow)).toBe(false)
     expect(isProcessRow(monitorRow, visibleStandard)).toBe(true)
   })
+
+  it('keeps plan, marker and findings cards out of the work run', () => {
+    for (const name of ['SubmitPlan', 'EnterWorktree', 'ReportFindings']) {
+      const [row] = rows([namedTool(`t-${name}`, name)])
+      expect(isAlwaysVisibleRow(row!)).toBe(true)
+      expect(isProcessRow(row!, foldCompact)).toBe(false)
+    }
+  })
+
+  it('keeps an API error message visible even without msg.error', () => {
+    const [row] = rows([
+      item('api-err', {
+        type: 'assistant',
+        uuid: 'api-err',
+        isApiErrorMessage: true,
+        parent_tool_use_id: null,
+        message: { role: 'assistant', content: [{ type: 'text', text: 'upstream error' }] },
+      } as unknown as SdkMessage, 'upstream error'),
+    ])
+    expect(isAlwaysVisibleRow(row!)).toBe(true)
+  })
 })
 
 describe('foldTurnWorkRows: index maps', () => {
@@ -557,5 +590,129 @@ describe('foldTurnWorkRows: index maps', () => {
     expect(headers[0]!.itemIndex).toBeLessThan(0)
     expect(headers[1]!.itemIndex).toBeLessThan(0)
     expect(headers[0]!.itemIndex).not.toBe(headers[1]!.itemIndex)
+  })
+})
+
+describe('foldTurnWorkRows: loadOlder anchor', () => {
+  const foldedFor = (items: TranscriptItem[]) => foldTurnWorkRows(rows(items), {
+    presentation: visibleStandard,
+    workRunOverrides: new Map(),
+    working: false,
+  })
+
+  const turn = (prefix: string): TranscriptItem[] => [
+    user(`${prefix}-u`, 'do the work'),
+    thinking(`${prefix}-t`),
+    toolOnly(`${prefix}-r1`, 'Read'),
+    toolOnly(`${prefix}-r2`, 'Read'),
+    assistant(`${prefix}-f`, 'final answer'),
+    result(`${prefix}-res`),
+  ]
+
+  it('shifts firstItemIndex by newly rendered front rows, not by the seq delta', () => {
+    const before = foldedFor(turn('t'))
+    expect(ids(before.rows)).toEqual(['t-u', 'work:t-u:start', 't-f', 't-res'])
+    const first = advanceRowAnchor(initialRowAnchor(), before.rows, 100)
+    expect(first.index).toBe(100)
+
+    const after = foldedFor([...turn('o'), ...turn('t')])
+    expect(ids(after.rows)).toEqual([
+      'o-u', 'work:o-u:start', 'o-f', 'o-res',
+      't-u', 'work:t-u:start', 't-f', 't-res',
+    ])
+
+    // The older page also moves the store's oldestSeq (100 -> 50). The
+    // anchor must follow the ROW delta (4), never the seq delta (50).
+    const next = advanceRowAnchor(first, after.rows, 50)
+    expect(next.index).toBe(96)
+    expect(next.frontShift).toBe(4)
+  })
+
+  it('does not re-anchor when a prepended page re-keys the head run', () => {
+    // The head user is paged out, so the run id falls back to the first
+    // process row. Loading the head user re-keys it to work:u1:start while
+    // the visible row count ahead of the surviving tail stays the same —
+    // a head replacement, not a rebuild.
+    const partial = (): TranscriptItem[] => [
+      thinking('t1'),
+      toolOnly('r1', 'Read'),
+      toolOnly('r2', 'Read'),
+      thinking('t2'),
+      assistant('f1', 'final answer'),
+      result('res1'),
+    ]
+    const before = foldedFor(partial())
+    expect(ids(before.rows)).toEqual(['t1', 'work:t1:start', 'f1', 'res1'])
+    const first = advanceRowAnchor(initialRowAnchor(), before.rows)
+
+    const after = foldedFor([user('u1', 'do the work'), ...partial()])
+    expect(ids(after.rows)).toEqual(['u1', 'work:u1:start', 'f1', 'res1'])
+
+    const next = advanceRowAnchor(first, after.rows)
+    expect(next.index).toBe(first.index)
+    expect(next.frontShift).toBe(0)
+  })
+
+  it('keeps the anchor contract when compact folds intermediate replies too', () => {
+    const turnWithReply = (prefix: string): TranscriptItem[] => [
+      user(`${prefix}-u`, 'do the work'),
+      thinking(`${prefix}-t`),
+      toolOnly(`${prefix}-r1`, 'Read'),
+      assistant(`${prefix}-m`, 'intermediate narration'),
+      toolOnly(`${prefix}-r2`, 'Read'),
+      assistant(`${prefix}-f`, 'final answer'),
+      result(`${prefix}-res`),
+    ]
+    const foldCompactFor = (items: TranscriptItem[]) => foldTurnWorkRows(rows(items), {
+      presentation: foldCompact,
+      workRunOverrides: new Map(),
+      working: false,
+    })
+
+    const before = foldCompactFor(turnWithReply('t'))
+    expect(ids(before.rows)).toEqual(['t-u', 'work:t-u:start', 't-f', 't-res'])
+    const first = advanceRowAnchor(initialRowAnchor(), before.rows, 100)
+
+    const after = foldCompactFor([...turnWithReply('o'), ...turnWithReply('t')])
+    const next = advanceRowAnchor(first, after.rows, 50)
+    expect(next.index).toBe(96)
+    expect(next.frontShift).toBe(4)
+  })
+})
+
+describe('foldTurnWorkRows: compact intermediate replies', () => {
+  it('folds earlier prose but keeps the latest prose while running', () => {
+    const folded = foldTurnWorkRows(rows([
+      user('u1', 'do the work'),
+      assistant('m1', 'first narration'),
+      thinking('t1'),
+      toolOnly('r1', 'Read'),
+      thinking('t2'),
+      assistant('m2', 'latest narration'),
+    ]), {
+      presentation: { ...foldCompact, liveTailRows: 0 },
+      workRunOverrides: new Map(),
+      working: true,
+    })
+
+    expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'm2'])
+    expect(folded.rows[1]!.workRun?.summary).toMatchObject({ rows: 4, replies: 1 })
+    expect(folded.rows[1]!.workRun?.state).toBe('running')
+  })
+  it('keeps the last prose visible when a tool call follows the answer', () => {
+    const folded = foldTurnWorkRows(rows([
+      user('u1', 'do the work'),
+      thinking('t1'),
+      toolOnly('r1', 'Read'),
+      assistant('f1', 'final answer'),
+      toolOnly('b1', 'Bash'),
+      result('res1'),
+    ]), {
+      presentation: foldCompact,
+      workRunOverrides: new Map(),
+      working: false,
+    })
+
+    expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'f1', 'b1', 'res1'])
   })
 })

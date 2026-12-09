@@ -22,6 +22,9 @@ import {
   presetForMode,
 } from '../../shared/permission-modes'
 import type { GlobalPrefs } from '../types/config'
+import { TRANSCRIPT_DETAIL_MODES, type TranscriptDetailMode } from '../../shared/transcript-detail'
+import { TRANSCRIPT_DETAIL_LABEL_KEYS } from './transcript-detail-labels'
+import { Segmented } from './Segmented'
 import { resolveSessionPrefs } from '../types/config'
 import { skillScopePrecedence, type SkillRecord } from '../../shared/skills'
 import type { FirstPartyToolStatus } from '../../shared/first-party'
@@ -109,6 +112,7 @@ interface Props {
 }
 
 // --- SettingsPanel component -------------------------------------------------
+
 
 export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs, onClose, onSessionUpdate, commands = [], agents = [], contextUsage, tabRequest, onPluginsReloaded, onSkillsReloaded }: Props) {
   const modelOptions = useModelOptions(session.id, true, session.profileId)
@@ -206,6 +210,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // own tab (General controls, Context usage, Plugins, MCP servers).
   const [tab, setTab] = useState<SettingsTab>('general')
   const t = useT('settingsPanel')
+  const tSettings = useT('settings')
   const tRuntime = useT('runtime')
   // Two-level nav (see SettingsTabNav). Built here so the group/label copy
   // comes from the dictionary; `useT` hands back the same function until the
@@ -259,6 +264,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   const sessionPrefs = resolveSessionPrefs(session, globalPrefs)
   const effShowPinned = sessionPrefs.showPinnedUserMessage
   const effAutoRecap = sessionPrefs.autoRecap
+  const effTranscriptDetail = sessionPrefs.transcriptDetail
   /** POST a per-session pref override. A boolean pins it; `null` clears the
    *  override so the session re-inherits the global default. No success toast
    *  — checkbox toggles are too frequent to toast on every change; only
@@ -269,6 +275,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     partial: {
       showPinnedUserMessage?: boolean | null
       autoRecap?: boolean | null
+      transcriptDetail?: TranscriptDetailMode | null
     },
   ) => {
     try {
@@ -1370,6 +1377,34 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             checked={effAutoRecap}
             disabled={busy || session.terminated}
             onChange={(next) => void changePref({ autoRecap: next })}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={t('panel.display.transcriptDetail')}
+          hint={<> {t('panel.display.transcriptDetailHint')}{' '}
+            {session.transcriptDetail === undefined
+              ? t('panel.display.inheritingGlobal', {
+                state: tSettings(TRANSCRIPT_DETAIL_LABEL_KEYS[effTranscriptDetail]),
+              })
+              : t('panel.display.override')}
+            {session.transcriptDetail !== undefined && (
+              <button
+                type="button"
+                className="settings-reset-link"
+                disabled={busy || session.terminated}
+                onClick={() => void changePref({ transcriptDetail: null })}
+              >
+                {t('panel.display.resetInherit')}
+              </button>
+            )}</>}
+        >
+          <Segmented
+            variant="grid"
+            ariaLabel={t('panel.display.transcriptDetail')}
+            value={effTranscriptDetail}
+            options={TRANSCRIPT_DETAIL_MODES}
+            labelFor={(mode) => tSettings(TRANSCRIPT_DETAIL_LABEL_KEYS[mode])}
+            onChange={(mode) => void changePref({ transcriptDetail: mode })}
           />
         </SettingsRow>
       </section>

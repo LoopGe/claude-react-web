@@ -8,6 +8,7 @@
 // point: prevents the two `SessionInfo` declarations from drifting.
 
 import type { SessionSkillOverride } from './skills.js'
+import type { TranscriptDetailMode } from './transcript-detail.js'
 import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from './first-party.js'
 
 /** Coarse-grained session lifecycle. The server is the single source of
@@ -414,6 +415,10 @@ export interface SessionInfoBase<PM = string> {
    *  that value. Manual recap (Alt+R) is never gated by this. Persisted
    *  so it survives resume / fork / reload. */
   autoRecap?: boolean
+  /** Per-session transcript detail override. Undefined = inherit the global
+   *  default (config.transcriptDetail). Persisted so it survives resume /
+   *  fork / reload. */
+  transcriptDetail?: TranscriptDetailMode
   /** Per-session override for the first-party `git-tools` git MCP server.
    *  Undefined = inherit the global default (config.appToolsGit); a boolean
    *  pins this session to that value. Persisted so it survives resume /

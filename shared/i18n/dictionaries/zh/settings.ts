@@ -297,6 +297,14 @@ export const zh = {
   'global.display.title': '显示默认值',
   'global.display.desc':
     '适用于每个会话的默认值。置顶标题与摘要两行可按会话覆盖（会话设置 → 外观）；流式预览仅是全局个人偏好。转录间距、消息文字密度、字号与动画速度现已移到顶栏的主题菜单。',
+  'global.display.transcriptDetail': '转录详情',
+  'global.display.transcriptDetailHint':
+    '精简：完成后立即折叠工作过程与中间回复；标准：短暂保持后折叠；详细：完成后默认展开；经典：保留引入工作段之前的布局（工具组仍折叠，不生成工作段）；全部展开：不生成工作段，工具行平铺。每个会话可在自己的设置 → 外观中覆盖。',
+  'transcriptDetail.compact': '精简',
+  'transcriptDetail.standard': '标准',
+  'transcriptDetail.detailed': '详细',
+  'transcriptDetail.classic': '经典',
+  'transcriptDetail.verbose': '全部展开',
 
   'appearance.theme': '主题',
   'appearance.themeHint': '主题——皮肤、模式、显示与强调色',

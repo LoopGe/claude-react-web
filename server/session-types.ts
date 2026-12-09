@@ -16,6 +16,7 @@ import type { ProviderSessionHandle } from './providers/types.js'
 import type { FileCopy } from './snapshot/capture.js'
 import type { HookRunRecord, HookRuntimeEvent, SessionHooksConfig } from '../shared/hooks.js'
 import type { SessionSkillOverride } from '../shared/skills.js'
+import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
 import type { SessionToolProfile } from '../shared/tool-profile.js'
 import type { PromptUuidEntry } from './prompt-uuid-store.js'
 import type { ElicitationDecision, ElicitationRequestUi } from '../shared/elicitation.js'
@@ -794,6 +795,9 @@ export interface Session {
    *  global config default; a boolean pins it. Persisted via SessionMeta
    *  and mirrored into SessionInfo. Pure UI pref — no SDK call. */
   autoRecap?: boolean
+  /** Per-session transcript detail override. Undefined = inherit the global
+   *  config default. Persisted via SessionMeta and mirrored into SessionInfo. */
+  transcriptDetail?: TranscriptDetailMode
   /** User intent: per-session CLI debug logging. undefined = inherit the
    *  global config default. Persisted so resume/fork/restart keep the intent. */
   cliDebug?: boolean

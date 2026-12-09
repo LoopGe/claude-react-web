@@ -7,6 +7,7 @@ import { thinkingPreviewText } from './thinking-preview'
 import { BlockView } from './blocks'
 import { getSessionStore } from '../../session-store/selectors'
 import { sessionStoreRegistry } from '../../session-store/registry'
+import { TranscriptPresentationProvider, transcriptPresentationFor } from './transcript-presentation'
 
 const SID = 'thinking-body'
 
@@ -72,6 +73,25 @@ describe('ThinkingBody', () => {
     expect(streamBody?.textContent).toBe('ponder')
     act(() => { dispatchThinking(' more') })
     expect(container.querySelector('.thinking-body .md')?.textContent).toBe('ponder more')
+  })
+
+  it('opens settled reasoning under Detailed', () => {
+    const { container } = render(
+      <TranscriptPresentationProvider value={transcriptPresentationFor('detailed')}>
+        <ThinkingBody text={'settled reasoning'} />
+      </TranscriptPresentationProvider>,
+    )
+    expect(container.querySelector('details')?.getAttribute('data-state')).toBe('open')
+  })
+
+  it('hides the preview under Compact', () => {
+    const { container } = render(
+      <TranscriptPresentationProvider value={transcriptPresentationFor('compact')}>
+        <ThinkingBody text={'preview should stay hidden'} />
+      </TranscriptPresentationProvider>,
+    )
+    expect(container.querySelector('details')?.getAttribute('data-state')).toBe('closed')
+    expect(container.textContent).not.toContain('preview should stay hidden')
   })
 
   it('renders reasoning as markdown, not a raw pre', () => {
@@ -144,7 +164,13 @@ describe('ThinkingBody', () => {
     // closed shells — open both before comparing.
     fireEvent.click(leaf.container.querySelector('summary')!)
     fireEvent.click(settled.container.querySelector('summary')!)
-    expect(leaf.container.innerHTML).toBe(settled.container.innerHTML)
+    // Scroll bookkeeping attributes belong to the body's own viewport, not to
+    // the component hand-off identity. They can differ by one reset frame now
+    // that a settled block may already be open under the detail policy.
+    const handoffHtml = (container: HTMLElement) => container.innerHTML
+      .replace(/ data-scrolled="[^"]*"/g, '')
+      .replace(/ data-at-bottom="[^"]*"/g, '')
+    expect(handoffHtml(leaf.container)).toBe(handoffHtml(settled.container))
   })
 
   it('frozenText takes precedence over a sessionId and stays inert while a live draft churns', async () => {

@@ -2,6 +2,8 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { useState } from 'react'
 import { render, cleanup, fireEvent, act } from '@testing-library/react'
 import { ToolGroupCard } from './ToolGroupCard'
+import { TranscriptPresentationProvider, transcriptPresentationFor } from './transcript-presentation'
+import type { TranscriptPresentation } from './transcript-presentation'
 import { ToolStatusProvider, ToolResultProvider } from '../../hooks/usePlanStatus'
 import { BackgroundToolProvider } from '../../hooks/useBackgroundTool'
 import { clearResizeObserverStub, fireResize, stubResizeObserver } from '../../test/resize-observer-stub'
@@ -61,6 +63,7 @@ function renderGroup({
   closed,
   subagentStatuses,
   toolResults,
+  presentation,
 }: {
   members: SdkMessage[]
   toolStatus: Map<string, ToolStatus>
@@ -71,8 +74,10 @@ function renderGroup({
   working?: boolean
   closed?: boolean
   subagentStatuses?: ReadonlyMap<string, ActiveSubagent>
+  presentation?: TranscriptPresentation
 }) {
   return render(
+    <TranscriptPresentationProvider value={presentation ?? transcriptPresentationFor('standard')}>
     <ToolStatusProvider value={toolStatus}>
       <ToolResultProvider value={toolResults ?? new Map()}>
         <BackgroundToolProvider value={undefined}>
@@ -88,7 +93,8 @@ function renderGroup({
           />
         </BackgroundToolProvider>
       </ToolResultProvider>
-    </ToolStatusProvider>,
+    </ToolStatusProvider>
+    </TranscriptPresentationProvider>,
   )
 }
 
@@ -107,6 +113,30 @@ describe('ToolGroupCard', () => {
     })
     expect(isOpen(container)).toBe(false)
     expect(container.textContent).toContain('Read')
+  })
+
+  it('opens settled groups under Detailed', () => {
+    const { container } = renderGroup({
+      members: [toolMsg('t1'), toolMsg('t2')],
+      toolStatus: new Map<string, ToolStatus>([
+        ['t1-tu', 'success'],
+        ['t2-tu', 'success'],
+      ]),
+      presentation: transcriptPresentationFor('detailed'),
+    })
+    expect(isOpen(container)).toBe(true)
+  })
+
+  it('folds settled groups under Compact', () => {
+    const { container } = renderGroup({
+      members: [toolMsg('t1'), toolMsg('t2')],
+      toolStatus: new Map<string, ToolStatus>([
+        ['t1-tu', 'success'],
+        ['t2-tu', 'success'],
+      ]),
+      presentation: transcriptPresentationFor('compact'),
+    })
+    expect(isOpen(container)).toBe(false)
   })
 
   it('force-opens and flashes for a revealed member', () => {

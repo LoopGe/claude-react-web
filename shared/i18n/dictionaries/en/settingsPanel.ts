@@ -73,6 +73,8 @@ export const en = {
   // ── Appearance tab ──
   'panel.display.title': 'Display',
   'panel.display.desc': 'Per-session overrides of the global defaults. Reset restores inheritance.',
+  'panel.display.transcriptDetail': 'Transcript detail',
+  'panel.display.transcriptDetailHint': 'Overrides the global default for this session.',
   'panel.display.inheritingGlobal': 'Inheriting global ({state}).',
   'panel.display.override': 'Session override.',
   // The session drawer's switches carry the plain label (no curly quotes),

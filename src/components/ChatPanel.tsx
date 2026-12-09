@@ -61,6 +61,7 @@ import { EFFORT_LEVELS, DEFAULT_EFFORT_LEVEL } from '../types'
 import type { GitStatus } from '../../shared/git-types'
 import type { MessageJumpTarget } from '../../shared/message-jump'
 import type { GlobalPrefs } from '../types/config'
+import { resolveSessionPrefs } from '../types/config'
 import type { ComposerSnippetsApi } from '../hooks/useComposerSnippets'
 
 /** Reconcile the agent's EnterWorktree intent (a name) against the git
@@ -362,6 +363,7 @@ export const ChatPanel = memo(function ChatPanel({
   onSaveCurrentAsSnippet,
   skin,
 }: ChatPanelProps) {
+  const effectiveTranscriptDetail = resolveSessionPrefs(session, globalPrefs).transcriptDetail
   // Panel swap via drag is a multi-panel desktop affordance; mobile is
   // single-panel and touch can't drag, so disable the drag handle there
   // (the panel stays a drop target — harmless on touch).
@@ -1623,6 +1625,7 @@ export const ChatPanel = memo(function ChatPanel({
             docked
             session={sideChatSession}
             parentSession={session}
+            transcriptDetail={effectiveTranscriptDetail}
             paging={sideChatPaging}
             permissions={sideChatPermissions}
             onClose={() => {
@@ -1647,6 +1650,7 @@ export const ChatPanel = memo(function ChatPanel({
         <SideChatDrawer
           session={sideChatSession}
           parentSession={session}
+          transcriptDetail={effectiveTranscriptDetail}
           paging={sideChatPaging}
           permissions={sideChatPermissions}
           onClose={onCloseSideChat}

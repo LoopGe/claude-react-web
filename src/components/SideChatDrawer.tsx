@@ -54,6 +54,7 @@ import { composeOutgoing } from '../utils/outgoing-text'
 import { motionSuppressed } from '../utils/reduced-motion'
 import { computeWaiting } from '../session-store/normalize'
 import { hasTranscriptBackground } from '../session-store/sidechain-index'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 
 interface SendMessageResponse {
   ok: boolean
@@ -79,6 +80,8 @@ interface Props {
    *  slot, no floating-dialog layer, and "back" leaves the page instead of
    *  collapsing a drawer. */
   docked?: boolean
+  /** Hosting session's effective transcript detail; the side chat inherits it. */
+  transcriptDetail?: TranscriptDetailMode
 }
 
 /** Owns the 12.5 Hz streamingContent subscription that drives the drawer's
@@ -108,6 +111,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   onClose,
   onCollapse,
   docked = false,
+  transcriptDetail,
 }: Props) {
   const t = useT('chat')
   const [isExiting, setIsExiting] = useState(false)
@@ -354,6 +358,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
         <div className="side-chat-drawer-body" ref={bodyRefMerged}>
         <SessionMessageList
           sessionId={session.id}
+          transcriptDetail={transcriptDetail}
           loadingOlder={paging.loadingOlder}
           loadOlder={paging.loadOlder}
           working={session.working}

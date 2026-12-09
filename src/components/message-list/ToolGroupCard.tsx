@@ -41,6 +41,7 @@ import { BlockView } from './blocks'
 import { MonitorEventView } from './views/frame-views'
 import { useToolStatuses, useToolResults } from '../../hooks/usePlanStatus'
 import { useT } from '../../i18n/useT'
+import { useTranscriptPresentation } from './transcript-presentation'
 import { groupMayMatchSearch, summarizeToolGroup } from './tool-grouping'
 import { memberBlockOrdinals } from './search-addressing'
 import { extractToolUseId, getBlocks } from '../../session-store/normalize'
@@ -54,11 +55,6 @@ import { monitorBatchMatchCount, parseMonitorEventBatch, type MonitorEventBatch 
 import { countMatches } from '../../../shared/search/match'
 import type { Block, SdkMessage } from '../../types'
 import type { ActiveSubagent, WorkflowRecord } from '../../session-store/types'
-
-/** Grace period after the whole turn ends before a live group auto-folds,
- *  so results stay readable. Mid-turn tool gaps never collapse (see
- *  `wasLive && turnActive` below). */
-const SETTLE_HOLD_MS = 2200
 
 /** How often to re-ask whether the user is still on the card once the grace
  *  period has elapsed. Short enough that letting go feels like it folds
@@ -113,7 +109,7 @@ interface FoldState {
    *  next tool_use not yet emitted); reset when a new turn starts so a
    *  previous turn's tail group can't flash back open. */
   wasLive: boolean
-  /** Post-turn grace window is running (see SETTLE_HOLD_MS). */
+  /** Post-turn grace window is running (see the presentation policy). */
   held: boolean
   /** The user's explicit toggle. `null` = follow the automatic policy. */
   userOpen: boolean | null
@@ -390,6 +386,8 @@ function ToolGroupCardInner({
   // post-turn settle fold.
   const live = summary.anyRunning
   const turnActive = working === true
+  const presentation = useTranscriptPresentation()
+  const toolGroupPolicy = presentation.toolGroups
 
   const [fold, dispatch] = useReducer(foldReducer, { live, working: turnActive }, initFoldState)
 
@@ -399,9 +397,13 @@ function ToolGroupCardInner({
 
   const cardRef = useRef<HTMLDivElement | null>(null)
 
-  // Post-turn grace: only when the session is no longer working AND this
-  // group is no longer live AND it participated in the turn.
+  // Post-turn grace: only when the policy is `auto`, the session is no longer
+  // working, this group is no longer live, and it participated in the turn.
   useEffect(() => {
+    if (toolGroupPolicy.settled !== 'auto') {
+      dispatch({ type: 'hold', on: false })
+      return
+    }
     if (live || turnActive) {
       dispatch({ type: 'hold', on: false })
       return
@@ -420,9 +422,9 @@ function ToolGroupCardInner({
       }
       dispatch({ type: 'hold', on: false })
     }
-    timer = window.setTimeout(foldNow, SETTLE_HOLD_MS)
+    timer = window.setTimeout(foldNow, toolGroupPolicy.settleHoldMs)
     return () => window.clearTimeout(timer)
-  }, [live, turnActive, fold.wasLive])
+  }, [live, turnActive, fold.wasLive, toolGroupPolicy.settled, toolGroupPolicy.settleHoldMs])
 
   // Automatic policy, used until the user expresses a preference:
   //  - participated in this turn and can still grow → no mid-turn fold
@@ -431,13 +433,18 @@ function ToolGroupCardInner({
   // of the turn nor reopened by the hold (that flashed it open 2.2s after the
   // turn ended).
   const autoOpen = !closed && ((fold.wasLive && turnActive) || fold.held)
+  const modeDefault = toolGroupPolicy.settled === 'open'
+    ? true
+    : toolGroupPolicy.settled === 'collapsed'
+      ? (!closed && fold.wasLive && turnActive)
+      : autoOpen
 
   // Search hits and live state are hard overrides — a folded running tool
   // would hide work the user can't see happening. Anything softer than that
   // yields to an explicit toggle, so clicking the header always does
   // something visible.
   const revealMember = activeMemberItemIndex != null && memberItemIndices.includes(activeMemberItemIndex)
-  const open = hasSearchHit || live || revealMember || (fold.userOpen ?? autoOpen)
+  const open = hasSearchHit || live || revealMember || (fold.userOpen ?? modeDefault)
 
   // Body-mount latch. The header is always rendered, but members (BlockView →
   // tool diffs, lineDiff, useEditDiffInfo) mount only once the group has been

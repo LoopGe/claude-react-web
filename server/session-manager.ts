@@ -18,6 +18,7 @@ import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd, canonicalCwd } from './cwd-equality.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { isEmptyResultFrame } from '../shared/results.js'
+import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
 import { splitMentionContext } from '../shared/session-mention.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
 import { COMPACT_SUMMARY_TIMEOUT_MS } from '../shared/compact-deadline.js'
@@ -1597,6 +1598,7 @@ export class SessionManager {
       enabledPlugins: s.enabledPlugins,
       showPinnedUserMessage: s.showPinnedUserMessage,
       autoRecap: s.autoRecap,
+      transcriptDetail: s.transcriptDetail,
       cliDebug: s.cliDebug,
       appToolsGit: s.appToolsGit,
       firstPartyTools: s.firstPartyTools,
@@ -1808,12 +1810,15 @@ export class SessionManager {
     const uiPrefs = opts as {
       showPinnedUserMessage?: boolean
       autoRecap?: boolean
+      transcriptDetail?: TranscriptDetailMode
     }
     const createPrefs = firstParty || uiPrefs.showPinnedUserMessage !== undefined
       || uiPrefs.autoRecap !== undefined
+      || uiPrefs.transcriptDetail !== undefined
       ? {
           showPinnedUserMessage: uiPrefs.showPinnedUserMessage,
           autoRecap: uiPrefs.autoRecap,
+          transcriptDetail: uiPrefs.transcriptDetail,
           appToolsGit: firstParty?.[APP_TOOLS_SERVER_NAME],
           firstPartyTools: firstParty,
         }
@@ -2730,7 +2735,7 @@ export class SessionManager {
       // the fork so a pinned header / auto-recap override survives forking.
       // No-op when the source inherits global (all undefined) — the fork then
       // inherits global too.
-      { showPinnedUserMessage: meta.showPinnedUserMessage, autoRecap: meta.autoRecap, appToolsGit: meta.appToolsGit, firstPartyTools: meta.firstPartyTools },
+      { showPinnedUserMessage: meta.showPinnedUserMessage, autoRecap: meta.autoRecap, transcriptDetail: meta.transcriptDetail, appToolsGit: meta.appToolsGit, firstPartyTools: meta.firstPartyTools },
       // joinGroupOf: the source id — Y joins X's group (append semantics;
       // X stays, since fork doesn't remove the source). The crash-recovery
       // "Fork from last completed turn" button sets `replacesSource` so the
@@ -3334,7 +3339,7 @@ export class SessionManager {
     customEnv?: Record<string, string>,
     historySeed?: SDKMessage[],
     skillOverride?: SessionSkillOverride,
-    prefs?: { showPinnedUserMessage?: boolean; autoRecap?: boolean; appToolsGit?: boolean; firstPartyTools?: Record<string, boolean | null> },
+    prefs?: { showPinnedUserMessage?: boolean; autoRecap?: boolean; transcriptDetail?: TranscriptDetailMode; appToolsGit?: boolean; firstPartyTools?: Record<string, boolean | null> },
     /** When this spawn is a fresh Y that should land in an existing session
      *  X's sidebar group, pass X's id here so the `created` broadcast carries
      *  `joinGroupOf: X`. Set by `/clear`, restart, and fork. Append
@@ -3550,6 +3555,7 @@ export class SessionManager {
       // survives.
       showPinnedUserMessage: prefs?.showPinnedUserMessage ?? existingMeta?.showPinnedUserMessage,
       autoRecap: prefs?.autoRecap ?? existingMeta?.autoRecap,
+      transcriptDetail: prefs?.transcriptDetail ?? existingMeta?.transcriptDetail,
       cliDebug: existingMeta?.cliDebug ?? metaSnapshot.cliDebug,
       appToolsGit: prefs?.appToolsGit ?? existingMeta?.appToolsGit,
       firstPartyTools: prefs?.firstPartyTools ?? existingMeta?.firstPartyTools,
@@ -3713,7 +3719,7 @@ export class SessionManager {
     // Strip the create-time per-session UI prefs (the client restart flow
     // sends them on the body). They are pure app-level state mirrored into
     // SessionInfo — the SDK has no such Options keys.
-    for (const key of ['showPinnedUserMessage', 'autoRecap']) {
+    for (const key of ['showPinnedUserMessage', 'autoRecap', 'transcriptDetail']) {
       delete (sdkOptions as Record<string, unknown>)[key]
     }
     // The create body's `settings` rides the flag-settings layer, which
@@ -5613,11 +5619,13 @@ export class SessionManager {
       // future same-id caller — an empty object would shadow it.
       const carriedPrefs = s.showPinnedUserMessage !== undefined
         || s.autoRecap !== undefined
+        || s.transcriptDetail !== undefined
         || s.appToolsGit !== undefined
         || s.firstPartyTools !== undefined
         ? {
             showPinnedUserMessage: s.showPinnedUserMessage,
             autoRecap: s.autoRecap,
+            transcriptDetail: s.transcriptDetail,
             appToolsGit: s.appToolsGit,
             firstPartyTools: s.firstPartyTools,
           }
@@ -7252,6 +7260,7 @@ export class SessionManager {
     partial: {
       showPinnedUserMessage?: boolean | undefined
       autoRecap?: boolean | undefined
+      transcriptDetail?: TranscriptDetailMode | undefined
     },
   ): Promise<SessionInfo> {
     return this.opLock.run(id, () => {
@@ -7261,6 +7270,9 @@ export class SessionManager {
       }
       if ('autoRecap' in partial) {
         s.autoRecap = partial.autoRecap
+      }
+      if ('transcriptDetail' in partial) {
+        s.transcriptDetail = partial.transcriptDetail
       }
       s.lastActivityAt = Date.now()
       this.persist(s)
@@ -12053,6 +12065,7 @@ export class SessionManager {
     enabledPlugins?: string[]
     showPinnedUserMessage?: boolean
     autoRecap?: boolean
+    transcriptDetail?: TranscriptDetailMode
     appToolsGit?: boolean
     firstPartyTools?: Record<string, boolean | null>
     firstPartyRevision?: string
@@ -12115,6 +12128,7 @@ export class SessionManager {
       enabledPlugins: x.enabledPlugins,
       showPinnedUserMessage: x.showPinnedUserMessage,
       autoRecap: x.autoRecap,
+      transcriptDetail: x.transcriptDetail,
       appToolsGit: x.appToolsGit,
       firstPartyTools: x.firstPartyTools,
       firstPartyRevision: x.firstPartyRevision,

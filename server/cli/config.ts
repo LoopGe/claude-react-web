@@ -31,6 +31,7 @@ function curated(): Record<string, unknown> {
     skillLoadMode: config.skillLoadMode,
     enabledSkills: config.enabledSkills,
     autoRecap: config.autoRecap,
+    transcriptDetail: config.transcriptDetail,
     appToolsGit: config.appToolsGit,
     firstPartyTools: config.firstPartyTools,
     allowSensitivePathEdits: config.allowSensitivePathEdits,

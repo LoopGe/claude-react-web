@@ -40,6 +40,8 @@ export interface WorkRunPresentation {
   intermediateReplies: 'visible' | 'fold'
   /** Rows kept visible under a running run's header. */
   liveTailRows: number
+  /** Caller-owned grace before an `auto` run folds after completion. */
+  settleHoldMs?: number
 }
 
 export interface WorkRunSummary {
@@ -93,6 +95,9 @@ export interface FoldTurnWorkOptions {
    *  false = keep closed even when the policy would open it. Search remains a
    *  hard override above both. */
   workRunOverrides: ReadonlyMap<string, boolean>
+  /** Runs the owner is deliberately holding open during the post-completion
+   *  grace. Explicit user closes still win over this. */
+  heldWorkRuns?: ReadonlySet<string>
   working: boolean
   /** Active search target: its run is forced open before seek resolution. */
   searchActiveMsgIdx?: number
@@ -143,8 +148,16 @@ export function isAlwaysVisibleRow(row: TranscriptRow): boolean {
   if (msg.isDraft) return true
   if (msg.type !== 'assistant') return true
 
-  const ext = msg as { is_error?: unknown; error?: unknown }
-  if (ext.is_error === true || typeof ext.error === 'string') return true
+  const ext = msg as {
+    is_error?: unknown
+    error?: unknown
+    isApiErrorMessage?: unknown
+    terminal_reason?: unknown
+  }
+  if (ext.is_error === true
+    || typeof ext.error === 'string'
+    || ext.isApiErrorMessage === true
+    || ext.terminal_reason === 'max_tokens') return true
 
   for (const block of getBlocks(msg)) {
     if (block.type === 'tool_use' && typeof block.name === 'string'
@@ -158,6 +171,7 @@ export function isProcessRow(
   row: TranscriptRow,
   presentation: Pick<WorkRunPresentation, 'intermediateReplies'>,
 ): boolean {
+  if (isAlwaysVisibleRow(row)) return false
   if (row.toolGroup || row.monitorEvent) return true
   if (row.msg.type !== 'assistant') return false
 
@@ -285,10 +299,19 @@ function findHeadIndex(rows: readonly TranscriptRow[], userUuid: string | null |
 }
 
 function findFinalAnswerIndex(rows: readonly TranscriptRow[], assistantUuid: string | null | undefined): number {
-  if (!assistantUuid) return -1
+  if (assistantUuid) {
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i]!
+      if (row.msg.uuid === assistantUuid && hasAssistantText(row)) return i
+    }
+  }
+  // The result anchor is the turn's LAST assistant message, which can be a
+  // tool-only call that follows the answer (e.g. a background task launched
+  // after the reply). Fall back to the last assistant prose so compact
+  // folding cannot hide the answer behind a trailing tool call. When the turn
+  // has no prose at all, -1 keeps the whole turn eligible for folding.
   for (let i = rows.length - 1; i >= 0; i--) {
-    const row = rows[i]!
-    if (row.msg.uuid === assistantUuid && hasAssistantText(row)) return i
+    if (hasAssistantText(rows[i]!)) return i
   }
   return -1
 }
@@ -346,10 +369,12 @@ export function foldTurnWorkRows(
     const searchOpen = options.searchActiveMsgIdx !== undefined
       && memberItemIndices.includes(options.searchActiveMsgIdx)
     const override = options.workRunOverrides.get(runId)
+    const held = options.heldWorkRuns?.has(runId) ?? false
     // Search is a hard override: navigating to a match must reveal it even if
     // the user closed this run. Otherwise an explicit user choice beats the
-    // policy, and an absent override follows the policy.
-    const open = searchOpen || (override ?? (presentation.workRun === 'open'))
+    // policy; absent that, a completion hold or the policy decides.
+    const open = searchOpen
+      || (override ?? (held || presentation.workRun === 'open'))
     const liveTail = state === 'running' && !open && override !== false
       ? Math.min(Math.max(0, presentation.liveTailRows), segment.length)
       : 0

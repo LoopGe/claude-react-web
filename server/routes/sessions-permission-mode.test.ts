@@ -9,6 +9,7 @@ function makeApp() {
     mergeMcpServersAsync: vi.fn(async () => undefined),
     setPermissionMode: vi.fn(async () => ({ id: 's1', permissionMode: 'default' })),
     setTaskBudget: vi.fn(async () => ({ id: 's1' })),
+    setPrefs: vi.fn(async () => ({ id: 's1' })),
   }
   return { app: buildSessionRouter(sm as unknown as SessionManager), sm }
 }
@@ -341,6 +342,58 @@ describe('session create body validation (narrowCreateBody)', () => {
       undefined,
       false,
     )
+  })
+
+  it('accepts a create-time transcriptDetail and forwards it', async () => {
+    const { app, sm } = makeApp()
+    const res = await post(app, { transcriptDetail: 'detailed' })
+    expect(res.status).toBe(201)
+    expect(sm.create).toHaveBeenCalledWith(
+      expect.objectContaining({ transcriptDetail: 'detailed' }),
+      undefined,
+      undefined,
+      false,
+    )
+  })
+
+  it('rejects an invalid create-time transcriptDetail', async () => {
+    const { app, sm } = makeApp()
+    const res = await post(app, { transcriptDetail: 'loud' })
+    expect(res.status).toBe(400)
+    expect(sm.create).not.toHaveBeenCalled()
+  })
+
+  it('accepts a per-session transcriptDetail override and forwards it', async () => {
+    const { app, sm } = makeApp()
+    const res = await app.request('/sessions/s1/prefs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ transcriptDetail: 'compact' }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.setPrefs).toHaveBeenCalledWith('s1', { transcriptDetail: 'compact' })
+  })
+
+  it('clears a per-session transcriptDetail override with null', async () => {
+    const { app, sm } = makeApp()
+    const res = await app.request('/sessions/s1/prefs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ transcriptDetail: null }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.setPrefs).toHaveBeenCalledWith('s1', { transcriptDetail: undefined })
+  })
+
+  it('rejects an invalid per-session transcriptDetail', async () => {
+    const { app, sm } = makeApp()
+    const res = await app.request('/sessions/s1/prefs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ transcriptDetail: 'loud' }),
+    })
+    expect(res.status).toBe(400)
+    expect(sm.setPrefs).not.toHaveBeenCalled()
   })
 
   it('rejects a non-boolean UI pref at create', async () => {

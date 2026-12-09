@@ -24,6 +24,8 @@ import type { AnimationSpeedPreset } from '../shared/animation-speed.js'
 import { isAnimationSpeedPreset, DEFAULT_ANIMATION_SPEED } from '../shared/animation-speed.js'
 import type { LocalePreference } from '../shared/i18n/locales.js'
 import { DEFAULT_LOCALE_PREFERENCE, isLocalePreference } from '../shared/i18n/locales.js'
+import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
+import { DEFAULT_TRANSCRIPT_DETAIL, isTranscriptDetailMode } from '../shared/transcript-detail.js'
 import {
   enableFileLogging, disableFileLogging, setLogConfig,
   LOG_LEVELS, LOG_LEVEL_FROM_ENV, LOG_SCOPES_FROM_ENV, type LogLevel,
@@ -167,6 +169,9 @@ interface ConfigFile {
    *  overrides (SessionMeta.autoRecap) take priority; sessions without an
    *  override inherit this value. Manual recap (Alt+R) is never gated. */
   autoRecap: boolean
+  /** Global transcript detail preset. Per-session overrides
+   *  (SessionMeta.transcriptDetail) take priority. */
+  transcriptDetail?: string
   /** Global transcript spacing (`--chat-row-gap`) density preset. A personal
    *  UI preference — global only, never per-session. */
   rowGap?: string
@@ -318,6 +323,9 @@ export interface ServerConfig {
   /** Global default for idle auto-recap. Sessions without an explicit
    *  override inherit this. */
   readonly autoRecap: boolean
+  /** Global transcript detail preset. Sessions without an explicit override
+   *  inherit this. */
+  readonly transcriptDetail: TranscriptDetailMode
   /** Global transcript spacing (`--chat-row-gap`) density preset. Not a
    *  per-session thing — a personal UI preference applied globally. */
   readonly rowGap: RowGapPreset
@@ -412,6 +420,7 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   autoClassifierTimeout: 15_000,
   showPinnedUserMessage: true,
   autoRecap: true,
+  transcriptDetail: DEFAULT_TRANSCRIPT_DETAIL,
   rowGap: DEFAULT_ROW_GAP,
   textSpacing: DEFAULT_TEXT_SPACING,
   fontSize: DEFAULT_FONT_SIZE,
@@ -831,6 +840,10 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     ;(merged as { autoRecap: boolean }).autoRecap = file_.autoRecap
   }
 
+  if (typeof file_.transcriptDetail === 'string' && isTranscriptDetailMode(file_.transcriptDetail)) {
+    ;(merged as { transcriptDetail: TranscriptDetailMode }).transcriptDetail = file_.transcriptDetail
+  }
+
   if (typeof file_.rowGap === 'string' && isRowGapPreset(file_.rowGap)) {
     ;(merged as { rowGap: RowGapPreset }).rowGap = file_.rowGap
   }
@@ -991,6 +1004,7 @@ export const WRITABLE_CONFIG_KEYS = [
   'claudeHooksPath',
   'showPinnedUserMessage',
   'autoRecap',
+  'transcriptDetail',
   'rowGap',
   'textSpacing',
   'fontSize',

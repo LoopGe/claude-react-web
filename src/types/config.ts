@@ -5,6 +5,8 @@ import { DEFAULT_TEXT_SPACING, type TextSpacingPreset } from '../../shared/text-
 import { DEFAULT_FONT_SIZE, type FontSizePreset } from '../../shared/font-size'
 import { DEFAULT_ANIMATION_SPEED, type AnimationSpeedPreset } from '../../shared/animation-speed'
 import { DEFAULT_LOCALE_PREFERENCE, isLocalePreference, type LocalePreference } from '../../shared/i18n/locales'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
+import { DEFAULT_TRANSCRIPT_DETAIL, isTranscriptDetailMode } from '../../shared/transcript-detail'
 import type { SessionInfo } from '../types'
 
 // ---------------------------------------------------------------------------
@@ -26,6 +28,8 @@ import type { SessionInfo } from '../types'
 export interface GlobalPrefs {
   showPinnedUserMessage: boolean
   autoRecap: boolean
+  /** Global transcript detail preset; sessions may override it. */
+  transcriptDetail: TranscriptDetailMode
   rowGap: RowGapPreset
   textSpacing: TextSpacingPreset
   fontSize: FontSizePreset
@@ -43,7 +47,7 @@ export interface GlobalPrefs {
  *  enter SessionPrefs. */
 export type SessionPrefs = Pick<
   GlobalPrefs,
-  'showPinnedUserMessage' | 'autoRecap'
+  'showPinnedUserMessage' | 'autoRecap' | 'transcriptDetail'
 >
 
 /** The appearance slice of GlobalPrefs — everything except `firstPartyTools`
@@ -74,6 +78,7 @@ export type ModalAppearancePrefs = Omit<AppearancePrefs, keyof DisplayPresetPref
 export const DEFAULT_GLOBAL_PREFS: AppearancePrefs = {
   showPinnedUserMessage: true,
   autoRecap: true,
+  transcriptDetail: DEFAULT_TRANSCRIPT_DETAIL,
   rowGap: DEFAULT_ROW_GAP,
   textSpacing: DEFAULT_TEXT_SPACING,
   fontSize: DEFAULT_FONT_SIZE,
@@ -90,6 +95,9 @@ export function globalPrefsFromConfig(config: Partial<GlobalPrefs>): GlobalPrefs
   return {
     showPinnedUserMessage: config.showPinnedUserMessage ?? DEFAULT_GLOBAL_PREFS.showPinnedUserMessage,
     autoRecap: config.autoRecap ?? DEFAULT_GLOBAL_PREFS.autoRecap,
+    transcriptDetail: isTranscriptDetailMode(config.transcriptDetail)
+      ? config.transcriptDetail
+      : DEFAULT_GLOBAL_PREFS.transcriptDetail,
     rowGap: config.rowGap ?? DEFAULT_GLOBAL_PREFS.rowGap,
     textSpacing: config.textSpacing ?? DEFAULT_GLOBAL_PREFS.textSpacing,
     fontSize: config.fontSize ?? DEFAULT_GLOBAL_PREFS.fontSize,
@@ -111,6 +119,7 @@ export function appearanceFromFullConfig(config: FullServerConfig): ModalAppeara
   return {
     showPinnedUserMessage: g.showPinnedUserMessage,
     autoRecap: g.autoRecap,
+    transcriptDetail: g.transcriptDetail,
     language: g.language,
   }
 }
@@ -119,6 +128,7 @@ export function appearanceFromFullConfig(config: FullServerConfig): ModalAppeara
 export const DEFAULT_MODAL_APPEARANCE: ModalAppearancePrefs = {
   showPinnedUserMessage: DEFAULT_GLOBAL_PREFS.showPinnedUserMessage,
   autoRecap: DEFAULT_GLOBAL_PREFS.autoRecap,
+  transcriptDetail: DEFAULT_GLOBAL_PREFS.transcriptDetail,
   language: DEFAULT_GLOBAL_PREFS.language,
 }
 
@@ -129,6 +139,7 @@ export function sameGlobalPrefs(a: GlobalPrefs, b: GlobalPrefs): boolean {
   return (
     a.showPinnedUserMessage === b.showPinnedUserMessage &&
     a.autoRecap === b.autoRecap &&
+    a.transcriptDetail === b.transcriptDetail &&
     a.rowGap === b.rowGap &&
     a.textSpacing === b.textSpacing &&
     a.fontSize === b.fontSize &&
@@ -149,6 +160,7 @@ export function resolveSessionPrefs(
   return {
     showPinnedUserMessage: session.showPinnedUserMessage ?? globalPrefs.showPinnedUserMessage,
     autoRecap: session.autoRecap ?? globalPrefs.autoRecap,
+    transcriptDetail: session.transcriptDetail ?? globalPrefs.transcriptDetail,
   }
 }
 

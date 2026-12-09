@@ -1,0 +1,59 @@
+# Agent Note: Work Run turn-level transcript density
+
+Status: implemented
+
+## Problem
+
+A long agent turn alternates thinking, consecutive tool calls, and short narration. CRW already folded consecutive tool-only rows into one `ToolGroupCard` (L1), but a completed turn could still leave dozens of rows visible, pushing the final answer out of view. KiroCrew, opencode, and deepseek-harness all project messages into rows and then fold at more than one level; the common shape is a density funnel: L1 consecutive tools, L2 the whole turn's working section, L3 whether intermediate assistant replies count as answers.
+
+CRW was missing L2. Adding a turn-level row model, though, would rewrite the existing transcript row model, virtualization, search routing, turn navigation, fork, rewind, and copy in one step.
+
+## Decision
+
+Work Run is a **client-side synthetic row** produced by the pure `foldTurnWorkRows` pass over the existing `TranscriptRow` pipeline. There is no new server message type and no turn-level row model: the pass runs after tool-group folding and after frozen/live draft merge, collapses a contiguous process segment into one header row, and drops the member rows while collapsed. Expanded runs re-emit the original member rows, so Virtuoso still virtualizes each one. Static previews never fold.
+
+Visible boundaries cut a work run and are never folded: human user messages and steers, `result` frames, system rows, drafts, error/max-token assistant rows, image/file blocks, and the question/plan/marker/findings tool cards. Monitor event batches are work output, not human input, so they stay eligible. Work Run ids are `work:<turnKey>:<boundaryId>`, where `turnKey` comes from `result.turnAnchors.userUuid` (or the turn's head user/message) and `boundaryId` is the preceding visible row — the id survives running → completed because the result frame does not change the turn key.
+
+The owner (`MessageList`) handles the lifecycle around the pure pass: live tail while running, post-completion hold timer, viewport anchor capture/restore, the user override map (expand/collapse wins over policy, search force-open wins over both), and background-live detection so a result frame does not fold a run whose tool/subagent is still working.
+
+## Presets
+
+`TranscriptDetailMode` (`shared/transcript-detail.ts`) maps to one `TranscriptPresentation` object that Work Run, `ToolGroupCard`, and `ThinkingBody` all read:
+
+- **compact** — completed work folds immediately; intermediate assistant replies fold too; no reasoning preview.
+- **standard** — the default: completed work holds briefly (1.2s) then folds; intermediate replies stay visible; reasoning preview on.
+- **detailed** — completed work starts open; still user-collapsible.
+- **classic** — the pre-Work-Run layout: no Work Run at all, but L1 tool groups still fold with the shipped auto-settle behavior.
+- **verbose** — no Work Run and no tool grouping; tool rows are flat.
+
+The mode is a global config value with a per-session override (session Settings → Appearance, including reset-to-inherit). `classic` exists so a user who dislikes Work Run can return to the exact previous transcript without also losing L1 folding, which `verbose` does.
+
+## Pagination and anchors
+
+`advanceRowAnchor` keys on row ids, so a folded row list is just a shorter row list. The invariants are pinned by tests: a `loadOlder` prepend moves `firstItemIndex` by the number of newly rendered rows, never by the `oldestSeq` delta; a prepended page that re-keys the head run (the head user was paged out) is a head replacement (`frontShift 0`), not a rebuild. The known limit already documented for tool groups remains: a page that folds entirely into the head group inserts zero rows, so `firstItemIndex` does not change and react-virtuoso's `startReached` may not re-arm; the anchor cannot fix that without misaligning survivors.
+
+## Alternatives considered
+
+**A turn-level `DisplayItem` model (KiroCrew / deepseek-harness).** Rejected: it would replace `transcript-rows` as the single row model and force search, turn navigation, fork/rewind anchors, copy, and virtualization to be rebuilt around it. The L2 pass gets the density win without touching those contracts.
+
+**A server-side `work_run` message type.** Rejected: it would enter persistence, replay, fork, rewind, and every provider/host adapter, and would have to be synthesized identically on every client surface. The fold is deterministic from rows the client already has.
+
+**Boolean switches (`collapseAllSteps`, `toolCallsStartExpanded`, `reasoningStartsExpanded`).** Rejected after the KiroCrew review: three independent booleans produce an unpredictable state matrix across rows. One detail-mode policy keeps Work Run, tool groups, and thinking coherent.
+
+**Folding intermediate assistant replies by default.** Rejected: an intermediate reply can be a report the user came for. Only `compact` folds them; the completed turn's final answer (the `result.turnAnchors.assistantUuid` row, falling back to the turn's last assistant prose when that anchor is a tool-only call) and a running turn's latest prose always stay visible.
+
+**Shipping standard as opt-in.** Rejected: the density problem is the default experience, so `standard` is the default and `detailed` / `classic` / `verbose` are the escape hatches.
+
+## Consequences
+
+- Work Run headers are synthetic negative `itemIndex` rows (`-1_000_000 - n`), outside the existing leading/trailing sentinel ranges. They carry `ref`, `members`, `memberIds`, and `memberItemIndices`; row ids, not item indices, remain the identity for anchors and reveal.
+- Search and navigation force the target's run open before seeking; a collapsed run still exposes all member item indices through `workRunByItemIndex` so a jump can open then land on the member row.
+- Chat and the side-chat drawer pass the resolved `transcriptDetail`; the subagent/workflow drill-ins and the static search preview still render the flat fallback (no Work Run), and static previews never fold regardless of mode. `MessageList` keeps the `workRunPresentation` override for tests/embeds.
+- Static previews do not fold; a search target can never be hidden by Work Run.
+- The zero-row prepend limit above is inherited from the tool-group anchor and is not solved by this change.
+
+## Testing
+
+- `src/components/message-list/work-run.test.ts` — pure fold classification, id stability, overrides/search/live-tail, compact intermediate replies, and `loadOlder` anchor regressions over folded rows.
+- `src/components/MessageList.test.tsx` — rendered headers, toggle/search reveal, completion hold, background-live, compact reply folding, and a `firstItemIndex` prepend integration test.
+- `src/components/message-list/transcript-presentation.test.ts` — the preset matrix, including `classic`.

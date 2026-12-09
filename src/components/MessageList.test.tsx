@@ -58,6 +58,8 @@ const virtuosoMockState = vi.hoisted(() => ({
   // their seek target (measured by Virtuoso at mount) instead of 0 + a
   // post-mount estimated seek — this locks that wiring.
   lastInitialTopMostItemIndex: undefined as number | undefined,
+  // Last firstItemIndex prop seen — locks the loadOlder prepend anchor.
+  lastFirstItemIndex: undefined as number | undefined,
   // When false the mock renders the item-list element WITHOUT any rows — the
   // "mounted but not yet measured" phase real Virtuoso goes through while its
   // listState is still empty (and, before the hide-flip lands, while the list
@@ -105,6 +107,7 @@ vi.mock('react-virtuoso', async () => {
       virtuosoMockState.lastHeightEstimates = heightEstimates
       virtuosoMockState.lastItemComponent = components?.Item
       virtuosoMockState.lastInitialTopMostItemIndex = initialTopMostItemIndex
+      virtuosoMockState.lastFirstItemIndex = firstItemIndex
       // Track `data` identity transitions so tests can assert the overlay
       // stability / inline rebuild contract: `dataIdentities` grows by one
       // entry per DISTINCT array identity the mock receives.
@@ -6868,5 +6871,228 @@ describe('MessageList — Work Run reveal (step 3)', () => {
 
     expect(run()?.getAttribute('data-work-run-open')).toBe('false')
     expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+  })
+
+  it('holds a completed auto run briefly, then collapses it', async () => {
+    const autoHold = {
+      workRun: 'auto' as const,
+      intermediateReplies: 'visible' as const,
+      liveTailRows: 3,
+      settleHoldMs: 60,
+    }
+    const runningItems = toItems([
+      makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
+      makeMsg('assistant', {
+        uuid: 't1',
+        message: { content: [{ type: 'thinking', thinking: 'hmm', signature: 's' }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r1',
+        message: { content: [{ type: 'tool_use', id: 'r1-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r2',
+        message: { content: [{ type: 'tool_use', id: 'r2-tu', name: 'Read', input: {} }] },
+      }),
+    ] as SdkMessage[])
+
+    const { container, rerender } = render(
+      <MessageList
+        items={runningItems}
+        working
+        workRunPresentation={autoHold}
+      />,
+    )
+    const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
+    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+
+    rerender(
+      <MessageList
+        items={workRunItems()}
+        working={false}
+        workRunPresentation={autoHold}
+      />,
+    )
+    expect(run()?.getAttribute('data-work-run-open')).toBe('true')
+
+    await waitFor(() => {
+      expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    }, { timeout: 1000 })
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+  })
+
+  it('keeps a completed run live while a background tool is still running', () => {
+    const presentation = {
+      workRun: 'collapsed' as const,
+      intermediateReplies: 'visible' as const,
+      liveTailRows: 3,
+      settleHoldMs: 0,
+    }
+    const { container, rerender } = render(
+      <MessageList
+        items={workRunItems()}
+        toolStatus={new Map([['r1-tu', 'running' as const]])}
+        workRunPresentation={presentation}
+      />,
+    )
+    const state = () => container.querySelector('[data-work-run-id="work:u1:start"]')?.getAttribute('data-work-run-state')
+    expect(state()).toBe('running')
+
+    rerender(
+      <MessageList
+        items={workRunItems()}
+        toolStatus={new Map([['r1-tu', 'success' as const]])}
+        workRunPresentation={presentation}
+      />,
+    )
+    expect(state()).toBe('done')
+  })
+
+  it('shows Work Run when transcriptDetail is passed', () => {
+    const { container } = render(
+      <MessageList items={workRunItems()} transcriptDetail="standard" />,
+    )
+    expect(container.querySelector('[data-work-run-id="work:u1:start"]')).toBeTruthy()
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+  })
+
+  it('folds intermediate assistant replies under compact', () => {
+    const items = toItems([
+      makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
+      makeMsg('assistant', {
+        uuid: 'm1',
+        message: { content: [{ type: 'text', text: 'intermediate narration' }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r1',
+        message: { content: [{ type: 'tool_use', id: 'r1-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r2',
+        message: { content: [{ type: 'tool_use', id: 'r2-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'f1',
+        message: { content: [{ type: 'text', text: 'final answer' }] },
+      }),
+      makeMsg('result', {
+        uuid: 'res1',
+        subtype: 'success',
+        is_error: false,
+        num_turns: 1,
+        result: 'done',
+        duration_ms: 1000,
+      }),
+    ] as SdkMessage[])
+    const { container } = render(
+      <MessageList items={items} transcriptDetail="compact" />,
+    )
+
+    expect(container.querySelector('[data-work-run-id="work:u1:start"]')).toBeTruthy()
+    // item-1 is the intermediate narration; the final answer stays visible.
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-4"]')).toBeTruthy()
+  })
+
+  it('flattens tool groups and omits Work Run under verbose', () => {
+    const { container } = render(
+      <MessageList items={workRunItems()} transcriptDetail="verbose" />,
+    )
+    expect(container.querySelector('[data-work-run-id]')).toBeNull()
+    expect(container.querySelector('.tool-group-card')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-2"]')).toBeTruthy()
+    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
+  })
+
+  it('keeps the pre-Work-Run layout under classic', () => {
+    const { container } = render(
+      <MessageList items={workRunItems()} transcriptDetail="classic" />,
+    )
+    expect(container.querySelector('[data-work-run-id]')).toBeNull()
+    // L1 tool groups still fold; only L2 Work Run is off.
+    expect(container.querySelector('.tool-group-card')).toBeTruthy()
+  })
+
+  it('keeps a completed run live while a background subagent is pending', () => {
+    const presentation = {
+      workRun: 'collapsed' as const,
+      intermediateReplies: 'visible' as const,
+      liveTailRows: 3,
+      settleHoldMs: 0,
+    }
+    const index = new Map<string, ActiveSubagent>([
+      ['r1-tu', subagentRecord('r1-tu', { status: 'background' })],
+    ])
+
+    const { container } = render(
+      <SubagentProvider value={{ index, messages: [], open: () => {} }}>
+        <MessageList items={workRunItems()} workRunPresentation={presentation} />
+      </SubagentProvider>,
+    )
+
+    expect(container.querySelector('[data-work-run-id="work:u1:start"]')?.getAttribute('data-work-run-state')).toBe('running')
+  })
+})
+
+describe('MessageList — folded Work Run + loadOlder anchor', () => {
+  const completedTurn = (prefix: string): SdkMessage[] => [
+    makeMsg('user', { uuid: `${prefix}-u`, message: { content: [{ type: 'text', text: 'go' }] } }),
+    makeMsg('assistant', {
+      uuid: `${prefix}-t`,
+      message: { content: [{ type: 'thinking', thinking: 'hmm', signature: 's' }] },
+    }),
+    makeMsg('assistant', {
+      uuid: `${prefix}-r1`,
+      message: { content: [{ type: 'tool_use', id: `${prefix}-tu1`, name: 'Read', input: {} }] },
+    }),
+    makeMsg('assistant', {
+      uuid: `${prefix}-r2`,
+      message: { content: [{ type: 'tool_use', id: `${prefix}-tu2`, name: 'Read', input: {} }] },
+    }),
+    makeMsg('assistant', {
+      uuid: `${prefix}-f`,
+      message: { content: [{ type: 'text', text: 'final answer' }] },
+    }),
+    makeMsg('result', {
+      uuid: `${prefix}-res`,
+      subtype: 'success',
+      is_error: false,
+      num_turns: 1,
+      result: 'done',
+      duration_ms: 1000,
+    }),
+  ] as SdkMessage[]
+
+  it('moves firstItemIndex by rendered rows, not by the seq delta, when Work Runs fold', () => {
+    const loadOlder = async () => 6
+    const olderMsgs = completedTurn('o')
+    const tailMsgs = completedTurn('t')
+    // One items build for the merged history, then slice the tail page, so the
+    // surviving rows keep their ids across the prepend (as the store does).
+    const after = toItems([...olderMsgs, ...tailMsgs])
+    const before = after.slice(olderMsgs.length)
+
+    const { rerender } = render(
+      <MessageList
+        items={before}
+        transcriptDetail="standard"
+        hasOlder
+        loadOlder={loadOlder}
+        oldestSeq={100}
+      />,
+    )
+    // Four folded rows: head user, Work Run header, final answer, result.
+    expect(virtuosoMockState.lastFirstItemIndex).toBe(100)
+
+    rerender(
+      <MessageList
+        items={after}
+        transcriptDetail="standard"
+        hasOlder
+        loadOlder={loadOlder}
+        oldestSeq={50}
+      />,
+    )
+    expect(virtuosoMockState.lastFirstItemIndex).toBe(96)
   })
 })

@@ -30,6 +30,7 @@ import {
 const NON_DEFAULT_PREFS: GlobalPrefs = {
   showPinnedUserMessage: false,
   autoRecap: false,
+  transcriptDetail: 'compact',
   rowGap: 'compact',
   textSpacing: 'compact',
   fontSize: 'small',
@@ -46,7 +47,7 @@ const ALL_DEFAULT: GlobalPrefs = {
 
 /** Minimal SessionInfo carrying only the optional pref-override fields. */
 function mkSession(overrides: Partial<Pick<SessionInfo,
-  'showPinnedUserMessage' | 'autoRecap'>> = {}): SessionInfo {
+  'showPinnedUserMessage' | 'autoRecap' | 'transcriptDetail'>> = {}): SessionInfo {
   return { id: 's1', running: true, terminated: false, ...overrides } as unknown as SessionInfo
 }
 
@@ -216,6 +217,7 @@ describe('resolveSessionPrefs', () => {
     expect(sp).toEqual({
       showPinnedUserMessage: true,
       autoRecap: true,
+      transcriptDetail: 'standard',
     })
   })
 
@@ -247,6 +249,7 @@ describe('resolveSessionPrefs', () => {
     expect(keys).toEqual([
       'showPinnedUserMessage',
       'autoRecap',
+      'transcriptDetail',
     ])
   })
 
@@ -296,6 +299,7 @@ describe('appearanceFromFullConfig', () => {
     expect(appearance).toEqual({
       showPinnedUserMessage: false,
       autoRecap: false,
+      transcriptDetail: 'compact',
       // Interface language is staged in this same slice: it is a global UI
       // preference with no per-session meaning.
       language: 'zh',
@@ -375,6 +379,7 @@ describe('type compatibility', () => {
     expectTypeOf<SessionPrefs>().toEqualTypeOf<{
       showPinnedUserMessage: boolean
       autoRecap: boolean
+      transcriptDetail: 'compact' | 'standard' | 'detailed' | 'classic' | 'verbose'
     }>()
   })
 

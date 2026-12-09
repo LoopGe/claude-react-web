@@ -60,6 +60,8 @@ export const zh = {
 
   'panel.display.title': '显示',
   'panel.display.desc': '对全局默认值的按会话覆盖。重置即恢复继承。',
+  'panel.display.transcriptDetail': '转录详情',
+  'panel.display.transcriptDetailHint': '覆盖本会话的全局默认值。',
   'panel.display.inheritingGlobal': '正在继承全局（{state}）。',
   'panel.display.override': '本会话已覆盖。',
   'panel.display.pinnedTitle': '在顶部固定当前提问',
