@@ -161,6 +161,23 @@ describe('JsonFileStore', () => {
     })
   })
 
+  // ─── Shutdown (close) ───────────────────────────────────────────
+
+  describe('close', () => {
+    it('drains pending writes and stops the debounce timer', async () => {
+      store.upsert({ id: 'a', value: '1' })
+      await store.close()
+      const path = join(tmpDir, 'test.json')
+      expect(JSON.parse(readFileSync(path, 'utf-8'))).toEqual([{ id: 'a', value: '1' }])
+
+      // A post-close mutation must not arm a timer that recreates the state
+      // dir after the caller deletes it.
+      store.upsert({ id: 'b', value: '2' })
+      await new Promise((r) => setTimeout(r, DEBOUNCE_MS + 200))
+      expect(JSON.parse(readFileSync(path, 'utf-8'))).toEqual([{ id: 'a', value: '1' }])
+    })
+  })
+
   // ─── Debounce behavior ──────────────────────────────────────────
 
   describe('debounce', () => {

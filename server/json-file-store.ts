@@ -38,6 +38,8 @@ export abstract class JsonFileStore<T> {
   protected readonly index = new Map<string, T>()
   private dirty = false
   private timer: NodeJS.Timeout | null = null
+  /** Set by close(): flushes still write, but no new debounce timer is armed. */
+  private closed = false
   /** Serialises concurrent flushes so we never start a write while a previous
    *  one is still renaming in. */
   private writing: Promise<void> = Promise.resolve()
@@ -176,7 +178,7 @@ export abstract class JsonFileStore<T> {
 
   private schedule(): void {
     this.dirty = true
-    if (this.timer) return
+    if (this.closed || this.timer) return
     this.timer = setTimeout(() => {
       this.timer = null
       void this.flush()
@@ -206,12 +208,32 @@ export abstract class JsonFileStore<T> {
     // must schedule another flush — otherwise those changes are stranded
     // (no timer, no pending flush). The next flush() will snapshot the
     // updated index and write again.
-    if (this.dirty && !this.timer) {
+    if (this.dirty && !this.timer && !this.closed) {
       this.timer = setTimeout(() => {
         this.timer = null
         void this.flush()
       }, DEBOUNCE_MS)
       this.timer.unref?.()
+    }
+  }
+
+  /** Final flush for shutdown: drain changes that land while a write is in
+   *  flight, then stop the debounce from re-arming. Mutations after close are
+   *  not persisted — the process is exiting. */
+  async close(): Promise<void> {
+    this.closed = true
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    // A concurrent upsert can set dirty while the atomic write is in flight;
+    // re-flush rather than scheduling, so nothing recreates the state dir
+    // after a caller deletes it. Bounded so a runaway writer cannot hang
+    // process shutdown.
+    for (let i = 0; i < 5; i++) {
+      await this.flush()
+      await this.writing
+      if (!this.dirty) return
     }
   }
 }

@@ -981,7 +981,10 @@ export class AppPluginManager implements AppPluginBroadcaster {
       log.warn(`in-process runtime shutdown error: ${(err as Error).message}`)
     }
     try {
-      await this.store.flush()
+      // close(), not flush(): a write that lands during the final flush must
+      // be drained, and the debounce timer must not re-arm after shutdown —
+      // otherwise it recreates the state dir after the caller deletes it.
+      await this.store.close()
     } catch (err) {
       log.warn(`shutdown flush failed: ${(err as Error).message}`)
     }
