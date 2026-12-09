@@ -24,9 +24,10 @@ depend on the remote site).
 
 | Width | Timeline usable? | Notes |
 | --- | --- | --- |
-| 320 px |  |  |
-| 480 px |  |  |
-| 720 px |  |  |
+| ~380 px (current default, 2026-12-09) | yes, coarse inspection | Handshake ready; tiny.json loaded; Process/Thread tracks visible; Perfetto command bar overlays part of the top |
+| 320 px | not measured | |
+| 480 px | not measured | |
+| 720 px | not measured | |
 
 Privacy: the trace bytes are transferred into the `ui.perfetto.dev` page
 context and are not uploaded by the plugin. The remote page is third-party

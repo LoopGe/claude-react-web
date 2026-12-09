@@ -8,7 +8,7 @@ function createPerfettoHandshake(opts) {
     rejectPromise = reject;
   });
   const ping = () => {
-    if (!stopped) opts.post({ perfetto: { type: "PING" } });
+    if (!stopped) opts.post("PING");
   };
   ping();
   const interval = setInterval(ping, opts.pingIntervalMs ?? 100);
@@ -26,8 +26,7 @@ function createPerfettoHandshake(opts) {
     promise,
     onMessage(data) {
       if (stopped) return;
-      const type = data?.perfetto?.type;
-      if (type === "PONG") {
+      if (data === "PONG") {
         stop();
         resolvePromise();
       }

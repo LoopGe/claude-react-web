@@ -14,7 +14,7 @@ describe('createPerfettoHandshake', () => {
       pingIntervalMs: 100,
       timeoutMs: 1_000,
     })
-    expect(posts).toEqual([{ perfetto: { type: 'PING' } }])
+    expect(posts).toEqual(['PING'])
 
     vi.advanceTimersByTime(200)
     expect(posts).toHaveLength(3)
@@ -23,7 +23,7 @@ describe('createPerfettoHandshake', () => {
     handshake.onMessage({ perfetto: { type: 'OTHER' } })
     expect(posts).toHaveLength(3)
 
-    handshake.onMessage({ perfetto: { type: 'PONG' } })
+    handshake.onMessage('PONG')
     await expect(handshake.promise).resolves.toBeUndefined()
     vi.advanceTimersByTime(500)
     expect(posts).toHaveLength(3)
@@ -52,6 +52,6 @@ describe('createPerfettoHandshake', () => {
     handshake.stop()
     vi.advanceTimersByTime(500)
     expect(posts).toHaveLength(1)
-    handshake.onMessage({ perfetto: { type: 'PONG' } })
+    handshake.onMessage('PONG')
   })
 })

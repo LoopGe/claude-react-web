@@ -1,7 +1,7 @@
-// Official Perfetto UI embedding handshake: the parent pings
-// `{ perfetto: { type: 'PING' } }` until the embedded page answers
-// `{ perfetto: { type: 'PONG' } }`. Extracted so the protocol is unit-tested
-// without loading the remote page.
+// Official Perfetto UI embedding handshake: the parent pings with the string
+// `"PING"` until the embedded page answers `"PONG"` (verified against the
+// Perfetto frontend's postMessage handler). Extracted so the protocol is
+// unit-tested without loading the remote page.
 
 export interface PerfettoHandshakeOptions {
   post(message: unknown): void
@@ -28,7 +28,7 @@ export function createPerfettoHandshake(opts: PerfettoHandshakeOptions): Perfett
   })
 
   const ping = () => {
-    if (!stopped) opts.post({ perfetto: { type: 'PING' } })
+    if (!stopped) opts.post('PING')
   }
   ping()
   const interval = setInterval(ping, opts.pingIntervalMs ?? 100)
@@ -48,8 +48,7 @@ export function createPerfettoHandshake(opts: PerfettoHandshakeOptions): Perfett
     promise,
     onMessage(data: unknown) {
       if (stopped) return
-      const type = (data as { perfetto?: { type?: unknown } } | null)?.perfetto?.type
-      if (type === 'PONG') {
+      if (data === 'PONG') {
         stop()
         resolvePromise()
       }

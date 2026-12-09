@@ -20,6 +20,10 @@ export default [
       'fixtures',
       'plugins',
       'packages',
+      // Local personal plugins: vendored third-party code and pre-built dist
+      // bundles are not hand-written source.
+      'local-plugins/**/vendor/**',
+      'local-plugins/**/dist/**',
       // Vendored third-party type declarations (verbatim copies, provenance
       // in each header) — not hand-written code; see scripts/vendor-sdk-types.mjs.
       'shared/sdk-shapes',
