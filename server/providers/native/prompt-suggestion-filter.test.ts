@@ -1,7 +1,9 @@
 // server/providers/native/prompt-suggestion-filter.test.ts
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_PROMPT_SUGGESTIONS,
   normalizeSuggestion,
+  parseSuggestionLines,
   screenSuggestion,
   type SuggestionScreenReason,
 } from './prompt-suggestion-filter.js'
@@ -300,5 +302,39 @@ describe('screenSuggestion (q) — rule order, first hit wins', () => {
     const normalized = normalizeSuggestion('提案なし')
     expect(normalized).toBe('提案なし')
     expect(screenSuggestion(normalized!)).toEqual({ ok: false, reason: 'meta_text' })
+  })
+})
+
+describe('parseSuggestionLines (batch)', () => {
+  it('splits one suggestion per line and strips list markers', () => {
+    expect(parseSuggestionLines('开始改吧\n- 先把测试写出来\n2. 调整下计划')).toEqual([
+      '开始改吧',
+      '先把测试写出来',
+      '调整下计划',
+    ])
+    expect(parseSuggestionLines('• 提交一下\n（3）再跑一遍测试')).toEqual(['提交一下', '再跑一遍测试'])
+    expect(parseSuggestionLines('(1) 跑测试')).toEqual(['跑测试'])
+  })
+
+  it('drops exact duplicates and caps the batch', () => {
+    expect(parseSuggestionLines('跑测试\n跑测试\nRun tests\nRUN TESTS')).toEqual(['跑测试', 'Run tests'])
+    expect(
+      parseSuggestionLines(['一 跑测试', '二 看日志', '三 改配置', '四 再部署'].join('\n')),
+    ).toHaveLength(MAX_PROMPT_SUGGESTIONS)
+  })
+
+  it('keeps surviving lines when a sibling fails the screen', () => {
+    expect(parseSuggestionLines('跑测试\n谢谢\nI’ll do it')).toEqual(['跑测试'])
+  })
+
+  it('returns [] for silence, meta text, or a formatting-only reply', () => {
+    expect(parseSuggestionLines('')).toEqual([])
+    expect(parseSuggestionLines('  \n  ')).toEqual([])
+    expect(parseSuggestionLines('nothing to suggest')).toEqual([])
+    expect(parseSuggestionLines('**跑测试**')).toEqual([])
+  })
+
+  it('a single-line answer stays a one-entry batch', () => {
+    expect(parseSuggestionLines('跑测试')).toEqual(['跑测试'])
   })
 })

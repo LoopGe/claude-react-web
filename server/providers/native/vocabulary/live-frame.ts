@@ -150,7 +150,9 @@ export type OperationalFrame =
       localCommand?: string
     } & OperationalEnvelope)
   // Live-only next-prompt prediction (R6: never persisted); parentToolUseId always null — main turn only.
-  | ({ type: 'prompt/suggestion'; suggestion: string } & OperationalEnvelope)
+  // `suggestions` carries the batch when the fork offered more than one;
+  // `suggestion` is always the first, so one-line consumers keep working.
+  | ({ type: 'prompt/suggestion'; suggestion: string; suggestions?: string[] } & OperationalEnvelope)
   // Live-only hook activity (R6: never persisted). The host adapter projects it
   // to the SDK system/hook_started|hook_progress|hook_response frames the pump's
   // hookLifecycleMessage already parses — zero pump/UI change.

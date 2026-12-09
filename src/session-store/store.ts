@@ -176,6 +176,7 @@ export class SessionStore {
       tokenRate: mirror.liveTurn?.tokenRate ?? null,
       contextUsage: mirror.contextUsage,
       promptSuggestion: mirror.promptSuggestion ?? null,
+      promptSuggestions: mirror.promptSuggestions ?? [],
       tasks: mirror.tasks,
       apiRetry: mirror.apiRetry,
       thinkingTokens: mirror.thinkingTokens,

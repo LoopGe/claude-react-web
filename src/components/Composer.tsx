@@ -23,6 +23,7 @@ import type { DraftFile } from '../hooks/useFileDrafts'
 import { selectionOffsets, placeCaretIn, pasteAtCaret } from './richPromptApi'
 import { RichPromptInput, type RichPromptHandle } from './RichPromptInput'
 import { AnimatedCollapse } from './AnimatedCollapse'
+import { PromptSuggestions } from './PromptSuggestions'
 import type { PastedImage, SlashCommand, SessionInfo } from '../types'
 import { CommandPicker, pickerFlatCommands } from './CommandPicker'
 import { atWordBefore } from './richPromptCaret'
@@ -59,6 +60,10 @@ import { PluginContributionSlot } from '../app-plugins/PluginContributionSlot'
 const WHEEL_STEP_PX = 80 // accumulated px (deltaMode-normalized) to step once
 const WHEEL_STEP_MS = 120 // min ms between history steps
 const WHEEL_ACCUM_TTL = WHEEL_STEP_MS * 4 // a pause longer than this discards stale accumulated delta
+
+/** Stable empty batch for hosts that never wire prompt suggestions, so the
+ *  memoized strip's props keep their identity. */
+const NO_SUGGESTIONS: readonly string[] = []
 
 // The @file/@folder menu is a lazy chunk so the startup bundle never carries it.
 const FilePicker = lazy(() => import('./FilePicker'))
@@ -211,6 +216,10 @@ interface Props {
    *  as the placeholder while the input is empty; a bare Tab fills the
    *  input with it. Replaces the old above-composer chip. */
   suggestion?: string | null
+  /** The whole batch behind `suggestion`, best first. A real batch (2+) is
+   *  offered as a chip strip above the card; one entry renders nothing new
+   *  (the placeholder already is that candidate). */
+  suggestions?: readonly string[]
 
   /** Subset of ScheduledSendsApi the pure-UI Composer needs to render chips
    *  and cancel/dismiss them. schedule()/hasPending stay in Chat. */
@@ -325,6 +334,7 @@ export const Composer = memo(function Composer({
   onOpenSnippetsManager,
   onSaveCurrentAsSnippet,
   suggestion,
+  suggestions = NO_SUGGESTIONS,
   scheduled,
   onSendScheduled,
   composerControls,
@@ -1390,6 +1400,11 @@ export const Composer = memo(function Composer({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      <PromptSuggestions
+        suggestions={suggestions}
+        visible={input === '' && !disabled}
+        onPick={recall}
+      />
       <div className="composer-card">
       <div className="composer-main">
         {/* Queued prompts mount/unmount INSTANTLY, outside the collapse: the

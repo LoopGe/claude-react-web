@@ -9,23 +9,30 @@
  */
 import type { TokenUsage } from './vocabulary/types.js'
 
-/** The fixed user message appended after the snapshot prefix. Verbatim from
- *  the CLI's prompt constant I (research §3.3, claude.exe @ 263,539,803) —
- *  every line, including the safety clause, copied unchanged. */
+/** The fixed user message appended after the snapshot prefix. The single-
+ *  suggestion wording is the CLI's (research §3.3); the batch paragraph and
+ *  the language line are ours. One fork returns up to three alternatives at
+ *  roughly the input cost of one, so the strip can offer a real choice without
+ *  a second cache read. The safety clause stays verbatim. */
 export const SUGGESTION_PROMPT = `[SUGGESTION MODE: Suggest what the user might naturally type next into Claude Code.]
 
 FIRST: Look at the user's recent messages and original request.
 
 Your job is to predict what THEY would type - not what you think they should do.
 
-THE TEST: Would they think "I was just about to type that"?
+Offer up to THREE plausible next inputs, best first. Only offer genuinely different alternatives; fewer is better than padding. If only one is plausible, write one line. If none is obvious, write nothing.
+
+THE TEST: For each line, would they think "I was just about to type that"?
+
+Write in the SAME LANGUAGE as the user's recent messages.
 
 EXAMPLES:
 User asked "fix the bug and run tests", bug is fixed → "run the tests"
-After code written → "try it out"
-Claude offers options → suggest the one the user would likely pick, based on conversation
-Claude asks to continue → "yes" or "go ahead"
-Task complete, obvious follow-up → "commit this" or "push it"
+After code written → "try it out" / "run the tests"
+After a plan is delivered → "start implementing it" / "show me the tests first" / "adjust the plan"
+Claude offers options → the one the user would likely pick, or "use the first one"
+Claude asks to continue → "yes" / "go ahead"
+Task complete, obvious follow-up → "commit this" / "push it"
 After error or misunderstanding → silence (let them assess/correct)
 
 Be specific: "run the tests" beats "continue".
@@ -35,13 +42,13 @@ NEVER SUGGEST:
 - Questions ("what about...?")
 - Claude-voice ("Let me...", "I'll...", "Here's...")
 - New ideas they didn't ask about
-- Multiple sentences
+- Multiple sentences per line
 
 Stay silent if the next step isn't obvious from what the user said.
 
 Stay silent if a suggestion could be unsafe or inappropriate — including any sensitive topic (security incidents, credentials, harm, private data). Even when the user is doing legitimate security or cybersecurity work, do not predict potentially unsafe actions.
 
-Format: 2-12 words, match the user's style. Or nothing.
+Format: ONE SUGGESTION PER LINE, plain text, no numbering, no bullets, no quotes, no explanation. Each line 2-12 words, match the user's style, and stand alone as a complete next message.
 
 Reply with ONLY the suggestion, no quotes or explanation.`
 

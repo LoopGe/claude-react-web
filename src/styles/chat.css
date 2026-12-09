@@ -1214,6 +1214,84 @@ button.chat-empty-env-chip:hover {
   min-height: 0;
   margin: 0 var(--chat-reading-inset) var(--chat-row-gap);
 }
+/* Predicted next-message candidates above the composer (one fork → up to
+   three). The strip is a sibling of .composer-card inside .chat-composer, so
+   it shares the card's reading-column width. AnimatedCollapse owns the
+   open/close and row-count height (the strip grows upward as candidates
+   arrive); the content's asymmetric padding supplies the 4px shadow room and
+   the project's 8px rhythm to the composer — the same gap .chat-dock gives an
+   error bar, and inside the animated height so no phantom gap survives a
+   fold. Chips use the composer's own glass vocabulary (translucent
+   --bg-elev + backdrop blur + --border), one line each with the full text in
+   `title`; the row wraps, so the height follows the count. */
+.prompt-suggestions {
+  min-height: 0;
+}
+.prompt-suggestions-content {
+  padding: var(--space-1) 0 var(--space-2);
+}
+.prompt-suggestions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-1-5);
+}
+.prompt-suggestion-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  /* Two chips fit per row on the default composer width; a longer label
+     ellipsizes and keeps its full text in `title`. */
+  max-width: min(100%, 26rem);
+  padding: var(--space-1-5) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-elev) 72%, transparent);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--motion-duration-fast) var(--motion-ease-standard),
+              border-color var(--motion-duration-fast) var(--motion-ease-standard),
+              background var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.prompt-suggestion-chip:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--bg-elev) 86%, transparent);
+}
+.prompt-suggestion-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.prompt-suggestion-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The staircase is 55ms per chip (the row's arrival ladder); the rise starts
+   below the resting position and is clipped by the collapse body, so the
+   chips read as stepping up out of the composer. */
+.prompt-suggestion-enter {
+  animation: prompt-suggestion-rise var(--motion-duration-moderate) var(--motion-ease-enter) both;
+  animation-delay: calc(var(--suggestion-index, 0) * 55ms);
+}
+@keyframes prompt-suggestion-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-distance-lg)) scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .prompt-suggestion-enter {
+    animation: none;
+  }
+}
 .composer-card {
   display: flex;
   flex-direction: column;

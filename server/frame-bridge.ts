@@ -37,6 +37,7 @@ import type {
   WsMessageQueued,
   WsMessagesEvicted,
   WsMessagesWithdrawn,
+  WsPromptSuggestion,
   WsServerFrame,
   WsSubscribeResultReason,
   WsSubagentTranscriptSubscribe,
@@ -198,6 +199,30 @@ async function sendTasksSnapshot(
         }
       })
     }
+  }
+}
+
+/** Normalize one prompt-suggestion payload into the WS frame.
+ *
+ *  The pump pushes `{ suggestion, suggestions }`; the cached reconnect
+ *  snapshot carries the same pair. A bare string is the older shape. The
+ *  frame keeps `suggestion` = the first candidate and adds `suggestions` only
+ *  for a batch, so a single answer is byte-identical to the pre-batch wire. */
+function promptSuggestionFrameOf(sessionId: string, payload: unknown): WsPromptSuggestion | null {
+  const box = typeof payload === 'object' && payload !== null
+    ? (payload as { suggestion?: unknown; suggestions?: unknown })
+    : { suggestion: payload }
+  const batch = Array.isArray(box.suggestions)
+    ? box.suggestions.filter((s): s is string => typeof s === 'string' && s.length > 0)
+    : []
+  const suggestion = typeof box.suggestion === 'string' && box.suggestion ? box.suggestion : batch[0]
+  if (typeof suggestion !== 'string' || !suggestion) return null
+  const suggestions = batch[0] === suggestion ? batch : [suggestion, ...batch.filter((s) => s !== suggestion)]
+  return {
+    kind: 'prompt-suggestion',
+    sessionId,
+    suggestion,
+    ...(suggestions.length > 1 ? { suggestions } : {}),
   }
 }
 
@@ -893,7 +918,7 @@ export class SessionConnection {
     let cmdIter: AsyncIterator<unknown> | null = null
     let hookSub: { iterable: AsyncIterable<unknown>; snapshot: unknown[]; unsubscribe: () => void } | null = null
     let hookIter: AsyncIterator<unknown> | null = null
-    let psugSub: { iterable: AsyncIterable<unknown>; snapshot?: string | null; unsubscribe: () => void } | null = null
+    let psugSub: { iterable: AsyncIterable<unknown>; snapshot?: string | null; snapshotSuggestions?: string[] | null; unsubscribe: () => void } | null = null
     let psugIter: AsyncIterator<unknown> | null = null
     let taskSub: { iterable: AsyncIterable<unknown>; snapshot: unknown; revision?: number; currentRevision?: () => number; unsubscribe: () => void } | null = null
     let taskIter: AsyncIterator<unknown> | null = null
@@ -1044,7 +1069,11 @@ export class SessionConnection {
 
       // 2.7) Send the cached prompt-suggestion snapshot if there is one.
       if (psugSub?.snapshot) {
-        this.sink.send({ kind: 'prompt-suggestion', sessionId, suggestion: psugSub.snapshot })
+        const frame = promptSuggestionFrameOf(sessionId, {
+          suggestion: psugSub.snapshot,
+          suggestions: psugSub.snapshotSuggestions ?? undefined,
+        })
+        if (frame) this.sink.send(frame)
       }
 
       let stopped = false
@@ -1261,7 +1290,8 @@ export class SessionConnection {
         this.sink.send({ kind: 'hook-run', sessionId, event: value as never })
       })
       drive(psugIter, (value) => {
-        this.sink.send({ kind: 'prompt-suggestion', sessionId, suggestion: value as string })
+        const frame = promptSuggestionFrameOf(sessionId, value)
+        if (frame) this.sink.send(frame)
       })
       drive(tasklistIter, (value) => {
         // Complete frame from the broadcaster (seed frames ride the

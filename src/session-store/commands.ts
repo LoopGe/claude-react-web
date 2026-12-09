@@ -57,8 +57,8 @@ export function createSessionCommands(store: SessionStore): SessionCommands {
         uuid: pendingId,
         message: { role: 'user', content },
       }
-      // Clear any prompt suggestion when the user sends a new message
-      store.dispatch({ type: 'PROMPT_SUGGESTION', suggestion: null })
+      // Clear any prompt suggestion (and its batch) when the user sends.
+      store.dispatch({ type: 'PROMPT_SUGGESTION', suggestion: null, suggestions: [] })
       store.dispatch({ type: 'OPTIMISTIC_USER_MESSAGE', message, midTurn })
       return pendingId
     },

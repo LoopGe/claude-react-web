@@ -26,6 +26,10 @@ export type SuggestionScreenResult =
   | { ok: true; text: string }
   | { ok: false; reason: SuggestionScreenReason }
 
+/** How many candidates one fork may offer. The prompt asks for up to three;
+ *  past three the composer strip stops being a glance. */
+export const MAX_PROMPT_SUGGESTIONS = 3
+
 // ── Normalization W (§3.3) ───────────────────────────────────────────
 
 /** Whole-segment wrapper: <suggestion>…</suggestion> and siblings. */
@@ -140,4 +144,36 @@ export function screenSuggestion(text: string): SuggestionScreenResult {
   }
   if (CLAUDE_VOICE_RE.test(t)) return { ok: false, reason: 'claude_voice' }
   return { ok: true, text: t }
+}
+
+/** A list marker a model may put in front of an option even though the prompt
+ *  says no numbering: `-`, `*`, `•`, `1.`, `1)`, `1、`, `(1)`, `（1）`. Stripped
+ *  BEFORE the formatting screen, which rejects `*` outright. */
+const LIST_MARKER_RE = /^\s*(?:[-*•]|\d+[.)、]|\(\d+\)|（\d+）)\s*/u
+
+/** Turn one fork's raw text into the candidates the strip shows.
+ *
+ *  The prompt asks for one suggestion per line; models still number lines or
+ *  use bullets, and may wrap the batch in a label. Split on lines, strip a
+ *  list marker, then run the same normalize → screen pipeline a single
+ *  suggestion always took. Exact duplicates are dropped (case-insensitive)
+ *  and the result is capped at MAX_PROMPT_SUGGESTIONS. An empty array means
+ *  silence: the fork asked, and there was nothing worth showing. */
+export function parseSuggestionLines(raw: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const line of raw.split(/\r?\n/)) {
+    const unmarked = line.replace(LIST_MARKER_RE, '').trim()
+    if (unmarked.length === 0) continue
+    const normalized = normalizeSuggestion(unmarked)
+    if (normalized === null) continue
+    const screened = screenSuggestion(normalized)
+    if (!screened.ok) continue
+    const key = screened.text.toLocaleLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(screened.text)
+    if (out.length >= MAX_PROMPT_SUGGESTIONS) break
+  }
+  return out
 }

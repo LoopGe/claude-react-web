@@ -555,6 +555,27 @@ describe('projectNativeEventToSdk — operational reconstruction (R6)', () => {
     expect('parent_tool_use_id' in projected).toBe(false)
   })
 
+  it('prompt_suggestion: a batch adds the suggestions array, first entry unchanged', () => {
+    const event: OperationalFrame = {
+      type: 'prompt/suggestion',
+      sessionId: 's1',
+      uuid: 'u1',
+      parentToolUseId: null,
+      suggestion: '跑测试',
+      suggestions: ['跑测试', '先看日志', '改配置'],
+    }
+    const projected = projectNativeEventToSdk(event) as Record<string, any>
+    expect(projected).toEqual({
+      type: 'prompt_suggestion',
+      suggestion: '跑测试',
+      suggestions: ['跑测试', '先看日志', '改配置'],
+      uuid: 'u1',
+      session_id: 's1',
+    })
+    expect('subtype' in projected).toBe(false)
+    expect('parent_tool_use_id' in projected).toBe(false)
+  })
+
   it('durable session events have no live operational projection (null)', () => {
     const event: NativeSessionEvent = { type: 'session/end-seed', seq: 0, time: 0, data: { inherited: true } }
     expect(projectNativeEventToSdk(event)).toBeNull()

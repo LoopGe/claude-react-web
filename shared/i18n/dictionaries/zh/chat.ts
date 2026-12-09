@@ -169,6 +169,7 @@ export const zh = {
   'composer.expanded.exitAria': '退出展开模式',
   'composer.preview.empty': '还没有可预览的内容。',
   'composer.input.aria': '消息输入',
+  'composer.suggestions.aria': '建议的下一条消息',
   'composer.input.drop': '拖放文件以附加…',
   'composer.input.bash': '在会话工作目录中运行 shell 命令（Enter = 运行）',
   'composer.input.send': '发送消息（Enter = 发送，Shift/Ctrl+Enter = 换行，↑/↓ 或滚动浏览历史）',

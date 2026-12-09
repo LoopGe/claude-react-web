@@ -7098,6 +7098,27 @@ describe('NativeSession', () => {
       }
     })
 
+    it('one fork returns up to three suggestions; the frame carries the batch', async () => {
+      const dir = await tempDir('native-sug-batch-')
+      const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+      ;(provider as unknown as { _testStream: unknown })._testStream =
+        suggestionSeam(warmMain(), [textTurn('开始改吧\n- 先把测试写出来\n2. 调整下计划\n谢谢')], [])
+      const session = provider.createSession({ id: 'sug-batch', cwd: dir })
+      const frames = collectFrames(session)
+      try {
+        session.enqueueUserMessage(userMsg('第一条') as never)
+        await vi.waitFor(() => expect(resultFrames(frames)).toHaveLength(1))
+        session.enqueueUserMessage(userMsg('第二条') as never)
+        await vi.waitFor(() => expect(resultFrames(frames)).toHaveLength(2))
+        await vi.waitFor(() => expect(suggestionFrames(frames)).toHaveLength(1))
+        const frame = suggestionFrames(frames)[0] as { suggestion: string; suggestions?: string[] }
+        expect(frame.suggestion).toBe('开始改吧')
+        expect(frame.suggestions).toEqual(['开始改吧', '先把测试写出来', '调整下计划'])
+      } finally {
+        await session.destroy()
+      }
+    })
+
     it('does not pollute history, the v3 log, or session usage (Review Focus 3)', async () => {
       const dir = await tempDir('native-sug-pollution-')
       const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })

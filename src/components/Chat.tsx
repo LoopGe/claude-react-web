@@ -831,6 +831,7 @@ export const Chat = memo(function Chat({
   const toolResults = useSessionField(session.id, 'toolResults')
   const contextUsage = useSessionField(session.id, 'contextUsage')
   const promptSuggestion = useSessionField(session.id, 'promptSuggestion')
+  const promptSuggestions = useSessionField(session.id, 'promptSuggestions')
   const rebuildWaiting = useSessionField(session.id, 'rebuildWaiting')
   const hasOlder = useSessionField(session.id, 'hasOlder')
   // Boolean turn-status primitives — derived so a transition re-renders
@@ -2817,6 +2818,7 @@ export const Chat = memo(function Chat({
               composerControls={composerControls}
               composerShelf={composerShelf}
               suggestion={promptSuggestion}
+              suggestions={promptSuggestions}
               input={input}
               setInput={setInput}
               sending={sending}

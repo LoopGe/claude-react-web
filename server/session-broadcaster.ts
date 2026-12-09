@@ -113,14 +113,26 @@ export class SessionEventBroadcaster {
     return { iterable: sub.iterable, snapshot: s.lastContextUsage, unsubscribe: sub.unsubscribe }
   }
 
-  /** AsyncIterable of prompt-suggestion strings for one session.
+  /** AsyncIterable of prompt-suggestion batches for one session.
    *  Mirrors subscribeContextUsage. Returns null when the session is
-   *  unknown. Each subscriber gets its own pushable. */
-  subscribePromptSuggestion(id: string): { iterable: AsyncIterable<unknown>; snapshot?: string | null; unsubscribe: () => void } | null {
+   *  unknown. Each subscriber gets its own pushable. `snapshot` stays the
+   *  FIRST candidate for older readers; `snapshotSuggestions` carries the
+   *  whole batch when the fork offered more than one. */
+  subscribePromptSuggestion(id: string): {
+    iterable: AsyncIterable<unknown>
+    snapshot?: string | null
+    snapshotSuggestions?: string[] | null
+    unsubscribe: () => void
+  } | null {
     const s = this.sessions.get(id)
     if (!s) return null
     const sub = this.subscribePushableSet(s, s.promptSuggestionSubscribers, 'psug', 10)
-    return { iterable: sub.iterable, snapshot: s.lastPromptSuggestion, unsubscribe: sub.unsubscribe }
+    return {
+      iterable: sub.iterable,
+      snapshot: s.lastPromptSuggestion,
+      snapshotSuggestions: s.lastPromptSuggestions,
+      unsubscribe: sub.unsubscribe,
+    }
   }
 
   /** AsyncIterable of full task-list snapshots for one session. Mirrors

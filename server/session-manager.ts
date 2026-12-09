@@ -3512,6 +3512,7 @@ export class SessionManager {
       lastSdkAutoCompact: undefined,
       promptSuggestionSubscribers: new Set(),
       lastPromptSuggestion: undefined,
+      lastPromptSuggestions: undefined,
       tasks: new Map(),
       tasksRevision: 0,
       taskSubscribers: new Set(),
@@ -4385,6 +4386,9 @@ export class SessionManager {
     // Clear it here, matching the client's own send-time clear.
     if (s.lastPromptSuggestion != null) {
       s.lastPromptSuggestion = undefined
+    }
+    if (s.lastPromptSuggestions != null) {
+      s.lastPromptSuggestions = undefined
     }
     // Mid-run steering route (spec §6.1): a plain-text message sent while a
     // turn is active goes into the supplement queue (injected at the next
@@ -8570,7 +8574,7 @@ export class SessionManager {
     return this.broadcaster.subscribeContextUsage(id)
   }
 
-  subscribePromptSuggestion(id: string): { iterable: AsyncIterable<unknown>; snapshot?: string | null; unsubscribe: () => void } | null {
+  subscribePromptSuggestion(id: string): { iterable: AsyncIterable<unknown>; snapshot?: string | null; snapshotSuggestions?: string[] | null; unsubscribe: () => void } | null {
     return this.broadcaster.subscribePromptSuggestion(id)
   }
 

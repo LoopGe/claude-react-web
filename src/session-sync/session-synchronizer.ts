@@ -723,7 +723,11 @@ export class SessionSynchronizer {
         break
       }
       case 'prompt-suggestion': {
-        store.dispatch({ type: 'PROMPT_SUGGESTION', suggestion: frame.suggestion })
+        store.dispatch({
+          type: 'PROMPT_SUGGESTION',
+          suggestion: frame.suggestion,
+          suggestions: frame.suggestions,
+        })
         break
       }
       case 'tasks-snapshot-chunk': {

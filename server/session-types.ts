@@ -645,8 +645,11 @@ export interface Session {
   promptSuggestionSubscribers: Set<Pushable<unknown>>
   /** Last predicted next-user-prompt from the SDK. Cached so a freshly
    *  subscribed tab gets the current suggestion immediately. Cleared on
-   *  /clear. Not persisted. */
+   *  /clear. Not persisted. `lastPromptSuggestions` holds the whole batch
+   *  (first entry === this string); the single field stays for the clear
+   *  path and older readers. */
   lastPromptSuggestion?: string | null
+  lastPromptSuggestions?: string[] | null
   /** Last authoritative CLI session state from `system/session_state_changed`
    *  frames ('idle' | 'running' | 'requires_action'). The pump forwards the
    *  raw frame to live subscribers only on CHANGE. Ephemeral, not persisted. */
@@ -1071,7 +1074,7 @@ export interface SessionBroadcaster {
    *  staleness) live manager-side. */
   ensureContextUsageSeed?(sessionId: string): void
   subscribeContextUsage(sessionId: string): { iterable: AsyncIterable<unknown>; snapshot?: import('./session-pump.js').LiteContextUsage | undefined; unsubscribe: () => void } | null
-  subscribePromptSuggestion(sessionId: string): { iterable: AsyncIterable<unknown>; snapshot?: string | null; unsubscribe: () => void } | null
+  subscribePromptSuggestion(sessionId: string): { iterable: AsyncIterable<unknown>; snapshot?: string | null; snapshotSuggestions?: string[] | null; unsubscribe: () => void } | null
   subscribeTasks(sessionId: string): { iterable: AsyncIterable<unknown>; snapshot: import('../shared/tasks.js').TaskRecordUi[]; revision?: number; currentRevision?: () => number; unsubscribe: () => void } | null
   subscribeGitStatus(sessionId: string): { iterable: AsyncIterable<import('./ws-protocol.js').WsGitSnapshot>; unsubscribe: () => void } | null
   /** Per-session subscription for `tasklist-snapshot` frames (full derived

@@ -436,9 +436,38 @@ describe('SessionSynchronizer protocol', () => {
       kind: 'prompt-suggestion',
       sessionId: sid,
       suggestion: 'next prompt',
+      suggestions: ['next prompt', 'try the tests first', 'adjust the plan'],
     } as WsServerFrame)
 
     expect(store.getSnapshot().promptSuggestion).toBe('next prompt')
+    expect(store.getSnapshot().promptSuggestions).toEqual([
+      'next prompt',
+      'try the tests first',
+      'adjust the plan',
+    ])
+    sync.stop()
+  })
+
+  it('derives a one-entry batch from a legacy prompt-suggestion frame', () => {
+    const sid = 's1'
+    const store = getSessionStore(sid)
+    const sync = newSync({
+      sessionId: sid,
+      store,
+      hub: fakeHub,
+      get: fakeGet,
+      post: fakePost,
+      handlers: noopHandlers,
+    })
+    sync.start()
+
+    dispatchToSession(sid, {
+      kind: 'prompt-suggestion',
+      sessionId: sid,
+      suggestion: 'legacy prompt',
+    } as WsServerFrame)
+
+    expect(store.getSnapshot().promptSuggestions).toEqual(['legacy prompt'])
     sync.stop()
   })
 

@@ -158,7 +158,7 @@ import {
   suggestionSuppressionReason,
   type SuggestionSnapshot,
 } from './prompt-suggestion.js'
-import { normalizeSuggestion, screenSuggestion } from './prompt-suggestion-filter.js'
+import { parseSuggestionLines } from './prompt-suggestion-filter.js'
 import { projectNativeHistoryToWire } from './wire/wire-projection.js'
 import { metrics } from '../../metrics.js'
 import type { FileReadResult } from '../../../shared/read-file.js'
@@ -2350,9 +2350,10 @@ export class NativeSession implements NativeSessionCore {
 
   /** The suggestion fork: project the final assistant message to its wire
    *  shape, append it + the SUGGESTION MODE prompt after the snapshot prefix
-   *  (breakpoint-free), stream ONE round, and emit at most one normalized +
-   *  screened suggestion. Reads only the snapshot — never live system/tools —
-   *  and never touches history, the v3 log, read-state, or session usage. */
+   *  (breakpoint-free), stream ONE round, and emit up to three normalized +
+   *  screened suggestions from the resulting lines. Reads only the snapshot —
+   *  never live system/tools — and never touches history, the v3 log,
+   *  read-state, or session usage. */
   private async runSuggestion(signal: AbortSignal): Promise<void> {
     // The gate proved the snapshot non-null and no await ran since, so this
     // synchronous read holds exactly the gated snapshot.
@@ -2399,34 +2400,35 @@ export class NativeSession implements NativeSessionCore {
         }
       }
       if (signal.aborted) return
-      // First non-null normalized candidate in block order, then the screen.
-      let candidate: string | null = null
-      for (const index of [...textByIndex.keys()].sort((a, b) => a - b)) {
-        candidate = normalizeSuggestion(textByIndex.get(index)!)
-        if (candidate !== null) break
-      }
-      if (candidate === null) {
-        log.debug(`[${this.opts.id}] prompt suggestion suppressed: empty`)
-        metrics.count('native_prompt_suggestion_total', { outcome: 'suppressed', reason: 'empty' })
-        return
-      }
-      const screened = screenSuggestion(candidate)
-      if (!screened.ok) {
-        log.debug(`[${this.opts.id}] prompt suggestion suppressed: ${screened.reason}`)
-        metrics.count('native_prompt_suggestion_total', { outcome: 'suppressed', reason: screened.reason })
+      // The fork answers one suggestion per line (up to three). Text blocks
+      // are joined in block order, then the same normalize → screen pipeline
+      // each single suggestion always took runs per line, with exact
+      // duplicates dropped. No surviving line is silence, not a failure.
+      const raw = [...textByIndex.keys()]
+        .sort((a, b) => a - b)
+        .map((index) => textByIndex.get(index)!)
+        .join('\n')
+      const suggestions = parseSuggestionLines(raw)
+      if (suggestions.length === 0) {
+        const reason = raw.trim().length === 0 ? 'empty' : 'screened'
+        log.debug(`[${this.opts.id}] prompt suggestion suppressed: ${reason}`)
+        metrics.count('native_prompt_suggestion_total', { outcome: 'suppressed', reason })
         return
       }
       this.output.push({
         type: 'prompt/suggestion',
-        suggestion: screened.text,
+        suggestion: suggestions[0],
+        // Optional on the wire so a one-line answer keeps the exact shape
+        // older tabs already understand; the client derives [suggestion].
+        ...(suggestions.length > 1 ? { suggestions } : {}),
         sessionId: this.opts.id,
         uuid: this.ctx.uuid(),
         parentToolUseId: null,
       })
       metrics.count('native_prompt_suggestion_total', { outcome: 'generated' })
-      // §8 parity: textLen + elapsed (from fork start) + the cacheRead evidence
+      // §8 parity: count + elapsed (from fork start) + the cacheRead evidence
       // that authorized this generation (the gate proved it non-zero).
-      log.debug(`[${this.opts.id}] prompt suggestion generated (textLen=${screened.text.length}, elapsed=${Date.now() - startedAt}ms, cacheRead=${this.lastRoundUsage?.cacheReadTokens ?? 0})`)
+      log.debug(`[${this.opts.id}] prompt suggestion generated (count=${suggestions.length}, elapsed=${Date.now() - startedAt}ms, cacheRead=${this.lastRoundUsage?.cacheReadTokens ?? 0})`)
     } catch (err) {
       if (signal.aborted) return // aborted → silent
       log.debug(`[${this.opts.id}] prompt suggestion failed:`, err)

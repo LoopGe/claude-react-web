@@ -94,8 +94,18 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
       return applyPermissionResolved(state, action.id, action.decision)
     case 'CONTEXT_USAGE':
       return withMirror(state, { ...state.mirror, contextUsage: action.usage })
-    case 'PROMPT_SUGGESTION':
-      return withMirror(state, { ...state.mirror, promptSuggestion: action.suggestion })
+    case 'PROMPT_SUGGESTION': {
+      // The batch is the source of truth; a caller that only knows the older
+      // single value still gets a one-entry strip. Clearing drops both.
+      const suggestions = action.suggestions !== undefined
+        ? [...action.suggestions]
+        : action.suggestion ? [action.suggestion] : []
+      return withMirror(state, {
+        ...state.mirror,
+        promptSuggestion: action.suggestion ?? suggestions[0] ?? null,
+        promptSuggestions: suggestions,
+      })
+    }
     case 'SESSION_STATE':
       return withMirror(state, { ...state.mirror, sessionState: action.state })
     case 'REBUILD_WAITING': {

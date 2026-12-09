@@ -394,10 +394,12 @@ export function projectNativeEventToSdk(event: NativeSessionEvent | OperationalF
       // SDKPromptSuggestionMessage carries only type/suggestion/uuid/session_id
       // — no subtype, no parent_tool_use_id — so it is built directly, never via
       // operationalEnvelope. Live-only: the pump keys on the type alone and
-      // bypasses the history ring.
+      // bypasses the history ring. `suggestions` appears only for a batch, so
+      // a one-line answer keeps the historical exact shape.
       return {
         type: 'prompt_suggestion',
         suggestion: event.suggestion,
+        ...(event.suggestions !== undefined && event.suggestions.length > 1 ? { suggestions: event.suggestions } : {}),
         uuid: event.uuid,
         session_id: event.sessionId,
       } as AgentMessage

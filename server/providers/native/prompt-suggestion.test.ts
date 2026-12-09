@@ -47,9 +47,11 @@ describe('suggestion constants', () => {
     )
   })
 
-  it('SUGGESTION_PROMPT carries the format line verbatim', () => {
+  it('SUGGESTION_PROMPT carries the batch format line verbatim', () => {
+    expect(SUGGESTION_PROMPT).toContain('Offer up to THREE plausible next inputs')
+    expect(SUGGESTION_PROMPT).toContain('Write in the SAME LANGUAGE as the user')
+    expect(SUGGESTION_PROMPT).toContain('Format: ONE SUGGESTION PER LINE')
     expect(SUGGESTION_PROMPT).toContain('2-12 words')
-    expect(SUGGESTION_PROMPT).toContain("Format: 2-12 words, match the user's style. Or nothing.")
   })
 
   it('SUGGESTION_PROMPT carries the safety clause verbatim', () => {

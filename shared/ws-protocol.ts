@@ -456,11 +456,16 @@ export interface WsContextUsage {
 
 /** Predicted next user prompt pushed after each turn when the SDK's
  *  `promptSuggestions` option is enabled. Ephemeral — not persisted in
- *  the history ring; reconnects do not replay stale suggestions. */
+ *  the history ring; reconnects do not replay stale suggestions.
+ *
+ *  `suggestion` is always the first candidate. `suggestions` carries the
+ *  whole batch (best first, up to three) only when the fork offered more than
+ *  one, so a single answer's frame stays byte-identical. */
 export interface WsPromptSuggestion {
   kind: 'prompt-suggestion'
   sessionId: string
   suggestion: string
+  suggestions?: string[]
 }
 
 /** Full snapshot of a session's background-task list, pushed on the

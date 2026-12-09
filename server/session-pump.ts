@@ -1490,11 +1490,24 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // prompt_suggestion is ephemeral — not conversation content. Push
         // to dedicated subscribers and skip the history ring + broadcast.
         if (msg.type === 'prompt_suggestion') {
-          const suggestion = (msg as { suggestion?: string }).suggestion
+          // `suggestion` is the first candidate; `suggestions` is present only
+          // for a batch. Keep the cached pair in step so a reconnecting tab
+          // gets the same strip the live frame carried.
+          const frame = msg as { suggestion?: unknown; suggestions?: unknown }
+          const batch = Array.isArray(frame.suggestions)
+            ? frame.suggestions.filter((s): s is string => typeof s === 'string' && s.length > 0)
+            : []
+          const suggestion = typeof frame.suggestion === 'string' && frame.suggestion
+            ? frame.suggestion
+            : batch[0]
           if (typeof suggestion === 'string' && suggestion) {
+            const suggestions = batch[0] === suggestion
+              ? batch
+              : [suggestion, ...batch.filter((s) => s !== suggestion)]
             session.lastPromptSuggestion = suggestion
+            session.lastPromptSuggestions = suggestions
             for (const sub of session.promptSuggestionSubscribers) {
-              try { sub.push(suggestion) } catch { /* subscriber dead — skip */ }
+              try { sub.push({ suggestion, suggestions }) } catch { /* subscriber dead — skip */ }
             }
           }
           continue

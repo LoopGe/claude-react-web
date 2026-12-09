@@ -2791,6 +2791,9 @@ export type SDKPluginInstallMessage = {
 export type SDKPromptSuggestionMessage = {
     type: 'prompt_suggestion';
     suggestion: string;
+    /** The whole batch (best first, up to three) when the fork offered more
+     *  than one; absent for a single answer. */
+    suggestions?: string[];
     uuid: UUID;
     session_id: string;
 };

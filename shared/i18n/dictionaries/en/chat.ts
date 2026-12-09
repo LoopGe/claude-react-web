@@ -192,6 +192,7 @@ export const en = {
   'composer.expanded.exitAria': 'Exit expanded mode',
   'composer.preview.empty': 'Nothing to preview yet.',
   'composer.input.aria': 'Message input',
+  'composer.suggestions.aria': 'Suggested next messages',
   'composer.input.drop': 'Drop files to attach…',
   'composer.input.bash': 'Run a shell command in the session cwd (Enter = run)',
   'composer.input.send':

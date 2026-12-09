@@ -502,6 +502,10 @@ export interface ServerMirror {
   /** Predicted next-user-prompt from the SDK. Ephemeral — cleared when the
    *  user sends a new message or the transcript is cleared. */
   promptSuggestion: string | null
+  /** The whole batch from the same fork, best first (first entry ===
+   *  promptSuggestion). One entry when the fork offered a single line; empty
+   *  when there is none. Drives the composer's candidate strip. */
+  promptSuggestions: string[]
   /** Full task list (background Bash commands, subagents, ambient
    *  skip_transcript tasks), folded server-side from task_* system frames
    * and pushed as whole-array snapshots. Ephemeral — like
@@ -737,8 +741,10 @@ export type SessionAction =
       decision: { behavior: 'allow' | 'deny'; persisted: boolean; message?: string; questionResolution?: 'clarified' }
     }
   | { type: 'CONTEXT_USAGE'; usage: ContextUsage }
-  /** Predicted next-user-prompt from the SDK, or null to clear. */
-  | { type: 'PROMPT_SUGGESTION'; suggestion: string | null }
+  /** Predicted next-user-prompt from the SDK, or null to clear. `suggestions`
+   *  carries the batch (first entry === `suggestion`); omit it for the
+   *  older single-value shape. */
+  | { type: 'PROMPT_SUGGESTION'; suggestion: string | null; suggestions?: readonly string[] }
   /** Full task-list snapshot from the dedicated `tasks` WS channel
    *  (server folds task_started/updated/progress/notification frames into
    *  TaskRecordUi state and always pushes the whole array). Also enriches
@@ -922,6 +928,8 @@ export interface SessionSnapshot {
   tokenRate: number | null
   contextUsage: ContextUsage | null
   promptSuggestion: string | null
+  /** The batch behind `promptSuggestion` (first entry === that string). */
+  promptSuggestions: string[]
   /** Full task list — drives the TasksPanel and the header task-count chip. */
   tasks: TaskRecordUi[]
   error: string | null
@@ -1005,6 +1013,7 @@ export function createInitialServerMirror(): ServerMirror {
     liveTurn: null,
     contextUsage: null,
     promptSuggestion: null,
+    promptSuggestions: [],
     tasks: [],
     apiRetry: null,
     thinkingTokens: null,
