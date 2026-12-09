@@ -380,6 +380,7 @@
    the token block deliberately does not override; this is the skin-side
    stop.) */
 [data-skin="brutalist"] body.has-bg .sidebar,
+[data-skin="brutalist"] body.has-bg .brand,
 [data-skin="brutalist"] body.has-bg .main-header,
 [data-skin="brutalist"] body.has-bg .chat-panel {
   backdrop-filter: none;

@@ -5123,6 +5123,55 @@ export function App() {
     )
   }
 
+  /** The sidebar's title row. On desktop it lives in the permanent title row
+   *  above the app body (it must not collapse with the sessions); mobile keeps
+   *  it inside the drawer. */
+  const sidebarBrand = (
+    <div className="brand">
+      <span className="brand-dot" />
+      <span className="brand-name">claude-react-web</span>
+      {/* Right-aligned header actions: the palette's mouse entry point
+          (Ctrl+K opens the same surface) and, on desktop, the sidebar
+          hide/show toggle. Both ride the shared .icon-btn ghost tier so
+          they read as one cluster. */}
+      <div className="brand-actions">
+        <HoverHint label={tNav('brand.search')} side="bottom" align="end">
+          <button
+            type="button"
+            className="icon-btn brand-search"
+            aria-label={tNav('brand.search')}
+            onClick={() => setPaletteOpen(true)}
+          >
+            <IconSearch size={16} />
+          </button>
+        </HoverHint>
+        {!isMobile && (
+          <HoverHint
+            label={sidebarCollapsed
+                ? tNav('shell.showSidebar')
+                : tNav('shell.hideSidebar')}
+            side="bottom"
+            align="end"
+          >
+            <button
+              type="button"
+              className="icon-btn brand-collapse"
+              onClick={toggleSidebarCollapsed}
+              aria-pressed={!sidebarCollapsed}
+              aria-label={
+                sidebarCollapsed
+                  ? tNav('shell.showSidebar')
+                  : tNav('shell.hideSidebar')
+              }
+            >
+              <IconSidebar size={16} />
+            </button>
+          </HoverHint>
+        )}
+      </div>
+    </div>
+  )
+
   return (
     <ErrorBoundary>
     <ImageViewerProvider>
@@ -5169,112 +5218,11 @@ export function App() {
           a Tab-only user doesn't have to walk through the entire
           sidebar to reach the conversation. */}
       <a className="skip-link" href="#main">{tNav('shell.skipToChat')}</a>
-      {/* Desktop-only: a persisted `sidebarCollapsed` must not inert the mobile
-          drawer (the user may collapse on desktop, then resize to mobile). */}
-      <aside
-        className="sidebar"
-        aria-label={tNav('shell.sessionsAria')}
-        inert={!isMobile && sidebarCollapsed}
-        aria-hidden={!isMobile && sidebarCollapsed}
-        {...drawerSwipe}
-      >
-        <div className="brand">
-          <span className="brand-dot" /> claude-react-web
-          {/* The palette's mouse entry point: a right-aligned magnifier on
-              the sidebar header row (Ctrl+K opens the same surface). */}
-          <HoverHint label={tNav('brand.search')} side="bottom" align="end">
-            <button
-              type="button"
-              className="icon-btn brand-search"
-              aria-label={tNav('brand.search')}
-              onClick={() => setPaletteOpen(true)}
-            >
-              <IconSearch size={16} />
-            </button>
-          </HoverHint>
-        </div>
-        <SessionList
-          sessions={orderedSessions}
-          sessionsLoaded={sessionsLoaded}
-          openIds={openIds}
-          focusedId={focusedId}
-          defaults={defaults}
-          serverModels={serverModels}
-          resumingIds={resuming}
-          unread={unread}
-          deletingIds={deletingSessionIds}
-          onSelect={handleSelectFromSidebar}
-          onCreate={handleCreate}
-          onOpenPluginCenter={openPluginCenter}
-          onNewDefaultSession={handleCreateDefaultSession}
-          firstPartyTools={globalPrefs.firstPartyTools}
-          onDelete={handleDelete}
-          onSleep={sleepSession}
-          onClosePanel={closeSession}
-          onFork={handleFork}
-          onNewLikeThis={handleNewLikeThis}
-          onRestart={handleRestart}
-          onReorder={handleReorderSidebar}
-          onDropIntoGroup={handleAddToGroup}
-          onReorderInGroup={handleReorderInGroup}
-          onReorderGroups={handleReorderGroups}
-          onMoveGroup={handleMoveGroup}
-          newSessionDialogOpen={newSessionDialogOpen}
-          onNewSessionDialogChange={handleNewSessionDialogChange}
-          newSessionInitialGroupId={newSessionInitialGroupId ?? undefined}
-          onNewSessionInGroup={openNewSessionInGroup}
-          groups={groups}
-          sidebarSections={sidebarSections}
-          collapsedGroups={collapsedGroups}
-          onActivateGroup={handleActivateGroup}
-          onCreateGroup={handleCreateGroup}
-          onDeleteGroup={handleDeleteGroup}
-          onRenameGroup={handleRenameGroup}
-          onAddToGroup={handleAddToGroup}
-          onToggleGroupCollapse={toggleGroupCollapse}
-          activeGroupId={activeGroupId}
-          maxGroupSize={maxGroupSize}
-          isMobile={isMobile}
-          askConfirm={stripDialogs.askConfirm}
-          askPrompt={stripDialogs.askPrompt}
-        />
-        <SidebarPluginFooter />
-        <div
-          className={`sidebar-resizer ${sidebarResize.dragging ? 'dragging' : ''}`}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={tNav('shell.resizeSidebarAria')}
-          onMouseDown={sidebarResize.startDrag}
-          onKeyDown={onSidebarResizerKeyDown}
-          // Double-click resets to default.
-          onDoubleClick={() => setSidebarWidth(280)}
-          title={tNav('shell.resizeSidebarTitle')}
-          tabIndex={0}
-        />
-      </aside>
-
-      {/* Mobile drawer backdrop. Only rendered when the drawer is open on a
-          narrow viewport; clicking it closes the drawer. Hidden entirely on
-          desktop (the sidebar is a static grid column there). */}
-      {isMobile && drawerOpen && (
-        <div
-          className="drawer-backdrop"
-          onClick={() => setDrawerOpen(false)}
-          aria-hidden
-        />
-      )}
-
-      {/* tabIndex={-1} makes the landmark a programmatic focus target so
-          activating the skip-link (`href="#main"`) actually moves focus
-          here. Without it, the browser scrolls into view but focus stays
-          at the link, and the next Tab walks back through the sidebar ?           defeating the whole point of the skip-link. */}
-      <main className="main" id="main" tabIndex={-1} aria-label={tNav('shell.chatPanelsAria')}>
-        {/* Visually-hidden page heading so the landmark has a top-level
-            <h1> for screen-reader orientation. Without it the first heading
-            a SR user meets inside <main> is a per-panel header or the
-            empty-state <h2> — there's no "you are in the chat area" h1.
-            The aria-label on <main> names the region; this names the page. */}
-        <h1 className="sr-only">{tNav('shell.chatHeading')}</h1>
+      {/* Permanent title row: the sidebar's own title cell (brand + search +
+          collapse toggle) and the main header. Only the session body below
+          collapses — the title row never follows the toggle. */}
+      <div className="app-titlebar">
+        {!isMobile && sidebarBrand}
         <header className="main-header">
           {/* Windows custom titlebar: ☰ app menu replaces the native File/Edit
               bar. macOS keeps the native menu (no ☰). */}
@@ -5294,30 +5242,10 @@ export function App() {
               <IconMenu size={18} />
             </button>
           )}
-          {/* Desktop sidebar hide/show toggle. Rendered only on desktop — on mobile
-              the sidebar is a drawer controlled by the hamburger (drawer-toggle). */}
-          {!isMobile && (
-            <HoverHint
-              label={sidebarCollapsed
-                  ? tNav('shell.showSidebar')
-                  : tNav('shell.hideSidebar')}
-              side="bottom"
-              align="start"
-            >
-              <button
-                className="btn btn-icon"
-                onClick={toggleSidebarCollapsed}
-                aria-pressed={!sidebarCollapsed}
-                aria-label={
-                  sidebarCollapsed
-                    ? tNav('shell.showSidebar')
-                    : tNav('shell.hideSidebar')
-                }
-              >
-                <IconSidebar size={16} />
-              </button>
-            </HoverHint>
-          )}
+          {/* The desktop sidebar hide/show toggle lives in the sidebar's own
+              title cell (brand row) — the main header never carries a
+              sidebar button. The cell is permanent, so it also reopens a
+              collapsed sidebar. */}
           <ProfileSwitcher onManageProfiles={() => setGlobalSettingsOpen(true)} />
           {/* Full-session nav strip (hosts without a custom titlebar:
               browser, Linux desktop): every session stays reachable from the
@@ -5497,7 +5425,101 @@ export function App() {
             </HoverHint>
           </div>
         </header>
+      </div>
 
+      <div className="app-body">
+      {/* Desktop-only: a persisted `sidebarCollapsed` must not inert the mobile
+          drawer (the user may collapse on desktop, then resize to mobile). */}
+      <aside
+        className="sidebar"
+        aria-label={tNav('shell.sessionsAria')}
+        inert={!isMobile && sidebarCollapsed}
+        aria-hidden={!isMobile && sidebarCollapsed}
+        {...drawerSwipe}
+      >
+        {isMobile && sidebarBrand}
+        <SessionList
+          sessions={orderedSessions}
+          sessionsLoaded={sessionsLoaded}
+          openIds={openIds}
+          focusedId={focusedId}
+          defaults={defaults}
+          serverModels={serverModels}
+          resumingIds={resuming}
+          unread={unread}
+          deletingIds={deletingSessionIds}
+          onSelect={handleSelectFromSidebar}
+          onCreate={handleCreate}
+          onOpenPluginCenter={openPluginCenter}
+          onNewDefaultSession={handleCreateDefaultSession}
+          firstPartyTools={globalPrefs.firstPartyTools}
+          onDelete={handleDelete}
+          onSleep={sleepSession}
+          onClosePanel={closeSession}
+          onFork={handleFork}
+          onNewLikeThis={handleNewLikeThis}
+          onRestart={handleRestart}
+          onReorder={handleReorderSidebar}
+          onDropIntoGroup={handleAddToGroup}
+          onReorderInGroup={handleReorderInGroup}
+          onReorderGroups={handleReorderGroups}
+          onMoveGroup={handleMoveGroup}
+          newSessionDialogOpen={newSessionDialogOpen}
+          onNewSessionDialogChange={handleNewSessionDialogChange}
+          newSessionInitialGroupId={newSessionInitialGroupId ?? undefined}
+          onNewSessionInGroup={openNewSessionInGroup}
+          groups={groups}
+          sidebarSections={sidebarSections}
+          collapsedGroups={collapsedGroups}
+          onActivateGroup={handleActivateGroup}
+          onCreateGroup={handleCreateGroup}
+          onDeleteGroup={handleDeleteGroup}
+          onRenameGroup={handleRenameGroup}
+          onAddToGroup={handleAddToGroup}
+          onToggleGroupCollapse={toggleGroupCollapse}
+          activeGroupId={activeGroupId}
+          maxGroupSize={maxGroupSize}
+          isMobile={isMobile}
+          askConfirm={stripDialogs.askConfirm}
+          askPrompt={stripDialogs.askPrompt}
+        />
+        <SidebarPluginFooter />
+        <div
+          className={`sidebar-resizer ${sidebarResize.dragging ? 'dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={tNav('shell.resizeSidebarAria')}
+          onMouseDown={sidebarResize.startDrag}
+          onKeyDown={onSidebarResizerKeyDown}
+          // Double-click resets to default.
+          onDoubleClick={() => setSidebarWidth(280)}
+          title={tNav('shell.resizeSidebarTitle')}
+          tabIndex={0}
+        />
+      </aside>
+
+      {/* Mobile drawer backdrop. Only rendered when the drawer is open on a
+          narrow viewport; clicking it closes the drawer. Hidden entirely on
+          desktop (the sidebar is a static grid column there). */}
+      {isMobile && drawerOpen && (
+        <div
+          className="drawer-backdrop"
+          onClick={() => setDrawerOpen(false)}
+          aria-hidden
+        />
+      )}
+
+      {/* tabIndex={-1} makes the landmark a programmatic focus target so
+          activating the skip-link (`href="#main"`) actually moves focus
+          here. Without it, the browser scrolls into view but focus stays
+          at the link, and the next Tab walks back through the sidebar ?           defeating the whole point of the skip-link. */}
+      <main className="main" id="main" tabIndex={-1} aria-label={tNav('shell.chatPanelsAria')}>
+        {/* Visually-hidden page heading so the landmark has a top-level
+            <h1> for screen-reader orientation. Without it the first heading
+            a SR user meets inside <main> is a per-panel header or the
+            empty-state <h2> — there's no "you are in the chat area" h1.
+            The aria-label on <main> names the region; this names the page. */}
+        <h1 className="sr-only">{tNav('shell.chatHeading')}</h1>
         {/* Connection status (Reconnecting / Reconnected) is a toast on the
             global hub — see ReconnectToasts / useReconnectToasts. Mounted as
             a null-rendering bridge so toast-list churn doesn't re-render App. */}
@@ -5678,6 +5700,7 @@ export function App() {
         )}
         </div>
       </main>
+      </div>
 
       <Suspense fallback={null}>
         <CommandPalette

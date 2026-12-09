@@ -68,17 +68,15 @@
 }
 
 /* ── macOS: reserve room for traffic lights ─────────────────────────
- * Red/yellow/green sit at the top-left of the window. They overlap the
- * brand row when the sidebar is open, and the main-header when it is
- * collapsed OR when the <=768px drawer layout moves the brand off the
- * top row (Electron minWidth is 720, so that range is reachable).
+ * Red/yellow/green sit at the top-left of the window. The permanent title
+ * row keeps the brand cell under them at every desktop width (the sidebar
+ * toggle only collapses the body row). At <=768px the drawer layout moves
+ * the brand off the top row, so the main-header takes the padding instead
+ * (Electron minWidth is 720, so that range is reachable).
  * Alignment is NOT a platform difference: the base `.brand` is
  * left-aligned on every host.
  */
 .titlebar-mac .brand {
-  padding-left: var(--titlebar-traffic-width);
-}
-.titlebar-mac.sidebar-collapsed .main-header {
   padding-left: var(--titlebar-traffic-width);
 }
 @media (max-width: 768px) {

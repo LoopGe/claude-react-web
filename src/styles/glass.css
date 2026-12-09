@@ -66,6 +66,7 @@
 }
 
 :root[data-transparency="opaque"] body.has-bg .sidebar,
+:root[data-transparency="opaque"] body.has-bg .brand,
 :root[data-transparency="opaque"] body.has-bg .main-header {
   background-color: var(--bg-elev-solid);
   backdrop-filter: none;

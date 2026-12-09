@@ -2,8 +2,13 @@
 .app {
   --sidebar-width: 280px;
   display: grid;
-  grid-template-columns: var(--sidebar-width) 1fr;
-  transition: grid-template-columns var(--motion-duration-moderate) var(--motion-ease-standard);
+  /* Permanent title row over the collapsing body row. The sidebar toggle
+     only shrinks the body row's first column — the title row (brand cell +
+     main header) never moves or folds. */
+  grid-template-rows: auto 1fr;
+  /* One bounded column: the wrappers' min-content must never widen the
+     implicit track past the viewport. */
+  grid-template-columns: minmax(0, 1fr);
   /* dvh (dynamic viewport height) accounts for the mobile-browser URL bar
      collapse — 100vh on iOS/Android Safari/Chrome over-extends and clips
      content when the chrome retracts. The 100vh line is a fallback for
@@ -15,6 +20,22 @@
      chat message list push the whole page taller than the viewport. Every
      direct child must be explicitly constrained. */
   overflow: hidden;
+}
+/* The permanent title row: the sidebar's title cell (brand + search +
+   toggle) and the main header. Heights come from the two cells'
+   min-heights so the titlebar / short-screen overrides keep applying. */
+.app-titlebar {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) 1fr;
+  min-width: 0;
+}
+/* The only collapsible row: the sidebar body beside the chat panels. */
+.app-body {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) 1fr;
+  min-width: 0;
+  min-height: 0;
+  transition: grid-template-columns var(--motion-duration-moderate) var(--motion-ease-standard);
 }
 .sidebar {
   position: relative;
@@ -52,50 +73,73 @@ body.resizing-col * {
   cursor: col-resize !important;
   user-select: none !important;
 }
-/* Suppress the .app grid-column transition while the sidebar resizer is
-   being dragged — otherwise every mousemove restarts the 240ms ease and
+/* Suppress the body row's grid-column transition while the sidebar resizer
+   is being dragged — otherwise every mousemove restarts the 240ms ease and
    the sidebar trails the cursor instead of tracking 1:1. */
-body.resizing-col .app {
+body.resizing-col .app-body {
   transition: none;
 }
 
-/* Sidebar hide/show (desktop only). Collapsing sets the grid column to 0 so
-   the chat panels fill the window. Scoped to ≥769px — the mobile drawer in
-   utilities.css is untouched. `.app.sidebar-collapsed` (0,2,0) outranks the
-   base `.app` and the tablet `.app` override (both 0,1,0), so it wins at
-   every desktop width. */
+/* Sidebar hide/show (desktop only). Collapsing sets the body row's first
+   column to 0 so the chat panels fill the window — the title row above is
+   untouched. Scoped to ≥769px — the mobile drawer in utilities.css is
+   untouched. `.app.sidebar-collapsed .app-body` (0,3,0) outranks the base
+   `.app-body` and the tablet override (both 0,1,0), so it wins at every
+   desktop width. */
 @media (min-width: 769px) {
-  .app.sidebar-collapsed { grid-template-columns: 0 1fr; }
+  .app.sidebar-collapsed .app-body { grid-template-columns: 0 1fr; }
   .app.sidebar-collapsed .sidebar { border-right: none; }
   .app.sidebar-collapsed .sidebar-resizer { display: none; }
 }
 
 .brand {
   min-height: var(--app-header-height);
+  min-width: 0;
   padding: 0 var(--space-4);
   font-weight: 600;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  /* The wordmark stays left-aligned (flex default); this anchors the
-     right-aligned palette entry — an in-flow sibling would sit right after
-     the wordmark instead of at the row's edge. */
-  position: relative;
+}
+/* Desktop: the title cell paints its own chrome and continues the sidebar's
+   right hairline — it no longer sits inside <aside>. Mobile keeps the brand
+   in the drawer, where the sidebar supplies both. */
+@media (min-width: 769px) {
+  .brand {
+    background: var(--bg-elev);
+    border-right: 1px solid var(--border);
+  }
+  body.has-bg .brand {
+    background-color: color-mix(in srgb, var(--bg-elev-solid) var(--effective-app-chrome-alpha), transparent);
+    backdrop-filter: blur(var(--effective-app-chrome-blur));
+    -webkit-backdrop-filter: blur(var(--effective-app-chrome-blur));
+  }
+}
+/* The wordmark yields space first when the sidebar is dragged narrow; the
+   action cluster at the row's edge keeps its intrinsic width. */
+.brand-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .brand-dot {
   width: var(--size-10px); height: var(--size-10px); border-radius: var(--radius-circle);
   background: radial-gradient(circle at 30% 30%, var(--accent-bright), var(--accent));
   box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent);
+  flex-shrink: 0;
 }
-/* Right-aligned palette entry on the brand row. inset-block + auto margins
-   center it without a transform, which would collide with .icon-btn's press
-   scale. */
-.brand-search {
-  position: absolute;
-  inset-inline-end: var(--space-2);
-  inset-block: 0;
-  margin-block: auto;
+/* Right-aligned header actions (search + desktop sidebar toggle).
+   margin-left: auto anchors the cluster at the row's edge — the wordmark stays
+   left-aligned on every host, and squeezing the row never slides the buttons
+   over the text the way an absolutely positioned entry would. */
+.brand-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
 }
 
 .main {
@@ -105,11 +149,11 @@ body.resizing-col .app {
   min-height: 0;
   overflow: hidden;
 }
-/* App-level toolbar row. The sidebar toggle button sits at the left
-   (desktop only); the toolbar cluster stays flush-right via
-   margin-left: auto on .main-toolbar. */
+/* App-level toolbar row (the title row's second cell). The toolbar cluster
+   stays flush-right via margin-left: auto on .main-toolbar. */
 .main-header {
   min-height: var(--app-header-height);
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -2174,6 +2218,7 @@ body.resizing-col .app {
      what they say. Portalling forfeits the container's custom properties in
      exchange, hence the [data-portaled] re-declaration below. */
   body.has-bg .sidebar,
+  body.has-bg .brand,
   body.has-bg .main-header,
   body.has-bg .chat-panel,
   body.has-bg [data-portaled] {

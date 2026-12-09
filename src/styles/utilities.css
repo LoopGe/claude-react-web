@@ -2887,7 +2887,8 @@ button.tool-group-failed-jump:focus-visible {
    (drag-resized) width but never exceeds the tablet ceiling.
    ============================================================ */
 @media (min-width: 769px) and (max-width: 1024px) {
-  .app {
+  .app-titlebar,
+  .app-body {
     grid-template-columns: min(var(--sidebar-width), 240px) 1fr;
   }
 }
@@ -2904,10 +2905,16 @@ button.tool-group-failed-jump:focus-visible {
   /* Sidebar leaves the grid flow and becomes a sliding drawer; the
      single remaining column lets <main> fill the width. */
   .app {
-    grid-template-columns: 1fr;
     /* --app-vh is set by useVisualViewportHeight to the keyboard-excluded
        height; falls back to 100dvh when the API is unavailable. */
     height: var(--app-vh, 100dvh);
+  }
+  /* Single column for both rows: the title row is just the main header
+     (the brand lives in the drawer), and the fixed drawer leaves <main>
+     filling the body row. */
+  .app-titlebar,
+  .app-body {
+    grid-template-columns: 1fr;
   }
   .sidebar {
     position: fixed;
