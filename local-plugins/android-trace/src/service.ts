@@ -1,14 +1,19 @@
-import { definePlugin } from '@claude-react-web/plugin-api'
+import { definePlugin, defineToolServer } from '@claude-react-web/plugin-api'
+import { buildTraceTools } from './tools.js'
+import { TraceService } from './trace-service.js'
 
-// Tool registration and the session RPC command land in later tasks. This
-// scaffold only proves the manifest, the activation lifecycle, and the build.
+// One TraceService per activation; every session shares the registry but each
+// session gets its own active trace. `ctx.effect` closes every loaded engine
+// when the plugin is disabled or reloaded.
 export default definePlugin({
-  activate() {
-    // Task 5: register the `example-android-trace` tool server.
-    // Task 6: register the local `rpc` command.
+  activate(ctx) {
+    const service = new TraceService()
+    ctx.effect(() => () => service.dispose(), 'android-trace engines')
+    const tools = buildTraceTools(ctx.tools.z, ctx.tools.defineTool, service)
+    ctx.tools.register('example-android-trace', defineToolServer({ tools }))
+    // Task 6 registers the `rpc` command on the same service.
   },
   deactivate() {
-    // The host drops every registration on teardown; the engine LRU is
-    // disposed by the TraceService effect once it exists.
+    // The host disposes effects and drops tool registrations on teardown.
   },
 })

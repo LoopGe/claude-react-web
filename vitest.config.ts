@@ -101,6 +101,9 @@ export default defineConfig({
   // repo source (the same mapping a plugin's esbuild build uses).
   resolve: {
     alias: {
+      '@claude-react-web/plugin-api': fileURLToPath(
+        new URL('./packages/plugin-api/src/index.ts', import.meta.url),
+      ),
       '@claude-react-web/plugin-client': fileURLToPath(
         new URL('./packages/plugin-client/src/index.ts', import.meta.url),
       ),

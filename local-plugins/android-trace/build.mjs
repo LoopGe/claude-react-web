@@ -21,7 +21,10 @@ const shared = {
   sourcemap: false,
   target: 'es2022',
   logLevel: 'warning',
-  alias: { '@claude-react-web/plugin-api': sdk },
+  alias: {
+    '@claude-react-web/plugin-api': sdk,
+    immer: resolve(root, 'vendor/perfetto/immer-shim.js'),
+  },
 }
 
 await build({

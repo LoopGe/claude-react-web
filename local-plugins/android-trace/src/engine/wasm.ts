@@ -141,8 +141,12 @@ export class WasmTraceEngine {
     const limit = opts.limit ?? DEFAULT_QUERY_LIMIT
     const timeoutMs = opts.timeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS
     let timer: ReturnType<typeof setTimeout> | undefined
+    let timedOut = false
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`query timed out after ${timeoutMs} ms`)), timeoutMs)
+      timer = setTimeout(() => {
+        timedOut = true
+        reject(new Error(`query timed out after ${timeoutMs} ms`))
+      }, timeoutMs)
     })
     // A rejected successor after the timeout wins must not surface as an
     // unhandled rejection.
@@ -152,7 +156,9 @@ export class WasmTraceEngine {
     try {
       raw = await Promise.race([pending, timeout])
     } catch (err) {
-      this.dispose()
+      // Only a timeout poisons the engine: the RPC request still owns it.
+      // Ordinary SQL errors (unknown table, syntax) leave it usable.
+      if (timedOut) this.dispose()
       throw err
     } finally {
       if (timer) clearTimeout(timer)
