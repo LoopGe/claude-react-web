@@ -51,6 +51,49 @@ it('captures the used height, not a rect scaled by an ancestor transform', () =>
   expect(el!.style.height).toBe('100px')
 })
 
+/** Consumer whose measure refuses every read — the docked settings panel has
+ *  no `.settings-overlay` ceiling, so `measureTargetHeight` always returns
+ *  null there and no tween can ever run. */
+function UnmeasuredHarness({
+  animKey,
+  onReady,
+}: {
+  animKey: string
+  onReady: (captureHeight: () => void, el: HTMLElement) => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const { captureHeight } = useAutoHeightTransition(ref, animKey, {
+    measureTargetHeight: () => null,
+  })
+  useEffect(() => {
+    if (ref.current) onReady(captureHeight, ref.current)
+  }, [captureHeight, onReady])
+  return <div data-testid="target" ref={ref} />
+}
+
+it('releases a captureHeight pin when the target measurement is refused', () => {
+  // Docked session settings panel: captureHeight pins the body (fixed height +
+  // overflow:hidden) before the tab swap, and the measure then refuses every
+  // read because there is no overlay ceiling to tween toward. Without a
+  // release the body keeps that fixed height forever — the Appearance →
+  // General repro, where the settings page stops scrolling.
+  let capture: (() => void) | null = null
+  let el: HTMLElement | null = null
+  const onReady = (c: () => void, e: HTMLElement) => {
+    capture = c
+    el = e
+  }
+  const { rerender } = render(<UnmeasuredHarness animKey="a" onReady={onReady} />)
+  act(() => capture!())
+  expect(el!.style.height).not.toBe('')
+  expect(el!.classList.contains('auto-height-animating')).toBe(true)
+
+  rerender(<UnmeasuredHarness animKey="b" onReady={onReady} />)
+  expect(el!.style.height).toBe('')
+  expect(el!.style.overflow).toBe('')
+  expect(el!.classList.contains('auto-height-animating')).toBe(false)
+})
+
 /** Consumer mirroring the settings panel: a body ref driven by a measured
  *  target, watching an inner content element for size changes. */
 function ObservedHarness({

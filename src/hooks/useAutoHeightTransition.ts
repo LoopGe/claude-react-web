@@ -210,12 +210,24 @@ export function useAutoHeightTransition<T extends HTMLElement>(
   }, [])
 
   useLayoutEffect(() => {
+    const el = ref.current
     const nextHeight = readTargetHeight()
     if (nextHeight == null) {
       // Refused (unrendered) read: drop the baseline so the reveal's first
       // measurement rebases instead of gliding from the pre-hide target (see
-      // the observer's null branch).
+      // the observer's null branch). A captureHeight pin can never be released
+      // by a tween without a measurement, so release it here — otherwise the
+      // box keeps the captured fixed height + overflow:hidden forever. Real
+      // case: the settings panel docked in the side panel has no overlay
+      // ceiling, its measure refuses every read, and a tab switch would lock
+      // the body at the pre-switch height with scrolling disabled.
+      cleanupRef.current?.()
+      cleanupRef.current = null
+      animatingRef.current = false
+      pendingTargetHeightRef.current = null
+      startHeightRef.current = null
       lastTargetHeightRef.current = null
+      if (el) clearInlineHeight(el)
       return
     }
 
@@ -246,7 +258,7 @@ export function useAutoHeightTransition<T extends HTMLElement>(
     }
 
     animateFromTo(previousHeight, nextHeight)
-  }, [animateFromTo, observe, readTargetHeight, key])
+  }, [animateFromTo, clearInlineHeight, observe, readTargetHeight, ref, key])
 
   return { captureHeight }
 }
