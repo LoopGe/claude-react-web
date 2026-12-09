@@ -26,25 +26,10 @@ function collapseBlank(value: string | undefined): string | undefined {
 
 /** The override, with a blank value collapsed to "unset".
  *
- *  The SDK resolves its own config dir as `process.env.CLAUDE_CONFIG_DIR ?? …`
- *  — a nullish check — so an EMPTY value survives there and becomes a
- *  cwd-relative `projects/`. A blank value is easy to produce by accident
- *  (docker `-e CLAUDE_CONFIG_DIR`, a bare `VAR=` in .env). Treating it as unset
- *  here matches the CLI, and `normalizeClaudeConfigDirEnv()` removes it from
- *  the environment at boot so the SDK's in-process helpers agree too. */
+ *  A blank value is easy to produce by accident (docker `-e CLAUDE_CONFIG_DIR`,
+ *  a bare `VAR=` in .env). Treating it as unset matches the CLI. */
 function overrideFrom(env: NodeJS.ProcessEnv): string | undefined {
   return collapseBlank(env.CLAUDE_CONFIG_DIR)
-}
-
-/** Delete a blank `CLAUDE_CONFIG_DIR` from the environment.
- *
- *  Called once at boot. Without it a blank value leaves the SDK's in-process
- *  helpers (`listSessions()`, i.e. the /resume picker) on a cwd-relative
- *  `projects/` while every server-side reader and the CLI subprocess use
- *  `~/.claude` — the silent-empty symptom this module exists to remove. Only
- *  the variable's presence is changed; a real value is left untouched. */
-export function normalizeClaudeConfigDirEnv(env: NodeJS.ProcessEnv = process.env): void {
-  if (overrideFrom(env) === undefined) delete env.CLAUDE_CONFIG_DIR
 }
 
 /** The CLI's config dir: `$CLAUDE_CONFIG_DIR` when set, else `~/.claude`.

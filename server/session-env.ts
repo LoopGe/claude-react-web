@@ -21,12 +21,6 @@ const log = createLogger('session-env')
  *  somewhere every server-side reader (history, replay, fork, skills,
  *  settings) never looks, so the session would silently lose its history.
  *
- *  `CLAUDE_CODE_CUSTOM_OAUTH_URL` is the same class of redirection at one
- *  remove: it changes the FILENAME the CLI writes its global config under
- *  (`BF()` → `.claude-custom-oauth.json`), so claudeUserConfigPath() — which
- *  pins the plain name, matching a CLI that never receives this variable —
- *  would stop finding it.
- *
  *  Stored upper-cased (the literals below already are) and matched with
  *  `isBlockedEnvVar`, because Windows environment-variable names are
  *  case-insensitive: a request spelling the key `claude_config_dir` would
@@ -43,7 +37,6 @@ export const BLOCKED_ENV_VARS: ReadonlySet<string> = new Set([
   'HOME',
   'USERPROFILE', // redirect home dir / credential reads
   'CLAUDE_CONFIG_DIR', // redirect the CLI's config dir
-  'CLAUDE_CODE_CUSTOM_OAUTH_URL', // changes the CLI's global-config FILENAME
   'COMSPEC',
   'SYSTEMROOT',
   'WINDIR', // Windows system paths

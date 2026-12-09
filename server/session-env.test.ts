@@ -42,12 +42,5 @@ describe('filterClientEnv', () => {
       expect(isBlockedEnvVar('CLAUDE_CONFIG_DIR')).toBe(true)
       expect(isBlockedEnvVar('MY_FLAG')).toBe(false)
     })
-
-    // Changes the FILENAME the CLI writes its global config under, so it moves
-    // the file claudeUserConfigPath() reads — the same class of redirection as
-    // CLAUDE_CONFIG_DIR.
-    it('blocks CLAUDE_CODE_CUSTOM_OAUTH_URL', () => {
-      expect(filterClientEnv({ CLAUDE_CODE_CUSTOM_OAUTH_URL: 'https://oauth.example.com' })).toEqual({})
-    })
   })
 })

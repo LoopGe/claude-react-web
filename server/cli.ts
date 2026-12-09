@@ -32,7 +32,6 @@ import { createNativeHostPorts } from './providers/native-host-adapters.js'
 import { checkForUpdates } from './update-checker.js'
 import { startUpdateSchedule } from './update-schedule.js'
 import { startEventLoopProbe } from './event-loop-probe.js'
-import { normalizeClaudeConfigDirEnv } from './claude-config-dir.js'
 import { parseServerArgs, parseArgv, HELP, type CliArgs } from './cli/args.js'
 import { runCliCommand, topLevelHelp, GROUPS } from './cli/index.js'
 import type { CliContext } from './cli/types.js'
@@ -40,11 +39,6 @@ import type { CliContext } from './cli/types.js'
 const log = createLogger('cli')
 
 async function main() {
-  // Collapse a blank CLAUDE_CONFIG_DIR before anything resolves a CLI-owned
-  // path: the SDK reads the variable directly with a nullish check, so an
-  // empty value would otherwise leave its in-process helpers on a
-  // cwd-relative projects/ while every server-side reader uses ~/.claude.
-  normalizeClaudeConfigDirEnv()
   const argv = process.argv.slice(2)
   const { stateDir: sd, config: configPath, command, commandArgv } = parseArgv(argv)
   // Apply --config before any loadConfig() so every reader/writer of the
