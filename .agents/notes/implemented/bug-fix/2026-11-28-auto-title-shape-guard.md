@@ -39,9 +39,23 @@ The manager gate alone would leave the bad title in the session log, which is th
 - Buys: the sidebar/picker/restart path can no longer display a structured payload as a name, for any provider or any future model, and the native log keeps claude `persist:true` parity without inheriting its failure mode.
 - Known gaps (deliberate): a single-line, non-JSON, ≤120-char nonsense reply still titles the session — that is prose, and no shape rule can call it wrong; the claude-SDK path inherits the manager gate unchanged (the CLI's own titling model was never the failing component here).
 
+## Update 2026-12-09 — the title call now sees the first message's images
+
+The shape guard catches malformed titles, not semantically blind ones. A session whose first message was 「这个图是什么意思」 with an attached screenshot was named 「询问图片含义但未提供图片」. The title request only carried the typed text (the client's `autoTitleDescription(text, full)` path), so the naming model never saw the image; an image-only first turn sent an empty description. The model then did exactly what it was asked — described the request — and the result passed every shape check.
+
+Decision: the client forwards the first message's durable image refs in `POST /sessions/:id/title`; the route validates each with `isImageRefBlock` and caps at `AUTO_TITLE_MAX_IMAGES = 1`; `SessionManager.autoGenerateTitle` forwards them to the provider; native `generateTitle` resolves the ref through the image port and sends the `<request>` text plus one base64 image block to the aux call. Every image-read failure is caught and degrades to the previous text-only title. The prompt now says the request may carry images, asks for the topic or task rather than the act of asking or an answer, and forbids claiming an attachment is missing.
+
+Why refs from the client instead of a server-side scan of the session log: the title request is fired immediately after the send POST, while the pump may not have durably appended the prompt yet — a log scan would race that append. The client already holds the refs from the message it just sent.
+
+Why one image: a message may legally carry 20. One is enough to name the topic; all 20 would bill vision tokens for no naming gain.
+
+Why not defer the title call until the first assistant reply: that avoids the extra vision input and uses a richer text context, but the title appears much later and needs a new turn-end trigger plus an exchange-context parameter. Why not a marker like `[附带 1 张图片]`: cheap, but the model still cannot see the image's topic and can still write a meta description.
+
+Consequences: an image-bearing first turn costs one extra image input in the title call (the main turn already sent it). Image-only first turns become nameable. A configured `recapModel` keeps the text-only path when there is text to name; an image-only turn falls back to the session model (which just accepted the image), because a text-only model has no subject. A malformed or unreadable ref degrades to a text-only title, never to a failed send.
+
 ## Testing
 
-`shared/auto-title.test.ts` pins the predicate (with the real regression payload verbatim), `server/session-manager.test.ts` pins manager rejection → untitled + slot-reuse, `native-session.test.ts` pins the prompt text, the `<request>` wrap, and no-append-for-not-title-shaped responses, and `e2e-tools.test.ts` pins the end-to-end aux request body.
+`shared/auto-title.test.ts` pins the predicate (with the real regression payload verbatim), `server/session-manager.test.ts` pins manager rejection → untitled + slot-reuse, `native-session.test.ts` pins the prompt text, the `<request>` wrap, and no-append-for-not-title-shaped responses, and `e2e-tools.test.ts` pins the end-to-end aux request body. The 2026-12-09 follow-up adds `server/routes/title.test.ts` coverage for validated/capped image refs plus native tests for the one-image multimodal `userContent`, the recap-model text-only path, and the unreadable-image fallback.
 
 ## Related
 

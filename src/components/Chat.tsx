@@ -114,7 +114,7 @@ import { SessionSearchPanel } from './SessionSearchPanel'
 import type { MessagePreviewTarget } from '../hooks/useMessagePreview'
 import { useSessionTaskCounts, useSessionField, useSessionSeqForUuid, useSessionSelector, getSessionStore, selectHasActivePhase, selectHasTranscriptBackground, selectHasLiveSyncSubagent } from '../session-store/selectors'
 import { isTerminalTaskStatus } from '../../shared/tasks'
-import { computeWaiting, computeTurnActive, autoTitleDescription, isHumanUserMessage, countQueuedUserTurns } from '../session-store/normalize'
+import { computeWaiting, computeTurnActive, autoTitleDescription, autoTitleImages, isHumanUserMessage, countQueuedUserTurns } from '../session-store/normalize'
 import { createDedupGuard, shouldMountWorkingBubble, shouldOfferBackgroundAction } from '../utils/task-actions'
 import { composeOutgoing } from '../utils/outgoing-text'
 import { planSubmission } from '../utils/submission'
@@ -1793,6 +1793,9 @@ export const Chat = memo(function Chat({
     // immediately instead of text-only until materialization. Pure; refs are
     // ready past the pending/failed gates above. Reused for the POST below.
     const outgoing = buildOutgoingBody(full, pastedImages.images, fileDrafts.ready)
+    // Capture the title images BEFORE the success path clears the composer
+    // drafts; the fire-and-forget title call below reads this pre-clear array.
+    const titleImages = isFirstUserTurn ? autoTitleImages(pastedImages.images) : []
     const pendingId = insertUserMessage('content' in outgoing ? outgoing.content : outgoing.text, turnActiveRef.current)
     // Idempotency key for the POST (spec §8.3): the optimistic placeholder id.
     // Every send now inserts a placeholder (a text-less images/files-only send
@@ -1836,11 +1839,16 @@ export const Chat = memo(function Chat({
       // Auto-title (fire-and-forget): on the first user turn of an untitled
       // session, ask the server to generate a title from this message. The
       // server no-ops if the user has already named the session, so a
-      // user-chosen title is never overwritten. A failed title call must
-      // never affect message sending.
+      // user-chosen title is never overwritten. Image refs ride along so the
+      // naming model can see what the user attached; without them an
+      // image-plus-text turn titles as "asked about an image, none provided".
+      // A failed title call must never affect message sending.
       if (isFirstUserTurn && !sessionTitleRef.current) {
         const description = autoTitleDescription(text, full)
-        void api.post(`/sessions/${session.id}/title`, { description }).catch(() => {})
+        void api.post(`/sessions/${session.id}/title`, {
+          description,
+          ...(titleImages.length > 0 ? { images: titleImages } : {}),
+        }).catch(() => {})
       }
     } catch (e) {
       setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)

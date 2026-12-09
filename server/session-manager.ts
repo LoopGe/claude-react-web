@@ -25,7 +25,7 @@ import type { FileAttachmentRef } from '../shared/attachments.js'
 import type { MemoryFileResponse, MemoryStoreResponse } from '../shared/memory-store.js'
 import { fileHandleText } from '../shared/upload-handle.js'
 import { imageHandleText } from '../shared/image-handle.js'
-import { isImageRefBlock, type ImageRefBlock } from '../shared/image-attachment.js'
+import { isImageRefBlock, type ImageAttachmentRef, type ImageRefBlock } from '../shared/image-attachment.js'
 import { isResolvedImageBlock, publicAttachmentContent, resolveAttachmentContent, resolveImageBlocks, type ResolvedImageBlock } from './attachment-resolver.js'
 import type { AgentUserMessage, AnyAgentUserMessage, ProviderContentBlock, ProviderInputContentBlock, PublicAgentUserMessage, SkillMentionBatch } from './agent-message.js'
 import { UploadStore } from './upload-store.js'
@@ -8092,35 +8092,37 @@ export class SessionManager {
     return this.timeSdkControl(id, 'getUsage', fn)
   }
 
-  /** Auto-generate a session title from a short description, via the SDK's
-   *  `generate_session_title` control request (persisted to the CLI
-   *  transcript via `persist: true` so it survives resume). NO-OP when the
-   *  session already has a title — the user named it, or an earlier
-   *  auto-title landed — so a user-chosen title is never overwritten.
-   *  Mirrors usage()/accountInfo() as a capability-gated provider passthrough,
-   *  but additionally writes the title into SessionMeta + broadcasts a
-   *  session-update so every tab's sidebar refreshes. */
-  async autoGenerateTitle(id: string, description: string): Promise<SessionInfo> {
+  /** Auto-generate a session title from a short description plus the first
+   *  message's image refs, via the provider's `generateTitle` control (the
+   *  provider persists a validated title in its own session state, so an
+   *  auto-titled session recovers with it). The images let the naming model
+   *  see what the user attached instead of titling a request that merely
+   *  REFERENCES an image. NO-OP when the session already has a title — the
+   *  user named it, or an earlier auto-title landed — so a user-chosen title
+   *  is never overwritten. Mirrors usage()/accountInfo() as a
+   *  capability-gated provider passthrough, but additionally writes the title
+   *  into SessionMeta + broadcasts a session-update so every tab's sidebar
+   *  refreshes. */
+  async autoGenerateTitle(id: string, description: string, images: readonly ImageAttachmentRef[] = []): Promise<SessionInfo> {
     const s = this.requireLive(id)
     // Guard FIRST: a named session must never trigger an LLM title call.
     // The default path stays strictly overwrite-free.
     if (s.title) return this.info(s)
-    const fn = this.requireHandleMethod<(desc: string) => Promise<unknown>>(
+    const fn = this.requireHandleMethod<(desc: string, refs?: readonly ImageAttachmentRef[]) => Promise<unknown>>(
       s,
       'generateTitle',
       'auto-title',
       'supportsSessionTitle',
     )
-    const raw = await this.timeSdkControl(id, 'generateSessionTitle', () => fn(description))
+    const raw = await this.timeSdkControl(id, 'generateSessionTitle', () => fn(description, images))
     // Re-check AFTER the await: the LLM call takes seconds, and a user
     // rename (or a second tab's title call) that landed in that window
     // must not be clobbered — the no-overwrite guard only held at entry.
     if (s.title) return this.info(s)
-    // The SDK's `generateSessionTitle` resolves to the title STRING itself
-    // (it returns `response.title`), not a `{ title }` wrapper object.
-    // Parsing `raw.title` against a plain string always yielded '' — so
-    // auto-title silently produced no title for every session. The whole
-    // resolved value IS the title.
+    // The provider's title control resolves to the title STRING itself, not a
+    // `{ title }` wrapper object. Parsing `raw.title` against a plain string
+    // always yielded '' — so auto-title silently produced no title for every
+    // session. The whole resolved value IS the title.
     // Shape-checked, not just trimmed: a strong-instruction-following model
     // can answer the description instead of titling it (a native title call
     // returned an AskUserQuestion JSON payload as its "title"). A rejected

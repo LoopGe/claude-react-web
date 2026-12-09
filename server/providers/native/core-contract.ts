@@ -17,6 +17,7 @@
 import type { RequestMessage } from './vocabulary/message.js'
 import type { NativeCoreFrame } from './vocabulary/live-frame.js'
 import type { NativeFileAttachment } from '../../../shared/attachment-types.js'
+import type { ImageAttachmentRef } from '../../../shared/image-attachment.js'
 import type { SessionToolProfile } from '../../../shared/tool-profile.js'
 import type { SupplementOutcome } from '../steering-format.js'
 import type { HookEvent } from '../../../shared/hooks.js'
@@ -191,7 +192,7 @@ export interface NativeSessionCore {
   getResetBaseSettings?(): NativeResetBaseSettings
   getUsage?(): Promise<unknown>
   accountInfo?(): Promise<unknown>
-  generateTitle?(description: string): Promise<unknown>
+  generateTitle?(description: string, images?: readonly ImageAttachmentRef[]): Promise<unknown>
 
   interrupt?(opts?: { cancelQueued?: boolean }): Promise<NativeInterruptReceipt | void>
   abort(): void

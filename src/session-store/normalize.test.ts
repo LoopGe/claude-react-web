@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { shouldHideByDefault, isLocalCommandLogUserMessage, isHumanUserMessage, computeWaiting, computeTurnActive, countTaskActivity, countQueuedUserTurns, getActiveWorktree, subagentChildArgSummary, getSubagentChildStarts, toTranscriptItem, autoTitleDescription, parseTaskNotification } from './normalize'
+import { shouldHideByDefault, isLocalCommandLogUserMessage, isHumanUserMessage, computeWaiting, computeTurnActive, countTaskActivity, countQueuedUserTurns, getActiveWorktree, subagentChildArgSummary, getSubagentChildStarts, toTranscriptItem, autoTitleDescription, autoTitleImages, parseTaskNotification } from './normalize'
 import type { SdkMessage, TaskRecordUi } from '../types'
 import { TERMINAL_TASK_STATUSES } from '../../shared/tasks.js'
 
@@ -661,5 +661,13 @@ describe('autoTitleDescription', () => {
   it('truncates to 300 chars', () => {
     const long = 'x'.repeat(400)
     expect(autoTitleDescription(long, long).length).toBe(300)
+  })
+})
+
+describe('autoTitleImages', () => {
+  it('wraps published refs in the image-block wire shape and drops legacy drafts', () => {
+    const attachment = { id: `sha256:${'a'.repeat(64)}`, mediaType: 'image/png' as const, bytes: 3, width: 1, height: 1 }
+    const base = { id: 'img', data: '', mediaType: 'image/png' as const, width: 1, height: 1, size: 3, previewUrl: 'blob:x' }
+    expect(autoTitleImages([{ ...base, attachment }, base])).toEqual([{ type: 'image', attachment }])
   })
 })

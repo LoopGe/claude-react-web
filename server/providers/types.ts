@@ -11,6 +11,7 @@ import type { InProcessHookForward, InProcessSubagentStop, InProcessTaskSnapshot
 import type { SessionToolProfile } from '../../shared/tool-profile.js'
 import type { SupplementOutcome } from './steering-format.js'
 import type { NativeFileAttachment } from './attachment-types.js'
+import type { ImageAttachmentRef } from '../../shared/image-attachment.js'
 import type { HookEvent, HookDecision } from '../../shared/hooks.js'
 
 export interface ProviderAttachmentOccurrence {
@@ -403,11 +404,13 @@ export interface ProviderSessionHandle {
    *  organization / subscriptionType / tokenSource / apiKeySource /
    *  apiProvider. Read-only control request; needs a live session. */
   accountInfo?(): Promise<unknown>
-  /** Auto-generate a session title (SDK Query.generateSessionTitle —
-   *  `generate_session_title` control request). `description` is a short
-   *  text the CLI uses to synthesize a title. `persist: true` is passed to
-   *  the SDK so the title also survives resume via the CLI transcript. */
-  generateTitle?(description: string): Promise<unknown>
+  /** Auto-generate a session title through the provider's title control.
+   *  `description` is a short text the provider's naming model uses to
+   *  synthesize a title; `images` are the first message's durable image refs,
+   *  which the native provider resolves so the naming model can see what the
+   *  user attached. The provider persists a validated title in its own
+   *  session state, so an auto-titled session recovers with its title. */
+  generateTitle?(description: string, images?: readonly ImageAttachmentRef[]): Promise<unknown>
   /** Read a file's content (SDK Query.readFile) — gated by the session's
    *  Read-permission rules inside the SDK. `path` is relative to cwd or
    *  absolute; resolves to `{ contents }` or null (denied / missing). */

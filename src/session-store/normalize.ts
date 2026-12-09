@@ -1,4 +1,4 @@
-import type { Block, SdkMessage } from '../types'
+import type { Block, PastedImage, SdkMessage } from '../types'
 import type {
   ActiveSubagent,
   ActiveWorktree,
@@ -17,6 +17,7 @@ import { countMessageSearchMatches, type MessageSearchSegment } from '../../shar
 import { parseWorkflowMeta, scriptPathBasename } from './workflow-meta'
 import { isEmptyResultFrame } from '../../shared/results.js'
 import { isFileBlock } from '../../shared/attachments.js'
+import type { ImageRefBlock } from '../../shared/image-attachment'
 import {
   isHumanUserMessage,
   isTaskNotificationUserMessage,
@@ -424,6 +425,15 @@ export function getEnterPlanToolUseIds(msg: SdkMessage): string[] {
 export function autoTitleDescription(text: string, full: string): string {
   const src = text.trim() || full
   return src.trim().slice(0, 300)
+}
+
+/** The title request's image blocks: one per published draft image. Uses the
+ *  same `{ type: 'image', attachment }` wire shape as the message body, so
+ *  the title route's `isImageRefBlock` gate accepts exactly what the client
+ *  sends. Legacy draft images with only inline base64 have no store ref and
+ *  are omitted. */
+export function autoTitleImages(images: readonly PastedImage[]): ImageRefBlock[] {
+  return images.flatMap((img) => (img.attachment ? [{ type: 'image' as const, attachment: img.attachment }] : []))
 }
 
 // `computeWaiting` / `computeTurnActive` / `countTaskActivity` moved to

@@ -31,6 +31,8 @@ import { imagePayloadOfMessage } from '../../shared/user-frames.js'
 import { metrics } from '../metrics.js'
 import { TASK_RESULT_PAGE_MAX_CHARS } from '../../shared/tasks.js'
 import { splitMentionContext } from '../../shared/session-mention.js'
+import { isImageRefBlock } from '../../shared/image-attachment.js'
+import { AUTO_TITLE_MAX_IMAGES } from '../../shared/auto-title.js'
 import { createOutgoingMentions } from '../outgoing-message.js'
 import { fetchMentionCandidates, type PluginMentionHost } from '../plugin-mentions.js'
 
@@ -597,18 +599,24 @@ export function buildSessionRouter(
     return c.json({ session: info })
   })
 
-  // Auto-generate a session title (first user message as description). The
+  // Auto-generate a session title (first user message as description, plus
+  // its image refs so the naming model sees what the user attached). The
   // manager no-ops when the session already has a title, so this never
-  // overwrites a user-chosen name. `description` is optional and truncated.
+  // overwrites a user-chosen name. `description` is optional and truncated;
+  // malformed image refs are dropped — a bad attachment must not block the
+  // title call.
   app.post('/sessions/:id/title', async (c) => {
     const id = c.req.param('id')
-    const body = await safeJson<{ description?: string }>(c.req)
+    const body = await safeJson<{ description?: string; images?: unknown }>(c.req)
     // §7.1: the description is user text. If a caller ever forwards the
     // raw sent body (which carries the `[mention-context …]` prefix), the
     // snapshot must not become the title's subject.
     const raw = typeof body?.description === 'string' ? body.description : ''
     const description = splitMentionContext(raw).body.trim().slice(0, 600)
-    const info = await sm.autoGenerateTitle(id, description)
+    const images = Array.isArray(body?.images)
+      ? body.images.filter(isImageRefBlock).map((block) => block.attachment).slice(0, AUTO_TITLE_MAX_IMAGES)
+      : []
+    const info = await sm.autoGenerateTitle(id, description, images)
     return c.json({ session: info })
   })
 

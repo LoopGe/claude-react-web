@@ -16,6 +16,11 @@
  *  anything past it is far outside "a concise title" either way. */
 export const AUTO_TITLE_MAX_CHARS = 120
 
+/** Images forwarded to one title call. One image is enough to name the topic;
+ *  a message may legally carry up to 20, and sending all of them would bill
+ *  vision tokens for no naming gain. */
+export const AUTO_TITLE_MAX_IMAGES = 1
+
 /** Normalize a generated-title response into a storable title, or '' when the
  *  response is not title-shaped (empty, multi-line, overlong, or a JSON
  *  document — the observed failure mode). '' means "leave the session
