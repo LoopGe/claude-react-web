@@ -1,5 +1,5 @@
 {
-  "total": 168,
+  "total": 137,
   "files": {
     "app-plugins/plugin-api.ts": 1,
     "app-plugins/PluginCommandResultHost.tsx": 6,
@@ -18,7 +18,6 @@
     "components/ContextOrb.tsx": 3,
     "components/createMenuItems.tsx": 7,
     "components/DesktopTitlebarTabs.tsx": 7,
-    "components/DevTraceButton.tsx": 17,
     "components/EasterEggGame.tsx": 5,
     "components/EffortSlider.tsx": 3,
     "components/ElapsedTimer.tsx": 1,
@@ -40,7 +39,6 @@
     "components/SearchField.tsx": 1,
     "components/SetupWebImport.tsx": 1,
     "components/Skeleton.tsx": 1,
-    "components/terminal/TerminalOverlay.tsx": 14,
     "components/ToastHost.tsx": 4,
     "components/tool-views/BashToolView.tsx": 2,
     "components/tool-views/EditWriteViews.tsx": 1,

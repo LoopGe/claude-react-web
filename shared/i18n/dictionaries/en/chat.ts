@@ -438,6 +438,41 @@ export const en = {
   'todo.aria': 'Task checklist',
   'todo.expand': 'Expand task list',
   'todo.collapse': 'Collapse task list',
+
+  // ── Embedded terminal chrome ──
+  'terminal.aria': 'Terminal',
+  'terminal.fallbackTitle': 'terminal',
+  'terminal.restoredTitle':
+    'Output above the restart divider is history from before the server restarted.',
+  'terminal.restored': 'Restored history',
+  'terminal.killAria': 'Kill terminal',
+  'terminal.killHint': 'Kill the shell and clear its screen',
+  'terminal.closeAria': 'Close terminal',
+  'terminal.unavailable': 'Terminal is unavailable on this host.',
+  'terminal.exited': 'Process exited.',
+  'terminal.exitedCode': 'Process exited (code {code}).',
+  'terminal.restart': 'Restart',
+  'terminal.previousRestored': 'Previous session history restored.',
+  'terminal.idle': 'No terminal running.',
+  'terminal.new': 'New terminal',
+
+  // ── Performance trace button (dev-only) ──
+  'devTrace.groupAria': 'Performance trace',
+  'devTrace.capturing': 'Capturing…',
+  'devTrace.stopFirst': 'Stop the recording first',
+  'devTrace.captureHint': 'Capture the last {seconds}s (+{tail}s tail) as a Perfetto trace',
+  'devTrace.captureAria': 'Capture performance trace',
+  'devTrace.recordStopAria': 'Stop recording performance trace',
+  'devTrace.recordStartAria': 'Start recording performance trace',
+  'devTrace.stopHint': 'Stop recording and save (max {seconds}s)',
+  'devTrace.startHint': 'Start recording a performance trace; right-click for recording options',
+  'devTrace.menuAria': 'Trace recording options',
+  'devTrace.menuTitle': 'Record options',
+  'devTrace.menuNote': 'Geometry and visual probes are recorded only between Record start and stop.',
+  'devTrace.option.performance': 'Performance',
+  'devTrace.option.reactInput': 'React & input',
+  'devTrace.option.foldScroll': 'Fold & scroll geometry',
+  'devTrace.option.visual': 'Visual movement',
 } as const
 
 export type ChatKey = keyof typeof en

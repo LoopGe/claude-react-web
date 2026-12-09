@@ -22,17 +22,19 @@ import { downloadJson } from '../utils/downloadJson'
 import { HoverHint } from './HoverHint'
 import { HoverPopover } from './HoverPopover'
 import { IconCircleDot, IconGauge } from './icons/ToolIcons'
+import { useT } from '../i18n/useT'
+import type { ChatKey } from '../../shared/i18n/dictionaries/en/chat'
 
 const CAPTURE_WINDOW_MS = 10_000
 const CAPTURE_TAIL_MS = 2_000
 const MAX_RECORD_MS = TRACE_WINDOW_MS
 const RECORD_OPTIONS_KEY = 'crw:dev-trace-record-options:v1'
 
-const OPTION_LABELS: Array<{ key: keyof TraceRecordOptions; label: string }> = [
-  { key: 'performance', label: 'Performance' },
-  { key: 'reactInput', label: 'React & input' },
-  { key: 'foldScroll', label: 'Fold & scroll geometry' },
-  { key: 'visual', label: 'Visual movement' },
+const OPTION_LABELS: Array<{ key: keyof TraceRecordOptions; label: ChatKey }> = [
+  { key: 'performance', label: 'devTrace.option.performance' },
+  { key: 'reactInput', label: 'devTrace.option.reactInput' },
+  { key: 'foldScroll', label: 'devTrace.option.foldScroll' },
+  { key: 'visual', label: 'devTrace.option.visual' },
 ]
 
 function isTraceRecordOptions(value: unknown): value is TraceRecordOptions {
@@ -50,6 +52,7 @@ function saveTrace(windowMs: number, now: number, recordOptions?: TraceRecordOpt
 }
 
 export function DevTraceButton() {
+  const t = useT('chat')
   const [capturing, setCapturing] = useState(false)
   const [recording, setRecording] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -133,14 +136,17 @@ export function DevTraceButton() {
   }, [recordOptions, stopRecording])
 
   return (
-    <div className="dev-trace-group" role="group" aria-label="Performance trace">
+    <div className="dev-trace-group" role="group" aria-label={t('devTrace.groupAria')}>
       <HoverHint
         label={
           capturing
-            ? 'Capturing…'
+            ? t('devTrace.capturing')
             : recording
-              ? 'Stop the recording first'
-              : `Capture the last ${CAPTURE_WINDOW_MS / 1000}s (+${CAPTURE_TAIL_MS / 1000}s tail) as a Perfetto trace`
+              ? t('devTrace.stopFirst')
+              : t('devTrace.captureHint', {
+                  seconds: CAPTURE_WINDOW_MS / 1000,
+                  tail: CAPTURE_TAIL_MS / 1000,
+                })
         }
         side="bottom"
         align="end"
@@ -150,7 +156,7 @@ export function DevTraceButton() {
           className={`btn btn-icon ${capturing ? 'active' : ''}`}
           onClick={capture}
           disabled={capturing || recording}
-          aria-label="Capture performance trace"
+          aria-label={t('devTrace.captureAria')}
         >
           <IconGauge size={16} />
         </button>
@@ -167,7 +173,7 @@ export function DevTraceButton() {
         disabled={capturing}
         aria-haspopup="dialog"
         aria-expanded={menuOpen}
-        aria-label={recording ? 'Stop recording performance trace' : 'Start recording performance trace'}
+        aria-label={recording ? t('devTrace.recordStopAria') : t('devTrace.recordStartAria')}
       >
         <IconCircleDot size={16} />
       </button>
@@ -175,15 +181,15 @@ export function DevTraceButton() {
           directly instead of HoverHint (which owns its trigger ref). */}
       <HoverPopover triggerRef={recordButtonRef} side="bottom" align="end">
         {capturing
-          ? 'Capturing…'
+          ? t('devTrace.capturing')
           : recording
-            ? `Stop recording and save (max ${MAX_RECORD_MS / 1000}s)`
-            : 'Start recording a performance trace; right-click for recording options'}
+            ? t('devTrace.stopHint', { seconds: MAX_RECORD_MS / 1000 })
+            : t('devTrace.startHint')}
       </HoverPopover>
       {menuOpen && !recording && (
         <FloatingSurfaceProvider surfaceId={surfaceId}>
-          <div ref={menuRef} className="dev-trace-menu" role="dialog" aria-label="Trace recording options">
-          <div className="dev-trace-menu-title">Record options</div>
+          <div ref={menuRef} className="dev-trace-menu" role="dialog" aria-label={t('devTrace.menuAria')}>
+          <div className="dev-trace-menu-title">{t('devTrace.menuTitle')}</div>
           {OPTION_LABELS.map(({ key, label }) => (
             <label key={key} className="dev-trace-menu-option">
               <input
@@ -193,10 +199,10 @@ export function DevTraceButton() {
                   setRecordOptions((current) => ({ ...current, [key]: !current[key] }))
                 }}
               />
-              <span>{label}</span>
+              <span>{t(label)}</span>
             </label>
           ))}
-            <div className="dev-trace-menu-note">Geometry and visual probes are recorded only between Record start and stop.</div>
+            <div className="dev-trace-menu-note">{t('devTrace.menuNote')}</div>
           </div>
         </FloatingSurfaceProvider>
       )}

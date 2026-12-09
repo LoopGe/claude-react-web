@@ -16,6 +16,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef } from 'react'
 import { Overlay } from '../Overlay'
 import { IconTerminal, IconTrash, IconX } from '../icons/ToolIcons'
 import type { TerminalChannel } from '../../hooks/useTerminalChannel'
+import { useT } from '../../i18n/useT'
 
 const TerminalBody = lazy(() => import('./TerminalBody').then((m) => ({ default: m.TerminalBody })))
 
@@ -32,6 +33,7 @@ export interface TerminalOverlayProps {
 }
 
 export function TerminalOverlay({ sessionId, open, onClose, supported, channel, docked = false }: TerminalOverlayProps) {
+  const t = useT('chat')
   // channel.state is the current status; channel.snapshot.state lags it (the
   // snapshot is the last SEED — Task 9 carry). Read state for live status.
   const state = channel.state
@@ -110,7 +112,7 @@ export function TerminalOverlay({ sessionId, open, onClose, supported, channel, 
       <header className="terminal-panel-header">
         <span className="terminal-panel-title">
           <IconTerminal size={14} />
-          {state?.shell ?? 'terminal'}
+          {state?.shell ?? t('terminal.fallbackTitle')}
         </span>
         <span className="terminal-panel-cwd" title={state?.cwd ?? undefined}>
           {state?.cwd ?? ''}
@@ -121,22 +123,22 @@ export function TerminalOverlay({ sessionId, open, onClose, supported, channel, 
         {restored && (
           <span
             className="terminal-restored-badge"
-            title="Output above the restart divider is history from before the server restarted."
+            title={t('terminal.restoredTitle')}
           >
-            Restored history
+            {t('terminal.restored')}
           </span>
         )}
         {killable && (
           <button
             className="btn btn-icon terminal-panel-kill"
             onClick={handleKill}
-            aria-label="Kill terminal"
-            title="Kill the shell and clear its screen"
+            aria-label={t('terminal.killAria')}
+            title={t('terminal.killHint')}
           >
             <IconTrash size={14} />
           </button>
         )}
-        <button className="btn btn-icon terminal-panel-close" onClick={onClose} aria-label="Close terminal">
+        <button className="btn btn-icon terminal-panel-close" onClick={onClose} aria-label={t('terminal.closeAria')}>
           <IconX size={14} />
         </button>
       </header>
@@ -149,27 +151,29 @@ export function TerminalOverlay({ sessionId, open, onClose, supported, channel, 
 
       {!supported ? (
         <div className="terminal-unavailable">
-          <p>Terminal is unavailable on this host.</p>
+          <p>{t('terminal.unavailable')}</p>
         </div>
       ) : (
         <>
           {status === 'exited' && (
             <div className="terminal-banner">
               <span className="terminal-banner-message">
-                Process exited{state?.exitCode != null ? ` (code ${state.exitCode})` : ''}.
+                {state?.exitCode != null
+                  ? t('terminal.exitedCode', { code: state.exitCode })
+                  : t('terminal.exited')}
               </span>
               <button className="btn" onClick={handleCreate}>
-                Restart
+                {t('terminal.restart')}
               </button>
             </div>
           )}
           {status === 'idle' && (
             <div className="terminal-banner">
               <span className="terminal-banner-message">
-                {restored ? 'Previous session history restored.' : 'No terminal running.'}
+                {restored ? t('terminal.previousRestored') : t('terminal.idle')}
               </span>
               <button className="btn" onClick={handleCreate}>
-                New terminal
+                {t('terminal.new')}
               </button>
             </div>
           )}
@@ -188,7 +192,7 @@ export function TerminalOverlay({ sessionId, open, onClose, supported, channel, 
   return (
     <Overlay
       variant="terminal"
-      ariaLabel="Terminal"
+      ariaLabel={t('terminal.aria')}
       open={open}
       onClose={onClose}
       renderCard={false}
