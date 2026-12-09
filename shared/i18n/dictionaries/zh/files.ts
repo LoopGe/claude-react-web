@@ -92,6 +92,13 @@ export const zh = {
   'preview.lineNavUnavailable': '超过 {lines} 行的文件无法使用行导航。',
   'preview.codeFallback': '代码',
   'preview.toggleWrap': '切换自动换行',
+  'preview.htmlSandboxHint': '沙箱预览：外部资源与链接已阻止。',
+  'preview.htmlReload': '重新载入预览',
+  'preview.htmlExpand': '放大预览',
+  'preview.htmlClose': '关闭预览',
+  'preview.htmlEmpty': '这个 HTML 文件是空的。',
+  'preview.htmlTooLarge': 'HTML 文件过大，无法预览；已显示源码。',
+  'preview.htmlFailed': '无法准备 HTML 预览；已显示源码。',
 
   'lightbox.aria': '图片预览',
   'lightbox.loadFailed': '图片加载失败',

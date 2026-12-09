@@ -21,7 +21,9 @@ import { parseFileResource } from '../../../shared/resource-address'
 import { imageMediaTypeOf, isPdfPath } from '../../utils/file-display'
 import { formatError } from '../../utils/format-error'
 import { isPathInside } from '../../../shared/app-plugins/path-security'
+import { isHtmlFilePath } from '../../../shared/open-path'
 import {
+  HTML_PREVIEW_MAX_BYTES,
   IMAGE_PREVIEW_MAX_BYTES,
   PDF_PREVIEW_MAX_BYTES,
   type FileReadResult,
@@ -64,6 +66,9 @@ export function createFileProvider(request: Request = api.get): ResourceProvider
         }
         if (isPdfPath(parsed.path)) {
           return `${base}&encoding=base64&maxBytes=${PDF_PREVIEW_MAX_BYTES}`
+        }
+        if (isHtmlFilePath(parsed.path)) {
+          return `${base}&maxBytes=${HTML_PREVIEW_MAX_BYTES}`
         }
         return base
       }

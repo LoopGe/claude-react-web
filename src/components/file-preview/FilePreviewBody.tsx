@@ -16,6 +16,8 @@ import { splitFrontmatter } from '../../utils/frontmatter'
 import { detectLanguage, imageMediaTypeOf, isPdfPath, splitFilePath } from '../../utils/file-display'
 import { imageDataUrl } from '../../utils/image-block'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
+import { isHtmlFilePath } from '../../../shared/open-path'
+import { HtmlFilePreview } from './HtmlFilePreview'
 import {
   IMAGE_PREVIEW_MAX_BYTES,
   PDF_PREVIEW_MAX_BYTES,
@@ -53,6 +55,9 @@ export interface FilePreviewBodyProps {
    *  (session,file) identity PDF view-state retention keys on. Absent = no
    *  retention (the viewer's viewStateKey is optional). */
   address?: string
+  /** Re-read the file (the resource registry's manual refresh). Absent for
+   *  immutable sources such as uploads. */
+  onReload?: () => void
 }
 
 export function FilePreviewBody({
@@ -65,6 +70,7 @@ export function FilePreviewBody({
   endLine,
   revision = 0,
   address,
+  onReload,
 }: FilePreviewBodyProps) {
   const t = useT('files')
   const mediaType = path ? imageMediaTypeOf(path) : null
@@ -73,6 +79,7 @@ export function FilePreviewBody({
       ? imageDataUrl(mediaType, data.contents)
       : null
   const isMarkdown = path ? detectLanguage(path) === 'markdown' : false
+  const isHtml = path ? isHtmlFilePath(path) : false
   // Markdown renders formatted by default; the source toggle keeps the code
   // view (and its copy button) one click away. Sticky per mount — hosts mount
   // one body per open target (modal) or per active tab (pane). A line target
@@ -153,6 +160,18 @@ export function FilePreviewBody({
               {t('pdf.tooLarge', { mb: PDF_PREVIEW_MAX_BYTES / (1024 * 1024) })}
             </div>
           )
+        ) : isHtml && path ? (
+          <HtmlFilePreview
+            path={path}
+            title={title}
+            contents={contents}
+            truncated={!!truncated}
+            encoding={data?.encoding}
+            line={line}
+            endLine={endLine}
+            revision={revision}
+            onReload={onReload}
+          />
         ) : isMarkdown && !showSource ? (
           <>
             <button

@@ -13,6 +13,7 @@ export default defineConfig({
     'terminal.spec.ts',
     'file-reference.spec.ts',
     'preview-polish.spec.ts',
+    'html-preview.spec.ts',
     'pdf-preview.spec.ts',
     'select-to-quote.spec.ts',
   ],

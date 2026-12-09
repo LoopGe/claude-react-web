@@ -145,6 +145,23 @@ await writeTree(repoCwd, {
     'Jump to [the deep line](#L50) or [the last lines](#L50-L52).',
     '',
   ].join('\n'),
+  // ---- HTML preview E2E (html-preview.spec.ts) ----
+  // Self-contained inline CSS/JS + a data image prove the preview works;
+  // the external script/image prove the CSP blocks them, and the external
+  // link proves the host guard keeps the preview from navigating away.
+  'html-preview.html': [
+    '<!doctype html>',
+    '<html><head><style>body{font:14px sans-serif;color:#111}</style></head><body>',
+    '<h1 id="title">HTML preview</h1>',
+    '<div id="out">static</div>',
+    '<img id="dot" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">',
+    '<a id="ext" href="https://example.com/link">external link</a>',
+    '<form id="f"><button type="submit">submit</button></form>',
+    '<script>document.getElementById("out").textContent = "script-ran"</script>',
+    '<img src="https://example.com/pixel.png" alt="" width="1" height="1">',
+    '<script src="https://example.com/evil.js"></script>',
+    '</body></html>',
+  ].join('\n'),
 })
 // ---- PDF preview fixtures (pdf-preview.spec.ts) ----
 // Hand-built PDFs (tests/pdf-fixture.ts), written as binary into the same

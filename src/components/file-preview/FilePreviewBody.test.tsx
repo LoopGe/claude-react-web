@@ -245,6 +245,109 @@ describe('FilePreviewBody frontmatter', () => {
   })
 })
 
+describe('FilePreviewBody HTML', () => {
+  const SRC = '<!doctype html><html><head><style>h1{color:red}</style></head><body><h1>Hi</h1></body></html>'
+
+  it.each(['/repo/page.html', '/repo/page.htm', '/repo/PAGE.HTML'])(
+    'renders %s as a sandboxed preview by default',
+    (path) => {
+      renderBody(path, 'page.html', { available: true, contents: SRC })
+      const frame = document.body.querySelector('iframe.file-viewer-html-iframe') as HTMLIFrameElement
+      expect(frame).not.toBeNull()
+      expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+      const srcdoc = frame.getAttribute('srcdoc') ?? ''
+      expect(srcdoc).toContain('<h1>Hi</h1>')
+      expect(srcdoc).toContain("default-src 'none'")
+      expect(srcdoc).toContain("connect-src 'none'")
+      expect(document.body.querySelector('.file-viewer-code')).toBeNull()
+    },
+  )
+
+  it('flips to source and back from the preview bar', () => {
+    renderBody('/repo/page.html', 'page.html', { available: true, contents: SRC })
+    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /view source/i }))
+    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).toBeNull()
+    expect(document.body.querySelector('.file-viewer-code')?.textContent).toContain('<h1>Hi</h1>')
+
+    fireEvent.click(screen.getByRole('button', { name: /view preview/i }))
+    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+    expect(document.body.querySelector('.file-viewer-code')).toBeNull()
+  })
+
+  it('a line target opens source and marks the line', () => {
+    renderBody(
+      '/repo/page.html',
+      'page.html',
+      { available: true, contents: '<p>one</p>\n<p>two</p>' },
+      { line: 2 },
+    )
+    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).toBeNull()
+    const lines = [...document.body.querySelectorAll<HTMLElement>('[data-line]')]
+    expect(lines).toHaveLength(2)
+    expect(lines[1].className).toContain('code-line-target')
+  })
+
+  it('a later line target forces source mode again', () => {
+    const view = renderBody('/repo/page.html', 'page.html', {
+      available: true,
+      contents: '<p>one</p>\n<p>two</p>',
+    })
+    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+    view.rerender(
+      <ImageViewerProvider>
+        <FilePreviewBody
+          path="/repo/page.html"
+          title="page.html"
+          data={{ available: true, contents: '<p>one</p>\n<p>two</p>' }}
+          error={null}
+          loading={false}
+          line={2}
+          revision={1}
+        />
+      </ImageViewerProvider>,
+    )
+    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).toBeNull()
+    expect(document.body.querySelectorAll('[data-line]')).toHaveLength(2)
+  })
+
+  it('refuses a truncated HTML body instead of rendering a partial document', () => {
+    renderBody('/repo/page.html', 'page.html', {
+      available: true,
+      contents: SRC,
+      truncated: true,
+    })
+    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).toBeNull()
+    expect(screen.getByText(/too large to preview/i)).toBeTruthy()
+    expect(document.body.querySelector('.file-viewer-code')?.textContent).toContain('<h1>Hi</h1>')
+  })
+
+  it('falls back to source when the read was not text', () => {
+    renderBody('/repo/page.html', 'page.html', {
+      available: true,
+      contents: 'PGgxPkhpPC9oMT4=',
+      encoding: 'base64',
+    })
+    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).toBeNull()
+    expect(document.body.querySelector('.file-viewer-code')).not.toBeNull()
+  })
+
+  it('shows an empty hint instead of an empty frame', () => {
+    renderBody('/repo/page.html', 'page.html', { available: true, contents: '   ' })
+    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).toBeNull()
+    expect(screen.getByText('This HTML file is empty.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /view source/i })).toBeTruthy()
+  })
+
+  it('calls onReload from the preview bar', () => {
+    const onReload = vi.fn()
+    renderBody('/repo/page.html', 'page.html', { available: true, contents: SRC }, { onReload })
+    fireEvent.click(screen.getByRole('button', { name: 'Reload preview' }))
+    expect(onReload).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('FilePreviewBody states', () => {
   it('shows Reading… while no response has landed', () => {
     renderBody('/repo/a.ts', 'a.ts', null, { loading: true })

@@ -85,6 +85,7 @@ import {
   ListTodo,
   LoaderCircle,
   Lock,
+  Maximize2,
   Menu,
   MessageCircle,
   MessageCircleQuestion,
@@ -191,6 +192,7 @@ export const IconTerminal = L(SquareTerminal)
 export const IconClipboardList = L(ClipboardList)
 export const IconNotebook = L(Notebook)
 export const IconExternalLink = L(ExternalLink)
+export const IconMaximize2 = L(Maximize2)
 export const IconShield = L(ShieldAlert)
 export const IconHand = L(Hand)
 export const IconOctagonAlert = L(OctagonAlert)

@@ -16,6 +16,11 @@ export const IMAGE_PREVIEW_MAX_BYTES = 5 * 1024 * 1024
 // the request builder and the "too large" hint must agree on this value.
 export const PDF_PREVIEW_MAX_BYTES = 20 * 1024 * 1024
 
+// HTML previews parse and serialize the whole document into a sandboxed
+// iframe, so this cap is a UI-responsiveness bound as much as a read bound.
+// An over-cap file is shown as source; the browser action is the escape hatch.
+export const HTML_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
+
 export interface FileReadResult {
   /** false = read permission denied or file missing (SDK returned null). */
   available: boolean

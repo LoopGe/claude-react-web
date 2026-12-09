@@ -44,7 +44,7 @@ import { useOpenPathCapability } from '../hooks/useOpenPathCapability'
 import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { formatError } from '../utils/format-error'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
-import { useResourcePaneStore } from './context'
+import { useResourcePaneStore, useResourceRegistry } from './context'
 import { type ResourceParams, type ResourceTab, type ResourcePaneState } from './tab-store'
 import { useResource } from './useResource'
 import { ResourceDiffBody } from './ResourceDiffBody'
@@ -451,6 +451,7 @@ function FileResourceBody({
   revision: number
 }) {
   const snapshot = useResource<FileReadResult>(address)
+  const registry = useResourceRegistry()
   const parsed = parseFileResource(address)
   // Relative links inside a previewed Markdown file resolve from that file's
   // directory; a bare `#L10` targets the file itself.
@@ -472,6 +473,7 @@ function FileResourceBody({
       line={typeof params?.line === 'number' ? params.line : undefined}
       endLine={typeof params?.endLine === 'number' ? params.endLine : undefined}
       revision={revision}
+      onReload={() => registry.refresh(address)}
       />
     </ResourceLinkProvider>
   )

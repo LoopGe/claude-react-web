@@ -96,6 +96,13 @@ export const en = {
   'preview.lineNavUnavailable': 'Line navigation is unavailable for files over {lines} lines.',
   'preview.codeFallback': 'code',
   'preview.toggleWrap': 'Toggle word wrap',
+  'preview.htmlSandboxHint': 'Sandboxed preview — external resources and links are blocked.',
+  'preview.htmlReload': 'Reload preview',
+  'preview.htmlExpand': 'Expand preview',
+  'preview.htmlClose': 'Close preview',
+  'preview.htmlEmpty': 'This HTML file is empty.',
+  'preview.htmlTooLarge': 'This HTML file is too large to preview; showing source.',
+  'preview.htmlFailed': 'Could not prepare this HTML for preview; showing source.',
 
   'lightbox.aria': 'Image preview',
   'lightbox.loadFailed': 'Image failed to load',

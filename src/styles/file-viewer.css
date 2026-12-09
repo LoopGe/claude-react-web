@@ -507,3 +507,70 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* ── HTML file preview (HtmlFilePreview) ──────────────────────────────────
+   The iframe is an opaque-origin sandboxed document; the wrapper only owns
+   layout and the bar. The iframe's own document supplies its colours — no
+   theme variables are injected, deliberately. */
+.file-viewer-html {
+  flex: 1 1 auto;
+  /* Keeps the pane from collapsing to the bar while the inline iframe is
+     unmounted behind the full-screen overlay. */
+  min-height: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.file-viewer-html-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+/* The source toggle normally sits above a block body with its own bottom
+   margin; in the preview bar it is one row item. */
+.file-viewer-html-bar .file-viewer-source-toggle {
+  margin-bottom: 0;
+}
+
+.file-viewer-html-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.file-viewer-html-iframe {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 380px;
+  border: 1px solid var(--code-block-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+/* Full-screen preview. `.modal` sets width/max-height; the compound selector
+   wins the specificity contest without !important. */
+.modal.html-preview-modal {
+  width: min(1400px, 96vw);
+  height: min(92vh, 1000px);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.html-preview-modal-bar {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.html-preview-modal .file-viewer-html-iframe {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
