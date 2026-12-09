@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { validateManifest } from './manifest-validator.js'
+import { HOST_PLUGIN_API_VERSION } from './manifest.js'
 import type { PluginManifest } from './manifest.js'
 
 const base: PluginManifest = {
@@ -121,10 +122,11 @@ describe('validateManifest — plugin API gate', () => {
     })
     expect(validateManifest(withApi('^2.0.0'), opts).ok).toBe(true)
     expect(validateManifest(withApi('^2.1.0'), opts).ok).toBe(true)
-    expect(validateManifest(withApi('^3.0.0'), opts).errors.join(' ')).toContain('2.2.0')
-    // A 2.2 host still satisfies plugins written against 2.0 / 2.1.
+    expect(validateManifest(withApi('^3.0.0'), opts).errors.join(' ')).toContain(HOST_PLUGIN_API_VERSION)
+    // A 2.3 host still satisfies plugins written against 2.0 / 2.1 / 2.2.
     expect(validateManifest(withApi('^2.0.0'), opts).ok).toBe(true)
     expect(validateManifest(withApi('^2.2.0'), opts).ok).toBe(true)
+    expect(validateManifest(withApi('^2.3.0'), opts).ok).toBe(true)
     expect(validateManifest(withApi(undefined), opts).errors.join(' ')).toContain('engines.pluginApi is required for manifest v2')
     expect(validateManifest({ ...base, engines: { ...base.engines, pluginApi: 2 as unknown as string } }, opts).errors.join(' ')).toContain('engines.pluginApi must be a string range')
   })
