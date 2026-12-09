@@ -4222,7 +4222,7 @@ select.input {
   width: 7px;
   height: 7px;
   flex: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--fg-muted);
 }
 .work-run-card[data-work-run-state="running"] .work-run-dot {

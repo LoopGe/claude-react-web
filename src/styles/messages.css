@@ -164,7 +164,7 @@
   width: 7px;
   height: 7px;
   margin-top: 0.45em;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--warn);
 }
 .turn-notice-copy {

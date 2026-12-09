@@ -28,7 +28,7 @@
 .side-tab-badge {
   min-width: 14px;
   padding: 0 3px;
-  border-radius: 7px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   color: var(--bg);
   font-size: 9px;
@@ -756,7 +756,7 @@ body.resizing-col .side-panel {
   flex: none;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--accent);
   animation: side-live-pulse 1.6s ease-in-out infinite;
 }
