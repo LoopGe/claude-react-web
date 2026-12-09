@@ -78,6 +78,11 @@ export const en = {
   'pdf.aria': 'PDF preview',
   'pdf.download': 'Download file',
   'pdf.closePreview': 'Close preview',
+  'pdf.zoomControls': 'Zoom controls',
+  'pdf.zoomPresets': 'Zoom presets',
+  'pdf.zoomIn': 'Zoom in',
+  'pdf.zoomOut': 'Zoom out',
+  'pdf.fitWidth': 'Fit width',
   'pdf.workerFailed': 'The PDF rendering process could not continue. Please retry.',
   'pdf.passwordRequired':
     'This PDF requires a password; password-protected previews are not supported.',

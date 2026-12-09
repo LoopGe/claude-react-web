@@ -505,6 +505,12 @@ export const en = {
   'turnChanges.editedFile': 'Edited {name}',
   'turnChanges.showFewer': 'Show fewer',
   'turnChanges.showAll': 'Show all {count}',
+
+  // ── Shared tool-card path helpers ──
+  'tool.copyPathHint': 'Click to copy path\n{path}',
+  'tool.inPath': 'in {path}',
+  'tool.openPreviewHint': 'Open in preview\n{path}',
+  'tool.openPreviewAria': 'Open {path}',
 } as const
 
 export type TranscriptKey = keyof typeof en

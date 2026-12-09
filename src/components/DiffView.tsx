@@ -12,6 +12,7 @@
 import { memo, useMemo } from 'react'
 import { parseUnifiedDiff } from '../utils/diff-parse'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useT } from '../i18n/useT'
 
 export interface DiffViewProps {
   text: string
@@ -23,6 +24,7 @@ export interface DiffViewProps {
 }
 
 export const DiffView = memo(function DiffView({ text, truncated, totalLines, onShowFull }: DiffViewProps) {
+  const t = useT('git')
   const rows = useMemo(() => parseUnifiedDiff(text), [text])
   // Telling the two truncation shapes apart: the wire carries one
   // `truncated` flag for both "tail lines dropped" and "line bodies
@@ -51,11 +53,11 @@ export const DiffView = memo(function DiffView({ text, truncated, totalLines, on
                 its body. Both use the same `truncated` flag (one wire
                 field), so the split is derived from the kept body itself. */}
             {keptLineCount < totalLines
-              ? `— diff truncated; showing ${keptLineCount} of ${totalLines} lines —`
-              : '— long lines shortened —'}
+              ? t('diff.truncatedLines', { shown: keptLineCount, total: totalLines })
+              : t('diff.longLinesShortened')}
             {onShowFull && (
               <button type="button" className="git-diff-show-full" onClick={onShowFull}>
-                View full diff
+                {t('diff.viewFull')}
               </button>
             )}
           </span>

@@ -16,6 +16,7 @@ import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
+import { useT } from '../i18n/useT'
 
 /** How much of the fetched body is painted per step. 256 KB of text lays out
  *  comfortably; more than one step's worth is available via "Show more". */
@@ -32,6 +33,7 @@ interface Props {
 }
 
 export function FullDiffViewer({ open, onClose, name, fetchText }: Props) {
+  const t = useT('git')
   const [text, setText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [shown, setShown] = useState(FULL_DIFF_CHUNK_CHARS)
@@ -101,7 +103,7 @@ export function FullDiffViewer({ open, onClose, name, fetchText }: Props) {
       open={open}
       onClose={onClose}
       variant="modal"
-      ariaLabel="Full diff viewer"
+      ariaLabel={t('diff.fullViewerAria')}
       cardClassName="file-viewer full-diff-viewer"
       cardStyle={{ width: 860, maxWidth: '94vw' }}
       // Portal to <body> — same reason FileViewer does: callers mount us
@@ -111,18 +113,18 @@ export function FullDiffViewer({ open, onClose, name, fetchText }: Props) {
     >
       <div className="modal-header">
         <h3 className="file-viewer-title" title={name}>{name}</h3>
-        <button className="btn btn-icon-sm" onClick={onClose} aria-label="Close"><IconX /></button>
+        <button className="btn btn-icon-sm" onClick={onClose} aria-label={t('action.close')}><IconX /></button>
       </div>
       <div className="modal-section file-viewer-body" ref={bodyRefMerged}>
         <div className="file-viewer-body-content" ref={bodyContentRef} role="presentation">
           {error && <div className="field-error">{error}</div>}
-          {!error && text === null && <div className="hint">Loading full diff…</div>}
+          {!error && text === null && <div className="hint">{t('diff.loadingFull')}</div>}
           {!error && text !== null && (
             <pre className="full-diff-body" data-testid="full-diff-body">{visible}</pre>
           )}
           {hasMore && (
             <button type="button" className="btn full-diff-more" onClick={showMore}>
-              Show more ({Math.ceil((text!.length - shown) / 1024)}&nbsp;KB remaining)
+              {t('diff.showMoreKb', { kb: Math.ceil((text!.length - shown) / 1024) })}
             </button>
           )}
         </div>

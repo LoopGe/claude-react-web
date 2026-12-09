@@ -223,6 +223,13 @@ export const en = {
   'diff.binary': 'Binary file — no textual diff.',
   'diff.empty': '(no diff)',
   'diff.loadFailed': 'Could not load diff: {message}',
+  'diff.fullViewerAria': 'Full diff viewer',
+  'diff.loadingFull': 'Loading full diff…',
+  'diff.showMoreKb': 'Show more ({kb}\u00a0KB remaining)',
+  'diff.showMoreLines': 'Show more ({count} lines remaining)',
+  'diff.truncatedLines': '— diff truncated; showing {shown} of {total} lines —',
+  'diff.longLinesShortened': '— long lines shortened —',
+  'diff.viewFull': 'View full diff',
   'error.requestFailed': 'Git request failed (HTTP {status})',
 
   'commits.loadingFiles': 'Loading files…',

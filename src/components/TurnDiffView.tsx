@@ -7,6 +7,7 @@ import type { TurnDiffViewMode } from '../../shared/turn-changes.js'
 import { parseUnifiedDiff } from '../utils/diff-parse'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { DiffLine, detectLangSafe } from './tool-views/diff-shared'
+import { useT } from '../i18n/useT'
 
 const RENDER_CHUNK_LINES = 5000
 
@@ -32,6 +33,7 @@ export interface TurnDiffViewProps {
 }
 
 export const TurnDiffView = memo(function TurnDiffView({ text, view = 'changes', truncated, totalLines, onShowFull, filePath }: TurnDiffViewProps) {
+  const t = useT('git')
   const rows = useMemo(() => parseUnifiedDiff(text), [text])
   const [renderLimit, setRenderLimit] = useState(RENDER_CHUNK_LINES)
   const viewRef = useRef<HTMLDivElement | null>(null)
@@ -151,7 +153,7 @@ export const TurnDiffView = memo(function TurnDiffView({ text, view = 'changes',
           className="turn-review-diff-more"
           onClick={() => { setRenderLimit((value) => value + RENDER_CHUNK_LINES) }}
         >
-          Show more ({remaining} lines remaining)
+          {t('diff.showMoreLines', { count: remaining })}
         </button>
       )}
       {truncated && (
@@ -160,11 +162,11 @@ export const TurnDiffView = memo(function TurnDiffView({ text, view = 'changes',
           <span className="turn-review-diff-sign" />
           <span className="turn-review-diff-body">
             {fetchedLines < totalLines
-              ? `— diff truncated; showing ${fetchedLines} of ${totalLines} lines —`
-              : '— long lines shortened —'}
+              ? t('diff.truncatedLines', { shown: fetchedLines, total: totalLines })
+              : t('diff.longLinesShortened')}
             {onShowFull && (
               <button type="button" className="turn-review-diff-show-full" onClick={onShowFull}>
-                View full diff
+                {t('diff.viewFull')}
               </button>
             )}
           </span>

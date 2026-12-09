@@ -77,11 +77,14 @@ export function useCopyablePath(path: string): {
 } {
   const cwd = useSessionCwd()
   const { copied, copy } = useCopy()
+  const t = useT('transcript')
   const absPath = resolveAbsolutePath(cwd, path)
   return {
     copied,
     absPath,
-    title: copied ? 'Copied!' : `Click to copy path\n${absPath}`,
+    title: copied
+      ? t('action.copiedConfirmation')
+      : t('tool.copyPathHint', { path: absPath }),
     onClick: (e) => {
       e.stopPropagation()
       void copy(() => absPath)
@@ -151,6 +154,7 @@ export function FilePathTitle({
  *  "Copied!") rather than being replaced — losing the path context the user
  *  is looking at would be worse than the feedback it signals. */
 export function CopyablePathChip({ path }: { path: string }) {
+  const t = useT('transcript')
   const { copied, title, onClick } = useCopyablePath(path)
   return (
     <button
@@ -159,7 +163,7 @@ export function CopyablePathChip({ path }: { path: string }) {
       title={title}
       onClick={onClick}
     >
-      {`in ${path}`}
+      {t('tool.inPath', { path })}
     </button>
   )
 }
@@ -172,6 +176,7 @@ export function CopyablePathChip({ path }: { path: string }) {
  *  Path resolution rides useCopyablePath — the same resolver the title uses,
  *  so the tooltip's absolute path and the copy target can never disagree. */
 export function PreviewOpenButton({ path, params }: { path: string; params?: ResourceParams }) {
+  const t = useT('transcript')
   const link = useResourceLinkContext()
   const { absPath } = useCopyablePath(path)
   if (!link || !absPath) return null
@@ -179,8 +184,8 @@ export function PreviewOpenButton({ path, params }: { path: string; params?: Res
     <button
       type="button"
       className="icon-btn tool-card-filepath-open"
-      title={`Open in preview\n${absPath}`}
-      aria-label={`Open ${path}`}
+      title={t('tool.openPreviewHint', { path: absPath })}
+      aria-label={t('tool.openPreviewAria', { path })}
       onClick={(e) => {
         e.stopPropagation()
         link.openResource(

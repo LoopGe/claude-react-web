@@ -17,6 +17,7 @@ import {
 import { ContextMenu, type ContextMenuItem } from '../ContextMenu'
 import { IconChevronDown, IconMinus, IconPlus } from '../icons/ToolIcons'
 import { PDF_ZOOM, steppedZoom } from './pdf-zoom'
+import { useT } from '../../i18n/useT'
 
 /** Live percentage display updated independently from the document tree. */
 export interface PdfZoomControlsHandle {
@@ -47,6 +48,7 @@ export function PdfZoomControls({
   onActiveChange,
   ref,
 }: Props): ReactNode {
+  const t = useT('files')
   const [committed, setCommitted] = useState(zoom)
   const [transient, setTransient] = useState<number>()
   const [open, setOpen] = useState(false)
@@ -77,7 +79,7 @@ export function PdfZoomControls({
   }, [])
 
   const items: ContextMenuItem[] = [
-    { label: 'Fit width', icon: fitSelected ? '✓' : undefined, onClick: onFitWidth },
+    { label: t('pdf.fitWidth'), icon: fitSelected ? '✓' : undefined, onClick: onFitWidth },
     { label: '' },
     ...PDF_ZOOM.presets.map((value) => ({
       label: `${value * 100}%`,
@@ -90,7 +92,7 @@ export function PdfZoomControls({
     <div
       className="pdf-zoom-controls"
       role="toolbar"
-      aria-label="Zoom controls"
+      aria-label={t('pdf.zoomControls')}
       data-pdf-zoom-controls
       data-visible={visible || undefined}
       onPointerEnter={(event) => {
@@ -105,7 +107,7 @@ export function PdfZoomControls({
       <button
         type="button"
         className="btn btn-sm pdf-zoom-step"
-        aria-label="Zoom out"
+        aria-label={t('pdf.zoomOut')}
         disabled={displayZoom <= PDF_ZOOM.minimum}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onZoom(steppedZoom(displayZoom, -1))}
@@ -116,7 +118,7 @@ export function PdfZoomControls({
         type="button"
         ref={percentRef}
         className="btn btn-sm pdf-zoom-percent"
-        aria-label="Zoom presets"
+        aria-label={t('pdf.zoomPresets')}
         aria-haspopup="menu"
         aria-expanded={open}
         onMouseDown={(event) => event.preventDefault()}
@@ -136,7 +138,7 @@ export function PdfZoomControls({
       <button
         type="button"
         className="btn btn-sm pdf-zoom-step"
-        aria-label="Zoom in"
+        aria-label={t('pdf.zoomIn')}
         disabled={displayZoom >= PDF_ZOOM.maximum}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onZoom(steppedZoom(displayZoom, 1))}

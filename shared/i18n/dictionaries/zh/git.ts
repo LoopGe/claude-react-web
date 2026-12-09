@@ -211,6 +211,13 @@ export const zh = {
   'diff.binary': '二进制文件——没有文本差异。',
   'diff.empty': '（无差异）',
   'diff.loadFailed': '无法加载差异：{message}',
+  'diff.fullViewerAria': '完整差异查看器',
+  'diff.loadingFull': '正在加载完整差异…',
+  'diff.showMoreKb': '显示更多（还剩 {kb} KB）',
+  'diff.showMoreLines': '显示更多（还剩 {count} 行）',
+  'diff.truncatedLines': '— 差异已截断；显示 {shown}/{total} 行 —',
+  'diff.longLinesShortened': '— 长行已缩短 —',
+  'diff.viewFull': '查看完整差异',
   'error.requestFailed': 'Git 请求失败（HTTP {status}）',
 
   'commits.loadingFiles': '正在加载文件…',

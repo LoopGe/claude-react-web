@@ -500,4 +500,10 @@ export const zh = {
   'turnChanges.editedFile': '修改了 {name}',
   'turnChanges.showFewer': '收起',
   'turnChanges.showAll': '显示全部 {count}',
+
+  // ── 共享工具卡片路径辅助 ──
+  'tool.copyPathHint': '点击复制路径\n{path}',
+  'tool.inPath': '位于 {path}',
+  'tool.openPreviewHint': '在预览中打开\n{path}',
+  'tool.openPreviewAria': '打开 {path}',
 } satisfies Record<TranscriptKey, string>
