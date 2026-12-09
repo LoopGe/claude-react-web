@@ -96,7 +96,7 @@ export class SessionEventBroadcaster {
     private queuedFramesOf?: (id: string) => WsMessageQueued[],
     /** Provider transcript source for the tasklist derive (manager-resolved
      *  via AgentProvider.tasklistSource, live or dormant meta) — undefined
-     *  for CLI sessions, whose derive reads the JSONL. Keeps the live WS
+     *  when the provider has no such log. Keeps the live WS
      *  snapshot on the same provider-aware path as the HTTP tasklist read. */
     private tasklistSourceOf?: (id: string) => TasklistSource | undefined,
   ) {}

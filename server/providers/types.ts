@@ -513,8 +513,7 @@ export interface ProviderSessionRef {
 
 /** A provider-owned durable transcript source for the host's tasklist
  *  derive (server/tasklist-state.ts reads the neutral v3 event log under
- *  `stateDir`). Returned by providers whose sessions persist such a log;
- *  providers on the CLI JSONL path omit `tasklistSource` entirely. */
+ *  `stateDir`). Returned by providers whose sessions persist such a log. */
 export interface TasklistSource {
   /** App state dir holding the provider's per-session logs. */
   stateDir: string
@@ -562,8 +561,7 @@ export interface AgentProvider {
   renameSession?(sessionId: string, title: string, opts?: { dir?: string }): Promise<unknown>
   /** The durable transcript source for the host tasklist derive, or
    *  undefined when this provider has none for `id`. Needs no live session —
-   *  dormant sessions derive from disk. Optional: providers whose transcript
-   *  is the CLI JSONL (claude) omit it and the host uses the JSONL read path,
-   *  so the manager never branches on a provider name. */
+   *  dormant sessions derive from disk. Optional: a provider without such a
+   *  log omits it and the host derives an empty snapshot. */
   tasklistSource?(id: string): TasklistSource | undefined
 }
