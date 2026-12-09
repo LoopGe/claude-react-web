@@ -20,8 +20,9 @@ bound — there was no read that starts at a byte offset and walks forward.
 Spec: `docs/superpowers/specs/2026-11-30-native-task-output-phase3-design.md`.
 
 `TaskOutput` gains `offset`/`limit`; with an offset it answers a bounded **forward page** of the
-run's spool instead of the capped result. Nothing else about the tool changes: `block`/`timeout`
-still decide when, never what; a run with no spool still answers the capped result plus one
+run's spool instead of the capped result. Nothing else about the tool changes: the cursor decides what, never when
+(the `block`/`timeout` wait was later removed, see
+[background ack anti-poll](../bug-fix/2026-11-29-native-background-ack-anti-poll.md)); a run with no spool still answers the capped result plus one
 sentence saying why.
 
 - **Forward read** (`TaskOutputStore.readFrom` → `TaskOutputSlice`). `from` is a raw-byte offset on

@@ -116,7 +116,7 @@ export function taskNotificationXml(facts: TaskNotificationFacts): string {
  *  sleep", and the cross-session ack adds "Events may arrive while you are
  *  waiting for the user — an event is not their reply." "Use TaskOutput to
  *  retrieve its final output" alone reads as "go fetch the result", and the
- *  model complies by building its own `sleep` / blocking-`TaskOutput` wait
+ *  model complies by building its own `sleep` / `TaskOutput` wait
  *  loop; saying the notification comes on its own is what stops that. */
 export function genericLaunchAcknowledgement(taskId: string): string {
   return `Task ${taskId} is running in the background.\n`
@@ -145,7 +145,6 @@ interface TaskRecord {
   stopRequested: boolean
   outcome?: ToolOutcome
   status?: TerminalStatus
-  outputWaiters: Set<(outcome: ToolOutcome) => void>
   /** Bounded stdout/stderr tail of this run. Allocated on the first byte and
    *  freed with the record, so a panel opened after the command finished still
    *  sees what it printed. */
@@ -176,7 +175,7 @@ function unknownTaskOutcome(taskId: string): ToolOutcome {
   return { text: `Unknown or expired task ${taskId}`, isError: true }
 }
 
-/** The reply a poll gets, whether it asked not to block or its block timed out.
+/** The reply a read of a still-running task gets (without an offset).
  *  This is the single most read sentence in the polling loop — the model calls
  *  TaskOutput, gets "still running", and retries — so it closes the loop here
  *  rather than merely reporting state. CLI parity: the auto-backgrounded MCP
@@ -189,9 +188,6 @@ function runningTaskOutcome(taskId: string): ToolOutcome {
     isError: false,
   }
 }
-
-const DEFAULT_OUTPUT_TIMEOUT = 30_000
-const MAX_OUTPUT_TIMEOUT = 600_000
 
 export class NativeTaskManager {
   private readonly records = new Map<string, TaskRecord>()
@@ -242,7 +238,6 @@ export class NativeTaskManager {
       ...(metadata.taskType !== 'subagent' && this.spool
         ? { recorder: new TaskOutputRecorder(() => this.spool!.openWriter(metadata.toolUseId)) }
         : {}),
-      outputWaiters: new Set(),
       outputSubs: new Set(),
       outputTimer: null,
       removeParentListener: () => parentSignal.removeEventListener('abort', onParentAbort),
@@ -288,11 +283,8 @@ export class NativeTaskManager {
       this.closeOutput(record)
       // Seal the spool before the row turns terminal, so a read that follows
       // the notification sees the run's whole output and its terminal facts.
-      // A run that never detached discards its pre-detach buffer here. A
-      // blocking read is answered after this for the same reason: it is
-      // entitled to the whole run, not a page missing the final flush.
+      // A run that never detached discards its pre-detach buffer here.
       await record.recorder?.finalize({ exitCode: record.exitCode })
-      this.resolveOutputWaiters(record, await this.terminalOutcome(record))
       if (wasForeground) {
         record.resolveLoop(outcome)
         // A foreground subagent reports its settle too (claude parity); a
@@ -348,14 +340,14 @@ export class NativeTaskManager {
     return detached
   }
 
-  /** `offset` switches the read to a model-facing page of the run's durable
-   *  spool (Phase 3). Everything else — the unknown/terminal/running answers,
-   *  `block` and its timeout, abort — behaves as it did before: the cursor
-   *  decides WHAT is returned, never WHEN. */
+  /** Never waits for a running task: a backgrounded result is delivered as a
+   *  `<task-notification>`, so a read answers with what exists NOW (like the
+   *  CLI, which has no blocking read either). `offset` switches the read to a
+   *  model-facing page of the run's durable spool (Phase 3): the cursor decides
+   *  WHAT is returned, never WHEN. */
   async output(
     taskId: string,
-    options: { block?: boolean; timeout?: number; offset?: number; limit?: number },
-    signal: AbortSignal,
+    options: { offset?: number; limit?: number },
   ): Promise<ToolOutcome> {
     const record = this.records.get(taskId)
     if (!record) return unknownTaskOutcome(taskId)
@@ -367,46 +359,12 @@ export class NativeTaskManager {
         ? this.outputPage(record, options.offset, options.limit)
         : this.terminalOutcome(record)
     }
-    if (options.block !== true) {
-      // A page may be read while the run streams: the `at` axis is stable and
-      // the footer says whether more is coming, so this is not a poll for the
-      // RESULT (which still arrives as a notification), only a look at bytes.
-      return options.offset !== undefined
-        ? this.outputPage(record, options.offset, options.limit)
-        : runningTaskOutcome(taskId)
-    }
-    if (signal.aborted) return { text: 'TaskOutput aborted', isError: true }
-
-    return new Promise((resolve) => {
-      let finished = false
-      const finish = (outcome: ToolOutcome) => {
-        if (finished) return
-        finished = true
-        clearTimeout(timer)
-        signal.removeEventListener('abort', onAbort)
-        record.outputWaiters.delete(onWait)
-        resolve(outcome)
-      }
-      const onAbort = () => finish({ text: 'TaskOutput aborted', isError: true })
-      // The waiter is handed the terminal RESULT; a caller that asked for a
-      // page re-derives it, because a page is bytes, not the capped summary.
-      const onWait = (outcome: ToolOutcome) => {
-        if (options.offset === undefined) {
-          finish(outcome)
-          return
-        }
-        void this.outputPage(record, options.offset, options.limit).then(
-          finish,
-          (error: unknown) => finish(errorOutcome(error)),
-        )
-      }
-      record.outputWaiters.add(onWait)
-      signal.addEventListener('abort', onAbort, { once: true })
-      const timer = setTimeout(
-        () => finish(runningTaskOutcome(taskId)),
-        Math.min(options.timeout ?? DEFAULT_OUTPUT_TIMEOUT, MAX_OUTPUT_TIMEOUT),
-      )
-    })
+    // A page may be read while the run streams: the `at` axis is stable and
+    // the footer says whether more is coming, so this is not a poll for the
+    // RESULT (which still arrives as a notification), only a look at bytes.
+    return options.offset !== undefined
+      ? this.outputPage(record, options.offset, options.limit)
+      : runningTaskOutcome(taskId)
   }
 
   async stop(taskId: string): Promise<void> {
@@ -512,10 +470,6 @@ export class NativeTaskManager {
         : `[${range}; ${slice.complete ? 'end of output' : 'end so far'}]`,
     )
     return { text: parts.join('\n'), isError: false }
-  }
-
-  private resolveOutputWaiters(record: TaskRecord, outcome: ToolOutcome): void {
-    for (const waiter of [...record.outputWaiters]) waiter(outcome)
   }
 
   /** Producer tap: the loop hands every stdout/stderr byte of a backgroundable
@@ -661,7 +615,6 @@ export class NativeTaskManager {
     for (const [taskId, record] of this.records) {
       if (terminals <= MAX_TERMINAL_TASKS) break
       if (record.state === 'terminal') {
-        this.resolveOutputWaiters(record, unknownTaskOutcome(taskId))
         this.records.delete(taskId)
         // The record was the spool's only index entry; leaving the directory
         // behind would be an orphan nothing can ever name again.

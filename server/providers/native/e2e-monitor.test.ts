@@ -536,9 +536,16 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
     dirs.push(dir)
     const bash = await controlledBash(dir, 'mon-resume-bash')
     const first = await makeFixture(dir)
-    first.setStream((_req, round) => {
+    // Round 2's model request is held open until the task has settled, so the
+    // turn is still running when the completion queues (TaskOutput cannot wait).
+    let releaseRound2!: () => void
+    const round2Gate = new Promise<void>((resolve) => { releaseRound2 = resolve })
+    first.setStream(async (_req, round) => {
       if (round === 1) return toolUseTurn('mon-resume-bash', 'Bash', { command: bash.command })
-      if (round === 2) return toolUseTurn('mon-resume-read', 'TaskOutput', { task_id: 'mon-resume-bash', block: true, timeout: 5000 })
+      if (round === 2) {
+        await round2Gate
+        return toolUseTurn('mon-resume-read', 'TaskOutput', { task_id: 'mon-resume-bash' })
+      }
       return textTurn('PARENT-DONE')
     })
     const id = await createSession(first, dir, 'mon-resume')
@@ -550,9 +557,14 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
       await waitForFile(bash.started)
       await expect(handle.backgroundTasks!('mon-resume-bash')).resolves.toBe(true)
       await vi.waitFor(() => expect(first.requests).toHaveLength(2), { timeout: 5000 })
-      // The task settles while round 2's TaskOutput blocks → the foldable
+      // The task settles while round 2 is still in flight → the foldable
       // completion injects MID-TURN (round 3) and persists as a user/message.
       await bash.release()
+      await vi.waitFor(
+        () => expect(liveSession(first.sm, id).tasks.get('mon-resume-bash')?.status).toBe('completed'),
+        { timeout: 5000 },
+      )
+      releaseRound2()
       await vi.waitFor(() => expect(topLevelResults(firstFrames.frames)).toHaveLength(1), { timeout: 5000 })
       expect(injectionFrames(firstFrames.frames)).toHaveLength(1)
       const midTurn = JSON.stringify(first.requests[2].messages)
@@ -583,6 +595,7 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
       expect(classifyTaskNotificationInjection(diskInjection!)).toEqual({ foldable: true, hasPayload: true })
       expect(shouldHideByDefault(diskInjection!)).toBe(true)
     } finally {
+      releaseRound2()
       await bash.release()
     }
   }, 30000)

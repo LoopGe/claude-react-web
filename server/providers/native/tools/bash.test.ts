@@ -206,7 +206,7 @@ describe('Bash input validation through the real loop', () => {
     // undefined-description wake (taskNotificationXml would throw on it).
     expect(managerFrames.some((f) => f.type === 'task/started')).toBe(false)
     expect(injected).toHaveLength(0)
-    await expect(manager.output('bash-1', {}, new AbortController().signal))
+    await expect(manager.output('bash-1', {}))
       .resolves.toMatchObject({ text: expect.stringContaining('Unknown'), isError: true })
   })
 })

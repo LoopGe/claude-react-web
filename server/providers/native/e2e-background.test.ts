@@ -210,12 +210,10 @@ describe('native background task acceptance through direct provider handles', ()
     const fx = await makeFixture(dir)
     fx.setStream((_req, round) => {
       if (round === 1) return toolUseTurn('bash-detach', 'Bash', { command: bash.command })
-      if (round === 2) {
-        return toolUseTurn('read-bash-output', 'TaskOutput', {
-          task_id: 'bash-detach', block: true, timeout: 5000,
-        })
-      }
-      return textTurn('PARENT-AFTER-BASH')
+      if (round === 2) return textTurn('PARENT-AFTER-BASH')
+      // The settle's <task-notification> continuation reads the finished run.
+      if (round === 3) return toolUseTurn('read-bash-output', 'TaskOutput', { task_id: 'bash-detach' })
+      return textTurn('AFTER-NOTIFICATION')
     })
     const id = await createSession(fx, dir, 'bash-detach')
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
@@ -230,13 +228,13 @@ describe('native background task acceptance through direct provider handles', ()
       expect(acknowledgements).toHaveLength(1)
       expect(acknowledgements[0].is_error).toBe(false)
       expect(toolResultText(acknowledgements[0])).toContain('TaskOutput')
+      await vi.waitFor(() => expect(topLevelResults(frames)).toHaveLength(1), { timeout: 5000 })
       await bash.release()
-      // The task settles while round 2's TaskOutput blocks, so the completion
-      // notification injects MID-TURN at round 3's boundary (Task 10) — one
-      // turn whose last request carries the XML, not a separate idle continuation.
+      // TaskOutput cannot wait, so the parent turn ends; the settle injects a
+      // <task-notification> continuation turn that reads the finished output.
       await vi.waitFor(() => {
-        expect(topLevelResults(frames)).toHaveLength(1)
         expect(taskNotifications(frames, 'bash-detach')).toHaveLength(1)
+        expect(topLevelResults(frames)).toHaveLength(2)
       }, { timeout: 5000 })
 
       const panel = liveSession(fx.sm, id).tasks.get('bash-detach')
@@ -248,8 +246,9 @@ describe('native background task acceptance through direct provider handles', ()
       expect(toolResultText(outputResults[0])).toContain(panel!.result!)
       expect(toolResultBlocks(frames, 'bash-detach')).toHaveLength(1)
       expectNotificationInjection(fx, frames)
-      expect(topLevelResults(frames)).toHaveLength(1)
+      expect(topLevelResults(frames)).toHaveLength(2)
       expect(topLevelResults(frames)[0].result).toBe('PARENT-AFTER-BASH')
+      expect(topLevelResults(frames)[1].result).toBe('AFTER-NOTIFICATION')
     } finally {
       await bash.release()
       unsubscribe()
@@ -519,12 +518,10 @@ describe('native background task acceptance through direct provider handles', ()
       if (round === 1) {
         return toolUseTurn('model-bg-bash', 'Bash', { command: bash.command, run_in_background: true })
       }
-      if (round === 2) {
-        return toolUseTurn('read-model-bg', 'TaskOutput', {
-          task_id: 'model-bg-bash', block: true, timeout: 5000,
-        })
-      }
-      return textTurn('PARENT-AFTER-MODEL-BG')
+      if (round === 2) return textTurn('PARENT-AFTER-MODEL-BG')
+      // The settle's <task-notification> continuation reads the finished run.
+      if (round === 3) return toolUseTurn('read-model-bg', 'TaskOutput', { task_id: 'model-bg-bash' })
+      return textTurn('AFTER-NOTIFICATION')
     })
     const id = await createSession(fx, dir, 'model-bg-bash')
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
@@ -548,12 +545,13 @@ describe('native background task acceptance through direct provider handles', ()
       })
       expect(taskNotifications(frames, 'model-bg-bash')).toHaveLength(0)
 
+      await vi.waitFor(() => expect(topLevelResults(frames)).toHaveLength(1), { timeout: 5000 })
       await bash.release()
-      // The task settles while round 2's TaskOutput blocks → the completion
-      // notification injects MID-TURN at round 3's boundary (Task 10): one turn.
+      // TaskOutput cannot wait, so the parent turn ends; the settle injects a
+      // <task-notification> continuation turn that reads the finished output.
       await vi.waitFor(() => {
-        expect(topLevelResults(frames)).toHaveLength(1)
         expect(taskNotifications(frames, 'model-bg-bash')).toHaveLength(1)
+        expect(topLevelResults(frames)).toHaveLength(2)
       }, { timeout: 5000 })
       const panel = liveSession(fx.sm, id).tasks.get('model-bg-bash')
       expect(panel).toMatchObject({ status: 'completed', isBackgrounded: true })
@@ -564,8 +562,9 @@ describe('native background task acceptance through direct provider handles', ()
       expect(toolResultText(outputResults[0])).toContain(panel!.result!)
       expect(toolResultBlocks(frames, 'model-bg-bash')).toHaveLength(1)
       expectNotificationInjection(fx, frames)
-      expect(topLevelResults(frames)).toHaveLength(1)
+      expect(topLevelResults(frames)).toHaveLength(2)
       expect(topLevelResults(frames)[0].result).toBe('PARENT-AFTER-MODEL-BG')
+      expect(topLevelResults(frames)[1].result).toBe('AFTER-NOTIFICATION')
     } finally {
       await bash.release()
       unsubscribe()

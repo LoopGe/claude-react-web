@@ -232,13 +232,11 @@ describe('createAgentTool', () => {
       isError: false,
     })
     releaseReport()
-    expect(await tasks.output(
-      'tu-parent',
-      { block: true, timeout: 1000 },
-      new AbortController().signal,
-    )).toEqual({
-      text: `Task tu-parent completed.\n${toolName} report`,
-      isError: false,
+    await vi.waitFor(async () => {
+      expect(await tasks.output('tu-parent', {})).toEqual({
+        text: `Task tu-parent completed.\n${toolName} report`,
+        isError: false,
+      })
     })
   })
 

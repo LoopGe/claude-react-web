@@ -49,7 +49,7 @@ describe('TaskStop tool', () => {
     // terminal record answers through the manager's output read path.
     const notification = frames.find((frame) => frame.type === 'task/notification')
     expect(notification).toMatchObject({ taskId: 'tu-stop', status: 'stopped' })
-    await expect(manager.output('tu-stop', {}, ctx().signal)).resolves.toMatchObject({
+    await expect(manager.output('tu-stop', {})).resolves.toMatchObject({
       text: expect.stringContaining('Task tu-stop stopped.'),
     })
   })

@@ -271,7 +271,7 @@ describe('Monitor background-task lifecycle', () => {
     expect(calls[0].handle.killed).toBe(true)
     const final = injected.find((n) => n.toolUseId === 'tu-stop')
     expect(final).toMatchObject({ status: 'stopped' })
-    await expect(manager.output('tu-stop', {}, ctx().signal)).resolves.toMatchObject({ text: expect.stringContaining('stopped') })
+    await expect(manager.output('tu-stop', {})).resolves.toMatchObject({ text: expect.stringContaining('stopped') })
   })
 
   it('injects a foldable expiry notification when the deadline fires', async () => {
@@ -461,7 +461,7 @@ describe('Monitor input validation through the real loop', () => {
     // Nothing was registered or injected: no lost injection, no undefined-field wake.
     expect(managerFrames.some((f) => f.type === 'task/started')).toBe(false)
     expect(injected).toHaveLength(0)
-    await expect(manager.output('mon-1', {}, new AbortController().signal))
+    await expect(manager.output('mon-1', {}))
       .resolves.toMatchObject({ text: expect.stringContaining('Unknown'), isError: true })
   })
 })

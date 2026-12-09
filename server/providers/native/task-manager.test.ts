@@ -450,7 +450,7 @@ describe('NativeTaskManager', () => {
   it('returns an error for an unknown output task id', async () => {
     const { manager } = setup()
 
-    await expect(manager.output('missing', {}, new AbortController().signal)).resolves.toMatchObject({
+    await expect(manager.output('missing', {})).resolves.toMatchObject({
       text: expect.stringMatching(/unknown or expired/i),
       isError: true,
     })
@@ -469,7 +469,7 @@ describe('NativeTaskManager', () => {
     manager.background()
     await Promise.all(waits)
 
-    await expect(manager.output('tu-running', {}, new AbortController().signal)).resolves.toEqual({
+    await expect(manager.output('tu-running', {})).resolves.toEqual({
       // Exact text, not just the status sentence: the anti-poll clause on this
       // reply is what closes the polling loop (the model reads "still running"
       // and decides whether to retry), so pinning only the prefix would let the
@@ -481,11 +481,11 @@ describe('NativeTaskManager', () => {
     completed.resolve({ text: 'completed output' })
     failed.resolve({ text: 'failed output', isError: true })
     await flush()
-    await expect(manager.output('tu-read-completed', {}, new AbortController().signal)).resolves.toEqual({
+    await expect(manager.output('tu-read-completed', {})).resolves.toEqual({
       text: 'Task tu-read-completed completed.\ncompleted output',
       isError: false,
     })
-    await expect(manager.output('tu-read-failed', {}, new AbortController().signal)).resolves.toEqual({
+    await expect(manager.output('tu-read-failed', {})).resolves.toEqual({
       text: 'Task tu-read-failed failed.\nfailed output',
       isError: true,
     })
@@ -494,75 +494,29 @@ describe('NativeTaskManager', () => {
     await flush()
   })
 
-  it('resolves a blocking output read with the terminal outcome', async () => {
-    const { manager } = setup()
-    const execution = deferred<ToolOutcome>()
-    const waiting = manager.runForeground(metadata('tu-blocking'), () => execution.promise, new AbortController().signal)
-    manager.background('tu-blocking')
-    await waiting
-
-    const reading = manager.output('tu-blocking', { block: true }, new AbortController().signal)
-    execution.resolve({ text: 'blocking final output' })
-
-    await expect(reading).resolves.toEqual({
-      text: 'Task tu-blocking completed.\nblocking final output',
-      isError: false,
-    })
-  })
-
-  it('times out as a non-error running outcome without changing task state', async () => {
+  it('never waits on a running task and leaves it running', async () => {
     vi.useFakeTimers()
     try {
       const { manager, frames } = setup()
       const execution = deferred<ToolOutcome>()
-      const waiting = manager.runForeground(metadata('tu-timeout'), () => execution.promise, new AbortController().signal)
-      manager.background('tu-timeout')
+      const waiting = manager.runForeground(metadata('tu-no-wait'), () => execution.promise, new AbortController().signal)
+      manager.background('tu-no-wait')
       await waiting
 
-      let settled = false
-      const reading = manager.output('tu-timeout', { block: true, timeout: 25 }, new AbortController().signal)
-        .then((outcome) => { settled = true; return outcome })
-      await vi.advanceTimersByTimeAsync(24)
-      expect(settled).toBe(false)
-      await vi.advanceTimersByTimeAsync(1)
-
-      await expect(reading).resolves.toEqual({
-        text: expect.stringMatching(/^Task tu-timeout is still running\./),
+      // No timer is armed: the read answers at once, with no clock advance.
+      await expect(manager.output('tu-no-wait', {})).resolves.toEqual({
+        text: expect.stringMatching(/^Task tu-no-wait is still running\./),
         isError: false,
       })
-      await expect(manager.output('tu-timeout', {}, new AbortController().signal)).resolves.toMatchObject({
-        text: expect.stringContaining('still running'),
-        isError: false,
-      })
-      expect(notifications(frames)).toEqual([])
       expect(vi.getTimerCount()).toBe(0)
+      expect(notifications(frames)).toEqual([])
 
-      execution.resolve({ text: 'completed after timeout' })
+      execution.resolve({ text: 'completed later' })
       await flush()
-      expect(notifications(frames)[0]).toMatchObject({ status: 'completed', result: 'completed after timeout' })
+      expect(notifications(frames)[0]).toMatchObject({ status: 'completed', result: 'completed later' })
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it('aborts only the blocking output read and leaves the task running', async () => {
-    const { manager } = setup()
-    const execution = deferred<ToolOutcome>()
-    const waiting = manager.runForeground(metadata('tu-output-abort'), () => execution.promise, new AbortController().signal)
-    manager.background('tu-output-abort')
-    await waiting
-    const caller = new AbortController()
-
-    const reading = manager.output('tu-output-abort', { block: true }, caller.signal)
-    caller.abort()
-
-    await expect(reading).resolves.toEqual({ text: 'TaskOutput aborted', isError: true })
-    await expect(manager.output('tu-output-abort', {}, new AbortController().signal)).resolves.toMatchObject({
-      text: expect.stringContaining('still running'),
-      isError: false,
-    })
-    execution.resolve({ text: 'survived output abort' })
-    await flush()
   })
 
   it('returns stopped status and output produced before the stop', async () => {
@@ -576,7 +530,7 @@ describe('NativeTaskManager', () => {
     execution.resolve({ text: 'partial stopped output', isError: true })
     await stopping
 
-    await expect(manager.output('tu-stopped-output', {}, new AbortController().signal)).resolves.toEqual({
+    await expect(manager.output('tu-stopped-output', {})).resolves.toEqual({
       text: 'Task tu-stopped-output stopped.\npartial stopped output',
       isError: false,
     })
@@ -600,15 +554,15 @@ describe('NativeTaskManager', () => {
     for (const execution of executions) execution.resolve({ text: 'terminal output' })
     await flush()
 
-    await expect(manager.output('tu-terminal-0', {}, new AbortController().signal)).resolves.toMatchObject({
+    await expect(manager.output('tu-terminal-0', {})).resolves.toMatchObject({
       text: expect.stringMatching(/unknown or expired/i),
       isError: true,
     })
-    await expect(manager.output('tu-terminal-1', {}, new AbortController().signal)).resolves.toMatchObject({
+    await expect(manager.output('tu-terminal-1', {})).resolves.toMatchObject({
       text: expect.stringContaining('completed'),
       isError: false,
     })
-    await expect(manager.output('tu-active-survivor', {}, new AbortController().signal)).resolves.toEqual({
+    await expect(manager.output('tu-active-survivor', {})).resolves.toEqual({
       text: expect.stringMatching(/^Task tu-active-survivor is still running\./),
       isError: false,
     })
@@ -1169,19 +1123,17 @@ describe('NativeTaskManager output cursor', () => {
     await vi.waitFor(async () => {
       expect(await store.facts('cursor-session', 'tu-page')).toMatchObject({ total: 9000, complete: true })
     })
-    const signal = new AbortController().signal
-
-    const first = await manager.output('tu-page', { offset: 0, limit: 3000 }, signal)
+    const first = await manager.output('tu-page', { offset: 0, limit: 3000 })
     expect(first.text).toMatch(/^Task tu-page completed, exit 0\./)
     expect(first.text).toContain('a'.repeat(3000))
     expect(first.text).toContain('[bytes 0–3000 of 9000; continue with offset=3000]')
     expect(first.text).not.toContain('b'.repeat(3000))
 
-    const second = await manager.output('tu-page', { offset: 3000, limit: 3000 }, signal)
+    const second = await manager.output('tu-page', { offset: 3000, limit: 3000 })
     expect(second.text).toContain('b'.repeat(3000))
     expect(second.text).toContain('continue with offset=6000')
 
-    const last = await manager.output('tu-page', { offset: 6000, limit: 3000 }, signal)
+    const last = await manager.output('tu-page', { offset: 6000, limit: 3000 })
     expect(last.text).toContain('c'.repeat(3000))
     expect(last.text).toContain('end of output')
     expect(last.text).not.toContain('continue with offset=')
@@ -1196,20 +1148,20 @@ describe('NativeTaskManager output cursor', () => {
     await vi.waitFor(async () => {
       expect(await store.facts('cursor-session', 'tu-loc')).toMatchObject({ total: 4000, complete: true })
     })
-    const truncated = await manager.output('tu-loc', {}, new AbortController().signal)
+    const truncated = await manager.output('tu-loc', {})
     expect(truncated.text).toContain('Full output is 4000 bytes')
     expect(truncated.text).toContain('offset=0')
     expect(truncated.text).toContain('8 KiB per page')
 
     await settledRun(manager, 'tu-short', [{ text: 'only a line' }], { text: 'done' })
-    const plain = await manager.output('tu-short', {}, new AbortController().signal)
+    const plain = await manager.output('tu-short', {})
     expect(plain.text).toBe('Task tu-short completed.\ndone')
 
     // A command that prints the marker itself is not a truncated result.
     await settledRun(manager, 'tu-literal', [{ text: 'printed by the command' }], {
       text: 'grep matched ...[truncated]... in my log',
     })
-    const literal = await manager.output('tu-literal', {}, new AbortController().signal)
+    const literal = await manager.output('tu-literal', {})
     expect(literal.text).not.toContain('Full output is')
   })
 
@@ -1221,11 +1173,10 @@ describe('NativeTaskManager output cursor', () => {
     manager.runForeground(metadata('tu-nospool'), () => execution.promise, new AbortController().signal)
     manager.pushOutput('tu-nospool', 'stdout', Buffer.from('foreground only'))
     execution.resolve({ text: 'done' })
-    const signal = new AbortController().signal
     await vi.waitFor(async () => {
-      expect((await manager.output('tu-nospool', {}, signal)).text).toContain('completed')
+      expect((await manager.output('tu-nospool', {})).text).toContain('completed')
     })
-    const page = await manager.output('tu-nospool', { offset: 0 }, signal)
+    const page = await manager.output('tu-nospool', { offset: 0 })
     expect(page.text).toContain('no longer retained')
     expect(page.isError).toBe(false)
   })
@@ -1234,30 +1185,9 @@ describe('NativeTaskManager output cursor', () => {
     const { manager } = await cursorSetup()
     await settledRun(manager, 'tu-ahead', [{ text: 'short run' }], { text: 'done' })
     await flush()
-    const page = await manager.output('tu-ahead', { offset: 9999 }, new AbortController().signal)
+    const page = await manager.output('tu-ahead', { offset: 9999 })
     expect(page.text).toContain('offset 9999 is past the end')
     expect(page.text).toContain('Start again with offset=0')
-  })
-
-  it('answers a blocking page read with the whole run, after the last flush', async () => {
-    const { manager } = await cursorSetup()
-    const execution = deferred<ToolOutcome>()
-    const waiting = manager.runForeground(metadata('tu-block-page'), () => execution.promise, new AbortController().signal)
-    manager.background('tu-block-page')
-    await waiting
-    manager.pushOutput('tu-block-page', 'stdout', Buffer.from('a'.repeat(3000)))
-    const reading = manager.output('tu-block-page', { block: true, offset: 0 }, new AbortController().signal)
-    // These bytes are still in the recorder's pending batch when the read starts:
-    // the waiter must not be answered before the spool is sealed.
-    manager.pushOutput('tu-block-page', 'stdout', Buffer.from('b'.repeat(3000)))
-    execution.resolve({ text: 'done', exitCode: 0 })
-
-    const page = await reading
-    expect(page.text).toContain('b'.repeat(3000))
-    expect(page.text).toContain('end of output')
-    expect(page.text).not.toContain('still running')
-    expect(page.isError).toBe(false)
-    await flush()
   })
 
   it('serves a page while the run is still streaming and says it is running', async () => {
@@ -1270,12 +1200,16 @@ describe('NativeTaskManager output cursor', () => {
     await vi.waitFor(async () => {
       expect(await store.facts('cursor-session', 'tu-live')).toMatchObject({ total: 10 })
     })
-    const page = await manager.output('tu-live', { offset: 0 }, new AbortController().signal)
+    const page = await manager.output('tu-live', { offset: 0 })
     expect(page.text).toMatch(/^Task tu-live is still running\./)
     expect(page.text).toContain('live bytes')
     expect(page.text).toContain('end so far')
     execution.resolve({ text: 'done' })
-    await flush()
+    // Wait out the spool seal (a terminal read awaits it) before teardown
+    // removes the directory; a bare microtask flush races the last write.
+    await vi.waitFor(async () => {
+      expect((await manager.output('tu-live', {})).text).toContain('completed')
+    })
   })
 
   it('says the head was dropped when the page starts at a pruned boundary', async () => {
@@ -1291,7 +1225,7 @@ describe('NativeTaskManager output cursor', () => {
       expect(facts?.complete).toBe(true)
       expect(facts?.earliest ?? 0).toBeGreaterThan(0)
     })
-    const page = await manager.output('tu-pruned', { offset: 0 }, new AbortController().signal)
+    const page = await manager.output('tu-pruned', { offset: 0 })
     expect(page.text).toMatch(/The first \d+ bytes were dropped to keep the run bounded\./)
     expect(page.text).toContain('[bytes ')
   })

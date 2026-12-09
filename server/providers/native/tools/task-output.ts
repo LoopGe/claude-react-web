@@ -6,12 +6,14 @@ import { ToolInputError, type ToolDef } from './types.js'
  *  `<task-notification>` turn, so this tool is the exception rather than the
  *  routine. Phrased as a gate on purpose: the old "use it when a result is
  *  needed before deciding the next step" read as "go poll", and the model
- *  complied by building `sleep` loops and blocking waits. */
+ *  complied by building `sleep` loops and blocking waits. The tool has no
+ *  blocking mode at all (the CLI dropped its blocking read too): wording alone
+ *  did not stop the model from parking a whole round on `block: true`. */
 export const TASK_OUTPUT_GUIDANCE =
   'A backgrounded task reports its own result when it finishes — do not poll it with '
-  + 'TaskOutput, a sleep loop, or a blocking wait. Call TaskOutput only when this turn '
-  + 'genuinely needs the result before that notification can arrive, and prefer a '
-  + 'non-blocking call. '
+  + 'TaskOutput or a sleep loop. TaskOutput never waits: it returns what the task has '
+  + 'right now. While a background task runs, keep working or answer the user; the '
+  + 'notification wakes you. '
   + "A finished run's FULL output is readable past the '...[truncated]...' marker of its "
   + 'result: pass `offset` to read a bounded page, then continue with the offset in the '
   + "page's footer. Read the region that matters — the failing test, the compiler error — "
@@ -19,8 +21,6 @@ export const TASK_OUTPUT_GUIDANCE =
 
 interface TaskOutputInput {
   task_id: string
-  block?: boolean
-  timeout?: number
   offset?: number
   limit?: number
 }
@@ -29,8 +29,8 @@ export function createTaskOutputTool(tasks: NativeTaskManager): ToolDef {
   return {
     name: 'TaskOutput',
     description:
-      'Read one background task\'s status and output. A backgrounded task notifies you with its '
-      + 'result when it finishes, so use this only when you need that result earlier — not to poll.',
+      'Read one background task\'s current status and output without waiting. A backgrounded task '
+      + 'notifies you with its result when it finishes, so do not use this to poll or to wait.',
     guidance: TASK_OUTPUT_GUIDANCE,
     promptOrder: 82,
     readOnlyHint: true,
@@ -38,20 +38,6 @@ export function createTaskOutputTool(tasks: NativeTaskManager): ToolDef {
       type: 'object',
       properties: {
         task_id: { type: 'string', description: 'The id returned when the task was backgrounded.' },
-        block: {
-          type: 'boolean',
-          default: false,
-          description:
-            'Wait for the task to finish instead of returning immediately. Usually the wrong choice — '
-            + 'the completion notification arrives on its own, so a blocked call only parks this round. '
-            + 'Use it when the very next step needs the result.',
-        },
-        timeout: {
-          type: 'number',
-          default: 30_000,
-          maximum: 600_000,
-          description: 'Maximum wait in milliseconds when block is true; longer values are capped.',
-        },
         offset: {
           type: 'number',
           minimum: 0,
@@ -72,7 +58,7 @@ export function createTaskOutputTool(tasks: NativeTaskManager): ToolDef {
       required: ['task_id'],
       additionalProperties: false,
     },
-    async run(raw, ctx) {
+    async run(raw) {
       const input = raw as unknown as TaskOutputInput
       if (input.offset !== undefined && (!Number.isSafeInteger(input.offset) || input.offset < 0)) {
         throw new ToolInputError('offset must be a non-negative integer (a raw byte offset)')
@@ -80,16 +66,10 @@ export function createTaskOutputTool(tasks: NativeTaskManager): ToolDef {
       if (input.limit !== undefined && (!Number.isSafeInteger(input.limit) || input.limit < 1)) {
         throw new ToolInputError('limit must be a positive integer (bytes per page)')
       }
-      return tasks.output(
-        input.task_id,
-        {
-          block: input.block,
-          timeout: input.timeout,
-          ...(input.offset !== undefined ? { offset: input.offset } : {}),
-          ...(input.limit !== undefined ? { limit: input.limit } : {}),
-        },
-        ctx.signal,
-      )
+      return tasks.output(input.task_id, {
+        ...(input.offset !== undefined ? { offset: input.offset } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      })
     },
   }
 }

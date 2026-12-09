@@ -15,7 +15,7 @@ async function flush(): Promise<void> {
 }
 
 describe('TaskOutput tool', () => {
-  it('exposes the task id schema, wait defaults, and no background metadata', () => {
+  it('exposes the task id and cursor schema, no wait options, and no background metadata', () => {
     const tool = createTaskOutputTool(new NativeTaskManager(() => {}))
 
     expect(tool).toMatchObject({
@@ -29,12 +29,13 @@ describe('TaskOutput tool', () => {
       required: ['task_id'],
       properties: {
         task_id: { type: 'string' },
-        block: { type: 'boolean', default: false },
-        timeout: { type: 'number', default: 30_000, maximum: 600_000 },
         offset: { type: 'number', minimum: 0 },
         limit: { type: 'number', minimum: 1, maximum: 32_768 },
       },
+      additionalProperties: false,
     })
+    // No blocking mode: a `block` / `timeout` argument fails schema validation.
+    expect(Object.keys((tool.schema as { properties: object }).properties)).toEqual(['task_id', 'offset', 'limit'])
   })
 
   it('keeps the anti-poll gate and teaches the paging cursor', () => {
@@ -96,56 +97,27 @@ describe('TaskOutput tool', () => {
     )).resolves.toMatchObject({ text: expect.stringMatching(/unknown or expired/i), isError: true })
   })
 
-  it('uses the 30 second default and caps blocking waits at 600 seconds', async () => {
+  it('answers a running task at once, without arming a wait', async () => {
     vi.useFakeTimers()
     try {
       const manager = new NativeTaskManager(() => {})
       const tool = createTaskOutputTool(manager)
-      const first = deferred<ToolOutcome>()
-      const second = deferred<ToolOutcome>()
-      const waits = [
-        manager.runForeground(
-          { toolUseId: 'tu-default', taskType: 'shell', description: 'default timeout' },
-          () => first.promise,
-          new AbortController().signal,
-        ),
-        manager.runForeground(
-          { toolUseId: 'tu-capped', taskType: 'shell', description: 'capped timeout' },
-          () => second.promise,
-          new AbortController().signal,
-        ),
-      ]
-      manager.background()
-      await Promise.all(waits)
-      const signal = new AbortController().signal
-      const ctx = { cwd: process.cwd(), signal }
+      const execution = deferred<ToolOutcome>()
+      const waiting = manager.runForeground(
+        { toolUseId: 'tu-now', taskType: 'shell', description: 'still running' },
+        () => execution.promise,
+        new AbortController().signal,
+      )
+      manager.background('tu-now')
+      await waiting
 
-      let defaultSettled = false
-      const defaultRead = tool.run({ task_id: 'tu-default', block: true }, ctx)
-        .then((outcome) => { defaultSettled = true; return outcome })
-      await vi.advanceTimersByTimeAsync(29_999)
-      expect(defaultSettled).toBe(false)
-      await vi.advanceTimersByTimeAsync(1)
-      await expect(defaultRead).resolves.toMatchObject({
-        text: expect.stringContaining('still running'),
-        isError: false,
-      })
+      await expect(tool.run(
+        { task_id: 'tu-now' },
+        { cwd: process.cwd(), signal: new AbortController().signal },
+      )).resolves.toMatchObject({ text: expect.stringContaining('still running'), isError: false })
       expect(vi.getTimerCount()).toBe(0)
 
-      let cappedSettled = false
-      const cappedRead = tool.run({ task_id: 'tu-capped', block: true, timeout: 600_001 }, ctx)
-        .then((outcome) => { cappedSettled = true; return outcome })
-      await vi.advanceTimersByTimeAsync(599_999)
-      expect(cappedSettled).toBe(false)
-      await vi.advanceTimersByTimeAsync(1)
-      await expect(cappedRead).resolves.toMatchObject({
-        text: expect.stringContaining('still running'),
-        isError: false,
-      })
-      expect(vi.getTimerCount()).toBe(0)
-
-      first.resolve({ text: 'first done' })
-      second.resolve({ text: 'second done' })
+      execution.resolve({ text: 'done' })
       await flush()
     } finally {
       vi.useRealTimers()
