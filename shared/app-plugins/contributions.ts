@@ -55,6 +55,12 @@ export interface PluginCommandContribution {
   category?: 'global' | 'session' | 'message' | 'message.selection' | 'git.file'
   /** Show in the Command Palette. Default true. */
   showInPalette?: boolean
+  /** Opt-in for the client-safe session RPC route
+   *  (`POST /api/app-plugins/:pluginId/sessions/:sessionId/rpc`): only
+   *  commands carrying this flag may be invoked by that route, and the
+   *  handler must return a JSON text result. Client-initiated results are
+   *  data, never host-rendered command results. */
+  clientData?: boolean
   when?: string
   order?: number
 }

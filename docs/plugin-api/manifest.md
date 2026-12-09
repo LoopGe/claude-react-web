@@ -54,7 +54,7 @@ match, so the manifest is reported as `incompatible`.
 
 | Key | Shape | Consumer |
 | --- | --- | --- |
-| `commands` | `{ id, title, category?, when? }` | Command palette and plugin commands |
+| `commands` | `{ id, title, category?, when?, clientData? }` | Command palette and plugin commands |
 | `contextMenus` | `{ id, location, commandId, title }` | Message/session/git context menus |
 | `actions` | `{ id, location, commandId, title }` | `chat.header`, `chat.composer`, `sidebar.footer` |
 | `panels` | `{ id, title, location? }` | Session panel (v2 client runtime): `chat.overlay` (default) or `session.side` (a side-panel page on wide viewports, overlay fallback when narrow; since 2.2) |
@@ -75,6 +75,14 @@ weight.
 Ids for `panels`, `headerChips`, `settingsPages`, and `transcriptImporters` are
 **plugin-local** (`git`); the host qualifies them to `<pluginId>.git`. Command
 ids and `toolServers[].id` remain global.
+
+A command may set `clientData: true` to opt into the client-safe session RPC
+route (`POST /api/app-plugins/:pluginId/sessions/:sessionId/rpc`). Only such
+commands can be invoked by that route; the handler must return a notification
+whose content is JSON text, which the route unwraps into `{ ok: true, data }`.
+Client-initiated results are data, not host-rendered command results (no
+toast/popover). This flag is how a plugin panel reads session-scoped state
+without abusing the host-rendered command-result contract.
 
 ## Permissions
 

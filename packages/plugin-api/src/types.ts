@@ -65,6 +65,9 @@ export interface PluginCommandContribution {
   icon?: PluginHostIconId
   category?: 'global' | 'session' | 'message' | 'message.selection' | 'git.file'
   showInPalette?: boolean
+  /** Only commands with this flag may be invoked by the client-safe session
+   *  RPC route; the handler must return a JSON text result. */
+  clientData?: boolean
   when?: string
   order?: number
 }

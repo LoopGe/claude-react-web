@@ -363,6 +363,23 @@ describe('validateManifest — v2 contribution points', () => {
     expect(r.contributions?.settingsPages.map((c) => c.id)).toEqual(['com.example.git.settings'])
   })
 
+  it('preserves clientData on commands and keeps commands without it', () => {
+    const r = validateManifest({
+      ...v2,
+      contributes: {
+        commands: [
+          { id: 'com.example.git.rpc', title: 'RPC', showInPalette: false, clientData: true },
+          { id: 'com.example.git.run', title: 'Run' },
+        ],
+      },
+    }, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.commands.map((c) => [c.id, c.clientData])).toEqual([
+      ['com.example.git.rpc', true],
+      ['com.example.git.run', undefined],
+    ])
+  })
+
   it('accepts a server-only importer without a client module', () => {
     const r = validateManifest({
       ...v2,
