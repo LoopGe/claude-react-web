@@ -1,0 +1,505 @@
+/**
+ * Turn-level Work Run folding (L2) over the existing message rows.
+ *
+ * `foldToolGroupRows` folds consecutive tool-only rows into one card. A long
+ * turn still alternates thinking / tool groups / short narration, so it can
+ * produce dozens of visible rows. This pass groups contiguous *process* rows
+ * between two visible boundaries into one `WorkRun` header, and drops the
+ * members while the run is collapsed. Expanded runs keep their members as
+ * ordinary rows so Virtuoso still virtualizes them individually.
+ *
+ * The pass is pure and runs on the rows AFTER tool-group folding and AFTER
+ * frozen/live draft rows are merged. That placement is load-bearing: drafts
+ * are built by MessageList, not by `buildTranscriptRows`, and a draft that
+ * landed outside the run would defeat the whole fold.
+ */
+
+import type { SdkMessage } from '../../types'
+import {
+  MARKER_TOOL_NAMES,
+  PLAN_PROPOSAL_TOOL_NAMES,
+  REPORT_FINDINGS_TOOL_NAME,
+  SKILL_TOOL_NAME,
+  SUBAGENT_TOOL_NAMES,
+  WORKFLOW_TOOL_NAME,
+} from '../../constants/toolNames'
+import { getBlocks } from '../../session-store/normalize'
+import { QUESTION_TOOL_NAME } from '../../utils/question-answers'
+import { isHumanUserMessage, parseMonitorEventBatch } from '../../../shared/user-frames'
+import type { TranscriptRow } from './transcript-rows'
+
+export type WorkRunState = 'running' | 'done' | 'failed' | 'stopped'
+
+/** How a completed turn's work run opens. The settle hold is owned by the
+ *  caller; this pass only decides the default from policy. */
+export type WorkRunMode = 'collapsed' | 'auto' | 'open' | 'flat'
+
+export interface WorkRunPresentation {
+  workRun: WorkRunMode
+  /** Whether intermediate assistant prose is process (folded) or answer. */
+  intermediateReplies: 'visible' | 'fold'
+  /** Rows kept visible under a running run's header. */
+  liveTailRows: number
+}
+
+export interface WorkRunSummary {
+  /** Process rows in the run. */
+  rows: number
+  /** Every tool_use block, including MCP/other tools. */
+  toolCalls: number
+  commands: number
+  reads: number
+  edits: number
+  thoughts: number
+  subagents: number
+  monitors: number
+  /** Intermediate assistant text rows folded into this run. */
+  replies: number
+  durationMs?: number
+}
+
+export interface WorkRun {
+  id: string
+  state: WorkRunState
+  summary: WorkRunSummary
+  /** Every message the run covers (tool groups contribute all members). */
+  members: SdkMessage[]
+  /** Row ids covered by the run (tool groups contribute all member ids). */
+  memberIds: string[]
+  /** items[] indices covered by the run, for search/navigation reveal. */
+  memberItemIndices: number[]
+  open: boolean
+  /** Visible rows under a running header when the run is not manually open. */
+  liveTail: number
+  /** Member rows the header hides. */
+  hiddenCount: number
+  startedAt?: number
+}
+
+/** Metadata for the owner (MessageList) to schedule holds and anchors. */
+export interface WorkRunMeta {
+  id: string
+  state: WorkRunState
+  headRowId: string
+  firstItemIndex: number
+  lastItemIndex: number
+  open: boolean
+  memberIds: string[]
+}
+
+export interface FoldTurnWorkOptions {
+  presentation: WorkRunPresentation
+  /** Explicit user overrides. Absent = follow the policy; true = keep open;
+   *  false = keep closed even when the policy would open it. Search remains a
+   *  hard override above both. */
+  workRunOverrides: ReadonlyMap<string, boolean>
+  working: boolean
+  /** Active search target: its run is forced open before seek resolution. */
+  searchActiveMsgIdx?: number
+  /** Static previews never fold; the target match must stay visible. */
+  isStatic?: boolean
+  /** A background tool/subagent can outlive the turn's result frame. */
+  isLiveWorkRow?: (row: TranscriptRow) => boolean
+}
+
+export interface FoldTurnWorkResult {
+  rows: TranscriptRow[]
+  workRuns: WorkRunMeta[]
+  /** items[] index → run id, populated even while collapsed. */
+  workRunByItemIndex: Map<number, string>
+  /** rendered row id → run id, used by generic reveal paths. */
+  workRunByRowId: Map<string, string>
+}
+
+const COMMAND_TOOLS = new Set(['Bash'])
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch'])
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit'])
+const SUBAGENT_TOOLS = new Set<string>([
+  ...SUBAGENT_TOOL_NAMES,
+  WORKFLOW_TOOL_NAME,
+  SKILL_TOOL_NAME,
+])
+
+const ALWAYS_VISIBLE_TOOL_NAMES = new Set<string>([
+  QUESTION_TOOL_NAME,
+  REPORT_FINDINGS_TOOL_NAME,
+  ...PLAN_PROPOSAL_TOOL_NAMES,
+  ...MARKER_TOOL_NAMES,
+])
+
+/** Work-run headers use a negative itemIndex outside the existing leading
+ *  (`-1..`) and trailing (`-1000..`) sentinel ranges. */
+const WORK_RUN_ITEM_INDEX_BASE = 1_000_000
+
+export function isAlwaysVisibleRow(row: TranscriptRow): boolean {
+  const msg = row.msg
+  if (row.toolGroup || row.workRun) return false
+  // A monitor EVENT batch is a user-role frame but work output, not human
+  // input; it must be eligible for the work run like the tools around it.
+  if (row.monitorEvent) return false
+  if (msg.type === 'user') return true
+  if (msg.type === 'result') return true
+  if (msg.type === 'system') return true
+  if (msg.isDraft) return true
+  if (msg.type !== 'assistant') return true
+
+  const ext = msg as { is_error?: unknown; error?: unknown }
+  if (ext.is_error === true || typeof ext.error === 'string') return true
+
+  for (const block of getBlocks(msg)) {
+    if (block.type === 'tool_use' && typeof block.name === 'string'
+      && ALWAYS_VISIBLE_TOOL_NAMES.has(block.name)) return true
+    if (block.type === 'image' || block.type === 'file') return true
+  }
+  return false
+}
+
+export function isProcessRow(
+  row: TranscriptRow,
+  presentation: Pick<WorkRunPresentation, 'intermediateReplies'>,
+): boolean {
+  if (row.toolGroup || row.monitorEvent) return true
+  if (row.msg.type !== 'assistant') return false
+
+  const blocks = getBlocks(row.msg)
+  if (blocks.length > 0 && blocks.every(block => block.type === 'thinking')) return true
+  if (blocks.length > 0 && blocks.every(block => block.type === 'tool_use')) return true
+
+  if (presentation.intermediateReplies === 'fold'
+    && hasAssistantText(row)
+    && !isAlwaysVisibleRow(row)) return true
+
+  return false
+}
+
+export function hasAssistantText(row: TranscriptRow): boolean {
+  if (row.msg.type !== 'assistant') return false
+  return getBlocks(row.msg).some(block =>
+    block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '')
+}
+
+function rowMessages(row: TranscriptRow): readonly SdkMessage[] {
+  return row.toolGroup ? row.toolGroup.members : [row.msg]
+}
+
+function rowItemIndices(row: TranscriptRow): readonly number[] {
+  if (row.toolGroup) return row.toolGroup.memberItemIndices
+  return row.itemIndex >= 0 ? [row.itemIndex] : []
+}
+
+function rowIds(row: TranscriptRow): readonly string[] {
+  return row.toolGroup ? row.toolGroup.memberIds : [row.id]
+}
+
+function countToolUse(summary: WorkRunSummary, message: SdkMessage): void {
+  if (message.type !== 'assistant') return
+  for (const block of getBlocks(message)) {
+    if (block.type !== 'tool_use') continue
+    summary.toolCalls += 1
+    const name = typeof block.name === 'string' ? block.name : ''
+    if (COMMAND_TOOLS.has(name)) summary.commands += 1
+    else if (READ_TOOLS.has(name)) summary.reads += 1
+    else if (EDIT_TOOLS.has(name)) summary.edits += 1
+    else if (SUBAGENT_TOOLS.has(name)) summary.subagents += 1
+  }
+}
+
+export function summarizeWorkRun(rows: readonly TranscriptRow[]): WorkRunSummary {
+  const summary: WorkRunSummary = {
+    rows: rows.length,
+    toolCalls: 0,
+    commands: 0,
+    reads: 0,
+    edits: 0,
+    thoughts: 0,
+    subagents: 0,
+    monitors: 0,
+    replies: 0,
+  }
+
+  for (const row of rows) {
+    if (row.toolGroup) {
+      for (const message of row.toolGroup.members) {
+        if (message.type === 'user' && parseMonitorEventBatch(message)) {
+          summary.monitors += 1
+          continue
+        }
+        countToolUse(summary, message)
+      }
+      continue
+    }
+
+    if (row.monitorEvent) {
+      summary.monitors += 1
+      continue
+    }
+
+    if (row.msg.type !== 'assistant') continue
+    const blocks = getBlocks(row.msg)
+    if (blocks.length > 0 && blocks.every(block => block.type === 'thinking')) {
+      summary.thoughts += 1
+      continue
+    }
+    if (hasAssistantText(row)) summary.replies += 1
+  }
+
+  // Per-RUN span, not the turn's total: a turn split into several work runs
+// would otherwise repeat the same total duration on every header. The total
+// stays on TurnTailRow.
+  const times = rows
+    .map(row => row.receivedAt)
+    .filter((time): time is number => typeof time === 'number')
+  if (times.length >= 2) summary.durationMs = times[times.length - 1]! - times[0]!
+
+  return summary
+}
+
+function resultState(msg: SdkMessage): WorkRunState {
+  const ext = msg as { is_error?: unknown; terminal_reason?: unknown }
+  if (ext.terminal_reason === 'aborted_streaming' || ext.terminal_reason === 'aborted_tools') {
+    return 'stopped'
+  }
+  if (ext.is_error === true || ext.terminal_reason === 'error') return 'failed'
+  return 'done'
+}
+
+function syntheticHeaderMessage(id: string): SdkMessage {
+  return {
+    type: 'system',
+    subtype: 'work_run',
+    uuid: id,
+  } as unknown as SdkMessage
+}
+
+function makeWorkRunId(turnKey: string, boundaryId: string): string {
+  return `work:${turnKey}:${boundaryId}`
+}
+
+function findHeadIndex(rows: readonly TranscriptRow[], userUuid: string | null | undefined): number {
+  if (userUuid) {
+    const byUuid = rows.findIndex(row => row.msg.uuid === userUuid)
+    if (byUuid >= 0) return byUuid
+  }
+  const byHuman = rows.findIndex(row => row.msg.type === 'user' && isHumanUserMessage(row.msg))
+  return byHuman >= 0 ? byHuman : 0
+}
+
+function findFinalAnswerIndex(rows: readonly TranscriptRow[], assistantUuid: string | null | undefined): number {
+  if (!assistantUuid) return -1
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!
+    if (row.msg.uuid === assistantUuid && hasAssistantText(row)) return i
+  }
+  return -1
+}
+
+interface EmitContext {
+  turnKey: string
+  state: WorkRunState
+}
+
+export function foldTurnWorkRows(
+  rows: readonly TranscriptRow[],
+  options: FoldTurnWorkOptions,
+): FoldTurnWorkResult {
+  const { presentation } = options
+  if (options.isStatic || presentation.workRun === 'flat') {
+    // Return the SAME array: MessageList keeps its row-model object identity
+    // while Work Run is disabled, so streaming/typing re-renders do not churn
+    // the whole Virtuoso data array.
+    return {
+      rows: rows as TranscriptRow[],
+      workRuns: [],
+      workRunByItemIndex: new Map(),
+      workRunByRowId: new Map(),
+    }
+  }
+
+  const out: TranscriptRow[] = []
+  const workRuns: WorkRunMeta[] = []
+  const workRunByItemIndex = new Map<number, string>()
+  const workRunByRowId = new Map<string, string>()
+  let syntheticIndex = 0
+  let lastVisibleId = 'start'
+
+  const nextSyntheticIndex = (): number => -(WORK_RUN_ITEM_INDEX_BASE + syntheticIndex++)
+
+  const emitWorkRun = (segment: TranscriptRow[], context: EmitContext): void => {
+    if (segment.length < 2) {
+      out.push(...segment)
+      return
+    }
+
+    const first = segment[0]!
+    let runId = makeWorkRunId(context.turnKey, lastVisibleId)
+    if (workRuns.some(run => run.id === runId)) {
+      runId = `${runId}:${first.id}`
+    }
+
+    const members = segment.flatMap(rowMessages)
+    const memberIds = segment.flatMap(rowIds)
+    const memberItemIndices = segment.flatMap(rowItemIndices)
+    const summary = summarizeWorkRun(segment)
+    const live = options.isLiveWorkRow !== undefined && segment.some(options.isLiveWorkRow)
+    const state = live ? 'running' : context.state
+
+    const searchOpen = options.searchActiveMsgIdx !== undefined
+      && memberItemIndices.includes(options.searchActiveMsgIdx)
+    const override = options.workRunOverrides.get(runId)
+    // Search is a hard override: navigating to a match must reveal it even if
+    // the user closed this run. Otherwise an explicit user choice beats the
+    // policy, and an absent override follows the policy.
+    const open = searchOpen || (override ?? (presentation.workRun === 'open'))
+    const liveTail = state === 'running' && !open && override !== false
+      ? Math.min(Math.max(0, presentation.liveTailRows), segment.length)
+      : 0
+    const hiddenCount = segment.length - (open ? segment.length : liveTail)
+
+    const header: TranscriptRow = {
+      id: runId,
+      msg: syntheticHeaderMessage(runId),
+      isCompactSummary: false,
+      renderableIndex: out.length,
+      itemIndex: nextSyntheticIndex(),
+      plainText: null,
+      workRun: {
+        id: runId,
+        state,
+        summary,
+        members,
+        memberIds,
+        memberItemIndices,
+        open,
+        liveTail,
+        hiddenCount,
+        startedAt: segment.find(row => typeof row.receivedAt === 'number')?.receivedAt,
+      },
+    }
+
+    out.push(header)
+    if (open) out.push(...segment)
+    else if (liveTail > 0) out.push(...segment.slice(-liveTail))
+
+    workRuns.push({
+      id: runId,
+      state,
+      headRowId: first.id,
+      firstItemIndex: memberItemIndices[0] ?? -1,
+      lastItemIndex: memberItemIndices[memberItemIndices.length - 1] ?? -1,
+      open,
+      memberIds,
+    })
+
+    for (const index of memberItemIndices) {
+      if (index >= 0) workRunByItemIndex.set(index, runId)
+    }
+    for (const id of memberIds) workRunByRowId.set(id, runId)
+  }
+
+  const emitRegion = (region: readonly TranscriptRow[], context: EmitContext): void => {
+    let segment: TranscriptRow[] = []
+    const flush = (): void => {
+      if (segment.length === 0) return
+      emitWorkRun(segment, context)
+      segment = []
+    }
+
+    for (const row of region) {
+      if (isAlwaysVisibleRow(row)) {
+        flush()
+        out.push(row)
+        lastVisibleId = row.id
+        continue
+      }
+      if (isProcessRow(row, presentation)) {
+        segment.push(row)
+        continue
+      }
+      flush()
+      out.push(row)
+      lastVisibleId = row.id
+    }
+    flush()
+  }
+
+  const emitCompletedTurn = (turnRows: readonly TranscriptRow[], result: TranscriptRow): void => {
+    const anchors = result.turnAnchors
+    const headIdx = findHeadIndex(turnRows, anchors?.userUuid)
+    const finalIdx = findFinalAnswerIndex(turnRows, anchors?.assistantUuid)
+    const processEnd = finalIdx >= 0 ? finalIdx : turnRows.length
+    const turnKey = anchors?.userUuid ?? turnRows[headIdx]?.msg.uuid ?? 'start'
+
+    const before = turnRows.slice(0, headIdx + 1)
+    out.push(...before)
+    // The head user is the turn key, not a segment boundary: a turn's first
+    // work run keeps a stable `...:start` id whether or not later rows land.
+    lastVisibleId = 'start'
+
+    emitRegion(turnRows.slice(headIdx + 1, processEnd), {
+      turnKey,
+      state: resultState(result.msg),
+    })
+
+    for (const row of turnRows.slice(processEnd)) {
+      out.push(row)
+      lastVisibleId = row.id
+    }
+
+    out.push(result)
+    lastVisibleId = result.id
+  }
+
+  const emitOpenTurn = (turnRows: readonly TranscriptRow[]): void => {
+    if (!options.working || turnRows.length === 0) {
+      out.push(...turnRows)
+      return
+    }
+
+    // The FIRST human user opens the turn. A later steer is a visible
+    // boundary inside it, not a new turn head — otherwise the process before
+    // the steer would be left unfolded in `before`.
+    const headIdx = turnRows.findIndex(
+      row => row.msg.type === 'user' && isHumanUserMessage(row.msg),
+    )
+    if (headIdx < 0) {
+      out.push(...turnRows)
+      return
+    }
+
+    const regionAll = turnRows.slice(headIdx + 1)
+    let finalIdx = -1
+    for (let i = regionAll.length - 1; i >= 0; i--) {
+      if (hasAssistantText(regionAll[i]!)) {
+        finalIdx = i
+        break
+      }
+    }
+    const processEnd = finalIdx >= 0 ? finalIdx : regionAll.length
+    const before = turnRows.slice(0, headIdx + 1)
+    const turnKey = before[before.length - 1]!.msg.uuid ?? before[before.length - 1]!.id
+
+    out.push(...before)
+    lastVisibleId = 'start'
+
+    emitRegion(regionAll.slice(0, processEnd), {
+      turnKey,
+      state: 'running',
+    })
+
+    for (const row of regionAll.slice(processEnd)) {
+      out.push(row)
+      lastVisibleId = row.id
+    }
+  }
+
+  let turnStart = 0
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!
+    if (row.msg.type !== 'result') continue
+    emitCompletedTurn(rows.slice(turnStart, i), row)
+    turnStart = i + 1
+  }
+  if (turnStart < rows.length) emitOpenTurn(rows.slice(turnStart))
+
+  return { rows: out, workRuns, workRunByItemIndex, workRunByRowId }
+}

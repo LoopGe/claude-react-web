@@ -52,6 +52,7 @@
 import type { SdkMessage } from '../../types'
 import type { ActiveSubagent, ToolResultEntry, TranscriptItem } from '../../session-store/types'
 import type { DraftState, FrozenDraft, ThinkingDraftState } from '../../session-store/draft-state'
+import type { WorkRun } from './work-run'
 import { extractToolUseId, getBlocks, userMessageHasToolResult } from '../../session-store/normalize'
 import { extractMessagePlainText } from '../../search'
 import { isToolRun, splitMixedAssistantMessage } from './message-split'
@@ -131,6 +132,9 @@ export interface TranscriptRow {
    *  ToolGroupCard renders it as a MonitorEventView member instead of a
    *  BlockView card. */
   monitorEvent?: boolean
+  /** Synthetic turn-level work summary (see work-run.ts). The header owns the
+   *  summary; members are separate rows when the run is open. */
+  workRun?: WorkRun
 }
 
 /** Rows for the LIVE in-place draft card (inline streaming): synthetic

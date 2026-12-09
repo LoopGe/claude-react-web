@@ -54,6 +54,8 @@ import {
   type TranscriptRow,
 } from './message-list/transcript-rows'
 import type { ForkAnchor } from './message-list/fork-anchor'
+import { foldTurnWorkRows, type WorkRunPresentation } from './message-list/work-run'
+import { WorkRunRow } from './message-list/WorkRunRow'
 import { useSubagentSyntheticRows } from './message-list/useSubagentSyntheticRows'
 import { TRANSCRIPT_REVEAL_ROW_CLASS, TRANSCRIPT_ROW_CLASS, useTranscriptAnimations } from './message-list/useTranscriptAnimations'
 import { useTranscriptScroll } from './message-list/useTranscriptScroll'
@@ -96,6 +98,18 @@ export { WorkingBubble, LiveWorkingBubble } from './message-list/WorkingBubble'
  *  change identity and re-fire the seek effect (which then early-returns) many
  *  times per second for nothing. */
 const EMPTY_VIRT_IDX = new Map<number, number>()
+
+/** Step 2 wires the Work Run pipeline but keeps it flat until WorkRunRow
+ *  exists. The pass still runs so the final row contract (nextItemTypeMap /
+ *  first / last) is exercised on the real MessageList path. */
+const STEP2_WORK_RUN_PRESENTATION: WorkRunPresentation = {
+  workRun: 'flat',
+  intermediateReplies: 'visible',
+  liveTailRows: 0,
+}
+
+const EMPTY_WORK_RUN_BY_ITEM_INDEX: ReadonlyMap<number, string> = new Map()
+const EMPTY_WORK_RUN_BY_ROW_ID: ReadonlyMap<string, string> = new Map()
 
 /** Commit band for the bottom-stack height (see the hysteresis comment on the
  *  measuring effect): sub-4px wobble never re-fires the spacer re-pin. */
@@ -338,6 +352,9 @@ interface Props {
    *  window-only (pre-snapshot behavior). Lets TaskMutationView resolve
    *  subjects for updates whose create is out of the retained window. */
   tasklist?: TasklistSnapshotPayload | null
+  /** Work Run presentation. Defaults to flat until the detail policy and
+   *  WorkRunRow ship; tests pass a non-flat policy to exercise the pipeline. */
+  workRunPresentation?: WorkRunPresentation
 }
 
 /** Stable empty-Map sentinels. Using `= new Map()` in the parameter
@@ -426,7 +443,7 @@ function resolveSplitRoute(
   return null
 }
 
-export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist }: Props) {
+export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation = STEP2_WORK_RUN_PRESENTATION }: Props) {
   const virtuosoRef = useRef<VirtuosoHandle>(null)
 
   // Overlay scrollbar: hides the native bar and floats a thumb over
@@ -491,6 +508,19 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       return next
     })
   }, [])
+  // Explicit Work Run open/close overrides. Lifted for the same reason as
+  // expandedBodies: Virtuoso unmounts rows, and the choice must survive a
+  // scroll-away. A tri-state map is required — a Set could open a closed run
+  // but could never CLOSE one the policy (detailed) or search opened.
+  const [workRunOverrides, setWorkRunOverrides] =
+    useState<ReadonlyMap<string, boolean>>(() => new Map())
+  const toggleWorkRun = useCallback((runId: string, nextOpen: boolean) => {
+    setWorkRunOverrides((prev) => {
+      const next = new Map(prev)
+      next.set(runId, nextOpen)
+      return next
+    })
+  }, [])
   // Clear expansions when the transcript identity changes (session switch /
   // overlay retarget). Stale keys from one transcript can never match rows
   // in the next (content-keyed), but they would otherwise accumulate for
@@ -502,6 +532,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   if (prevRevealKey !== transcriptRevealKey) {
     setPrevRevealKey(transcriptRevealKey)
     if (expandedBodies.size > 0) setExpandedBodies(new Set())
+    if (workRunOverrides.size > 0) setWorkRunOverrides(new Map())
   }
   // Live-turn text never flows through this component's render: the growing
   // draft card owns `draft.text` as a leaf (DraftTextBody), keeping
@@ -660,37 +691,76 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   // Stable key projection of the streaming thinking row (same discipline as
   // draftKey — the body leaf owns the flush-rate churn, not the row layer).
   const thinkingDraftKey = useOptionalSessionField(draftSessionId, 'thinkingDraftKey')
-  const { rows: renderableItems, firstItemId, lastItemId, nextItemTypeMap } = useMemo(() => {
+  const {
+    rows: renderableItems,
+    firstItemId,
+    lastItemId,
+    nextItemTypeMap,
+    workRunByItemIndex,
+    workRunByRowId,
+  } = useMemo(() => {
     const base = builtRows
-    if (!showsRootDrafts) return base
-    const liveDrafts = buildDraftRows(
-      draftKey != null ? { key: draftKey, text: '' } : null,
-      thinkingDraftKey != null ? { key: thinkingDraftKey, text: '', done: false } : null,
-    )
-    // Frozen TEXT half-cards are anchored to the result that closed their
-    // turn; re-insert them there instead of appending them after the settled
-    // transcript (which left them stuck at the bottom across later turns).
-    const merged = mergeFrozenDraftRows(base.rows, frozenDrafts ?? [], items)
-    if (liveDrafts.length === 0 && merged === base.rows) return base
-    const rows: TranscriptRow[] = liveDrafts.length === 0
-      ? merged
-      : [
-        ...merged,
-        ...liveDrafts.map((r, i) => ({ ...r, renderableIndex: merged.length + i })),
-      ]
+    let rows: TranscriptRow[] = base.rows
+
+    if (showsRootDrafts) {
+      const liveDrafts = buildDraftRows(
+        draftKey != null ? { key: draftKey, text: '' } : null,
+        thinkingDraftKey != null ? { key: thinkingDraftKey, text: '', done: false } : null,
+      )
+      // Frozen TEXT half-cards are anchored to the result that closed their
+      // turn; re-insert them there instead of appending them after the settled
+      // transcript (which left them stuck at the bottom across later turns).
+      const merged = mergeFrozenDraftRows(base.rows, frozenDrafts ?? [], items)
+      rows = liveDrafts.length === 0
+        ? merged
+        : [
+          ...merged,
+          ...liveDrafts.map((r, i) => ({ ...r, renderableIndex: merged.length + i })),
+        ]
+    }
+
+    // Work Run folding runs LAST: it must see frozen/live draft rows, which are
+    // built here rather than in buildTranscriptRows. Flat mode returns the
+    // input array unchanged, so the memo keeps its identity while disabled.
+    const folded = foldTurnWorkRows(rows, {
+      presentation: workRunPresentation,
+      workRunOverrides,
+      working: working === true,
+      searchActiveMsgIdx,
+      isStatic,
+    })
+    // Stable empty maps: a fresh Map per flat pass would churn every consumer
+    // that reads the reveal maps as memo dependencies.
+    const byItemIndex = folded.workRunByItemIndex.size === 0
+      ? EMPTY_WORK_RUN_BY_ITEM_INDEX
+      : folded.workRunByItemIndex
+    const byRowId = folded.workRunByRowId.size === 0
+      ? EMPTY_WORK_RUN_BY_ROW_ID
+      : folded.workRunByRowId
+    if (folded.rows === base.rows && folded.workRuns.length === 0) {
+      return { ...base, workRunByItemIndex: byItemIndex, workRunByRowId: byRowId }
+    }
+
+    const finalRows = folded.rows
     // First/last and next-row bookkeeping describe the FINAL array: frozen
-    // rows are inserted mid-list, live drafts extend the tail.
+    // rows are inserted mid-list, live drafts extend the tail, and Work Run
+    // folding can remove member rows.
     const nextItemTypeMap = new Map<string, string>()
-    for (let i = 0; i < rows.length - 1; i++) {
-      nextItemTypeMap.set(rows[i]!.id, rows[i + 1]!.msg.type)
+    for (let i = 0; i < finalRows.length - 1; i++) {
+      nextItemTypeMap.set(finalRows[i]!.id, finalRows[i + 1]!.msg.type)
     }
     return {
-      rows,
-      firstItemId: rows[0]?.id ?? base.firstItemId,
-      lastItemId: rows[rows.length - 1]?.id,
+      rows: finalRows,
+      firstItemId: finalRows[0]?.id ?? base.firstItemId,
+      lastItemId: finalRows[finalRows.length - 1]?.id,
       nextItemTypeMap,
+      workRunByItemIndex: byItemIndex,
+      workRunByRowId: byRowId,
     }
-  }, [builtRows, showsRootDrafts, draftKey, frozenDrafts, thinkingDraftKey, items])
+  }, [
+    builtRows, showsRootDrafts, draftKey, frozenDrafts, thinkingDraftKey, items,
+    working, searchActiveMsgIdx, isStatic, workRunPresentation, workRunOverrides,
+  ])
 
   // The easter-egg game can only open from the default empty state, so fetch
   // its lazy chunk once that state is on screen: the triple-click then swaps
@@ -926,6 +996,91 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     followEnabled: !isStatic,
   })
 
+  // ── Work Run reveal ───────────────────────────────────────────────────
+  // Search targets and any future uuid/item jumps address `items[]` indices,
+  // not rendered-row indices. A target inside a collapsed Work Run has no row
+  // yet, so it cannot simply be sought: open the run first, then let the
+  // layout effect below seek once the member rows exist.
+  //
+  // ScrollNavigator.to() is deliberately NOT routed through this: its callers
+  // pass a RENDERED row index (user messages / final assistant, never a hidden
+  // member), a different coordinate space.
+  const pendingWorkRunSeekRef = useRef<{
+    itemIndex: number
+    rowId?: string
+    align: 'start' | 'center'
+  } | null>(null)
+
+  const findVirtIndexForItem = useCallback((itemIndex: number, rowId?: string): number | null => {
+    if (rowId) {
+      const byId = renderableItems.findIndex((row) => row.id === rowId)
+      if (byId >= 0) return byId
+    }
+    // Prefer a real member row over the Work Run header: the header carries
+    // its members' item indices for the collapsed mapping, and returning it
+    // here would seek to the summary instead of the matched row.
+    for (let i = 0; i < renderableItems.length; i++) {
+      const row = renderableItems[i]!
+      if (row.workRun) continue
+      if (row.itemIndex === itemIndex) return i
+      if (row.toolGroup?.memberItemIndices.includes(itemIndex)) return i
+    }
+    for (let i = 0; i < renderableItems.length; i++) {
+      const row = renderableItems[i]!
+      if (row.workRun?.memberItemIndices.includes(itemIndex)) return i
+    }
+    return null
+  }, [renderableItems])
+
+  const isWorkRunOpen = useCallback((runId: string): boolean =>
+    renderableItems.some((row) => row.workRun?.id === runId && row.workRun.open),
+  [renderableItems])
+
+  const ensureItemVisible = useCallback((
+    itemIndex: number,
+    align: 'start' | 'center' = 'start',
+    rowId?: string,
+  ) => {
+    const runId = (rowId ? workRunByRowId.get(rowId) : undefined)
+      ?? workRunByItemIndex.get(itemIndex)
+    // Search force-opens the run in the row model itself; don't add a manual
+    // override for that transient open or the run would stay expanded after
+    // the query moves on. Only a genuinely closed run needs the user-level
+    // open (and the deferred seek that follows it).
+    if (runId && !isWorkRunOpen(runId) && workRunOverrides.get(runId) !== true) {
+      pendingWorkRunSeekRef.current = { itemIndex, rowId, align }
+      setWorkRunOverrides((prev) => {
+        if (prev.get(runId) === true) return prev
+        const next = new Map(prev)
+        next.set(runId, true)
+        return next
+      })
+      return
+    }
+    const vi = findVirtIndexForItem(itemIndex, rowId)
+    if (vi != null) seekToIndex(vi, align)
+  }, [
+    workRunByRowId, workRunByItemIndex, workRunOverrides, isWorkRunOpen,
+    findVirtIndexForItem, seekToIndex,
+  ])
+
+  // Passive, not layout: opening the run commits new rows, and Virtuoso's own
+// measurement/range effects must run before a seek can land reliably.
+  useEffect(() => {
+    const pending = pendingWorkRunSeekRef.current
+    if (!pending) return
+    const vi = findVirtIndexForItem(pending.itemIndex, pending.rowId)
+    if (vi == null) return
+    pendingWorkRunSeekRef.current = null
+    seekToIndex(vi, pending.align)
+  }, [renderableItems, findVirtIndexForItem, seekToIndex])
+
+  // A session switch invalidates an item-index target: the same index in the
+  // next transcript means a different message.
+  useEffect(() => {
+    pendingWorkRunSeekRef.current = null
+  }, [transcriptRevealKey])
+
   // App owns scroll-memory snapshots; this transcript owns every write. A
   // restore request becomes a distinct lifecycle owner and never changes the
   // user's follow intent.
@@ -983,12 +1138,14 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     const key = `${searchActiveMsgIdx}:${searchActiveMatchInItem ?? 0}`
     if (key === prevSearchActiveRef.current) return
     prevSearchActiveRef.current = key
-    const virtIdx = itemToVirtIdx.get(searchActiveMsgIdx)
     // A search jump is not a user-message navigation: drop the cursor so a
     // later prev/next re-anchors on whatever the user actually scrolled to.
     navCursorRef.current = null
-    if (virtIdx != null) seekToIndex(virtIdx, 'center')
-  }, [searchActiveMsgIdx, searchActiveMatchInItem, itemToVirtIdx, seekToIndex])
+    // The row model already force-opens the active target's Work Run from
+    // searchActiveMsgIdx; ensureItemVisible handles the seek and is also the
+    // entry point for any future uuid-targeted jump.
+    ensureItemVisible(searchActiveMsgIdx, 'center', splitRoute?.activeRowId)
+  }, [searchActiveMsgIdx, searchActiveMatchInItem, splitRoute, ensureItemVisible])
 
   // Measure the bottom overlay stack (the task cards) and publish its
   // committed height. The stack is ALWAYS mounted, so the observer attaches
@@ -1559,7 +1716,12 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       sq?.trim()
         ? assistantResultIdxByBlock(item.msg, toolResults, activeMatchInItem, sq.trim())
         : undefined
-    const rowBody = item.toolGroup ? (
+    const rowBody = item.workRun ? (
+          <WorkRunRow
+            workRun={item.workRun}
+            onToggle={(open) => toggleWorkRun(item.workRun!.id, open)}
+          />
+        ) : item.toolGroup ? (
           <ToolGroupCard
             members={item.toolGroup.members}
             memberItemIndices={item.toolGroup.memberItemIndices}
@@ -1655,7 +1817,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     // flip-time snapshot; identity-stable between reveals.
     // resultConsumedCtx: identity-stable (useCallback []), listed because
     // itemContent reads it for `consumedKey` — a no-op for invalidation.
-  }, [isRowEntering, handleEnterAnimationEnd, handleRevealRowAnimationEnd, enterNodeRef, working, firstItemId, lastItemId, nextItemTypeMap, onSwitchModel, onAbortBash, expandedBodies, toggleBodyExpanded, subagentCtx?.index, workflowCtx?.index, toolResults, revealSnapshot, resultConsumedCtx])
+  }, [isRowEntering, handleEnterAnimationEnd, handleRevealRowAnimationEnd, enterNodeRef, working, firstItemId, lastItemId, nextItemTypeMap, onSwitchModel, onAbortBash, expandedBodies, toggleBodyExpanded, toggleWorkRun, subagentCtx?.index, workflowCtx?.index, toolResults, revealSnapshot, resultConsumedCtx])
 
   // Key rows by their stable message id instead of Virtuoso's default
   // (offset-space index).

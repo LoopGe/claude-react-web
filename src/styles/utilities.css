@@ -4179,3 +4179,85 @@ select.input {
 /* The profile-wide default output cap is a settings field, not a per-model
    inline editor: let its input use the field's full width. */
 .settings-profile-output-cap-field .settings-model-limit-input { width: 100%; }
+
+/* ── Work Run (turn-level process summary) ─────────────────────────────
+ *
+ * A quieter band than .tool-group-card: it summarizes a whole turn's
+ * process rows and must not read as a second card chrome. The members stay
+ * ordinary transcript rows when open, so there is no body box here.
+ */
+.work-run-card {
+  min-width: 0;
+  font-size: var(--fs-base);
+}
+.work-run-toggle {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  text-align: left;
+  user-select: none;
+}
+.work-run-toggle:hover {
+  background: var(--btn-hover-bg);
+  color: var(--fg);
+}
+.work-run-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.work-run-chevron {
+  display: inline-flex;
+  flex: none;
+  line-height: 0;
+}
+.work-run-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--fg-muted);
+}
+.work-run-card[data-work-run-state="running"] .work-run-dot {
+  background: var(--accent);
+}
+.work-run-card[data-work-run-state="failed"] .work-run-dot {
+  background: var(--danger);
+}
+.work-run-card[data-work-run-state="stopped"] .work-run-dot {
+  background: var(--warn);
+}
+.work-run-title {
+  flex: none;
+  color: var(--fg);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.work-run-card[data-work-run-state="failed"] .work-run-title {
+  color: var(--danger);
+}
+.work-run-card[data-work-run-state="stopped"] .work-run-title {
+  color: var(--warn-text);
+}
+.work-run-counts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+.work-run-duration {
+  margin-left: auto;
+  flex: none;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}

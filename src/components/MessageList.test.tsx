@@ -6782,3 +6782,91 @@ describe('unroutable completion rows (store-backed)', () => {
     expect(container.querySelector('[data-message-id="n1"]')).toBeNull()
   })
 })
+
+describe('MessageList — Work Run reveal (step 3)', () => {
+  function workRunItems(): TranscriptItem[] {
+    return toItems([
+      makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
+      makeMsg('assistant', {
+        uuid: 't1',
+        message: { content: [{ type: 'thinking', thinking: 'hmm', signature: 's' }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r1',
+        message: { content: [{ type: 'tool_use', id: 'r1-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r2',
+        message: { content: [{ type: 'tool_use', id: 'r2-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'f1',
+        message: { content: [{ type: 'text', text: 'final answer' }] },
+      }),
+      makeMsg('result', {
+        uuid: 'res1',
+        subtype: 'success',
+        is_error: false,
+        num_turns: 1,
+        result: 'done',
+        duration_ms: 1000,
+      }),
+    ] as SdkMessage[])
+  }
+
+  const collapsed = { workRun: 'collapsed' as const, intermediateReplies: 'visible' as const, liveTailRows: 3 }
+
+  it('renders one collapsed header and hides its member rows', () => {
+    const { container } = render(
+      <MessageList items={workRunItems()} workRunPresentation={collapsed} />,
+    )
+
+    expect(container.querySelector('[data-work-run-id="work:u1:start"]')).toBeTruthy()
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-2"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-4"]')).toBeTruthy()
+    expect(container.querySelector('[data-message-id="item-5"]')).toBeTruthy()
+  })
+
+  it('opens the header and reveals members on toggle', () => {
+    const { container } = render(
+      <MessageList items={workRunItems()} workRunPresentation={collapsed} />,
+    )
+
+    const toggle = container.querySelector('[data-testid="work-run-toggle"]') as HTMLElement
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+
+    expect(container.querySelector('[data-work-run-id="work:u1:start"]')?.getAttribute('data-work-run-open')).toBe('true')
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeTruthy()
+    expect(container.querySelector('[data-message-id="item-2"]')).toBeTruthy()
+  })
+
+  it('force-opens the active search target inside a collapsed run', () => {
+    const { container } = render(
+      <MessageList
+        items={workRunItems()}
+        searchQuery="hmm"
+        searchActiveMsgIdx={1}
+        workRunPresentation={collapsed}
+      />,
+    )
+
+    expect(container.querySelector('[data-work-run-id="work:u1:start"]')?.getAttribute('data-work-run-open')).toBe('true')
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeTruthy()
+  })
+
+  it('closes a policy-open run and keeps it closed', () => {
+    const open = { workRun: 'open' as const, intermediateReplies: 'visible' as const, liveTailRows: 3 }
+    const { container } = render(
+      <MessageList items={workRunItems()} workRunPresentation={open} />,
+    )
+    const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
+    expect(run()?.getAttribute('data-work-run-open')).toBe('true')
+
+    fireEvent.click(container.querySelector('[data-testid="work-run-toggle"]') as HTMLElement)
+
+    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+  })
+})
