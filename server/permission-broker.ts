@@ -154,12 +154,7 @@ export class PermissionBroker {
    *  every tool call. */
   private auxTargetFor: (sessionId: string) => AuxLlmTarget | undefined
 
-  constructor(
-    auxTargetFor: (sessionId: string) => AuxLlmTarget | undefined,
-    // Retained for call-site compatibility. Plan is now a soft session flag,
-    // so the broker no longer branches on provider-side planning state.
-    _cliSidePlanSteeringOf: (provider: string) => boolean,
-  ) {
+  constructor(auxTargetFor: (sessionId: string) => AuxLlmTarget | undefined) {
     this.auxTargetFor = auxTargetFor
   }
 

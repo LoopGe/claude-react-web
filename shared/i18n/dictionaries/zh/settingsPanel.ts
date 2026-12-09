@@ -245,8 +245,6 @@ export const zh = {
   'panel.perf.gauge.ringImages': '环形缓冲图片数',
   'panel.perf.gauge.transcriptImageBytes': '转录图片字节',
   'panel.perf.gauge.transcriptImages': '转录图片数',
-  'panel.perf.gauge.transcriptJsonl': '转录 JSONL',
-  'panel.perf.gauge.transcriptJsonlMax': '转录 JSONL 上限',
 
   'panel.usage.title': '会话用量',
   'panel.usage.refreshAria': '刷新用量',

@@ -70,7 +70,7 @@ describe('SessionManager transcript import', () => {
   it('lists, imports, commits meta, and reports a complete re-import as alreadyImported', async () => {
     const store = new SessionStore({ stateDir: join(root, 'state') })
     await store.load()
-    const sm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+    const sm = new SessionManager({ store, defaultProvider: 'native' })
     registerClaudePlugin(sm)
     try {
       const listed = await sm.listImportableTranscripts()
@@ -96,7 +96,7 @@ describe('SessionManager transcript import', () => {
     const stateDir = join(root, 'state')
     const store = new SessionStore({ stateDir })
     await store.load()
-    const sm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+    const sm = new SessionManager({ store, defaultProvider: 'native' })
     registerClaudePlugin(sm)
     try {
       const listed = await sm.listImportableTranscripts()
@@ -130,7 +130,7 @@ describe('SessionManager transcript import', () => {
     const stateDir = join(root, 'state')
     const store = new SessionStore({ stateDir })
     await store.load()
-    const sm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+    const sm = new SessionManager({ store, defaultProvider: 'native' })
     registerClaudePlugin(sm)
     try {
       store.upsert({

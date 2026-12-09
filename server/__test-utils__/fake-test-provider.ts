@@ -289,8 +289,6 @@ const CAPABILITIES: ProviderCapabilities = {
   interleavedSubagentHistory: false,
   hostDrivenAutoCompact: false,
   persistentAttachmentRefs: false,
-  cliSidePlanSteering: true,
-  ownsCliTranscriptJsonl: true,
   hostAutoMemoryStore: false,
 }
 

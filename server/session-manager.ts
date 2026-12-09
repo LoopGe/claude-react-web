@@ -13,7 +13,7 @@
 // stuck-session detector fires. A periodic tick checks for stuck sessions
 // (mid-turn silence exceeding workingStuckMs).
 
-import type { EffortLevel, Options, PermissionMode, SDKCompactBoundaryMessage, SDKMessage, SDKUserMessage, Settings } from '../shared/sdk-shapes/index.js'
+import type { EffortLevel, Options, SDKCompactBoundaryMessage, SDKMessage, SDKUserMessage, Settings } from '../shared/sdk-shapes/index.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd, canonicalCwd } from './cwd-equality.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
@@ -66,7 +66,6 @@ import { ensureWorktreeForResume, provisionWorktree, removeWorktreeForSession, s
 import { cancelGitBroadcast } from './git-broadcast.js'
 import { metrics } from './metrics.js'
 import { ringImagePayload } from './ring-metrics.js'
-import { jsonlSizeSummary } from './jsonl-metrics.js'
 import { execCommand, escapeXml } from './exec.js'
 import { TerminalSession } from './terminal.js'
 import { TerminalScreenStore } from './terminal-store.js'
@@ -75,7 +74,6 @@ import { createPushable, type Pushable } from './pushable.js'
 import type { TerminalSnapshot } from '../shared/terminal.js'
 import { config as defaultConfig, effectiveDefaultProvider, effectiveProfileFor } from './config.js'
 import { findProfile, profileDefaultModel } from './profiles.js'
-import { isSdkForwardedMode } from './permission-modes.js'
 import { DEFAULT_NEW_SESSION_PERMISSION_MODE } from '../shared/permission-modes.js'
 import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { createAsyncSubscription } from './async-subscription.js'
@@ -217,7 +215,7 @@ import { SUPPORTED_DIALOG_KINDS } from '../shared/user-dialog.js'
 import { ONE_M_CONTEXT_BETA } from '../shared/context-steps.js'
 import { raceWithFallback, withTimeout } from './with-timeout.js'
 import type { TaskOutputDelta, TaskOutputRead } from '../shared/task-output.js'
-import { COMMAND_PREVIEW_CAP, DELETE_LOCK_MAX_WAIT_MS, MODEL_SWITCH_RETRY_DELAY_MS, PERMANENT_DELETE_WAIT_MS } from './constants.js'
+import { COMMAND_PREVIEW_CAP, DELETE_LOCK_MAX_WAIT_MS, PERMANENT_DELETE_WAIT_MS } from './constants.js'
 
 // Re-export types so existing importers continue to work.
 export {
@@ -260,26 +258,6 @@ const TRANSIENT_TERMINATED_REASONS = new Set([
 
 function isTransientTerminatedReason(reason?: string): boolean {
   return !!reason && TRANSIENT_TERMINATED_REASONS.has(reason)
-}
-
-/** True when a model switch failed because the CLI could not CONFIRM the
- *  model with the upstream API — its pre-switch probe ran past the CLI's own
- *  deadline. This is the one switch failure worth retrying: the probe is a
- *  live API round-trip (slow-gateway throughput, not a verdict on the
- *  request), the CLI's own wording says "Try again", and every observed
- *  re-attempt of the same model succeeded seconds later.
- *
- *  Matched on the CLI's message because that is all the SDK surfaces for a
- *  failed control request (the response's error text, re-thrown as the
- *  rejection reason; requireHandleMethod embeds it in the 502). Same
- *  deliberate-pattern-matching stance as shared/control-errors.ts — the CLI's
- *  wording is not a contract, so a reword degrades to "no retry", never to a
- *  wrong retry. Everything else MUST fall through: 'not allowed' / blocked
- *  (entitlement), an unrecognized id, a hook veto, or 'must be a string' are
- *  the CLI's verdict on the REQUEST — retrying only repeats them. */
-function isUnconfirmedModelSwitch(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err)
-  return msg.toLowerCase().includes("couldn't confirm model")
 }
 
 /** Node's spawn reports ENOENT for a missing `cwd` as well as a missing
@@ -1058,9 +1036,6 @@ export class SessionManager {
   /** Permanent delete's bound on waiting for the transcript title write and
    *  the CLI process exit to settle (see PERMANENT_DELETE_WAIT_MS). */
   private readonly permanentDeleteWaitMs: number
-  /** Delay before re-issuing an unconfirmed model switch (see
-   *  MODEL_SWITCH_RETRY_DELAY_MS). */
-  private readonly modelSwitchRetryDelayMs: number
   private healthMonitor: SessionHealthMonitor
   private store?: SessionStore
   private uploadStore: UploadStore
@@ -1276,10 +1251,7 @@ export class SessionManager {
     // resolver reads the same capability flag the mode-forward path uses:
     // providers that steer plan mode CLI-side (claude) never hit the host
     // gate; host-enforced providers (native) do.
-    this.permBroker = new PermissionBroker(
-      (id) => this.auxTargetFor(id, 'classifier'),
-      (provider) => this.capsOf(provider).cliSidePlanSteering,
-    )
+    this.permBroker = new PermissionBroker((id) => this.auxTargetFor(id, 'classifier'))
     this.elicitBroker = new ElicitationBroker()
     // Retraction eviction for user dialogs (Task 5): a resolved
     // refusal_fallback dialog retracts the refused leg
@@ -1302,7 +1274,6 @@ export class SessionManager {
     this.autoResumeEnabled = opts.autoResume ?? false
     this.deleteLockMaxWaitMs = opts.deleteLockMaxWaitMs ?? DELETE_LOCK_MAX_WAIT_MS
     this.permanentDeleteWaitMs = opts.permanentDeleteWaitMs ?? PERMANENT_DELETE_WAIT_MS
-    this.modelSwitchRetryDelayMs = opts.modelSwitchRetryDelayMs ?? MODEL_SWITCH_RETRY_DELAY_MS
     this.store = opts.store ?? new SessionStore()
     this.uploadStore = opts.uploadStore ?? new UploadStore({ stateDir: this.store.getDir() })
     this.promptUuidStore = new PromptUuidStore(this.store.getDir(), this.historyCap)
@@ -6404,7 +6375,7 @@ export class SessionManager {
         'model switching',
         'supportsModelSwitch',
       )
-      await this.switchModelWithRetry(s, () => pickModel(model))
+      await pickModel(model)
       s.model = model
       this.syncEffectiveSettings(s)
       s.lastActivityAt = Date.now()
@@ -6831,21 +6802,13 @@ export class SessionManager {
     // (including — bypassPermissions, which the SDK refuses mid-session).
     s.permissionMode = mode
     s.lastActivityAt = Date.now()
-    // Forward SDK-side modes so the CLI's plan steering / native auto-mode
-    // classifier engage and disengage; anything else resolves to 'default' to
-    // explicitly release a previously-forwarded CLI-side mode. Which modes
-    // forward, and why, lives on SDK_FORWARDED_PERMISSION_MODES — this site
-    // and the spawn path must stay in the same set.
-    // Any SDK error is swallowed: local state already took effect, so the
-    // switch never fails.
-    const forwarded: PermissionMode = isSdkForwardedMode(mode) ? mode : 'default'
-    // A provider without CLI-side plan steering owns the actual base mode in
-    // its handle (incl. acceptEdits/bypassPermissions), so clear can restore
-    // it; a provider with CLI-side steering forwards only SDK modes.
-    const providerMode = this.capsOf(s.provider).cliSidePlanSteering ? forwarded : mode
+    // The provider owns the actual base mode in its handle (incl.
+    // acceptEdits/bypassPermissions), so it receives the mode as-is.
+    // Any provider error is swallowed: local state already took effect, so
+    // the switch never fails.
     // Lazy resolution keeps the sync 501/capability throw inside the awaited
     // try below, so a provider without this method still can't fail the switch.
-    const setSdkMode = () =>
+    const setProviderMode = () =>
       this.requireHandleMethod<(mode: string) => Promise<void>>(
         s,
         'setPermissionMode',
@@ -6853,14 +6816,13 @@ export class SessionManager {
         'supportsFineGrainedPermissions',
       )
     try {
-      await setSdkMode()(providerMode)
+      await setProviderMode()(mode)
     } catch (err) {
-      // Plan mode is no longer a CLI-side permission mode, so there is no plan
-      // lock to release. A previously-held 'auto' is also left alone: the broker
-      // pipeline enforces it locally, and releasing on an ambiguous error could
-      // strip a mode that actually engaged.
+      // A previously-held 'auto' is left alone: the broker pipeline enforces
+      // it locally, and releasing on an ambiguous error could strip a mode
+      // that actually engaged.
       log.warn(
-        `[session ${id}] SDK setPermissionMode(${providerMode}) failed; ` +
+        `[session ${id}] provider setPermissionMode(${mode}) failed; ` +
         `mode kept locally and enforced via canUseTool:`,
         err,
       )
@@ -9140,42 +9102,26 @@ export class SessionManager {
     })
   }
 
-  /** Record retained image payload: the bounded ring, the unbounded seq store,
-   *  and the SDK-owned transcript JSONL. The first two are separate gauges so
-   *  neither double-counts the other; the JSONL is measured separately because
-   *  attachment references cannot shrink the SDK's own copy. The health
+  /** Record retained image payload: the bounded ring and the unbounded seq
+   *  store, as separate gauges so neither double-counts the other. The health
    *  monitor's 60s tick calls this, so the measurement adds no timer. */
   private async recordRetentionMetrics(): Promise<void> {
     try {
       const sessions = [...this.sessions.values()]
-      const files = await Promise.all(
-        sessions.map((s) => (
-          // Only a provider that owns a CLI JSONL is scanned; others would pay
-          // a projects-dir scan for a file that cannot exist.
-          this.capsOf(s.provider).ownsCliTranscriptJsonl ? findTranscriptFile(s.id).catch(() => null) : Promise.resolve(null)
-        )),
-      )
       const ring = ringImagePayload(sessions)
       let transcriptImages = 0
       let transcriptBytes = 0
-      const jsonlSizes: number[] = []
-      for (let i = 0; i < sessions.length; i++) {
-        const session = sessions[i]!
+      for (const session of sessions) {
         const payload = this.transcriptStores.get(session.id)?.store.imagePayload()
         if (payload !== undefined) {
           transcriptImages += payload.images
           transcriptBytes += payload.bytes
         }
-        const file = files[i]
-        if (file !== null && file !== undefined) jsonlSizes.push(file.size)
       }
       metrics.gauge('session_ring_images', ring.images)
       metrics.gauge('session_ring_image_base64_bytes', ring.bytes)
       metrics.gauge('session_transcript_images', transcriptImages)
       metrics.gauge('session_transcript_image_base64_bytes', transcriptBytes)
-      const jsonl = jsonlSizeSummary(jsonlSizes)
-      metrics.gauge('session_jsonl_bytes', jsonl.total)
-      metrics.gauge('session_jsonl_bytes_max', jsonl.max)
     } catch (err) {
       log.warn(`retention metrics failed: ${(err as Error).message ?? err}`)
     }
@@ -12013,35 +11959,6 @@ export class SessionManager {
     if (!provider.capabilities[capability]) {
       throw new HttpError(501, `provider ${providerName} does not support ${action}`)
     }
-  }
-
-  /** Issue a model switch, retrying ONCE when the CLI could not confirm the
-   *  model (see isUnconfirmedModelSwitch / MODEL_SWITCH_RETRY_DELAY_MS).
-   *
-   *  Called from inside the caller's op lock, so the wait extends that
-   *  session's lock hold by the delay + one more probe (≤ ~5 s on the CLI
-   *  side). That is deliberate: a switch keeps its single local-state write,
-   *  single persist and single session-update broadcast, and no competing
-   *  change can slip between the two attempts. delete() is unblocked
-   *  regardless — it queues with deleteLockMaxWaitMs.
-   *
-   *  The second failure propagates untouched, so the caller (and the client)
-   *  sees exactly what an un-retried failure looked like. */
-  private async switchModelWithRetry(s: Session, call: () => Promise<void>): Promise<void> {
-    try {
-      await call()
-      return
-    } catch (err) {
-      if (!isUnconfirmedModelSwitch(err)) throw err
-      log.warn(
-        `[session ${s.id}] model switch not confirmed by the CLI — ` +
-          `retrying once in ${this.modelSwitchRetryDelayMs}ms:`,
-        err,
-      )
-    }
-    await new Promise((resolve) => setTimeout(resolve, this.modelSwitchRetryDelayMs))
-    await call()
-    log.info(`[session ${s.id}] model switch confirmed on retry`)
   }
 
   /** Capabilities of a provider, the single idiom for provider-specific manager

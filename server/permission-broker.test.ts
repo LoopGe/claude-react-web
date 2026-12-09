@@ -172,7 +172,7 @@ describe('PermissionBroker', () => {
     vi.useFakeTimers()
     // The constructor's legacy CLI-steering probe is ignored in soft plan
     // mode, but keep passing it to prove the parameter stays inert.
-    broker = new PermissionBroker(() => undefined, () => false)
+    broker = new PermissionBroker(() => undefined)
   })
 
   afterEach(() => {
@@ -1443,7 +1443,7 @@ describe('auto mode classifier model', () => {
 
     const target = { model: 'vendor/aux-model', baseUrl: 'https://gw-session', authToken: 'sk-session' }
     const injected = vi.fn(() => target)
-    const autoBroker = new PermissionBroker(injected, () => false)
+    const autoBroker = new PermissionBroker(injected)
     const session = makeFakeSession({ id: 'auto-1', permissionMode: 'auto', cwd: '/work/app' })
     const canUseTool = autoBroker.buildCanUseTool(session, vi.fn())
 
@@ -1500,7 +1500,7 @@ describe('memory-root exemption', () => {
   let broker: PermissionBroker
 
   beforeEach(() => {
-    broker = new PermissionBroker(() => undefined, () => false)
+    broker = new PermissionBroker(() => undefined)
   })
 
   afterEach(async () => {

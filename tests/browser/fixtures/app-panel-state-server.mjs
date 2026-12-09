@@ -470,8 +470,6 @@ const capabilities = {
   interleavedSubagentHistory: false,
   hostDrivenAutoCompact: false,
   persistentAttachmentRefs: false,
-  cliSidePlanSteering: true,
-  ownsCliTranscriptJsonl: true,
 }
 const registry = new ProviderRegistry()
 registry.register({ name: 'native', capabilities, createSession: (opts) => new FixtureHandle(opts) })

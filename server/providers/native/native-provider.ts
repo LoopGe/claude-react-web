@@ -222,8 +222,6 @@ export class NativeProvider implements AgentProvider {
     interleavedSubagentHistory: true,
     hostDrivenAutoCompact: true,
     persistentAttachmentRefs: true,
-    cliSidePlanSteering: false,
-    ownsCliTranscriptJsonl: false,
     hostAutoMemoryStore: true,
   }
 

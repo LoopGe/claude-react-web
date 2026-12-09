@@ -269,14 +269,6 @@ export function PerformancePanel() {
               {t('panel.perf.gauge.transcriptImages')}{' '}
               <b>{data.gauges['session_transcript_images'] ?? 0}</b>
             </span>
-            <span>
-              {t('panel.perf.gauge.transcriptJsonl')}{' '}
-              <b>{formatBytes(data.gauges['session_jsonl_bytes'] ?? 0)}</b>
-            </span>
-            <span>
-              {t('panel.perf.gauge.transcriptJsonlMax')}{' '}
-              <b>{formatBytes(data.gauges['session_jsonl_bytes_max'] ?? 0)}</b>
-            </span>
           </div>
         </section>
 

@@ -117,8 +117,6 @@ const CAPS: ProviderCapabilities = {
   interleavedSubagentHistory: false,
   hostDrivenAutoCompact: false,
   persistentAttachmentRefs: false,
-  cliSidePlanSteering: true,
-  ownsCliTranscriptJsonl: false,
   hostAutoMemoryStore: false,
 }
 

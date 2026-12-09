@@ -478,10 +478,7 @@ describe('SessionManager', () => {
     dir = makeTmpDir()
     store = new SessionStore({ stateDir: dir })
     await store.load()
-    // Short model-switch retry delay (same idea as deleteLockMaxWaitMs in the
-    // op-lock suite): the retry path is exercised here, and the production
-    // 1.5s wait would slow the suite without adding signal.
-    sm = new SessionManager({ defaultProvider: 'test', store, modelSwitchRetryDelayMs: 5 })
+    sm = new SessionManager({ defaultProvider: 'test', store })
   })
 
   afterEach(async () => {
@@ -554,8 +551,6 @@ describe('SessionManager', () => {
       interleavedSubagentHistory: false,
       hostDrivenAutoCompact: false,
       persistentAttachmentRefs: false,
-      cliSidePlanSteering: false,
-      ownsCliTranscriptJsonl: false,
       hostAutoMemoryStore: false,
     }
 
@@ -574,7 +569,7 @@ describe('SessionManager', () => {
 
     it('effective default is native regardless of credential state', async () => {
       const before = defaultConfig.authToken
-      const live = new SessionManager({ store, modelSwitchRetryDelayMs: 5 })
+      const live = new SessionManager({ store })
       try {
         __setConfigForTest({ authToken: 'tok' })
         expect(smDefaultProvider(live)).toBe('native')
@@ -602,7 +597,7 @@ describe('SessionManager', () => {
       const reloaded = new SessionStore({ stateDir: dir })
       await reloaded.load()
       expect(reloaded.get(id)?.provider).toBe('native')
-      const restarted = new SessionManager({ store: reloaded, modelSwitchRetryDelayMs: 5 })
+      const restarted = new SessionManager({ store: reloaded })
       try {
         expect(restarted.list().find((s) => s.id === id)?.provider).toBe('native')
       } finally {
@@ -630,14 +625,14 @@ describe('SessionManager', () => {
       const before = defaultConfig.authToken
       try {
         __setConfigForTest({ authToken: 'tok' })
-        const pinnedTest = new SessionManager({ store, defaultProvider: 'test', modelSwitchRetryDelayMs: 5 })
+        const pinnedTest = new SessionManager({ store, defaultProvider: 'test' })
         try {
           expect(smDefaultProvider(pinnedTest)).toBe('test')
         } finally {
           await pinnedTest.shutdown()
         }
         __setConfigForTest({ authToken: '' })
-        const pinnedNative = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+        const pinnedNative = new SessionManager({ store, defaultProvider: 'native' })
         try {
           expect(smDefaultProvider(pinnedNative)).toBe('native')
         } finally {
@@ -654,7 +649,7 @@ describe('SessionManager', () => {
       const registry = new ProviderRegistry()
       registry.register(claude.provider)
       registry.register(native.provider)
-      const runner = new SessionManager({ store, providers: registry, modelSwitchRetryDelayMs: 5 })
+      const runner = new SessionManager({ store, providers: registry })
       const req: StructuredRunRequest = { prompt: 'p', schema: { type: 'object' } }
       try {
         // Native is the only effective default (Phase 4) — credential state no
@@ -681,7 +676,7 @@ describe('SessionManager', () => {
       const registry = new ProviderRegistry()
       registry.register(claimant('test'))
       registry.register(claimant('native'))
-      const adopter = new SessionManager({ store, providers: registry, modelSwitchRetryDelayMs: 5 })
+      const adopter = new SessionManager({ store, providers: registry })
       const adopt = (id: string) =>
         (adopter as unknown as { adoptDiskSession(id: string): Promise<{ provider?: string } | undefined> }).adoptDiskSession(id)
       try {
@@ -747,7 +742,7 @@ describe('SessionManager', () => {
       // Adoption only migrates when the effective default is native; the outer
       // contract sm is pinned to the 'test' double, so probe with a
       // native-default manager over the same store.
-      const nativeSm = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+      const nativeSm = new SessionManager({ store, defaultProvider: 'native' })
       registerClaudeAdoption(nativeSm)
       try {
         return await (nativeSm as unknown as {
@@ -848,7 +843,7 @@ describe('SessionManager', () => {
       // `this.defaultProvider` (the explicit override) keeps this manager from
       // migrating its claude-pinned deployment's sessions. Regression guard
       // for the delegation in adoptToNativeIfPossible.
-      const pinned = new SessionManager({ store, defaultProvider: 'test', modelSwitchRetryDelayMs: 5 })
+      const pinned = new SessionManager({ store, defaultProvider: 'test' })
       try {
         __setConfigForTest({ authToken: 'tok' })
         const kept = await (pinned as unknown as {
@@ -5379,37 +5374,13 @@ describe('SessionManager', () => {
     expect(sm.get(info.id).model).toBe('new-model')
   })
 
-  it('setModel() retries once when the CLI cannot confirm the model', async () => {
+  it('setModel() surfaces a provider refusal without retrying', async () => {
     const info = await sm.create({ model: 'gw/old' })
-    mockHandles[0].setModel.mockRejectedValueOnce(
-      new Error('Couldn\'t confirm model "gw/new" with the API. Try again, or run /model to see available models.'),
-    )
-    await sm.setModel(info.id, 'gw/new')
-    expect(mockHandles[0].setModel).toHaveBeenCalledTimes(2)
-    expect(sm.get(info.id).model).toBe('gw/new')
-  })
-
-  it('setModel() does not retry a policy refusal', async () => {
-    const info = await sm.create({ model: 'gw/old' })
-    // The CLI's verdict on the REQUEST (entitlement), not a transient probe
-    // failure — a second attempt would only repeat it, so this must surface
-    // on the first try.
     mockHandles[0].setModel.mockRejectedValue(
       new Error('set_model: model "gw/new" is not allowed on this account'),
     )
     await expect(sm.setModel(info.id, 'gw/new')).rejects.toThrow(/is not allowed/)
     expect(mockHandles[0].setModel).toHaveBeenCalledTimes(1)
-    expect(sm.get(info.id).model).toBe('gw/old')
-  })
-
-  it('setModel() surfaces the CLI failure when the retry is refused too', async () => {
-    const info = await sm.create({ model: 'gw/old' })
-    mockHandles[0].setModel.mockRejectedValue(
-      new Error('Couldn\'t confirm model "gw/new" with the API. Try again, or run /model to see available models.'),
-    )
-    await expect(sm.setModel(info.id, 'gw/new')).rejects.toThrow(/Couldn't confirm model "gw\/new"/)
-    // Exactly one retry — not a ladder, and not zero.
-    expect(mockHandles[0].setModel).toHaveBeenCalledTimes(2)
     expect(sm.get(info.id).model).toBe('gw/old')
   })
 
@@ -7717,14 +7688,12 @@ describe('SessionManager', () => {
     await tick()
   })
 
-  it('setPermissionMode() to a non-auto mode forwards "default" to the SDK (canUseTool owns it)', async () => {
+  it('setPermissionMode() forwards the actual mode to the provider handle', async () => {
     const info = await sm.create({ permissionMode: 'default' })
     await sm.setPermissionMode(info.id, 'acceptEdits')
     expect(sm.get(info.id).permissionMode).toBe('acceptEdits')
-    // Only SDK-forwarded modes (auto — see SDK_FORWARDED_PERMISSION_MODES)
-    // forward a real mode; every other mode forwards 'default' so the SDK has
-    // no CLI-side mode and canUseTool stays authoritative.
-    expect(mockHandles[0].setPermissionMode).toHaveBeenCalledWith('default')
+    // The handle owns the actual base mode, so it receives acceptEdits as-is.
+    expect(mockHandles[0].setPermissionMode).toHaveBeenCalledWith('acceptEdits')
   })
 
   it('setPermissionMode() to auto forwards "auto" to the SDK (native CLI classifier)', async () => {
@@ -8909,7 +8878,7 @@ describe('SessionManager', () => {
       // /resume picker surfaces: the native provider has no getSessionInfo,
       // so probing only the default provider 404s a transcript the claude
       // provider owns on disk.
-      const smNativeDefault = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+      const smNativeDefault = new SessionManager({ store, defaultProvider: 'native' })
       try {
         mockGetSessionInfo.mockResolvedValueOnce({
           sessionId: 'cli-orphan',
@@ -8933,7 +8902,7 @@ describe('SessionManager', () => {
     })
 
     it('still 404s an unknown id when no provider owns a disk transcript (native default)', async () => {
-      const smNativeDefault = new SessionManager({ store, defaultProvider: 'native', modelSwitchRetryDelayMs: 5 })
+      const smNativeDefault = new SessionManager({ store, defaultProvider: 'native' })
       try {
         mockGetSessionInfo.mockResolvedValueOnce(undefined)
         await expect(smNativeDefault.resume('ghost', { allowAdopt: true })).rejects.toMatchObject({ status: 404 })
@@ -13780,7 +13749,7 @@ describe('SessionManager', () => {
       await new TaskResultStore(dir).save(info.id, records)
       const restartedStore = new SessionStore({ stateDir: dir })
       await restartedStore.load()
-      const restarted = new SessionManager({ defaultProvider: 'test', store: restartedStore, modelSwitchRetryDelayMs: 5 })
+      const restarted = new SessionManager({ defaultProvider: 'test', store: restartedStore })
       try {
         await restarted.resume(info.id)
       } catch (err) {

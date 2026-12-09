@@ -273,8 +273,6 @@ export const en = {
   'panel.perf.gauge.ringImages': 'ring images',
   'panel.perf.gauge.transcriptImageBytes': 'transcript image bytes',
   'panel.perf.gauge.transcriptImages': 'transcript images',
-  'panel.perf.gauge.transcriptJsonl': 'transcript jsonl',
-  'panel.perf.gauge.transcriptJsonlMax': 'transcript jsonl max',
 
   // ── Usage tab ──
   'panel.usage.title': 'Session usage',

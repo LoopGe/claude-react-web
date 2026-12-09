@@ -494,17 +494,6 @@ export interface ProviderCapabilities {
    *  error/withdrawal. When false (claude), attachments are inline base64 and
    *  leases release immediately after dispatch. */
   persistentAttachmentRefs: boolean
-  /** The provider has CLI-side plan steering (claude): only SDK-forwarded
-   *  permission modes reach the handle, and a rejected switch releases plan
-   *  steering with 'default'. When false (native), the handle owns the actual
-   *  base mode (incl. acceptEdits/bypass) and a rejected switch keeps the
-   *  local mode enforced via canUseTool. */
-  cliSidePlanSteering: boolean
-  /** The provider owns a CLI transcript JSONL under the projects dir (claude).
-   *  The host scans it for transcript-size retention metrics only when true;
-   *  other providers (native logs elsewhere) would pay a scan for a file that
-   *  cannot exist. */
-  ownsCliTranscriptJsonl: boolean
   /** Learned memory lives in the host-managed stateDir store (native): the
    *  manager resolves its containment roots (`Session.memoryRoots`) so the
    *  permission broker can exempt memory writes/reads and the dream's
