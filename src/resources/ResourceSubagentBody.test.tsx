@@ -72,6 +72,23 @@ describe('ResourceSubagentBody', () => {
     expect(screen.queryByRole('button', { name: /open task/i })).toBeNull()
   })
 
+  it('shows the live progress summary only while the agent is in flight', () => {
+    const running = {
+      toolUseId: 'toolu_4',
+      label: 'Working agent',
+      status: 'running',
+      toolCount: 2,
+      progressSummary: 'Checking the diff',
+    }
+    state.index = new Map([['toolu_4', running]])
+    const { rerender } = render(<ResourceSubagentBody address={subagentResource('s1', 'toolu_4')} />)
+    expect(screen.getByText('Checking the diff')).toBeTruthy()
+
+    state.index = new Map([['toolu_4', { ...running, status: 'done' }]])
+    rerender(<ResourceSubagentBody address={subagentResource('s1', 'toolu_4')} />)
+    expect(screen.queryByText('Checking the diff')).toBeNull()
+  })
+
   it('renders the disk transcript for an ASYNC agent and links to its task', () => {
     state.index = new Map([
       [

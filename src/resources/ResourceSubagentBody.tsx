@@ -13,6 +13,7 @@ import { SubagentTranscriptBody } from '../components/SubagentTranscriptBody'
 import { useOptionalOpenResource } from './context'
 import { useSubagentTaskResult } from '../hooks/useSubagentTaskResult'
 import { TaskResultView } from '../components/TaskResultView'
+import { SUBAGENT_STATUS_KEY } from '../components/subagent-status'
 import { useT } from '../i18n/useT'
 
 export function ResourceSubagentBody({
@@ -58,6 +59,10 @@ function AgentBody({
   // sync agent can also carry a taskId (TASKS_SNAPSHOT joins it), but its
   // conversation lives in the main mirror.
   const showTranscript = current.isAsync === true && taskId != null
+  const isLive =
+    current.status === 'running' ||
+    current.status === 'background' ||
+    current.status === 'pending'
 
   return (
     <div className="resource-agent-body">
@@ -66,7 +71,7 @@ function AgentBody({
           {current.label || toolUseId}
         </span>
         <span className="resource-agent-meta">
-          {current.status}
+          {t(SUBAGENT_STATUS_KEY[current.status])}
           {current.toolCount > 0
             ? ` · ${current.toolCount} ${t.plural('subagent.tool', current.toolCount)}`
             : ''}
@@ -91,6 +96,14 @@ function AgentBody({
           </button>
         )}
       </header>
+      {/* Live progressSummary — the same present-tense line the overlay header
+          (and the inline subagent card) carries, cleared on terminal. Without
+          it the page only said "running · N tools · 28s". */}
+      {current.progressSummary && isLive && (
+        <div className="resource-agent-progress" title={current.progressSummary}>
+          {current.progressSummary}
+        </div>
+      )}
       {showTranscript ? (
         <SubagentTranscriptBody
           sessionId={sessionId}

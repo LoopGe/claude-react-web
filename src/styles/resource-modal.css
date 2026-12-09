@@ -305,6 +305,20 @@
   flex: 1 1 auto;
 }
 
+/* Present-tense agent progress (agentProgressSummaries), shown under the
+   header only while the subagent is in flight — parity with the overlay
+   header and the inline subagent card. Clipped to one line so a long summary
+   cannot push the conversation down. */
+.resource-agent-progress {
+  flex: 0 0 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .resource-task-badge {
   flex: 0 0 auto;
   padding: 0 var(--space-1);

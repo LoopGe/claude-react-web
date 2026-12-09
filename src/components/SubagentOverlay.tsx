@@ -23,6 +23,7 @@ import type { QuestionAnswerEntry } from '../utils/question-answers'
 import { cx } from '../utils/cx'
 import { useSubagentTaskResult } from '../hooks/useSubagentTaskResult'
 import { TaskResultView } from './TaskResultView'
+import { SUBAGENT_STATUS_KEY } from './subagent-status'
 import { useT } from '../i18n/useT'
 
 interface Props {
@@ -123,20 +124,7 @@ export const SubagentOverlay = memo(function SubagentOverlay({
   const elapsedLive =
     current.status === 'running' || current.status === 'background' || current.status === 'pending'
 
-  const statusText =
-    current.status === 'running'
-      ? t('subagent.status.running')
-      : current.status === 'background'
-        ? t('subagent.status.background')
-        : current.status === 'pending'
-          ? t('subagent.status.pending')
-          : current.status === 'dismissed'
-            ? t('subagent.status.dismissed')
-            : current.status === 'done'
-              ? t('subagent.status.done')
-              : current.status === 'rejected'
-                ? t('subagent.status.rejected')
-                : t('subagent.status.interrupted')
+  const statusText = t(SUBAGENT_STATUS_KEY[current.status])
 
   return (
     <TranscriptDrawerShell

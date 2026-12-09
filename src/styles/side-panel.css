@@ -261,8 +261,14 @@ body.resizing-col .side-panel {
   overflow: hidden;
 }
 
+/* A docked resource fills the panel body; its own inner scroller owns the
+   scrolling. `height: 100%` (not min-height) is required for the transcript
+   resources: their Virtuoso scroller is `height: 100%`, which only resolves
+   down a definite-height chain rooted here — an auto-height wrapper turns the
+   percentage into 0 and collapses the subagent / task conversation to a blank
+   strip under the header. */
 .side-resource {
-  min-height: 100%;
+  height: 100%;
   padding: var(--space-2);
 }
 
