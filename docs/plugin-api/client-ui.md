@@ -25,6 +25,7 @@ interface PluginClientHostApi {
     label?: string,
   ): PluginDisposable
   executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
+  sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
   registerPanel(panelId: string, mount: PluginPanelMount): () => void
 }
@@ -45,6 +46,32 @@ single gate. A client bundle must not call `/api/git/*` with an arbitrary cwd
 or any other session endpoint directly unless the host documents it as
 client-safe; session-scoped Git HTTP (`/api/sessions/:id/git/*`) is
 client-safe and permission-checked.
+
+## Session RPC (client-safe data)
+
+`sessionRpc` is the client-safe bridge for a panel that needs its own
+session-scoped data — for example analysis state the plugin's service half
+already holds. It POSTs
+`/api/app-plugins/:pluginId/sessions/:sessionId/rpc` with
+`{ op, params }` and resolves to the parsed `data`.
+
+The route is deliberately narrow:
+
+- Only a command declared with `clientData: true` (the plugin's local `rpc`
+  command) is invocable. A manifest without it gets **403**.
+- The call is bound to a real session with a cwd (**404** otherwise); a
+  disabled or unusable plugin is **409**.
+- The command runs with a `SessionCommandContext` plus `op` / `params` and
+  must return a notification whose content is `{ kind: 'text', text }`
+  holding JSON. The route unwraps that JSON into `{ ok: true, data }`; a
+  non-text result or invalid JSON is **502**.
+- Requests are capped at 64 KiB and responses at 2 MiB. Handler failures
+  surface as **422** with the command's typed error code.
+
+This is DATA, not a host-rendered result: the host never turns a
+client-initiated result into a toast, popover, or dialog. `sessionRpc`
+throws a `SessionRpcError` carrying the server's `code` and the HTTP
+`status`.
 
 ## Host services
 

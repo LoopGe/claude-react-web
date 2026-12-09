@@ -64,4 +64,46 @@ describe('createPluginHostApi', () => {
     await scope.dispose()
     expect(cleanup).toHaveBeenCalledTimes(1)
   })
+
+  describe('sessionRpc', () => {
+    it('POSTs the session route with op/params and returns data', async () => {
+      const calls: Array<{ url: string; init?: RequestInit }> = []
+      const fetcher = (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return new Response(JSON.stringify({ ok: true, data: { rows: 2 } }), { status: 200 })
+      }) as unknown as typeof fetch
+      const api = createPluginHostApi('com.example.ui', '1.0.0', { fetcher, scope: new EffectScope() })
+
+      const data = await api.sessionRpc('sess 1', 'summary', { traceId: 't1' })
+      expect(data).toEqual({ rows: 2 })
+      expect(calls[0]!.url).toBe('/api/app-plugins/com.example.ui/sessions/sess%201/rpc')
+      expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ op: 'summary', params: { traceId: 't1' } })
+    })
+
+    it('throws a typed error carrying the server code and status', async () => {
+      const fetcher = (async () =>
+        new Response(JSON.stringify({ ok: false, error: { code: 'unknown-session', message: 'no such session' } }), {
+          status: 404,
+        })) as unknown as typeof fetch
+      const api = createPluginHostApi('com.example.ui', '1.0.0', { fetcher, scope: new EffectScope() })
+
+      await expect(api.sessionRpc('sess-1', 'summary')).rejects.toMatchObject({
+        name: 'SessionRpcError',
+        code: 'unknown-session',
+        status: 404,
+        message: 'no such session',
+      })
+    })
+
+    it('falls back to the HTTP status when the error body is not JSON', async () => {
+      const fetcher = (async () => new Response('boom', { status: 500 })) as unknown as typeof fetch
+      const api = createPluginHostApi('com.example.ui', '1.0.0', { fetcher, scope: new EffectScope() })
+
+      await expect(api.sessionRpc('sess-1', 'summary')).rejects.toMatchObject({
+        name: 'SessionRpcError',
+        code: 'rpc-error',
+        status: 500,
+      })
+    })
+  })
 })

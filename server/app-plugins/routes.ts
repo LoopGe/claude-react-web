@@ -11,12 +11,29 @@ import { resolve as resolvePath, extname } from 'node:path'
 import { HttpError, createErrorHandler } from '../errors.js'
 import { safeJson, safeJsonOptional } from '../routes/index.js'
 import { validateRelativePath, isPathInside } from '../../shared/app-plugins/path-security.js'
+import {
+  SESSION_RPC_REQUEST_MAX_BYTES,
+  SESSION_RPC_RESPONSE_MAX_BYTES,
+  type SessionRpcFailure,
+} from '../../shared/app-plugins/session-rpc.js'
+import type { PluginCommandContext, SessionCommandContext } from '../../shared/app-plugins/command-context.js'
+import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
 import type { AppPluginManager } from './app-plugin-manager.js'
 import type { InstallSource } from './app-plugin-manager.js'
 import type { PermissionSpec } from '../../shared/app-plugins/permissions.js'
 
 const ASSET_MAX_BYTES = 1024 * 1024 // 1 MB
 const CLIENT_BUNDLE_MAX_BYTES = 4 * 1024 * 1024 // 4 MB
+
+/** A session RPC failure carries the shared `{ ok: false, error }` body (the
+ *  client host API branches on `code`). */
+function rpcFailure(status: number, code: string, message: string): HttpError {
+  return new HttpError(status, message, { ok: false, error: { code, message } } satisfies SessionRpcFailure)
+}
+
+/** Runtime states in which a plugin cannot serve a client RPC. `inactive` is
+ *  allowed: the command invocation lazily activates the in-process runtime. */
+const UNUSABLE_RPC_STATES = new Set(['disabled', 'quarantined', 'permission-required', 'incompatible', 'corrupted'])
 const ASSET_MIMES: Record<string, string> = {
   '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
@@ -128,6 +145,90 @@ export function buildAppPluginRouter(manager: AppPluginManager): Hono {
       context: body.context as never,
     })
     return c.json({ result })
+  })
+
+  // Client-safe session RPC: a plugin panel reads its own session-scoped data
+  // here. Only commands declared `clientData: true` are invocable; the result
+  // is JSON DATA unwrapped from a notification's text content, never a
+  // host-rendered command result. See shared/app-plugins/session-rpc.ts.
+  app.post('/:pluginId/sessions/:sessionId/rpc', async (c) => {
+    const pluginId = c.req.param('pluginId')
+    const sessionId = c.req.param('sessionId')
+
+    const record = manager.getRecord(pluginId)
+    if (!record) throw rpcFailure(404, 'unknown-plugin', `app plugin not found: ${pluginId}`)
+    if (!record.enabled || UNUSABLE_RPC_STATES.has(record.runtimeState)) {
+      throw rpcFailure(409, 'plugin-not-active', `plugin is not active (${record.runtimeState})`)
+    }
+    const commands = (record.manifest as PluginManifest | undefined)?.contributes?.commands ?? []
+    const rpcCommand = commands.find((cmd) => cmd.id === `${pluginId}.rpc` && cmd.clientData === true)
+    if (!rpcCommand) {
+      throw rpcFailure(403, 'client-data-not-declared', `plugin declares no clientData command '${pluginId}.rpc'`)
+    }
+    const session = manager.getSessionContext(sessionId)
+    if (!session) throw rpcFailure(404, 'unknown-session', `session ${sessionId} not found or has no cwd`)
+
+    // The CSRF choke point (same as safeJson) plus the size cap the shared
+    // contract names. Read as text so the byte cap is measured before parse.
+    const contentType = (c.req.header('content-type') ?? '').trim()
+    if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
+      throw rpcFailure(415, 'invalid-request', 'Content-Type must be application/json')
+    }
+    const raw = await c.req.text()
+    if (Buffer.byteLength(raw, 'utf8') > SESSION_RPC_REQUEST_MAX_BYTES) {
+      throw rpcFailure(413, 'request-too-large', `request exceeds ${SESSION_RPC_REQUEST_MAX_BYTES} bytes`)
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      throw rpcFailure(400, 'invalid-request', 'Malformed JSON body')
+    }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw rpcFailure(400, 'invalid-request', 'Body must be a JSON object')
+    }
+    const { op, params } = body as { op?: unknown; params?: unknown }
+    if (typeof op !== 'string' || op.trim() === '') {
+      throw rpcFailure(400, 'invalid-request', "body.op must be a non-empty string")
+    }
+
+    const context: SessionCommandContext & { op: string; params?: unknown } = {
+      invocationId: 'session-rpc',
+      commandId: `${pluginId}.rpc`,
+      invokedAt: Date.now(),
+      source: 'session',
+      sessionId,
+      session,
+      op,
+      params,
+    }
+    let result
+    try {
+      result = await manager.executeCommand({
+        pluginId,
+        commandId: `${pluginId}.rpc`,
+        context: context as PluginCommandContext,
+      })
+    } catch (err) {
+      if (err instanceof HttpError) {
+        const typed = err.body as { error?: { code?: string; message?: string } } | undefined
+        throw rpcFailure(err.status, typed?.error?.code ?? 'rpc-error', typed?.error?.message ?? err.message)
+      }
+      throw rpcFailure(422, 'rpc-error', err instanceof Error ? err.message : String(err))
+    }
+    if (result.type !== 'notification' || result.content?.kind !== 'text') {
+      throw rpcFailure(502, 'invalid-result', 'clientData command must return notification text content')
+    }
+    let data: unknown
+    try {
+      data = JSON.parse(result.content.text)
+    } catch {
+      throw rpcFailure(502, 'invalid-result', 'clientData command returned non-JSON text')
+    }
+    if (Buffer.byteLength(JSON.stringify(data), 'utf8') > SESSION_RPC_RESPONSE_MAX_BYTES) {
+      throw rpcFailure(502, 'response-too-large', `response exceeds ${SESSION_RPC_RESPONSE_MAX_BYTES} bytes`)
+    }
+    return c.json({ ok: true, data })
   })
 
   // Client runtime bundle (runtime v2 `runtime.client`). This is full-trust

@@ -436,6 +436,20 @@ export class AppPluginManager implements AppPluginBroadcaster {
     return this.store.get(id)
   }
 
+  /** Coarse session metadata for the client-safe session RPC bridge. Returns
+   *  null for an unknown session or one without a cwd — both are unroutable
+   *  (the plugin's trace/service state is keyed by a real workspace). */
+  getSessionContext(sessionId: string): { provider: string; cwd: string; model?: string } | null {
+    let info: ReturnType<SessionManager['get']>
+    try {
+      info = this.sm.get(sessionId)
+    } catch {
+      return null
+    }
+    if (!info?.cwd) return null
+    return { provider: info.provider ?? 'unknown', cwd: info.cwd, ...(info.model ? { model: info.model } : {}) }
+  }
+
   /** Inspect an install source without touching the store or the filesystem
    *  (beyond reading the manifest). The Add-plugin dialog uses this so the
    *  user sees what they are trusting before anything is installed. Errors are

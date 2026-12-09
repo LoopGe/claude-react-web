@@ -10,6 +10,8 @@
 import type { PluginCommandContext } from '../../shared/app-plugins/command-context.js'
 import type { PluginCommandResult } from '../../shared/app-plugins/command-result.js'
 import type { EffectScope, PluginEffectHost } from '../../shared/app-plugins/effect-scope.js'
+import { SessionRpcError } from '../../shared/app-plugins/session-rpc.js'
+import type { SessionRpcFailure, SessionRpcSuccess } from '../../shared/app-plugins/session-rpc.js'
 import type { PluginPanelMount } from './panel-registry'
 import { pluginPanelRegistry } from './panel-registry'
 
@@ -20,6 +22,10 @@ export interface PluginClientHostApi extends PluginEffectHost {
    *  omitted for a global invocation; the server generates the real
    *  invocationId. */
   executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
+  /** Read this plugin's session-scoped data through the client-safe session
+   *  RPC route. Only the plugin's declared `clientData` command is reachable;
+   *  the result is data, never a host-rendered command result. */
+  sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
   /** Register the DOM surface for a panel declared in the manifest's
    *  `contributes.panels`. Returns an idempotent disposer. */
@@ -79,6 +85,35 @@ export function createPluginHostApi(
       }
       const payload = (await res.json()) as { result: PluginCommandResult }
       return payload.result
+    },
+    async sessionRpc(sessionId, op, params) {
+      const url = `${baseUrl}/api/app-plugins/${encodeURIComponent(pluginId)}/sessions/${encodeURIComponent(sessionId)}/rpc`
+      const res = await fetcher(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op, params }),
+      })
+      let payload: unknown = null
+      try {
+        payload = await res.json()
+      } catch {
+        // non-JSON error body — fall back to the status below
+      }
+      const failure = (payload as SessionRpcFailure | null)?.ok === false
+        ? (payload as SessionRpcFailure)
+        : null
+      if (!res.ok) {
+        throw new SessionRpcError(
+          failure?.error.code ?? 'rpc-error',
+          failure?.error.message ?? `session rpc failed (HTTP ${res.status})`,
+          res.status,
+        )
+      }
+      const success = payload as SessionRpcSuccess | null
+      if (!success || success.ok !== true) {
+        throw new SessionRpcError('rpc-error', 'session rpc returned an invalid payload', res.status)
+      }
+      return success.data
     },
     log(level, message) {
       log[level](`[plugin:${pluginId}] ${message}`)
