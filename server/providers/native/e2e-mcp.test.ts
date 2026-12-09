@@ -891,7 +891,7 @@ describe('native MCP elicitation end to end', () => {
       canUseTool: allowingCanUseTool([]),
       settings: {
         hooks: {
-          Elicitation: [{ hooks: [{ type: 'command', command: `node ${script}` }] }],
+          Elicitation: [{ hooks: [{ type: 'command', command: `node "${script}"` }] }],
         },
       },
     })
@@ -925,7 +925,7 @@ describe('native MCP elicitation end to end', () => {
       canUseTool: allowingCanUseTool([]),
       settings: {
         hooks: {
-          ElicitationResult: [{ hooks: [{ type: 'command', command: `node ${script}` }] }],
+          ElicitationResult: [{ hooks: [{ type: 'command', command: `node "${script}"` }] }],
         },
       },
     })
