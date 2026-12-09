@@ -30,7 +30,7 @@ fail-closed disable, the panel RPC bridge, and the iframe spike. It does
 | 9 | Disable removes tools fail-closed | PASS | After disable: tool server unregistered, `GET /sessions/:id/tools` empty, a stale MCP call returns `isError` "tool server 'example-android-trace' is disabled", RPC returns 409 `plugin-not-active` |
 | 10 | Re-enable restores the tools | PASS | Tool server active again; session `{enabled: true, injected: true}`; RPC status 200 |
 | 11 | Panel RPC ops over HTTP | PASS | `status` → no active; `open` → trace id + summary + data sources; `summary`, `dataSources`, `sql` (2 rows, truncated), `close` all `{ok:true}` |
-| 12 | Real browser panel | PASS | Opened the session's side-panel Trace page (via `+` menu), typed `tiny.json`, Open → summary cards (unknown / 3.10 ms / 2 / 2), unavailable data-source badges, SQL table returned Alpha/Beta/Gamma. Screenshot: `.superpowers/sdd/2026-12-08-android-trace-plugin/m1-panel.png`. |
+| 12 | Real browser panel | PASS | Opened the session's side-panel Trace page (via `+` menu), typed `tiny.json`, Open → summary cards (unknown / 3.10 ms / 2 / 2), unavailable data-source badges, SQL table returned Alpha/Beta/Gamma. Screenshot: `local-plugins/android-trace/M1-panel.png`. |
 | 13 | Iframe spike handshake + trace load | PASS | Clicked "Open Perfetto UI" → "Perfetto UI ready"; picked `tiny.json` → Perfetto log "Opening trace using built-in WASM engine"; the timeline rendered Process 1 / Thread 1 with slices. |
 | 14 | Iframe cleanup on unmount | PASS (unit) | The panel cleanup stops polling, removes the message listener, stops the handshake, and removes the iframe; handshake unit test pins stop-on-PONG/timeout. |
 
