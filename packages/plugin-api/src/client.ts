@@ -14,6 +14,8 @@ export interface PluginPanelServices {
   /** Pushed Git snapshots. `@claude-react-web/plugin-client` provides the
    *  typed `watchGitSnapshots` wrapper and frame type. */
   watchGitSnapshot?(listener: (frame: unknown) => void): () => void
+  /** Resolve a key in the host's shared plugin-panel namespace; pass an
+   *  English fallback for hosts without a translator. */
   translate?(key: string, params?: Record<string, string | number>): string
   translatePlural?(base: string, count: number, params?: Record<string, string | number>): string
 }

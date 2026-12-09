@@ -95,7 +95,10 @@ interface PluginPanelServices {
 ```
 
 Every entry is optional so a plugin keeps working against an older host (with
-its own fallback, e.g. a local toast or a poll loop).
+its own fallback, e.g. a local toast or a poll loop). `translate` /
+`translatePlural` resolve keys in the host's shared plugin-panel namespace
+(`pluginPanels`); a plugin should pass its own English string as the fallback
+for when the service is absent or the key is missing.
 
 ## Session-scoped Git client
 

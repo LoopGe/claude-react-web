@@ -10,7 +10,7 @@ import { useToast } from '../hooks/useToast'
 import { useOptionalWsHub } from '../hooks/useWsHub'
 import { useT } from '../i18n/useT'
 import type { Params } from '../../shared/i18n/translate'
-import type { GitKey } from '../../shared/i18n/dictionaries/en/git'
+import type { PluginPanelKey } from '../../shared/i18n/dictionaries/en/pluginPanels'
 import type { WsGitSnapshot } from '../../shared/ws-protocol.js'
 import type { PluginPanelServices } from './panel-registry'
 
@@ -20,7 +20,7 @@ export function usePluginPanelServices(sessionId: string): PluginPanelServices {
   // plugin falls back to its poll loop.
   const hub = useOptionalWsHub()
   const toast = useToast()
-  const tGit = useT('git')
+  const tPlugins = useT('pluginPanels')
 
   const notify = useCallback(
     (level: 'info' | 'success' | 'error', message: string) => {
@@ -47,13 +47,13 @@ export function usePluginPanelServices(sessionId: string): PluginPanelServices {
   )
 
   const translate = useCallback(
-    (key: string, params?: Params) => tGit(key as GitKey, params),
-    [tGit],
+    (key: string, params?: Params) => tPlugins(key as PluginPanelKey, params),
+    [tPlugins],
   )
   const translatePlural = useCallback(
     (base: string, count: number, params?: Params) =>
-      tGit.plural(base as Parameters<typeof tGit.plural>[0], count, params),
-    [tGit],
+      tPlugins.plural(base as Parameters<typeof tPlugins.plural>[0], count, params),
+    [tPlugins],
   )
 
   return useMemo(

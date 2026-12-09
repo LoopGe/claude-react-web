@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PluginClientHostApi, PluginPanelContext, PluginPanelMount } from '@claude-react-web/plugin-api'
 import clientModule from '../src/client.js'
 
+// The Perfetto iframe is a remote page; never load it in unit tests.
+;(window as unknown as { happyDOM: { settings: { disableIframePageLoading: boolean } } }).happyDOM.settings.disableIframePageLoading = true
+
 const TRACE_ID = 'trace_aaaaaaaaaaaa'
 
 const summaryPayload = {
@@ -29,7 +32,7 @@ describe('trace panel client', () => {
     document.body.replaceChildren()
   })
 
-  function setup(options: { active: boolean }) {
+  function setup(options: { active: boolean; translate?: (key: string) => string }) {
     let active: string | null = options.active ? TRACE_ID : null
     const calls: Array<{ op: string; params: unknown }> = []
     const responses: Record<string, (params: unknown) => unknown> = {
@@ -37,7 +40,6 @@ describe('trace panel client', () => {
       summary: () => summaryPayload,
       dataSources: () => sourcesPayload,
       activity: () => [],
-      sql: () => ({ trace_id: TRACE_ID, columns: ['name'], rows: [{ name: 'Alpha' }], row_count: 1, truncated: false }),
       open: (params) => {
         active = 'trace_new'
         return { ...summaryPayload, trace_id: 'trace_new', path: (params as { path: string }).path }
@@ -81,7 +83,10 @@ describe('trace panel client', () => {
       sessionId: 'sess-1',
       cwd: 'C:\\work',
       close: vi.fn(),
-      services: { notify: vi.fn() },
+      services: {
+        notify: vi.fn(),
+        ...(options.translate ? { translate: options.translate } : {}),
+      },
     }
     const result = mount(container, context)
     const cleanup = typeof result === 'function' ? result : () => {}
@@ -106,7 +111,7 @@ describe('trace panel client', () => {
     }
   })
 
-  it('renders the active trace summary, data sources, sql result, and activity', async () => {
+  it('renders the active trace summary, data sources, and activity', async () => {
     const { container, calls } = setup({ active: true })
     await vi.waitFor(() => expect(container.textContent).toContain('3.1 µs'))
 
@@ -114,18 +119,54 @@ describe('trace panel client', () => {
     expect(container.textContent).toContain('startup')
     expect(container.textContent).toContain('Android Trace activity')
 
-    const sql = container.querySelector<HTMLTextAreaElement>('.at-sql')
-    const run = container.querySelector<HTMLButtonElement>('.at-run')
-    if (!sql || !run) throw new Error('sql controls missing')
-    sql.value = 'select name from slice'
-    run.click()
-    await vi.waitFor(() => expect(container.textContent).toContain('Alpha'))
-    expect(calls.find((call) => call.op === 'sql')?.params).toMatchObject({
-      sql: 'select name from slice',
-    })
-
     container.querySelector<HTMLButtonElement>('.at-close')?.click()
     await vi.waitFor(() => expect(calls.some((call) => call.op === 'close')).toBe(true))
+  })
+
+  it('uses the host translator for panel copy when provided', async () => {
+    const translations: Record<string, string> = {
+      'trace.refresh': '刷新',
+      'trace.card.platform': '平台',
+      'trace.dataSources': '数据源',
+      'trace.activity': 'Android Trace 活动',
+      'trace.noCalls': '尚无工具调用。',
+    }
+    const { container } = setup({ active: true, translate: (key) => translations[key] ?? key })
+    await vi.waitFor(() => expect(container.textContent).toContain('平台'))
+    expect(container.textContent).toContain('刷新')
+    expect(container.textContent).toContain('数据源')
+    expect(container.textContent).toContain('Android Trace 活动')
+  })
+
+  it('uses project button styles and a styled file picker', async () => {
+    const { container } = setup({ active: true })
+    await vi.waitFor(() => expect(container.querySelector('.at-embed')).not.toBeNull())
+
+    const embed = container.querySelector<HTMLButtonElement>('.at-embed')
+    const pick = container.querySelector<HTMLButtonElement>('.at-pick')
+    expect(embed?.className).toContain('btn')
+    expect(pick?.className).toContain('btn')
+    expect(pick?.textContent).toContain('Choose trace file')
+    expect(container.querySelector('.at-file')?.getAttribute('style')).toContain('display: none')
+  })
+
+  it('toggles the full-screen iframe mode', async () => {
+    const { container } = setup({ active: true })
+    await vi.waitFor(() => expect(container.querySelector('.at-embed')).not.toBeNull())
+
+    const embed = container.querySelector<HTMLButtonElement>('.at-embed')
+    const expand = container.querySelector<HTMLButtonElement>('.at-expand')
+    if (!embed || !expand) throw new Error('embed controls missing')
+    expect(expand.hidden).toBe(true)
+
+    embed.click()
+    expect(expand.hidden).toBe(false)
+    expand.click()
+    expect(container.querySelector('.at-root')?.classList.contains('at-focus')).toBe(true)
+    expect(expand.textContent).toBe('Exit full screen')
+    expand.click()
+    expect(container.querySelector('.at-root')?.classList.contains('at-focus')).toBe(false)
+    expect(expand.textContent).toBe('Expand')
   })
 
   it('opens a trace from the path input and refreshes the panel', async () => {

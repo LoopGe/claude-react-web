@@ -38,7 +38,7 @@
     "panels": [
       {
         "id": "trace",
-        "title": "Trace",
+        "title": { "en": "Trace", "zh": "追踪" },
         "icon": "layers",
         "location": "session.side",
         "order": 50
@@ -47,7 +47,7 @@
     "headerChips": [
       {
         "id": "trace",
-        "title": "Trace",
+        "title": { "en": "Trace", "zh": "追踪" },
         "panelId": "trace",
         "when": "session.active == true"
       }

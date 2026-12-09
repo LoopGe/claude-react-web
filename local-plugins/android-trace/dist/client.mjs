@@ -39,17 +39,20 @@ function createPerfettoHandshake(opts) {
 var PERFETTO_ORIGIN = "https://ui.perfetto.dev";
 var PERFETTO_URL = `${PERFETTO_ORIGIN}/#!/?mode=embedded`;
 var SOURCE_KEYS = ["startup", "frames", "binder", "gc"];
-var SQL_DISPLAY_ROWS = 200;
+var SOURCE_COPY = {
+  startup: { key: "trace.source.startup", fallback: "startup" },
+  frames: { key: "trace.source.frames", fallback: "frames" },
+  binder: { key: "trace.source.binder", fallback: "binder" },
+  gc: { key: "trace.source.gc", fallback: "gc" }
+};
 var STYLE = `
 .at-root { display:flex; flex-direction:column; gap:10px; height:100%; padding:10px; color:var(--fg); font-size:var(--fs-sm); overflow:auto; }
 .at-header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .at-title { font-weight:600; }
 .at-row { display:flex; gap:6px; align-items:center; }
-.at-row input, .at-row textarea { flex:1; min-width:0; background:var(--bg-elev); color:var(--fg); border:1px solid var(--border); border-radius:var(--radius-sm); padding:5px 7px; font:inherit; }
-.at-row textarea { min-height:64px; resize:vertical; font-family:var(--mono); font-size:var(--fs-xs); }
-.at-btn { background:var(--bg-elev); color:var(--fg); border:1px solid var(--border); border-radius:var(--radius-sm); padding:4px 9px; cursor:pointer; font:inherit; }
-.at-btn:hover { background:var(--btn-hover-bg); }
-.at-btn:disabled { opacity:.5; cursor:default; }
+.at-row input { flex:1; min-width:0; background:var(--bg-elev); color:var(--fg); border:1px solid var(--border); border-radius:var(--radius-sm); padding:5px 7px; font:inherit; }
+.at-pick { display:inline-flex; align-items:center; gap:6px; }
+.at-file-name { color:var(--fg-muted); font-size:var(--fs-xs); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .at-status { color:var(--fg-muted); min-height:1.2em; }
 .at-status[data-kind=error] { color:var(--danger-text); }
 .at-cards { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:6px; }
@@ -64,11 +67,14 @@ var STYLE = `
 .at-activity ol { margin:4px 0 0; padding-left:18px; }
 .at-activity li { margin:2px 0; color:var(--fg-muted); overflow-wrap:anywhere; }
 .at-activity li[data-ok=false] { color:var(--danger-text); }
-.at-sql-result { max-height:240px; overflow:auto; border:1px solid var(--border); border-radius:var(--radius-sm); }
-.at-sql-result table { border-collapse:collapse; width:100%; font-family:var(--mono); font-size:var(--fs-xs); }
-.at-sql-result th, .at-sql-result td { border-bottom:1px solid var(--border); padding:3px 6px; text-align:left; white-space:nowrap; }
 .at-iframe-wrap:empty { display:none; }
-.at-iframe-wrap iframe { width:100%; height:420px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-elev); }
+.at-iframe-wrap iframe { width:100%; height:60vh; min-height:360px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-elev); }
+.at-root.at-focus { overflow:hidden; }
+.at-root.at-focus > .at-embed-box { display:flex; flex-direction:column; gap:6px; flex:1; min-height:0; }
+.at-root.at-focus > :not(.at-embed-box) { display:none; }
+.at-root.at-focus .at-iframe-wrap { flex:1; min-height:0; }
+.at-root.at-focus .at-iframe-wrap iframe { height:calc(100vh - 160px); min-height:420px; border:0; border-radius:0; }
+.at-root.at-focus .at-embed-box > .at-status { display:none; }
 .at-footer { display:flex; justify-content:flex-end; }
 `;
 function h(tag, className, text) {
@@ -87,56 +93,92 @@ function formatDuration(ns) {
 function messageOf(err) {
   return err instanceof Error ? err.message : String(err);
 }
+function paperclipIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute(
+    "d",
+    "M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"
+  );
+  svg.append(path);
+  return svg;
+}
 var client_default = {
   activate(host) {
     const dispose = host.registerPanel("trace", (container, ctx) => {
+      const t = (key, fallback, params) => {
+        const translated = ctx.services?.translate?.(key, params);
+        const template = translated && translated !== key ? translated : fallback;
+        if (!params) return template;
+        return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name) => {
+          const value = params[name];
+          return value === void 0 ? match : String(value);
+        });
+      };
       const root = h("div", "at-root");
       const style = h("style");
       style.textContent = STYLE;
       root.append(style);
       const header = h("div", "at-header");
-      header.append(h("span", "at-title", "Android Trace"), h("button", "at-btn at-refresh", "Refresh"));
-      const statusLine = h("div", "at-status", "Loading\u2026");
+      header.append(
+        h("span", "at-title", "Android Trace"),
+        h("button", "btn btn-sm at-refresh", t("trace.refresh", "Refresh"))
+      );
+      const statusLine = h("div", "at-status", t("trace.loading", "Loading\u2026"));
       const openRow = h("div", "at-row");
       const pathInput = h("input", "at-path");
-      pathInput.placeholder = `trace path relative to ${ctx.cwd ?? "the session cwd"}`;
-      const openBtn = h("button", "at-btn at-open", "Open");
+      pathInput.placeholder = t("trace.pathPlaceholder", "trace path relative to {cwd}", {
+        cwd: ctx.cwd ?? "the session cwd"
+      });
+      const openBtn = h("button", "btn btn-sm at-open", t("trace.open", "Open"));
       openRow.append(pathInput, openBtn);
       const summaryBox = h("div", "at-summary");
       const sourcesBox = h("div", "at-sources");
       const activity = h("details", "at-activity");
-      const activitySummary = h("summary", void 0, "Android Trace activity");
+      const activitySummary = h("summary", void 0, t("trace.activity", "Android Trace activity"));
       const activityList = h("ol");
       activity.append(activitySummary, activityList);
-      const sqlBox = h("div");
-      sqlBox.append(h("div", "at-section-title", "PerfettoSQL"));
-      const sqlRow = h("div", "at-row");
-      const sqlInput = h("textarea", "at-sql");
-      sqlInput.placeholder = "select * from slice limit 20";
-      const runBtn = h("button", "at-btn at-run", "Run");
-      sqlRow.append(sqlInput, runBtn);
-      const sqlResult = h("div", "at-sql-result");
-      sqlBox.append(sqlRow, sqlResult);
       const embedBox = h("div", "at-embed-box");
-      embedBox.append(h("div", "at-section-title", "Perfetto timeline (spike)"));
+      embedBox.append(h("div", "at-section-title", t("trace.timeline", "Perfetto timeline (spike)")));
       const embedRow = h("div", "at-row");
-      const embedBtn = h("button", "at-btn at-embed", "Open Perfetto UI");
+      const embedBtn = h("button", "btn btn-sm at-embed", t("trace.openPerfetto", "Open Perfetto UI"));
+      const expandBtn = h("button", "btn btn-sm at-expand", t("trace.expand", "Expand"));
+      expandBtn.hidden = true;
       const fileInput = h("input", "at-file");
       fileInput.type = "file";
       fileInput.accept = ".perfetto-trace,.pftrace,.trace,.json,application/octet-stream";
       fileInput.disabled = true;
-      embedRow.append(embedBtn, fileInput);
+      fileInput.style.display = "none";
+      const pickBtn = h("button", "btn btn-sm at-pick");
+      pickBtn.append(paperclipIcon(), h("span", void 0, t("trace.chooseFile", "Choose trace file")));
+      pickBtn.title = t("trace.chooseFileTitle", "Choose a trace file for the embedded Perfetto UI");
+      pickBtn.disabled = true;
+      const fileName = h("span", "at-file-name", t("trace.noFile", "No trace file selected"));
+      embedRow.append(embedBtn, expandBtn, pickBtn, fileName);
       const embedNote = h(
         "div",
         "at-status",
-        "Spike: ui.perfetto.dev is a remote page (requires network). Trace bytes stay in the embedded page context; the plugin does not upload them."
+        t(
+          "trace.spikeNote",
+          "Spike: ui.perfetto.dev is a remote page (requires network). Use its search bar with ':' for SQL. Trace bytes stay in the embedded page context; the plugin does not upload them."
+        )
       );
       const iframeWrap = h("div", "at-iframe-wrap");
-      embedBox.append(embedRow, embedNote, iframeWrap);
+      embedBox.append(embedRow, embedNote, iframeWrap, fileInput);
       const footer = h("div", "at-footer");
-      const closeBtn = h("button", "at-btn at-close", "Close trace");
+      const closeBtn = h("button", "btn btn-sm at-close", t("trace.close", "Close trace"));
       footer.append(closeBtn);
-      root.append(header, statusLine, openRow, summaryBox, sourcesBox, activity, sqlBox, embedBox, footer);
+      root.append(header, statusLine, openRow, summaryBox, sourcesBox, activity, embedBox, footer);
       container.append(root);
       let closed = false;
       let refreshing = false;
@@ -165,24 +207,37 @@ var client_default = {
             if (closed) return;
             embedReady = true;
             fileInput.disabled = false;
-            embedNote.textContent = "Perfetto UI ready. Pick a trace file to view it in the embedded timeline.";
+            pickBtn.disabled = false;
+            embedNote.textContent = t(
+              "trace.ready",
+              "Perfetto UI ready. Pick a trace file to view it in the embedded timeline."
+            );
           }).catch((err) => {
             if (closed) return;
-            embedNote.textContent = `Perfetto UI handshake failed: ${messageOf(err)}`;
+            embedNote.textContent = t("trace.handshakeFailed", "Perfetto UI handshake failed: {message}", {
+              message: messageOf(err)
+            });
           });
         });
         frame.src = PERFETTO_URL;
         iframeWrap.append(frame);
         iframe = frame;
         embedBtn.disabled = true;
-        embedNote.textContent = "Connecting to ui.perfetto.dev\u2026";
+        expandBtn.hidden = false;
+        embedNote.textContent = t("trace.connecting", "Connecting to ui.perfetto.dev\u2026");
       }
       embedBtn.addEventListener("click", startEmbed);
+      expandBtn.addEventListener("click", () => {
+        const focused = root.classList.toggle("at-focus");
+        expandBtn.textContent = focused ? t("trace.exitFullScreen", "Exit full screen") : t("trace.expand", "Expand");
+      });
+      pickBtn.addEventListener("click", () => fileInput.click());
       fileInput.addEventListener("change", () => {
         const file = fileInput.files?.[0];
         if (!file) return;
+        fileName.textContent = file.name;
         if (!embedReady || !iframe?.contentWindow) {
-          showError("Perfetto UI is not ready yet", false);
+          showError(t("trace.notReady", "Perfetto UI is not ready yet"), false);
           return;
         }
         const stream = file.stream();
@@ -202,17 +257,14 @@ var client_default = {
         delete statusLine.dataset.kind;
       }
       function renderInactive() {
-        runBtn.disabled = true;
         closeBtn.hidden = true;
         summaryBox.replaceChildren();
         sourcesBox.replaceChildren();
-        sqlResult.replaceChildren();
-        showStatus("No active trace. Open a trace relative to the session cwd.");
+        showStatus(t("trace.noActive", "No active trace. Open a trace relative to the session cwd."));
       }
       function renderActive(view, sources) {
-        runBtn.disabled = false;
         closeBtn.hidden = false;
-        showStatus(`Trace ${view.trace_id}`);
+        showStatus(t("trace.traceId", "Trace {id}", { id: view.trace_id }));
         const cards = h("div", "at-cards");
         const card = (label, value) => {
           const box = h("div", "at-card");
@@ -221,63 +273,40 @@ var client_default = {
         };
         const summary = view.summary;
         cards.append(
-          card("platform", summary.platform),
-          card("duration", formatDuration(summary.durationNs)),
-          card("processes", String(summary.processCount)),
-          card("threads", String(summary.threadCount))
+          card(t("trace.card.platform", "platform"), summary.platform),
+          card(t("trace.card.duration", "duration"), formatDuration(summary.durationNs)),
+          card(t("trace.card.processes", "processes"), String(summary.processCount)),
+          card(t("trace.card.threads", "threads"), String(summary.threadCount))
         );
         summaryBox.replaceChildren(cards);
         const badges = h("div", "at-badges");
         for (const key of SOURCE_KEYS) {
           const source = sources.data_sources[key];
-          const label = source?.available ? `${key} ${source.count}` : `${key} unavailable`;
+          const copy = SOURCE_COPY[key];
+          const sourceLabel = t(copy.key, copy.fallback);
+          const label = source?.available ? `${sourceLabel} ${source.count}` : t("trace.source.unavailable", "{source} unavailable", { source: sourceLabel });
           const badge = h("span", "at-badge", label);
           badge.dataset.available = String(!!source?.available);
           if (source?.reason) badge.title = source.reason;
           badges.append(badge);
         }
-        sourcesBox.replaceChildren(h("div", "at-section-title", "Data sources"), badges);
+        sourcesBox.replaceChildren(h("div", "at-section-title", t("trace.dataSources", "Data sources")), badges);
       }
       function renderActivity(entries) {
         activityList.replaceChildren();
         for (const entry of entries.slice(-30).reverse()) {
+          const outcome = entry.ok ? t("trace.activity.ok", "ok") : t("trace.activity.failed", "failed");
           const item = h(
             "li",
             void 0,
-            `${entry.tool} \xB7 ${entry.durationMs} ms \xB7 ${entry.resultSummary || (entry.ok ? "ok" : "failed")}`
+            `${entry.tool} \xB7 ${entry.durationMs} ms \xB7 ${entry.resultSummary || outcome}`
           );
           item.dataset.ok = String(entry.ok);
           item.title = entry.argsSummary;
           activityList.append(item);
         }
-        if (entries.length === 0) activityList.append(h("li", void 0, "No tool calls yet."));
-      }
-      function renderSql(view) {
-        sqlResult.replaceChildren();
-        if (view.rows.length === 0) {
-          sqlResult.append(h("div", "at-status", "0 rows"));
-          return;
-        }
-        const table = h("table");
-        const head = h("tr");
-        for (const column of view.columns) head.append(h("th", void 0, column));
-        const thead = h("thead");
-        thead.append(head);
-        const tbody = h("tbody");
-        for (const row of view.rows.slice(0, SQL_DISPLAY_ROWS)) {
-          const tr = h("tr");
-          for (const column of view.columns) {
-            const value = row[column];
-            tr.append(h("td", void 0, value === null ? "NULL" : String(value)));
-          }
-          tbody.append(tr);
-        }
-        table.append(thead, tbody);
-        sqlResult.append(table);
-        if (view.truncated || view.rows.length > SQL_DISPLAY_ROWS) {
-          sqlResult.append(
-            h("div", "at-status", `showing ${Math.min(view.rows.length, SQL_DISPLAY_ROWS)} of ${view.row_count} rows`)
-          );
+        if (entries.length === 0) {
+          activityList.append(h("li", void 0, t("trace.noCalls", "No tool calls yet.")));
         }
       }
       async function refresh(opts = {}) {
@@ -309,24 +338,13 @@ var client_default = {
       openBtn.addEventListener("click", async () => {
         const path = pathInput.value.trim();
         if (!path) {
-          showError("Enter a trace path first", false);
+          showError(t("trace.enterPath", "Enter a trace path first"), false);
           return;
         }
         try {
           await rpc("open", { path });
           pathInput.value = "";
           await refresh();
-        } catch (err) {
-          showError(messageOf(err));
-        }
-      });
-      runBtn.addEventListener("click", async () => {
-        const sql = sqlInput.value.trim();
-        if (!sql) return;
-        try {
-          const view = await rpc("sql", { sql, limit: 500 });
-          if (closed) return;
-          renderSql(view);
         } catch (err) {
           showError(messageOf(err));
         }
@@ -345,7 +363,6 @@ var client_default = {
         }, 5e3);
         return () => clearInterval(timer);
       });
-      runBtn.disabled = true;
       closeBtn.hidden = true;
       void refresh();
       return () => {
