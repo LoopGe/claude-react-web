@@ -401,9 +401,9 @@ describe('native provider persistence through SessionManager', () => {
       title: 'auto-compact',
       // `autoCompactWindow` rides Options.settings (the only spawn channel).
       // The provider derives the threshold from the pinned effective window:
-      // min(floor(0.8 × 16385), 16385 − 16384) = 1 — the output-reserve arm
+      // min(floor(0.9 × 20001), 20001 − 20000) = 1 — the 20k output reserve
       // binds, so any post-turn usage ≥ 1 crosses it deterministically.
-      settings: { autoCompactWindow: 16385 },
+      settings: { autoCompactWindow: 20001 },
     } as unknown as Parameters<typeof sm.create>[0])
     sessionIds.push({ sm, id: info.id })
     await sendTurn(sm, info.id)

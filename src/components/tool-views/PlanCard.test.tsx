@@ -55,7 +55,7 @@ describe('PlanCard', () => {
   it('explains a dismissed review without implying permissions changed', () => {
     const { container } = renderPlan('dismissed')
     expect(container.querySelector('.plan-card-status')?.getAttribute('title')).toBe(
-      'You dismissed the review — plan mode stays on; reply when ready.',
+      'You dismissed the review — the assistant is waiting for your reply.',
     )
   })
 

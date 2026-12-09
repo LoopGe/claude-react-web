@@ -101,7 +101,6 @@ describe('claude compat seam', () => {
       'server/jsonl-cache.ts',
       'server/session-manager.ts',
       'server/subagent-transcripts.ts',
-      'server/tasklist-state.ts',
     ])
   })
 
