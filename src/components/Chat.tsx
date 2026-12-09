@@ -85,6 +85,7 @@ import { ContextOrb } from './ContextOrb'
 import { type ScrollNavigator } from './MessageList'
 import { SessionMessageList } from './SessionMessageList'
 import { TurnChangesProvider } from './message-list/turn-changes-context'
+import { TurnNavProvider, type TurnNavValue } from './message-list/turn-nav-context'
 import { SessionWorkingBubble } from './message-list/SessionWorkingBubble'
 import { SessionBottomCards } from './SessionBottomCards'
 import { OlderHistoryFloat } from './message-list/transcript-chrome'
@@ -2024,7 +2025,7 @@ export const Chat = memo(function Chat({
     // snapshot — paging into it would land on content the server no longer
     // considers authoritative.
     if (paging.recovery?.kind === 'degraded') {
-      setOutlineJumpError('Read-only recovery snapshot — open the preview instead.')
+      setOutlineJumpError(tChat('outlineJump.degraded'))
       return
     }
     setOutlineJumpError(null)
@@ -2039,18 +2040,18 @@ export const Chat = memo(function Chat({
       // question the server tombstoned keeps its seq slot, so a covering page
       // lands without it and the landing effect would wait forever.
       if (seqForUuid(row.uuid) == null) {
-        setOutlineJumpError('This question is no longer in the transcript.')
+        setOutlineJumpError(tChat('outlineJump.notInTranscript'))
         return
       }
       setPendingOutlineJump(row.uuid)
     } else if (result === 'not-found') {
-      setOutlineJumpError('This question is no longer in the transcript.')
+      setOutlineJumpError(tChat('outlineJump.notInTranscript'))
     } else if (result === 'exhausted-guard') {
-      setOutlineJumpError('Too much history to load — open the preview instead.')
+      setOutlineJumpError(tChat('outlineJump.exhausted'))
     } else if (result === 'generation-changed') {
-      setOutlineJumpError('The transcript was reset — try again.')
+      setOutlineJumpError(tChat('outlineJump.generationChanged'))
     }
-  }, [paging, seqForUuid])
+  }, [paging, seqForUuid, tChat])
 
   // Land on the jumped row once it exists in the render log. The index is
   // read from the CURRENT list (paging prepends shift it), and the rAF lets
@@ -2065,6 +2066,21 @@ export const Chat = memo(function Chat({
     })
     return () => cancelAnimationFrame(raf)
   }, [pendingOutlineJump, loadedUserRows])
+
+  // The turn minimap lives in MessageList (it owns the scroller geometry) but
+  // the whole-session outline and the page-back jump live here. One memoized
+  // value feeds it; only the minimap consumes the context, so jump progress
+  // never re-renders the transcript rows.
+  const turnNavValue = useMemo<TurnNavValue>(() => ({
+    rows: pinnedMessageRows,
+    // A complete outline can still know turns the window has not paged in;
+    // in degraded mode (no outline) `hasOlder` is the only signal.
+    windowed: pinnedMessageRows.some((row) => !row.loaded) || (!outline && hasOlder),
+    onJumpToUnloaded: handleOutlineJump,
+    jumpingUuid: paging.jump?.uuid ?? null,
+    jumpLoaded: paging.jump?.loaded ?? null,
+    jumpError: outlineJumpError,
+  }), [pinnedMessageRows, outline, hasOlder, handleOutlineJump, paging.jump, outlineJumpError])
   const scrollNavDisposeRef = useRef<(() => void) | null>(null)
   const registerNavigate = useCallback((nav: ScrollNavigator) => {
     scrollNavRef.current = nav
@@ -2539,6 +2555,7 @@ export const Chat = memo(function Chat({
           }}
         >
         <TurnChangesProvider value={turnChangesContext}>
+        <TurnNavProvider value={turnNavValue}>
         <SessionMessageList
           sessionId={session.id}
           loadingOlder={paging.loadingOlder}
@@ -2571,6 +2588,7 @@ export const Chat = memo(function Chat({
           bottomOverlay={bottomOverlay}
           emptyStateExtra={emptyStateExtra}
         />
+        </TurnNavProvider>
         </TurnChangesProvider>
         <Suspense fallback={null}>
           <QuoteSelectionToolbar rootRef={transcriptAreaRef} onQuote={handleQuoteSelection} />

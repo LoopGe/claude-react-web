@@ -52,6 +52,10 @@ export interface SessionOutlineEntry {
   truncated: boolean
   response: string
   responseTruncated: boolean
+  /** Epoch ms of the human row that opened this span. Undefined for legacy
+   *  rows without a parseable receive/ISO timestamp; consumers hide the
+   *  relative time rather than guessing. */
+  ts?: number
 }
 
 export interface SessionOutlineState {
@@ -136,6 +140,21 @@ function isRoot(msg: unknown): boolean {
   return parent == null
 }
 
+/** Epoch-ms time of an outline row: the server's local receive stamp when it
+ *  exists, else the frame's ISO timestamp. Undefined when neither parses —
+ *  the minimap hides the relative time instead of guessing. Mirrors
+ *  `receivedAtOf` in the client's session-store normalizer. */
+export function outlineTimestampOf(msg: unknown): number | undefined {
+  if (typeof msg !== 'object' || msg === null) return undefined
+  const o = msg as { receivedAt?: unknown; timestamp?: unknown }
+  if (typeof o.receivedAt === 'number' && Number.isFinite(o.receivedAt)) return o.receivedAt
+  if (typeof o.timestamp === 'string') {
+    const t = Date.parse(o.timestamp)
+    if (Number.isFinite(t)) return t
+  }
+  return undefined
+}
+
 export function applyOutlineRow(state: SessionOutlineState, row: OutlineRow): boolean {
   const msg = row.msg
   if (row.evicted === true) {
@@ -160,6 +179,7 @@ export function applyOutlineRow(state: SessionOutlineState, row: OutlineRow): bo
       truncated: preview.truncated,
       response: '',
       responseTruncated: false,
+      ts: outlineTimestampOf(msg),
     })
     return true
   }

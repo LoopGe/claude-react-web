@@ -25,6 +25,8 @@ export interface LoadedUserRow {
    *  ordering authority. */
   seq?: number | null
   text: string
+  /** Epoch ms of the row when the transcript recorded one. */
+  ts?: number
   /** Renderable-item index, passable to ScrollNavigator.to. */
   index: number
 }
@@ -38,6 +40,10 @@ export interface PinnedMessageRow {
   text: string
   /** Bounded response preview (120 chars); '' when the span has no answer. */
   response: string
+  /** Epoch ms of the human prompt; the outline is authoritative, a loaded
+   *  row's stamp is the degraded-mode fallback. Undefined when neither has
+   *  a parseable time. */
+  ts?: number
   /** Null when the row is not on screen (outline-only). */
   index: number | null
   /** True when the transcript holds the row (click → scroll, not preview). */
@@ -60,6 +66,7 @@ export function mergeOutlineRows(
       seq: null,
       text: previewOf(row.text),
       response: '',
+      ts: row.ts,
       index: row.index,
       loaded: true,
     }))
@@ -80,6 +87,7 @@ export function mergeOutlineRows(
       seq: matched?.seq ?? entry.seq,
       text: entry.preview,
       response: entry.response,
+      ts: entry.ts ?? matched?.ts,
       index: matched?.index ?? null,
       loaded: matched !== undefined,
     }
@@ -92,7 +100,7 @@ export function mergeOutlineRows(
     if (row.uuid || used.has(row)) continue
     const idx = rows.findIndex((r, i) => !r.loaded && r.uuid === null && r.text === previewOf(row.text) && entries[i]?.uuid == null)
     if (idx >= 0) {
-      rows[idx] = { ...rows[idx], id: row.id, index: row.index, loaded: true }
+      rows[idx] = { ...rows[idx], id: row.id, index: row.index, loaded: true, ts: rows[idx].ts ?? row.ts }
       used.add(row)
     }
   }

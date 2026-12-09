@@ -1,0 +1,176 @@
+/* Turn minimap: the transcript's left-gutter rail and its floating card.
+ *
+ * The rail is position:absolute inside .chat-messages-wrap, NOT inside the
+ * Virtuoso scroller (which is overflow:hidden). Markers are horizontal ticks;
+ * active/visible states use the same text/border tokens as the transcript so
+ * the rail reads as chrome rather than a second scrollbar. The card is
+ * portalled to <body> and positioned fixed beside the rail. */
+
+.turn-minimap {
+  position: absolute;
+  left: 8px;
+  top: calc(var(--chat-header-h, 0px) + 16px);
+  z-index: 3;
+  width: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.turn-minimap-rail {
+  position: relative;
+  width: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  border-radius: var(--radius-sm);
+}
+
+.turn-minimap-rail:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.turn-minimap-marker {
+  position: absolute;
+  left: 0;
+  display: block;
+  border-radius: var(--radius-pill);
+  transform: translateY(-50%);
+  transition:
+    width var(--motion-duration-fast) var(--motion-ease-standard),
+    height var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) ease,
+    opacity var(--motion-duration-fast) ease;
+}
+
+.turn-minimap-marker-jumping {
+  animation: turn-minimap-pulse 1.2s var(--motion-ease-standard) infinite;
+}
+
+@keyframes turn-minimap-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.turn-minimap-card {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  box-sizing: border-box;
+  width: 264px;
+  max-width: calc(100vw - 5rem);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elev);
+  color: var(--fg);
+  box-shadow: var(--card-shadow);
+  text-align: left;
+  pointer-events: auto;
+  user-select: text;
+}
+
+/* Only while the card is already visible: it glides between markers but snaps
+ * into place on first open, so it never swoops across the rail from wherever
+ * it last closed. */
+.turn-minimap-card-glide {
+  transition: top var(--motion-duration-base) var(--motion-ease-standard);
+}
+
+.turn-minimap-card-neighbor {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-xs);
+  line-height: 15px;
+  opacity: 0.35;
+}
+
+.turn-minimap-card-index {
+  display: inline-block;
+  width: 26px;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  opacity: 1;
+}
+
+.turn-minimap-card-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: normal;
+}
+
+.turn-minimap-card-title .turn-minimap-card-index {
+  font-weight: 400;
+}
+
+.turn-minimap-card-response {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  color: var(--fg-muted);
+}
+
+.turn-minimap-card-hint {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  line-height: 15px;
+  color: var(--fg-muted);
+}
+
+.turn-minimap-card-hint-error {
+  color: var(--danger-text);
+}
+
+.turn-minimap-card-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  line-height: 14px;
+  color: var(--fg-muted);
+  opacity: 0.8;
+}
+
+.turn-minimap-card-meta > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turn-minimap-card-meta > span:last-child {
+  flex-shrink: 0;
+}
+
+@media (max-width: 767px) {
+  .turn-minimap {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-minimap-marker,
+  .turn-minimap-card-glide {
+    transition: none;
+  }
+
+  .turn-minimap-marker-jumping {
+    animation: none;
+  }
+}

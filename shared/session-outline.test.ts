@@ -3,6 +3,7 @@ import {
   OUTLINE_PREVIEW_LIMIT,
   OUTLINE_RESPONSE_PREVIEW_LIMIT,
   applyOutlineRow,
+  outlineTimestampOf,
   userMessagePreview,
   type OutlineRow,
   type SessionOutlineState,
@@ -255,5 +256,48 @@ describe('applyOutlineRow — contract', () => {
 
       expect(continued).toEqual(full)
     }
+  })
+})
+
+// ── Entry timestamps (the turn minimap's relative time) ─────────────
+
+describe('outline timestamps', () => {
+  it('prefers a numeric receive stamp and falls back to the ISO frame timestamp', () => {
+    expect(outlineTimestampOf({ receivedAt: 1_700_000_000_000 })).toBe(1_700_000_000_000)
+    expect(outlineTimestampOf({ timestamp: '2026-05-25T12:00:00.000Z' })).toBe(Date.parse('2026-05-25T12:00:00.000Z'))
+  })
+
+  it('returns undefined for missing, malformed, or non-finite values', () => {
+    expect(outlineTimestampOf(undefined)).toBeUndefined()
+    expect(outlineTimestampOf({})).toBeUndefined()
+    expect(outlineTimestampOf({ receivedAt: Number.NaN })).toBeUndefined()
+    expect(outlineTimestampOf({ timestamp: 'not a date' })).toBeUndefined()
+  })
+
+  it('stamps the entry that opens the span and never rewrites it from the reply', () => {
+    const state = fold([
+      human(0, 'q1', { receivedAt: 111 }),
+      assistant(1, 'a1', { receivedAt: 222 }),
+      human(2, 'q2', { timestamp: '2026-05-25T12:00:00.000Z' }),
+    ])
+    expect(state.entries.map((entry) => entry.ts)).toEqual([111, Date.parse('2026-05-25T12:00:00.000Z')])
+    const ts = state.entries[0].ts
+    applyOutlineRow(state, assistant(3, 'a2', { receivedAt: 333 }))
+    expect(state.entries[0].ts).toBe(ts)
+  })
+
+  it('keeps timestamps across the snapshot + live-fold equivalence check', () => {
+    const rows = [
+      human(0, 'q1', { receivedAt: 111 }),
+      assistant(1, 'a1'),
+      human(2, 'q2', { timestamp: '2026-05-25T12:00:00.000Z' }),
+      assistant(3, 'a2'),
+    ]
+    const full = fold(rows)
+    const head = fold(rows.slice(0, 2))
+    const continued: SessionOutlineState = JSON.parse(JSON.stringify(head))
+    applyOutlineRow(continued, rows[2])
+    applyOutlineRow(continued, rows[3])
+    expect(continued).toEqual(full)
   })
 })

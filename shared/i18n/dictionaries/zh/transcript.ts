@@ -352,6 +352,20 @@ export const zh = {
   'search.noMessages': '没有可预览的消息',
   'search.notShown': '该消息未显示在转录中',
 
+  // ── 轮次小地图 ──
+  'turnMinimap.landmark': '对话轮次',
+  'turnMinimap.navigate': '在对话轮次间导航',
+  'turnMinimap.active': '{position}：{prompt}',
+  'turnMinimap.metaPosition': '第 {n} 轮，共 {total} 轮',
+  'turnMinimap.metaPositionWindowed': '第 {n} 轮，共 {total} 轮 · 已加载 {loaded} 轮',
+  'turnMinimap.metaRange': '第 {first}–{last} 轮，共 {total} 轮',
+  'turnMinimap.metaRangeWindowed': '第 {first}–{last} 轮，共 {total} 轮 · 已加载 {loaded} 轮',
+  'turnMinimap.emptyPrompt': '（无文字）',
+  'turnMinimap.notLoaded': '未加载',
+  'turnMinimap.clickToLoad': '点击加载这一轮',
+  'turnMinimap.loading': '正在加载更早的消息…（已加载 {count} 条）',
+  'turnMinimap.unavailable': '这一轮不在当前转录中',
+
   // ── 子代理界面（swarm 药丸/弹层、卡片、浮层、转录、资源页）──
   'subagent.runningTool': '正在运行 {tool}',
   'subagent.pill.one': '{count} 个代理',
@@ -406,6 +420,7 @@ export const zh = {
   'subagent.notFound': '找不到子代理（历史可能已被压缩）。',
   'subagent.loading': '正在加载子代理…',
   'subagent.openTask': '打开任务',
+
   // ── 工作流卡片 / 浮层 ──
   'workflow.fallbackLabel': '工作流',
   'workflow.openDetails': '打开工作流详情——{label}',
@@ -436,6 +451,7 @@ export const zh = {
   'workflow.failed': '{count} 个失败',
   'workflow.noAgents': '还没有代理',
   'workflow.ungrouped': '（未分组）',
+
   // ── 报告发现卡 ──
   'findings.title': '代码审查发现',
   'findings.count.one': '{count} 个发现',
@@ -457,6 +473,4 @@ export const zh = {
   'turnChanges.editedFile': '修改了 {name}',
   'turnChanges.showFewer': '收起',
   'turnChanges.showAll': '显示全部 {count}',
-
-
 } satisfies Record<TranscriptKey, string>

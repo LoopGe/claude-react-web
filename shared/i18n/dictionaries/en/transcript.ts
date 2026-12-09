@@ -354,6 +354,20 @@ export const en = {
   'search.noMessages': 'No messages to preview',
   'search.notShown': 'This message is not shown in the transcript',
 
+  // ── Turn minimap ──
+  'turnMinimap.landmark': 'Conversation turns',
+  'turnMinimap.navigate': 'Navigate conversation turns',
+  'turnMinimap.active': '{position}: {prompt}',
+  'turnMinimap.metaPosition': 'Turn {n} of {total}',
+  'turnMinimap.metaPositionWindowed': 'Turn {n} of {total} · {loaded} loaded',
+  'turnMinimap.metaRange': 'Turns {first}–{last} of {total}',
+  'turnMinimap.metaRangeWindowed': 'Turns {first}–{last} of {total} · {loaded} loaded',
+  'turnMinimap.emptyPrompt': '(no text)',
+  'turnMinimap.notLoaded': 'not loaded',
+  'turnMinimap.clickToLoad': 'Click to load this turn',
+  'turnMinimap.loading': 'Loading earlier messages… ({count} loaded)',
+  'turnMinimap.unavailable': 'This turn is not available in the transcript',
+
   // ── Subagent surfaces (swarm pill/popover, card, overlay, transcript, resource) ──
   'subagent.runningTool': 'Running {tool}',
   'subagent.pill.one': '{count} agent',
@@ -411,6 +425,7 @@ export const en = {
   'subagent.notFound': 'Subagent not found (history may have been compacted).',
   'subagent.loading': 'Loading subagent…',
   'subagent.openTask': 'Open task',
+
   // ── Workflow card / overlay ──
   'workflow.fallbackLabel': 'Workflow',
   'workflow.openDetails': 'Open workflow details — {label}',
@@ -441,6 +456,7 @@ export const en = {
   'workflow.failed': '{count} failed',
   'workflow.noAgents': 'No agents yet',
   'workflow.ungrouped': '(ungrouped)',
+
   // ── Report findings card ──
   'findings.title': 'Code review findings',
   'findings.count.one': '{count} finding',
@@ -462,8 +478,6 @@ export const en = {
   'turnChanges.editedFile': 'Edited {name}',
   'turnChanges.showFewer': 'Show fewer',
   'turnChanges.showAll': 'Show all {count}',
-
-
 } as const
 
 export type TranscriptKey = keyof typeof en

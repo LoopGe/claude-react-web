@@ -276,6 +276,13 @@ export const zh = {
   'panel.expandSideChat': '展开侧聊',
   'panel.sideChatWorkingTitle': '侧聊正在运行——点击查看',
   'panel.expandSideChatTitle': '展开侧聊',
+
+  // ── 置顶问题跳转失败（置顶标题 + 轮次小地图）──
+  'outlineJump.degraded': '只读恢复快照——请改为打开预览。',
+  'outlineJump.notInTranscript': '该问题已不在转录中。',
+  'outlineJump.exhausted': '历史太多，无法全部加载——请改为打开预览。',
+  'outlineJump.generationChanged': '转录已重置——请重试。',
+
   // ── 侧栏概览：会话统计卡 ──
   'sidePanel.session': '会话',
   'sidePanel.turns': '回合',
@@ -366,6 +373,4 @@ export const zh = {
   'userDialog.fallbackModel': '回退模型',
   'userDialog.retractHint': '无论选择哪一项，此请求已流式输出的部分回复都会被撤回。',
   'userDialog.cancelHint': '取消会应用对话框的默认行为。',
-
-
 } satisfies Record<ChatKey, string>

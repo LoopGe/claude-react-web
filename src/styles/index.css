@@ -20,6 +20,7 @@
 @import './session-list.css';
 @import './dnd.css';
 @import './chat.css';
+@import './turn-minimap.css';
 @import './messages.css';
 @import './overlays.css';
 @import './setup-page.css';

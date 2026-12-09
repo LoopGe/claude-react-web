@@ -310,6 +310,13 @@ export const en = {
   'panel.expandSideChat': 'Expand Side Chat',
   'panel.sideChatWorkingTitle': 'Side Chat is working — click to view',
   'panel.expandSideChatTitle': 'Expand Side Chat',
+
+  // ── Pinned-outline jump failures (pinned header + turn minimap) ──
+  'outlineJump.degraded': 'Read-only recovery snapshot — open the preview instead.',
+  'outlineJump.notInTranscript': 'This question is no longer in the transcript.',
+  'outlineJump.exhausted': 'Too much history to load — open the preview instead.',
+  'outlineJump.generationChanged': 'The transcript was reset — try again.',
+
   // ── Side-panel overview: Session stats card ──
   'sidePanel.session': 'Session',
   'sidePanel.turns': 'Turns',
@@ -402,8 +409,6 @@ export const en = {
   'userDialog.retractHint':
     'The partial replies already streamed for this request will be retracted, whichever option you choose.',
   'userDialog.cancelHint': 'Cancelling applies the dialog default behavior.',
-
-
 } as const
 
 export type ChatKey = keyof typeof en

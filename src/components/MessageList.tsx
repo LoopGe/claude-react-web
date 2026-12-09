@@ -23,6 +23,7 @@ import { buildTaskStateMapFromItems, mergeTaskList, type TasklistSnapshotPayload
 import { cx } from '../utils/cx'
 import type { ActiveSubagent, PlanStatus, ToolResultEntry, ToolStatus, TranscriptItem } from '../session-store/types'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
+import type { LoadedUserRow, PinnedMessageRow } from '../utils/outline-merge'
 import type { SdkMessage } from '../types'
 import { countCachedMessageSearchMatches, getEnterPlanToolUseIds, isHumanUserMessage } from '../session-store/normalize'
 import { consumesSubagentRootResult } from '../session-store/sidechain-index'
@@ -41,6 +42,7 @@ import { ToolGroupCard } from './message-list/ToolGroupCard'
 import { assistantResultIdxByBlock, rowSearchMatchCount, routeSplitItemOrdinal } from './message-list/search-addressing'
 import { rowDraftAlias, splitMixedAssistantMessage } from './message-list/message-split'
 import { BottomOverlaySpacer } from './message-list/views/frame-views'
+import { TurnMinimap } from './message-list/TurnMinimap'
 import {
   advanceRowAnchor,
   buildDraftRows,
@@ -1186,7 +1188,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   }, [turnFinalAssistantIndices])
   // Cache of the last lifted user-message list, for dedup (see the effect
   // below). Declared before the effect that reads it.
-  const userMsgListRef = useRef<{ id: string; text: string; index: number; uuid: string | null }[]>([])
+  const userMsgListRef = useRef<LoadedUserRow[]>([])
 
   // Lift the full user-message list {id, text} to the parent for the
   // pinned-header dropdown. Dedup by length + ids so we only re-emit when the
@@ -1200,12 +1202,13 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       return {
         id: it.id,
         text: extractUserText(it.msg) ?? '',
+        ts: it.receivedAt,
         index: idx,
         uuid: typeof uuid === 'string' ? uuid : null,
       }
     })
     const prev = userMsgListRef.current
-    if (prev.length === msgs.length && prev.every((p, i) => p.id === msgs[i].id && p.text === msgs[i].text && p.index === msgs[i].index && p.uuid === msgs[i].uuid)) {
+    if (prev.length === msgs.length && prev.every((p, i) => p.id === msgs[i].id && p.text === msgs[i].text && p.ts === msgs[i].ts && p.index === msgs[i].index && p.uuid === msgs[i].uuid)) {
       return
     }
     userMsgListRef.current = msgs
@@ -1390,6 +1393,12 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     navCursorRef.current = target
     seekToIndex(target, 'start')
   }, [seekToIndex])
+
+  /** The minimap hands back a marker's row; only loaded rows carry a
+   *  navigable index (outline-only rows page in through Chat's context). */
+  const handleMinimapNavigate = useCallback((row: PinnedMessageRow) => {
+    if (row.index != null) navigateToIndex(row.index)
+  }, [navigateToIndex])
 
   const navigate = useCallback((dir: 'prev' | 'next', kind: 'user' | 'turn' = 'user') => {
     // 'user' walks human user messages (Alt+↑/↓); 'turn' walks each turn's
@@ -1947,6 +1956,17 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
           </div>
         )}
       </div>
+      {/* Main transcript only: subagent/workflow/static previews and a
+          clearing transcript draw no rail. The component itself reads the
+          Chat-owned outline context and renders nothing when absent. */}
+      {!subagent && !isStatic && parentToolUseIdFilter == null && !clearing && (
+        <TurnMinimap
+          scroller={restoreScroller}
+          firstItemIndex={firstItemIndex}
+          bottomInset={bottomStackHeight}
+          onNavigate={handleMinimapNavigate}
+        />
+      )}
       <div className="chat-bottom-stack" ref={bottomStackRef}>
         <div className="chat-bottom-overlay">
           {bottomOverlay}

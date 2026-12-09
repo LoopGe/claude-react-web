@@ -77,3 +77,31 @@ describe('mergeOutlineRows', () => {
     expect(rows[0].loaded).toBe(true)
   })
 })
+
+describe('outline row timestamps', () => {
+  it('prefers the outline entry timestamp over the loaded row', () => {
+    const rows = mergeOutlineRows(outline([{ ...e(0, 'u0', 'q1'), ts: 111 }]), [
+      { ...loaded(1, 'item-1', 'u0', 'q1'), ts: 222 },
+    ])
+    expect(rows[0].ts).toBe(111)
+  })
+
+  it('falls back to the loaded row when the outline has no timestamp', () => {
+    const rows = mergeOutlineRows(outline([e(0, 'u0', 'q1')]), [
+      { ...loaded(1, 'item-1', 'u0', 'q1'), ts: 222 },
+    ])
+    expect(rows[0].ts).toBe(222)
+  })
+
+  it('uses the loaded row timestamp in degraded mode', () => {
+    const rows = mergeOutlineRows(null, [{ ...loaded(0, 'item-0', 'u0', 'q1'), ts: 333 }])
+    expect(rows[0].ts).toBe(333)
+  })
+
+  it('carries the loaded timestamp onto a uuid-less match when the outline has none', () => {
+    const rows = mergeOutlineRows(outline([e(0, null, 'q1')]), [
+      { ...loaded(1, 'item-1', null, 'q1'), ts: 444 },
+    ])
+    expect(rows[0].ts).toBe(444)
+  })
+})
