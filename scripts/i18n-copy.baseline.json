@@ -1,11 +1,8 @@
 {
-  "total": 115,
+  "total": 102,
   "files": {
     "app-plugins/plugin-api.ts": 1,
-    "app-plugins/PluginCommandResultHost.tsx": 6,
-    "app-plugins/PluginPanelHost.tsx": 4,
     "app-plugins/PluginStatusIndicator.tsx": 1,
-    "app-plugins/PluginSurfaceBoundary.tsx": 3,
     "app-plugins/StatGridWidget.tsx": 1,
     "app-plugins/usePluginCommands.ts": 2,
     "app/terminal-shortcut.ts": 1,

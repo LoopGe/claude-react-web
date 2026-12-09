@@ -8,6 +8,7 @@
 // callers.
 
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { useT, type TFunction } from '../i18n/useT'
 
 interface Props {
   pluginId: string
@@ -21,7 +22,11 @@ interface State {
   error: Error | null
 }
 
-export class PluginSurfaceBoundary extends Component<Props, State> {
+interface BoundaryProps extends Props {
+  t: TFunction<'pluginCenter'>
+}
+
+class PluginSurfaceBoundaryImpl extends Component<BoundaryProps, State> {
   state: State = { error: null }
 
   static getDerivedStateFromError(error: Error): State {
@@ -37,13 +42,25 @@ export class PluginSurfaceBoundary extends Component<Props, State> {
     if (this.state.error) {
       return (
         <div className="plugin-surface-error" role="alert" data-plugin-id={this.props.pluginId}>
-          <span>Plugin “{this.props.pluginId}” UI crashed: {this.state.error.message}</span>
+          <span>
+            {this.props.t('runtime.crashed', {
+              pluginId: this.props.pluginId,
+              message: this.state.error.message,
+            })}
+          </span>
           <button className="btn" onClick={() => this.setState({ error: null })}>
-            Retry
+            {this.props.t('action.retry')}
           </button>
         </div>
       )
     }
     return this.props.children
   }
+}
+
+/** Class boundaries cannot call hooks; the functional shell binds the locale
+ *  and forwards it to the implementation. */
+export function PluginSurfaceBoundary(props: Props) {
+  const t = useT('pluginCenter')
+  return <PluginSurfaceBoundaryImpl {...props} t={t} />
 }

@@ -22,6 +22,7 @@ import { Markdown } from '../components/Markdown'
 import { ENTER_TRANSITION, EXIT_TRANSITION, useMotionTransition, usePopoverMotion } from '../utils/transitions'
 import type { PluginCommandResult, PluginResultContent } from '../../shared/app-plugins/command-result.js'
 import { clamp } from '../utils/clamp'
+import { useT } from '../i18n/useT'
 
 export function PluginCommandResultHost() {
   const results = useSyncExternalStore(commandResults.subscribe, commandResults.snapshot, commandResults.snapshot)
@@ -44,6 +45,7 @@ const ResultCard = memo(function ResultCard({ entry, execute }: { entry: ActiveR
 
 function PluginPopover({ entry, execute }: { entry: ActiveResult; execute: (opts: never) => void }) {
   const result = entry.result as Extract<PluginCommandResult, { type: 'popover' }>
+  const t = useT('pluginCenter')
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
   const [degraded, setDegraded] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -109,7 +111,7 @@ function PluginPopover({ entry, execute }: { entry: ActiveResult; execute: (opts
       animate={popover.animate}
       exit={popover.exit}
       role="dialog"
-      aria-label={result.title ?? 'Plugin result'}
+      aria-label={result.title ?? t('runtime.resultAria')}
     >
       {result.title && <div className="plugin-popover-title">{result.title}</div>}
       <div className="plugin-popover-body">{renderContent(result.content)}</div>
@@ -129,11 +131,11 @@ function PluginPopover({ entry, execute }: { entry: ActiveResult; execute: (opts
               }
             }}
           >
-            Retry
+            {t('action.retry')}
           </button>
         )}
         {dismissible && (
-          <button className="btn plugin-popover-close" onClick={dismiss} aria-label="Close">Close</button>
+          <button className="btn plugin-popover-close" onClick={dismiss} aria-label={t('action.close')}>{t('action.close')}</button>
         )}
       </div>
       </motion.div>
@@ -143,6 +145,7 @@ function PluginPopover({ entry, execute }: { entry: ActiveResult; execute: (opts
 
 function PluginDialog({ entry, execute }: { entry: ActiveResult; execute: (opts: never) => void }) {
   const result = entry.result as Extract<PluginCommandResult, { type: 'dialog' }>
+  const t = useT('pluginCenter')
   const enterT = useMotionTransition(ENTER_TRANSITION)
   const exitT = useMotionTransition(EXIT_TRANSITION)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -186,7 +189,7 @@ function PluginDialog({ entry, execute }: { entry: ActiveResult; execute: (opts:
         className="plugin-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={result.title ?? 'Plugin dialog'}
+        aria-label={result.title ?? t('runtime.dialogAria')}
         initial={{ opacity: 0, scale: 0.98, transition: enterT }}
         animate={{ opacity: 1, scale: 1, transition: enterT }}
         exit={{ opacity: 0, scale: 0.98, transition: exitT }}
@@ -204,7 +207,7 @@ function PluginDialog({ entry, execute }: { entry: ActiveResult; execute: (opts:
               {a.label}
             </button>
           ))}
-          {(result.actions ?? []).length === 0 && <button className="btn" disabled={!isPresent} onClick={dismiss}>Close</button>}
+          {(result.actions ?? []).length === 0 && <button className="btn" disabled={!isPresent} onClick={dismiss}>{t('action.close')}</button>}
         </div>
       </motion.div>
       </div>

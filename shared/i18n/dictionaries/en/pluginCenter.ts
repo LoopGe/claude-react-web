@@ -221,6 +221,13 @@ export const en = {
   'appMp.update': 'Update',
   'appMp.installAria': 'Install {name}',
   'appMp.install': 'Install',
+
+  // Runtime plugin surfaces (panel hosts, command results, error boundary).
+  'runtime.missingPanel':
+    'Plugin {pluginId} declares panel {panelId}, but its client bundle did not register a surface.',
+  'runtime.crashed': 'Plugin “{pluginId}” UI crashed: {message}',
+  'runtime.resultAria': 'Plugin result',
+  'runtime.dialogAria': 'Plugin dialog',
 } as const
 
 export type PluginCenterKey = keyof typeof en

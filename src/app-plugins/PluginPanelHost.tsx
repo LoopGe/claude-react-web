@@ -8,6 +8,7 @@ import {
   type PluginPanelContext,
   type PluginPanelServices,
 } from './panel-registry'
+import { useT } from '../i18n/useT'
 
 interface Props {
   pluginId: string
@@ -24,6 +25,7 @@ interface Props {
  *  e.g. a failed download or a version that declares the panel but not the
  *  matching client module. */
 export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose, services }: Props) {
+  const t = useT('pluginCenter')
   const mount = usePluginPanelMount(pluginId, panelId)
   const hostRef = useRef<HTMLDivElement>(null)
   // Parent render closures change on nearly every Chat update. Keep the latest
@@ -75,12 +77,9 @@ export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose, se
   if (!mount) {
     return (
       <div className="git-panel plugin-panel-missing" role="alert">
-        <p>
-          Plugin <strong>{pluginId}</strong> declares panel <code>{panelId}</code>, but its client bundle did not
-          register a surface.
-        </p>
+        <p>{t('runtime.missingPanel', { pluginId, panelId })}</p>
         <button type="button" className="btn" onClick={onClose}>
-          Close
+          {t('action.close')}
         </button>
       </div>
     )

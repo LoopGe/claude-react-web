@@ -212,4 +212,10 @@ export const zh = {
   'appMp.update': '更新',
   'appMp.installAria': '安装 {name}',
   'appMp.install': '安装',
+
+  // 运行时插件界面（面板宿主、命令结果、错误边界）。
+  'runtime.missingPanel': '插件 {pluginId} 声明了面板 {panelId}，但其客户端 bundle 没有注册对应界面。',
+  'runtime.crashed': '插件“{pluginId}”界面崩溃：{message}',
+  'runtime.resultAria': '插件结果',
+  'runtime.dialogAria': '插件对话框',
 } satisfies Record<PluginCenterKey, string>
