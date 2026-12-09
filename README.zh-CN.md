@@ -17,8 +17,8 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="#功能">功能</a> ·
   <a href="#界面截图">界面截图</a> ·
+  <a href="#常见问题">常见问题</a> ·
   <a href="#命令行参考">命令行</a> ·
-  <a href="#架构">架构</a> ·
   <a href="#参与贡献">参与贡献</a> ·
   <a href="./CHANGELOG.md">更新日志</a>
 </p>
@@ -36,40 +36,41 @@
 
 <!-- 维护提示：本文件与 README.md 一一对应，改动请同步两份。 -->
 
-Anthropic API 的本地浏览器界面。以单个 `npx` 可执行文件分发，同时提供 API 与构建好的 React 客户端 —— 把完整的 Claude Code 体验搬进真正的浏览器。
+claude-react-web 是 Anthropic API 的本地浏览器界面。一条 `npx` 命令启动一个服务，同时提供 API 和 React 客户端，让你在浏览器标签页里使用 Claude Code 式的 Agent。
 
-每个聊天会话在服务端各自运行一个进程内 Agent 循环，因此多轮对话、运行中打断、切换模型、切换权限模式，都在驱动一个真实的 Agent —— 没有 CLI 子进程，也不需要额外安装二进制。
+每个会话在服务进程内运行自己的 Agent 循环。工具调用、子代理、打断、切换模型和权限都在进程内完成，没有 CLI 子进程，也不需要额外安装二进制。
 
 ## 为什么选 claude-react-web？
 
-- **会话不再随终端消失。** 对话持久化保存、重启后可从磁盘恢复；最多三栏并排，随时回到任意一个。
-- **不是聊天套壳。** 它驱动的是真实 Agent 循环 —— 工具调用、子代理、后台任务、Plan 模式、MCP、Hooks，而不是重造一个聊天机器人。少数 CLI 能力目前有意未在界面中开放，见[手册附录](./docs/manual.zh-CN.md#附录界面尚未开启的能力)。
-- **安全动作看得见。** 默认模式下每次工具调用都是可审阅的对话框：允许一次 / 本会话允许 / 拒绝并说明理由。Plan 模式、文件回退与会话级授权，共同提供了终端给不了的后悔药。
-- **完全跑在你自己机器上。** 单进程、单端口，无需注册账号，无遥测。凭证只留在本地配置文件里。
-- **手机上也能接着用。** 绑定局域网后扫码，即可在另一台设备上接管同一个会话。
-
-## 环境要求
-
-- **Node.js ≥ 20**
-- 一份 **Anthropic API key**（`authToken`，以及可选的 `baseUrl`）。见[快速开始](#快速开始)。仅支持 API key 认证 —— 没有订阅/OAuth 登录。
+- **会话不随终端消失。** 对话保存在磁盘上，重启后可以恢复。默认三栏并排（最多五栏），随时回到任意会话。
+- **真正的 Agent，不是聊天套壳。** 工具调用、子代理、后台任务、Plan 模式、MCP、Hooks、技能都在。少数尚未在界面开放的 CLI 能力列在[手册附录](./docs/manual.zh-CN.md#附录界面尚未开启的能力)。
+- **每个动作执行前都看得见。** 默认模式下每次工具调用都会弹出对话框：允许一次、本会话允许，或拒绝并说明理由。Plan 审阅和按轮次的文件回退提供了反悔的余地。
+- **一切留在你的机器上。** 单进程、单端口，无需账号，无遥测。API key 只存在本地配置文件里。
+- **手机上接着用。** 绑定局域网后扫码，即可在另一台设备上继续同一个会话。
 
 ## 快速开始
+
+需要 **Node.js 20+** 和一份 **Anthropic API key**（或兼容 Anthropic 协议的网关 key）。
+
+```bash
+npx claude-react-web
+```
+
+服务会在 `http://127.0.0.1:3456` 启动并打开浏览器。首次启动会出现设置向导，填写 API key 和可选的 Base URL，再依次配置模型、导入 MCP、开启通知。
+
+<details>
+<summary>其他安装方式</summary>
+
+**全局安装**
 
 ```bash
 npm i -g claude-react-web
 claude-react-web
 ```
 
-或者免安装直接运行：
+**桌面应用。** 每个 [GitHub Release](https://github.com/LoopGe/claude-react-web/releases) 都附带 macOS（`.dmg`）、Windows（`.exe`）和 Linux（`.AppImage`）安装包。macOS 版本未签名，首次打开时 Gatekeeper 会要求确认。
 
-```bash
-npx claude-react-web
-```
-
-两种方式都会在 `http://127.0.0.1:3456` 启动服务并打开浏览器。
-
-<details>
-<summary>改用源码运行</summary>
+**源码运行**
 
 ```bash
 git clone https://github.com/LoopGe/claude-react-web.git
@@ -81,7 +82,7 @@ npm run start
 
 </details>
 
-首次运行会生成一份初始 `~/.claude-react-web/config.json`。发送消息前请先在其中填入凭证 —— 服务端的每次 Anthropic API 请求都会使用它们：
+也可以跳过向导，自己写入凭证。凭证位于 `~/.claude-react-web/config.json`：
 
 ```json
 {
@@ -90,51 +91,55 @@ npm run start
 }
 ```
 
-`authToken` 以 Bearer token 形式发送，因此官方 API 和 Anthropic 兼容代理都能用（把 `baseUrl` 指向中转即可）。也可以在应用内的设置面板里填写。完整字段见 [CONFIG.md](./CONFIG.md)。
+`authToken` 以 Bearer token 形式发送，因此官方 API 和 Anthropic 兼容代理都能用（把 `baseUrl` 指向中转即可）。全部字段见 [CONFIG.md](./CONFIG.md)，[`config.example.json`](./config.example.json) 可作为起点模板。
 
 ## 功能
 
 ### 对话与会话
 
-- **最多三栏并排**，可按分组自由排序，刷新后依然保持
-- 每个标签页一条**多路复用 WebSocket** 承载全部实时数据，并给出细粒度状态（思考 / 输出 / 工具调用）
-- **粘贴或拖入图片**，以多模态内容内联发送
-- 消息**全文搜索**、一键 **AI 摘要**、以及下一句提示词预测
-- **命令面板**（`Cmd/Ctrl+K`）可模糊搜索会话与操作，另有一整套全局快捷键
+- 默认三栏并排（可配置到五栏），按可拖动排序的分组组织
+- 每个标签页一条多路复用 WebSocket 实时推送，显示思考、输出、工具调用等状态
+- **运行中插话：** Agent 工作时发出的消息会注入正在进行的这一轮
+- 粘贴或拖入图片，文件以附件标签发送（每条消息最多 20 个）
+- 消息全文搜索、可跳回任意历史提问的问题大纲、AI 摘要、下一句提示词预测
+- 定时发送、输入框快捷短语、`@文件` 引用、斜杠命令自动发现
+- 命令面板（`Cmd/Ctrl+K`）和一整套[快捷键](./docs/manual.zh-CN.md#11-快捷键)
 
 ### Agent 与后台任务
 
-- 派发子代理并实时观察 —— 聚合胶囊可展开为每个代理的进度、当前工具与耗时
-- 用 `Ctrl+B` 把进行中的任务**转入后台**，并实时跟踪整个任务列表
-- 在多个面板之间切换时，会话照常在后台推进
+- 实时观察子代理：聚合胶囊可展开为每个代理的进度、当前工具和耗时
+- 用 `Ctrl+B` 把运行中的任务转入后台，并实时跟踪任务列表
+- 每个会话内置终端
+- 切换面板时会话照常推进
 
 ### 权限与安全
 
-- 默认权限模式下每次工具调用都需授权：**允许一次**、**本会话允许**，或**拒绝并附上理由** —— 模型会重新规划，而不是中断整轮
-- **Plan 模式**支持审阅后接管，`Shift+Tab` 可在各权限模式间循环切换（想要更少打断时可用 auto-accept / bypass）
-- 随时**打断**正在运行的一轮；对话中途切换模型或权限模式
-- 在支持的模型上启用自适应扩展思考与 Effort 控制
+- 默认模式下工具调用需要授权。拒绝时附带的理由会回传给模型，模型会重新规划而不是中断
+- Plan 模式支持审阅后接管；`Shift+Tab` 循环切换权限模式（auto-accept、bypass）
+- 随时打断任意一轮；对话中途切换模型、权限模式、扩展思考或 Effort
+- **按轮次的文件变更：** 每轮都有变更文件卡片和 diff，可回退到任意消息，回退前先给出 dry-run 预览
 
 ### Git 与工作区
 
-- 每个面板标题栏常驻分支与 dirty / ahead / behind 指示，另有完整面板展示状态、diff、分支与 stash
-- 无需离开应用即可 stage、unstage、discard、commit、stash、checkout，以及中止 merge / rebase
-- **AI 生成提交信息**，依据真实的 diff 撰写
-- **回退被跟踪的文件**到对话中任意节点 —— 动手前先给出 dry-run 预览
+- 每个面板标题栏显示分支和 dirty / ahead / behind 状态，另有完整面板展示状态、diff、分支和 stash
+- 不离开应用即可 stage、unstage、discard、commit、stash、checkout，以及中止 merge / rebase
+- 依据真实 diff 由 AI 撰写提交信息
+- 可选的**会话级 git worktree**，让并行的 Agent 互不干扰彼此的文件
 
 ### 可扩展性
 
-- **MCP** —— 全局服务器、按会话动态添加、运行时重连 / 启停，以及内联完成 OAuth 授权
-- **App Plugins（Mods）** —— 从市场或本地目录安装，为应用外壳添加菜单、命令、设置与面板
-- **Claude 插件、技能、Hooks、自定义 Agent**，均按会话管理
-- 输入框快捷短语与斜杠命令自动发现
+- **MCP：** 全局与会话级服务器、运行时重连和启停、内联完成 OAuth
+- **技能：** 从 skills.sh 或 GitHub 搜索安装，并检查更新
+- Claude 插件、Hooks、自定义 Agent，均按会话管理
+- **App Plugins（Mods）：** 从市场或本地目录安装，为应用添加菜单、命令、设置和面板
 
-### 运维与访问
+### 访问与运维
 
-- 深色 / 浅色 / 跟随系统主题，并支持多套皮肤
-- **局域网访问** —— 扫码即可在手机上使用同一实例，由访问令牌保护
-- 按会话统计**费用、Token 与上下文用量**，另有实时性能面板与结构化日志
-- `doctor` 检查本地环境，`update` 检测新版本
+- 局域网扫码访问，由访问令牌保护
+- 可选的开机自启（`claude-react-web daemon install`），在后台托管运行服务
+- 按会话统计费用、Token 和上下文用量，另有性能面板和结构化日志
+- 深色、浅色、跟随系统主题，支持多套皮肤
+- `doctor` 检查环境，`update` 检查升级
 
 ## 界面截图
 
@@ -149,73 +154,65 @@ npm run start
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/manual/ch8-app-plugins.png" alt="App Plugins 市场" width="100%"><br><b>App Plugins（Mods）</b><br><sub>市场安装或本地目录安装 —— <a href="./docs/manual.zh-CN.md#8-扩展mcp插件agent技能hooks">手册 §8</a></sub></td>
-    <td width="50%"><img src="docs/screenshots/manual/ch9-usage.png" alt="会话用量与费用" width="100%"><br><b>会话用量与费用</b><br><sub>Token、缓存、花费与套餐限额 —— <a href="./docs/manual.zh-CN.md#9-设置">手册 §9</a></sub></td>
+    <td width="50%"><img src="docs/screenshots/manual/ch9-usage.png" alt="会话用量与费用" width="100%"><br><b>会话用量与费用</b><br><sub>每个会话的 Token、缓存与花费 —— <a href="./docs/manual.zh-CN.md#9-设置">手册 §9</a></sub></td>
   </tr>
 </table>
 
-📖 **[用户手册](./docs/manual.zh-CN.md)** —— 逐屏导览，配有截图（[English](./docs/manual.en.md)）。
+📖 **[用户手册](./docs/manual.zh-CN.md)** 逐屏介绍每个界面，配有截图（[English](./docs/manual.en.md)）。
+
+## 常见问题
+
+**能用 Claude Pro / Max 订阅登录吗？**
+
+不能。只支持 API key 认证，没有 OAuth 或订阅登录。
+
+**能接第三方或自建网关吗？**
+
+可以，只要网关兼容 Anthropic Messages API。把 `baseUrl` 设为网关地址，`authToken` 会以 Bearer token 发送。
+
+**需要先安装 Claude Code 吗？**
+
+不需要，Agent 循环是内置的。已有的 Claude Code 会话记录仍可读取，首次 resume 或 fork 时会转换为本应用自己的日志格式，原文件不会被改动。
+
+**数据存在哪里？**
+
+在 `~/.claude-react-web/` 下：`config.json`、`sessions.json`，以及每个会话一份事件日志。用 `--state-dir` 可以换位置。
+
+**3456 端口被占用了。**
+
+用 `-p <port>` 启动，或设置 `CRW_PORT`。
+
+**遇到其他问题。**
+
+先运行 `claude-react-web doctor`，再查看手册的[常见问题与排错](./docs/manual.zh-CN.md#12-常见问题与排错)一章。
+
+## 安全与隐私
+
+- 服务默认绑定 `127.0.0.1`。绑定到其他地址（例如 `--host 0.0.0.0`）时必须有 Web 访问令牌，未传 `--token` 会自动生成。启动横幅会打印带令牌的 URL 和二维码。
+- 请求必须通过回环地址、局域网网卡 IP 或绑定的主机名访问服务。想用 mDNS `.local` 名称访问，请用 `--host <该主机名>` 绑定。隧道或反向代理需要把 `Host` 改写为 `127.0.0.1:<port>`，并去掉 `Origin` 或改写为 `http://127.0.0.1:<port>`。
+- `authToken` 从本地配置文件读取，只发往你配置的 `baseUrl`。除 Agent 对话外，服务端还会用它做会话摘要、AI 提交信息、压缩摘要、自动分类、App Plugin 的 `ai.request` 代理，以及设置中的连接测试。
+- 应用不收集遥测。它会在启动时和每 12 小时访问 npm registry 检查更新；把 `updateCheckIntervalMs` 设为 `0` 可停止定期检查。
 
 ## 命令行参考
 
-| 参数                           | 说明                                                                                                                                          |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-p, --port <port>`            | 服务端口（默认 `3456`）                                                                                                                       |
-| `--host <host>`                | 绑定地址（默认 `127.0.0.1`）。设为 `0.0.0.0` 可开放局域网访问，此时**必须**有访问令牌；未指定 `--token` 会自动生成                            |
-| `--token <token>`              | Web 访问令牌。访问者首次通过 `/?token=<token>` 提供后即写入 Cookie。也可在 `config.json` 中用 `accessToken` 固定一个稳定值                    |
-| `-o, --open` / `--no-open`     | 启动时是否打开浏览器（默认打开）                                                                                                              |
-| `--cwd <path>`                 | 向新会话通告的默认工作目录（仅提示性质）                                                                                                      |
-| `--model <name>`               | 向新会话通告的默认模型（仅提示性质）                                                                                                          |
-| `--state-dir <path>`           | 存放会话元数据与 `config.json` 的目录（默认 `~/.claude-react-web`）                                                                           |
-| `--dev` / `--no-dev`           | 注册仅供开发使用的 `appdebug` 内省工具（日志、指标、会话内部状态）。默认：从 TypeScript 源码运行时开启，`dist/cli.mjs` 下关闭                 |
-| `--disable-app-plugins`        | 整体关闭 App Plugins（Mods）子系统                                                                                                            |
-| `--safe-mode`                  | 以安全模式加载 App Plugins —— 仅静态界面贡献，不启动后台子进程                                                                                |
-| `-V, --version` / `-h, --help` | 打印版本 / 帮助                                                                                                                               |
+| 参数                           | 说明                                                                                                           |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `-p, --port <port>`            | 服务端口（默认 `3456`，或 `$CRW_PORT`）                                                                        |
+| `--host <host>`                | 绑定地址（默认 `127.0.0.1`）。非回环地址必须有访问令牌，见[安全与隐私](#安全与隐私)                            |
+| `--token <token>`              | Web 访问令牌。访问者首次通过 `/?token=<token>` 提供后写入 Cookie。也可在 `config.json` 中用 `accessToken` 固定 |
+| `-o, --open` / `--no-open`     | 启动时是否打开浏览器（默认打开）                                                                               |
+| `--cwd <path>`                 | 新会话的默认工作目录（同时预填新建会话表单）                                                                   |
+| `--model <name>`               | 向新会话通告的默认模型（仅提示性质）                                                                           |
+| `--state-dir <path>`           | 存放会话元数据与 `config.json` 的目录（默认 `~/.claude-react-web`）                                            |
+| `--config <path>`              | 指定 `config.json` 的路径，例如在多个 worktree 间共用一份配置                                                  |
+| `--dev` / `--no-dev`           | 注册仅供开发的 `appdebug` 工具。默认：从 TypeScript 源码运行时开启，`dist/cli.mjs` 下关闭                      |
+| `--disable-app-plugins`        | 关闭 App Plugins（Mods）子系统                                                                                 |
+| `--safe-mode`                  | 加载 App Plugins 但不启动后台子进程（仅静态界面贡献）                                                          |
+| `-V, --version` / `-h, --help` | 打印版本 / 帮助                                                                                                |
 
-<details>
-<summary>完整 <code>--help</code> 输出</summary>
+### 子命令
 
-```
-claude-react-web — local interactive chat for the Anthropic API (native provider)
-
-Usage:
-  claude-react-web [options]
-
-Options:
-  -p, --port <port>    Server port (default: 3456)
-      --host <host>    Bind host (default: 127.0.0.1). Use 0.0.0.0 to allow
-                       LAN access (e.g. from a phone) — this REQUIRES a web
-                       access token (auto-generated if --token is omitted).
-      --token <token>  Shared web access token required to use the UI. When
-                       set, every visitor must supply it via /?token=<token>
-                       once (a cookie is then set). Auto-generated when the
-                       host is non-loopback and no token is configured. Pin
-                       a stable value here or as "accessToken" in config.json.
-  -o, --open           Open browser on start (default)
-      --no-open        Do not open a browser window
-      --cwd <path>     Default cwd advertised to new sessions (informational)
-      --model <name>   Default model advertised to new sessions (informational)
-      --state-dir <p>  Where to keep session metadata and config.json
-                       (default: ~/.claude-react-web)
-      --dev            Register the dev-only `appdebug` introspection tools
-                       (logs, metrics, session internals). Default: auto —
-                       on when the server runs from TypeScript source
-                       (npm run dev / dev:server), off for dist/cli.mjs.
-      --no-dev         Force the dev tools off even when running from source.
-      --disable-app-plugins
-                       Disable the App Plugins (Mods) subsystem entirely.
-      --safe-mode      Load App Plugins without activating their background
-                       subprocesses — static UI contributions only.
-  -V, --version        Print version and exit
-  -h, --help           Show this help and exit
-```
-
-</details>
-
-绑定到非回环地址时，服务端会打印带令牌的 URL（以及可扫描的二维码），方便你用同一局域网内的手机直接打开已认证的界面。
-
-### 终端子命令
-
-不带子命令运行即启动 Web 服务。带子命令则可在无界面环境下脚本化管理与界面同一份持久化配置（`--json` 输出结构化结果，`--yes` 确认破坏性操作，`--state-dir <path>` 指定非默认状态目录）：
+不带子命令即启动 Web 服务。子命令管理的是界面编辑的同一份持久化配置，因此可以在无界面环境和脚本中使用。通用参数：`--json` 输出结构化结果，`--yes` 确认破坏性操作，`--state-dir <path>` 指定非默认状态目录。
 
 ```
 claude-react-web mcp list | add <name> | update <name> | remove <name> | enable <name> | disable <name> | test <name>
@@ -224,202 +221,63 @@ claude-react-web app-plugin marketplace add <url> | list | remove <id>
 claude-react-web app-plugin list | install <marketplaceId>:<pluginName> | uninstall <id>
 claude-react-web config get [key] | set <key> <value>
 claude-react-web sessions list | delete <id>
+claude-react-web daemon install | uninstall | status | start | stop
 claude-react-web doctor
 claude-react-web update
 ```
 
-`claude-react-web doctor` 执行本地环境检查，异常时以非零码退出；`claude-react-web update` 检查 npm 上是否有新版本。`claude-react-web <command> --help` 打印该命令的完整参数。
-
-### 环境变量
-
-Anthropic 凭证放在 `config.json`（`authToken` / `baseUrl`）而非环境变量中 —— native provider 每次请求时读取它们。下面这些变量用于调节服务端自身，全部可选：
-
-| 变量                        | 作用                                                                                                     | 默认值               |
-| --------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------- |
-| `CLAUDE_CONFIG_DIR`         | 迁移应用读取的 Claude 配置目录：历史会话记录、`settings.json`（可选 hooks 桥）与用户级技能 | `~/.claude`          |
-| `LOG_LEVEL`                 | 日志级别（`error` / `warn` / `info` / `debug` / `trace`）                                                | `info`               |
-| `LOG_SCOPES`                | 按作用域过滤日志，逗号分隔（`*` 匹配全部）                                                               | 全部作用域           |
-| `DEBUG_SESSION`             | 设为 `1` 等价于 `LOG_LEVEL=debug`（向后兼容别名）                                                        | —                    |
-| `EVENT_LOOP_PROBE`          | 设为 `0` 关闭事件循环阻塞探针                                                                            | 开启                 |
-| `EVENT_LOOP_PROBE_MS`       | 事件循环探针采样间隔（毫秒）                                                                             | `5000`               |
-| `EVENT_LOOP_PROBE_QUIET_MS` | 超过该阻塞时长（毫秒）的采样窗口才会被上报                                                               | `100`                |
-| `METRICS`                   | 设为 `0` 关闭指标采集（`GET /api/metrics` 返回空快照）                                                   | 开启                 |
-
-请求凭证始终是配置的 `authToken`（Bearer 流程）。只有在 `~/.claude/settings.json` 的 `env` 块里发现的 `ANTHROPIC_API_KEY` 会作为设置页预填提供 —— 不读取进程环境变量，任何 env key 都不会用于认证对话轮。
-
-设置 `CLAUDE_CONFIG_DIR` 会一致地迁移应用读取的配置状态：历史会话记录、`settings.json`、用户级技能与全局配置（存在 `.config.json` 时用它，否则用 `.claude.json`）都从它解析。请在**服务端进程**上设置它 —— 会话级的 `env.CLAUDE_CONFIG_DIR` 会被拒绝，否则单个会话就会与所有读方脱节。项目级技能始终留在项目内（`<cwd>/.claude/skills`）。
-
-### 配置文件
-
-大多数服务端默认值（模型列表、摘要模型、提交信息模型、上传上限、历史条数上限、最大分组面板数等）都通过 `~/.claude-react-web/config.json` 配置。完整字段说明见 [CONFIG.md](./CONFIG.md)，也可以直接复制 [`config.example.json`](./config.example.json) 起步：
-
-```bash
-mkdir -p ~/.claude-react-web
-cp config.example.json ~/.claude-react-web/config.json
-```
-
-## 架构
-
-服务端**每个标签页对应一个存活的 provider 会话**。`native` provider 以进程内 Agent 循环对接 Anthropic Messages API；后台 pump 将其抽干，并通过每个标签页单独的多路复用连接，把每条消息扇出给所有 WebSocket 订阅者。
-
-```mermaid
-flowchart LR
-  Browser["浏览器 UI<br/>React 19"]
-  Server["Hono 服务 :3456<br/>会话池 · pump · 各类 broker"]
-  Native["native provider<br/>进程内 Agent 循环"]
-  API["Anthropic Messages API"]
-  Disk[("会话日志<br/>~/.claude-react-web/native-sessions")]
-
-  Browser <-->|"WebSocket + REST /api"| Server
-  Server -->|"每个标签页一个会话"| Native
-  Native --> API
-  Native --> Disk
-  Server -.->|"history-reader · resume / fork"| Disk
-```
-
-元数据持久化在 `~/.claude-react-web/sessions.json`，因此会话可跨越重启；provider 在状态目录下为每个会话追加自己的中性事件日志，并从该日志恢复。旧的 Claude CLI 会话记录仍可读，并在首次 resume/fork 时转换为 native 日志（源文件永不覆盖）。
+`claude-react-web <command> --help` 打印各命令的参数。
 
 <details>
-<summary>详细架构图与源码结构</summary>
+<summary>环境变量</summary>
 
-```mermaid
-graph TB
-  Browser["Browser UI<br/>React 19 · components · hooks · session-store"]
-  Browser <-->|"WebSocket (multiplexed) + REST /api"| Routers
+Anthropic 凭证只从 `config.json` 读取，从不读环境变量。下面的变量用于调节服务端，全部可选。
 
-  subgraph Server["Hono Server · port 3456"]
-    direction TB
-    Gate["Auth gate (web token / LAN) · CORS · body-limit"]
-    Routers["REST routers /api/* + WebSocket hub"]
-    Gate --> Routers
-  end
+| 变量                        | 作用                                                                                 | 默认值      |
+| --------------------------- | ------------------------------------------------------------------------------------ | ----------- |
+| `CRW_PORT`                  | 未传 `--port` 时的服务端口                                                           | `3456`      |
+| `CLAUDE_CONFIG_DIR`         | 应用读取的 Claude 配置目录：旧会话记录、`settings.json`（可选 hooks 桥）与用户级技能 | `~/.claude` |
+| `LOG_LEVEL`                 | 日志级别（`error` / `warn` / `info` / `debug` / `trace`）                            | `info`      |
+| `LOG_SCOPES`                | 按作用域过滤日志，逗号分隔（`*` 匹配全部）                                           | 全部作用域  |
+| `DEBUG_SESSION`             | 设为 `1` 等价于 `LOG_LEVEL=debug`（向后兼容别名）                                    | —           |
+| `EVENT_LOOP_PROBE`          | 设为 `0` 关闭事件循环阻塞探针                                                        | 开启        |
+| `EVENT_LOOP_PROBE_MS`       | 事件循环探针采样间隔（毫秒）                                                         | `5000`      |
+| `EVENT_LOOP_PROBE_QUIET_MS` | 阻塞超过该时长（毫秒）的采样窗口才会上报                                             | `100`       |
+| `METRICS`                   | 设为 `0` 关闭指标采集（`GET /api/metrics` 返回空快照）                               | 开启        |
 
-  subgraph SM["Session Manager — one live session per tab"]
-    direction TB
-    Pool["Session pool"]
-    Pump["Session Pump → history ring (500) → fan-out + task state"]
-    Broker["Permission Broker (canUseTool)"]
-    Dialogs["Dialog / Elicitation brokers<br/>(refusal fallback · MCP OAuth)"]
-    Health["Health Monitor (stuck-session GC)"]
-    Pool --> Pump & Broker & Dialogs & Health
-  end
+`~/.claude/settings.json` 的 `env` 块中的 `ANTHROPIC_API_KEY` 只用作设置页预填，不会用于认证任何请求。
 
-  Reg["Provider Registry<br/>(pluggable AgentProvider)"]
-  Claude["native provider<br/>中性内核 + 宿主适配器"]
-  SDK["Anthropic Messages API<br/>对话轮 · 子代理 · 结构化运行"]
-  Anthro["Anthropic Messages API<br/>recap · commit-message · plugin ai-broker"]
-  Stores["Disk-backed stores<br/>sessions.json · config.json · MCP · marketplace→plugins · snippets · UI state · app-plugins"]
-  Plugins["App Plugins (Mods)<br/>marketplace · local installs · per-plugin Node service"]
-  Git["Git Layer — git.ts owns all execution"]
-  Disk[("native 会话日志<br/>中性 v3 事件 · 从磁盘恢复")]
-
-  Routers --> Pool
-  Pool --> Reg --> Claude --> SDK
-  Broker -.->|canUseTool| Claude
-  Dialogs -.->|onUserDialog / elicitation| Claude
-  Routers --> Anthro
-  Routers --> Stores
-  Routers --> Plugins
-  Pump --> Git
-  Claude --> Disk
-  Pump -.->|history-reader| Disk
-```
-
-```
-server/
-  cli.ts                # bin 入口 —— argv、启动横幅、二维码、打开浏览器
-  app.ts                # Hono 应用：鉴权门、CORS、体积上限、路由挂载、静态资源
-  routes/               # REST 路由：sessions, permissions, uploads, recap, config, health,
-                        # marketplace (mp), git-write, update, search, skills, hooks, dialog,
-                        # elicitation, reset, usage, ui-state
-  session-manager.ts    # 多会话池、provider 接线、WS 扇出、空闲回收
-  session-pump.ts       # 抽干每个 provider 流 → 历史环形缓冲 + 订阅者 + 任务状态
-  providers/            # AgentProvider 接口与注册表；native/ 是进程内 Agent 循环
-  permission-broker.ts  # 暂存 canUseTool 请求直到客户端裁决
-  elicitation-broker.ts # MCP OAuth 授权请求
-  user-dialog-broker.ts # 用户对话框（拒绝回退提示）
-  subagent-watcher.ts   # 跟踪后台 Agent 派发 → 生成 TaskRecordUi 种子
-  session-health.ts     # 卡死会话检测（轮次中途静默回收）
-  recap.ts              # AI 会话摘要，经由 anthropic-api.ts
-  commit-message.ts     # AI 提交信息，经由 anthropic-api.ts
-  compact-summary.ts    # 会话压缩摘要
-  history-reader.ts     # 读取 CLI 的会话记录；resume / fork 锚点
-  ws.ts                 # WebSocket 枢纽（单连接、多路复用通道）
-  git.ts                # 唯一持有全部 git 执行（runGit）；git-broadcast.ts 做变更防抖
-  git-routes.ts         # 只读 git 接口（status、diff、log）
-  fs-routes.ts          # 仅目录浏览，供工作目录选择器使用
-  mcp-config.ts         # 全局 MCP 服务器存储；mcp-routes.ts 暴露
-  mp-store.ts           # 自制 git 仓库市场 → 注入 Options.plugins
-  snippet-store.ts      # 输入框快捷短语（snippet-routes.ts）
-  ui-state-store.ts     # 会话分组与侧栏顺序（json-file-store.ts 支撑）
-  app-plugins/          # Mods：管理器、存储、每插件 Node 进程、市场、Host API
-  config.ts             # 从 config.json 集中读取默认值
-  persistence.ts        # ~/.claude-react-web/sessions.json 读写
-  auth.ts               # Web 访问令牌门（局域网）
-  exec.ts               # child_process 辅助；process-monitor.ts 监视子进程
-  update-checker.ts     # 应用内升级检测（update-routes.ts）
-  log.ts                # createLogger(scope) —— 所有诊断日志的唯一出口
-
-shared/                 # 服务端与客户端共享的类型与逻辑
-                        # ws-protocol, tasks, elicitation, user-dialog, rewind, reset, usage,
-                        # account-info, app-plugins, hooks, skills, mcp-types, permission-request,
-                        # search/, …
-
-src/
-  App.tsx               # 多面板聊天网格、侧栏、设置浮层、命令面板
-  components/           # Chat, Composer, MessageList, SessionList, GitPanel, TasksPanel,
-                        # CommandPalette, MarketplaceTab, McpInstaller, PluginCenterPage,
-                        # UsagePanel, RecapWindow, SubagentOverlay, …
-  hooks/                # useWsHub, useChatStream, usePastedImages, usePermissionChannel,
-                        # useGitStatus, useUpdateInfo, useUiState, useSessionRecap, useTaskInfo, …
-  session-store/        # 客户端消息存储（reducer + selectors，IDB 会话记录缓存）
-  search/               # 消息全文搜索（提取、匹配、高亮）
-  app-plugins/          # 插件界面贡献（菜单、命令、面板）
-```
-
-另一套独立的 **App Plugins（Mods）** 系统（`server/app-plugins/`、`shared/app-plugins/`、`src/app-plugins/`）让插件为应用外壳添加菜单、命令、设置与面板。每个插件的后台代码在各自的、受信任的 Node 子进程中通过 JSON-RPC/stdio 运行；插件可从市场仓库安装（官方目录位于 [`plugins/`](./plugins/)，作为独立的轻量 GitHub 仓库分发），也可从本地目录安装。
+`CLAUDE_CONFIG_DIR` 请设置在服务端进程上。会话级的 `env.CLAUDE_CONFIG_DIR` 会被拒绝，否则单个会话会与其他读方脱节。项目级技能始终位于 `<cwd>/.claude/skills`。
 
 </details>
 
-## 参与开发
+## 参与贡献
+
+欢迎提交 Issue 和 Pull Request。提 PR 前请跑一遍完整检查：
 
 ```bash
 npm install
-npm run dev         # tsx watch 服务端 (:3456) + vite (:5174，/api 已代理)
-npm run typecheck
-npm run lint
-npm test
+npm run dev      # 服务端 :3456（tsx watch）+ Vite :5174（已代理 /api）
+npm run verify   # typecheck + lint + agent-notes 检查 + 测试 + 构建
 ```
 
-| 脚本                | 作用                                                                   |
-| ------------------- | ---------------------------------------------------------------------- |
-| `npm run dev`       | 热重载服务端与 Vite 开发服务器并行                                     |
-| `npm run build`     | `vite build` → `dist/client` 与 esbuild → `dist/cli.mjs`，两者并行执行 |
-| `npm run typecheck` | 对浏览器与 Node 两套 tsconfig 分别 `tsc --noEmit`                      |
-| `npm run lint`      | ESLint（含 `react-hooks`）                                             |
-| `npm run format`    | Prettier 写入                                                          |
-| `npm test`          | Vitest（服务端单测 + 客户端 Hook 测试）                                |
-| `npm run verify`    | 依次执行 `typecheck` + `lint` + `verify:agent-notes` + `test` + `build` |
+| 脚本                | 作用                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------- |
+| `npm run dev`       | 热重载服务端与 Vite 开发服务器并行                                                      |
+| `npm run build`     | `vite build` → `dist/client` 与 esbuild → `dist/cli.mjs`                                |
+| `npm run typecheck` | 对应用、Node、桌面端、浏览器测试、类型测试和 packages 各套 tsconfig 执行 `tsc --noEmit` |
+| `npm run lint`      | ESLint（含 `react-hooks`）                                                              |
+| `npm test`          | Vitest：服务端测试跑在 Node，客户端测试跑在 happy-dom                                   |
+| `npm run desktop`   | 构建并启动 Electron 桌面应用                                                            |
+| `npm run release`   | 升版本、写更新日志、打 tag 并推送，见 [RELEASING.md](./RELEASING.md)                    |
 
-## 参与贡献
+测试套件有 1000 多个测试文件。行为变更请一并补测试。
 
-欢迎提交 Issue 与 Pull Request。测试覆盖会话池、持久化、git 执行、权限 broker、WebSocket 枢纽、App Plugin 运行时、快捷键以及客户端 Hooks —— 目前有 **320+ 个测试文件**、**4000+ 条用例**。提 PR 前请保持全绿：
-
-```bash
-npm run verify
-```
-
-`npm test` 必须通过。行为变更请一并补测试 —— 服务端与基于 jsdom 的客户端 Hooks 都使用 Vitest。
+提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/)（`type(scope): subject`），由 `commit-msg` hook 和 CI 强制检查。面向用户的改动请随手记录在 [CHANGELOG.md](./CHANGELOG.md) 的 `[Unreleased]` 段。
 
 ## 免责声明
 
-**本项目为非官方社区作品**，与 Anthropic 无隶属、背书或赞助关系。"Claude" 与 "Claude Code" 是 Anthropic PBC 的商标。请自行确保你的使用方式符合 Anthropic 的服务条款及相关使用政策。
-
-你的 `authToken` 保存在本机的 `~/.claude-react-web/config.json` 中。它由服务端以 Bearer token 形式发往你配置的 `baseUrl` —— 用于 Agent 对话轮，以及服务端自身的辅助 API 调用：会话摘要、AI 提交信息、压缩摘要、自动分类、App Plugin 的 `ai.request` 代理，以及设置中的连接测试。它不会流向任何你未配置的地址。
-
-## 更新日志
-
-发布历史见 [CHANGELOG.md](./CHANGELOG.md)。
+**本项目为非官方社区作品**，与 Anthropic 无隶属、背书或赞助关系。"Claude" 与 "Claude Code" 是 Anthropic PBC 的商标。请自行确保你的使用符合 Anthropic 的服务条款及使用政策。
 
 ## 许可证
 
