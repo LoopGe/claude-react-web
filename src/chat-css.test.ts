@@ -20,22 +20,26 @@ describe('chat CSS reading inset fallback', () => {
   })
 })
 
-// SubagentTranscriptDialog renders MessageList through an Overlay PORTALED to
-// <body> — outside `.chat` / `.side-chat-drawer`, the hosts of the
-// reading-area contract. Without its own declaration,
-// `.msg.assistant`'s `max-width: min(var(--chat-reading-max-width), 100%)` is
-// invalid at computed-value time → `none`, and the (deliberately unbounded)
-// nowrap `.thinking-preview` inflates the fit-content bubble past the dialog
-// card, where `.chat-messages`' `overflow-x: hidden` hard-clips it with no "…"
-// — the preview never overflows its own box, so its ellipsis never fires.
-describe('subagent disk-transcript dialog reading area', () => {
+// Subagent transcripts render MessageList outside `.chat` / `.side-chat-drawer`:
+// SubagentTranscriptDialog portals an Overlay to <body> (root
+// `.subagent-transcript`), while the side panel's task/subagent resource pages
+// mount the transcript body directly (`.subagent-transcript-body`) and a
+// sync-agent mirror uses `.resource-agent-conversation`. Without a host's own
+// declaration, `.msg.assistant`'s
+// `max-width: min(var(--chat-reading-max-width), 100%)` is invalid at
+// computed-value time → `none`, and the (deliberately unbounded) nowrap
+// `.thinking-preview` inflates the fit-content bubble past the pane, where
+// `.chat-messages`' `overflow-x: hidden` hard-clips it with no "…" — the
+// preview never overflows its own box, so its ellipsis never fires.
+describe('subagent transcript reading area', () => {
   // Selectors are matched whole (house idiom, see brutalist-css.test.ts):
   // `toContain('.subagent-transcript')` would accept `.subagent-transcript-body`
   // as the host.
+  const HOSTS = ['.subagent-transcript', '.subagent-transcript-body', '.resource-agent-conversation']
   const hostsOf = (sel: string) => sel.split(',').map((s) => s.trim())
   const blocks = parseBlocks(readCss('chat.css'))
 
-  it('lists the portaled dialog host on the reading-area contract block', () => {
+  it('lists every subagent transcript host on the reading-area contract block', () => {
     // The contract block is the one carrying --chat-reading-max-width on a
     // .chat selector (a :root or other stray declaration of the token must
     // not steal this match — selectors decide, not source position).
@@ -43,10 +47,12 @@ describe('subagent disk-transcript dialog reading area', () => {
       (b) => b.tokens['--chat-reading-max-width'] !== undefined && hostsOf(b.sel).includes('.chat'),
     )
     expect(contract, 'reading-area contract block (.chat …) must declare --chat-reading-max-width').toHaveLength(1)
-    expect(hostsOf(contract[0].sel), 'contract block must list the dialog host').toContain('.subagent-transcript')
+    for (const host of HOSTS) {
+      expect(hostsOf(contract[0].sel), 'contract block must list every subagent transcript host').toContain(host)
+    }
   })
 
-  it('lists the portaled dialog host on the round() enhancement too', () => {
+  it('lists every subagent transcript host on the round() enhancement too', () => {
     // Regex scan rather than parseBlocks: an at-rule body (@supports …) is
     // attributed to the @supports opener by parseBlocks, so the nested rule's
     // selector list is invisible to it — same situation bottom-card-clip.test.ts
@@ -57,26 +63,28 @@ describe('subagent disk-transcript dialog reading area', () => {
       /([^{}]+)\{[^{}]*--chat-reading-inset:\s*max\(var\(--chat-reading-min-inset\),\s*round\(/,
     )
     if (m === null) throw new Error('round() enhancement of --chat-reading-inset not found in chat.css')
-    expect(hostsOf(m[1]), 'round() enhancement block must list the dialog host').toContain('.subagent-transcript')
+    for (const host of HOSTS) {
+      expect(hostsOf(m[1]), 'round() enhancement block must list every subagent transcript host').toContain(host)
+    }
   })
 
-  it('zeroes the min-inset floor for the dialog (its body padding is the gutter)', () => {
-    // The dialog body pads rows to align with its header (--space-3-5); the
-    // shared 12px floor would double-inset every row inside that padding. The
-    // floor must be the ONLY min-inset declaration listing the host, and no
-    // non-zero floor may list it — otherwise the value depends on source
-    // order at equal specificity (the defect class this rule guards).
+  it('zeroes the min-inset floor for the transcript hosts (their own padding is the gutter)', () => {
+    // The host bodies pad rows to align with their page header; the shared
+    // 12px floor would double-inset every row inside that padding. Each host
+    // must have exactly one min-inset declaration listing it, and no non-zero
+    // floor may list it — otherwise the value depends on source order at equal
+    // specificity (the defect class this rule guards).
     const floorBlocks = blocks.filter((b) => b.tokens['--chat-reading-min-inset'] !== undefined)
-    const dialogFloors = floorBlocks.filter((b) => hostsOf(b.sel).includes('.subagent-transcript'))
-    expect(
-      dialogFloors.map((b) => b.tokens['--chat-reading-min-inset']),
-      'exactly one --chat-reading-min-inset may list the dialog host, and it must be 0px',
-    ).toEqual(['0px'])
-    for (const b of floorBlocks) {
-      if (b.tokens['--chat-reading-min-inset'] === '0px') continue
-      expect(hostsOf(b.sel), `non-zero floor block "${b.sel}" must not list .subagent-transcript`).not.toContain(
-        '.subagent-transcript',
-      )
+    for (const host of HOSTS) {
+      const hostFloors = floorBlocks.filter((b) => hostsOf(b.sel).includes(host))
+      expect(
+        hostFloors.map((b) => b.tokens['--chat-reading-min-inset']),
+        `exactly one --chat-reading-min-inset may list ${host}, and it must be 0px`,
+      ).toEqual(['0px'])
+      for (const b of floorBlocks) {
+        if (b.tokens['--chat-reading-min-inset'] === '0px') continue
+        expect(hostsOf(b.sel), `non-zero floor block "${b.sel}" must not list ${host}`).not.toContain(host)
+      }
     }
   })
 })

@@ -14,18 +14,24 @@
    host means no equal-specificity override — source order can never silently
    swap a floor.
 
-   .subagent-transcript (SubagentTranscriptDialog) is such a host: it renders
-   MessageList through an Overlay PORTALED to <body> — outside .chat and
-   .side-chat-drawer — so it needs its own declaration here. Missing
-   --chat-reading-max-width is what truncated the thinking preview with no
-   "…": `.msg.assistant`'s `max-width: min(var(--chat-reading-max-width), 100%)`
-   went IACVT → `none`, the (deliberately unbounded) nowrap `.thinking-preview`
-   inflated the fit-content bubble to the full reasoning width, and
-   `.chat-messages`' `overflow-x: hidden` hard-clipped it at the dialog edge —
-   the preview never overflowed its own box, so its ellipsis never fired. */
+   Subagent transcripts are such hosts: SubagentTranscriptDialog renders
+   MessageList through an Overlay PORTALED to <body> (root
+   .subagent-transcript), and the resource pane's task/subagent pages render
+   it through .subagent-transcript-body — both outside .chat and
+   .side-chat-drawer. .resource-agent-conversation is the sync-agent mirror
+   host in the same pane. Missing --chat-reading-max-width is what truncated
+   the thinking preview with no "…": `.msg.assistant`'s
+   `max-width: min(var(--chat-reading-max-width), 100%)` went IACVT → `none`,
+   the (deliberately unbounded) nowrap `.thinking-preview` inflated the
+   fit-content bubble to the full reasoning width (measured at ~3900px in the
+   side panel), and `.chat-messages`' `overflow-x: hidden` hard-clipped it at
+   the pane edge — the preview never overflowed its own box, so its ellipsis
+   never fired. */
 .chat,
 .side-chat-drawer,
-.subagent-transcript {
+.subagent-transcript,
+.subagent-transcript-body,
+.resource-agent-conversation {
   --chat-reading-max-width: 900px;
   --chat-reading-inset: max(var(--chat-reading-min-inset), calc((100% - var(--chat-reading-max-width)) / 2));
 }
@@ -33,9 +39,11 @@
 .side-chat-drawer {
   --chat-reading-min-inset: 12px;
 }
-.subagent-transcript {
-  /* The dialog body's own --space-3-5 padding is its gutter (message rows
-     align with the dialog header): a 12px floor would stack on that padding
+.subagent-transcript,
+.subagent-transcript-body,
+.resource-agent-conversation {
+  /* The transcript bodies' / resource page's own padding is the gutter (rows
+     align with the page header): a 12px floor would stack on that padding
      and indent every row past the header. */
   --chat-reading-min-inset: 0px;
 }
@@ -71,7 +79,9 @@
 @supports (width: round(1px, 1px)) {
   .chat,
   .side-chat-drawer,
-  .subagent-transcript {
+  .subagent-transcript,
+  .subagent-transcript-body,
+  .resource-agent-conversation {
     /* round() to a whole CSS pixel: the centered column is rendered through two
        different boxes — message rows live inside .chat-virtuoso-scroller while
        .chat-bottom-stack is an
