@@ -28,6 +28,7 @@ import { Skeleton } from './Skeleton'
 import { Virtuoso } from 'react-virtuoso'
 import { useExitPresence } from '../hooks/useExitPresence'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useSlidingLens } from '../hooks/useSlidingLens'
 import { AnimatedCollapse } from './AnimatedCollapse'
 
 // ── dnd-kit building blocks ──────────────────────────────────────────────
@@ -319,6 +320,17 @@ export const SessionList = memo(function SessionList({
   // natively) and the flat view (Virtuoso's internal scroller). Only the
   // axis that actually overflows shows a thumb, so wiring both is safe.
   const setListScroller = useOverlayScrollbar({ autoHide: 'leave' })
+  // The focused session's halo travels between rows — the tab lens language
+  // translated to a vertical list. The halo shares the scroller's ref.
+  const listRef = useRef<HTMLDivElement>(null)
+  const { lensRef: listHaloRef, ready: listHaloReady } = useSlidingLens(
+    listRef,
+    '.session-item-shell.focused',
+  )
+  const setListRef = useCallback((el: HTMLDivElement | null) => {
+    listRef.current = el
+    setListScroller(el)
+  }, [setListScroller])
   const setVirtuosoScroller = useOverlayScrollbar({ autoHide: 'leave' })
   // Virtuoso's scrollerRef passes Window | HTMLElement | null; narrow to
   // HTMLElement for the overlay hook (Virtuoso's internal scroller is always
@@ -623,7 +635,13 @@ export const SessionList = memo(function SessionList({
           </HoverHint>
         )}
       </div>
-      <div className={`session-list${entered ? '' : ' session-entering'}`} ref={setListScroller}>
+      <div className={`session-list${entered ? '' : ' session-entering'}`} ref={setListRef}>
+          <span
+            className="session-list-halo"
+            ref={listHaloRef}
+            data-ready={listHaloReady ? 'true' : undefined}
+            aria-hidden="true"
+          />
           {sessions.length === 0 ? (
             sessionsLoaded === false ? (
               <Skeleton rows={5} className="sidebar-skeleton" />

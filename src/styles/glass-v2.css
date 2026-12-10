@@ -44,6 +44,35 @@
 .settings-tab-leaves {
   position: relative;
 }
+/* The session list is vertical: the focused row's halo travels between
+   rows as a ring + glow, not a filled plate (rows keep their paper fills). */
+.session-list-halo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  border-radius: 0;
+}
+/* The ring must sit ON the row's own edge (one border, not two): the halo
+   takes the run's corner radii so its ring never cuts inside a rounded row. */
+.session-list:has(.session-item-shell.focused.list-first) .session-list-halo {
+  border-start-start-radius: var(--radius-md);
+  border-start-end-radius: var(--radius-md);
+}
+.session-list:has(.session-item-shell.focused.list-last) .session-list-halo {
+  border-end-start-radius: var(--radius-md);
+  border-end-end-radius: var(--radius-md);
+}
+.session-list:has(.session-item-shell.focused.list-first.list-last) .session-list-halo {
+  border-radius: var(--radius-md);
+}
+.session-list {
+  position: relative;
+}
 /* Tab buttons paint above their lens plate. */
 .settings-tab-leaves .global-settings-tab,
 .settings-tab-groups .settings-tab-group {
@@ -492,6 +521,25 @@
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-tab-groups .settings-tab-group:hover {
   background-color: var(--v2-control-hover-fill);
+}
+/* ── Session list halo ──────────────────────────────────────────────
+   The focused row's old static halo becomes one travelling ring + glow.
+   The row keeps its --bg-elev-2 fill and its hairline, so the halo reads
+   as light around the row, never as a second frame. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-list-halo {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 2px 12px color-mix(in srgb, var(--accent) 22%, transparent);
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-list-halo[data-ready="true"] {
+  transition:
+    top var(--motion-duration-moderate) var(--motion-ease-standard),
+    height var(--motion-duration-moderate) var(--motion-ease-standard),
+    opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-item.focused {
+  box-shadow: var(--row-hairline);
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab-lens,
