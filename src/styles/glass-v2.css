@@ -25,7 +25,9 @@
    of flex flow in every skin; the V2 block below paints and reveals it. */
 .session-nav-lens,
 .titlebar-tab-lens,
-.side-tab-lens {
+.side-tab-lens,
+.settings-group-lens,
+.settings-leaf-lens {
   position: absolute;
   left: 0;
   top: 0;
@@ -37,8 +39,16 @@
 }
 .session-nav-scroll,
 .titlebar-tabs,
-.side-tabs {
+.side-tabs,
+.settings-tab-groups,
+.settings-tab-leaves {
   position: relative;
+}
+/* Tab buttons paint above their lens plate. */
+.settings-tab-leaves .global-settings-tab,
+.settings-tab-groups .settings-tab-group {
+  position: relative;
+  z-index: 1;
 }
 
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
@@ -469,9 +479,25 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab.on {
   border-bottom-color: transparent;
 }
+/* Settings tab rows: the lens replaces the leaf underline and the group
+   pill's accent wash. Scoped to the grouped containers so ShortcutHelp's
+   plain .global-settings-tabs keeps its own underline. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-tab-leaves .global-settings-tab.active {
+  border-bottom-color: transparent;
+  color: var(--fg);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-tab-groups .settings-tab-group.active {
+  background: transparent;
+  color: var(--fg);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-tab-groups .settings-tab-group:hover {
+  background-color: var(--v2-control-hover-fill);
+}
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens {
   border-radius: var(--radius-pill);
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
@@ -481,7 +507,9 @@
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens[data-ready="true"],
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens[data-ready="true"] {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens[data-ready="true"],
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens[data-ready="true"],
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens[data-ready="true"] {
   transition:
     left var(--motion-duration-moderate) var(--motion-ease-standard),
     width var(--motion-duration-moderate) var(--motion-ease-standard),

@@ -1,6 +1,7 @@
-import { memo, useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { useT } from '../i18n/useT'
+import { useSlidingLens } from '../hooks/useSlidingLens'
 
 export interface SettingsNavLeaf<K extends string> {
   key: K
@@ -54,9 +55,20 @@ function SettingsTabNavInner<K extends string>({ groups, active, onSelect }: Set
     setLastVisited((v) => ({ ...v, [activeGroup.key]: active }))
   }
 
+  const groupsRef = useRef<HTMLDivElement>(null)
+  const leavesRef = useRef<HTMLDivElement>(null)
+  const groupLens = useSlidingLens(groupsRef, '.settings-tab-group.active', 2, 3)
+  const leafLens = useSlidingLens(leavesRef, '.global-settings-tab.active', 2, 4)
+
   return (
     <div className="global-settings-tabs settings-tabs-grouped">
-      <div className="settings-tab-groups" role="group" aria-label={t('nav.sections')}>
+      <div className="settings-tab-groups" role="group" aria-label={t('nav.sections')} ref={groupsRef}>
+        <span
+          className="settings-group-lens"
+          ref={groupLens.lensRef}
+          data-ready={groupLens.ready ? 'true' : undefined}
+          aria-hidden="true"
+        />
         {populated.map((g) => (
           <button
             key={g.key}
@@ -68,7 +80,18 @@ function SettingsTabNavInner<K extends string>({ groups, active, onSelect }: Set
           </button>
         ))}
       </div>
-      <div className="settings-tab-leaves" role="group" aria-label={`${activeGroup.label as string} ${t('nav.tabsSuffix')}`}>
+      <div
+        className="settings-tab-leaves"
+        role="group"
+        aria-label={`${activeGroup.label as string} ${t('nav.tabsSuffix')}`}
+        ref={leavesRef}
+      >
+        <span
+          className="settings-leaf-lens"
+          ref={leafLens.lensRef}
+          data-ready={leafLens.ready ? 'true' : undefined}
+          aria-hidden="true"
+        />
         {activeGroup.tabs.map((t) => (
           <button
             key={t.key}
