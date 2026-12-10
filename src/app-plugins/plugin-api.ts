@@ -73,15 +73,15 @@ export function createPluginHostApi(
         body: JSON.stringify(body),
       })
       if (!res.ok) {
-        let message = `command failed (HTTP ${res.status})`
+        let failure = `command failed (HTTP ${res.status})`
         try {
           const payload = (await res.json()) as { error?: { message?: string } | string }
           const detail = typeof payload.error === 'string' ? payload.error : payload.error?.message
-          if (detail) message = detail
+          if (detail) failure = detail
         } catch {
           // non-JSON error body — keep the status message
         }
-        throw new Error(message)
+        throw new Error(failure)
       }
       const payload = (await res.json()) as { result: PluginCommandResult }
       return payload.result

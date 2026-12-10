@@ -1,10 +1,6 @@
 {
-  "total": 28,
+  "total": 23,
   "files": {
-    "app-plugins/plugin-api.ts": 1,
-    "app-plugins/PluginStatusIndicator.tsx": 1,
-    "app-plugins/StatGridWidget.tsx": 1,
-    "app-plugins/usePluginCommands.ts": 2,
     "app/terminal-shortcut.ts": 1,
     "components/EasterEggGame.tsx": 5,
     "dnd/payload.ts": 3,

@@ -10,6 +10,7 @@
 
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useAllContributions } from './usePluginRegistry'
+import { useT } from '../i18n/useT'
 import { buildWhenContext, filterContributions } from './when'
 import type { PluginStatusIndicatorContribution } from '../../shared/app-plugins/contributions.js'
 
@@ -21,6 +22,7 @@ interface Props {
 }
 
 export const PluginStatusIndicator = memo(function PluginStatusIndicator({ sessionWorking, theme, children }: Props) {
+  const t = useT('status')
   const all = useAllContributions()
   // If the <img> fails to load (404, broken asset, etc.), fall back to the
   // default indicator so the working state is never hidden by a broken image.
@@ -48,5 +50,5 @@ export const PluginStatusIndicator = memo(function PluginStatusIndicator({ sessi
   // break the URL.
   const encodedAsset = override.asset.split('/').map(encodeURIComponent).join('/')
   const src = `/api/app-plugins/${encodeURIComponent(override.pluginId)}/assets/${encodedAsset}`
-  return <img className="plugin-status-indicator" src={src} alt="" aria-label="working" onError={() => setImgError(true)} />
+  return <img className="plugin-status-indicator" src={src} alt="" aria-label={t('working.label')} onError={() => setImgError(true)} />
 })

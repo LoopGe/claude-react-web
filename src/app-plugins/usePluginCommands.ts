@@ -72,7 +72,7 @@ export function usePluginCommands() {
         })
         commandResults.push({
           id: loadingId,
-          result: { type: 'popover', invocationId: loadingId, content: { kind: 'text', text: 'Translating…' } },
+          result: { type: 'popover', invocationId: loadingId, content: { kind: 'text', text: tRuntime('plugin.translating') } },
           pluginId: opts.pluginId,
           commandId: opts.commandId,
         })
@@ -97,7 +97,7 @@ export function usePluginCommands() {
           // Plugin notification levels include 'warn', which the toast system
           // doesn't have — map it to 'error' so the warning is still surfaced.
           const kind = result.level === 'warn' ? 'error' : result.level
-          toast?.(kind, text || result.title || 'Plugin')
+          toast?.(kind, text || result.title || tRuntime('plugin.fallbackTitle'))
           return result
         }
         if (result.type === 'popover' && invocationId && opts.anchor) {

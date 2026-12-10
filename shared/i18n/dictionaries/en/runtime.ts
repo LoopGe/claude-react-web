@@ -248,6 +248,9 @@ export const en = {
   'setup.apiKeyRequired': 'An API key is required to run this session. Configure one to continue.',
   'copy.failed': 'Copy failed — the browser blocked clipboard access.',
   'plugin.commandFailed': 'Command failed',
+  'plugin.translating': 'Translating…',
+  'plugin.fallbackTitle': 'Plugin',
+  'plugin.systemStats': 'System stats',
   'openPath.busy': 'Another open action is in progress',
   'openPath.unknownTarget': 'unknown target: {target}',
 } as const

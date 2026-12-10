@@ -231,6 +231,9 @@ export const zh = {
   'setup.apiKeyRequired': '运行此会话需要 API 密钥。请先配置密钥再继续。',
   'copy.failed': '复制失败——浏览器阻止了剪贴板访问。',
   'plugin.commandFailed': '命令失败',
+  'plugin.translating': '正在翻译…',
+  'plugin.fallbackTitle': '插件',
+  'plugin.systemStats': '系统统计',
   'openPath.busy': '另一个打开操作正在进行',
   'openPath.unknownTarget': '未知目标：{target}',
 } satisfies Record<RuntimeKey, string>

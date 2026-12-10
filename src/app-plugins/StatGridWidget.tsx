@@ -1,8 +1,10 @@
 import { usePluginWidgetStream } from './usePluginWidgetStream'
 import type { PluginWidgetContribution } from '../../shared/app-plugins/contributions.js'
 import { useLocalizedText } from '../i18n/localizedText'
+import { useT } from '../i18n/useT'
 
 export function StatGridWidget({ pluginId, widget }: { pluginId: string; widget: PluginWidgetContribution }) {
+  const t = useT('runtime')
   const text = useLocalizedText()
   const state = usePluginWidgetStream(pluginId, widget.id)
   if (!state) return null
@@ -11,7 +13,7 @@ export function StatGridWidget({ pluginId, widget }: { pluginId: string; widget:
   // bordered box) until this widget actually has a payload to show.
   return (
     <div className="plugin-widget-slot">
-      <div className="stat-grid" role="group" aria-label={text(widget.title) ?? 'System stats'}>
+      <div className="stat-grid" role="group" aria-label={text(widget.title) ?? t('plugin.systemStats')}>
         {values.map((row) => (
           <div className="stat-row" key={row.id} data-tone={row.tone ?? 'ok'}>
             <span className="stat-label">{row.label}</span>
