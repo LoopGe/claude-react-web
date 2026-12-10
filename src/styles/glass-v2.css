@@ -116,6 +116,10 @@
     inset 0 0 0 1px var(--v2-glass-rim),
     0 3px 8px -3px rgba(0, 0, 0, 0.28);
 
+  /* Selected list rows / choice cards: one accent language everywhere. */
+  --v2-selected-fill: color-mix(in srgb, var(--accent) 10%, transparent);
+  --v2-selected-ring: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+
   /* Search fields read as recessed wells inside the glass panels: darker
      fill than the panel, a top inner shadow, and a bottom light line. */
   --v2-field-fill: color-mix(in srgb, var(--bg) 58%, transparent);
@@ -936,6 +940,26 @@
   box-shadow:
     inset 0 1px 0 var(--v2-glass-rim-top),
     inset 0 0 0 1px var(--v2-glass-border);
+}
+
+/* ── Selected states ────────────────────────────────────────────────
+   One selection language for list rows and choice cards: the accent at 10%
+   fill plus a 1px 35% ring. The git-file rows already shipped this recipe;
+   the palette/model/swarm rows used a neutral grey and the question/profile/
+   skin cards used a full-strength accent border. The sidebar's open rows
+   keep their left rail: that marks "open in a panel", not "selected". */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-item.selected,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker-item.selected,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-swarm-row.selected {
+  background: var(--v2-selected-fill);
+  box-shadow: var(--v2-selected-ring);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-option.selected,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-inline-option.selected,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-create-option.selected,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-skin-card.active {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background-color: var(--v2-selected-fill);
 }
 
 /* ── Floating surfaces ─────────────────────────────────────────────
