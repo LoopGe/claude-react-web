@@ -668,6 +668,32 @@
   color: var(--fg);
 }
 
+/* ── Paper surfaces ─────────────────────────────────────────────────
+   Application-chrome cards (the side panel's stat cards, the settings
+   groups, the empty-state card, and the sidebar group run in
+   session-list.css) keep their solid fills and radii but take the same
+   edge grammar as the glass: the V2 border plus a 1px top rim. Paper is
+   the material family at zero frost, not a second design language. The
+   group head owns the rim because the group clips its children
+   (overflow: hidden). */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .app-empty-state {
+  border-color: var(--v2-glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    var(--card-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-card {
+  border-color: var(--v2-glass-border);
+  box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group {
+  border-color: var(--v2-glass-border);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-head {
+  border-bottom-color: color-mix(in srgb, var(--v2-glass-border) 85%, transparent);
+  box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
+}
+
 /* ── Settings controls ──────────────────────────────────────────────
    Switch / segmented / status badges are controls, so they take the same
    material as the icon buttons: a recessed well for the track, a raised

@@ -80,8 +80,8 @@
   border-radius: 0;
   background: color-mix(in srgb, var(--accent) 4%, var(--bg-elev-1));
   --row-hairline:
-    inset 1px 0 0 0 var(--border),
-    inset -1px 0 0 0 var(--border);
+    inset 1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset -1px 0 0 0 var(--v2-glass-border, var(--border));
   box-shadow: var(--row-hairline);
   transition:
     background var(--motion-duration-fast) var(--motion-ease-standard),
@@ -94,26 +94,26 @@
 .session-group-header.list-first {
   border-radius: var(--radius-md) var(--radius-md) 0 0;
   --row-hairline:
-    inset 1px 0 0 0 var(--border),
-    inset -1px 0 0 0 var(--border),
-    inset 0 1px 0 0 var(--border);
+    inset 1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset -1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset 0 1px 0 0 var(--v2-glass-rim-top, var(--border));
 }
 .session-group-header.list-last {
   border-radius: var(--radius-md);
   border-top-left-radius: 0;
   border-top-right-radius: 0;
   --row-hairline:
-    inset 1px 0 0 0 var(--border),
-    inset -1px 0 0 0 var(--border),
-    inset 0 -1px 0 0 var(--border);
+    inset 1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset -1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset 0 -1px 0 0 var(--v2-glass-border, var(--border));
 }
 .session-group-header.list-first.list-last {
   border-radius: var(--radius-md);
   --row-hairline:
-    inset 1px 0 0 0 var(--border),
-    inset -1px 0 0 0 var(--border),
-    inset 0 1px 0 0 var(--border),
-    inset 0 -1px 0 0 var(--border);
+    inset 1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset -1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset 0 1px 0 0 var(--v2-glass-rim-top, var(--border)),
+    inset 0 -1px 0 0 var(--v2-glass-border, var(--border));
 }
 .session-group-header:focus-visible {
   outline: 2px solid var(--accent);
@@ -130,15 +130,15 @@
   background: var(--bg-elev-2);
   --row-hairline:
     inset 1px 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent),
-    inset -1px 0 0 0 var(--border),
-    inset 0 1px 0 0 var(--border);
+    inset -1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset 0 1px 0 0 var(--v2-glass-rim-top, var(--border));
 }
 .session-section.group-active .session-group-header.list-last {
   --row-hairline:
     inset 1px 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent),
-    inset -1px 0 0 0 var(--border),
-    inset 0 1px 0 0 var(--border),
-    inset 0 -1px 0 0 var(--border);
+    inset -1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset 0 1px 0 0 var(--v2-glass-rim-top, var(--border)),
+    inset 0 -1px 0 0 var(--v2-glass-border, var(--border));
 }
 
 /* Group header drag — the source dims; displacement of the live-reordered
@@ -286,9 +286,9 @@
      outline. list-first adds the run's top line; open/focused restyle the
      variable without touching layout. */
   --row-hairline:
-    inset 1px 0 0 0 var(--border),
-    inset -1px 0 0 0 var(--border),
-    inset 0 -1px 0 0 var(--border);
+    inset 1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset -1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset 0 -1px 0 0 var(--v2-glass-border, var(--border));
   background: color-mix(in srgb, var(--accent) 4%, var(--bg-elev-1));
   box-shadow: var(--row-hairline);
   text-align: left;
@@ -347,10 +347,10 @@
   --run-radius: var(--radius-md) var(--radius-md) 0 0;
   border-radius: var(--run-radius);
   --row-hairline:
-    inset 1px 0 0 0 var(--border),
-    inset -1px 0 0 0 var(--border),
-    inset 0 1px 0 0 var(--border),
-    inset 0 -1px 0 0 var(--border);
+    inset 1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset -1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset 0 1px 0 0 var(--v2-glass-rim-top, var(--border)),
+    inset 0 -1px 0 0 var(--v2-glass-border, var(--border));
 }
 .session-item-shell.list-last > .session-item {
   --run-radius: 0 0 var(--radius-md) var(--radius-md);
@@ -1136,17 +1136,17 @@
   background: var(--bg-elev-2);
   --row-hairline:
     inset 1px 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent),
-    inset -1px 0 0 0 var(--border),
-    inset 0 -1px 0 0 var(--border);
+    inset -1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset 0 -1px 0 0 var(--v2-glass-border, var(--border));
 }
 /* An open card that is also the first of a run needs the run's top line
    as well as the accent-left marker. */
 .session-item-shell.list-first > .session-item.open {
   --row-hairline:
     inset 1px 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent),
-    inset -1px 0 0 0 var(--border),
-    inset 0 1px 0 0 var(--border),
-    inset 0 -1px 0 0 var(--border);
+    inset -1px 0 0 0 var(--v2-glass-border, var(--border)),
+    inset 0 1px 0 0 var(--v2-glass-rim-top, var(--border)),
+    inset 0 -1px 0 0 var(--v2-glass-border, var(--border));
 }
 /* The focused panel wins the strongest highlight — solid accent border
    with a soft outer glow, so focus reads as a halo rather than a
