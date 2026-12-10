@@ -764,6 +764,20 @@
   box-shadow: var(--v2-control-shadow);
 }
 
+/* ── Sidebar ────────────────────────────────────────────────────────
+   The sidebar stays a paper surface: it is navigation, not a control.
+   The group-count tag is the one chip that still used the old grey fill,
+   so it joins the V2 label language. Row actions keep --btn-hover-bg:
+   the sidebar paper is already --bg-elev, so the V2 hover fill (which
+   derives from --bg-elev) would be invisible here. The semantic mode
+   badge keeps its tone tint; it is a state glyph, not a material chip. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .group-header-count {
+  background-color: var(--v2-glass-fill);
+  box-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-border);
+}
+
 /* ── Floating surfaces ─────────────────────────────────────────────
    The app's existing floating glass (glass.css) keeps its per-surface
    radii, padding and elevation tokens; this layer swaps its body to the
