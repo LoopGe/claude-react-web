@@ -2757,23 +2757,32 @@
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
-/* Un-dock while the dock shows an error. The dock-fold pull lifts the NEXT
-   sibling (.chat-dock) 24px over the card's reserved glass band, and the
-   design assumes the composer is what covers that band. But .chat-dock's
-   first child is the always-mounted .error-bar — when an error is visible
-   ('Stream reconnecting…' during a WS reconnect, a panel error, …) the RED
-   error card is what lands in the overlap zone, smeared across the docked
-   card's squared glass band with its text riding the glass line. So while a
-   visible error-bar exists in the dock, both collapsed cards release the
-   tuck and sit as ordinary header-only cards above the error card: the
-   values below revert EXACTLY to the base geometry (base margin/padding
-   shorthands + glass.css's --radius-xl), and since the transition lives on
-   the base rules, the release and the re-dock when the error clears both
-   animate. :has() keys off the dock itself — no JS, and the empty
-   error-bar (error-bar-empty, 1×1 absolute) never matches. Pinned by
-   styles/bottom-dock.test.ts (lockstep with the geometry pins above). */
+/* Un-dock while a non-composer surface leads the dock. The dock-fold pull
+   lifts the NEXT sibling (.chat-dock) 24px over the card's reserved glass
+   band, and the design assumes the composer card is what covers that band.
+   Two dock states break that assumption:
+     - .chat-dock's first child is the always-mounted .error-bar — when an
+       error is visible ('Stream reconnecting…' during a WS reconnect, a
+       panel error, …) the RED error card lands in the overlap zone, smeared
+       across the docked card's squared glass band with its text riding the
+       glass line;
+     - the composer's first child is the prediction strip — while a batch is
+       open, the translucent chips (not the solid composer card) sit over the
+       band, so the tuck shows through and the chips read as merged into the
+       collapsed card.
+   In both states the collapsed cards release the tuck and sit as ordinary
+   header-only cards above the dock: the values below revert EXACTLY to the
+   base geometry (base margin/padding shorthands + glass.css's --radius-xl),
+   and since the transition lives on the base rules, the release and the
+   re-dock both animate. :has() keys off the dock itself — no JS, and the
+   empty error-bar (error-bar-empty, 1×1 absolute) never matches. The strip's
+   class is STATE, not layout: the always-mounted body stays at height 0 and
+   never carries it while closed. Pinned by styles/bottom-dock.test.ts
+   (lockstep with the geometry pins above). */
 .chat-bottom-overlay:has(.chat-dock > .error-bar:not(.error-bar-empty)) .todo-panel.todo-panel-collapsed,
-.chat-bottom-overlay:has(.chat-dock > .error-bar:not(.error-bar-empty)) .monitor-bar.monitor-bar-collapsed {
+.chat-bottom-overlay:has(.chat-dock > .error-bar:not(.error-bar-empty)) .monitor-bar.monitor-bar-collapsed,
+.chat-bottom-overlay:has(.chat-dock .prompt-suggestions-open) .todo-panel.todo-panel-collapsed,
+.chat-bottom-overlay:has(.chat-dock .prompt-suggestions-open) .monitor-bar.monitor-bar-collapsed {
   margin-bottom: var(--chat-row-gap);
   padding-top: var(--space-2-5);
   padding-bottom: var(--space-2-5);

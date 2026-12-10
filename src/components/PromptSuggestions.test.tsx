@@ -48,4 +48,22 @@ describe('PromptSuggestions', () => {
     )
     expect(screen.queryAllByRole('button')).toHaveLength(0)
   })
+
+  it('marks its body open so the collapsed dock cards can un-dock', () => {
+    // State, not layout: messages.css keys the un-dock counter-rule on this
+    // class, and the body stays mounted (height 0) while closed.
+    const { container, rerender } = render(
+      <PromptSuggestions suggestions={['开始改吧', '先把测试写出来']} visible onPick={vi.fn()} />,
+    )
+    const body = () => container.querySelector('.prompt-suggestions')
+    expect(body()?.classList.contains('prompt-suggestions-open')).toBe(true)
+    rerender(
+      <PromptSuggestions
+        suggestions={['开始改吧', '先把测试写出来']}
+        visible={false}
+        onPick={vi.fn()}
+      />,
+    )
+    expect(body()?.classList.contains('prompt-suggestions-open')).toBe(false)
+  })
 })

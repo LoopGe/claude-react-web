@@ -33,7 +33,10 @@ function PromptSuggestionsInner({ suggestions, visible, onPick }: PromptSuggesti
       // pinned 0. With unmountOnExit the body comes back at its natural
       // height, so AnimatedCollapse's open branch reads from === to and snaps.
       unmountOnExit={false}
-      className="prompt-suggestions"
+      // State class for the CSS un-dock counter-rule: while the strip is open
+      // it is the dock's first visible surface, so a collapsed TaskList /
+      // MonitorBar must release the dock-fold tuck (see messages.css).
+      className={`prompt-suggestions${open ? ' prompt-suggestions-open' : ''}`}
       contentClassName="prompt-suggestions-content"
     >
       <div

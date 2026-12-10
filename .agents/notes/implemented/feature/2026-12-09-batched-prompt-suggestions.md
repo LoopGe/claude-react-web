@@ -43,6 +43,16 @@ would pay the conversation prefix's cache read three times.
    `--space-1-5` between chips, `--space-2` inside the animated content as the
    gap to the composer, matching `.chat-dock > .error-bar`.
 
+5. **An open strip un-docks the collapsed bottom cards.** The strip is a
+   sibling of `.composer-card` inside `.chat-composer`, so while it is open it
+   — not the composer card's solid glass — lands in the 24px dock-fold overlap
+   band of a collapsed TaskList / MonitorBar; the translucent chips read as
+   merged into the card's squared bottom band. `PromptSuggestions` marks its
+   open body with `prompt-suggestions-open`, and the existing error-bar
+   un-dock counter-rule in `messages.css` (restore base margin / padding /
+   radius on both cards) now also keys on it. The strip folds as the tuck
+   returns, so both directions animate on the base cards' transition.
+
 ## Alternatives considered
 
 - **Three separate forks.** Rejected: three cache reads of the same prefix for

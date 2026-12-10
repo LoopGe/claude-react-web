@@ -185,6 +185,34 @@ describe('collapsed dock vs a visible dock error-bar (un-dock counter-rule)', ()
   })
 })
 
+describe('collapsed dock vs an open prediction strip (un-dock counter-rule)', () => {
+  // The prediction strip is a sibling of .composer-card inside .chat-composer,
+  // i.e. the dock's first visible surface while a batch is open. The dock-fold
+  // pull would land its translucent chips ON the collapsed card's reserved
+  // glass band instead of tucking the band behind the composer's solid glass —
+  // the same failure the visible error-bar counter-rule above covers. So both
+  // cards release the tuck while the strip is open. The state hook is the
+  // `prompt-suggestions-open` class emitted by PromptSuggestions.tsx; the
+  // always-mounted closed body (height 0) never carries it.
+  const head = '.chat-bottom-overlay:has(.chat-dock .prompt-suggestions-open)'
+
+  it('un-docks both collapsed cards while the prediction strip is open (lockstep)', () => {
+    for (const card of ['.todo-panel.todo-panel-collapsed', '.monitor-bar.monitor-bar-collapsed']) {
+      const start = css.indexOf(`${head} ${card}`)
+      expect(start, `un-dock counter-rule for ${card} in messages.css`).toBeGreaterThanOrEqual(0)
+      const body = css.slice(start, css.indexOf('\n}', start)).replace(/\/\*[\s\S]*?\*\//g, '')
+      // Same exact revert to the base geometry as the error-bar release:
+      // anything else would make the released state a third geometry, and the
+      // padding-top revert matters because the collapsed rule tightens it.
+      expect(body).toContain('margin-bottom: var(--chat-row-gap)')
+      expect(body).toContain('padding-top: var(--space-2-5)')
+      expect(body).toContain('padding-bottom: var(--space-2-5)')
+      expect(body).toContain('border-bottom-left-radius: var(--radius-xl)')
+      expect(body).toContain('border-bottom-right-radius: var(--radius-xl)')
+    }
+  })
+})
+
 describe('MonitorBar collapsed dock (same recipe as the TaskList card)', () => {
   it('collapsed bar docks behind the composer with the shared geometry', () => {
     const body = declarations('.monitor-bar.monitor-bar-collapsed')
