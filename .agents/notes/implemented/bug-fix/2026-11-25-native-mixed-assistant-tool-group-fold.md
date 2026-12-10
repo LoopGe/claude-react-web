@@ -40,10 +40,12 @@ a reply separates process groups) — expressed in this repo's row model.
 
 - **`splitMixedAssistantMessage`** (`src/components/message-list/message-split.ts`)
   is the single shape predicate, provider-blind: an assistant message carrying
-  both tool_use and non-tool blocks splits into maximal consecutive runs
-  (tool_use runs vs non-tool runs, block order preserved, interleaving handled).
-  Pure messages (claude's split frames included) return null and keep the
-  original single-row path. Special frames (`isDraft` / `error` /
+  more than one block kind splits into maximal consecutive runs (tool_use /
+  reasoning / content; block order preserved; interleaving handled). Pure-kind
+  messages (claude's split frames included) return null and keep the original
+  single-row path. The reasoning/content split lets Work Run fold a reply's
+  thinking while keeping the reply visible — see the
+  [Work Run density note](../feature/2026-12-09-work-run-transcript-density.md). Special frames (`isDraft` / `error` /
   `isApiErrorMessage` / `context_usage` / `usage_report`) return null — their
   top-level fields would duplicate across runs. Runs are enumerated by KIND,
   not visibility; empty runs are dropped by `willRenderEmpty` in `pushRow`
@@ -53,9 +55,13 @@ a reply separates process groups) — expressed in this repo's row model.
   memo, MessageView's blocks memo, and the streaming-render-isolation pin).
 - **`pushRow`** emits one row per run: derived id `${itemId}:r${runIndex}`,
   shared `itemIndex`, run-scoped lazy `plainText`. The first non-tool run is
-  marked `draftHeir` — the row that adopts the in-place draft's alias key at
-  settle. Tool runs are pure → fold-eligible; non-tool runs are boundaries →
-  close the preceding group mid-turn (reply-separates-groups parity).
+  marked `draftHeir` — the first VISIBLE content run (falling back to a visible
+  non-tool run when the message has no content) adopts the in-place draft's
+  alias key at settle. Tool runs are pure → fold-eligible; reasoning runs are
+  process (foldable by Work Run); content runs are boundaries → close the
+  preceding group mid-turn (reply-separates-groups parity). A merged
+  thinking+text frame clears both live drafts and aliases the TEXT draft key to
+  the reply row (`message-pipeline.ts`).
 - **`rowDraftAlias`** gates the draft alias to the unsplit row or the heir run,
   shared by `computeItemKey`, `MeasuredItem`'s `data-crw-row-id` stamp, the
   anchor-reveal fallback, and the height-cache lookup (split runs share the
@@ -115,9 +121,10 @@ somewhere; the row layer is the display-only seat.
 
 ## Consequences
 
-- Native mixed turns now render text/thinking as boundary rows and tool runs as
-  folded groups, parity with claude; pure native messages and all claude
-  messages are unchanged (the split is a no-op for them). Sidechain mixed
+- Native mixed turns split into reasoning / content / tool runs: reasoning is
+  foldable process, content is a visible boundary, and tool runs fold as groups
+  (claude parity); pure-kind messages are unchanged (the split is a no-op for
+  them). Sidechain mixed
   frames split too (the predicate has no parent gate); sidechain tool rows
   still never fold (`isToolGroupEligible`'s parent check).
 - The split also fixes `[tool_use, empty-text]` folding: an empty text sibling
@@ -137,10 +144,11 @@ somewhere; the row layer is the display-only seat.
 - The store, neutral core, v3 log, wire adapter, server search index, fold
   state machine, exports (store-message walk), copy (DOM selection), and
   rewind (user-message anchors) are untouched.
-- Pinned by: `message-split.test.ts` (split predicate, identity, alias gate),
-  `search-addressing.test.ts` (`routeSplitItemOrdinal` two-pass attribution,
-  whole-space-not-concatenation, out-of-range), `transcript-rows.test.ts`
-  (run rows, derived ids, heir, two-groups-one-itemIndex, orphan guard),
+- Pinned by: `message-split.test.ts` (split predicate, reasoning/content/tool
+  runs, identity, alias gate), `search-addressing.test.ts`
+  (`routeSplitItemOrdinal` two-pass attribution, whole-space-not-concatenation,
+  out-of-range), `transcript-rows.test.ts` (run rows, derived ids, reply heir,
+  two-groups-one-itemIndex, orphan guard),
   `MeasuredItem.test.tsx` (heir stamp, non-heir collision guard),
   `MessageList.test.tsx` (split-item search gating, result-hit routing, heir
   entrance exclusion, uuid stamp).

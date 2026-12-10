@@ -675,14 +675,14 @@ export const MessageView = memo(function MessageView({
     const draftFrozenThinking = msg.isDraft && (msg as { isThinkingDraft?: boolean }).isThinkingDraft
       ? blocks.map((b) => (b as { type?: string; thinking?: string }).type === 'thinking' ? (b as { thinking?: string }).thinking ?? '' : '').join('')
       : ''
-    // The SDK stream emits one assistant frame per content block, so a settled
-    // row is normally single-block. The CLI can also persist a whole response
-    // as one frame (observed: thinking + tool_use). Rendering that as one
-    // bubble merged two message types the live stream shows as separate
-    // bubbles; split per block while keeping the row identity (and therefore
-    // its Virtuoso measurement) unchanged. Only thinking-bearing frames are
-    // split — a multi-block frame of plain text blocks keeps the long-standing
-    // single-bubble rendering.
+    // The row layer already splits normal mixed assistant frames into
+    // single-kind runs (message-split.ts). This in-row path remains for the
+    // special frames the row splitter deliberately leaves whole (error /
+    // isApiErrorMessage), and for any row that still carries several
+    // renderable blocks: render them as separate bubbles while keeping the
+    // row identity (and therefore its Virtuoso measurement) unchanged. Only
+    // thinking-bearing frames split — a multi-block frame of plain text
+    // blocks keeps the long-standing single-bubble rendering.
     const splitParts = !msg.isDraft && !msg.context_usage && !msg.usage_report
       ? blocks
         .map((block, index) => ({ block, index }))

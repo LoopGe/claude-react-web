@@ -63,6 +63,15 @@ function toolOnly(id: string, name: string): TranscriptItem {
   } as unknown as SdkMessage, '')
 }
 
+function combined(id: string, blocks: Array<Record<string, unknown>>): TranscriptItem {
+  return item(id, {
+    type: 'assistant',
+    uuid: id,
+    parent_tool_use_id: null,
+    message: { role: 'assistant', content: blocks },
+  } as unknown as SdkMessage, '')
+}
+
 function question(id: string): TranscriptItem {
   return item(id, {
     type: 'assistant',
@@ -714,5 +723,87 @@ describe('foldTurnWorkRows: compact intermediate replies', () => {
     })
 
     expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'f1', 'b1', 'res1'])
+  })
+})
+
+describe('foldTurnWorkRows: reasoning split from the reply', () => {
+  const mixedTurn = (): TranscriptItem[] => [
+    user('u1', 'do the work'),
+    thinking('t1'),
+    toolOnly('r1', 'Read'),
+    toolOnly('r2', 'Read'),
+    combined('m1', [
+      { type: 'thinking', thinking: 'reasoning about the reply' },
+      { type: 'text', text: 'intermediate reply' },
+      { type: 'tool_use', id: 'm1-tu', name: 'Bash', input: {} },
+    ]),
+    assistant('f1', 'final answer'),
+    result('res1'),
+  ]
+
+  it('folds the reasoning into the run and keeps the reply visible', () => {
+    const folded = foldTurnWorkRows(rows(mixedTurn()), {
+      presentation: visibleStandard,
+      workRunOverrides: new Map(),
+      working: false,
+    })
+
+    expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'm1:r1', 'm1:r2', 'f1', 'res1'])
+    expect(folded.rows[1]!.workRun?.memberIds).toEqual(expect.arrayContaining(['t1', 'r1', 'm1:r0']))
+    expect(folded.rows[1]!.workRun?.memberIds).not.toContain('m1:r1')
+    expect(folded.rows[1]!.workRun?.summary).toMatchObject({ thoughts: 2, replies: 0 })
+  })
+
+  it('folds the reply too under compact', () => {
+    const folded = foldTurnWorkRows(rows(mixedTurn()), {
+      presentation: foldCompact,
+      workRunOverrides: new Map(),
+      working: false,
+    })
+
+    expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'f1', 'res1'])
+    expect(folded.rows[1]!.workRun?.summary).toMatchObject({ thoughts: 2, replies: 1, rows: 5 })
+  })
+
+  it("folds the final answer's reasoning while keeping its text", () => {
+    const folded = foldTurnWorkRows(rows([
+      user('u1', 'do the work'),
+      thinking('t1'),
+      toolOnly('r1', 'Read'),
+      toolOnly('r2', 'Read'),
+      combined('f1', [
+        { type: 'thinking', thinking: 'final reasoning' },
+        { type: 'text', text: 'final answer' },
+      ]),
+      result('res1'),
+    ]), {
+      presentation: visibleStandard,
+      workRunOverrides: new Map(),
+      working: false,
+    })
+
+    expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'f1:r1', 'res1'])
+    expect(folded.rows[1]!.workRun?.memberIds).toContain('f1:r0')
+    expect(folded.rows[1]!.workRun?.memberIds).not.toContain('f1:r1')
+  })
+
+  it('keeps a lone reasoning run visible before the final answer (single-row guard)', () => {
+    const folded = foldTurnWorkRows(rows([
+      user('u1', 'do the work'),
+      combined('f1', [
+        { type: 'thinking', thinking: 'final reasoning' },
+        { type: 'text', text: 'final answer' },
+      ]),
+      result('res1'),
+    ]), {
+      presentation: visibleStandard,
+      workRunOverrides: new Map(),
+      working: false,
+    })
+
+    // The reasoning run is the only process row in its segment, so the
+    // single-row guard emits it verbatim instead of a one-row Work Run.
+    expect(ids(folded.rows)).toEqual(['u1', 'f1:r0', 'f1:r1', 'res1'])
+    expect(folded.workRuns).toHaveLength(0)
   })
 })

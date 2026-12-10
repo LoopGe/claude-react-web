@@ -1,13 +1,14 @@
 // @vitest-environment node
 // Pure row-split projection — no DOM (same opt-out as transcript-rows.test.ts).
 import { describe, it, expect } from 'vitest'
-import { splitMixedAssistantMessage, rowDraftAlias } from './message-split'
+import { splitMixedAssistantMessage, rowDraftAlias, isContentRun, isToolRun } from './message-split'
 import { getBlocks } from '../../session-store/normalize'
 import type { SdkMessage } from '../../types'
 
 type BlockSpec =
   | { type: 'text'; text: string }
   | { type: 'thinking'; thinking: string }
+  | { type: 'redacted_thinking'; data: string }
   | { type: 'tool_use'; id: string; name: string; input?: Record<string, unknown> }
   | { type: 'image' }
 
@@ -72,11 +73,43 @@ describe('splitMixedAssistantMessage', () => {
     expect(getBlocks(runs![2]).map((b) => b.type)).toEqual(['text'])
   })
 
-  it('keeps thinking with adjacent text in one non-tool run', () => {
+  it('splits reasoning from the adjacent reply (one node, two rows)', () => {
     const runs = splitMixedAssistantMessage(assistant('m', [thinking('hmm'), text('intro'), tool('t1')]))
+    expect(runs!.length).toBe(3)
+    expect(getBlocks(runs![0]).map((b) => b.type)).toEqual(['thinking'])
+    expect(getBlocks(runs![1]).map((b) => b.type)).toEqual(['text'])
+    expect(getBlocks(runs![2]).map((b) => b.type)).toEqual(['tool_use'])
+  })
+
+  it('splits a pure [thinking, text] reply even without a tool run', () => {
+    const runs = splitMixedAssistantMessage(assistant('m', [thinking('hmm'), text('intro')]))
     expect(runs!.length).toBe(2)
-    expect(getBlocks(runs![0]).map((b) => b.type)).toEqual(['thinking', 'text'])
-    expect(getBlocks(runs![1]).map((b) => b.type)).toEqual(['tool_use'])
+    expect(getBlocks(runs![0]).map((b) => b.type)).toEqual(['thinking'])
+    expect(getBlocks(runs![1]).map((b) => b.type)).toEqual(['text'])
+  })
+
+  it('keeps block order for [text, thinking]', () => {
+    const runs = splitMixedAssistantMessage(assistant('m', [text('intro'), thinking('hmm')]))
+    expect(runs!.length).toBe(2)
+    expect(getBlocks(runs![0]).map((b) => b.type)).toEqual(['text'])
+    expect(getBlocks(runs![1]).map((b) => b.type)).toEqual(['thinking'])
+  })
+
+  it('classifies reply runs vs reasoning/tool runs', () => {
+    const runs = splitMixedAssistantMessage(assistant('m', [thinking('hmm'), text('intro'), tool('t1')]))!
+    expect(runs.map((run) => isContentRun(run))).toEqual([false, true, false])
+    expect(runs.map((run) => isToolRun(run))).toEqual([false, false, true])
+  })
+
+  it('keeps redacted_thinking with the content run', () => {
+    const runs = splitMixedAssistantMessage(assistant('m', [
+      thinking('hmm'),
+      { type: 'redacted_thinking', data: '' },
+      text('intro'),
+    ]))
+    expect(runs!.length).toBe(2)
+    expect(getBlocks(runs![0]).map((b) => b.type)).toEqual(['thinking'])
+    expect(getBlocks(runs![1]).map((b) => b.type)).toEqual(['redacted_thinking', 'text'])
   })
 
   it('includes an empty-text run (pushRow drops it via willRenderEmpty; runIndex stays positional)', () => {

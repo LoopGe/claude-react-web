@@ -6956,6 +6956,54 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
   })
 
+  it('folds a mixed message reasoning while keeping its reply under standard', () => {
+    const items = toItems([
+      makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
+      makeMsg('assistant', {
+        uuid: 't1',
+        message: { content: [{ type: 'thinking', thinking: 'hmm', signature: 's' }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r1',
+        message: { content: [{ type: 'tool_use', id: 'r1-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r2',
+        message: { content: [{ type: 'tool_use', id: 'r2-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'm1',
+        message: {
+          content: [
+            { type: 'thinking', thinking: 'reasoning about the reply', signature: 's' },
+            { type: 'text', text: 'intermediate reply' },
+            { type: 'tool_use', id: 'm1-tu', name: 'Bash', input: {} },
+          ],
+        },
+      }),
+      makeMsg('assistant', {
+        uuid: 'f1',
+        message: { content: [{ type: 'text', text: 'final answer' }] },
+      }),
+      makeMsg('result', {
+        uuid: 'res1',
+        subtype: 'success',
+        is_error: false,
+        num_turns: 1,
+        result: 'done',
+        duration_ms: 1000,
+      }),
+    ] as SdkMessage[])
+    const { container } = render(
+      <MessageList items={items} transcriptDetail="standard" />,
+    )
+
+    expect(container.querySelector('[data-work-run-id="work:u1:start"]')).toBeTruthy()
+    // m1's reasoning run is folded into the Work Run; its reply run stays visible.
+    expect(container.querySelector('[data-message-id="item-4:r0"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-4:r1"]')).toBeTruthy()
+  })
+
   it('folds intermediate assistant replies under compact', () => {
     const items = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),

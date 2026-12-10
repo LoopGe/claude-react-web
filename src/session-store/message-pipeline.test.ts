@@ -687,7 +687,7 @@ describe('applyMessage: thinking-bearing frame supersedes the thinking row', () 
     expect(state.mirror.draft).toBe(draftBefore)
   })
 
-  it('merged thinking+text frame aliases the thinking key and clears both drafts', () => {
+  it('merged thinking+text frame aliases the text key and clears both drafts', () => {
     let state = freshState()
     state = applyMessage(state, thinkingStreamMsg('se-1', 'ponder'))
     state = applyMessage(state, streamEventMsg('se-2', 'text'))
@@ -698,7 +698,7 @@ describe('applyMessage: thinking-bearing frame supersedes the thinking row', () 
     } as unknown as SdkMessage)
     expect(state.mirror.thinkingDraft).toBeNull()
     expect(state.mirror.draft).toBeNull()
-    expect(state.mirror.draftRowKeys['a-merged']).toBe('thinking:1')
+    expect(state.mirror.draftRowKeys['a-merged']).toBe('draft:1')
   })
 })
 

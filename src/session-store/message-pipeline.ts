@@ -236,8 +236,9 @@ export function applyMessage(state: SessionState, message: SdkMessage): SessionS
   // thinking-bearing frame takes over the THINKING row and a text-bearing
   // frame takes over the TEXT draft — a thinking frame must never alias the
   // text draft (the pre-thinking code did, since it superseded on ANY
-  // main-thread assistant). A rare merged thinking+text frame aliases the
-  // thinking key (split rendering puts thinking first) and clears both.
+  // main-thread assistant). A rare merged thinking+text frame clears both and
+  // aliases the TEXT key: the row split puts reasoning and the reply in
+  // separate rows, and the reply row is the draft heir (message-split.ts).
   if (
     incomingMessage.type === 'assistant'
     && incomingMessage.parent_tool_use_id == null
@@ -246,7 +247,6 @@ export function applyMessage(state: SessionState, message: SdkMessage): SessionS
     const blocks = Array.isArray(incomingMessage.message?.content) ? incomingMessage.message.content : []
     const hasThinking = blocks.some((b) => b.type === 'thinking' || b.type === 'redacted_thinking')
     const hasText = blocks.some((b) => b.type === 'text')
-    let aliased = false
     if (hasThinking && working.mirror.thinkingDraft) {
       const { aliasEntry } = supersedeDraft(working.mirror.thinkingDraft, messageUuid)
       working = withMirror(working, {
@@ -254,16 +254,15 @@ export function applyMessage(state: SessionState, message: SdkMessage): SessionS
         thinkingDraft: null,
         draftRowKeys: { ...working.mirror.draftRowKeys, [aliasEntry[0]]: aliasEntry[1] },
       })
-      aliased = true
     }
     if (hasText && working.mirror.draft) {
       const { aliasEntry } = supersedeDraft(working.mirror.draft, messageUuid)
       working = withMirror(working, {
         ...working.mirror,
         draft: null,
-        draftRowKeys: aliased
-          ? working.mirror.draftRowKeys
-          : { ...working.mirror.draftRowKeys, [aliasEntry[0]]: aliasEntry[1] },
+        // The reply/content run is the row heir, so the TEXT draft key
+        // overrides the thinking key written above for this uuid.
+        draftRowKeys: { ...working.mirror.draftRowKeys, [aliasEntry[0]]: aliasEntry[1] },
       })
     }
   }

@@ -55,7 +55,7 @@ import type { DraftState, FrozenDraft, ThinkingDraftState } from '../../session-
 import type { WorkRun } from './work-run'
 import { extractToolUseId, getBlocks, userMessageHasToolResult } from '../../session-store/normalize'
 import { extractMessagePlainText } from '../../search'
-import { isToolRun, splitMixedAssistantMessage } from './message-split'
+import { isContentRun, isToolRun, splitMixedAssistantMessage } from './message-split'
 import { QUESTION_TOOL_NAME } from '../../utils/question-answers'
 import { MARKER_TOOL_NAMES, PLAN_PROPOSAL_TOOL_NAMES, REPORT_FINDINGS_TOOL_NAME } from '../../constants/toolNames'
 import { parseMonitorEventBatch, parseMonitorTaskId, parseUnroutableCompletion } from '../../../shared/user-frames'
@@ -104,9 +104,10 @@ export interface TranscriptRow {
    *  the entrance-animation gate can tell a live arrival (timestamp present)
    *  from disk-restored history (undefined). */
   receivedAt?: number
-  /** Split-run marker (see message-split.ts): the FIRST non-tool run of a mixed
-   *  assistant message — the row that adopts the in-place draft's alias key at
-   *  settle (rowDraftAlias). Undefined on unsplit rows and tool runs. */
+  /** Split-run marker (see message-split.ts): the first VISIBLE content run of
+   *  a mixed assistant message — the row that adopts the in-place draft's alias
+   *  key at settle (rowDraftAlias); falls back to a visible non-tool run when
+   *  the message has no content. Undefined on unsplit rows and tool runs. */
   draftHeir?: boolean
   /** Canonical markdown-stripped text view, carried from TranscriptItem
    *  (the documented search SSOT — session-store/types.ts). Consumed by
@@ -410,14 +411,23 @@ function pushRow(
   }
   // Mixed assistant message → one row per block-kind run (native's combined
   // frames; claude's split frames return null and keep the single-row path).
-  // The non-tool runs are boundary rows (reply/thinking), the tool runs fold.
-  // Runs share the item's items[] position — search routing rebases the
-  // whole-message ordinal onto the owning run (routeSplitItemOrdinal).
+  // Reasoning runs fold as process, content runs are boundaries, tool runs
+  // fold as tool groups. Runs share the item's items[] position — search
+  // routing rebases the whole-message ordinal onto the owning run
+  // (routeSplitItemOrdinal).
   const runs = item.msg.type === 'assistant' && !item.isCompactSummary
     ? splitMixedAssistantMessage(item.msg)
     : null
   if (runs) {
-    const heirIndex = runs.findIndex((run) => !isToolRun(run))
+    // The draft's settled DOM continues on the content run — a reasoning run can
+    // precede it in the same message. Only fall back to another visible
+    // non-tool run when the message has no reply content.
+    const replyHeir = runs.findIndex(
+      (run) => isContentRun(run) && !willRenderEmpty(run, false, isResultConsumed),
+    )
+    const heirIndex = replyHeir >= 0
+      ? replyHeir
+      : runs.findIndex((run) => !isToolRun(run) && !willRenderEmpty(run, false, isResultConsumed))
     for (let ri = 0; ri < runs.length; ri++) {
       const run = runs[ri]
       // An all-whitespace run paints nothing — drop it here, keeping the run

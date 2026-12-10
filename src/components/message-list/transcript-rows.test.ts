@@ -1387,14 +1387,39 @@ describe('buildTranscriptRows: mixed assistant message split', () => {
     expect(rows[1]!.draftHeir).toBe(true)
   })
 
-  it('keeps thinking with text in one boundary run', () => {
+  it('splits reasoning from the reply and makes the reply the draft heir', () => {
     const { rows } = buildTranscriptRows({
       items: [mixedAssistant('m', [thinking('hmm'), text('intro'), tool('t1')])],
       isResultConsumed: never,
     })
+    expect(ids(rows)).toEqual(['m:r0', 'm:r1', 'm:r2'])
+    expect(rows[0]!.msg.message!.content).toEqual([thinking('hmm')])
+    expect(rows[1]!.msg.message!.content).toEqual([text('intro')])
+    expect(rows[2]!.toolGroup).toBeDefined()
+    expect(rows[0]!.draftHeir).toBeUndefined()
+    expect(rows[1]!.draftHeir).toBe(true)
+    expect(rows[2]!.draftHeir).toBeUndefined()
+  })
+
+  it('splits a pure [thinking, text] reply and keeps the reply as heir', () => {
+    const { rows } = buildTranscriptRows({
+      items: [mixedAssistant('m', [thinking('hmm'), text('intro')])],
+      isResultConsumed: never,
+    })
     expect(ids(rows)).toEqual(['m:r0', 'm:r1'])
-    expect(rows[0]!.msg.message!.content).toEqual([thinking('hmm'), text('intro')])
+    expect(rows[0]!.draftHeir).toBeUndefined()
+    expect(rows[1]!.draftHeir).toBe(true)
+  })
+
+  it('falls back to a visible reasoning run when the reply run is empty', () => {
+    const { rows } = buildTranscriptRows({
+      items: [mixedAssistant('m', [thinking('hmm'), text('   '), tool('t1')])],
+      isResultConsumed: never,
+    })
+    // The empty text run is dropped but keeps its positional index.
+    expect(ids(rows)).toEqual(['m:r0', 'm:r2'])
     expect(rows[0]!.draftHeir).toBe(true)
+    expect(rows[1]!.draftHeir).toBeUndefined()
   })
 
   it('splits interleaved [text, tool, text] into three rows, tool run folded', () => {

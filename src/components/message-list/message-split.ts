@@ -6,8 +6,8 @@
 // folds its tool run. This module is the display-layer answer (DSH parity):
 // the DATA stays combined (store, log, wire untouched — the combined message is
 // the API-replay unit); the ROW layer projects consecutive block-kind runs into
-// separate rows, so the non-tool run renders as a boundary reply and the tool
-// run participates in tool-group folding.
+// separate rows: the reasoning run folds as process, the content run renders as
+// a boundary reply, and the tool run participates in tool-group folding.
 //
 // Provider-blind on purpose: a pure message (claude's split frames, or a native
 // pure-tool frame) returns null and keeps the original single-row path. The
@@ -26,10 +26,14 @@ import { getBlocks } from '../../session-store/normalize'
 const splitCache = new WeakMap<SdkMessage, SdkMessage[] | null>()
 
 /** Split a mixed assistant message into consecutive maximal block-kind runs
- *  (tool_use runs vs non-tool runs, block order preserved — handles interleaved
+ *  (tool_use / reasoning / content, block order preserved — handles interleaved
  *  `[text, tool, text]`). Returns null when no split applies: non-assistant,
  *  pure-kind content, or a special frame whose top-level fields would duplicate
  *  across runs.
+ *
+ *  Reasoning is its own run so thinking can join a Work Run while the adjacent
+ *  reply stays a visible boundary (DSH's "one node, two rows"). Redacted
+ *  thinking is a rendered card, not prose, so it stays with the content run.
  *
  *  Runs are enumerated by KIND, not visibility: an empty-text sibling still
  *  occupies a run index (pushRow drops the empty row via willRenderEmpty, and
@@ -44,6 +48,14 @@ export function splitMixedAssistantMessage(msg: SdkMessage): SdkMessage[] | null
   return runs
 }
 
+type SplitRunKind = 'tool' | 'reasoning' | 'content'
+
+function splitKind(block: Block): SplitRunKind {
+  if (block.type === 'tool_use') return 'tool'
+  if (block.type === 'thinking') return 'reasoning'
+  return 'content'
+}
+
 function computeSplit(msg: SdkMessage): SdkMessage[] | null {
   if (msg.type !== 'assistant') return null
   // Special frames render through dedicated MessageView branches (error
@@ -52,28 +64,21 @@ function computeSplit(msg: SdkMessage): SdkMessage[] | null {
   // in-row split excludes the same shapes.
   if (msg.isDraft || msg.error || msg.isApiErrorMessage || msg.context_usage || msg.usage_report) return null
   const blocks = getBlocks(msg)
-  let hasTool = false
-  let hasNonTool = false
-  for (const b of blocks) {
-    if (b == null) return null
-    if (b.type === 'tool_use') hasTool = true
-    else hasNonTool = true
-  }
-  if (!hasTool || !hasNonTool) return null
-
   const runs: Block[][] = []
   let current: Block[] = []
-  let currentIsTool: boolean | null = null
+  let currentKind: SplitRunKind | null = null
   for (const b of blocks) {
-    const isTool = b.type === 'tool_use'
-    if (currentIsTool !== isTool) {
+    if (b == null) return null
+    const kind = splitKind(b)
+    if (currentKind !== kind) {
       if (current.length > 0) runs.push(current)
       current = []
-      currentIsTool = isTool
+      currentKind = kind
     }
     current.push(b)
   }
   if (current.length > 0) runs.push(current)
+  if (runs.length <= 1) return null
 
   return runs.map((runBlocks) => ({
     ...msg,
@@ -81,12 +86,17 @@ function computeSplit(msg: SdkMessage): SdkMessage[] | null {
   }))
 }
 
-/** True when a projected run is a tool_use run (the fold-eligible kind). The
- *  first NON-tool run is the draft heir — the row that adopts the in-place
- *  draft's alias key at settle (see rowDraftAlias). */
+/** True when a projected run is a tool_use run (the fold-eligible kind). */
 export function isToolRun(run: SdkMessage): boolean {
   const blocks = getBlocks(run)
-  return blocks.length > 0 && blocks[0].type === 'tool_use'
+  return blocks.length > 0 && splitKind(blocks[0]!) === 'tool'
+}
+
+/** True when a projected run is the content kind (text / image / file /
+ *  other non-reasoning, non-tool blocks). The content run is the draft heir —
+ *  the row that adopts the in-place draft's alias key at settle. */
+export function isContentRun(run: SdkMessage): boolean {
+  return getBlocks(run).some(block => splitKind(block) === 'content')
 }
 
 /** The draft-alias gate shared by every identity consumer (computeItemKey,

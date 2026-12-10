@@ -444,6 +444,15 @@ describe('routeSplitItemOrdinal', () => {
     expect(routeSplitItemOrdinal(msg, runs, new Map(), 0, 'needle')).toEqual({ runIndex: 1, localOrdinal: 0 })
   })
 
+  it('routes a reply match past a reasoning run to the content run', () => {
+    const msg = mixedMsg('m', [thinking('needle needle'), text('needle intro'), edit('e1')])
+    const runs = splitMixedAssistantMessage(msg)!
+    expect(runs.length).toBe(3)
+    // Reasoning owns no search space; the text is run 1, the tool run is run 2.
+    expect(routeSplitItemOrdinal(msg, runs, new Map(), 0, 'needle')).toEqual({ runIndex: 1, localOrdinal: 0 })
+    expect(routeSplitItemOrdinal(msg, runs, new Map(), 1, 'needle')).toEqual({ runIndex: 2, localOrdinal: 0 })
+  })
+
   it('Write content contributes zero matches (the compact card renders none)', () => {
     // Indexer/renderer alignment: WriteToolView draws no content, so
     // extractToolUseDiffText yields nothing for Write — a match here is
