@@ -614,6 +614,29 @@
   overflow: hidden;
   transform-origin: top left;
 }
+/* Agent picker reuses the model picker's shell/list primitives; only its
+   width and the description typography differ. */
+.agent-picker { width: 340px; }
+.agent-picker-item-desc { font-family: inherit; }
+.agent-picker-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.agent-picker-empty-hint { font-size: var(--fs-xs); }
+.agent-picker-empty-action {
+  align-self: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.agent-picker-empty-action:hover { color: var(--accent); }
 /* Entrance/exit motion driven by motion.div (initial/animate/exit) in
    ModelPicker.tsx — no data-state rules needed. */
 

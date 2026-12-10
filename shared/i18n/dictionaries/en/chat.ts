@@ -233,10 +233,18 @@ export const en = {
   'panel.persona.hint':
     'Persona: {name} · its prompt, model and tool limits drive the main thread · click to change',
   'panel.persona.noneHint':
-    'Persona: none · run the main thread as a custom agent · click to pick',
+    'Persona: Default · no custom agent — built-in prompt and all tools · click to choose',
   'panel.persona.aria': 'Persona: {name} · click to change',
-  'panel.persona.placeholder': 'persona',
-  'panel.persona.noneOption': 'none',
+  'panel.persona.placeholder': 'Default',
+  'panel.persona.noneOption': 'Default',
+  'panel.persona.defaultDesc': 'No custom agent — built-in prompt and all tools',
+  'panel.persona.empty': 'No custom agents yet',
+  'panel.persona.emptyHint': 'Create one in Global Settings → Agents',
+  'panel.persona.pickerAria': 'Switch agent',
+  'panel.persona.search': 'Search agents',
+  'panel.persona.searchPlaceholder': 'Search agents…',
+  'panel.persona.groupAgents': 'Custom agents',
+  'panel.persona.noMatches': 'No matching agents',
   'panel.thinking.hint': 'Thinking: {label} · extended reasoning budget · click to change',
   'panel.thinking.hintHidden':
     'Thinking: {label} · reasoning hidden · extended reasoning budget · click to change',

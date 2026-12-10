@@ -85,6 +85,10 @@ interface LogConfig {
 interface Props {
   open?: boolean
   onClose: () => void
+  /** One-shot request to land on a specific tab (the agent picker's empty
+   *  state opens Global Settings → Agents). The nonce distinguishes repeated
+   *  requests for the same tab. */
+  tabRequest?: { tab: 'agents'; nonce: number } | null
   /** Called after config is saved so the parent can refresh its state. */
   onSaved?: () => void
   /** Update-info shared from <App>. Lets the About tab show the same
@@ -115,6 +119,7 @@ interface Props {
 export function GlobalSettingsModal({
   open = true,
   onClose,
+  tabRequest,
   onSaved,
   updateInfo,
   updateRefreshing,
@@ -384,6 +389,12 @@ export function GlobalSettingsModal({
     captureSettingsBodyHeight()
     setTab(nextTab)
   }, [captureSettingsBodyHeight, tab])
+  const handledTabRequestRef = useRef(0)
+  useEffect(() => {
+    if (!open || !tabRequest || tabRequest.nonce === handledTabRequestRef.current) return
+    handledTabRequestRef.current = tabRequest.nonce
+    switchTab(tabRequest.tab)
+  }, [open, tabRequest, switchTab])
 
   return (
     <Overlay

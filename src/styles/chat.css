@@ -1561,8 +1561,8 @@ button.chat-empty-env-chip:hover {
   background-color: var(--btn-hover-bg);
   border-color: var(--btn-hover-border);
 }
-/* Directory + model shelf — a quiet full-width row BELOW the floating
-   composer card (KiroCrew's composer shelf). Both pickers read as one strip
+/* Agent + directory + model shelf — a quiet full-width row BELOW the floating
+   composer card (KiroCrew's composer shelf). The pickers read as one strip
    of metadata: 12px regular type, muted ink, line icons, a shared 28px hit
    height and the same faint hover wash. No borders or fills at rest. */
 /* The shelf OWNS the composer's bottom gutter: the dock's row-gap margin is
@@ -1578,6 +1578,46 @@ button.chat-empty-env-chip:hover {
   gap: var(--space-1);
   min-width: 0;
   padding: var(--space-1-5) 0;
+}
+/* Main-thread agent switch. Sits at the far left of the shelf, ahead of the
+   project chip, in the same quiet 12px metadata voice as its neighbours. The
+   label stays visible (unlike the composer-toolbar chip) because the shelf is
+   a readout of the session's current setup. */
+.composer-shelf > .chat-panel-persona-badge {
+  height: 28px;
+  min-width: 0;
+  max-width: 180px;
+  padding: 0 var(--space-2);
+  gap: var(--space-1);
+  flex-shrink: 1;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.composer-shelf > .chat-panel-persona-badge .chat-panel-persona-label {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  padding-left: var(--space-1);
+  transition: none;
+}
+.composer-shelf > .chat-panel-persona-badge .chat-panel-persona-label > span {
+  max-width: 18ch;
+}
+.composer-shelf > .chat-panel-persona-badge:hover:not(:disabled),
+.composer-shelf > .chat-panel-persona-badge.persona-expanded {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--bg-elev-2) 84%, var(--fg));
+}
+.composer-shelf > .chat-panel-persona-badge.persona-on {
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.composer-shelf > .chat-panel-persona-badge.persona-on:hover:not(:disabled),
+.composer-shelf > .chat-panel-persona-badge.persona-on.persona-expanded {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .composer-shelf > .chat-panel-project {
   height: 28px;

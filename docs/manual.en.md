@@ -418,7 +418,7 @@ Once installed, each row has `Disable`/`Enable` and `Uninstall`, and expands int
 
 ![Custom agents](screenshots/manual/ch8-agents.png)
 
-Global Settings → `Agents`: `New` creates a custom agent with `Name`, `Description`, `Prompt`, `Tools`/`Disallowed tools`/`MCP servers`/`Skills`, `Model`, `Effort`, `Permission mode`, `Max turns`, `Background`, `Memory`, `Initial message`, plus the advanced `Observer` fields. Afterwards, pick it as the main thread via the new-session `Agent` field, or switch anytime with the `Persona` chip in the panel header.
+Global Settings → `Agents`: `New` creates a custom agent with `Name`, `Description`, `Prompt`, `Tools`/`Disallowed tools`/`MCP servers`/`Skills`, `Model`, `Effort`, `Permission mode`, `Max turns`, `Background`, `Memory`, `Initial message`, plus the advanced `Observer` fields. Afterwards, pick it as the main thread via the new-session `Agent` field, or switch anytime with the `Persona` chip at the bottom of the composer, left of the project name; the menu's search box filters agents by name or description.
 
 ### 8.5 Skills
 

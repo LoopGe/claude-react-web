@@ -418,7 +418,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![自定义 Agent](screenshots/manual/ch8-agents.png)
 
-全局设置 → `Agents`：`New` 新建一个自定义代理，字段包括 `Name`、`Description`、`Prompt`、`Tools`/`Disallowed tools`/`MCP servers`/`Skills`、`Model`、`Effort`、`Permission mode`、`Max turns`、`Background`、`Memory`、`Initial message`，以及高级的 `Observer` 相关项。建好后可以在新建会话的 `Agent` 字段里选它当主线程，或在面板头部的 `Persona` 胶囊里随时切换。
+全局设置 → `Agents`：`New` 新建一个自定义代理，字段包括 `Name`、`Description`、`Prompt`、`Tools`/`Disallowed tools`/`MCP servers`/`Skills`、`Model`、`Effort`、`Permission mode`、`Max turns`、`Background`、`Memory`、`Initial message`，以及高级的 `Observer` 相关项。建好后可以在新建会话的 `Agent` 字段里选它当主线程，或在输入框底部、项目名左侧的 `Persona`（角色）胶囊里随时切换；点开菜单后可在顶部搜索框里按名称或描述筛选智能体。
 
 ### 8.5 技能（Skills）
 

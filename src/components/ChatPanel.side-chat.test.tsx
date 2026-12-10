@@ -406,7 +406,7 @@ describe('ChatPanel composer session controls', () => {
     lastChatProps = {}
   })
 
-  it('moves session controls out of the header, with directory + model on the composer shelf', () => {
+  it('moves session controls out of the header, with agent + directory on the composer shelf', () => {
     const { container } = render(
       <ToastProvider>
         <ChatPanel
@@ -423,16 +423,43 @@ describe('ChatPanel composer session controls', () => {
     const controls = lastChatProps.composerControls as ReactElement | undefined
     expect(controls).toBeDefined()
     const rendered = render(<ToastProvider>{controls}</ToastProvider>)
-    for (const label of ['Permission mode:', 'Fast mode:', 'Effort:', 'Persona:', 'Thinking:']) {
+    for (const label of ['Permission mode:', 'Fast mode:', 'Effort:', 'Thinking:']) {
       expect(rendered.container.querySelector(`[aria-label^="${label}"]`)).not.toBeNull()
     }
+    expect(rendered.container.querySelector('[aria-label^="Persona:"]')).toBeNull()
     expect(rendered.container.querySelector('[aria-label^="Model:"]')).toBeNull()
 
     const shelf = lastChatProps.composerShelf as ReactElement | undefined
     expect(shelf).toBeDefined()
     const renderedShelf = render(<ToastProvider>{shelf}</ToastProvider>)
+    const persona = renderedShelf.container.querySelector('[aria-label^="Persona:"]')
+    expect(persona).not.toBeNull()
     expect(renderedShelf.container.querySelector('[aria-label^="Model:"]')).not.toBeNull()
     expect(renderedShelf.container.querySelector('.chat-panel-project')).not.toBeNull()
+    // The agent switch leads the shelf; the project chip follows it.
+    expect(renderedShelf.container.firstElementChild).toBe(persona)
+  })
+
+  it('keeps the agent switch reachable with no custom agents and offers the Default row', () => {
+    lastChatProps = {}
+    render(
+      <ToastProvider>
+        <ChatPanel {...basePanelProps} session={makeSession('no-agent')} />
+      </ToastProvider>,
+    )
+
+    const shelf = lastChatProps.composerShelf as ReactElement | undefined
+    expect(shelf).toBeDefined()
+    const renderedShelf = render(<ToastProvider>{shelf}</ToastProvider>)
+    const persona = renderedShelf.container.querySelector('.chat-panel-persona-badge') as HTMLButtonElement | null
+    expect(persona).not.toBeNull()
+    expect(persona!.textContent).toContain('Default')
+
+    fireEvent.click(persona!)
+    expect(screen.getByRole('textbox', { name: 'Search agents' })).toBeTruthy()
+    expect(screen.getAllByText('Default').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('No custom agents yet')).toBeTruthy()
+    expect(screen.getByText('Create one in Global Settings → Agents')).toBeTruthy()
   })
 
   it('keeps the composer slot stable across unrelated panel updates', () => {

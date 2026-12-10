@@ -42,6 +42,7 @@ import { cx } from '../utils/cx'
 import { useModelOptions } from '../hooks/useModelOptions'
 import { AnimatePresence } from 'motion/react'
 import { ModelPicker } from './ModelPicker'
+import { AgentPicker } from './AgentPicker'
 import { EffortSlider } from './EffortSlider'
 import { basenameOf } from '../utils/paths'
 import { ProjectPopover } from './ProjectPopover'
@@ -213,6 +214,9 @@ export interface ChatPanelProps {
   /** Open this panel's settings overlay on a specific tab. Triggered by the
    *  `/mcp` local command. */
   onOpenSettingsTab: (panelSessionId: string, tab: SettingsTabName) => void
+  /** Open Global Settings on the Agents tab. The agent picker's empty state
+   *  uses this to turn "no custom agents" into a direct way to create one. */
+  onOpenAgentSettings?: () => void
   /** Open the in-app help dialog with the given slash commands. Triggered by
    *  the `/help` local command. */
   onShowHelp: (commands: SlashCommand[]) => void
@@ -328,6 +332,7 @@ export const ChatPanel = memo(function ChatPanel({
   onCancelHandoff,
   onDiscard,
   onOpenSettingsTab,
+  onOpenAgentSettings,
   onShowHelp,
   sideChatSession,
   sideChatCollapsed,
@@ -526,7 +531,7 @@ export const ChatPanel = memo(function ChatPanel({
   const [effortMenu, setEffortMenu] = useState<{ x: number; y: number } | null>(null)
   const [thinkingMenu, setThinkingMenu] = useState<{ x: number; y: number } | null>(null)
   /** Anchor for the persona (main-thread agent) menu. Non-null = visible. */
-  const [personaMenu, setPersonaMenu] = useState<{ x: number; y: number } | null>(null)
+  const [personaMenu, setPersonaMenu] = useState<{ x: number; y: number; source: Element | null } | null>(null)
   // Shared confirmation host for destructive panel-menu actions (Delete session).
   // Keep DialogHosts at this panel-scoped DOM position so its perm overlay and
   // focus restoration behave exactly like the previous local ConfirmDialog.
@@ -551,10 +556,6 @@ export const ChatPanel = memo(function ChatPanel({
   // added or toggled elsewhere in the app shows up without a remount.
   const { agents: agentDefs, refresh: refreshAgentDefs } = useAgentDefinitions()
   const enabledAgentDefs = useMemo(() => agentDefs.filter((a) => a.enabled), [agentDefs])
-  // Hidden when there's nothing to pick AND no persona to show — an empty
-  // menu would be a dead control. A session whose persona was later disabled
-  // still shows the chip so the user can see (and clear) what it's running as.
-  const personaVisible = enabledAgentDefs.length > 0 || !!session.agent
   const chipsDisabled = !session.running || session.terminated
   // Git status powers the header plugin chip (always-visible summary) and the
   // worktree view. Hoisting the hook here means a single fetch satisfies both
@@ -998,45 +999,6 @@ export const ChatPanel = memo(function ChatPanel({
           </button>
         </HoverHint>
       )}
-      {/* Persona control — the custom agent driving the MAIN thread (its
-          system prompt, model and tool restrictions). Distinct from "Run as
-          agent" in the panel menu, which delegates a task to a SUBagent.
-          Tinted only when a persona is active, so a plain session reads as
-          a quiet, opt-in control. */}
-      {personaVisible && (
-        <HoverHint
-          label={
-            session.agent
-              ? t('panel.persona.hint', { name: session.agent })
-              : t('panel.persona.noneHint')
-          }
-          side="top"
-        >
-          <button
-            type="button"
-            key={`persona-${session.agent ?? 'none'}`}
-            className={`btn btn-icon chat-panel-persona-badge${session.agent ? ' persona-on' : ''}${personaMenu ? ' persona-expanded' : ''}`}
-            disabled={chipsDisabled}
-            aria-haspopup="menu"
-            aria-expanded={!!personaMenu}
-            aria-label={t('panel.persona.aria', {
-              name: session.agent ?? t('panel.persona.noneOption'),
-            })}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              void refreshAgentDefs()
-              const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect()
-              setPersonaMenu({ x: rect.left, y: rect.top - 4 })
-            }}
-          >
-            <IconMask size={13} aria-hidden />
-            <span className="chat-panel-persona-label">
-              <span>{session.agent ?? t('panel.persona.placeholder')}</span>
-            </span>
-          </button>
-        </HoverHint>
-      )}
       {/* Extended-thinking control. Shown unless the model is known to not
           support thinking (thinkingSupported === false → chip hidden);
           undefined capability fails open. Menu offers Auto (model decides),
@@ -1090,9 +1052,6 @@ export const ChatPanel = memo(function ChatPanel({
     fastVisible,
     modeTransitionFrom,
     permMode,
-    personaMenu,
-    personaVisible,
-    refreshAgentDefs,
     session,
     t,
     tCommon,
@@ -1101,10 +1060,10 @@ export const ChatPanel = memo(function ChatPanel({
     thinkingVisible,
   ])
 
-  // Composer shelf below the input card: the directory picker on the left and
-  // the model picker on the right, exactly where KiroCrew keeps them. Both keep
-  // their existing state/menus; only their mount point moved off the header /
-  // toolbar.
+  // Composer shelf below the input card: the agent switch + directory picker on
+  // the left and the model picker on the right, exactly where KiroCrew keeps
+  // them. They keep their existing state/menus; only their mount point moved
+  // off the header / toolbar.
   const composerShelf = useMemo(() => {
     const gitBranch = gitStatus.data?.isRepo === true
       ? (gitStatus.data.detached
@@ -1116,6 +1075,43 @@ export const ChatPanel = memo(function ChatPanel({
     const gitPageOpenable = gitBranch !== null && sidePanelDocked && openResource !== null
     return (
     <>
+      {/* Persona control — the custom agent driving the MAIN thread (its
+          system prompt, model and tool restrictions). Distinct from "Run as
+          agent" in the panel menu, which delegates a task to a SUBagent.
+          Always mounted: the Default row keeps the switch reachable before any
+          custom agent exists, and an active persona tints the chip. */}
+      <HoverHint
+        label={
+          session.agent
+            ? t('panel.persona.hint', { name: session.agent })
+            : t('panel.persona.noneHint')
+        }
+        side="top"
+      >
+        <button
+          type="button"
+          key={`persona-${session.agent ?? 'none'}`}
+          className={`btn btn-icon chat-panel-persona-badge${session.agent ? ' persona-on' : ''}${personaMenu ? ' persona-expanded' : ''}`}
+          disabled={chipsDisabled}
+          aria-haspopup="menu"
+          aria-expanded={!!personaMenu}
+          aria-label={t('panel.persona.aria', {
+            name: session.agent ?? t('panel.persona.noneOption'),
+          })}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            void refreshAgentDefs()
+            const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect()
+            setPersonaMenu({ x: rect.left, y: rect.top - 4, source: e.currentTarget })
+          }}
+        >
+          <IconMask size={13} aria-hidden />
+          <span className="chat-panel-persona-label">
+            <span>{session.agent ?? t('panel.persona.placeholder')}</span>
+          </span>
+        </button>
+      </HoverHint>
       {/* Project chip — the session's working directory. Click opens the
           project popover: full path, open-in actions, and the project
           switcher (recents + folder browser). */}
@@ -1207,7 +1203,7 @@ export const ChatPanel = memo(function ChatPanel({
       </HoverHint>
     </>
     )
-  }, [chipsDisabled, gitStatus.data, modelMenu, modelSwitchLabel, modelSwitching, openResource, projectOpen, session, sidePanelDocked, t, tGit, tNav, tStatus])
+  }, [chipsDisabled, gitStatus.data, modelMenu, modelSwitchLabel, modelSwitching, openResource, personaMenu, projectOpen, refreshAgentDefs, session, sidePanelDocked, t, tGit, tNav, tStatus])
 
   return (
     <section
@@ -1346,28 +1342,16 @@ export const ChatPanel = memo(function ChatPanel({
         </AnimatePresence>
         <AnimatePresence>
           {personaMenu && (
-            <ContextMenu
+            <AgentPicker
               key="persona"
-              x={personaMenu.x}
-              y={personaMenu.y}
+              anchor={personaMenu}
               placement="above"
+              current={session.agent ?? null}
+              agents={enabledAgentDefs}
+              disabled={chipsDisabled}
+              onSelect={(name) => commitAgent(name)}
               onClose={() => setPersonaMenu(null)}
-              items={[
-                {
-                  label: t('panel.persona.noneOption'),
-                  icon: session.agent ? ' ' : <IconCheck size={14} />,
-                  onClick: () => commitAgent(null),
-                },
-                // Only ENABLED definitions are offered — the server 400s on a
-                // disabled name, so listing one would dead-end. A persona that
-                // was disabled after being set therefore isn't in this list;
-                // the chip still shows it and "none" clears it.
-                ...enabledAgentDefs.map((a) => ({
-                  label: a.name,
-                  icon: session.agent === a.name ? <IconCheck size={14} /> : ' ',
-                  onClick: () => commitAgent(a.name),
-                })),
-              ]}
+              onCreateAgent={onOpenAgentSettings}
             />
           )}
         </AnimatePresence>

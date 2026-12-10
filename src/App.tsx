@@ -490,6 +490,11 @@ export function App() {
   const [historyPanelOpen, setHistoryPanelOpen] = useState(false)
   const [messageJumpTarget, setMessageJumpTarget] = useState<MessageJumpTarget | null>(null)
   const [globalSettingsOpen, setGlobalSettingsOpen] = useState(false)
+  const [globalSettingsTabRequest, setGlobalSettingsTabRequest] = useState<{ tab: 'agents'; nonce: number } | null>(null)
+  const openAgentSettings = useCallback(() => {
+    setGlobalSettingsTabRequest({ tab: 'agents', nonce: Date.now() })
+    setGlobalSettingsOpen(true)
+  }, [])
   const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
   const openPluginCenter = useCallback(() => setPluginCenterOpen(true), [])
   const [uploadsDialogOpen, setUploadsDialogOpen] = useState(false)
@@ -5610,6 +5615,7 @@ export function App() {
                       settingsOpen={settingsOpenFor === s.id}
                       messageJumpTarget={messageJumpTarget?.sessionId === s.id ? messageJumpTarget : null}
                       onOpenSettings={handleOpenSettings}
+                      onOpenAgentSettings={openAgentSettings}
                       onCloseSettings={handleCloseSettings}
                       tasksPanelOpen={tasksPanelOpenFor === s.id}
                       onOpenTasksPanel={handleOpenTasksPanel}
@@ -5789,6 +5795,7 @@ export function App() {
           <GlobalSettingsModal
             open={globalSettingsOpen}
             onClose={() => setGlobalSettingsOpen(false)}
+            tabRequest={globalSettingsTabRequest}
             onSaved={handleGlobalSettingsSaved}
             updateInfo={updateInfo.info}
             updateRefreshing={updateInfo.refreshing}
