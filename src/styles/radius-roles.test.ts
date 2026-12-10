@@ -267,7 +267,6 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       '.uploads-common-badge',
       '.uploads-missing-badge',
       '.settings-card-badge',
-      '.usage-sub-badge',
       '.git-panel-section-count',
       '.marketplace-plugin-status',
       '.group-header-badge',
