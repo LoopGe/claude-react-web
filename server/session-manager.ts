@@ -8476,10 +8476,11 @@ export class SessionManager {
     // since that mtime, which keeps the must-re-read-after-external-edit
     // guarantee. Best-effort and provider-optional: any stat/seed failure
     // just skips seeding, never failing the read itself.
-    // Seed only a COMPLETE read (truncated prefix would mark a path as fully
-    // "read" when the model only ever saw the first N bytes, letting a later
-    // Edit proceed from incomplete knowledge).
-    if (result.available && !result.truncated && typeof s.handle.seedReadState === 'function') {
+    // Seed only a COMPLETE text read (a truncated prefix would mark a path as
+    // fully "read" when the model only ever saw the first N bytes, letting a
+    // later Edit proceed from incomplete knowledge; a binary result has no
+    // contents at all).
+    if (result.available && !result.truncated && !result.binary && typeof s.handle.seedReadState === 'function') {
       try {
         const st = await stat(isAbsolute(path) ? path : resolve(s.cwd!, path))
         await s.handle.seedReadState(path, Math.floor(st.mtimeMs))

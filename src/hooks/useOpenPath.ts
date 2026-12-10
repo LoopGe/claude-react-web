@@ -22,7 +22,8 @@ function errorMessage(err: unknown): string {
 }
 
 /**
- * Launch one target on one absolute directory, on the SERVER machine.
+ * Launch one target on one absolute path (a directory, or a file for the
+ * file targets), on the SERVER machine.
  * Concurrent calls while a launch is pending are refused (no second POST).
  * Never rejects — failures come back as `{ ok: false, message }`.
  */

@@ -7152,6 +7152,14 @@ describe('SessionManager', () => {
     expect(mockHandles[0].seedReadState).not.toHaveBeenCalled()
   })
 
+  it('readFile() does not seed a binary outcome (no text was read)', async () => {
+    const info = await sm.create({})
+    mockHandles[0].readFile.mockResolvedValueOnce({ available: true, binary: true })
+    const res = await sm.readFile(info.id, '/repo/installer.exe')
+    expect(res).toEqual({ available: true, binary: true })
+    expect(mockHandles[0].seedReadState).not.toHaveBeenCalled()
+  })
+
   it('readFile() still returns contents when seeding fails (best-effort)', async () => {
     const info = await sm.create({})
     mockHandles[0].readFile.mockResolvedValueOnce({ available: true, contents: 'body' })

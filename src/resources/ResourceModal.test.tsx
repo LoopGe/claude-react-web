@@ -12,14 +12,15 @@ import type { ResourceProvider } from './registry'
 import { fileResource, diffResource, snapshotDiffResource, taskResource, uploadResource } from '../../shared/resource-address'
 import { clearResizeObserverStub, stubResizeObserver } from '../test/resize-observer-stub'
 
-const { apiPostMock, capabilityMock, toastErrorMock, measureMock } = vi.hoisted(() => ({
+const { apiPostMock, apiGetMock, capabilityMock, toastErrorMock, measureMock } = vi.hoisted(() => ({
   apiPostMock: vi.fn(),
+  apiGetMock: vi.fn(),
   capabilityMock: vi.fn(),
   toastErrorMock: vi.fn(),
   measureMock: vi.fn(),
 }))
 
-vi.mock('../hooks/useApi', () => ({ api: { post: apiPostMock } }))
+vi.mock('../hooks/useApi', () => ({ api: { get: apiGetMock, post: apiPostMock } }))
 vi.mock('../hooks/useOpenPathCapability', () => ({ useOpenPathCapability: capabilityMock }))
 vi.mock('../hooks/useToast', () => ({
   useToast: () => ({ error: toastErrorMock }),
@@ -119,6 +120,10 @@ function seedStoredTabs(tabs: unknown[]) {
 beforeEach(() => {
   apiPostMock.mockReset()
   apiPostMock.mockResolvedValue({ ok: true })
+  apiGetMock.mockReset()
+  // The header's Open with menu probes installed apps; the modal tests only
+  // care about the header chrome, so answer with none.
+  apiGetMock.mockResolvedValue({ apps: [] })
   capabilityMock.mockReset()
   capabilityMock.mockReturnValue(true)
   toastErrorMock.mockReset()
@@ -136,6 +141,21 @@ describe('ResourceModal', () => {
     fireEvent.click(screen.getByText('open-file'))
     expect(await screen.findByRole('tab', { name: 'a.ts' })).toBeTruthy()
     expect(await screen.findByText(/hello world/)).toBeTruthy()
+  })
+
+  it('renders the header Open with menu for a file tab', async () => {
+    renderHarness([fileProvider()])
+    fireEvent.click(screen.getByText('open-file'))
+    await screen.findByRole('tab', { name: 'a.ts' })
+    // Capability resolves true (beforeEach) → the icon-only trigger mounts.
+    expect(await screen.findByRole('button', { name: 'Open with' })).toBeTruthy()
+  })
+
+  it('omits the Open with menu for a non-file tab', async () => {
+    renderHarness([fileProvider()], taskResource('s1', 'task-123456789'))
+    fireEvent.click(screen.getByText('open-file'))
+    await screen.findByRole('tab', { name: 'Task task-123' })
+    expect(screen.queryByRole('button', { name: 'Open with' })).toBeNull()
   })
 
   it('wears a bare type mark on file-backed chips', async () => {

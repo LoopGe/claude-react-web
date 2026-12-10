@@ -15,10 +15,7 @@
 
 import { useEffect, useState } from 'react'
 import { api } from './useApi'
-import { OPEN_PATH_APP_TARGETS, type OpenPathAppsPayload } from '../../shared/open-path'
-
-/** The brand targets, as a precise union (never 'finder'/'terminal'/'browser'). */
-export type OpenPathAppTarget = (typeof OPEN_PATH_APP_TARGETS)[number]
+import { isOpenPathAppTarget, type OpenPathAppTarget, type OpenPathAppsPayload } from '../../shared/open-path'
 
 let cached: OpenPathAppTarget[] | null = null
 let inflight: Promise<OpenPathAppTarget[]> | null = null
@@ -32,8 +29,7 @@ function probe(): Promise<OpenPathAppTarget[]> {
         // is a FAILURE, not "nothing installed": throw so the catch below
         // clears the memo and the next mount retries.
         if (!Array.isArray(r.apps)) throw new Error('malformed /open-path/apps payload')
-        const apps = r.apps.filter((id): id is OpenPathAppTarget =>
-          typeof id === 'string' && (OPEN_PATH_APP_TARGETS as readonly string[]).includes(id))
+        const apps = r.apps.filter(isOpenPathAppTarget)
         cached = apps
         return apps
       })

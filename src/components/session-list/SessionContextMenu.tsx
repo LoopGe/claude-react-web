@@ -10,7 +10,7 @@ import { isMacClient } from '../../utils/client-platform'
 import { BRAND_ICONS } from '../icons/BrandIcons'
 import { OpenPathIcon } from '../icons/OpenPathIcon'
 import { IconTerminal } from '../icons/ToolIcons'
-import { OPEN_PATH_APP_LABELS, type OpenPathTarget } from '../../../shared/open-path'
+import { isOpenPathAppTarget, OPEN_PATH_APP_LABELS, type OpenPathTarget } from '../../../shared/open-path'
 import type { SessionGroup, SessionInfo } from '../../types'
 import { sessionTitleOrFallback } from '../../utils/session-title'
 import { groupSizeLabel } from '../../utils/group-active'
@@ -304,11 +304,12 @@ export function SessionContextMenu({
               ? isMacClient()
                 ? t('menu.openTerminal')
                 : t('menu.openTerminalLower')
-              : target === 'browser'
-                // `browser` is never in `apps` (OPEN_PATH_APP_TARGETS has no
-                // install probe for it) — unreachable, listed for narrowing.
-                ? undefined
-                : OPEN_PATH_APP_LABELS[target]
+              : isOpenPathAppTarget(target)
+                // File/OS targets are never in `apps` (OPEN_PATH_APP_TARGETS
+                // has no install probe for them) — unreachable here, but the
+                // guard keeps this a stable narrowing as targets grow.
+                ? OPEN_PATH_APP_LABELS[target]
+                : undefined
         if (label === undefined) continue
         items.push({
           label,

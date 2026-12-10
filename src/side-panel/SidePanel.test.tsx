@@ -20,6 +20,9 @@ vi.mock('../resources/ResourceModal', () => ({
   TabGlyph: () => null,
   OpenInSystemBrowserButton: () => null,
 }))
+// The tab strip only owns placement; the menu's probes/POSTs are covered by
+// its own test file.
+vi.mock('../components/file-preview/OpenWithMenu', () => ({ OpenWithMenu: () => null }))
 
 const session = {
   id: 's1',

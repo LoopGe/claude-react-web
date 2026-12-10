@@ -10,7 +10,6 @@ import type { AgentDefinitionStore, StoredAgentDefinition } from '../../agent-de
 import type { FileReadResult } from '../../../shared/read-file.js'
 import type { CanonicalEvent } from './canonical.js'
 import type { Frame } from '../native-frames.js'
-import { NativeFileEncodingError } from './file-read.js'
 import type { NativeReadState } from './read-state.js'
 import * as fileRead from './file-read.js'
 
@@ -281,11 +280,20 @@ describe('NativeSession host readFile', () => {
     expect(readNativeTargetMock).not.toHaveBeenCalled()
   })
 
-  it('preserves real read errors', async () => {
+  it('reports binary bytes as an outcome, not a raw encoding error', async () => {
     const { dir, session } = await setup({ permissionMode: 'bypassPermissions' })
+    await writeFile(join(dir, 'installer.exe'), Buffer.from([0x4d, 0x5a, 0x00, 0x00]))
     await writeFile(join(dir, 'invalid.txt'), Buffer.from([0xff]))
 
-    await expect(hostRead(session, 'invalid.txt')).rejects.toBeInstanceOf(NativeFileEncodingError)
+    await expect(hostRead(session, 'installer.exe')).resolves.toEqual({ available: true, binary: true })
+    await expect(hostRead(session, 'invalid.txt')).resolves.toEqual({ available: true, binary: true })
+  })
+
+  it('preserves real read errors', async () => {
+    const { session } = await setup({ permissionMode: 'bypassPermissions' })
+    readNativeTargetMock.mockRejectedValueOnce(new Error('boom'))
+
+    await expect(hostRead(session)).rejects.toThrow('boom')
   })
 
   it('reads during a blocked model turn without waiting for assistantFlush or emitting frames', async () => {

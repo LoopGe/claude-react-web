@@ -168,6 +168,7 @@ import { CANONICAL_SKILL_NAME_FLAGS, CANONICAL_SKILL_NAME_SOURCE } from '../../.
 import type { NativeReadState } from './read-state.js'
 import {
   DEFAULT_READ_MAX_BYTES,
+  NativeFileEncodingError,
   NativeFileUnavailableError,
   readNativeTarget,
   resolveNativeReadTarget,
@@ -2203,6 +2204,12 @@ export class NativeSession implements NativeSessionCore {
       return result
     } catch (err) {
       if (err instanceof NativeFileUnavailableError) return { available: false }
+      // Host previews ask for utf-8; a binary file (NUL / invalid UTF-8) has no
+      // text body to return. That is an outcome of the read, not a failure:
+      // report it as such so the pane can say "binary file, no preview"
+      // instead of surfacing a raw encoding error. Base64 reads never decode,
+      // so this arm only covers the text path.
+      if (err instanceof NativeFileEncodingError) return { available: true, binary: true }
       throw err
     }
   }

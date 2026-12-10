@@ -21,6 +21,12 @@ describe('coerceReadFileOutput', () => {
     expect(coerceReadFileOutput({ contents: '' })).toEqual({ available: true, contents: '' })
   })
 
+  it('keeps a binary outcome as available with no contents', () => {
+    expect(coerceReadFileOutput({ available: true, binary: true }))
+      .toEqual({ available: true, binary: true })
+    expect(coerceReadFileOutput({ binary: 'yes' })).toEqual({ available: false })
+  })
+
   it('treats null (SDK denial/missing) as unavailable', () => {
     expect(coerceReadFileOutput(null)).toEqual({ available: false })
     expect(coerceReadFileOutput(undefined)).toEqual({ available: false })

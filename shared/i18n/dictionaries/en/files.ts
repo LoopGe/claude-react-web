@@ -92,8 +92,16 @@ export const en = {
   'pdf.pageAria': 'PDF page {page}',
   'pdf.noCanvasContext': 'PDF canvas has no 2D context',
 
+  'openWith.label': 'Open with',
+  'openWith.default': 'Open with default app',
+  'openWith.reveal': 'Show in file manager',
+  'openWith.copyPath': 'Copy path',
+  'openWith.copied': 'Path copied',
+  'openWith.failed': 'Failed to open: {error}',
+
   'preview.reading': 'Reading…',
   'preview.unavailable': 'Needs read permission, or the file is missing.',
+  'preview.binary': 'This is a binary file, so it cannot be previewed as text.',
   'preview.imageTooLarge': 'Image is too large to preview (over {mb}\u00a0MB).',
   'preview.viewSource': 'View source',
   'preview.viewPreview': 'View preview',

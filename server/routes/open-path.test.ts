@@ -246,10 +246,10 @@ describe('POST /open-path', () => {
     expect(spawnMock).not.toHaveBeenCalled()
   })
 
-  it('rejects a path that is a file, not a directory', async () => {
+  it('rejects a file for a directory-only target', async () => {
     const file = tmpDir + '/file.txt'
     await writeFile(file, 'hi')
-    const res = await req(makeApp(), 'POST', '/open-path', { path: file, target: 'finder' }, '127.0.0.1')
+    const res = await req(makeApp(), 'POST', '/open-path', { path: file, target: 'terminal' }, '127.0.0.1')
     expect(res.status).toBe(400)
     expect(execFileMock).not.toHaveBeenCalled()
     expect(spawnMock).not.toHaveBeenCalled()
@@ -554,6 +554,119 @@ describe('POST /open-path', () => {
     const [command, args] = spawnMock.mock.calls[0]
     expect(command).toBe('xdg-open')
     expect(args[0].endsWith('/page.html')).toBe(true)
+  })
+})
+
+// File targets are the preview's escape hatch: any file can be handed to its
+// default app, revealed in the file manager, or opened in an installed editor
+// (the file-preview "Open with" menu). Terminals stay directory-only.
+describe('file open targets', () => {
+  it('reveals a file in Finder on darwin', async () => {
+    const file = `${tmpDir}/installer.exe`
+    await writeFile(file, 'MZ')
+
+    const res = await req(makeApp(), 'POST', '/open-path', { path: file, target: 'finder' }, '127.0.0.1')
+
+    expect(res.status).toBe(200)
+    expect(execFileMock).toHaveBeenCalledWith('open', ['-R', file], expect.anything(), expect.anything())
+  })
+
+  it('selects a file in Explorer on win32 with quote-the-path verbatim argv', async () => {
+    platformMock.mockReturnValue('win32')
+    // The exact feature filename: a space must survive Explorer's parser.
+    const file = `${tmpDir}/claude-react-web Setup 0.8.0.exe`
+    await writeFile(file, 'MZ')
+
+    const res = await req(makeApp(), 'POST', '/open-path', { path: file, target: 'finder' }, '127.0.0.1')
+
+    expect(res.status).toBe(200)
+    expect(execFileMock).toHaveBeenCalledWith(
+      'explorer',
+      [`/select,"${file}"`],
+      expect.objectContaining({ windowsVerbatimArguments: true }),
+      expect.anything(),
+    )
+  })
+
+  it('reveals the containing directory for a file on linux', async () => {
+    platformMock.mockReturnValue('linux')
+    const file = `${tmpDir}/installer.exe`
+    await writeFile(file, 'MZ')
+
+    const res = await req(makeApp(), 'POST', '/open-path', { path: file, target: 'finder' }, '127.0.0.1')
+
+    expect(res.status).toBe(200)
+    expect(execFileMock).toHaveBeenCalledWith('xdg-open', [tmpDir], expect.anything(), expect.anything())
+  })
+
+  it('opens any file with the OS default handler', async () => {
+    const file = `${tmpDir}/installer.exe`
+    await writeFile(file, 'MZ')
+
+    const res = await req(makeApp(), 'POST', '/open-path', { path: file, target: 'default' }, '127.0.0.1')
+
+    expect(res.status).toBe(200)
+    expect(spawnMock).toHaveBeenCalledTimes(1)
+    const [command, args] = spawnMock.mock.calls[0]
+    expect(command).toBe('open')
+    expect(args[0]).toMatch(/^file:\/\/\//)
+    expect(args[0].endsWith('/installer.exe')).toBe(true)
+  })
+
+  it('uses the fixed-argument Windows default launcher', async () => {
+    platformMock.mockReturnValue('win32')
+    const file = `${tmpDir}/installer.exe`
+    await writeFile(file, 'MZ')
+
+    const res = await req(makeApp(), 'POST', '/open-path', { path: file, target: 'default' }, '127.0.0.1')
+
+    expect(res.status).toBe(200)
+    const [command, args] = spawnMock.mock.calls[0]
+    expect(command).toBe('rundll32')
+    expect(args[0]).toBe('url.dll,FileProtocolHandler')
+  })
+
+  it('reports a default-app launcher that exits non-zero (no handler) as a failure', async () => {
+    const file = `${tmpDir}/installer.exe`
+    await writeFile(file, 'MZ')
+    spawnMock.mockImplementation(() => {
+      const child = new EventEmitter() as SpawnChild
+      child.unref = vi.fn()
+      process.nextTick(() => {
+        child.emit('spawn')
+        // `xdg-open` exits non-zero when no application is associated.
+        child.emit('exit', 4, null)
+      })
+      return child
+    })
+
+    const res = await req(makeApp(), 'POST', '/open-path', { path: file, target: 'default' }, '127.0.0.1')
+
+    expect(res.status).toBe(500)
+    expect((await res.json() as { error: string }).error).toContain('exited with code 4')
+  })
+
+  it('rejects a directory for the file-only default target', async () => {
+    const res = await req(makeApp(), 'POST', '/open-path', { path: tmpDir, target: 'default' }, '127.0.0.1')
+
+    expect(res.status).toBe(400)
+    expect(spawnMock).not.toHaveBeenCalled()
+    expect(execFileMock).not.toHaveBeenCalled()
+  })
+
+  it('opens a file in an installed brand editor', async () => {
+    const file = `${tmpDir}/app.ts`
+    await writeFile(file, 'const x = 1')
+
+    const res = await req(makeApp(), 'POST', '/open-path', { path: file, target: 'vscode' }, '127.0.0.1')
+
+    expect(res.status).toBe(200)
+    expect(execFileMock).toHaveBeenCalledWith(
+      'open',
+      ['-a', 'Visual Studio Code', file],
+      expect.anything(),
+      expect.anything(),
+    )
   })
 })
 
@@ -1019,7 +1132,7 @@ describe('openCommandsFor app-paths resolution', () => {
 
   it('launches the registry-resolved exe first, fixed paths as fall-through', async () => {
     const cmds = await openCommandsFor('win32', 'vscode', '/proj', winEnv, async (exe) =>
-      exe === 'Code.exe' ? 'D:/custom/Microsoft VS Code/Code.exe' : null,
+      exe === 'Code.exe' ? 'D:/custom/Microsoft VS Code/Code.exe' : null, 'directory',
     )
     expect(cmds.map((c) => c.file)).toEqual([
       'D:/custom/Microsoft VS Code/Code.exe',
@@ -1030,7 +1143,7 @@ describe('openCommandsFor app-paths resolution', () => {
   })
 
   it('skips the registry row when it proves nothing', async () => {
-    const cmds = await openCommandsFor('win32', 'vscode', '/proj', winEnv, async () => null)
+    const cmds = await openCommandsFor('win32', 'vscode', '/proj', winEnv, async () => null, 'directory')
     expect(cmds.map((c) => c.file)).toEqual([
       '/w/LocalAppData/Programs/Microsoft VS Code/Code.exe',
       '/w/ProgramFiles/Microsoft VS Code/Code.exe',

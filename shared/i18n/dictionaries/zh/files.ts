@@ -88,8 +88,16 @@ export const zh = {
   'pdf.pageAria': 'PDF 第 {page} 页',
   'pdf.noCanvasContext': 'PDF 画布没有 2D 上下文',
 
+  'openWith.label': '打开方式',
+  'openWith.default': '用默认应用打开',
+  'openWith.reveal': '在文件夹中显示',
+  'openWith.copyPath': '复制路径',
+  'openWith.copied': '已复制路径',
+  'openWith.failed': '打开失败：{error}',
+
   'preview.reading': '读取中…',
   'preview.unavailable': '需要读取权限，或文件不存在。',
+  'preview.binary': '这是二进制文件，无法以文本方式预览。',
   'preview.imageTooLarge': '图片过大，无法预览（超过 {mb} MB）。',
   'preview.viewSource': '查看源文件',
   'preview.viewPreview': '查看预览',

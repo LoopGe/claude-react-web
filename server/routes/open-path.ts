@@ -1,5 +1,7 @@
-// Open-path routes: reveal a directory in the SERVER machine's file manager,
-// open it in a terminal, or open an HTML file in its default browser. The path
+// Open-path routes: reveal a directory or file in the SERVER machine's file
+// manager, open a directory in a terminal / brand editor, or open a file in
+// its OS default application (the file preview's "Open with" escape hatch).
+// The path
 // semantics follow the session cwd — the files live wherever this process runs,
 // so these actions mean on this machine (exactly what a localhost user wants;
 // for a LAN client the action is meaningless, which is why the routes are
@@ -24,14 +26,17 @@
 //     itself) — never at the app's eventual exit, and the child is never
 //     killed. A first-instance editor IS the Electron main process: waiting
 //     for its exit under a timeout terminated VS Code ~10s after it opened
-//     (the recorded defect).
+//     (the recorded defect). The default-app opener runs under the WATCH
+//     contract too: the application it hands the file to may outlive it, but
+//     a no-handler refusal exits non-zero immediately and must fail the
+//     request instead of counting as launched.
 
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, constants, stat } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { dirname, isAbsolute } from 'node:path'
 import { joinForPlatform } from '../platform-path.js'
 import { pathToFileURL } from 'node:url'
 import { homedir, platform } from 'node:os'
@@ -39,11 +44,13 @@ import { createLogger } from '../log.js'
 import { HttpError } from '../errors.js'
 import { safeJson } from './index.js'
 import {
-  isHtmlFilePath,
   isOpenPathTarget,
+  openPathTargetFitsPath,
   OPEN_PATH_APP_TARGETS,
   OPEN_PATH_TARGETS,
+  OPEN_PATH_TARGET_SCOPE,
   type OpenPathAppsPayload,
+  type OpenPathPathKind,
   type OpenPathTarget,
 } from '../../shared/open-path.js'
 import { extractTargetIcon, hostIconDeps, type ExtractedIcon, type OpenPathGlyphTarget } from '../open-path-icons.js'
@@ -219,6 +226,21 @@ const APP_CATALOG: Readonly<
   },
 }
 
+/** One resolved launch command: the executable, its fixed argv, and how the
+ *  request should settle for it. */
+export interface OpenCommandCandidate {
+  readonly file: string
+  readonly args: string[]
+  readonly fallThroughOnExit?: boolean
+  readonly exitsByContract?: boolean
+  /** Build the Windows command line verbatim instead of letting libuv quote
+   *  the whole argument. Explorer's `/select,"<path>"` form needs the quotes
+   *  INSIDE the argument; a path with spaces otherwise becomes one quoted
+   *  token Explorer does not parse. Windows paths cannot contain a `"`, so the
+   *  embedded quotes are safe. */
+  readonly windowsVerbatimArgs?: boolean
+}
+
 /** Fixed argv per platform — resolved here so every branch is unit-testable
  *  and the route body stays free of OS conditionals. Returns a CANDIDATE
  *  LIST: the linux terminal entry tries Debian's `x-terminal-emulator`
@@ -234,8 +256,12 @@ export async function openCommandsFor(
   path: string,
   env: NodeJS.ProcessEnv,
   appPathsTarget: AvailabilityDeps['appPathsTarget'],
-): Promise<Array<{ file: string; args: string[]; fallThroughOnExit?: boolean; exitsByContract?: boolean }>> {
-  if (target === 'browser') {
+  pathKind: OpenPathPathKind,
+): Promise<OpenCommandCandidate[]> {
+  // File targets hand the path to the OS default handler. On win32 the
+  // FileProtocolHandler rundll32 entry is the ShellExecute route for a file
+  // URL (the same argv the browser target already uses).
+  if (target === 'browser' || target === 'default') {
     const url = pathToFileURL(path).href
     if (platformName === 'darwin') return [{ file: 'open', args: [url] }]
     if (platformName === 'win32') {
@@ -244,15 +270,32 @@ export async function openCommandsFor(
     return [{ file: 'xdg-open', args: [url] }]
   }
   if (platformName === 'darwin') {
+    // Reveal semantics: `open -R` points Finder at the file or the directory.
     if (target === 'finder') return [{ file: 'open', args: ['-R', path], exitsByContract: true }]
     if (target === 'terminal') return [{ file: 'open', args: ['-a', 'Terminal', path], exitsByContract: true }]
   } else if (platformName === 'win32') {
-    if (target === 'finder') return [{ file: 'explorer', args: [path], exitsByContract: true }]
+    // A file is REVEALED (`/select,`), never launched — `explorer <file>`
+    // would execute it, which is the binary-preview file's opposite intent.
+    if (target === 'finder') {
+      if (pathKind === 'file') {
+        return [{
+          file: 'explorer',
+          args: [`/select,"${path}"`],
+          windowsVerbatimArgs: true,
+          exitsByContract: true,
+        }]
+      }
+      return [{ file: 'explorer', args: [path], exitsByContract: true }]
+    }
     // A first-instance wt.exe IS the terminal window process — not an
     // exit-by-contract opener, despite being the generic terminal launcher.
     if (target === 'terminal') return [{ file: 'wt', args: ['-d', path] }]
   } else {
-    if (target === 'finder') return [{ file: 'xdg-open', args: [path], exitsByContract: true }]
+    // xdg-open has no portable "select this file" verb: reveal the containing
+    // directory for a file, and the directory itself otherwise.
+    if (target === 'finder') {
+      return [{ file: 'xdg-open', args: [pathKind === 'file' ? dirname(path) : path], exitsByContract: true }]
+    }
     if (target === 'terminal') {
       return [
         // The Debian alternative can be ANY terminal (xterm is the window
@@ -265,7 +308,7 @@ export async function openCommandsFor(
   }
   const rows = APP_CATALOG[target]?.[platformName as NodeJS.Platform]
   if (!rows) return []
-  const candidates: Array<{ file: string; args: string[]; fallThroughOnExit?: boolean; exitsByContract?: boolean }> = []
+  const candidates: OpenCommandCandidate[] = []
   for (const row of rows) {
     const file = await launchFileFor(row.locator, env, appPathsTarget)
     if (file === null) continue
@@ -395,9 +438,16 @@ type LaunchOutcome =
  *  timeout that kills a wedged opener. A timeout kill is a FAILURE outcome:
  *  on Windows TerminateProcess surfaces as exit code 1, which must not be
  *  mistaken for the explorer exit-1 success quirk. */
-async function launchAndWait(file: string, args: string[]): Promise<LaunchOutcome> {
+async function launchAndWait(
+  file: string,
+  args: string[],
+  windowsVerbatimArgs = false,
+): Promise<LaunchOutcome> {
   try {
-    await execFileAsync(file, args, { timeout: OPENER_TIMEOUT_MS })
+    await execFileAsync(file, args, {
+      timeout: OPENER_TIMEOUT_MS,
+      ...(windowsVerbatimArgs ? { windowsVerbatimArguments: true } : {}),
+    })
     return { kind: 'launched' }
   } catch (err) {
     const error = err as NodeJS.ErrnoException & { killed?: boolean }
@@ -579,23 +629,39 @@ export function buildOpenPathRouter(): Hono {
     }
 
     const st = await stat(path).catch(() => null)
-    if (target === 'browser') {
-      if (!st?.isFile() || !isHtmlFilePath(path)) {
-        throw new HttpError(400, `not an HTML file: ${path}`)
-      }
-    } else if (!st || !st.isDirectory()) {
-      throw new HttpError(400, `not a directory: ${path}`)
+    const pathKind = st?.isDirectory() ? 'directory' : st?.isFile() ? 'file' : null
+    if (pathKind === null) {
+      throw new HttpError(400, `not a file or directory: ${path}`)
+    }
+    // One scope table drives validation here and the client's open-with menu
+    // (shared/open-path.ts), so a target cannot be offered where the POST
+    // would refuse it.
+    if (!openPathTargetFitsPath(target, pathKind, path)) {
+      const scope = OPEN_PATH_TARGET_SCOPE[target]
+      throw new HttpError(
+        400,
+        scope === 'html-file'
+          ? `not an HTML file: ${path}`
+          : scope === 'directory'
+            ? `not a directory: ${path}`
+            : `not a file: ${path}`,
+      )
     }
 
-    if (target === 'browser') {
-      const [{ file, args }] = await openCommandsFor(platform(), target, path, process.env, appPathsTarget)
-      log.info(`open target=browser file=${file} path=${path}`)
-      const outcome = await launchDetached(file, args, 0)
+    if (target === 'browser' || target === 'default') {
+      const [{ file, args }] = await openCommandsFor(platform(), target, path, process.env, appPathsTarget, pathKind)
+      log.info(`open target=${target} file=${file} path=${path}`)
+      // The browser settles at spawn (its eventual exit is none of the
+      // request's business). The default-app launcher is a short-lived OS
+      // opener (`open` / `xdg-open` / rundll32): a NO-HANDLER case exits
+      // non-zero right away, and the watch window must surface it as a failure
+      // instead of reporting a launch that never happened.
+      const outcome = await launchDetached(file, args, target === 'default' ? LAUNCH_WATCH_MS : 0)
       if (outcome.kind !== 'launched') throw new HttpError(500, `failed to open ${path}: ${outcome.message}`)
       return c.json({ ok: true })
     }
 
-    const candidates = await openCommandsFor(platform(), target, path, process.env, appPathsTarget)
+    const candidates = await openCommandsFor(platform(), target, path, process.env, appPathsTarget, pathKind)
     if (candidates.length === 0) {
       // A brand target with no launch rows on this platform: the menu should
       // never have offered it (GET /apps gates that), so this is abuse or a
@@ -607,10 +673,10 @@ export function buildOpenPathRouter(): Hono {
     // as long as its window gets the detached watch. One outcome chain
     // serves both.
     let lastMessage = ''
-    for (const { file, args, fallThroughOnExit, exitsByContract } of candidates) {
+    for (const { file, args, fallThroughOnExit, exitsByContract, windowsVerbatimArgs } of candidates) {
       log.info(`open target=${target} file=${file} path=${path}`)
       const outcome = exitsByContract
-        ? await launchAndWait(file, args)
+        ? await launchAndWait(file, args, windowsVerbatimArgs)
         : await launchDetached(file, args, LAUNCH_WATCH_MS)
       if (outcome.kind === 'launched') return c.json({ ok: true })
       lastMessage = outcome.message

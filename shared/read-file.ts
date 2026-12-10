@@ -31,6 +31,10 @@ export interface FileReadResult {
   truncated?: boolean
   /** UTF-8 text (default) or base64 (binary passthrough). */
   encoding?: 'utf-8' | 'base64'
+  /** True when a utf-8 read found binary bytes (NUL / invalid UTF-8). The file
+   *  exists and was readable, but it has no text body to preview: `contents`
+   *  is absent and the client shows a binary-file notice. */
+  binary?: true
 }
 
 /** Defensive narrowing of an unknown SDK readFile result into FileReadResult.
@@ -47,5 +51,9 @@ export function coerceReadFileOutput(v: unknown): FileReadResult {
   if (r.truncated === true) out.truncated = true
   if (r.encoding === 'base64') out.encoding = 'base64'
   else if (r.encoding === 'utf-8') out.encoding = 'utf-8'
+  if (r.binary === true) {
+    out.available = true
+    out.binary = true
+  }
   return out
 }

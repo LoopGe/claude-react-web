@@ -114,6 +114,19 @@ describe('FilePreviewBody images', () => {
   })
 })
 
+describe('FilePreviewBody binary files', () => {
+  it('shows the binary notice instead of the code view', () => {
+    renderBody('/repo/installer.exe', 'installer.exe', { available: true, binary: true })
+    expect(document.body.textContent).toContain('binary file')
+    expect(document.body.querySelector('.file-viewer-code')).toBeNull()
+  })
+
+  it('does not treat a binary outcome as an unavailable read', () => {
+    renderBody('/repo/installer.exe', 'installer.exe', { available: true, binary: true })
+    expect(document.body.textContent).not.toContain('Needs read permission')
+  })
+})
+
 describe('FilePreviewBody markdown and text', () => {
   it('renders numbered lines and highlights the line target', () => {
     renderBody('/repo/a.ts', 'a.ts', { available: true, contents: 'one\ntwo\nthree' }, { line: 2 })

@@ -99,6 +99,10 @@ export function FilePreviewBody({
   // hint before we actually know the read was denied/missed.
   const pending = loading || (!error && data === null)
   const available = data?.available ?? false
+  // A binary file (NUL / invalid UTF-8) was readable but has no text body:
+  // the server reports it as an outcome, so it gets its own notice instead of
+  // the code view or a raw "file contains NUL bytes" failure.
+  const binary = data?.binary === true
   const contents = data?.contents
   const truncated = data?.truncated
   // PDF preview gates on base64 exactly like the image branch: a read without
@@ -130,10 +134,13 @@ export function FilePreviewBody({
       {!pending && !error && !available && (
         <div className="hint">{t('preview.unavailable')}</div>
       )}
+      {!pending && !error && available && binary && (
+        <div className="hint">{t('preview.binary')}</div>
+      )}
       {/* No `!error` gate on the content: the registry retains the last good
           value beside a refetch failure, and a transient error must not blank
           the file the user is looking at. */}
-      {!pending && available && contents !== undefined && (
+      {!pending && available && !binary && contents !== undefined && (
         // An image only becomes a preview when the read really returned base64:
         // the SDK documents `encoding` as absent when an older CLI ignored the
         // request, in which case `contents` is utf-8 text and must NOT be fed

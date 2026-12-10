@@ -198,6 +198,19 @@ describe('native readFile and read-state through SessionManager', () => {
     })
   })
 
+  it('reports a binary file as an outcome instead of a read failure', async () => {
+    const fx = await makeFixture()
+    const id = await createSession(fx)
+    await writeFile(join(fx.project, 'installer.exe'), Buffer.from([0x4d, 0x5a, 0x00, 0x00]))
+
+    await expect(fx.sm.readFile(id, 'installer.exe')).resolves.toEqual({ available: true, binary: true })
+    await expect(fx.sm.readFile(id, 'installer.exe', { encoding: 'base64' })).resolves.toMatchObject({
+      available: true,
+      contents: Buffer.from([0x4d, 0x5a, 0x00, 0x00]).toString('base64'),
+      encoding: 'base64',
+    })
+  })
+
   it('seeds through the manager so a model Edit needs no prior model Read', async () => {
     const fx = await makeFixture()
     const id = await createSession(fx)
