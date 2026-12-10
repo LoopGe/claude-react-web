@@ -19,7 +19,7 @@ import { useToast } from '../hooks/useToast'
 import { useT } from '../i18n/useT'
 import { useSessionActiveWorktree } from '../session-store/selectors'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
-import { dndData, panelDropHint, pointerOnlyListeners } from '../dnd/payload'
+import { dndData, panelDropKind, pointerOnlyListeners } from '../dnd/payload'
 import { useActiveDrag } from '../dnd/active-drag'
 import { useGitStatus } from '../hooks/useGitStatus'
 import { PluginHeaderChipSlot } from '../app-plugins/PluginHeaderChipSlot'
@@ -437,11 +437,11 @@ export const ChatPanel = memo(function ChatPanel({
   // in-flight drag, ring + name the outcome exactly (swap vs replace). The active
   // payload comes from App's ActiveDragContext (flips twice per drag), never
   // from useDndContext (identity churns on every collision update — this is
-  // the heaviest component in the tree). panelDropHint is the pure contract:
+  // the heaviest component in the tree). panelDropKind is the pure contract:
   // incompatible drags and self-targets keep the panel unlit, so the
   // affordance never promises an outcome handleDndEnd won't produce.
   const activeDrag = useActiveDrag()
-  const dropHint = panelDrop.isOver ? panelDropHint(activeDrag, session.id) : null
+  const dropHint = panelDrop.isOver ? panelDropKind(activeDrag, session.id) : null
   // Stable combined node ref for the section (draggable + droppable). The
   // draggable NODE is the whole panel: dnd-kit aligns the drag ghost and
   // measures the drop animation's target from this node's rect, and the

@@ -1,11 +1,4 @@
 {
-  "total": 11,
-  "files": {
-    "app/terminal-shortcut.ts": 1,
-    "dnd/payload.ts": 3,
-    "error-capture-boundary.tsx": 3,
-    "error-capture.ts": 2,
-    "session-sync/useSessionStreamError.ts": 1,
-    "setup-required.ts": 1
-  }
+  "total": 0,
+  "files": {}
 }

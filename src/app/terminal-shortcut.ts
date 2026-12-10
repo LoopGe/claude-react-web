@@ -41,6 +41,8 @@ export interface TerminalToggleInput {
   terminalOpenFor: string | null
   /** Any App-hosted true modal is open (palette / ConfirmDialog / picker…). */
   modalOpen: boolean
+  /** Palette label; the caller binds it to the active locale. */
+  description: string
   onOpen: (sessionId: string) => void
   onClose: () => void
   /** Fired when a focused, unsupported session's toggle is pressed — App
@@ -67,7 +69,7 @@ export function terminalToggleShortcut(input: TerminalToggleInput): Shortcut {
   return {
     combo: 'ctrl+`',
     allowInInput: true,
-    description: 'Toggle terminal',
+    description: input.description,
     // Same capability fact gates the toggle, the toast, and palette visibility.
     paletteHidden: !input.supported,
     paletteAction: toggle,

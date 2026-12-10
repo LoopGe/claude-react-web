@@ -23,6 +23,7 @@ function setup(overrides: Partial<TerminalToggleInput> = {}) {
   const onClose = vi.fn()
   const onUnsupported = vi.fn()
   const input: TerminalToggleInput = {
+    description: 'Toggle terminal',
     focusedId: 's1',
     supported: true,
     terminalOpenFor: null,
@@ -160,6 +161,7 @@ describe('terminalToggleShortcut', () => {
 
   it('hides the palette entry when unsupported, shows it when supported', () => {
     const base = {
+      description: 'Toggle terminal',
       focusedId: 's1',
       terminalOpenFor: null,
       modalOpen: false,
@@ -187,6 +189,7 @@ describe('terminalToggleShortcut', () => {
     const onOpen = vi.fn()
     const onClose = vi.fn()
     const shortcut = terminalToggleShortcut({
+      description: 'Toggle terminal',
       focusedId: 's1',
       supported: true,
       terminalOpenFor: null,
@@ -211,6 +214,7 @@ describe('terminalToggleShortcut', () => {
     const onOpen = vi.fn()
     const onClose = vi.fn()
     const shortcut = terminalToggleShortcut({
+      description: 'Toggle terminal',
       focusedId: 's1',
       supported: true,
       terminalOpenFor: 's1',
@@ -228,6 +232,7 @@ describe('terminalToggleShortcut', () => {
     const onOpen = vi.fn()
     const onUnsupported = vi.fn()
     const shortcut = terminalToggleShortcut({
+      description: 'Toggle terminal',
       focusedId: 's1',
       supported: false,
       terminalOpenFor: null,
@@ -247,6 +252,7 @@ describe('terminalToggleShortcut', () => {
     const onOpen = vi.fn()
     const onUnsupported = vi.fn()
     const shortcut = terminalToggleShortcut({
+      description: 'Toggle terminal',
       focusedId: null,
       supported: true,
       terminalOpenFor: null,

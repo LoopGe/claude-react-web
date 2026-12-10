@@ -3482,6 +3482,7 @@ export function App() {
         // textarea. Routing + true-modal suppression live in the tested
         // factory; the palette entry comes free from its description.
         terminalToggleShortcut({
+          description: tNav('shortcut.toggleTerminal'),
           focusedId,
           supported: focusedTerminalSupported,
           terminalOpenFor: effectiveTerminalOpenFor,

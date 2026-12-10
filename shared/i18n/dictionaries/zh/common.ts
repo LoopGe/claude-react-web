@@ -26,6 +26,8 @@ export const zh = {
   'crash.title': '出了点问题',
   'crash.detailPrefix': '应用遇到了意外错误。下面的详细信息也已记录在控制台和',
   'crash.detailSuffix': '。',
+  'crash.componentStack': '组件栈：',
+  'crash.stack': '调用栈：',
   'crash.reload': '重新加载',
   'crash.copyError': '复制错误信息',
   'crash.copied': '已复制',

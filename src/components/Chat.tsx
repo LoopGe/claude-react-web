@@ -12,7 +12,7 @@ import { lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from 'react-dom'
 import { sessionTitleOrFallback } from '../utils/session-title'
 import { shouldMountRecapWindow } from '../utils/recap-visibility'
-import { setupRequiredDisplay } from '../setup-required'
+import { isSetupRequiredError, setupRequiredDisplay } from '../setup-required'
 // SettingsPanel is split into its own chunk: it is a per-panel overlay that
 // many sessions never open, so keeping it out of the main bundle shrinks
 // first paint. SettingsPanel stays mounted once opened (CSS-hidden when
@@ -2814,7 +2814,7 @@ export const Chat = memo(function Chat({
               role="alert"
               aria-live="polite"
             >
-              {error ?? ''}
+              {error != null && isSetupRequiredError(error) ? tRuntime('setup.apiKeyRequired') : error ?? ''}
             </div>
             <Composer
               composerControls={composerControls}

@@ -334,6 +334,7 @@ export const en = {
   'shortcut.refreshRecap': 'Refresh session recap',
   'shortcut.backgroundTasks': 'Background current tasks',
   'shortcut.escape': 'Close overlay / Interrupt (or resume picker when idle)',
+  'shortcut.toggleTerminal': 'Toggle terminal',
   'shortcut.prevUser': 'Scroll to previous user message',
   'shortcut.nextUser': 'Scroll to next user message',
   'shortcut.prevTurn': 'Scroll to previous turn’s reply',

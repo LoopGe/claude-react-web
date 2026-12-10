@@ -132,7 +132,7 @@ export interface ActiveDragInfo {
  *  affordance can preview that, and hiding the pill for dormant cards would
  *  misname the common success path). Pure so the contract is unit-testable
  *  next to the payload union it dispatches on. */
-export function panelDropHint(
+export function panelDropKind(
   active: ActiveDragInfo | null,
   ownSessionId: string,
 ): 'replace' | 'swap' | null {

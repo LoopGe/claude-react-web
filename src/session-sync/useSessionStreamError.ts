@@ -22,10 +22,11 @@ import { useSessionField } from '../session-store/selectors'
 import { useT } from '../i18n/useT'
 import { isSetupRequiredError, notifySetupRequired } from '../setup-required'
 
-/** The placeholder string the projection writes during a WS reconnect. Kept
- *  in a shared constant so the online-suppression and reconnecting-promotion
- *  rules read the same literal. */
-export const STREAM_RECONNECTING_MESSAGE = 'Stream reconnecting…'
+/** Reconnect marker stored in the session error field. A state sentinel, never
+ *  rendered: the projection replaces it with the localized reconnecting line.
+ *  Shared so the online-suppression and reconnecting-promotion rules read the
+ *  same value. */
+export const STREAM_RECONNECTING_SENTINEL = 'Stream reconnecting…'
 
 export function useSessionStreamError(sessionId: string): string | null {
   const error = useSessionField(sessionId, 'error')
@@ -45,7 +46,7 @@ export function useSessionStreamError(sessionId: string): string | null {
       // (anything other than null or the placeholder itself) takes priority
       // — the user already knows the channel is down, the real error tells
       // them WHY this panel is broken.
-      return error == null || error === STREAM_RECONNECTING_MESSAGE
+      return error == null || error === STREAM_RECONNECTING_SENTINEL
         ? tRuntime('connection.streamReconnecting')
         : error
     }
@@ -53,7 +54,7 @@ export function useSessionStreamError(sessionId: string): string | null {
       // The channel healed. The reconnecting placeholder is stale and must
       // go; a real error stays until it is explicitly cleared (the
       // subscribe-result path in the synchronizer clears it).
-      return error === STREAM_RECONNECTING_MESSAGE ? null : error
+      return error === STREAM_RECONNECTING_SENTINEL ? null : error
     }
     // 'connecting' (the only remaining state) — pass through unchanged.
     return error

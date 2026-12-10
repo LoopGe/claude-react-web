@@ -10,6 +10,9 @@ import { tt } from './i18n/ambient'
 import { writeClipboard } from './hooks/useCopy'
 import { crashFrom, recordCrash, type CrashRecord } from './error-capture'
 
+/** Global the crash card tells users to inspect; a code identifier, not copy. */
+const LAST_ERROR_GLOBAL = 'window.__crwLastError'
+
 interface RootErrorBoundaryProps {
   children: ReactNode
 }
@@ -133,7 +136,7 @@ function CrashScreen({ crash, onReload }: { crash: CrashRecord; onReload: () => 
         </div>
         <p style={{ margin: '0 0 12px', color: 'var(--fg-muted)', fontSize: 'var(--fs-sm)' }}>
           {tt('common', 'crash.detailPrefix')}{' '}
-          <code style={{ fontFamily: 'var(--mono)', fontSize: 'var(--fs-xs)' }}>window.__crwLastError</code>
+          <code style={{ fontFamily: 'var(--mono)', fontSize: 'var(--fs-xs)' }}>{LAST_ERROR_GLOBAL}</code>
           {tt('common', 'crash.detailSuffix')}
         </p>
         <pre
@@ -153,8 +156,8 @@ function CrashScreen({ crash, onReload }: { crash: CrashRecord; onReload: () => 
           }}
         >
           {crash.message}
-          {crash.componentStack ? `\n\ncomponentStack:\n${crash.componentStack}` : ''}
-          {crash.stack ? `\n\nstack:\n${crash.stack}` : ''}
+          {crash.componentStack ? `\n\n${tt('common', 'crash.componentStack')}\n${crash.componentStack}` : ''}
+          {crash.stack ? `\n\n${tt('common', 'crash.stack')}\n${crash.stack}` : ''}
         </pre>
         <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
           <button type="button" onClick={onReload} style={btnStyle}>

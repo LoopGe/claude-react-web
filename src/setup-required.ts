@@ -18,15 +18,13 @@ export function notifySetupRequired(): void {
   window.dispatchEvent(new CustomEvent(SETUP_REQUIRED_EVENT))
 }
 
-/** The user-facing line shown beside the gate (the raw server sentence is
- *  internal; this is the actionable wording). */
-export const SETUP_REQUIRED_MESSAGE = 'An API key is required to run this session. Configure one to continue.'
-
-/** Map an error message to the setup display line — notifying the gate — or
- *  null when it is not the setup refusal. One shared mapper keeps the catch
- *  sites a single line instead of duplicated branches. */
+/** Map an error message to the setup refusal — notifying the gate — or null
+ *  when it is not the setup refusal. The sentence stays internal: the error
+ *  bar and the stream projection recognize it via isSetupRequiredError and
+ *  render the localized line. One shared mapper keeps the catch sites a
+ *  single line instead of duplicated branches. */
 export function setupRequiredDisplay(message: string): string | null {
   if (!isSetupRequiredMessage(message)) return null
   notifySetupRequired()
-  return SETUP_REQUIRED_MESSAGE
+  return message
 }

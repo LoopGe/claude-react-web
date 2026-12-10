@@ -159,6 +159,9 @@ const SKIP_PATH = [
   /(?:^|\/)test\//,
   // Pure state/replay diagnostics — not interface chrome.
   /(?:^|\/)session-store\//,
+  // Crash diagnostics recorded by the module-level error listeners; browser-
+  // supplied messages are data for the crash card, not interface copy.
+  /(?:^|\/)error-capture\.ts$/,
   // Dev-only inspector surface.
   /(?:^|\/)client-debug\//,
   // Deliberately non-copy literals (product/file/grammar examples).

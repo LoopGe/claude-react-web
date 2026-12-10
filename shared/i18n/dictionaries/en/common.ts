@@ -43,6 +43,8 @@ export const en = {
   'crash.title': 'Something went wrong',
   'crash.detailPrefix': 'The app hit an unexpected error. The details below are also in the console and',
   'crash.detailSuffix': '.',
+  'crash.componentStack': 'componentStack:',
+  'crash.stack': 'stack:',
   'crash.reload': 'Reload',
   'crash.copyError': 'Copy error',
   'crash.copied': 'Copied',

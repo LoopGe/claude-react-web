@@ -319,6 +319,7 @@ export const zh = {
   'shortcut.refreshRecap': '刷新会话摘要',
   'shortcut.backgroundTasks': '将当前任务转入后台',
   'shortcut.escape': '关闭浮层 / 中断（空闲时打开恢复选择器）',
+  'shortcut.toggleTerminal': '切换终端',
   'shortcut.prevUser': '滚动到上一条用户消息',
   'shortcut.nextUser': '滚动到下一条用户消息',
   'shortcut.prevTurn': '滚动到上一回合的回复',
