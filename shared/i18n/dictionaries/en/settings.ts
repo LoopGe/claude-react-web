@@ -316,12 +316,9 @@ export const en = {
     "Defaults for every session. The pinned header and recap rows are overridable per session (session Settings → Appearance); streaming preview is a global-only personal preference. Transcript spacing, message text density, font size and animation speed now live in the header's Theme menu.",
   'global.display.transcriptDetail': 'Transcript detail',
   'global.display.transcriptDetailHint':
-    'Compact folds completed work and intermediate replies immediately; Standard holds work briefly then folds; Detailed keeps completed work open; Classic keeps the pre-Work-Run layout (tool groups fold, no Work Run); Verbose removes Work Run grouping and flattens tool rows. Sessions can override this in their own Settings → Appearance.',
-  'transcriptDetail.compact': 'Compact',
+    'Standard folds completed work after a brief hold; Classic keeps the pre-Work-Run layout (tool groups fold, no Work Run). Sessions can override this in their own Settings → Appearance.',
   'transcriptDetail.standard': 'Standard',
-  'transcriptDetail.detailed': 'Detailed',
   'transcriptDetail.classic': 'Classic',
-  'transcriptDetail.verbose': 'Verbose',
 
   // ── Header Theme menu (AppearancePanel) ──
   'appearance.theme': 'Theme',

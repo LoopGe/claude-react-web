@@ -587,10 +587,17 @@ describe('config', () => {
   })
 
   it('honors a transcriptDetail override from config.json', async () => {
-    writeFileSync(join(dir, 'config.json'), JSON.stringify({ transcriptDetail: 'detailed' }))
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ transcriptDetail: 'classic' }))
     vi.spyOn(console, 'log').mockImplementation(() => {})
     await loadConfig(dir)
-    expect(config.transcriptDetail).toBe('detailed')
+    expect(config.transcriptDetail).toBe('classic')
+  })
+
+  it('falls back when a removed transcriptDetail mode is persisted', async () => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ transcriptDetail: 'compact' }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.transcriptDetail).toBe('standard')
   })
 
   it('ignores an invalid transcriptDetail value', async () => {

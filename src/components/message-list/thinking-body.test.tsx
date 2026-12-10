@@ -75,18 +75,18 @@ describe('ThinkingBody', () => {
     expect(container.querySelector('.thinking-body .md')?.textContent).toBe('ponder more')
   })
 
-  it('opens settled reasoning under Detailed', () => {
+  it('opens settled reasoning when the policy sets thinking open', () => {
     const { container } = render(
-      <TranscriptPresentationProvider value={transcriptPresentationFor('detailed')}>
+      <TranscriptPresentationProvider value={{ ...transcriptPresentationFor('standard'), thinking: { settled: 'open', preview: true } }}>
         <ThinkingBody text={'settled reasoning'} />
       </TranscriptPresentationProvider>,
     )
     expect(container.querySelector('details')?.getAttribute('data-state')).toBe('open')
   })
 
-  it('hides the preview under Compact', () => {
+  it('hides the preview when the policy disables it', () => {
     const { container } = render(
-      <TranscriptPresentationProvider value={transcriptPresentationFor('compact')}>
+      <TranscriptPresentationProvider value={{ ...transcriptPresentationFor('standard'), thinking: { settled: 'collapsed', preview: false } }}>
         <ThinkingBody text={'preview should stay hidden'} />
       </TranscriptPresentationProvider>,
     )

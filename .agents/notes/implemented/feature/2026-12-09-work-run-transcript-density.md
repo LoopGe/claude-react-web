@@ -22,13 +22,10 @@ The owner (`MessageList`) handles the lifecycle around the pure pass: live tail 
 
 `TranscriptDetailMode` (`shared/transcript-detail.ts`) maps to one `TranscriptPresentation` object that Work Run, `ToolGroupCard`, and `ThinkingBody` all read:
 
-- **compact** — completed work folds immediately; intermediate assistant replies fold too; no reasoning preview.
 - **standard** — the default: completed work holds briefly (1.2s) then folds; intermediate replies stay visible; reasoning preview on.
-- **detailed** — completed work starts open; still user-collapsible.
 - **classic** — the pre-Work-Run layout: no Work Run at all, but L1 tool groups still fold with the shipped auto-settle behavior.
-- **verbose** — no Work Run and no tool grouping; tool rows are flat.
 
-The mode is a global config value with a per-session override (session Settings → Appearance, including reset-to-inherit). `classic` exists so a user who dislikes Work Run can return to the exact previous transcript without also losing L1 folding, which `verbose` does.
+The mode is a global config value with a per-session override (session Settings → Appearance, including reset-to-inherit). Exactly two modes ship: Standard (Work Run on) and Classic (Work Run off, pre-Work-Run layout). The presentation engine still supports the intermediate-reply fold and flat-tool-group switches for explicit presentation overrides/tests; no shipped preset uses them.
 
 ## Pagination and anchors
 
@@ -42,9 +39,9 @@ The mode is a global config value with a per-session override (session Settings 
 
 **Boolean switches (`collapseAllSteps`, `toolCallsStartExpanded`, `reasoningStartsExpanded`).** Rejected after the KiroCrew review: three independent booleans produce an unpredictable state matrix across rows. One detail-mode policy keeps Work Run, tool groups, and thinking coherent.
 
-**Folding intermediate assistant replies by default.** Rejected: an intermediate reply can be a report the user came for. Only `compact` folds them; the completed turn's final answer (the `result.turnAnchors.assistantUuid` row, falling back to the turn's last assistant prose when that anchor is a tool-only call) and a running turn's latest prose always stay visible.
+**Folding intermediate assistant replies as a user mode.** Rejected: an intermediate reply can be a report the user came for, so both shipped presets keep every reply visible. The `intermediateReplies: 'fold'` switch remains a presentation-engine capability for explicit `workRunPresentation` overrides/tests; it is not a settings preset. The completed turn's final answer (the `result.turnAnchors.assistantUuid` row, falling back to the turn's last assistant prose when that anchor is a tool-only call) and a running turn's latest prose always stay visible.
 
-**Shipping standard as opt-in.** Rejected: the density problem is the default experience, so `standard` is the default and `detailed` / `classic` / `verbose` are the escape hatches.
+**Shipping standard as opt-in.** Rejected: the density problem is the default experience, so `standard` is the default and `classic` is the escape hatch.
 
 ## Consequences
 
@@ -58,8 +55,8 @@ The mode is a global config value with a per-session override (session Settings 
 
 ## Testing
 
-- `src/components/message-list/work-run.test.ts` — pure fold classification, id stability, overrides/search/live-tail, compact intermediate replies, the reasoning/reply split, and `loadOlder` anchor regressions over folded rows.
-- `src/components/MessageList.test.tsx` — rendered headers, toggle/search reveal, completion hold, background-live, compact reply folding, the mixed-message reasoning fold, and a `firstItemIndex` prepend integration test.
+- `src/components/message-list/work-run.test.ts` — pure fold classification, id stability, overrides/search/live-tail, the intermediate-reply fold override, the reasoning/reply split, and `loadOlder` anchor regressions over folded rows.
+- `src/components/MessageList.test.tsx` — rendered headers, toggle/search reveal, completion hold, background-live, the reply-fold override, the mixed-message reasoning fold, and a `firstItemIndex` prepend integration test.
 - `src/components/message-list/transcript-presentation.test.ts` — the preset matrix, including `classic`.
 - `src/components/message-list/message-split.test.ts` — reasoning / content / tool run splitting and redacted-thinking placement.
 - `src/components/message-list/transcript-rows.test.ts` — split row ids and the reply-run draft heir.

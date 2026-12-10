@@ -30,7 +30,7 @@ import {
 const NON_DEFAULT_PREFS: GlobalPrefs = {
   showPinnedUserMessage: false,
   autoRecap: false,
-  transcriptDetail: 'compact',
+  transcriptDetail: 'classic',
   rowGap: 'compact',
   textSpacing: 'compact',
   fontSize: 'small',
@@ -298,7 +298,7 @@ describe('appearanceFromFullConfig', () => {
     expect(appearance).toEqual({
       showPinnedUserMessage: false,
       autoRecap: false,
-      transcriptDetail: 'compact',
+      transcriptDetail: 'classic',
       // Interface language is staged in this same slice: it is a global UI
       // preference with no per-session meaning.
       language: 'zh',
@@ -376,7 +376,7 @@ describe('type compatibility', () => {
     expectTypeOf<SessionPrefs>().toEqualTypeOf<{
       showPinnedUserMessage: boolean
       autoRecap: boolean
-      transcriptDetail: 'compact' | 'standard' | 'detailed' | 'classic' | 'verbose'
+      transcriptDetail: 'standard' | 'classic'
     }>()
   })
 

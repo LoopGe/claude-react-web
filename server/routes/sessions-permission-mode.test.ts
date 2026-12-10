@@ -346,10 +346,10 @@ describe('session create body validation (narrowCreateBody)', () => {
 
   it('accepts a create-time transcriptDetail and forwards it', async () => {
     const { app, sm } = makeApp()
-    const res = await post(app, { transcriptDetail: 'detailed' })
+    const res = await post(app, { transcriptDetail: 'classic' })
     expect(res.status).toBe(201)
     expect(sm.create).toHaveBeenCalledWith(
-      expect.objectContaining({ transcriptDetail: 'detailed' }),
+      expect.objectContaining({ transcriptDetail: 'classic' }),
       undefined,
       undefined,
       false,
@@ -368,10 +368,10 @@ describe('session create body validation (narrowCreateBody)', () => {
     const res = await app.request('/sessions/s1/prefs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ transcriptDetail: 'compact' }),
+      body: JSON.stringify({ transcriptDetail: 'classic' }),
     })
     expect(res.status).toBe(200)
-    expect(sm.setPrefs).toHaveBeenCalledWith('s1', { transcriptDetail: 'compact' })
+    expect(sm.setPrefs).toHaveBeenCalledWith('s1', { transcriptDetail: 'classic' })
   })
 
   it('clears a per-session transcriptDetail override with null', async () => {

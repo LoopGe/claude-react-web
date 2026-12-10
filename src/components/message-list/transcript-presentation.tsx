@@ -29,17 +29,6 @@ const FLAT_WORK_RUN: WorkRunPresentation = {
 }
 
 const PRESENTATIONS: Readonly<Record<TranscriptDetailMode, TranscriptPresentation>> = {
-  compact: {
-    mode: 'compact',
-    workRun: {
-      workRun: 'collapsed',
-      intermediateReplies: 'fold',
-      liveTailRows: 3,
-      settleHoldMs: 0,
-    },
-    toolGroups: { grouping: 'grouped', settled: 'collapsed', settleHoldMs: 0 },
-    thinking: { settled: 'collapsed', preview: false },
-  },
   standard: {
     mode: 'standard',
     workRun: {
@@ -51,29 +40,12 @@ const PRESENTATIONS: Readonly<Record<TranscriptDetailMode, TranscriptPresentatio
     toolGroups: { grouping: 'grouped', settled: 'auto', settleHoldMs: 2200 },
     thinking: { settled: 'collapsed', preview: true },
   },
-  detailed: {
-    mode: 'detailed',
-    workRun: {
-      workRun: 'open',
-      intermediateReplies: 'visible',
-      liveTailRows: 5,
-      settleHoldMs: 0,
-    },
-    toolGroups: { grouping: 'grouped', settled: 'open', settleHoldMs: 0 },
-    thinking: { settled: 'open', preview: true },
-  },
   // The pre-Work-Run transcript: L1 tool groups still fold, L2 never runs.
   classic: {
     mode: 'classic',
     workRun: FLAT_WORK_RUN,
     toolGroups: { grouping: 'grouped', settled: 'auto', settleHoldMs: 2200 },
     thinking: { settled: 'collapsed', preview: true },
-  },
-  verbose: {
-    mode: 'verbose',
-    workRun: FLAT_WORK_RUN,
-    toolGroups: { grouping: 'flat', settled: 'open', settleHoldMs: 0 },
-    thinking: { settled: 'open', preview: true },
   },
 }
 

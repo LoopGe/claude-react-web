@@ -115,26 +115,26 @@ describe('ToolGroupCard', () => {
     expect(container.textContent).toContain('Read')
   })
 
-  it('opens settled groups under Detailed', () => {
+  it('opens settled groups when the policy settles open', () => {
     const { container } = renderGroup({
       members: [toolMsg('t1'), toolMsg('t2')],
       toolStatus: new Map<string, ToolStatus>([
         ['t1-tu', 'success'],
         ['t2-tu', 'success'],
       ]),
-      presentation: transcriptPresentationFor('detailed'),
+      presentation: { ...transcriptPresentationFor('standard'), toolGroups: { grouping: 'grouped', settled: 'open', settleHoldMs: 0 } },
     })
     expect(isOpen(container)).toBe(true)
   })
 
-  it('folds settled groups under Compact', () => {
+  it('folds settled groups when the policy settles collapsed', () => {
     const { container } = renderGroup({
       members: [toolMsg('t1'), toolMsg('t2')],
       toolStatus: new Map<string, ToolStatus>([
         ['t1-tu', 'success'],
         ['t2-tu', 'success'],
       ]),
-      presentation: transcriptPresentationFor('compact'),
+      presentation: { ...transcriptPresentationFor('standard'), toolGroups: { grouping: 'grouped', settled: 'collapsed', settleHoldMs: 0 } },
     })
     expect(isOpen(container)).toBe(false)
   })

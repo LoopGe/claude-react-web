@@ -7034,7 +7034,13 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     expect(container.querySelector('[data-message-id="item-1:r1"]')).toBeTruthy()
   })
 
-  it('folds intermediate assistant replies under compact', () => {
+  it('folds intermediate assistant replies when the presentation asks for it', () => {
+    const foldReplies = {
+      workRun: 'collapsed' as const,
+      intermediateReplies: 'fold' as const,
+      liveTailRows: 3,
+      settleHoldMs: 0,
+    }
     const items = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
       makeMsg('assistant', {
@@ -7063,23 +7069,13 @@ describe('MessageList — Work Run reveal (step 3)', () => {
       }),
     ] as SdkMessage[])
     const { container } = render(
-      <MessageList items={items} transcriptDetail="compact" />,
+      <MessageList items={items} workRunPresentation={foldReplies} />,
     )
 
     expect(container.querySelector('[data-work-run-id="work:u1:start"]')).toBeTruthy()
     // item-1 is the intermediate narration; the final answer stays visible.
     expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
     expect(container.querySelector('[data-message-id="item-4"]')).toBeTruthy()
-  })
-
-  it('flattens tool groups and omits Work Run under verbose', () => {
-    const { container } = render(
-      <MessageList items={workRunItems()} transcriptDetail="verbose" />,
-    )
-    expect(container.querySelector('[data-work-run-id]')).toBeNull()
-    expect(container.querySelector('.tool-group-card')).toBeNull()
-    expect(container.querySelector('[data-message-id="item-2"]')).toBeTruthy()
-    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
   })
 
   it('keeps the pre-Work-Run layout under classic', () => {
