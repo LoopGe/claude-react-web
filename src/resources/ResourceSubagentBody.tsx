@@ -67,29 +67,32 @@ function AgentBody({
   return (
     <div className="resource-agent-body">
       <header className="resource-agent-header">
-        <span className="resource-agent-title" title={toolUseId}>
-          {current.label || toolUseId}
-        </span>
-        <span className="resource-agent-meta">
-          {t(SUBAGENT_STATUS_KEY[current.status])}
-          {current.toolCount > 0
-            ? ` · ${current.toolCount} ${t.plural('subagent.tool', current.toolCount)}`
-            : ''}
-        </span>
-        {current.startedAt != null && (
-          <span className="resource-agent-elapsed">
-            <ElapsedTimer
-              startedAt={current.startedAt}
-              endedAt={current.endedAt}
-              live={current.endedAt == null}
-            />
+        <div className="resource-agent-heading">
+          <span className="resource-agent-title" title={toolUseId}>
+            {current.label || toolUseId}
           </span>
-        )}
-        <span className="resource-agent-spacer" />
+          <span className="resource-agent-meta">
+            <span className={`resource-agent-status status-${current.status}`}>
+              {t(SUBAGENT_STATUS_KEY[current.status])}
+            </span>
+            {current.toolCount > 0 && (
+              <span>· {current.toolCount} {t.plural('subagent.tool', current.toolCount)}</span>
+            )}
+            {current.startedAt != null && (
+              <span className="resource-agent-elapsed">
+                <ElapsedTimer
+                  startedAt={current.startedAt}
+                  endedAt={current.endedAt}
+                  live={current.endedAt == null}
+                />
+              </span>
+            )}
+          </span>
+        </div>
         {taskId && openResource && (
           <button
             type="button"
-            className="btn"
+            className="btn resource-agent-open"
             onClick={() => openResource(sessionId, taskResource(sessionId, taskId))}
           >
             {t('subagent.openTask')}

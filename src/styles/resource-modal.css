@@ -273,36 +273,90 @@
   gap: var(--space-1-5);
 }
 
+/* Header: one title line + one metadata line, closed by a divider. The old
+   single row mixed title, kind, badge, elapsed and action into one
+   28px strip — at side-panel widths the title lost the width fight and every
+   chip read at the same hierarchy. */
 .resource-task-header,
 .resource-agent-header {
   flex: 0 0 auto;
   display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
+}
+
+.resource-task-status {
+  flex: none;
+  display: inline-flex;
+  margin-top: 1px;
+}
+
+.resource-task-heading,
+.resource-agent-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .resource-task-title,
 .resource-agent-title {
   color: var(--fg);
   font-weight: 600;
+  font-size: var(--fs-base);
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.resource-task-kind,
+.resource-task-meta,
 .resource-agent-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.resource-task-kind {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   flex: 0 0 auto;
 }
 
-.resource-task-spacer,
-.resource-agent-spacer {
-  flex: 1 1 auto;
+.resource-task-open,
+.resource-agent-open {
+  flex: none;
+  align-self: flex-start;
+}
+
+.resource-task-elapsed,
+.resource-agent-elapsed {
+  font-family: var(--mono);
+}
+
+.resource-agent-status.status-running,
+.resource-agent-status.status-background,
+.resource-agent-status.status-pending {
+  color: var(--accent-text);
+}
+
+.resource-agent-status.status-done {
+  color: var(--ok-text);
+}
+
+.resource-agent-status.status-rejected,
+.resource-agent-status.status-interrupted {
+  color: var(--warn-text);
 }
 
 /* Present-tense agent progress (agentProgressSummaries), shown under the

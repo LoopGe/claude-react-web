@@ -86,27 +86,30 @@ function TaskBody({
         <span className="resource-task-status">
           <TaskStatusIcon status={record.status} />
         </span>
-        <span className="resource-task-title" title={record.taskId}>
-          {record.description || record.taskId}
-        </span>
-        <span className="resource-task-kind">
-          <TaskTypeIcon task={record} /> {record.taskType ?? t('resource.kindFallback')}
-        </span>
-        {record.isBackgrounded && <span className="resource-task-badge">{t('row.background')}</span>}
-        {record.startedAt != null && (
-          <span className="resource-task-elapsed">
-            <ElapsedTimer
-              startedAt={record.startedAt}
-              endedAt={record.endedAt}
-              live={record.endedAt == null}
-            />
+        <div className="resource-task-heading">
+          <span className="resource-task-title" title={record.taskId}>
+            {record.description || record.taskId}
           </span>
-        )}
-        <span className="resource-task-spacer" />
+          <span className="resource-task-meta">
+            <span className="resource-task-kind">
+              <TaskTypeIcon task={record} /> {record.taskType ?? t('resource.kindFallback')}
+            </span>
+            {record.isBackgrounded && <span className="resource-task-badge">{t('row.background')}</span>}
+            {record.startedAt != null && (
+              <span className="resource-task-elapsed">
+                <ElapsedTimer
+                  startedAt={record.startedAt}
+                  endedAt={record.endedAt}
+                  live={record.endedAt == null}
+                />
+              </span>
+            )}
+          </span>
+        </div>
         {isSubagent && record.toolUseId && openResource && (
           <button
             type="button"
-            className="btn"
+            className="btn resource-task-open"
             onClick={() => openResource(sessionId, subagentResource(sessionId, record.toolUseId!))}
           >
             {t('resource.openAgent')}

@@ -264,6 +264,16 @@ body.resizing-col .side-panel {
   overflow: hidden;
 }
 
+/* Task / agent resource pages also fill the body and own their internal
+   scrollers (the result block, then the virtualised transcript). Leaving
+   .side-body scrollable stacks a second outer overlay thumb beside the
+   transcript's unless the page really overflows — which these flex-fill
+   pages do not. */
+.side-body:has(> .side-resource > .resource-task-body),
+.side-body:has(> .side-resource > .resource-agent-body) {
+  overflow: hidden;
+}
+
 /* A docked resource fills the panel body; its own inner scroller owns the
    scrolling. `height: 100%` (not min-height) is required for the transcript
    resources: their Virtuoso scroller is `height: 100%`, which only resolves
@@ -273,6 +283,14 @@ body.resizing-col .side-panel {
 .side-resource {
   height: 100%;
   padding: var(--space-2);
+}
+
+/* The side pane already supplies the gutter (.side-resource's padding), so the
+   transcript body drops the dialog-sized 10/14/14 inset: message cards now
+   align with the page header's left edge, and the old bottom inset no longer
+   stacks on the pane padding below the last row. */
+.side-resource .subagent-transcript-body-fill {
+  padding: 0;
 }
 
 /* Chat-owned pages (settings / tasks / search) portal their existing panel
