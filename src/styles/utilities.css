@@ -1201,10 +1201,10 @@ button.tool-group-failed-jump:focus-visible {
 @keyframes tool-group-member-flash {
   0%,
   45% {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 55%, transparent);
+    box-shadow: 0 0 0 2px var(--danger-wash-55);
   }
   100% {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 0%, transparent);
+    box-shadow: 0 0 0 2px transparent;
   }
 }
 

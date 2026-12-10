@@ -3516,7 +3516,7 @@ button.msg-mention-chip:hover {
   50% {
     box-shadow:
       var(--drawer-shadow),
-      0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+      0 0 0 3px var(--accent-wash-18);
   }
 }
 /* Waiting state: the parent turn has ended but background subagents are
@@ -5122,8 +5122,8 @@ button.msg-mention-chip:hover {
   animation: crw-reveal-flash 1.7s ease;
 }
 @keyframes crw-reveal-flash {
-  0% { box-shadow: 0 0 0 1px var(--accent), 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent); }
-  70% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 0 9px transparent; }
+  0% { box-shadow: 0 0 0 1px var(--accent), 0 0 0 5px var(--accent-wash-22); }
+  70% { box-shadow: 0 0 0 1px var(--accent-wash-35), 0 0 0 9px transparent; }
   100% { box-shadow: 0 0 0 1px transparent, 0 0 0 12px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -146,6 +146,20 @@ describe('keyframe/class prefix isolation', () => {
   })
 })
 
+// Chromium ≤130 (the desktop app ships Electron 33 = Chrome 130) interpolates
+// keyframe endpoints whose computed colour derives from color-mix()
+// DISCRETELY — every breath / flash degenerates into a hard on/off blink
+// (probe-verified on Chrome/130.0.6723.191; Chrome 141 interpolates the same
+// keyframes smoothly, which is why the web host never showed it). Interpolated
+// washes consume the relative-color tokens (--accent-wash-*, --danger-wash-*)
+// from tokens.css instead: same recipe, plain interpolable computed colour.
+describe('keyframe colour interpolability', () => {
+  it('never interpolates a color-mix() colour inside @keyframes', () => {
+    const offenders = keyframeBodies().filter(({ body }) => body.includes('color-mix('))
+    expect(offenders.map(({ name }) => name)).toEqual([])
+  })
+})
+
 describe.each(GROUPS)('$canonical keyframe dedup', ({ canonical, retired, references }) => {
   it('has one canonical definition and the expected consumer references', () => {
     const allCss = [...cssByFile.values()].join('\n')

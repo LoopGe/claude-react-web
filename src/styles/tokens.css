@@ -1747,13 +1747,33 @@ button { cursor: pointer; }
     opacity: 0.4;
   }
 }
+/* Alpha washes of the theme colours, as relative-color tokens. Keyframes that
+   INTERPOLATE a wash MUST consume these, never color-mix() directly: on
+   Chromium ≤130 (the desktop app ships Electron 33 = Chrome 130) keyframe
+   endpoints whose computed colour derives from color-mix() interpolate
+   DISCRETELY — the breath degenerates into a hard on/off blink (probe-verified
+   2026-12-10 on Chrome/130.0.6723.191: color-mix endpoints hold each endpoint
+   for half the cycle while rgba / relative-color endpoints glide; Chrome 141
+   interpolates both, so the web host hid the bug). Relative colour syntax
+   keeps the exact recipe — the colour's own rgb at the given alpha, which is
+   what color-mix(in srgb, C n%, transparent) premultiplies to — while
+   computing to a plain interpolable colour. Static (non-keyframe) washes may
+   keep using color-mix(). */
+:root {
+  --accent-wash-16: rgba(from var(--accent) r g b / 0.16);
+  --accent-wash-18: rgba(from var(--accent) r g b / 0.18);
+  --accent-wash-22: rgba(from var(--accent) r g b / 0.22);
+  --accent-wash-28: rgba(from var(--accent) r g b / 0.28);
+  --accent-wash-35: rgba(from var(--accent) r g b / 0.35);
+  --danger-wash-55: rgba(from var(--danger) r g b / 0.55);
+}
 @keyframes accent-wash-pulse {
   0%,
   100% {
     box-shadow: inset 0 0 0 999px transparent;
   }
   50% {
-    box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 18%, transparent);
+    box-shadow: inset 0 0 0 999px var(--accent-wash-18);
   }
 }
 @keyframes empty-state-enter {

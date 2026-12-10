@@ -454,7 +454,7 @@ body.resizing-col .app-body {
    brief brighten before the fade. Accepted over the alternative of fading a
    whole overlay layer for a 120ms window. */
 @keyframes session-nav-working-out {
-  from { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 18%, transparent); }
+  from { box-shadow: inset 0 0 0 999px var(--accent-wash-18); }
   to { box-shadow: inset 0 0 0 999px transparent; }
 }
 .session-nav-unread {

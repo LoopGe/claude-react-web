@@ -126,8 +126,8 @@
 }
 @keyframes plugin-row-highlight {
   0% {
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+    background: var(--accent-wash-16);
+    box-shadow: 0 0 0 2px var(--accent-wash-28);
   }
   100% {
     background: transparent;
