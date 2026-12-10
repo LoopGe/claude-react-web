@@ -34,13 +34,12 @@ Format:
 
 async function callAnthropic(diff: string, signal: AbortSignal | undefined, target?: AuxLlmTarget): Promise<string> {
   // Same contract as recap / compact-summary: the model arrives fully
-  // resolved (the profile's commitMessageModel override → the session's model
-  // group haiku tier → its own model) together with the SESSION's profile
+  // resolved (the session's own model) together with the SESSION's profile
   // credentials. Throwing when there is no model keeps this failure inside
   // the module's own fallback path (a locally-derived `chore:` message)
   // instead of posting `model: ''` and surfacing as an opaque API error.
   const model = target?.model
-  if (!model) throw new Error('No commit-message model configured and the session has no model')
+  if (!model) throw new Error('No commit-message model resolved for the session')
   const text = await callAnthropicMessages({
     model,
     target,
@@ -104,7 +103,7 @@ function buildFallbackCommitMessage(diff: string): string {
 /** Generate a commit message from a unified diff. Falls back to a
  *  locally-derived `chore:` message when the API call fails for any
  *  reason (auth missing, no model resolved, network error, timeout,
- *  4xx/5xx). `options.target` carries the session's resolved model and its
+ *  4xx/5xx). `options.target` carries the session's own model and its
  *  profile's credentials (see AuxLlmTarget / SessionManager.auxTargetFor). */
 export async function generateCommitMessage(
   diff: string,

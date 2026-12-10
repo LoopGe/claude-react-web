@@ -45,8 +45,9 @@ gating or reimplementing it.
   `SONNET` / `HAIKU` / `ANTHROPIC_SMALL_FAST_MODEL`), now always collapsed to the
   session model (the former no-group branch is the only path).
   `mergeTierEnvIntoSettings` stays.
-- The aux per-field override path (`recapModel` / `commitMessageModel` /
-  `autoClassifierModel`); the fallback is now the session model.
+- The aux per-field override path (`recapModel` / `autoClassifierModel`); the
+  fallback is now the session model. (The Git commit-message override was
+  removed later — see [remove the commit-message model override](2026-12-10-remove-commit-message-model.md).)
 - The model picker's single-model rows, recents, and free-text custom row.
 - **Session-group sidebar grouping** (`groups` / `groupId` / `SessionGroup`) —
   a different feature, untouched.

@@ -86,7 +86,6 @@ beforeEach(async () => {
         baseUrl: 'https://api.anthropic.com',
         modelList: ['test-model'],
         recapModel: '',
-        commitMessageModel: '',
       },
     ],
     activeProfileId: 'default',

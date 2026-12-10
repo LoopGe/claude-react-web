@@ -230,7 +230,6 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
         delete prof.modelContextWindows
       }
       if (cred.present.recapModel) prof.recapModel = cred.recapModel
-      if (cred.present.commitMessageModel) prof.commitMessageModel = cred.commitMessageModel
       profilesArr[hit.index] = prof
     })
     // queueConfigWrite 内部会 applyParsedConfig，所以 serverConfig 已是写入后的

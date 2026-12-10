@@ -53,11 +53,6 @@ interface ConfigFile {
    *  string (not optional) so callers can do plain `if (config.recapModel)`,
    *  same shape as `updateCheckRegistry` below. */
   recapModel?: string
-  /** Model used by the AI commit-message generator under the Git panel's
-   *  commit form. EMPTY — the default — means "use the session's
-   *  own model"; pick a specific one (e.g. opus for higher quality at much
-   *  higher cost) per project preference. */
-  commitMessageModel?: string
   maxUploadBytes?: number
   historyCap?: number
   /** Separate FIFO budget for subagent frames (parent_tool_use_id != null)
@@ -254,8 +249,6 @@ export interface ServerConfig {
   /** Derived from the active profile. EMPTY = use the session's own model —
    *  read this with plain truthiness (`config.recapModel || sessionModel`). */
   readonly recapModel: string
-  /** Derived from the active profile. EMPTY = use the session's own model. */
-  readonly commitMessageModel: string
   readonly maxUploadBytes: number
   readonly historyCap: number
   /** FIFO budget for subagent frames — see ConfigFile.subagentHistoryCap. */
@@ -387,12 +380,11 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
     'claude-haiku-3-5-20241022',
   ]),
   defaultModel: 'anthropic/claude-sonnet-4-20250514',
-  // These three are deliberately EMPTY: empty = "use the session's own model".
-  // A hardcoded default (previously 'claude-haiku-4-5-20251001') is a model id
-  // that a third-party gateway may not serve at all, and the failure surfaces
-  // as a 401 at request time rather than as an obvious config error.
+  // Deliberately EMPTY: empty = "use the session's own model". A hardcoded
+  // default (previously 'claude-haiku-4-5-20251001') is a model id that a
+  // third-party gateway may not serve at all, and the failure surfaces as a
+  // 401 at request time rather than as an obvious config error.
   recapModel: '',
-  commitMessageModel: '',
   maxUploadBytes: 500 * 1024 * 1024,
   historyCap: 500,
   subagentHistoryCap: 300,
@@ -456,7 +448,6 @@ export const DEFAULT_PROFILE: ProviderProfile = Object.freeze({
   baseUrl: DEFAULTS.baseUrl,
   modelList: Object.freeze([...DEFAULTS.modelList]),
   recapModel: DEFAULTS.recapModel,
-  commitMessageModel: DEFAULTS.commitMessageModel,
 })
 
 /** Current server config. Frozen after loadConfig() — reads are safe,
@@ -557,11 +548,10 @@ export async function loadConfig(stateDir: string): Promise<void> {
           authToken: '',
           baseUrl: DEFAULTS.baseUrl,
           modelList: [...config.modelList],
-          // recapModel / commitMessageModel are deliberately NOT scaffolded:
-          // writing a concrete model id here would bake in a model the
-          // user's provider may not serve (and it is what made a fresh
-          // install's recaps 401 on third-party gateways). Absent = use the
-          // session's own model.
+          // recapModel is deliberately NOT scaffolded: writing a concrete
+          // model id here would bake in a model the user's provider may not
+          // serve (and it is what made a fresh install's recaps 401 on
+          // third-party gateways). Absent = use the session's own model.
         }],
         activeProfileId: 'default',
         maxUploadBytes: config.maxUploadBytes,
@@ -598,9 +588,9 @@ export async function loadConfig(stateDir: string): Promise<void> {
 /** The pre-`profiles` top-level credential/model keys. Exported because writers
  *  that materialize a profile also have to retire them in the same pass —
  *  leaving one behind lets a later empty `profiles` resurrect a stale value. */
-export const LEGACY_PROFILE_KEYS = ['authToken', 'baseUrl', 'modelList', 'modelContextWindows', 'recapModel', 'commitMessageModel'] as const
+export const LEGACY_PROFILE_KEYS = ['authToken', 'baseUrl', 'modelList', 'modelContextWindows', 'recapModel'] as const
 
-/** Hard-migrate the six legacy top-level credential/model fields into a
+/** Hard-migrate the five legacy top-level credential/model fields into a
  *  `profiles[0]` + `activeProfileId` on first load. Runs once: when `profiles`
  *  is already present it is a no-op. Never throws — a write failure is logged
  *  and the in-memory migration still proceeds. */
@@ -634,7 +624,7 @@ async function migrateLegacyProfiles(
  *  Building from `config` would carry the stale loaded value forward,
  *  making cleared keys behave like "no change".
  *
- *  For recapModel / commitMessageModel / autoClassifierModel that
+ *  For recapModel / autoClassifierModel that
  *  "hardcoded default" is the EMPTY STRING, which the call sites read as
  *  "use the session's own model" — so a cleared key is a working
  *  configuration, not a missing one. Do not put a concrete model id
@@ -660,7 +650,6 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
   ;(merged as { modelList: readonly string[] }).modelList = Object.freeze([...active.modelList])
   ;(merged as { defaultModel: string }).defaultModel = profileDefaultModel(active)
   ;(merged as { recapModel: string }).recapModel = active.recapModel
-  ;(merged as { commitMessageModel: string }).commitMessageModel = active.commitMessageModel
   ;(merged as { authToken?: string }).authToken = active.authToken.trim() || undefined
   ;(merged as { baseUrl: string }).baseUrl = active.baseUrl
   if (profiles.length > 0) {

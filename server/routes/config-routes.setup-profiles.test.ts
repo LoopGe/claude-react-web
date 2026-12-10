@@ -1,9 +1,8 @@
 // Regression tests for the P0 defect: `POST /config/setup` wrote `profiles[0]`
 // unconditionally, while the app READS the profile named by `activeProfileId`.
 //
-//   READ:  applyParsedConfig derives authToken/baseUrl/modelList/modelGroups/
-//          recapModel/commitMessageModel from the ACTIVE profile
-//          (server/config.ts:504-518).
+//   READ:  applyParsedConfig derives authToken/baseUrl/modelList/recapModel
+//          from the ACTIVE profile (server/config.ts:504-518).
 //   GATE:  `configured` == `!!config.authToken` (server/app.ts:244); App.tsx
 //          renders SetupPage while it is falsy.
 //
@@ -32,7 +31,6 @@ function profile(id: string, name: string, authToken: string) {
     baseUrl: 'https://api.anthropic.com',
     modelList: ['anthropic/claude-sonnet-4-20250514'],
     recapModel: '',
-    commitMessageModel: '',
   }
 }
 

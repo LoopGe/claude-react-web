@@ -173,13 +173,9 @@ export const en = {
   'models.moveDown': 'Move down',
   'models.recapLabel': 'Recap Model',
   'models.recapHint': "Model used for AI session summaries. (default) uses the session's own model.",
-  'models.commitLabel': 'Commit Message Model',
-  'models.commitHint':
-    "Model used for AI-generated commit messages in the Git panel. (default) uses the session's own model.",
   'models.defaultOption': '(default)',
   'models.notInList': '(not in this list)',
   'models.field.recap': 'Recap',
-  'models.field.commit': 'Commit-message',
   'models.resetNotice': '{fields} model reset to (default) — {model} was removed from the list',
 
   // Generic searchable picker defaults (FieldPicker).

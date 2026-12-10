@@ -27,9 +27,8 @@ describe('config', () => {
     expect(config.defaultModel).toBeTruthy()
     // The per-task models default to UNSET, which means "use the session's
     // own model" — not a hardcoded model id, which would be unroutable on a
-    // third-party gateway (see the recap/commit/classifier call sites).
+    // third-party gateway (see the recap/classifier call sites).
     expect(config.recapModel).toBe('')
-    expect(config.commitMessageModel).toBe('')
     expect(config.autoClassifierModel).toBe('')
     expect(config.nativeAttachmentFidelity).toBe(true)
     expect(config.nativePdfDocuments).toBe(true)
@@ -214,36 +213,34 @@ describe('config', () => {
     expect(config.recapModel).toBe('')
   })
 
-  it('loadConfig treats a null recapModel/commitMessageModel as unset', async () => {
+  it('loadConfig treats a null recapModel as unset', async () => {
     // This is exactly what the profile UI sends when the user picks
-    // "(default)" in the Recap Model / Commit Message Model dropdowns.
+    // "(default)" in the Recap Model dropdown.
     writeFileSync(join(dir, 'config.json'), JSON.stringify({
       profiles: [{
         id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example',
-        modelList: ['vendor/model-a'],        recapModel: null, commitMessageModel: null,
+        modelList: ['vendor/model-a'],        recapModel: null,
       }],
       activeProfileId: 'default',
     }))
     vi.spyOn(console, 'log').mockImplementation(() => {})
     await loadConfig(dir)
-    // Regression: these used to come back as 'claude-haiku-4-5-20251001',
+    // Regression: this used to come back as 'claude-haiku-4-5-20251001',
     // which a third-party gateway answers with 401 "该模型未指定供应商".
     expect(config.recapModel).toBe('')
-    expect(config.commitMessageModel).toBe('')
   })
 
   it('loadConfig honors an explicit recapModel', async () => {
     writeFileSync(join(dir, 'config.json'), JSON.stringify({
       profiles: [{
         id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example',
-        modelList: ['vendor/model-a'],        recapModel: 'vendor/cheap', commitMessageModel: 'vendor/cheap',
+        modelList: ['vendor/model-a'],        recapModel: 'vendor/cheap',
       }],
       activeProfileId: 'default',
     }))
     vi.spyOn(console, 'log').mockImplementation(() => {})
     await loadConfig(dir)
     expect(config.recapModel).toBe('vendor/cheap')
-    expect(config.commitMessageModel).toBe('vendor/cheap')
   })
 
   it('loadConfig applies maxUploadBytes from config.json', async () => {
@@ -738,7 +735,7 @@ describe('config', () => {
   describe('clearCredentials', () => {
     it('clears authToken, baseUrl, and accessToken from config.json', async () => {
       writeFileSync(join(dir, 'config.json'), JSON.stringify({
-        profiles: [{ id: 'default', name: 'Default', authToken: 'sk-xxx', baseUrl: 'https://custom.example', modelList: ['m1'], recapModel: 'r', commitMessageModel: 'c' }],
+        profiles: [{ id: 'default', name: 'Default', authToken: 'sk-xxx', baseUrl: 'https://custom.example', modelList: ['m1'], recapModel: 'r' }],
         activeProfileId: 'default',
         accessToken: 'webtok',
       }))
@@ -765,7 +762,7 @@ describe('config', () => {
         JSON.stringify({
           profiles: [{
             id: 'default', name: 'Default', authToken: '', baseUrl: 'https://api.anthropic.com',
-            modelList: ['m1'], recapModel: 'r', commitMessageModel: 'c',
+            modelList: ['m1'], recapModel: 'r',
             modelGroups: [{ id: 'g1', name: 'G', opus: 'm1' }],
           }],
           activeProfileId: 'default',
@@ -836,7 +833,6 @@ describe('provider-profile migration + derived fields', () => {
       baseUrl: 'https://gw.example.com/',
       modelList: ['m1', 'm2'],
       recapModel: 'r-model',
-      commitMessageModel: 'c-model',
       modelContextWindows: { 'vendor/a': 1_000_000, 'vendor/b': 128_000 },
     }))
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -857,7 +853,7 @@ describe('provider-profile migration + derived fields', () => {
 
   it('is idempotent: a second load with profiles present does not re-migrate', async () => {
     writeFileSync(join(dir, 'config.json'), JSON.stringify({
-      profiles: [{ id: 'a', name: 'A', authToken: 'tok', baseUrl: 'https://gw', modelList: ['ma'], recapModel: 'r', commitMessageModel: 'c' }],
+      profiles: [{ id: 'a', name: 'A', authToken: 'tok', baseUrl: 'https://gw', modelList: ['ma'], recapModel: 'r' }],
       activeProfileId: 'a',
     }))
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -872,7 +868,7 @@ describe('provider-profile migration + derived fields', () => {
     // /profiles/:id's "cannot delete the active profile" guard matches nothing,
     // so the profile actually in use could be deleted.
     writeFileSync(join(dir, 'config.json'), JSON.stringify({
-      profiles: [{ id: 'a', name: 'A', authToken: 'tok', baseUrl: 'https://gw', modelList: ['ma'], recapModel: 'r', commitMessageModel: 'c' }],
+      profiles: [{ id: 'a', name: 'A', authToken: 'tok', baseUrl: 'https://gw', modelList: ['ma'], recapModel: 'r' }],
       activeProfileId: 'typo',
     }))
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -885,8 +881,8 @@ describe('provider-profile migration + derived fields', () => {
   it('derives defaultModel from the active profile modelList[0] and WRITABLE_CONFIG_KEYS no longer lists legacy keys', async () => {
     writeFileSync(join(dir, 'config.json'), JSON.stringify({
       profiles: [
-        { id: 'one', name: 'One', authToken: 't1', baseUrl: 'https://gw1', modelList: ['x/one', 'x/two'], recapModel: 'r', commitMessageModel: 'c' },
-        { id: 'two', name: 'Two', authToken: 't2', baseUrl: 'https://gw2', modelList: ['y/one'], recapModel: 'r', commitMessageModel: 'c' },
+        { id: 'one', name: 'One', authToken: 't1', baseUrl: 'https://gw1', modelList: ['x/one', 'x/two'], recapModel: 'r' },
+        { id: 'two', name: 'Two', authToken: 't2', baseUrl: 'https://gw2', modelList: ['y/one'], recapModel: 'r' },
       ],
       activeProfileId: 'two',
     }))
@@ -902,8 +898,8 @@ describe('provider-profile migration + derived fields', () => {
   it('clearCredentials blanks every profile token and baseUrl', async () => {
     writeFileSync(join(dir, 'config.json'), JSON.stringify({
       profiles: [
-        { id: 'a', name: 'A', authToken: 't1', baseUrl: 'https://gw1', modelList: ['ma'], modelContextWindows: { ma: 512_000 }, recapModel: 'r', commitMessageModel: 'c' },
-        { id: 'b', name: 'B', authToken: 't2', baseUrl: 'https://gw2', modelList: ['mb'], modelContextWindows: { mb: 128_000 }, recapModel: 'r', commitMessageModel: 'c' },
+        { id: 'a', name: 'A', authToken: 't1', baseUrl: 'https://gw1', modelList: ['ma'], modelContextWindows: { ma: 512_000 }, recapModel: 'r' },
+        { id: 'b', name: 'B', authToken: 't2', baseUrl: 'https://gw2', modelList: ['mb'], modelContextWindows: { mb: 128_000 }, recapModel: 'r' },
       ],
       activeProfileId: 'a',
     }))
@@ -967,12 +963,10 @@ describe('--config path override', () => {
 
     const scaffolded = JSON.parse(readFileSync(nested, 'utf8'))
     expect(scaffolded.profiles[0]).not.toHaveProperty('recapModel')
-    expect(scaffolded.profiles[0]).not.toHaveProperty('commitMessageModel')
 
     // Reloading that scaffolded file must resolve to "unset", not a model id.
     await loadConfig(stateDir)
     expect(config.recapModel).toBe('')
-    expect(config.commitMessageModel).toBe('')
   })
 
   it('expands a leading ~ to the home directory', () => {

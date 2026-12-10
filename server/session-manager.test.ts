@@ -1024,7 +1024,7 @@ describe('SessionManager', () => {
       }
       const profile = (id: string, recapModel: string): import('./config.js').ProviderProfile => ({
         id, name: id, authToken: 'sk-' + id, baseUrl: 'https://gw-' + id,
-        modelList: ['vendor/model'], recapModel, commitMessageModel: '',
+        modelList: ['vendor/model'], recapModel,
       })
       try {
         __setConfigForTest({
@@ -1037,8 +1037,8 @@ describe('SessionManager', () => {
           baseUrl: 'https://gw-B',
           authToken: 'sk-B',
         })
-        // …and 'commitMessage' follows the same profile (its own field, empty
-        // here ⇒ the session model), never the active profile's endpoint.
+        // …and 'commitMessage' uses the session's own model on the same profile,
+        // never the active profile's endpoint or recap override.
         expect(sm.auxTargetFor(info.id, 'commitMessage')).toMatchObject({
           model: 'vendor/model',
           baseUrl: 'https://gw-B',
@@ -1061,7 +1061,7 @@ describe('SessionManager', () => {
       const profile = (id: string): import('./config.js').ProviderProfile => ({
         id, name: id, authToken: 'sk-' + id, baseUrl: 'https://gw-' + id,
         modelList: ['vendor/big', 'vendor/small'],
-        recapModel: '', commitMessageModel: '',
+        recapModel: '',
       })
       try {
         __setConfigForTest({
@@ -7519,7 +7519,7 @@ describe('SessionManager', () => {
           id: 'A', name: 'A', authToken: 'sk-A', baseUrl: 'https://gw-A',
           modelList: ['xiaomi/mimo-v2.5-pro'],
           modelCapabilities: { 'xiaomi/mimo-v2.5-pro': { thinking: true, effort: ['low', 'medium', 'high'] } },
-          recapModel: '', commitMessageModel: '',
+          recapModel: '',
         }],
         activeProfileId: 'A',
       })
@@ -7547,11 +7547,11 @@ describe('SessionManager', () => {
       modelList: ['vendor/a'],
       modelCapabilities: { 'vendor/a': { thinking: true, effort: ['low', 'medium', 'high'] as const } },
       modelContextWindows: { 'vendor/a': 1_000_000 },
-      recapModel: '', commitMessageModel: '',
+      recapModel: '',
     }
     const profileB = {
       id: 'B', name: 'B', authToken: 'sk-B', baseUrl: 'https://gw-B',
-      modelList: ['vendor/b'], recapModel: '', commitMessageModel: '',
+      modelList: ['vendor/b'], recapModel: '',
     }
     try {
       __setConfigForTest({ profiles: [profileA, profileB], activeProfileId: 'A' })
@@ -13456,7 +13456,7 @@ describe('SessionManager', () => {
       }
       const profile = (id: string): import('./config.js').ProviderProfile => ({
         id, name: id, authToken: 'sk-' + id, baseUrl: 'https://gw-' + id,
-        modelList: ['vendor/model-' + id], recapModel: '', commitMessageModel: '',
+        modelList: ['vendor/model-' + id], recapModel: '',
       })
       try {
         __setConfigForTest({ profiles: [profile('A'), profile('B')], activeProfileId: 'A' })
@@ -13513,7 +13513,7 @@ describe('SessionManager', () => {
       const before = { profiles: defaultConfig.profiles, activeProfileId: defaultConfig.activeProfileId }
       const profile = (id: string): import('./config.js').ProviderProfile => ({
         id, name: id, authToken: 'sk-' + id, baseUrl: 'https://gw-' + id,
-        modelList: ['vendor/model-' + id], recapModel: '', commitMessageModel: '',
+        modelList: ['vendor/model-' + id], recapModel: '',
       })
       try {
         __setConfigForTest({ profiles: [profile('A'), profile('B')], activeProfileId: 'A' })
@@ -15506,7 +15506,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     describe('setProfile restart semantics', () => {
       const profile = (id: string): import('./config.js').ProviderProfile => ({
         id, name: id, authToken: 'sk-' + id, baseUrl: 'https://gw-' + id,
-        modelList: ['vendor/model-' + id], recapModel: '', commitMessageModel: '',
+        modelList: ['vendor/model-' + id], recapModel: '',
       })
 
       /** A live session pinned to profile A with one completed turn. */

@@ -45,7 +45,6 @@ describe('readSourceCredentials', () => {
     expect(cred.present.authToken).toBe(true)
     expect(cred.present.modelList).toBe(true)
     expect(cred.present.recapModel).toBe(false)
-    expect(cred.present.commitMessageModel).toBe(false)
   })
 
   it('throws when the source config.json is missing', async () => {

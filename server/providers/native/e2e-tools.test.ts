@@ -59,7 +59,6 @@ const TEST_PROFILE = {
   baseUrl: 'https://api.example.test',
   modelList: ['test-model'],
   recapModel: '',
-  commitMessageModel: '',
 }
 
 /** Global fallback an aux call would pick up if it read the wrong source. */

@@ -135,12 +135,9 @@ export const zh = {
   'models.moveDown': '下移',
   'models.recapLabel': '摘要模型',
   'models.recapHint': '用于 AI 生成会话摘要的模型。（默认）使用会话自身的模型。',
-  'models.commitLabel': '提交信息模型',
-  'models.commitHint': '用于 Git 面板中 AI 生成提交信息的模型。（默认）使用会话自身的模型。',
   'models.defaultOption': '（默认）',
   'models.notInList': '（不在列表中）',
   'models.field.recap': '摘要',
-  'models.field.commit': '提交信息',
   'models.resetNotice': '{fields}模型已重置为默认 —— {model} 已从列表中移除',
 
   // 通用可搜索选择器默认值（FieldPicker）。

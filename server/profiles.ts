@@ -20,14 +20,13 @@ const log = createLogger('profiles')
 // guard one hand-edited reserved id would re-emit its line on every save.
 const warnedReservedIds = new Set<string>()
 
-/** The six legacy top-level credential/model fields migrated into profiles[0]. */
+/** The five legacy top-level credential/model fields migrated into profiles[0]. */
 export interface LegacyProfileFields {
   authToken?: string
   baseUrl?: string
   modelList?: string[]
   modelContextWindows?: Record<string, number>
   recapModel?: string
-  commitMessageModel?: string
 }
 
 /** Keep exact model-id overrides whose values are positive safe integers.
@@ -363,8 +362,6 @@ export function coerceProfileEntries(raw: unknown, fallback: ProviderProfile): C
     const modelMaxOutputTokens = coerceModelMaxOutputTokens(e.modelMaxOutputTokens)
     const recapModel = typeof e.recapModel === 'string' && e.recapModel.trim()
       ? e.recapModel.trim() : fallback.recapModel
-    const commitMessageModel = typeof e.commitMessageModel === 'string' && e.commitMessageModel.trim()
-      ? e.commitMessageModel.trim() : fallback.commitMessageModel
     const authToken = typeof e.authToken === 'string' ? e.authToken.trim() : ''
     byId.set(id, {
       index,
@@ -374,7 +371,7 @@ export function coerceProfileEntries(raw: unknown, fallback: ProviderProfile): C
         ...(modelCapabilities ? { modelCapabilities } : {}),
         ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
         ...(modelMaxOutputTokens ? { modelMaxOutputTokens: Object.freeze(modelMaxOutputTokens) } : {}),
-        recapModel, commitMessageModel,
+        recapModel,
       },
     })
   }
@@ -386,7 +383,7 @@ export function coerceProfiles(raw: unknown, fallback: ProviderProfile): Provide
   return coerceProfileEntries(raw, fallback).map((entry) => entry.profile)
 }
 
-/** Build a ProviderProfile from the six legacy top-level fields (migration
+/** Build a ProviderProfile from the legacy top-level fields (migration
  *  helper). Missing fields fall back to the synthetic fallback. */
 export function profileFromLegacyFields(
   f: LegacyProfileFields,
@@ -403,7 +400,5 @@ export function profileFromLegacyFields(
     ...(modelContextWindows ? { modelContextWindows: Object.freeze(modelContextWindows) } : {}),
     recapModel: typeof f.recapModel === 'string' && f.recapModel.trim()
       ? f.recapModel.trim() : fallback.recapModel,
-    commitMessageModel: typeof f.commitMessageModel === 'string' && f.commitMessageModel.trim()
-      ? f.commitMessageModel.trim() : fallback.commitMessageModel,
   }
 }

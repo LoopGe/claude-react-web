@@ -33,7 +33,6 @@ const profiles: ProviderProfile[] = [
     baseUrl: 'https://gw1',
     modelList: ['ma'],
     recapModel: 'r',
-    commitMessageModel: 'c',
   },
   {
     id: 'b',
@@ -43,7 +42,6 @@ const profiles: ProviderProfile[] = [
     baseUrl: 'https://gw2',
     modelList: ['mb'],
     recapModel: 'r',
-    commitMessageModel: 'c',
   },
 ]
 
@@ -108,7 +106,6 @@ describe('ProfilesSettingsTab', () => {
         baseUrl: '',
         modelList: ['ma', 'mb', 'mc'],
         recapModel: '',
-        commitMessageModel: '',
       },
     ]
 
@@ -238,7 +235,6 @@ describe('ProfilesSettingsTab', () => {
       baseUrl: '',
       modelList: [],
       recapModel: '',
-      commitMessageModel: '',
     }
 
     function mockWithCreated() {
@@ -505,7 +501,7 @@ describe('ProfilesSettingsTab', () => {
     })
   })
 
-  describe('recap / commit model selects', () => {
+  describe('recap model select', () => {
     const stored: ProviderProfile[] = [
       {
         id: 'a',
@@ -517,7 +513,6 @@ describe('ProfilesSettingsTab', () => {
         // Stored, but NOT in this profile's model list (e.g. carried over
         // from another subscription).
         recapModel: 'vendor/unlisted',
-        commitMessageModel: '',
       },
     ]
 
@@ -557,7 +552,7 @@ describe('ProfilesSettingsTab', () => {
   })
 
   describe('inline model-id editing', () => {
-    /** Three models; recap/commit point at some of them so rename/remove
+    /** Three models; the recap model points at one of them so rename/remove
      *  reference-following is observable. */
     const editable: ProviderProfile[] = [
       {
@@ -568,7 +563,6 @@ describe('ProfilesSettingsTab', () => {
         baseUrl: 'https://gw1',
         modelList: ['ma', 'mb', 'mc'],
         recapModel: 'ma',
-        commitMessageModel: 'mb',
       },
     ]
 
@@ -655,19 +649,17 @@ describe('ProfilesSettingsTab', () => {
       expect(rowInputs(container).map((el) => el.value)).toEqual(['ma', 'mb', 'mc'])
     })
 
-    it('rewrites recap/commit references to the renamed id, leaving other ids alone', async () => {
+    it('rewrites the recap reference to the renamed id, leaving other ids alone', async () => {
       const update = mockEditable()
       const { container } = render(<ProfilesSettingsTab />)
-      // recapModel points at 'ma'; commitMessageModel points at 'mb'.
+      // recapModel points at 'ma'.
       fireEvent.change(rowInputs(container)[0], { target: { value: 'ma-new' } })
       fireEvent.keyDown(rowInputs(container)[0], { key: 'Enter' })
       expect((screen.getByLabelText('Recap Model') as HTMLSelectElement).value).toBe('ma-new')
-      expect((screen.getByLabelText('Commit Message Model') as HTMLSelectElement).value).toBe('mb')
       saveAll()
       await vi.waitFor(() => {
         expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
           recapModel: 'ma-new',
-          commitMessageModel: 'mb',
         }))
       })
     })
@@ -747,7 +739,7 @@ describe('ProfilesSettingsTab', () => {
       vi.mocked(useProfiles.useProfiles).mockReturnValue({
         profiles: [
           ...editable,
-          { ...editable[0], id: 'b', name: 'B', isActive: false, modelList: ['mb-only'], recapModel: '', commitMessageModel: '' },
+          { ...editable[0], id: 'b', name: 'B', isActive: false, modelList: ['mb-only'], recapModel: '' },
         ],
         activeProfileId: 'a',
         refresh: vi.fn(),
@@ -779,6 +771,9 @@ describe('ProfilesSettingsTab', () => {
     it('a same-row Remove click after typing still removes the row', async () => {
       const update = mockEditable()
       const { container } = render(<ProfilesSettingsTab />)
+      // Point the recap select at the row that is about to be removed, so the
+      // unlink-on-remove behavior stays observable.
+      fireEvent.change(screen.getByLabelText('Recap Model'), { target: { value: 'mb' } })
       const input = rowInputs(container)[1]
       act(() => { input.focus() })
       fireEvent.change(input, { target: { value: 'mb-new' } })
@@ -792,15 +787,15 @@ describe('ProfilesSettingsTab', () => {
       fireEvent.blur(input)
       fireEvent.click(removeBtn)
       expect(rowInputs(container).map((el) => el.value)).toEqual(['ma', 'mc'])
-      // commitMessageModel pointed at 'mb': the rename re-followed it to
-      // 'mb-new', and removing the row must unlink that too — not leave the
-      // card pointing at a model the list no longer has.
-      expect((screen.getByLabelText('Commit Message Model') as HTMLSelectElement).value).toBe('')
+      // The recap select pointed at 'mb' (the renamed 'mb-new'): removing the
+      // row must unlink it too — not leave the card pointing at a model the
+      // list no longer has.
+      expect((screen.getByLabelText('Recap Model') as HTMLSelectElement).value).toBe('')
       saveAll()
       await vi.waitFor(() => {
         expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
           modelList: ['ma', 'mc'],
-          commitMessageModel: null,
+          recapModel: null,
         }))
       })
     })
@@ -846,7 +841,6 @@ describe('ProfilesSettingsTab', () => {
           'vendor/orphan': 16_000,
         },
         recapModel: '',
-        commitMessageModel: '',
       },
     ]
 

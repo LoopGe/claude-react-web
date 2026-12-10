@@ -33,7 +33,4 @@ export interface ProviderProfile {
    *  serve is rejected at request time (third-party gateways answer 401 for
    *  an unroutable model), so "unset" has to stay expressible. */
   recapModel: string
-  /** Model for AI-generated commit messages. EMPTY = use the session's own
-   *  model. See recapModel. */
-  commitMessageModel: string
 }

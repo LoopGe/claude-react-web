@@ -87,7 +87,7 @@ describe('config routes — setup honors --config override', () => {
       JSON.stringify({
         profiles: [{
           id: 'default', name: 'Default', authToken: '', baseUrl: 'https://api.anthropic.com',
-          modelList: ['m'], recapModel: 'r', commitMessageModel: 'c',
+          modelList: ['m'], recapModel: 'r',
         }],
         activeProfileId: 'default',
       }),
@@ -112,7 +112,7 @@ describe('config routes — setup honors --config override', () => {
     }
   })
 
-  it('clears the recap/commit model when setup is sent an empty string', async () => {
+  it('clears the recap model when setup is sent an empty string', async () => {
     // The wizard posts '' for its "(default)" option. An omitted key means
     // "keep the existing value", so it must send the empty string for the
     // clear to land.
@@ -123,7 +123,7 @@ describe('config routes — setup honors --config override', () => {
       JSON.stringify({
         profiles: [{
           id: 'default', name: 'Default', authToken: 'sk-x', baseUrl: 'https://gw.example',
-          modelList: ['m'], recapModel: 'vendor/stale', commitMessageModel: 'vendor/stale',
+          modelList: ['m'], recapModel: 'vendor/stale',
         }],
         activeProfileId: 'default',
       }),
@@ -135,14 +135,13 @@ describe('config routes — setup honors --config override', () => {
       const res = await buildConfigRouter(sm, stateDir).request('/config/setup', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ recapModel: '', commitMessageModel: '' }),
+        body: JSON.stringify({ recapModel: '' }),
       })
       expect(res.status).toBe(200)
       const written = JSON.parse(readFileSync(file, 'utf8')) as {
-        profiles: { recapModel: string; commitMessageModel: string }[]
+        profiles: { recapModel: string }[]
       }
       expect(written.profiles[0].recapModel).toBe('')
-      expect(written.profiles[0].commitMessageModel).toBe('')
     } finally {
       setConfigPath(undefined)
       rmSync(stateDir, { recursive: true, force: true })
@@ -194,7 +193,7 @@ describe('config routes — full defaults', () => {
     writeFileSync(join(stateDir, 'config.json'), JSON.stringify({
       profiles: [{
         id: 'default', name: 'Default', authToken: 'sk-x', baseUrl: 'https://gw.example',
-        modelList: ['vendor/a'], recapModel: '', commitMessageModel: '',
+        modelList: ['vendor/a'], recapModel: '',
         modelContextWindows: { 'vendor/a': 1_000_000, 'vendor/b': 128_000 },
       }],
       activeProfileId: 'default',
@@ -277,7 +276,7 @@ describe('config routes — non-object inputs must not 500', () => {
     writeFileSync(file, JSON.stringify({
       profiles: [{
         id: 'default', name: 'Default', authToken: '', baseUrl: 'https://api.anthropic.com',
-        modelList: ['m'], recapModel: '', commitMessageModel: '',
+        modelList: ['m'], recapModel: '',
       }],
       activeProfileId: 'default',
       authToken: 12345,

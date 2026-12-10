@@ -17,7 +17,6 @@ function makeProfile(id = 'profile-a', modelContextWindows?: Readonly<Record<str
     baseUrl: 'https://gateway.example',
     modelList: ['vendor/model'],
     recapModel: '',
-    commitMessageModel: '',
     ...(modelContextWindows ? { modelContextWindows } : {}),
   }
 }

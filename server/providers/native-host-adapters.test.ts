@@ -57,7 +57,6 @@ function profileOf(id: string, overrides: Partial<ProviderProfile> = {}): Provid
     baseUrl: `https://${id}.example`,
     modelList: [`${id}-model`],
     recapModel: '',
-    commitMessageModel: '',
     ...overrides,
   }
 }
@@ -103,7 +102,6 @@ describe('ConfigPort adapter mirrors the provider resolution', () => {
       baseUrl: 'https://legacy.example',
       modelList: ['legacy-model'],
       recapModel: 'legacy-recap',
-      commitMessageModel: 'legacy-commit',
     })
     const ports = makeNativePorts({ stateDir: dir })
     expect(ports.config.hasProfiles).toBe(false)
@@ -113,7 +111,6 @@ describe('ConfigPort adapter mirrors the provider resolution', () => {
       baseUrl: 'https://legacy.example',
       modelList: ['legacy-model'],
       recapModel: 'legacy-recap',
-      commitMessageModel: 'legacy-commit',
     }
     expect(ports.config.fallbackProfile()).toEqual(expected)
     expect(await providerResolvedProfile(dir, ports)).toEqual(ports.config.fallbackProfile())

@@ -26,9 +26,9 @@ import type { UiStateStore } from '../ui-state-store.js'
 const log = createLogger('reset')
 
 // app-settings clears these WRITABLE_CONFIG_KEYS (excludes connection + log
-// keys). The model fields (modelList / recapModel / commitMessageModel) are
-// NOT here — they are per-profile now, and a separate queueConfigWrite below
-// resets each profile's model fields to DEFAULT_PROFILE (keeping credentials).
+// keys). The model fields (modelList / recapModel) are NOT here — they are
+// per-profile now, and a separate queueConfigWrite below resets each profile's
+// model fields to DEFAULT_PROFILE (keeping credentials).
 const APP_SETTING_KEYS: readonly string[] = [
   'maxUploadBytes', 'historyCap',
   'maxGroupPanels', 'maxOpenPanels', 'workingStuckMs', 'updateCheckRegistry', 'skillLoadMode',
@@ -84,10 +84,12 @@ export function buildResetRouter(deps: ResetRouterDeps): Hono {
                   ...p,
                   modelList: [...DEFAULT_PROFILE.modelList],
                   recapModel: DEFAULT_PROFILE.recapModel,
-                  commitMessageModel: DEFAULT_PROFILE.commitMessageModel,
                 }
                 delete next.modelContextWindows
                 delete next.modelCapabilities
+                // The removed Git commit-message model override may still sit
+                // in an old profile; this explicit clear path retires it.
+                delete (next as Record<string, unknown>).commitMessageModel
                 return next
               })
             })

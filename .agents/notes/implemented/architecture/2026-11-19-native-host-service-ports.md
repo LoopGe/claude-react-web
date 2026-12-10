@@ -63,7 +63,7 @@ interface NativeConfigPort {
 - The host adapter implements the getters reading the CURRENT `config` binding
   (so reload is observed) and owns `activeProfile()` (= `resolveActiveProfile(config.profiles,
   config.activeProfileId, DEFAULT_PROFILE)`) and `fallbackProfile()` (built from
-  `config.authToken/baseUrl/modelList/modelGroups/recapModel/commitMessageModel`),
+  `config.authToken/baseUrl/modelList/recapModel`),
   including the per-config `WeakMap` cache. `hasProfiles` = `config.profiles.length > 0`.
 - `resolveActiveProfile` + `DEFAULT_PROFILE` stay host-side (inside the adapter);
   they do NOT move to shared. Only the `ProviderProfile` / `ModelGroupConfig`

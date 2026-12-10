@@ -11677,10 +11677,10 @@ export class SessionManager {
    *  must not send its recap to another profile's endpoint (one profile's
    *  model id on another profile's URL is a 401/404 for every gateway).
    *
-   *  Model resolution: the profile's per-field override (`recapModel` /
-   *  `commitMessageModel`; `autoClassifierModel` is global, not per-profile,
-   *  and is therefore applied only to sessions on the active profile), else
-   *  the session's own model. Works for live and dormant sessions alike. */
+   *  Model resolution: the profile's `recapModel` override, else the session's
+   *  own model; `autoClassifierModel` is global, not per-profile, and is
+   *  therefore applied only to sessions on the active profile. Works for live
+   *  and dormant sessions alike. */
   auxTargetFor(
     id: string,
     field: 'recap' | 'commitMessage' | 'classifier' | 'pluginAi',
@@ -11700,16 +11700,14 @@ export class SessionManager {
     // Applying it to a session on another provider would hand that provider a
     // model id it does not serve — the exact misroute this resolution exists to
     // prevent.
-    // `pluginAi` (an app plugin's `ai.request` scoped to a session) has no
-    // config field of its own, so it takes the session's own model, exactly
-    // like the other aux calls.
+    // `pluginAi` (an app plugin's `ai.request` scoped to a session) and
+    // `commitMessage` (the Git panel's generator) have no config field of their
+    // own, so they take the session's own model.
     const override = field === 'recap'
       ? profile.recapModel
-      : field === 'commitMessage'
-        ? profile.commitMessageModel
-        : field === 'classifier' && profile.id === defaultConfig.activeProfileId
-          ? defaultConfig.autoClassifierModel
-          : ''
+      : field === 'classifier' && profile.id === defaultConfig.activeProfileId
+        ? defaultConfig.autoClassifierModel
+        : ''
     return {
       model: override || fallback,
       baseUrl: profile.baseUrl,

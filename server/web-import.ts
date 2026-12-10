@@ -31,7 +31,7 @@ export function webStateDir(): string {
  *  刻意**不**用"磁盘上写了这个键"做判据：raw `modelList: ['']`（或全空白条目）
  *  在 coercion 之后会整条回退成 fallback —— 那样的 pair 会让写入侧拿
  *  DEFAULT_PROFILE 的模型列表覆盖用户的真实列表。"源里确实存在"指的是**可用的值**，
- *  不是键的存在。六个字段一律由**coercion 本身**判定（scalar 是 trim 后非空白检查，
+ *  不是键的存在。五个字段一律由**coercion 本身**判定（scalar 是 trim 后非空白检查，
  *  modelList 是 normalizeModelList——判据与"要写出去的那个值"是同一个值）。 */
 export interface PresentFields {
   authToken: boolean
@@ -39,7 +39,6 @@ export interface PresentFields {
   modelList: boolean
   modelContextWindows: boolean
   recapModel: boolean
-  commitMessageModel: boolean
 }
 
 export interface SourceCredentials {
@@ -50,7 +49,6 @@ export interface SourceCredentials {
   modelList: string[]
   modelContextWindows: Record<string, number> | undefined
   recapModel: string
-  commitMessageModel: string
   present: PresentFields
 }
 
@@ -100,27 +98,25 @@ export async function readSourceCredentials(dir: string): Promise<SourceCredenti
     modelList: [...active.modelList],
     modelContextWindows: modelContextWindows ? { ...modelContextWindows } : undefined,
     recapModel: active.recapModel,
-    commitMessageModel: active.commitMessageModel,
     present: {
       authToken: hasStr(rawEntry?.authToken),
       baseUrl: hasStr(rawEntry?.baseUrl),
       modelList: normalizeModelList(rawEntry?.modelList, []).length > 0,
       modelContextWindows: modelContextWindows !== undefined,
       recapModel: hasStr(rawEntry?.recapModel),
-      commitMessageModel: hasStr(rawEntry?.commitMessageModel),
     },
   }
 }
 
 /** 源 active profile 里有没有**任何一个**可写字段（语义边界见 PresentFields）。
  *
- *  六个都为假 ⇒ 源里没有可用 profile：一次 `credentials` 导入写不出任何东西。
+ *  五个都为假 ⇒ 源里没有可用 profile：一次 `credentials` 导入写不出任何东西。
  *  两个调用方共用这一条判据，不允许各写一遍——枚举侧的 `credentials.available`
  *  （客户端据此把那一行压暗 + 禁用）与写入侧的 `imported` 一旦漂移，就会出现
  *  "行上亮着能点、点了却没写"或者反过来的谎报。 */
 export function hasUsableProfileFields(present: PresentFields): boolean {
   return present.authToken || present.baseUrl || present.modelList
-    || present.modelContextWindows || present.recapModel || present.commitMessageModel
+    || present.modelContextWindows || present.recapModel
 }
 
 /** 读文件做一次 JSON 校验：不存在 → 返回（下面的 store 会给出空值）；

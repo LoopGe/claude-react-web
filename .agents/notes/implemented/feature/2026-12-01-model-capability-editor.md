@@ -8,7 +8,7 @@ Phase 5 made capability a *declared* fact, but declarations were only reachable
 by hand-editing `config.json`, and three gaps made even that unreliable:
 
 1. **Not readable.** `GET /profiles`' `toWire()` projected only
-   `id/name/authTokenMasked/baseUrl/modelList/recapModel/commitMessageModel/isActive`,
+   `id/name/authTokenMasked/baseUrl/modelList/recapModel/isActive`,
    while the Settings page read exactly that route. Declarations existed on
    `GET /config/full` and nowhere the editor looked.
 2. **Lost on copy.** `POST /profiles` copied `templateSource.modelCapabilities`

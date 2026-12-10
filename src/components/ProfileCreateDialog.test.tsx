@@ -23,7 +23,6 @@ function profile(id: string, overrides: Partial<ProviderProfile> = {}): Provider
     baseUrl: 'https://api.anthropic.com',
     modelList: ['m1'],
     recapModel: '',
-    commitMessageModel: '',
     isActive: false,
     ...overrides,
   }

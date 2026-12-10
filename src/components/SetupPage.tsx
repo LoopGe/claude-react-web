@@ -118,12 +118,10 @@ export function SetupPage({ onConfigured }: Props) {
   const [modelList, setModelList] = useState<string[]>(DEFAULT_MODELS.slice())
   const [newModel, setNewModel] = useState('')
   const [recapModel, setRecapModel] = useState('')
-  const [commitMessageModel, setCommitMessageModel] = useState('')
-  // The wizard never prefills these two from an existing config, so it must
-  // only send them when the user actually made a choice — otherwise finishing
-  // the wizard would wipe a Recap Model configured in Settings → Profiles.
+  // A value is sent only when the user actually touched this select: its
+  // prefill from the active profile is best-effort, and an untouched blank
+  // select must not wipe a Recap Model configured in Settings → Profiles.
   const [recapModelTouched, setRecapModelTouched] = useState(false)
-  const [commitModelTouched, setCommitModelTouched] = useState(false)
   const [duplicateMsg, setDuplicateMsg] = useState<string | null>(null)
   const [modelsPrefilled, setModelsPrefilled] = useState(false)
 
@@ -362,23 +360,22 @@ export function SetupPage({ onConfigured }: Props) {
       .catch(() => {})
   }, [])
 
-  // Prefill the recap / commit-message selects from the ACTIVE profile's
-  // stored values. Without this the selects would render "(default)" while a
-  // concrete model is still stored, so the wizard would both misreport the
-  // setting and leave the user no way to clear it (the already-selected
-  // "(default)" option cannot fire onChange). The touched flags then mean
-  // "the user changed this" rather than "we guessed".
+  // Prefill the recap select from the ACTIVE profile's stored value. Without
+  // this the select would render "(default)" while a concrete model is still
+  // stored, so the wizard would both misreport the setting and leave the user
+  // no way to clear it (the already-selected "(default)" option cannot fire
+  // onChange). The touched flag then means "the user changed this" rather than
+  // "we guessed".
   useEffect(() => {
     void api
       .get<{
-        profiles?: Array<{ id: string; recapModel?: string; commitMessageModel?: string }>
+        profiles?: Array<{ id: string; recapModel?: string }>
         activeProfileId?: string
       }>('/profiles')
       .then((r) => {
         const active = r.profiles?.find((p) => p.id === r.activeProfileId) ?? r.profiles?.[0]
         if (!active) return
         if (typeof active.recapModel === 'string') setRecapModel(active.recapModel)
-        if (typeof active.commitMessageModel === 'string') setCommitMessageModel(active.commitMessageModel)
       })
       .catch(() => {})
   }, [])
@@ -438,11 +435,6 @@ export function SetupPage({ onConfigured }: Props) {
       setRecapModelTouched(true)
       reset.push(t('models.field.recap'))
     }
-    if (commitMessageModel === model) {
-      setCommitMessageModel('')
-      setCommitModelTouched(true)
-      reset.push(t('models.field.commit'))
-    }
     if (reset.length > 0) {
       flashDuplicateMsg(
         t('models.resetNotice', { fields: reset.join(' + '), model }),
@@ -474,13 +466,12 @@ export function SetupPage({ onConfigured }: Props) {
             authToken: authToken.trim() || undefined,
             baseUrl: baseUrl.trim() || undefined,
             modelList: modelList.length > 0 ? modelList : undefined,
-            // Sent only when the user touched the select (see the touched flags): the
-            // values arrive prefilled from the active profile, so an untouched
+            // Sent only when the user touched the select (see the touched flag): the
+            // value arrives prefilled from the active profile, so an untouched
             // select means "leave the stored value alone" rather than "clear
             // it". An empty string is the server's "use the session's own
             // model", and picking (default) is a real choice.
             ...(recapModelTouched ? { recapModel: recapModel.trim() } : {}),
-            ...(commitModelTouched ? { commitMessageModel: commitMessageModel.trim() } : {}),
             // Always send the registry (even when empty) so an explicit
             // opt-out — the user clearing the prefilled value — persists
             // as updateCheckRegistry: '' rather than being silently
@@ -558,9 +549,7 @@ export function SetupPage({ onConfigured }: Props) {
       baseUrl,
       modelList,
       recapModel,
-      commitMessageModel,
       recapModelTouched,
-      commitModelTouched,
       updateRegistry,
       onConfigured,
       setupCompleted,
@@ -930,34 +919,6 @@ export function SetupPage({ onConfigured }: Props) {
                       select never renders blank while a model is stored. */}
                     {recapModel && !modelList.includes(recapModel) ? (
                       <option value={recapModel}>{recapModel} {t('models.notInList')}</option>
-                    ) : null}
-                    {modelList.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="setup-field">
-                  <label className="setup-label" htmlFor="setup-commit-message-model">
-                    {t('models.commitLabel')} <span style={styles.optional}>{t('wizard.optional')}</span>
-                  </label>
-                  <p className="setup-hint">
-                    {t('models.commitHint')}
-                  </p>
-                  <select
-                    className="input"
-                    id="setup-commit-message-model"
-                    value={commitMessageModel}
-                    onChange={(e) => {
-                      setCommitMessageModel(e.target.value)
-                      setCommitModelTouched(true)
-                    }}
-                  >
-                    <option value="">{t('models.defaultOption')}</option>
-                    {commitMessageModel && !modelList.includes(commitMessageModel) ? (
-                      <option value={commitMessageModel}>{commitMessageModel} {t('models.notInList')}</option>
                     ) : null}
                     {modelList.map((m) => (
                       <option key={m} value={m}>

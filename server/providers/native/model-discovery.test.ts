@@ -16,7 +16,6 @@ function makeRoute(): NativeModelRoute {
     baseUrl: BASE_URL,
     modelList: [MODEL],
     recapModel: '',
-    commitMessageModel: '',
   }
   return {
     profile,

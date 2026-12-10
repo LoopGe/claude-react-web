@@ -25,7 +25,7 @@ describe('profiles router', () => {
     const { tmpdir } = await import('node:os')
     const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-routes-'))
     await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
-      profiles: [{ id: 'default', name: 'Default', authToken: 'sk-ant-abcdef', baseUrl: 'https://api.anthropic.com', modelList: ['m1'], recapModel: 'r', commitMessageModel: 'c' }],
+      profiles: [{ id: 'default', name: 'Default', authToken: 'sk-ant-abcdef', baseUrl: 'https://api.anthropic.com', modelList: ['m1'], recapModel: 'r' }],
       activeProfileId: 'default',
     }))
     const app = appWith(dir)
@@ -59,7 +59,7 @@ describe('profiles router', () => {
     const { tmpdir } = await import('node:os')
     const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-blank-models-'))
     await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
-      profiles: [{ id: 'default', name: 'Default', authToken: 'sk-ant-abcdef', baseUrl: 'https://api.anthropic.com', modelList: ['gw/model-x'], recapModel: 'r', commitMessageModel: 'c' }],
+      profiles: [{ id: 'default', name: 'Default', authToken: 'sk-ant-abcdef', baseUrl: 'https://api.anthropic.com', modelList: ['gw/model-x'], recapModel: 'r' }],
       activeProfileId: 'default',
     }))
     const app = appWith(dir)
@@ -83,7 +83,7 @@ describe('profiles router', () => {
     await fs.rm(dir, { recursive: true, force: true })
   })
 
-  it('clears the recap/commit model when the client sends null ("(default)")', async () => {
+  it('clears the recap model when the client sends null ("(default)")', async () => {
     const { promises: fs } = await import('node:fs')
     const { join } = await import('node:path')
     const { tmpdir } = await import('node:os')
@@ -95,7 +95,7 @@ describe('profiles router', () => {
     await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
       profiles: [{
         id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example',
-        modelList: ['vendor/model-a'],        recapModel: 'vendor/recap', commitMessageModel: 'vendor/commit',
+        modelList: ['vendor/model-a'],        recapModel: 'vendor/recap',
       }],
       activeProfileId: 'default',
     }))
@@ -106,17 +106,15 @@ describe('profiles router', () => {
     const res = await app.request('/profiles/default', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ recapModel: null, commitMessageModel: null }),
+      body: JSON.stringify({ recapModel: null }),
     })
     expect(res.status).toBe(200)
 
     const onDisk = JSON.parse(await fs.readFile(join(dir, 'config.json'), 'utf8'))
     expect(onDisk.profiles[0].recapModel).toBe('')
-    expect(onDisk.profiles[0].commitMessageModel).toBe('')
-    // And the reloaded config resolves both to "use the session's model",
+    // And the reloaded config resolves it to "use the session's model",
     // instead of the old behaviour of skipping null and keeping 'vendor/recap'.
     expect(configMod.config.recapModel).toBe('')
-    expect(configMod.config.commitMessageModel).toBe('')
     await fs.rm(dir, { recursive: true, force: true })
   })
 
@@ -128,7 +126,7 @@ describe('profiles router', () => {
     await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
       profiles: [{
         id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example',
-        modelList: ['vendor/model-a'],        recapModel: 'vendor/inherited', commitMessageModel: 'vendor/inherited',
+        modelList: ['vendor/model-a'],        recapModel: 'vendor/inherited',
       }],
       activeProfileId: 'default',
     }))
@@ -140,12 +138,11 @@ describe('profiles router', () => {
     const res = await app.request('/profiles', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Second', recapModel: null, commitMessageModel: null }),
+      body: JSON.stringify({ name: 'Second', recapModel: null }),
     })
     expect(res.status).toBe(201)
     const onDisk = JSON.parse(await fs.readFile(join(dir, 'config.json'), 'utf8'))
     expect(onDisk.profiles[1].recapModel).toBe('')
-    expect(onDisk.profiles[1].commitMessageModel).toBe('')
     await fs.rm(dir, { recursive: true, force: true })
   })
 
@@ -158,7 +155,7 @@ describe('profiles router', () => {
       profiles: [{
         id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example',
         modelList: ['vendor/model-a'],
-        recapModel: '', commitMessageModel: '',
+        recapModel: '',
       }],
       activeProfileId: 'default',
     }))
@@ -196,7 +193,7 @@ describe('profiles router', () => {
     await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
       profiles: [{
         id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example',
-        modelList: ['vendor/model-a'], recapModel: '', commitMessageModel: '',
+        modelList: ['vendor/model-a'], recapModel: '',
       }],
       activeProfileId: 'default',
     }))
@@ -231,7 +228,7 @@ describe('profiles router', () => {
     await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
       profiles: [{
         id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example',
-        modelList: ['vendor/a'], recapModel: '', commitMessageModel: '',
+        modelList: ['vendor/a'], recapModel: '',
         modelContextWindows: { 'vendor/a': 1_000_000, 'vendor/b': 128_000 },
       }],
       activeProfileId: 'default',
@@ -261,9 +258,9 @@ describe('profiles router', () => {
     const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-dup-id-'))
     await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
       profiles: [
-        { id: 'default', name: 'Default', authToken: 'sk-ant-abcdef', baseUrl: 'https://api.anthropic.com', modelList: ['m1'], recapModel: 'r', commitMessageModel: 'c' },
-        { id: 'p_b', name: 'B-first', authToken: 't1', baseUrl: 'https://gw', modelList: ['m1'], recapModel: '', commitMessageModel: '' },
-        { id: 'p_b', name: 'B-second', authToken: 't2', baseUrl: 'https://gw', modelList: ['m1'], recapModel: '', commitMessageModel: '' },
+        { id: 'default', name: 'Default', authToken: 'sk-ant-abcdef', baseUrl: 'https://api.anthropic.com', modelList: ['m1'], recapModel: 'r' },
+        { id: 'p_b', name: 'B-first', authToken: 't1', baseUrl: 'https://gw', modelList: ['m1'], recapModel: '' },
+        { id: 'p_b', name: 'B-second', authToken: 't2', baseUrl: 'https://gw', modelList: ['m1'], recapModel: '' },
       ],
       activeProfileId: 'default',
     }))
@@ -288,8 +285,8 @@ describe('profiles router', () => {
     const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-padded-id-'))
     await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
       profiles: [
-        { id: 'default', name: 'Default', authToken: 'sk-ant-abcdef', baseUrl: 'https://api.anthropic.com', modelList: ['m1'], recapModel: 'r', commitMessageModel: 'c' },
-        { id: ' p_two ', name: 'Second', authToken: 'tok-two', baseUrl: 'https://gw2', modelList: ['m2'], recapModel: '', commitMessageModel: '' },
+        { id: 'default', name: 'Default', authToken: 'sk-ant-abcdef', baseUrl: 'https://api.anthropic.com', modelList: ['m1'], recapModel: 'r' },
+        { id: ' p_two ', name: 'Second', authToken: 'tok-two', baseUrl: 'https://gw2', modelList: ['m2'], recapModel: '' },
       ],
       activeProfileId: 'default',
     }))
@@ -325,7 +322,7 @@ describe('profiles router', () => {
     const { tmpdir } = await import('node:os')
     const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-null-body-'))
     await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
-      profiles: [{ id: 'default', name: 'Default', authToken: 'sk-ant-abcdef', baseUrl: 'https://api.anthropic.com', modelList: ['m1'], recapModel: 'r', commitMessageModel: 'c' }],
+      profiles: [{ id: 'default', name: 'Default', authToken: 'sk-ant-abcdef', baseUrl: 'https://api.anthropic.com', modelList: ['m1'], recapModel: 'r' }],
       activeProfileId: 'default',
     }))
     const original = await fs.readFile(join(dir, 'config.json'), 'utf8')
@@ -389,14 +386,14 @@ describe('profiles router: POST /profiles template', () => {
 
   const ACTIVE = {
     id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example',
-    modelList: ['active/model-a'],    recapModel: 'active-recap', commitMessageModel: 'active-commit',
+    modelList: ['active/model-a'],    recapModel: 'active-recap',
   }
 
   it('copies non-credential fields from the named profile when template is a profile id', async () => {
     const OTHER = {
       id: 'p_other', name: 'Other', authToken: 'sk-other', baseUrl: 'https://other.example',
       modelList: ['other/model-1', 'other/model-2'],
-      recapModel: 'other-recap', commitMessageModel: 'other-commit',
+      recapModel: 'other-recap',
     }
     const { app, readDisk, cleanup } = await seed([ACTIVE, OTHER])
     try {
@@ -414,7 +411,6 @@ describe('profiles router: POST /profiles template', () => {
       expect(created?.baseUrl).toBe('https://other.example')
       expect(created?.modelList).toEqual(['other/model-1', 'other/model-2'])
       expect(created?.recapModel).toBe('other-recap')
-      expect(created?.commitMessageModel).toBe('other-commit')
       // The token is NEVER templated — the user must type one.
       expect(created?.authToken).toBe('')
     } finally {
@@ -466,7 +462,6 @@ describe('profiles router: POST /profiles template', () => {
         'claude-haiku-3-5-20241022',
       ])
       expect(created?.recapModel).toBe('')
-      expect(created?.commitMessageModel).toBe('')
       expect(created?.authToken).toBe('')
     } finally {
       await cleanup()
@@ -475,7 +470,7 @@ describe('profiles router: POST /profiles template', () => {
 
   it('lets explicitly-sent fields win over the chosen template', async () => {
     // Pre-existing rule: an explicitly-sent field beats templating (the
-    // recap/commit tests above pin it for the active path). The template
+    // recap tests above pin it for the active path). The template
     // switch must not change it for blank either.
     const { app, readDisk, cleanup } = await seed([ACTIVE])
     try {
@@ -536,7 +531,7 @@ describe('declared model capabilities on the wire', () => {
 
   const seedProfile = (extra: Record<string, unknown> = {}) => ({
     id: 'default', name: 'Gateway', authToken: 'sk-x', baseUrl: 'https://gw.example',
-    modelList: ['vendor/model-a'], recapModel: 'r', commitMessageModel: 'c',
+    modelList: ['vendor/model-a'], recapModel: 'r',
     ...extra,
   })
 

@@ -86,7 +86,7 @@ describe('generateCommitMessage', () => {
     // The target IS the session's own profile: a session pinned to a
     // non-active profile must not spend the active profile's key or endpoint.
     __setConfigForTest({
-      commitMessageModel: '', authToken: 'sk-global',
+      authToken: 'sk-global',
       baseUrl: 'https://gw-global',
     })
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>

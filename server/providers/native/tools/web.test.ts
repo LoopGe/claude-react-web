@@ -57,7 +57,6 @@ function profile(overrides: Partial<ProviderProfile> = {}): ProviderProfile {
     baseUrl: 'https://api.example.test',
     modelList: [],
     recapModel: '',
-    commitMessageModel: '',
     ...overrides,
   }
 }

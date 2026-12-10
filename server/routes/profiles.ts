@@ -80,7 +80,6 @@ function toWire(profiles: readonly unknown[], activeProfileId: string) {
         ...(typeof raw.maxOutputTokens === 'number' ? { maxOutputTokens: raw.maxOutputTokens } : {}),
         ...(raw.modelMaxOutputTokens ? { modelMaxOutputTokens: { ...(raw.modelMaxOutputTokens as Record<string, number>) } } : {}),
         recapModel: raw.recapModel,
-        commitMessageModel: raw.commitMessageModel,
         isActive: raw.id === activeProfileId,
       }
     }),
@@ -104,7 +103,7 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     if (!configDir) throw new HttpError(500, 'configDir not set')
     const body = await safeJson<{
       name?: string; authToken?: string; baseUrl?: string; modelList?: string[];
-      recapModel?: string; commitMessageModel?: string;
+      recapModel?: string;
       maxOutputTokens?: unknown; modelMaxOutputTokens?: unknown;
       template?: unknown
     }>(c.req)
@@ -163,9 +162,6 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       recapModel: typeof body.recapModel === 'string' || body.recapModel === null
         ? (typeof body.recapModel === 'string' ? body.recapModel.trim() : '')
         : templateSource?.recapModel ?? DEFAULT_PROFILE.recapModel,
-      commitMessageModel: typeof body.commitMessageModel === 'string' || body.commitMessageModel === null
-        ? (typeof body.commitMessageModel === 'string' ? body.commitMessageModel.trim() : '')
-        : templateSource?.commitMessageModel ?? DEFAULT_PROFILE.commitMessageModel,
     }
     await queueConfigWrite(configDir, (existing) => {
       const profiles = Array.isArray(existing.profiles) ? existing.profiles : []
@@ -234,16 +230,13 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
         if (list.length === 0) throw new HttpError(400, 'a profile needs at least one model')
         next.modelList = list
       }
-      // An explicitly-supplied recap/commit model replaces the stored one —
-      // including the CLEAR case. `null` (which the UI sends for its
-      // "(default)" option) and `''` both mean "unset = use the session's own
-      // model"; skipping null instead would silently keep the previous model
-      // and make "(default)" a no-op that still spends on the old one.
+      // An explicitly-supplied recap model replaces the stored one — including
+      // the CLEAR case. `null` (which the UI sends for its "(default)" option)
+      // and `''` both mean "unset = use the session's own model"; skipping null
+      // instead would silently keep the previous model and make "(default)" a
+      // no-op that still spends on the old one.
       if (body.recapModel === null || typeof body.recapModel === 'string') {
         next.recapModel = typeof body.recapModel === 'string' ? body.recapModel.trim() : ''
-      }
-      if (body.commitMessageModel === null || typeof body.commitMessageModel === 'string') {
-        next.commitMessageModel = typeof body.commitMessageModel === 'string' ? body.commitMessageModel.trim() : ''
       }
       // Declared capabilities: `null` clears the whole map, an object replaces
       // it wholesale (the same shape modelList uses). An INVALID declaration is

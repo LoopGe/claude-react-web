@@ -367,7 +367,7 @@ describe('POST /api/config/web-import — credentials', () => {
 
   it('does not clobber a destination field the source does not have', async () => {
     // Review Focus 4：源没有 recapModel → 桌面版的 recapModel 必须原样保留。
-    seedSource(sourceDir) // 该 fixture 不含 recapModel / commitMessageModel
+    seedSource(sourceDir) // 该 fixture 不含 recapModel
     const app = await makeRouter(stateDir, sourceDir)
     const res = await app.request('/api/config/web-import', {
       method: 'POST',

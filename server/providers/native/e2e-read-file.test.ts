@@ -25,7 +25,6 @@ const TEST_PROFILE = {
   baseUrl: 'https://api.example.test',
   modelList: ['test-model'],
   recapModel: '',
-  commitMessageModel: '',
 }
 
 type Frame = Record<string, any>

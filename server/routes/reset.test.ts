@@ -17,14 +17,12 @@ vi.mock('../config.js', () => ({
         baseUrl: 'https://gw',
         modelList: ['stale-m1'],
         recapModel: 'stale-r',
-        commitMessageModel: 'stale-c',
       }],
     })
   }),
   DEFAULT_PROFILE: {
     modelList: ['default-m1'],
     recapModel: 'default-r',
-    commitMessageModel: 'default-c',
   },
   WRITABLE_CONFIG_KEYS: [],
   get config() {
@@ -141,7 +139,6 @@ describe('POST /config/reset', () => {
     const nulls = (updateConfigFile as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][1] as Record<string, null>
     expect(nulls.modelList).toBeUndefined()
     expect(nulls.recapModel).toBeUndefined()
-    expect(nulls.commitMessageModel).toBeUndefined()
     expect(nulls.maxUploadBytes).toBeNull()
     // Profile model fields reset through the config write queue. The mock
     // invokes the mutate callback against a fixture, so inspect the callback
@@ -154,7 +151,8 @@ describe('POST /config/reset', () => {
       profiles: [{
         id: 'default', name: 'Default', authToken: 'keep-me', baseUrl: 'https://gw',
         modelList: ['stale-m1'],
-        recapModel: 'stale-r', commitMessageModel: 'stale-c',
+        recapModel: 'stale-r',
+        commitMessageModel: 'stale-c',
       }],
     }
     mutateArg(fixture)
@@ -167,7 +165,8 @@ describe('POST /config/reset', () => {
     // Model fields reset to DEFAULT_PROFILE.
     expect(p.modelList).toEqual(['default-m1'])
     expect(p.recapModel).toBe('default-r')
-    expect(p.commitMessageModel).toBe('default-c')
+    // The removed Git commit-message override is retired, not carried forward.
+    expect(p.commitMessageModel).toBeUndefined()
     expect(loadConfig).toHaveBeenCalled()
   })
 

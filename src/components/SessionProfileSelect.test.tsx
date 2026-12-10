@@ -7,8 +7,8 @@ const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }))
 
 vi.mock('../hooks/useProfiles', () => ({ useProfiles: () => ({
   profiles: [
-    { id: 'a', name: 'A', isActive: true, baseUrl: '', modelList: [], recapModel: '', commitMessageModel: '' },
-    { id: 'b', name: 'B', isActive: false, baseUrl: '', modelList: [], recapModel: '', commitMessageModel: '' },
+    { id: 'a', name: 'A', isActive: true, baseUrl: '', modelList: [], recapModel: '' },
+    { id: 'b', name: 'B', isActive: false, baseUrl: '', modelList: [], recapModel: '' },
   ],
   activeProfileId: 'a',
 }) }))

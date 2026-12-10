@@ -37,7 +37,6 @@ const TEST_PROFILE = {
   baseUrl: 'https://api.example.test',
   modelList: ['test-model'],
   recapModel: '',
-  commitMessageModel: '',
 }
 
 /** The caller's output contract: a supported object schema with one required

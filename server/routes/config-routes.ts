@@ -22,8 +22,8 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
   const app = new Hono()
 
   // Config setup — write authToken/baseUrl/model fields to config.json and
-  // hot-reload. Accepts optional modelList / recapModel / commitMessageModel
-  // so the setup page can configure everything in one shot.
+  // hot-reload. Accepts optional modelList / recapModel so the setup page can
+  // configure everything in one shot.
   app.post('/config/setup', async (c) => {
     if (!configDir) throw new HttpError(500, 'configDir not set')
     const body = await safeJson<{
@@ -31,7 +31,6 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       baseUrl?: string
       modelList?: string[]
       recapModel?: string
-      commitMessageModel?: string
       updateCheckRegistry?: string
     }>(c.req)
     // An unreadable config.json is handled by readConfigForWrite inside
@@ -144,9 +143,6 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       if (typeof body.recapModel === 'string') {
         prof.recapModel = body.recapModel.trim()
       }
-      if (typeof body.commitMessageModel === 'string') {
-        prof.commitMessageModel = body.commitMessageModel.trim()
-      }
       profilesArr[hit.index] = prof
       if (typeof body.updateCheckRegistry === 'string') {
         // Persist verbatim (trimmed) — empty string is a valid value meaning
@@ -253,7 +249,6 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       baseUrl: serverConfig.baseUrl,
       modelList: serverConfig.modelList as string[],
       recapModel: serverConfig.recapModel,
-      commitMessageModel: serverConfig.commitMessageModel,
       profiles: serverConfig.profiles.map((p) => ({
         id: p.id,
         name: p.name,
@@ -265,7 +260,6 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
         ...(p.maxOutputTokens !== undefined ? { maxOutputTokens: p.maxOutputTokens } : {}),
         ...(p.modelMaxOutputTokens ? { modelMaxOutputTokens: { ...p.modelMaxOutputTokens } } : {}),
         recapModel: p.recapModel,
-        commitMessageModel: p.commitMessageModel,
         isActive: p.id === serverConfig.activeProfileId,
       })),
       activeProfileId: serverConfig.activeProfileId,

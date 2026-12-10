@@ -122,7 +122,6 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
         baseUrl: config.baseUrl,
         modelList: config.modelList,
         recapModel: config.recapModel,
-        commitMessageModel: config.commitMessageModel,
       }
       fallbackProfiles.set(config, profile)
       return profile

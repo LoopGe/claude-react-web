@@ -183,7 +183,6 @@ export interface ProviderProfile {
   /** Exact request model id → output cap. */
   modelMaxOutputTokens?: Record<string, number>
   recapModel: string
-  commitMessageModel: string
   isActive: boolean
 }
 
@@ -228,7 +227,6 @@ export interface FullServerConfig extends GlobalPrefs {
   baseUrl: string
   modelList: string[]
   recapModel: string
-  commitMessageModel: string
   maxUploadBytes: number
   maxPastedImageBytes?: number
   historyCap: number

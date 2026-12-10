@@ -11,7 +11,6 @@ function curated(): Record<string, unknown> {
     baseUrl: p.baseUrl,
     modelList: p.modelList,
     recapModel: p.recapModel,
-    commitMessageModel: p.commitMessageModel,
     isActive: p.id === config.activeProfileId,
   }))
   return {
@@ -20,7 +19,6 @@ function curated(): Record<string, unknown> {
     baseUrl: config.baseUrl,
     modelList: config.modelList,
     recapModel: config.recapModel,
-    commitMessageModel: config.commitMessageModel,
     profiles,
     activeProfileId: config.activeProfileId,
     maxUploadBytes: config.maxUploadBytes,

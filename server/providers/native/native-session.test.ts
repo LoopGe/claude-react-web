@@ -1596,11 +1596,11 @@ describe('NativeSession', () => {
     const previous = { ...config }
     const profileA = {
       id: 'profile-a', name: 'Profile A', authToken: 'token-a', baseUrl: 'https://a.example.test',
-      modelList: [], recapModel: '', commitMessageModel: '',
+      modelList: [], recapModel: '',
     }
     const profileB = {
       id: 'profile-b', name: 'Profile B', authToken: 'token-b', baseUrl: 'https://b.example.test',
-      modelList: [], recapModel: '', commitMessageModel: '',
+      modelList: [], recapModel: '',
     }
     let seen: { providerId: string; baseUrl: string; authToken: string } | undefined
     const discovery = vi.spyOn(AnthropicModelDiscovery.prototype, 'retrieve').mockImplementation(async (route) => {
@@ -1638,11 +1638,11 @@ describe('NativeSession', () => {
     const previous = { ...config }
     const profileA = {
       id: 'profile-a', name: 'Profile A', authToken: '', baseUrl: 'https://a.example.test',
-      modelList: [], recapModel: '', commitMessageModel: '',
+      modelList: [], recapModel: '',
     }
     const profileB = {
       id: 'profile-b', name: 'Profile B', authToken: 'token-b', baseUrl: 'https://b.example.test',
-      modelList: [], recapModel: '', commitMessageModel: '',
+      modelList: [], recapModel: '',
     }
     let route: NativeModelRoute | undefined
     const discovery = vi.spyOn(AnthropicModelDiscovery.prototype, 'retrieve').mockImplementation(async (candidate) => {
@@ -3588,7 +3588,6 @@ describe('NativeSession', () => {
         baseUrl: 'https://api.example.test',
         modelList: [],
         recapModel: '',
-        commitMessageModel: '',
       },
       canUseTool: async (_toolName: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
     })
@@ -6740,7 +6739,6 @@ describe('NativeSession', () => {
         baseUrl: 'https://api.anthropic.com',
         modelList: ['claude-opus-4-8', 'claude-sonnet-4-5', 'claude-haiku-3-5'],
         recapModel: '',
-        commitMessageModel: '',
       },
     })
     expect(await session.supportedModels?.()).toEqual([
@@ -7584,7 +7582,7 @@ describe('NativeSession', () => {
       // here, which is what keeps the projected chip and this wire gate in step.
       const profile = {
         id: 'gw', name: 'gw', authToken: 'sk-gw', baseUrl: 'https://gw',
-        modelList: ['vendor/reasoner'], recapModel: '', commitMessageModel: '',
+        modelList: ['vendor/reasoner'], recapModel: '',
         modelCapabilities: { 'vendor/reasoner': { thinking: true, effort: ['low', 'high'] as const } },
       }
       const session = provider.createSession({
@@ -7699,7 +7697,7 @@ describe('NativeSession', () => {
       const profile = opts.profile
         ? {
             id: 'cap-profile', name: 'Cap', authToken: 'tok', baseUrl: 'https://gateway.example',
-            modelList: [opts.model], recapModel: '', commitMessageModel: '',
+            modelList: [opts.model], recapModel: '',
             ...opts.profile,
           }
         : undefined
@@ -7792,7 +7790,7 @@ describe('NativeSession', () => {
     it('a profile edit needs a respawn: the session keeps its spawn profile', async () => {
       const profileA = {
         id: 'cap-profile', name: 'Cap', authToken: 'tok', baseUrl: 'https://gateway.example',
-        modelList: ['gateway/model-x'], recapModel: '', commitMessageModel: '',
+        modelList: ['gateway/model-x'], recapModel: '',
         maxOutputTokens: 96_000,
       }
       const profileB = { ...profileA, maxOutputTokens: 64_000 }
@@ -7898,7 +7896,6 @@ describe('NativeSession', () => {
       baseUrl: 'https://api.example.test',
       modelList: [],
       recapModel,
-      commitMessageModel: '',
     })
 
     /** A stub auxLlm port recording every request and answering with a canned
@@ -8645,7 +8642,7 @@ describe('dream run wiring (Task 10)', () => {
     }
     const session = provider.createSession({
       id: 'dream-wire', cwd, permissionMode: 'bypassPermissions', model: 'session-model',
-      profile: { id: 'p', name: 'p', authToken: 'x', baseUrl: 'https://api.anthropic.com', modelList: ['session-model'], recapModel, commitMessageModel: '' },
+      profile: { id: 'p', name: 'p', authToken: 'x', baseUrl: 'https://api.anthropic.com', modelList: ['session-model'], recapModel },
     })
     return { ownDir, logFixture, session, models }
   }
@@ -10819,7 +10816,7 @@ describe('turn-start memory recall (Task 7)', () => {
    *  recapModel empty → the selector falls back to the session model. */
   const recallProfile = {
     id: 'rp', name: 'Recall Profile', authToken: 'tok', baseUrl: 'https://api.example.test',
-    modelList: [], recapModel: '', commitMessageModel: '',
+    modelList: [], recapModel: '',
   }
 
   /** Real auto-memory port (configDir seam) + a stub aux. The CLAUDE.md chain
@@ -10908,7 +10905,7 @@ describe('turn-start memory recall (Task 7)', () => {
     // back to the session model just because the spawn profile was absent.
     const origConfig = { ...config }
     __setConfigForTest({
-      profiles: [{ id: 'active', name: 'Active', authToken: 'tok', baseUrl: 'https://api.example.test', modelList: [], recapModel: 'aux-model', commitMessageModel: '' }],
+      profiles: [{ id: 'active', name: 'Active', authToken: 'tok', baseUrl: 'https://api.example.test', modelList: [], recapModel: 'aux-model' }],
       activeProfileId: 'active',
       authToken: 'tok',
       baseUrl: 'https://api.example.test',

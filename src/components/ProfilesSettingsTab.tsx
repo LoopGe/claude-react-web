@@ -359,7 +359,6 @@ function ProfileCard({
     () => (profile.modelList ?? []).map((id) => ({ uid: randomId(), id })),
   )
   const [recapModel, setRecapModel] = useState(profile.recapModel ?? '')
-  const [commitMessageModel, setCommitMessageModel] = useState(profile.commitMessageModel ?? '')
   const [newModel, setNewModel] = useState('')
   // Inline model-id edit buffer, keyed by the row's stable uid (not its
   // position — rows reorder around a live edit). Enter/blur commits.
@@ -510,7 +509,6 @@ function ProfileCard({
         baseUrl: baseUrl.trim() || null,
         modelList: modelList.length > 0 ? modelList.map((r) => r.id) : null,
         recapModel: recapModel.trim() || null,
-        commitMessageModel: commitMessageModel.trim() || null,
         // Whole-map replacement, `null` = clear. Inherited fields are absent
         // from the object by construction, so a save can never freeze the
         // catalog's current answer into the user's config.
@@ -637,7 +635,6 @@ function ProfileCard({
     // is only clickable on a live row) — nothing to unlink if it is gone.
     if (model === undefined) return
     setRecapModel((prev) => (prev === model ? '' : prev))
-    setCommitMessageModel((prev) => (prev === model ? '' : prev))
     // A declaration without a served id is dead weight, and leaving it behind
     // would silently reopen the orphan bucket the moment the row goes away.
     if (declarations[model] !== undefined) {
@@ -664,7 +661,7 @@ function ProfileCard({
     }
   }
   /** Commit a row's inline id edit (Enter/blur). A rename is a rename, not
-   *  delete+add: recap/commit pointing at the old id follow it. Empty and
+   *  delete+add: the recap model pointing at the old id follows it. Empty and
    *  colliding drafts revert — remove is the × button and addModel rejects
    *  duplicates the same way. */
   const commitModelEdit = (rowUid: string) => {
@@ -679,7 +676,6 @@ function ProfileCard({
     if (!newId || modelList.some((r) => r.uid !== rowUid && r.id === newId)) return
     setModelList((prev) => prev.map((r) => (r.uid === rowUid ? { ...r, id: newId } : r)))
     setRecapModel((prev) => (prev === oldId ? newId : prev))
-    setCommitMessageModel((prev) => (prev === oldId ? newId : prev))
     // A rename is a rename for the declaration too. On a collision the new id
     // wins: it is the row the user is looking at, and keeping both would leave
     // an orphan behind.
@@ -1223,31 +1219,6 @@ function ProfileCard({
                       leaving no way to re-pick or clear it). */}
                   {recapModel && !modelList.some((r) => r.id === recapModel) ? (
                     <option value={recapModel}>{recapModel} {t('models.notInList')}</option>
-                  ) : null}
-                  {modelList.map((r) => (
-                    <option key={r.uid} value={r.id}>{r.id}</option>
-                  ))}
-                </select>
-                <IconChevronDown className="settings-model-select-icon" size={14} aria-hidden />
-              </div>
-            </div>
-
-            {/* Commit Message Model dropdown (over this profile's own modelList) */}
-            <div className="settings-field">
-              <label htmlFor={`${uid}-commit-message-model`}>{t('models.commitLabel')}</label>
-              <span className="hint">
-                {t('models.commitHint')}
-              </span>
-              <div className="settings-model-select-wrap">
-                <select
-                  className="input settings-model-select"
-                  id={`${uid}-commit-message-model`}
-                  value={commitMessageModel}
-                  onChange={(e) => { setCommitMessageModel(e.target.value); setDirty(true) }}
-                >
-                  <option value="">{t('models.defaultOption')}</option>
-                  {commitMessageModel && !modelList.some((r) => r.id === commitMessageModel) ? (
-                    <option value={commitMessageModel}>{commitMessageModel} {t('models.notInList')}</option>
                   ) : null}
                   {modelList.map((r) => (
                     <option key={r.uid} value={r.id}>{r.id}</option>

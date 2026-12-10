@@ -125,7 +125,7 @@ describe('native provider through SessionManager', () => {
     __setConfigForTest({
       profiles: [{
         id: 'rp', name: 'Recall', authToken: 'tok', baseUrl: 'https://api.example.test',
-        modelList: [], recapModel: '', commitMessageModel: '',
+        modelList: [], recapModel: '',
       }],
       activeProfileId: 'rp',
     })
