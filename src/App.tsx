@@ -15,7 +15,7 @@ import { DialogHosts } from './components/DialogHosts'
 import { HoverHint } from './components/HoverHint'
 import { useDialogHosts } from './hooks/useDialogHosts'
 import { sidebarMoveTarget } from './utils/sidebar-move'
-import { PANEL_CACHE_EXTRA, evictFromCache, ghostableIds, mergeOpenIntoCache, renderedPanelIds, scrollerSnapshot, type PanelScrollSnapshot } from './utils/panel-cache'
+import { PANEL_CACHE_EXTRA, evictFromCache, ghostableIds, mergeOpenIntoCache, renderedPanelIds } from './utils/panel-cache'
 import { SessionDeleteQueue } from './utils/session-delete-queue'
 import { isSetupRequiredError, notifySetupRequired, SETUP_REQUIRED_EVENT } from './setup-required'
 import { shouldRunBackgroundShortcut } from './utils/task-actions'
@@ -89,7 +89,7 @@ import { useUiState } from './hooks/useUiState'
 import { sessionStoreRegistry } from './session-store/registry'
 import { deleteDraftImagesForRemovedSession } from './state/inputHistoryImages'
 import { useAppOverlays, type PanelOverlayKind } from './app/useAppOverlays'
-import { useAppScrollRestoration } from './app/useAppScrollRestoration'
+import { useAppShowToBottom } from './app/useAppShowToBottom'
 import { scrollNavShortcuts } from './app/scroll-nav-shortcuts'
 import { terminalToggleShortcut } from './app/terminal-shortcut'
 import type { ScrollNavigator } from './components/MessageList'
@@ -343,8 +343,9 @@ export function App() {
   const [closingPanels, setClosingPanels] = useState<{ id: string; session: SessionInfo; rect: DOMRect }[]>([])
   /** Keep-alive cache: session ids whose panels stay MOUNTED (hidden via
    *  PanelSlot's `hidden`) after leaving the open view, so a session switch
-   *  preserves scroll position, follow state, the Virtuoso window and the WS
-   *  subscription. LRU order, capped at maxOpen + PANEL_CACHE_EXTRA; synced
+   *  keeps the Virtuoso window, panel state and the WS subscription alive.
+   *  Scroll position is deliberately NOT preserved — an entering panel pins
+   *  to the live bottom. LRU order, capped at maxOpen + PANEL_CACHE_EXTRA; synced
    *  render-phase when openIds changes (see the entering-diff block) and
    *  evicted explicitly on dismissal paths (closeSession / swapSession /
    *  teardownRemovedSession / closeGroupPanels). Declared here — before the
@@ -2953,53 +2954,17 @@ export function App() {
     // honest about the closure read.
   }, [openIds, panelCache, bodyRef])
 
-  // Scroll-position memory for panel reorders AND the keep-alive cache.
-  // Both reordering openIds and switching sessions move the keyed
-  // <ChatPanel> DOM subtrees (React insertBefore), and Chromium DROPS a
-  // moved scroller's scrollTop — measured: a hidden-then-reshown panel
-  // comes back at 0 with zero JS scrollTop writes in between. The memory
-  // holds each VISIBLE panel's scrollTop, snapshotted in the render phase
-  // (BEFORE the DOM mutation — post-commit the offset is already gone) on
-  // every openIds change, and survives the panel's hidden period; the
-  // restore layout effect writes it back after commit, before paint.
-  // Idempotent: if the offset survived (no DOM move), the write is a no-op.
-  const panelScrollMemoryRef = useRef<Map<string, PanelScrollSnapshot> | null>(null)
-
-  /** Merge every VISIBLE panel's scrollTop into the scroll memory. Used by
-   *  the drag-reorder paths (right before their setOpenIds) — the
-   *  render-phase snapshot below runs on every openIds change anyway, so
-   *  these calls are redundant-but-harmless belt for non-openIds mutations. */
-  const snapshotPanelScrolls = useCallback(() => {
-    const bodyEl = bodyRef.current
-    if (!bodyEl) return
-    const mem = panelScrollMemoryRef.current ?? (panelScrollMemoryRef.current = new Map())
-    for (const panel of bodyEl.querySelectorAll<HTMLElement>('[data-panel-id]')) {
-      const id = panel.dataset.panelId
-      if (!id) continue
-      const scroller = panel.querySelector<HTMLElement>('.chat-messages-wrap:not([data-static-transcript]) .chat-virtuoso-scroller')
-      // Visible scrollers only: a cached (display:none) panel's scroller is
-      // collapsed — scrollTop READS 0 there (snapshotting a hidden panel
-      // would clobber its remembered value).
-      const snapshot = scroller != null ? scrollerSnapshot(scroller) : null
-      if (snapshot != null) mem.set(id, snapshot)
-    }
-  }, [bodyRef])
-
   /** Per-mounted-panel show sequence. Fresh/LRU-remounted panels start at 1;
    *  only a cache hit entering the open view increments it. Pruned with the
-   *  same cache membership as scroll memory, so an evicted id never inherits
-   *  its previous epoch. */
+   *  cache membership, so an evicted id never inherits its previous epoch. */
   const panelShowEpochsRef = useRef<Map<string, number>>(new Map())
-  const panelReassertEpochsRef = useRef<Map<string, number>>(new Map())
 
-  useAppScrollRestoration({
-    bodyRef,
-    openIds,
-    panelCache,
-    panelScrollMemoryRef,
-    panelShowEpochsRef,
-    panelReassertEpochsRef,
-  })
+  // A session entering the open view starts at the live bottom: the keep-alive
+  // cache keeps the panel mounted, but React's reorder of the keyed
+  // PanelSlots moves the transcript's scroller and Chromium drops a moved
+  // scroller's offset. The transcript owns the write, so this only dispatches
+  // on the entering panel (see useAppShowToBottom).
+  useAppShowToBottom({ bodyRef, openIds })
 
   const endPanelExit = useCallback((id: string) => {
     setClosingPanels((prev) => prev.filter((p) => p.id !== id))
@@ -3062,19 +3027,9 @@ export function App() {
     // same reference when nothing changed.
     const nextCache = mergeOpenIntoCache(panelCache, openIds, maxOpenRef.current + PANEL_CACHE_EXTRA)
     if (nextCache !== panelCache) setPanelCache(nextCache)
-    // Scroll memory: snapshot every VISIBLE panel's scrollTop here in the
-    // render phase — BEFORE React commits, because committing this change
-    // reorders/moves/hides keyed PanelSlots and Chromium DROPS a moved
-    // scroller's offset (measured: re-shown panel at 0 with zero JS writes).
-    // The restore layout effect after commit writes the memory back; hidden
-    // panels keep their remembered value across the hidden period.
-    snapshotPanelScrolls()
-    const mem = panelScrollMemoryRef.current
+    // Prune show epochs for ids that left the cache (their panels unmount
+    // this commit).
     const live = new Set<string>(nextCache)
-    if (mem) {
-      // Prune ids that left the cache (their panels unmount this commit).
-      for (const id of mem.keys()) if (!live.has(id)) mem.delete(id)
-    }
     for (const id of panelShowEpochsRef.current.keys()) {
       if (!live.has(id)) panelShowEpochsRef.current.delete(id)
     }
@@ -3985,7 +3940,6 @@ export function App() {
           kept.add(draggedId)
           const final = newIds.filter((id) => kept.has(id)).slice(0, maxOpenRef.current)
           if (!(final.length === prevOpen.length && final.every((id, i) => id === prevOpen[i]))) {
-            snapshotPanelScrolls()
             setOpenIds(final)
           }
         }
@@ -4007,7 +3961,6 @@ export function App() {
           if (isGroupView) {
             const next = prevOpen.filter((id) => id !== draggedId)
             if (next.length !== prevOpen.length) {
-              snapshotPanelScrolls()
               setOpenIds(next)
             }
           }
@@ -4016,9 +3969,7 @@ export function App() {
         // Plain reorder (same group, or a non-active group): re-order the
         // currently-open group sessions to match the new order, preserving
         // non-group sessions in place. Computed eagerly from the ref (not a
-        // functional updater) so we only snapshot scroll when the open order
-        // truly changes — a no-op setOpenIds would skip the restore effect and
-        // leave a stale snapshot.
+        // functional updater) so setOpenIds only runs on a real change.
         const prev = openIdsRef.current
         const groupSet = new Set(newIds)
         const openGroup = prev.filter((id) => groupSet.has(id))
@@ -4027,13 +3978,12 @@ export function App() {
           if (openGroup.join() !== reordered.join()) {
             let ri = 0
             const next = prev.map((id) => (groupSet.has(id) ? reordered[ri++] : id))
-            snapshotPanelScrolls()
             setOpenIds(next)
           }
         }
       }
     },
-    [setGroups, setOpenIds, snapshotPanelScrolls, activateGroupViewIfOpenUngrouped],
+    [setGroups, setOpenIds, activateGroupViewIfOpenUngrouped],
   )
 
   const toggleGroupCollapse = useCallback(
@@ -4114,7 +4064,6 @@ export function App() {
         // splice-move).
         const next = prevOpen.slice()
         ;[next[i], next[j]] = [next[j], next[i]]
-        snapshotPanelScrolls()
         setOpenIds(next)
         handedOff = true
       } else if (i < 0 && j >= 0) {
@@ -4140,7 +4089,7 @@ export function App() {
       setFocusedId(id)
       setLastSeenTurn((prev) => ({ ...prev, [id]: lastTurnAt ?? Date.now() }))
     },
-    [setLastSeenTurn, setGroups, snapshotPanelScrolls],
+    [setLastSeenTurn, setGroups],
   )
 
   const handleAcceptSidebarDrop = useCallback(async (sidebarId: string, targetSlotId: string) => {

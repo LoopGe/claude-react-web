@@ -78,7 +78,7 @@ import { useSubagentSyntheticRows } from './message-list/useSubagentSyntheticRow
 import { TRANSCRIPT_REVEAL_ROW_CLASS, TRANSCRIPT_ROW_CLASS, useTranscriptAnimations } from './message-list/useTranscriptAnimations'
 import { useTranscriptScroll } from './message-list/useTranscriptScroll'
 import { scrollDebug as dbg } from './message-list/scroll-debug'
-import { TRANSCRIPT_ANCHOR_REVEAL_EVENT, TRANSCRIPT_RESTORE_EVENT } from './panel-transition'
+import { TRANSCRIPT_SNAP_BOTTOM_EVENT } from './panel-transition'
 /** The easter-egg game only mounts after a triple-click on the empty state's
  *  icon, so it is not shipped in the entry chunk: its chunk is fetched once
  *  the empty state is on screen (see the prefetch effect in MessageList). */
@@ -490,10 +490,10 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   // Handed to the hook, which owns the scroller element and attaches it from
   // the same ref callback that captures it.
   const setOsScroller = useOverlayScrollbar({ autoHide: 'leave' })
-  const [restoreScroller, setRestoreScroller] = useState<HTMLElement | null>(null)
+  const [transcriptScroller, setTranscriptScrollerState] = useState<HTMLElement | null>(null)
   const setTranscriptScroller = useCallback((element: HTMLElement | null) => {
     setOsScroller(element)
-    setRestoreScroller(element)
+    setTranscriptScrollerState(element)
   }, [setOsScroller])
   const bottomStackRef = useRef<HTMLDivElement | null>(null)
   // --- /clear blur ----------------------------------------------------
@@ -1104,8 +1104,8 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     followOutput,
     atBottomStateChange,
     jumpToBottom,
+    snapToBottom,
     seekToIndex,
-    restoreScroll,
     restoreScrollToIndex,
     getVisibleTopIndex,
   } = useTranscriptScroll({
@@ -1216,17 +1216,17 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   const workRunAnchorContextRef = useRef({
     rows: renderableItems,
     byRowId: workRunByRowId,
-    scroller: restoreScroller,
+    scroller: transcriptScroller,
     following,
   })
   useLayoutEffect(() => {
     workRunAnchorContextRef.current = {
       rows: renderableItems,
       byRowId: workRunByRowId,
-      scroller: restoreScroller,
+      scroller: transcriptScroller,
       following,
     }
-  }, [renderableItems, workRunByRowId, restoreScroller, following])
+  }, [renderableItems, workRunByRowId, transcriptScroller, following])
 
   const captureWorkRunAnchor = useCallback((): WorkRunViewportAnchor => {
     const ctx = workRunAnchorContextRef.current
@@ -1299,8 +1299,8 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       if (timer !== undefined) continue
       if (previous !== 'running') continue
 
-      const mounted = restoreScroller
-        ? Array.from(restoreScroller.querySelectorAll('[data-work-run-id]'))
+      const mounted = transcriptScroller
+        ? Array.from(transcriptScroller.querySelectorAll('[data-work-run-id]'))
           .some((node) => node.getAttribute('data-work-run-id') === run.id)
         : false
       // Off-screen completed runs fold immediately; holding them would only
@@ -1357,7 +1357,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     prevWorkRunStatesRef.current = nextStates
   }, [
     workRunMetas, workRunOverrides, transcriptPresentation, workRunHoldMs,
-    restoreScroller, captureWorkRunAnchor,
+    transcriptScroller, captureWorkRunAnchor,
   ])
 
   // Timers and captured anchors belong to one transcript; a session switch
@@ -1375,53 +1375,16 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     holdTimersRef.current.clear()
   }, [])
 
-  // App owns scroll-memory snapshots; this transcript owns every write. A
-  // restore request becomes a distinct lifecycle owner and never changes the
-  // user's follow intent.
+  // App asks a panel entering the open view to start at the live bottom —
+  // switching sessions never restores an old reading position. This
+  // transcript owns every scroll write, so the event only triggers its
+  // synchronous pin.
   useEffect(() => {
-    if (!restoreScroller) return
-    const restore = (event: Event) => {
-      const { target } = (event as CustomEvent<{ target: number }>).detail
-      restoreScroll(target)
-    }
-    restoreScroller.addEventListener(TRANSCRIPT_RESTORE_EVENT, restore)
-    return () => restoreScroller.removeEventListener(TRANSCRIPT_RESTORE_EVENT, restore)
-  }, [restoreScroller, restoreScroll])
-
-
-  // App can encounter a scroll-memory anchor that Virtuoso has virtualized
-  // out. Resolve the stable row id here, where the real index and Virtuoso
-  // handle live; never infer its new position from aggregate scrollHeight.
-  const anchorRowsRef = useRef(renderableItems)
-  useLayoutEffect(() => {
-    anchorRowsRef.current = renderableItems
-  }, [renderableItems])
-  useEffect(() => {
-    if (!restoreScroller) return
-    const reveal = (event: Event) => {
-      const { anchorId, anchorOffset, fallbackTarget } = (event as CustomEvent<{
-        anchorId: string
-        anchorOffset: number
-        fallbackTarget: number
-      }>).detail
-      let index = anchorRowsRef.current.findIndex((row) => row.id === anchorId)
-      if (index < 0) {
-        index = anchorRowsRef.current.findIndex((row) => row.optimisticSourceId === anchorId)
-      }
-      if (index < 0) {
-        index = anchorRowsRef.current.findIndex((row) => rowDraftAlias(row, draftRowKeys) === anchorId)
-      }
-      if (index < 0) {
-        restoreScroller.dataset.crwAnchorMissing = anchorId
-        restoreScroll(fallbackTarget)
-        return
-      }
-      delete restoreScroller.dataset.crwAnchorMissing
-      restoreScrollToIndex(index, anchorOffset, fallbackTarget)
-    }
-    restoreScroller.addEventListener(TRANSCRIPT_ANCHOR_REVEAL_EVENT, reveal)
-    return () => restoreScroller.removeEventListener(TRANSCRIPT_ANCHOR_REVEAL_EVENT, reveal)
-  }, [restoreScroller, restoreScroll, restoreScrollToIndex, draftRowKeys])
+    if (!transcriptScroller) return
+    const snap = () => snapToBottom()
+    transcriptScroller.addEventListener(TRANSCRIPT_SNAP_BOTTOM_EVENT, snap)
+    return () => transcriptScroller.removeEventListener(TRANSCRIPT_SNAP_BOTTOM_EVENT, snap)
+  }, [transcriptScroller, snapToBottom])
 
   // Scroll to the active search result when it changes. The dedupe key includes
   // the ordinal: navigating between two matches in different runs of the SAME
@@ -2435,7 +2398,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
           Chat-owned outline context and renders nothing when absent. */}
       {!subagent && !isStatic && parentToolUseIdFilter == null && !clearing && (
         <TurnMinimap
-          scroller={restoreScroller}
+          scroller={transcriptScroller}
           firstItemIndex={firstItemIndex}
           bottomInset={bottomStackHeight}
           onNavigate={handleMinimapNavigate}

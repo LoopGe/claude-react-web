@@ -6,10 +6,10 @@ export const PANEL_RESHOW_SETTLE_MS = 750
 
 /** A programmatic transcript seek supersedes App's pre-show offset re-assert. */
 export const TRANSCRIPT_SEEK_EVENT = 'crw:transcript-seek'
-/** Restore App's remembered pixel target through the transcript lifecycle writer. */
-export const TRANSCRIPT_RESTORE_EVENT = 'crw:transcript-restore'
-/** Ask the row owner to mount a virtualized scroll-memory anchor by message id. */
-export const TRANSCRIPT_ANCHOR_REVEAL_EVENT = 'crw:transcript-anchor-reveal'
+/** Ask the transcript to pin to the live bottom (synchronously, before paint)
+ *  when its panel enters the open view. Session switches never restore an old
+ *  reading position — a re-shown panel always starts at the latest message. */
+export const TRANSCRIPT_SNAP_BOTTOM_EVENT = 'crw:transcript-snap-bottom'
 
 /** True when a wheel over `node` will chain to `scroller`: every nested
  * scrollable must already be at the boundary in the wheel's direction. */

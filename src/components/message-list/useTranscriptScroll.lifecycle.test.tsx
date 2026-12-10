@@ -278,6 +278,21 @@ describe('useTranscriptScroll lifecycle adapter', () => {
     setCollapseAnimating(fold, false)
   })
 
+  it('snaps to the live bottom and re-arms follow on show', () => {
+    const { api, scroller, geometry } = setup()
+    act(() => {
+      fireEvent.wheel(scroller!, { deltaY: -120 })
+      geometry.scrollTop = 900
+      fireEvent.scroll(scroller!)
+    })
+    expect(api().following).toBe(false)
+
+    act(() => { api().snapToBottom() })
+
+    expect(api().following).toBe(true)
+    expect(geometry.scrollTop).toBe(1200)
+  })
+
   it('pins after a committed spacer resize', () => {
     const { geometry, update } = setup()
     geometry.scrollTop = 900

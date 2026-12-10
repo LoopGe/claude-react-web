@@ -199,7 +199,7 @@ import { MessageList, WorkingBubble, type ScrollNavigator } from './MessageList'
 import { FOLD_MAX_PX } from './message-list/fold-key'
 import { TRAILING_MICRO_PIN_MS } from './message-list/useTranscriptScroll'
 import { setCollapseAnimating } from './collapse-animation'
-import { TRANSCRIPT_ANCHOR_REVEAL_EVENT, TRANSCRIPT_RESTORE_EVENT } from './panel-transition'
+import { TRANSCRIPT_SNAP_BOTTOM_EVENT } from './panel-transition'
 import { extractMessagePlainText } from '../search'
 import { shouldArmEnterAnimation } from '../utils/enter-animation'
 import { SubagentProvider } from '../hooks/useSubagentContext'
@@ -2865,7 +2865,7 @@ describe('MessageList', () => {
     })
   })
 
-  it('reattaches restore and reveal listeners when the scroller element is replaced under the same transcript key', async () => {
+  it('reattaches the show-to-bottom listener when the scroller element is replaced under the same transcript key', async () => {
     const items = toItems([makeMsg('user', { message: { content: [{ type: 'text', text: 'q' }] } })])
     const { container, rerender } = render(<MessageList items={items} transcriptRevealKey="same" working />)
     const first = container.querySelector('.chat-virtuoso-scroller') as HTMLElement
@@ -2879,10 +2879,8 @@ describe('MessageList', () => {
       const second = container.querySelector('.chat-virtuoso-scroller') as HTMLElement
       expect(second).not.toBe(first)
       await waitFor(() => {
-        expect(secondAdd).toHaveBeenCalledWith(TRANSCRIPT_RESTORE_EVENT, expect.any(Function))
-        expect(secondAdd).toHaveBeenCalledWith(TRANSCRIPT_ANCHOR_REVEAL_EVENT, expect.any(Function))
-        expect(firstRemove).toHaveBeenCalledWith(TRANSCRIPT_RESTORE_EVENT, expect.any(Function))
-        expect(firstRemove).toHaveBeenCalledWith(TRANSCRIPT_ANCHOR_REVEAL_EVENT, expect.any(Function))
+        expect(secondAdd).toHaveBeenCalledWith(TRANSCRIPT_SNAP_BOTTOM_EVENT, expect.any(Function))
+        expect(firstRemove).toHaveBeenCalledWith(TRANSCRIPT_SNAP_BOTTOM_EVENT, expect.any(Function))
       })
     } finally {
       virtuosoMockState.listenerAddSpy = null
@@ -2890,23 +2888,6 @@ describe('MessageList', () => {
     }
   })
 
-  it('uses the pixel fallback and retains the missing marker when a restore anchor was deleted', () => {
-    virtuosoMockState.atBottomReport = false
-    virtuosoMockState.reportBeforeRef = true
-    virtuosoMockState.scrollHeight = 1000
-    virtuosoMockState.clientHeight = 100
-    virtuosoMockState.scrollTop = 900
-    const items = toItems([makeMsg('user', { message: { content: [{ type: 'text', text: 'remaining row' }] } })])
-    const { container } = render(<MessageList items={items} transcriptRevealKey="deleted-anchor" />)
-    const scroller = container.querySelector('.chat-virtuoso-scroller') as HTMLElement
-
-    fireEvent(scroller, new CustomEvent(TRANSCRIPT_ANCHOR_REVEAL_EVENT, {
-      detail: { anchorId: 'deleted-row', anchorOffset: -12, fallbackTarget: 317 },
-    }))
-
-    expect(scroller.dataset.crwAnchorMissing).toBe('deleted-row')
-    expect(scroller.scrollTop).toBe(317)
-  })
 
   it('attributes an off-center thumb drag by actual scroll direction', async () => {
     virtuosoMockState.atBottomReport = true
@@ -3534,7 +3515,7 @@ describe('MessageList', () => {
     expect(Math.round(virtuosoMockState.scrollTop)).toBe(200)
   })
 
-  it('restores an arbitrary App scroll-memory target without changing follow intent', () => {
+  it('pins to the live bottom on the show event and re-arms follow', () => {
     vi.useFakeTimers()
     try {
       virtuosoMockState.atBottomReport = true
@@ -3551,14 +3532,12 @@ describe('MessageList', () => {
       expect(followingOf(container)).toBe('false')
 
       act(() => {
-        scroller.dispatchEvent(new CustomEvent('crw:transcript-restore', {
-          detail: { target: 317 },
-        }))
-        vi.advanceTimersByTime(1000)
+        scroller.dispatchEvent(new CustomEvent('crw:transcript-snap-bottom'))
+        vi.advanceTimersByTime(16)
       })
 
-      expect(scroller.scrollTop).toBe(317)
-      expect(followingOf(container)).toBe('false')
+      expect(scroller.scrollTop).toBe(1200)
+      expect(followingOf(container)).toBe('true')
     } finally {
       vi.useRealTimers()
     }

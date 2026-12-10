@@ -224,6 +224,10 @@ export interface TranscriptScrollApi {
   atBottomStateChange: (reportedAtBottom: boolean) => void
   /** Jump-to-bottom handler (chat right-click menu "Scroll to bottom"). */
   jumpToBottom: () => void
+  /** Pin to the live bottom synchronously and re-arm follow. Used when the
+   *  panel enters the open view: switching sessions always starts at the
+   *  latest message instead of restoring an old reading position. */
+  snapToBottom: () => void
   /**
    * Programmatic seek to a row — search hits, user-message navigation.
    * Suspends follow first, so the seek can't be yanked back by the bottom pin.
@@ -231,10 +235,10 @@ export interface TranscriptScrollApi {
    * bottom; callers must dispatch lifecycle events rather than mutating intent.
    */
   seekToIndex: (index: number, align: 'start' | 'center') => void
-  /** Restore an arbitrary App-owned scroll-memory target through the same
-   *  token-controlled owner used by follow and seek. Follow intent is unchanged. */
+  /** Restore an arbitrary pixel target through the same token-controlled
+   *  owner used by follow and seek. Follow intent is unchanged. */
   restoreScroll: (target: number) => void
-  /** Reveal a virtualized App anchor, then hold its row-relative offset. */
+  /** Reveal a virtualized row, then hold its row-relative offset. */
   restoreScrollToIndex: (index: number, offset: number, fallbackTarget: number) => void
   /**
    * Offset-space index of the top-most VISIBLE row, or null when it can't be
@@ -268,18 +272,16 @@ export function useTranscriptScroll({
   // Timestamp of the last keep-alive re-show (panelVisible false→true, or
   // mount). For a short window after a re-show, every scroll event on the
   // scroller is a mechanical artifact of the row remount (scrollTop clamps
-  // while Virtuoso rebuilds the range), not user intent — the geometry reads
-  // "at the bottom" mid-rebuild and the restore path would re-latch follow,
-  // letting the follow invariant discard the restored scroll position ("切
-  // group 回来跳到底部"). All follow re-arm paths consult justReshowed()
-  // (declared after userScrollIntentRef below).
+  // while Virtuoso rebuilds the range), not user intent. The show-time snap
+  // deliberately pins to the bottom, but a transient clamp during the rebuild
+  // must not be read as the user leaving follow. All follow re-arm paths
+  // consult justReshowed() (declared after userScrollIntentRef below).
   //
-  // The window (750ms) must cover App's scroll-memory re-assert loop, which
-  // holds the restored offset against Virtuoso's gradual repositioning for
-  // ~700ms after the re-show — a shorter suppression lets the drift-landed
-  // geometry re-latch follow inside the band. A user gesture (wheel/touch/
-  // scroll key — userScrollIntentRef, stamped AFTER lastShowAt) ends the
-  // suppression early: past that point scroll events are the user's again.
+  // The window (750ms) must cover Virtuoso's gradual repositioning during the
+  // rebuild; a shorter suppression lets drift-landed geometry re-latch follow
+  // inside the band. A user gesture (wheel/touch/scroll key —
+  // userScrollIntentRef, stamped AFTER lastShowAt) ends the suppression early:
+  // past that point scroll events are the user's again.
   const lastShowAtRef = useRef(0)
   const lastShowGestureSeqRef = useRef(0)
   const lastScrollEpochRef = useRef<number | undefined>(undefined)
@@ -688,11 +690,8 @@ export function useTranscriptScroll({
   //     hidden — an undefined→key flip then re-runs the reset for a transcript
   //     that did not change, wiping the user's away state.
   //  2. Same-key effect re-fires (same key value, same instance, no remount)
-  //     wipe the away state identically: the follow-invariant then snaps the
-  //     viewport back to the bottom when the panel is re-shown, defeating the
-  //     keep-alive cache's scroll-preservation promise ("切 group 回来滚动位置
-  //     丢失,回到底部"). The key-equality check suppresses both regardless of
-  //     which React mechanism produced them.
+  //     wipe the live follow/away state identically. The key-equality check
+  //     suppresses both regardless of which React mechanism produced them.
   const lastResetKeyRef = useRef<string | undefined | typeof FOLLOW_RESET_NEVER>(FOLLOW_RESET_NEVER)
   useEffect(() => {
     if (lastResetKeyRef.current === transcriptRevealKey) return
@@ -1396,6 +1395,25 @@ export function useTranscriptScroll({
     animateScrollToBottom()
   }, [animateScrollToBottom, clearFollowTimer, dispatch, followEnabled, setBottomState, setFollowing])
 
+  /** Entering the open view: a DOM move may have discarded the previous
+   *  offset, so the panel starts at the live bottom. Synchronous — the write
+   *  must land before the first painted frame, and it is a correction, not a
+   *  jump, so it must not animate. Follow is re-armed so later growth keeps
+   *  the viewport at the tail. */
+  const snapToBottom = useCallback(() => {
+    if (!followEnabled) return
+    focusNavigationRef.current = false
+    dispatch({ type: 'FOCUS_RESET_CANCELLED' })
+    thumbDraggingRef.current = false
+    clearFollowTimer()
+    setFollowing(true)
+    setBottomState(true)
+    onUserScrollIntentRef.current?.()
+    const el = scrollerRef.current
+    if (!el || el.clientHeight === 0) return
+    pinToBottom(el, { allowDuringAnimation: true })
+  }, [clearFollowTimer, dispatch, followEnabled, pinToBottom, setBottomState, setFollowing])
+
   const seekToIndex = useCallback((index: number, align: 'start' | 'center') => {
     focusNavigationRef.current = false
     dispatch({ type: 'FOCUS_RESET_CANCELLED' })
@@ -1418,6 +1436,7 @@ export function useTranscriptScroll({
     followOutput,
     atBottomStateChange,
     jumpToBottom,
+    snapToBottom,
     seekToIndex,
     restoreScroll,
     restoreScrollToIndex,
