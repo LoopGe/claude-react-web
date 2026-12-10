@@ -1,24 +1,17 @@
-// On-demand structured /usage fetch for one session — the data behind the
-// CLI's `/usage` command (session cost/token totals + claude.ai plan
-// rate-limit windows). Pull-only by design: the rate-limit windows move on
-// hour scales, so there is no WS channel and no polling; the UsagePanel
-// refreshes when opened and on explicit click.
-//
-// The same refresh also fetches GET /sessions/:id/account (the SDK's
-// accountInfo control request: email / organization / subscription /
-// auth backend) so the Usage tab renders the account header and the usage
-// numbers from one refresh click. The account read is supplementary: a
-// failure there (capability missing on a non-claude provider, transient
-// control error) is swallowed rather than poisoning the usage display.
+// On-demand structured /usage fetch for one session — the MAIN-conversation
+// per-model token totals plus the server's auxiliary-call aggregate (recap,
+// prompt suggestions, titles, hooks, …). Pull-only by design: the numbers
+// move on turn/refresh scales and the panel is open-on-demand, so there is no
+// WS channel and no polling; the UsagePanel refreshes when opened and on
+// explicit click.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './useApi'
-import type { AccountInfoData, SessionUsageData } from '../types'
+import type { SessionUsageData } from '../types'
 import { formatError } from '../utils/format-error'
 
 export interface UseSessionUsageApi {
   data: SessionUsageData | null
-  account: AccountInfoData | null
   loading: boolean
   error: string | null
   /** Fetch (or re-fetch) usage. No-op while a fetch is in flight or when
@@ -28,21 +21,19 @@ export interface UseSessionUsageApi {
 
 export function useSessionUsage(sessionId: string | undefined): UseSessionUsageApi {
   const [data, setData] = useState<SessionUsageData | null>(null)
-  const [account, setAccount] = useState<AccountInfoData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
 
   // Session switch: drop stale data so a panel moving to another session
-  // never shows the previous one's cost. Reset-during-render (the React
+  // never shows the previous one's numbers. Reset-during-render (the React
   // docs pattern for adjusting state on prop change) rather than an effect,
   // which would cascade a second render.
   const [prevSessionId, setPrevSessionId] = useState(sessionId)
   if (prevSessionId !== sessionId) {
     setPrevSessionId(sessionId)
     setData(null)
-    setAccount(null)
     setError(null)
   }
 
@@ -65,17 +56,6 @@ export function useSessionUsage(sessionId: string | undefined): UseSessionUsageA
     abortRef.current = controller
     setLoading(true)
     setError(null)
-    // Supplementary read: settled independently so an account failure
-    // never fails the usage fetch (account === null on error).
-    api
-      .get<{ account: AccountInfoData | null }>(`/sessions/${sessionId}/account`, { signal: controller.signal })
-      .then((res) => {
-        if (!mountedRef.current || controller.signal.aborted) return
-        setAccount(res?.account ?? null)
-      })
-      .catch(() => {
-        /* account is optional — leave the previous value in place */
-      })
     api
       .get<{ usage: SessionUsageData }>(`/sessions/${sessionId}/usage`, { signal: controller.signal })
       .then((res) => {
@@ -96,5 +76,5 @@ export function useSessionUsage(sessionId: string | undefined): UseSessionUsageA
       })
   }, [sessionId])
 
-  return { data, account, loading, error, refresh }
+  return { data, loading, error, refresh }
 }

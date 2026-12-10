@@ -57,6 +57,8 @@ import { joinPromptParts, renderMemorySection, renderAutoMemorySection, renderEn
 import { readNativeEnvironment, type NativeEnvironmentFacts } from './prompt/environment.js'
 import { streamAnthropicMessages, EFFORT_LEVELS, type EffortLevel, type RequestOutputFormat, type StreamRequest } from './anthropic-stream.js'
 import type { CanonicalEvent } from './canonical.js'
+import { mergeCanonicalUsage } from './usage-merge.js'
+import type { UsageAuxCaller, UsageAuxReading } from '../../../shared/usage.js'
 import { defaultFrameContext, type FrameContext } from './vocabulary/frame-context.js'
 import { NativeSessionLog, loadNativeSessionLogSync, type NativeSeed } from './session-log/log.js'
 import { buildForkSeed } from './session-log/fork.js'
@@ -228,6 +230,16 @@ function sdkUsageOf(usage: TokenUsage): Usage {
     output_tokens: usage.outputTokens,
     ...(usage.cacheReadTokens !== undefined ? { cache_read_input_tokens: usage.cacheReadTokens } : {}),
     ...(usage.cacheWriteTokens !== undefined ? { cache_creation_input_tokens: usage.cacheWriteTokens } : {}),
+  }
+}
+
+/** Shared auxiliary reading → the neutral TokenUsage the host tracker takes. */
+function tokenUsageOfAuxReading(usage: UsageAuxReading): TokenUsage {
+  return {
+    inputTokens: usage.inputTokens ?? 0,
+    outputTokens: usage.outputTokens ?? 0,
+    ...(usage.cacheReadInputTokens !== undefined ? { cacheReadTokens: usage.cacheReadInputTokens } : {}),
+    ...(usage.cacheCreationInputTokens !== undefined ? { cacheWriteTokens: usage.cacheCreationInputTokens } : {}),
   }
 }
 
@@ -1091,6 +1103,7 @@ export class NativeSession implements NativeSessionCore {
           // RS §6.1: prompt has NO gateway fallback — the transport fact is
           // forced off for this type (the agent keeps it).
           modelOpts: ctx.modelOpts ? { ...ctx.modelOpts, gateway: false } : undefined,
+          recordUsage: (model, usage, calls) => this.recordAuxUsage('promptHook', usage, model, calls),
         }),
         agent: (hook, input, ctx) => runAgentHook(hook as AgentHookConfig, input, {
           ...ctx,
@@ -1099,6 +1112,7 @@ export class NativeSession implements NativeSessionCore {
           tasks: this.tasks,
           attachmentProjection: this.attachmentProjection,
           frameCtx: this.ctx,
+          recordUsage: (model, usage, calls) => this.recordAuxUsage('agentHook', usage, model, calls),
         }),
         // http (T15): POST the event JSON, parse the response as hook output.
         // The URL / env gates (allowedUrls / managedEnvVars) come from the
@@ -1149,6 +1163,11 @@ export class NativeSession implements NativeSessionCore {
       profile: opts.profile,
       credentials: opts.credentials,
       auxLlm: opts.ports.auxLlm,
+      onUsage: (usage, usedModel) => this.recordAuxUsage(
+        'webFetch',
+        tokenUsageOfAuxReading(usage),
+        usedModel,
+      ),
     })
     this.webSearchTool = createWebSearchTool()
     // Everything from here on is wrapped: the async startup passes below
@@ -2359,6 +2378,10 @@ export class NativeSession implements NativeSessionCore {
     // synchronous read holds exactly the gated snapshot.
     const snap = this.suggestionSnapshot!
     const startedAt = Date.now()
+    // Auxiliary accounting: the fork's own request is billed even when a new
+    // turn aborts it mid-stream, so usage observed before the abort counts.
+    let forkUsage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
+    let billed = false
     try {
       const last = this.history[this.history.length - 1]
       if (last === undefined || last.role !== 'assistant') {
@@ -2394,6 +2417,10 @@ export class NativeSession implements NativeSessionCore {
       const textByIndex = new Map<number, string>()
       for await (const ev of this.runSuggestionFork(req)) {
         if (signal.aborted) return
+        if (ev.kind === 'message_start' || ev.kind === 'message_end') {
+          if (ev.kind === 'message_start') billed = true
+          forkUsage = mergeCanonicalUsage(forkUsage, ev.usage)
+        }
         if (ev.kind === 'block_start' && ev.block.type === 'text') textByIndex.set(ev.index, '')
         else if (ev.kind === 'block_delta' && ev.delta.type === 'text' && textByIndex.has(ev.index)) {
           textByIndex.set(ev.index, textByIndex.get(ev.index)! + ev.delta.text)
@@ -2434,6 +2461,9 @@ export class NativeSession implements NativeSessionCore {
       log.debug(`[${this.opts.id}] prompt suggestion failed:`, err)
       metrics.count('native_prompt_suggestion_total', { outcome: 'failed', reason: 'error' })
     } finally {
+      // Auxiliary usage: record whatever the request witnessed, aborted or
+      // not (the upstream billed its input/cache before the abort landed).
+      if (billed) this.recordAuxUsage('promptSuggestion', forkUsage, snap.model)
       // Clear only if this fork still owns the slot — a newer turn may have
       // already replaced it while this one was settling.
       if (this.suggestionAbort?.signal === signal) {
@@ -4102,6 +4132,11 @@ export class NativeSession implements NativeSessionCore {
           // than silently falling back to the session model.
           model: this.profile.recapModel || this.model,
           credentials: this.opts.credentials,
+          onUsage: (usage, usedModel) => this.recordAuxUsage(
+            'memoryRecall',
+            tokenUsageOfAuxReading(usage),
+            usedModel,
+          ),
         },
         queryText,
         pool,
@@ -4222,6 +4257,7 @@ export class NativeSession implements NativeSessionCore {
       model: this.profile.recapModel || this.model,
       system,
       signal: this.sessionAbort.signal,
+      recordUsage: (model, usage, calls) => this.recordAuxUsage('dream', usage, model, calls),
     })
   }
 
@@ -4688,6 +4724,19 @@ export class NativeSession implements NativeSessionCore {
     }
   }
 
+  /** Fold one auxiliary (non-main-turn) call's usage into the host tracker.
+   *  No-op when the host injected no tracker (unit fixtures). `calls` is the
+   *  number of model requests represented by this reading. */
+  private recordAuxUsage(caller: UsageAuxCaller, usage: TokenUsage, model: string, calls = 1): void {
+    this.opts.ports.auxUsage?.record({
+      sessionId: this.opts.id,
+      caller,
+      usage,
+      model,
+      calls,
+    })
+  }
+
   async getUsage(): Promise<unknown> {
     const modelUsage: Record<string, {
       inputTokens: number
@@ -4707,12 +4756,11 @@ export class NativeSession implements NativeSessionCore {
           : {}),
       }
     }
-    // The native provider has no pricing table: report real token/model data
-    // and let the panel render cost as unavailable instead of $0.
+    // Tokens only: the native provider has no pricing table, and auxiliary
+    // callers are accounted separately by the host's AuxUsageTracker (merged
+    // into this payload by SessionManager.usage).
     return {
       session: { model_usage: modelUsage },
-      rate_limits_available: false,
-      cost_available: false,
     }
   }
 
@@ -4778,6 +4826,11 @@ export class NativeSession implements NativeSessionCore {
       temperature: 0.3,
       caller: 'session-title',
       target: this.opts.credentials(),
+      onUsage: (usage, usedModel) => this.recordAuxUsage(
+        'sessionTitle',
+        tokenUsageOfAuxReading(usage),
+        usedModel,
+      ),
     })
     // The shape gate mirrors the manager's own normalization (one predicate,
     // both enforcement points); the scan is per-call (auto-title runs once
@@ -4805,14 +4858,6 @@ export class NativeSession implements NativeSessionCore {
       log.warn(`[${this.opts.id}] auto-title image read failed for ${attachment.id}; naming from text only:`, err)
       return []
     }
-  }
-
-  /** The native provider talks to an Anthropic-compatible endpoint with the
-   *  profile's token; there is no CLI account state to report. Answering
-   *  undefined keeps the route's `{ account: null }` honest instead of
-   *  fabricating account fields. */
-  async accountInfo(): Promise<unknown> {
-    return undefined
   }
 
   /** The model ids this session's profile advertises — the single source the

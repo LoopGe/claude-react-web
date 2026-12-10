@@ -392,10 +392,6 @@ export interface ProviderSessionHandle {
    *  non-REPL, RS §12.2). */
   dispatchHook?(event: HookEvent, input: Record<string, unknown>): Promise<HookDecision>
   getUsage?(): Promise<unknown>
-  /** Authenticated-account info (SDK Query.accountInfo): email /
-   *  organization / subscriptionType / tokenSource / apiKeySource /
-   *  apiProvider. Read-only control request; needs a live session. */
-  accountInfo?(): Promise<unknown>
   /** Auto-generate a session title through the provider's title control.
    *  `description` is a short text the provider's naming model uses to
    *  synthesize a title; `images` are the first message's durable image refs,
@@ -441,12 +437,6 @@ export interface ProviderCapabilities {
   supportsAgents: boolean
   supportsContextUsage: boolean
   supportsUsage: boolean
-  /** Displayable authenticated-account info (email / org / subscription /
-   *  auth backend). False when the provider has no account state to report
-   *  (native's API-key auth — accountInfo() resolves undefined): the account
-   *  route rejects with 501 and the UI locks the section instead of rendering
-   *  empty rows. */
-  supportsAccountInfo: boolean
   supportsSessionTitle: boolean
   supportsTaskControl: boolean
   supportsStructuredOutput: boolean

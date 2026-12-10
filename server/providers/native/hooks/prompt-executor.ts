@@ -29,6 +29,8 @@
 import { createLogger } from '../../../log.js'
 import { isPlainObject } from '../../../../shared/type-guards.js'
 import type { PromptHookConfig } from '../../../../shared/hooks.js'
+import { mergeCanonicalUsage } from '../usage-merge.js'
+import type { TokenUsage } from '../vocabulary/types.js'
 import type { LoopDeps } from '../loop.js'
 import type { HookExecContext } from './command-executor.js'
 import type { HookEvent } from './types.js'
@@ -234,9 +236,15 @@ export async function runPromptHook(
   // Collect text by block index (the runSuggestion pattern); reasoning/tool
   // deltas are ignored — the round has no tools and thinking is disabled.
   const textByIndex = new Map<number, string>()
+  let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
+  let billed = false
   let rawText: string
   try {
     for await (const ev of ctx.stream(req)) {
+      if (ev.kind === 'message_start' || ev.kind === 'message_end') {
+        if (ev.kind === 'message_start') billed = true
+        usage = mergeCanonicalUsage(usage, ev.usage)
+      }
       if (ev.kind === 'block_start' && ev.block.type === 'text') textByIndex.set(ev.index, '')
       else if (ev.kind === 'block_delta' && ev.delta.type === 'text' && textByIndex.has(ev.index)) {
         textByIndex.set(ev.index, textByIndex.get(ev.index)! + ev.delta.text)
@@ -257,6 +265,9 @@ export async function runPromptHook(
   } finally {
     clearTimeout(timer)
     ctx.signal.removeEventListener('abort', onParentAbort)
+    // A request that reached message_start is billed even when the verdict is
+    // later cancelled/aborted; report what the stream witnessed.
+    if (billed) ctx.recordUsage?.(model, usage)
   }
   // A stream that settles cleanly on abort (rather than throwing) is still a
   // cancellation, not an empty verdict.

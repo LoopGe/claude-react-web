@@ -1,39 +1,30 @@
-// Per-session usage content — the structured data behind the CLI's
-// `/usage` command: session cost / duration / line totals, a per-model
-// token+cost table, and (for claude.ai plan sessions) rate-limit window
-// meters. Rendered inside the Session Settings "Usage" tab as a
-// `.settings-section` whose head carries the refresh action.
+// Per-session usage content — the native provider's MAIN-conversation
+// per-model token totals plus the server's auxiliary-call aggregate (recap,
+// prompt suggestions, titles, hooks, dreams, compact summaries, …). Rendered
+// inside the Session Settings "Usage" tab as a `.settings-section` whose head
+// carries the refresh action.
 //
-// The backing SDK API is EXPERIMENTAL — every read is defensive
-// (`typeof` checks, optional chaining) and unknown fields are ignored.
+// Tokens only: the native provider has no pricing table, so there is no cost
+// column and no dollar readout. Auxiliary calls are a separate bucket (the
+// prompt-suggestion fork replays the main prefix; counting it here would
+// double-count the conversation).
 
 import { memo, useEffect } from 'react'
-import { useCountUp } from '../hooks/useCountUp'
 import { IconLoader } from './icons/ToolIcons'
 import { HoverHint } from './HoverHint'
-import { formatTokens, formatElapsed } from '../utils/format'
+import { formatTokens } from '../utils/format'
 import { useT, type TFunction } from '../i18n/useT'
 import {
-  USAGE_WINDOW_KEYS,
-  USAGE_WINDOW_LABEL_KEYS,
+  USAGE_AUX_CALLER_KEYS,
   type SessionUsageData,
-  type UsageRateLimitWindow,
+  type UsageAuxCaller,
+  type UsageAuxEntry,
+  type UsageModelEntry,
 } from '../../shared/usage'
-import { ACCOUNT_PROVIDER_LABEL_KEYS, type AccountInfoData } from '../../shared/account-info'
-import { clamp } from '../utils/clamp'
-import { LockedFeatureNotice } from './LockedFeatureNotice'
 
 interface Props {
   sessionId: string
   data: SessionUsageData | null
-  /** Authenticated-account info (fetched by the same refresh as `data`;
-   *  null when unavailable — it's supplementary and never blocks usage). */
-  account?: AccountInfoData | null
-  /** Capability projection (SessionInfo.accountInfoSupported). Explicit
-   *  false = the provider has no account/plan surface: the Account section
-   *  shows the locked-feature notice instead of rows. Undefined (legacy
-   *  frames) keeps the rows-when-present behavior. */
-  accountInfoSupported?: boolean
   loading: boolean
   error: string | null
   onRefresh: () => void
@@ -44,103 +35,70 @@ interface Props {
   available?: boolean
 }
 
-const SUBSCRIPTION_KEYS: Record<
-  string,
-  'panel.usage.plan.pro' | 'panel.usage.plan.max' | 'panel.usage.plan.team' | 'panel.usage.plan.enterprise' | undefined
-> = {
-  pro: 'panel.usage.plan.pro',
-  max: 'panel.usage.plan.max',
-  team: 'panel.usage.plan.team',
-  enterprise: 'panel.usage.plan.enterprise',
+/** Display labels for the auxiliary callers, in the fixed table order. */
+const AUX_LABEL_KEYS = {
+  recap: 'panel.usage.aux.recap',
+  promptSuggestion: 'panel.usage.aux.promptSuggestion',
+  sessionTitle: 'panel.usage.aux.sessionTitle',
+  memoryRecall: 'panel.usage.aux.memoryRecall',
+  webFetch: 'panel.usage.aux.webFetch',
+  promptHook: 'panel.usage.aux.promptHook',
+  agentHook: 'panel.usage.aux.agentHook',
+  dream: 'panel.usage.aux.dream',
+  compactSummary: 'panel.usage.aux.compactSummary',
+  commitMessage: 'panel.usage.aux.commitMessage',
+  autoClassifier: 'panel.usage.aux.autoClassifier',
+  pluginAi: 'panel.usage.aux.pluginAi',
+} as const satisfies Record<UsageAuxCaller, string>
+
+function fmtCell(v: number | undefined | null): string {
+  return typeof v === 'number' && Number.isFinite(v) ? formatTokens(v) : '—'
 }
 
-function fmtCost(v: unknown): string | null {
-  return typeof v === 'number' && Number.isFinite(v) && v > 0
-    ? `$${v.toFixed(4)}`
-    : null
+function numOrNull(v: number | undefined): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
 }
 
-function fmtNum(v: unknown): string | null {
-  return typeof v === 'number' && Number.isFinite(v) ? String(v) : null
-}
-
-function levelFor(pct: number): 'ok' | 'warn' | 'danger' {
-  return pct >= 90 ? 'danger' : pct >= 70 ? 'warn' : 'ok'
-}
-
-/** Tooltip for the per-model cache cell: the combined number stays in the
- *  table; the hover title breaks it into read vs write, and — when the SDK
- *  (0.3.311+) reports them — the 5m/1h cache-write TTL split. An ABSENT
- *  TTL sub-field is omitted, never shown as a hard zero: per the SDK docs
- *  absence means no turn recorded the field (or an older CLI ran part of
- *  the session), which is unknown rather than measured-zero. Null when the
- *  entry carries no cache fields at all (older CLIs): the cell renders '—'
- *  and gains no title. */
+/** Tooltip for a cache cell: the combined read+write number stays in the
+ *  table; the hover card breaks it into read vs write. Absent fields are
+ *  omitted, never rendered as a hard zero. Null when neither side is known. */
 function cacheTooltip(
   read: number | null,
   write: number | null,
-  m5: number | null,
-  h1: number | null,
   t: TFunction<'settingsPanel'>,
 ): string | null {
-  // Absent fields are omitted, never rendered as a hard zero — same rule
-  // for read/write as for the TTL sub-fields below (the SDK docs define
-  // absence as "no turn recorded the field", i.e. unknown). A present
-  // zero is a real measurement and shows as '0'.
   const parts: string[] = []
   if (read != null) parts.push(t('panel.usage.cacheRead', { tokens: formatTokens(read) }))
   if (write != null) parts.push(t('panel.usage.cacheWrite', { tokens: formatTokens(write) }))
-  if (parts.length === 0) return null
-  const ttl = [
-    m5 != null ? t('panel.usage.cache5m', { tokens: formatTokens(m5) }) : null,
-    h1 != null ? t('panel.usage.cache1h', { tokens: formatTokens(h1) }) : null,
-  ]
-    .filter((p): p is string => p != null)
-    .join(' + ')
-  if (ttl) parts.push(ttl)
-  return parts.join(' · ')
+  return parts.length > 0 ? parts.join(' · ') : null
 }
 
-function WindowMeter({ label, window }: { label: string; window: UsageRateLimitWindow | null | undefined }) {
-  const t = useT('settingsPanel')
-  // A window can be present-but-null (unknown on the backend) — render a
-  // muted "unknown" row rather than hiding it, so users know the window exists.
-  const util =
-    typeof window?.utilization === 'number' && Number.isFinite(window.utilization)
-      ? clamp(Math.round(window.utilization), 0, 100)
-      : null
-  const resets =
-    typeof window?.resets_at === 'string' && window.resets_at
-      ? new Date(window.resets_at)
-      : null
-  const resetsText =
-    resets && !Number.isNaN(resets.getTime()) ? resets.toLocaleString() : null
-  const level = util != null ? levelFor(util) : 'ok'
-  return (
-    <div className="usage-window">
-      <div className="usage-window-head">
-        <span className="usage-window-label">{label}</span>
-        <span className={`usage-window-pct usage-window-pct-${level}`}>
-          {util != null ? `${util}%` : t('panel.usage.unknown')}
-        </span>
-      </div>
-      <div className="usage-meter-track" aria-hidden>
-        <div className={`usage-meter-fill usage-meter-fill-${level}`} style={{ transform: `scaleX(${Math.min(Math.max(util ?? 0, 0), 100) / 100})` }} />
-      </div>
-      {resetsText && (
-        <div className="usage-window-resets">
-          {t('panel.usage.resets', { time: resetsText })}
-        </div>
-      )}
-    </div>
-  )
+interface CacheTotals {
+  read: number
+  write: number
+  total: number
+}
+
+function sumCache(entries: readonly UsageModelEntry[]): CacheTotals {
+  let read = 0
+  let write = 0
+  for (const entry of entries) {
+    read += numOrNull(entry.cacheReadInputTokens) ?? 0
+    write += numOrNull(entry.cacheCreationInputTokens) ?? 0
+  }
+  return { read, write, total: read + write }
+}
+
+function auxCache(entry: UsageAuxEntry): CacheTotals | null {
+  const read = numOrNull(entry.cacheReadInputTokens)
+  const write = numOrNull(entry.cacheCreationInputTokens)
+  if (read == null && write == null) return null
+  return { read: read ?? 0, write: write ?? 0, total: (read ?? 0) + (write ?? 0) }
 }
 
 export const UsagePanel = memo(function UsagePanel({
   sessionId,
   data,
-  account,
-  accountInfoSupported,
   loading,
   error,
   onRefresh,
@@ -156,59 +114,38 @@ export const UsagePanel = memo(function UsagePanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onRefresh is stable per sessionId; re-running on identity changes would double-fetch.
   }, [sessionId, available])
 
-  const totals = data?.session
-  // A provider that reports tokens but no pricing (the native provider) sets
-  // cost_available:false. Show an explicit dash instead of a misleading $0.
-  const costAvailable = data?.cost_available !== false
-  // Animate the session-total cost readout toward its latest value (glide,
-  // not jump) when the number is present and meaningful.
-  const costNum =
-    costAvailable && typeof totals?.total_cost_usd === 'number' && Number.isFinite(totals.total_cost_usd)
-      ? totals.total_cost_usd
-      : null
-  const animatedCostNum = useCountUp(costNum ?? 0, 500)
-  const animatedCost = !costAvailable
-    ? '—'
-    : costNum !== null && costNum > 0
-      ? `$${animatedCostNum.toFixed(4)}`
-      : '$0.0000'
-  const apiDur = typeof totals?.total_api_duration_ms === 'number' ? formatElapsed(totals.total_api_duration_ms) : null
-  const wallDur = typeof totals?.total_duration_ms === 'number' ? formatElapsed(totals.total_duration_ms) : null
-  const added = fmtNum(totals?.total_lines_added)
-  const removed = fmtNum(totals?.total_lines_removed)
-  const subKey = data?.subscription_type ? SUBSCRIPTION_KEYS[data.subscription_type] : undefined
-  const subLabel = subKey ? t(subKey) : data?.subscription_type ?? null
-  const rateLimits = data?.rate_limits
-  const modelEntries = Object.entries(totals?.model_usage ?? {}) as [string, Record<string, unknown>][]
-  const extra = rateLimits?.extra_usage
-
-  // Account rows — every value is already narrowed server-side, so anything
-  // present is displayable. Rows render only when their value exists; a
-  // third-party / gateway session typically shows just the backend row.
-  const accountSubKey = account?.subscriptionType
-    ? SUBSCRIPTION_KEYS[account.subscriptionType]
-    : undefined
-  const accountSub = accountSubKey ? t(accountSubKey) : account?.subscriptionType ?? null
-  const accountRows: { label: string; value: string; title?: string }[] = []
-  if (account?.email) accountRows.push({ label: t('panel.usage.account.email'), value: account.email })
-  if (account?.organization) {
-    accountRows.push({ label: t('panel.usage.account.org'), value: account.organization })
-  }
-  if (accountSub) accountRows.push({ label: t('panel.usage.account.plan'), value: accountSub })
-  if (account?.apiProvider) {
-    const authBits = [account.tokenSource, account.apiKeySource].filter(Boolean).join(' · ')
-    accountRows.push({
-      label: t('panel.usage.account.auth'),
-      value: t(ACCOUNT_PROVIDER_LABEL_KEYS[account.apiProvider]),
-      title: authBits || undefined,
+  const modelEntries = Object.entries(data?.session?.model_usage ?? {})
+  const auxEntries = USAGE_AUX_CALLER_KEYS
+    .map((caller) => [caller, data?.auxiliary?.[caller]] as const)
+    .filter((pair): pair is readonly [UsageAuxCaller, UsageAuxEntry] => {
+      const entry = pair[1]
+      return entry != null && entry.calls > 0
     })
-  } else if (account?.tokenSource || account?.apiKeySource) {
-    // No known provider enum, but a source is reported — still useful.
-    accountRows.push({
-      label: t('panel.usage.account.auth'),
-      value: [account.tokenSource, account.apiKeySource].filter(Boolean).join(' · '),
-    })
-  }
+  const mainCache = sumCache(modelEntries.map(([, entry]) => entry))
+  const auxTotals = auxEntries.reduce(
+    (acc, [, entry]) => ({
+      calls: acc.calls + entry.calls,
+      input: acc.input + (entry.inputTokens ?? 0),
+      output: acc.output + (entry.outputTokens ?? 0),
+      cacheRead: acc.cacheRead + (entry.cacheReadInputTokens ?? 0),
+      cacheWrite: acc.cacheWrite + (entry.cacheCreationInputTokens ?? 0),
+    }),
+    { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  )
+  const mainCacheTitle = mainCache.total > 0
+    ? cacheTooltip(
+        modelEntries.some(([, entry]) => entry.cacheReadInputTokens != null) ? mainCache.read : null,
+        modelEntries.some(([, entry]) => entry.cacheCreationInputTokens != null) ? mainCache.write : null,
+        t,
+      )
+    : null
+  const auxCacheTitle = auxTotals.cacheRead + auxTotals.cacheWrite > 0
+    ? cacheTooltip(
+        auxEntries.some(([, entry]) => entry.cacheReadInputTokens != null) ? auxTotals.cacheRead : null,
+        auxEntries.some(([, entry]) => entry.cacheCreationInputTokens != null) ? auxTotals.cacheWrite : null,
+        t,
+      )
+    : null
 
   const content = (
     <>
@@ -234,146 +171,123 @@ export const UsagePanel = memo(function UsagePanel({
             </div>
           )}
 
-          {/* A provider without an account surface shows the honest lock
-              note — never an empty section, never rows it can't serve. */}
-          {accountInfoSupported === false ? (
-            <section className="usage-section usage-account">
-              <h3 className="usage-section-title">{t('panel.usage.account')}</h3>
-              <LockedFeatureNotice />
-            </section>
-          ) : accountRows.length > 0 && (
-            <section className="usage-section usage-account">
-              <h3 className="usage-section-title">{t('panel.usage.account')}</h3>
-              <div className="usage-account-rows">
-                {accountRows.map((row) => (
-                  <HoverHint
-                    key={row.label}
-                    label={row.title ?? row.value}
-                    side="top"
-                    disabled={!(row.title ?? row.value)}
-                  >
-                    <div className="usage-account-row">
-                      <span className="usage-account-label">{row.label}</span>
-                      <span className="usage-account-value">{row.value}</span>
-                    </div>
-                  </HoverHint>
-                ))}
-              </div>
+          {data && modelEntries.length === 0 && auxEntries.length === 0 && (
+            <div className="usage-empty">
+              <p>{t('panel.usage.none')}</p>
+            </div>
+          )}
+
+          {modelEntries.length > 0 && (
+            <section className="usage-section">
+              <h3 className="usage-section-title">{t('panel.usage.byModel')}</h3>
+              <table className="usage-model-table">
+                <thead>
+                  <tr>
+                    <th>{t('panel.usage.col.model')}</th>
+                    <th>{t('panel.usage.col.in')}</th>
+                    <th>{t('panel.usage.col.out')}</th>
+                    <th>{t('panel.usage.col.cache')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {modelEntries.map(([model, m]) => {
+                    const cache = sumCache([m])
+                    const cacheTitle = cache.total > 0
+                      ? cacheTooltip(numOrNull(m.cacheReadInputTokens), numOrNull(m.cacheCreationInputTokens), t)
+                      : null
+                    return (
+                      <tr key={model}>
+                        <HoverHint label={model} side="top">
+                          <td className="usage-model-name">{model}</td>
+                        </HoverHint>
+                        <td>{fmtCell(m.inputTokens)}</td>
+                        <td>{fmtCell(m.outputTokens)}</td>
+                        <HoverHint label={cacheTitle ?? ''} side="top" disabled={!(cache.total > 0 && cacheTitle)}>
+                          <td>{cache.total > 0 ? formatTokens(cache.total) : '—'}</td>
+                        </HoverHint>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+                {modelEntries.length > 0 && (
+                  <tfoot>
+                    <tr className="usage-total-row">
+                      <td className="usage-model-name">{t('panel.usage.totalRow')}</td>
+                      <td>{fmtCell(modelEntries.reduce((n, [, m]) => n + (m.inputTokens ?? 0), 0))}</td>
+                      <td>{fmtCell(modelEntries.reduce((n, [, m]) => n + (m.outputTokens ?? 0), 0))}</td>
+                      <HoverHint label={mainCacheTitle ?? ''} side="top" disabled={!mainCacheTitle}>
+                        <td>{mainCache.total > 0 ? formatTokens(mainCache.total) : '—'}</td>
+                      </HoverHint>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
             </section>
           )}
 
-          {data && (
-            <>
-              <section className="usage-section">
-                <div className="usage-cost-row">
-                  <HoverHint label={t('panel.usage.costUnavailable')} side="top" disabled={costAvailable}>
-                  <span className="usage-cost">{animatedCost}</span>
-                </HoverHint>
-                  <span className="usage-cost-caption">{t('panel.usage.sessionTotal')}</span>
-                </div>
-                <div className="usage-totals">
-                  {wallDur && (
-                    <HoverHint label={t('panel.usage.wallDuration')} side="top">
-                      <span>{t('panel.usage.total', { duration: wallDur })}</span>
-                    </HoverHint>
-                  )}
-                  {apiDur && (
-                    <HoverHint label={t('panel.usage.apiDurationHint')} side="top">
-                      <span>{t('panel.usage.api', { duration: apiDur })}</span>
-                    </HoverHint>
-                  )}
-                  {added != null && removed != null && (
-                    <HoverHint label={t('panel.usage.linesHint')} side="top">
-                      <span>{t('panel.usage.lines', { added, removed })}</span>
-                    </HoverHint>
-                  )}
-                </div>
-              </section>
-
-              {modelEntries.length > 0 && (
-                <section className="usage-section">
-                  <h3 className="usage-section-title">{t('panel.usage.byModel')}</h3>
-                  <table className="usage-model-table">
-                    <thead>
-                      <tr>
-                        <th>{t('panel.usage.col.model')}</th>
-                        <th>{t('panel.usage.col.in')}</th>
-                        <th>{t('panel.usage.col.out')}</th>
-                        <HoverHint label={t('panel.usage.thinkHint')} side="top">
-                          <th>{t('panel.usage.col.think')}</th>
-                        </HoverHint>
-                        <th>{t('panel.usage.col.cache')}</th>
-                        <th>{t('panel.usage.col.cost')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {modelEntries.map(([model, m]) => {
-                        const get = (k: string): number | null =>
-                          typeof m[k] === 'number' && Number.isFinite(m[k] as number)
-                            ? (m[k] as number)
-                            : null
-                        const inTok = get('inputTokens')
-                        const outTok = get('outputTokens')
-                        const thinkTok = get('thinkingTokens')
-                        const cacheRead = get('cacheReadInputTokens')
-                        const cacheWrite = get('cacheCreationInputTokens')
-                        const cache5m = get('cacheCreationEphemeral5mInputTokens')
-                        const cache1h = get('cacheCreationEphemeral1hInputTokens')
-                        const cacheTok = (cacheRead ?? 0) + (cacheWrite ?? 0)
-                        const cacheTitle = cacheTooltip(cacheRead, cacheWrite, cache5m, cache1h, t)
-                        const mCost = fmtCost(m.costUSD)
-                        return (
-                          <tr key={model}>
-                            <HoverHint label={model} side="top">
-                              <td className="usage-model-name">
-                                {model}
-                              </td>
-                            </HoverHint>
-                            <td>{inTok != null ? formatTokens(inTok) : '—'}</td>
-                            <td>{outTok != null ? formatTokens(outTok) : '—'}</td>
-                            <td>{thinkTok != null ? formatTokens(thinkTok) : '—'}</td>
-                            <HoverHint label={cacheTitle} side="top" disabled={!(cacheTok > 0 && cacheTitle)}>
-                              <td>
-                                {cacheTok > 0 ? formatTokens(cacheTok) : '—'}
-                              </td>
-                            </HoverHint>
-                            <td>{mCost ?? '—'}</td>
-                          </tr>
+          {auxEntries.length > 0 && (
+            <section className="usage-section">
+              <h3 className="usage-section-title">{t('panel.usage.aux.title')}</h3>
+              <table className="usage-model-table usage-aux-table">
+                <thead>
+                  <tr>
+                    <th>{t('panel.usage.aux.col.feature')}</th>
+                    <th>{t('panel.usage.aux.col.calls')}</th>
+                    <th>{t('panel.usage.col.in')}</th>
+                    <th>{t('panel.usage.col.out')}</th>
+                    <th>{t('panel.usage.col.cache')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auxEntries.map(([caller, entry]) => {
+                    const cache = auxCache(entry)
+                    const cacheTitle = cache
+                      ? cacheTooltip(
+                          entry.cacheReadInputTokens != null ? cache.read : null,
+                          entry.cacheCreationInputTokens != null ? cache.write : null,
+                          t,
                         )
-                      })}
-                    </tbody>
-                  </table>
-                </section>
-              )}
-
-              <section className="usage-section">
-                <h3 className="usage-section-title">{t('panel.usage.planLimits')}</h3>
-                {data.rate_limits_available ? (
-                  <>
-                    {USAGE_WINDOW_KEYS.map((key) => (
-                      <WindowMeter key={key} label={t(USAGE_WINDOW_LABEL_KEYS[key])} window={rateLimits?.[key]} />
-                    ))}
-                    {extra && (extra.is_enabled ?? true) && (
-                      <div className="usage-extra">
-                        {t('panel.usage.extraUsage', {
-                          used: fmtNum(extra.used_credits) ?? '—',
-                          limit: fmtNum(extra.monthly_limit) ?? '—',
-                          currency: extra.currency ?? '',
-                        })}
-                        {typeof extra.utilization === 'number' && (
-                          <>
-                            {' '}
-                            {t('panel.usage.extraPct', { pct: Math.round(extra.utilization) })}
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="usage-muted">{t('panel.usage.planUnavailable')}</p>
+                      : null
+                    const models = entry.models?.join(' · ') ?? ''
+                    return (
+                      <tr key={caller}>
+                        <HoverHint label={models} side="top" disabled={!models}>
+                          <td className="usage-model-name">{t(AUX_LABEL_KEYS[caller])}</td>
+                        </HoverHint>
+                        <td>{entry.calls}</td>
+                        <td>{fmtCell(entry.inputTokens)}</td>
+                        <td>{fmtCell(entry.outputTokens)}</td>
+                        <HoverHint
+                          label={cacheTitle ?? ''}
+                          side="top"
+                          disabled={!((cache?.total ?? 0) > 0 && cacheTitle)}
+                        >
+                          <td>{cache && cache.total > 0 ? formatTokens(cache.total) : '—'}</td>
+                        </HoverHint>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+                {auxEntries.length > 0 && (
+                  <tfoot>
+                    <tr className="usage-total-row">
+                      <td className="usage-model-name">{t('panel.usage.totalRow')}</td>
+                      <td>{auxTotals.calls}</td>
+                      <td>{fmtCell(auxTotals.input)}</td>
+                      <td>{fmtCell(auxTotals.output)}</td>
+                      <HoverHint label={auxCacheTitle ?? ''} side="top" disabled={!auxCacheTitle}>
+                        <td>
+                          {auxTotals.cacheRead + auxTotals.cacheWrite > 0
+                            ? formatTokens(auxTotals.cacheRead + auxTotals.cacheWrite)
+                            : '—'}
+                        </td>
+                      </HoverHint>
+                    </tr>
+                  </tfoot>
                 )}
-              </section>
-            </>
+              </table>
+              <p className="usage-muted usage-aux-hint">{t('panel.usage.aux.hint')}</p>
+            </section>
           )}
         </>
       )}
@@ -385,7 +299,6 @@ export const UsagePanel = memo(function UsagePanel({
       <div className="settings-tab-head">
         <span className="settings-section-head-title">
           <h4>{t('panel.usage.title')}</h4>
-          {subLabel && <span className="usage-sub-badge">{subLabel}</span>}
         </span>
         <span className="settings-section-head-actions">
           <button

@@ -291,7 +291,10 @@ export function buildGitWriteRouter(sm: SessionManager): Hono {
     const cwd = requireCwd(sm, id)
     const { text } = await getStagedDiff(cwd)
     if (!text.trim()) throw new HttpError(400, 'nothing staged — stage some changes first')
-    const result = await generateCommitMessage(text, { target: sm.auxTargetFor(id, 'commitMessage') })
+    const result = await generateCommitMessage(text, {
+      target: sm.auxTargetFor(id, 'commitMessage'),
+      onUsage: (usage, model) => sm.recordAuxUsage(id, 'commitMessage', usage, model),
+    })
     if (result.fallback) log.warn(`commit-message session=${id} usedFallback=true`)
     else log.info(`commit-message session=${id} len=${result.message.length}`)
     return c.json(result)

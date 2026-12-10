@@ -1,15 +1,12 @@
-// UsagePanel's per-model "cache" cell — SDK 0.3.311 splits cache WRITES by
-// TTL (cacheCreationEphemeral5mInputTokens / …1hInputTokens, both optional
-// subsets of cacheCreationInputTokens). The cell keeps showing the combined
-// read+write total; when either sub-field is present its hover card carries
-// the breakdown. Entries without the sub-fields (older CLIs) must render
-// exactly as before — no hover card.
+// The native-only usage panel: a per-model token table (no cost/thinking
+// columns) plus the server's auxiliary-call aggregate. These tests pin the
+// columns, the totals rows, and the zero-call hiding rule.
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import { UsagePanel } from './UsagePanel'
 import type { SessionUsageData } from '../../shared/usage'
 
-function renderPanel(data: SessionUsageData) {
+function renderPanel(data: SessionUsageData, opts?: { available?: boolean }) {
   return render(
     <UsagePanel
       sessionId="s1"
@@ -17,30 +14,20 @@ function renderPanel(data: SessionUsageData) {
       loading={false}
       error={null}
       onRefresh={vi.fn()}
+      available={opts?.available}
     />,
   )
 }
 
-function dataWithModel(m: Record<string, unknown>): SessionUsageData {
+function dataWith(models: Record<string, Record<string, unknown>>, auxiliary?: SessionUsageData['auxiliary']): SessionUsageData {
   return {
-    session: {
-      total_cost_usd: 0.5,
-      model_usage: { 'claude-opus-4-7': m },
-    },
-    rate_limits_available: false,
-    rate_limits: null,
+    session: { model_usage: models },
+    ...(auxiliary ? { auxiliary } : {}),
   }
 }
 
-/** The cache cell is the 5th column (model, in, out, think, cache, cost). */
-function cacheCell(container: HTMLElement): HTMLTableCellElement {
-  const cells = container.querySelectorAll('table.usage-model-table tbody tr td')
-  expect(cells.length).toBe(6)
-  return cells[4] as HTMLTableCellElement
-}
-
 /** Hover the cell long enough for HoverHint's dwell and return the card text. */
-function cacheTooltipText(cell: Element): string {
+function tooltipText(cell: Element): string {
   vi.useFakeTimers()
   try {
     fireEvent.pointerEnter(cell)
@@ -53,175 +40,132 @@ function cacheTooltipText(cell: Element): string {
   }
 }
 
-describe('UsagePanel cache-write TTL split', () => {
-  it('shows a 5m/1h breakdown tooltip when the sub-fields are present', () => {
+describe('UsagePanel main table', () => {
+  it('renders model/in/out/cache only — no cost or thinking columns', () => {
     const { container } = renderPanel(
-      dataWithModel({
-        inputTokens: 1000,
-        outputTokens: 2000,
-        cacheReadInputTokens: 40000,
-        cacheCreationInputTokens: 6000,
-        cacheCreationEphemeral5mInputTokens: 4500,
-        cacheCreationEphemeral1hInputTokens: 1500,
-        costUSD: 0.01,
+      dataWith({
+        'vendor/model-x': {
+          inputTokens: 1000,
+          outputTokens: 2000,
+          cacheReadInputTokens: 40000,
+          cacheCreationInputTokens: 6000,
+        },
       }),
     )
-    const cell = cacheCell(container)
-    // Combined number unchanged: read 40000 + write 6000 = 46000.
-    expect(cell.textContent).toMatch(/46/)
-    const title = cacheTooltipText(cell)
+    const headers = [...container.querySelectorAll('table.usage-model-table th')].map((th) => th.textContent)
+    expect(headers).toEqual(['model', 'in', 'out', 'cache'])
+    expect(container.querySelector('.usage-cost')).toBeNull()
+    expect(container.textContent).not.toContain('$')
+    expect(container.textContent).toContain('vendor/model-x')
+  })
+
+  it('breaks the cache cell into read vs write on hover', () => {
+    const { container } = renderPanel(
+      dataWith({ m: { inputTokens: 1000, outputTokens: 2000, cacheReadInputTokens: 40000, cacheCreationInputTokens: 6000 } }),
+    )
+    const cells = container.querySelectorAll('table.usage-model-table tbody tr td')
+    expect(cells.length).toBe(4)
+    // Combined read 40000 + write 6000 = 46000.
+    expect(cells[3].textContent).toMatch(/46/)
+    const title = tooltipText(cells[3])
     expect(title).toContain('read')
     expect(title).toContain('write')
-    expect(title).toContain('5m')
-    expect(title).toContain('1h')
-    // The raw token counts appear in the breakdown (formatTokens: 40k / 4.5k / 1.5k).
     expect(title).toContain('40k')
-    expect(title).toContain('4.5k')
-    expect(title).toContain('1.5k')
+    expect(title).toContain('6.0k')
   })
 
-  it('shows a read/write tooltip when only the combined write total exists', () => {
-    const { container } = renderPanel(
-      dataWithModel({
-        inputTokens: 1000,
-        outputTokens: 2000,
-        cacheReadInputTokens: 40000,
-        cacheCreationInputTokens: 6000,
-        costUSD: 0.01,
+  it('adds a total row', () => {
+    const single = renderPanel(dataWith({ a: { inputTokens: 1, outputTokens: 2 } }))
+    expect(single.container.querySelector('.usage-total-row')?.textContent).toContain('total')
+
+    const multi = renderPanel(
+      dataWith({
+        a: { inputTokens: 1000, outputTokens: 2000, cacheReadInputTokens: 500 },
+        b: { inputTokens: 3000, outputTokens: 4000 },
       }),
     )
-    const title = cacheTooltipText(cacheCell(container))
-    expect(title).toContain('read')
-    expect(title).toContain('write')
-    expect(title).not.toContain('5m')
+    const total = multi.container.querySelector('.usage-total-row')
+    expect(total).not.toBeNull()
+    expect(total?.textContent).toContain('total')
+    expect(total?.textContent).toContain('4.0k')
+    expect(total?.textContent).toContain('6.0k')
   })
 
-  it('omits a TTL sub-field the entry does not carry (absence is not zero)', () => {
-    const { container } = renderPanel(
-      dataWithModel({
-        inputTokens: 1000,
-        outputTokens: 2000,
-        cacheReadInputTokens: 40000,
-        cacheCreationInputTokens: 6000,
-        cacheCreationEphemeral5mInputTokens: 6000,
-        costUSD: 0.01,
-      }),
-    )
-    const title = cacheTooltipText(cacheCell(container))
-    expect(title).toContain('5m')
-    expect(title).not.toContain('1h')
-    expect(title).not.toContain(' 0')
-  })
-
-  it('omits an absent read/write field too (absence is not zero)', () => {
-    const { container } = renderPanel(
-      dataWithModel({
-        inputTokens: 1000,
-        outputTokens: 2000,
-        cacheReadInputTokens: 40000,
-        costUSD: 0.01,
-      }),
-    )
-    const title = cacheTooltipText(cacheCell(container))
-    expect(title).toContain('read')
-    expect(title).not.toContain('write')
-  })
-
-  it('adds no tooltip for a present-but-zero cache reading (cell shows —)', () => {
-    const { container } = renderPanel(
-      dataWithModel({ inputTokens: 1000, outputTokens: 2000, cacheReadInputTokens: 0, costUSD: 0.01 }),
-    )
-    const cell = cacheCell(container)
-    expect(cell.getAttribute('title')).toBeNull()
-    vi.useFakeTimers()
-    try {
-      fireEvent.pointerEnter(cell)
-      act(() => {
-        vi.advanceTimersByTime(500)
-      })
-      expect(document.querySelector('.hover-pop')).toBeNull()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('adds no tooltip when the entry carries no cache fields (older CLIs)', () => {
-    const { container } = renderPanel(
-      dataWithModel({ inputTokens: 1000, outputTokens: 2000, costUSD: 0.01 }),
-    )
-    const cell = cacheCell(container)
-    expect(cell.getAttribute('title')).toBeNull()
-  })
-})
-
-describe('UsagePanel account gating', () => {
-  const account = { email: 'user@example.com', apiProvider: 'firstParty' as const }
-
-  function renderAccountPanel(opts: {
-    accountInfoSupported?: boolean
-    account?: typeof account | null
-    data?: SessionUsageData | null
-  }) {
-    return render(
+  it('shows the only-live note when the session cannot serve usage', () => {
+    const { container } = render(
       <UsagePanel
         sessionId="s1"
-        data={opts.data ?? null}
-        account={opts.account ?? null}
-        accountInfoSupported={opts.accountInfoSupported}
+        data={null}
         loading={false}
         error={null}
         onRefresh={vi.fn()}
-        available
+        available={false}
       />,
     )
-  }
-
-  it('shows the locked-feature note instead of rows when accountInfoSupported is false', () => {
-    const { container } = renderAccountPanel({ accountInfoSupported: false, account })
-    const section = container.querySelector('.usage-account')!
-    expect(section, 'Account section stays visible').toBeDefined()
-    expect(section.querySelector('.locked-feature-notice')?.textContent).toContain(
-      'not supported by the native provider',
-    )
-    // The flag wins over any rows: no account values render behind the lock.
-    expect(section.textContent).not.toContain('user@example.com')
-  })
-
-  it('shows the note even before any usage data has loaded', () => {
-    const { container } = renderAccountPanel({ accountInfoSupported: false, data: null })
-    expect(container.querySelector('.usage-account .locked-feature-notice')).not.toBeNull()
-  })
-
-  it('renders account rows without a notice when supported', () => {
-    const { container } = renderAccountPanel({ accountInfoSupported: true, account })
-    const section = container.querySelector('.usage-account')!
-    expect(section.textContent).toContain('user@example.com')
-    expect(section.querySelector('.locked-feature-notice')).toBeNull()
-  })
-
-  it('legacy frame (accountInfoSupported undefined): rows render, no notice', () => {
-    const { container } = renderAccountPanel({ account })
-    const section = container.querySelector('.usage-account')!
-    expect(section.textContent).toContain('user@example.com')
-    expect(section.querySelector('.locked-feature-notice')).toBeNull()
-  })
-
-  it('legacy frame with no account data: no Account section at all (unchanged)', () => {
-    const { container } = renderAccountPanel({})
-    expect(container.querySelector('.usage-account')).toBeNull()
-    expect(container.querySelector('.locked-feature-notice')).toBeNull()
+    expect(container.textContent).toContain('Usage data is only available for live sessions.')
   })
 })
 
-describe('UsagePanel cost availability', () => {
-  it('shows a dash, not $0.0000, when the provider reports no cost', () => {
-    const { container } = renderPanel({
-      session: { model_usage: { 'native-model': { inputTokens: 1000, outputTokens: 2000 } } },
-      rate_limits_available: false,
-      cost_available: false,
-    })
-    expect(container.querySelector('.usage-cost')?.textContent).toBe('—')
-    expect(container.textContent).not.toContain('$0.0000')
-    expect(container.textContent).toContain('native-model')
+describe('UsagePanel auxiliary table', () => {
+  const aux: SessionUsageData['auxiliary'] = {
+    recap: { calls: 2, inputTokens: 8400, outputTokens: 1200, models: ['recap-model'] },
+    promptSuggestion: {
+      calls: 3,
+      inputTokens: 1900,
+      outputTokens: 700,
+      cacheReadInputTokens: 320_000,
+      models: ['session-model'],
+    },
+  }
+
+  it('renders one row per caller with calls and tokens', () => {
+    const { container } = renderPanel(dataWith({}, aux))
+    const rows = [...container.querySelectorAll('.usage-aux-table tbody tr')]
+    expect(rows).toHaveLength(2)
+    expect(container.textContent).toContain('Session recap')
+    expect(container.textContent).toContain('Prompt suggestions')
+    expect(rows[0].textContent).toContain('2')
+    expect(rows[1].textContent).toContain('3')
+    // Cache read appears as a combined cache cell.
+    expect(rows[1].textContent).toContain('320k')
+    expect(container.textContent).toContain('Auxiliary calls')
+  })
+
+  it('adds a total row across callers', () => {
+    const { container } = renderPanel(dataWith({}, aux))
+    const total = container.querySelector('.usage-aux-table .usage-total-row')
+    expect(total).not.toBeNull()
+    expect(total?.textContent).toContain('5')
+  })
+
+  it('hides zero-call callers and the section when none ran', () => {
+    const { container, rerender } = render(
+      <UsagePanel
+        sessionId="s1"
+        data={dataWith({}, { ...aux, webFetch: { calls: 0, inputTokens: 0, outputTokens: 0 } })}
+        loading={false}
+        error={null}
+        onRefresh={vi.fn()}
+      />,
+    )
+    expect(container.textContent).not.toContain('Web fetch')
+
+    rerender(
+      <UsagePanel
+        sessionId="s1"
+        data={dataWith({ m: { inputTokens: 1, outputTokens: 2 } })}
+        loading={false}
+        error={null}
+        onRefresh={vi.fn()}
+      />,
+    )
+    expect(container.querySelector('.usage-aux-table')).toBeNull()
+    expect(container.textContent).not.toContain('Auxiliary calls')
+  })
+
+  it('exposes the models a caller used on hover', () => {
+    const { container } = renderPanel(dataWith({}, aux))
+    const nameCell = container.querySelector('.usage-aux-table tbody tr td')!
+    expect(tooltipText(nameCell)).toContain('recap-model')
   })
 })

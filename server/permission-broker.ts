@@ -51,6 +51,7 @@ import { config as serverConfig } from './config.js'
 import { isReadOnlyBash } from './readonly-bash.js'
 import { classifyToolAction, sanitizeToolInput } from './auto-classifier.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
+import type { UsageAuxReading } from '../shared/usage.js'
 import { ClassifierLimiter } from './auto-classifier-limiter.js'
 import { getMessagesForClassifier } from './session-utils.js'
 import { AutoDenialTracker } from './auto-denial-tracker.js'
@@ -154,8 +155,15 @@ export class PermissionBroker {
    *  every tool call. */
   private auxTargetFor: (sessionId: string) => AuxLlmTarget | undefined
 
-  constructor(auxTargetFor: (sessionId: string) => AuxLlmTarget | undefined) {
+  /** Optional auxiliary-usage sink for classifier verdicts. */
+  private recordAuxUsage?: (sessionId: string, usage: UsageAuxReading, model: string) => void
+
+  constructor(
+    auxTargetFor: (sessionId: string) => AuxLlmTarget | undefined,
+    recordAuxUsage?: (sessionId: string, usage: UsageAuxReading, model: string) => void,
+  ) {
     this.auxTargetFor = auxTargetFor
+    this.recordAuxUsage = recordAuxUsage
   }
 
   /** Per-session denial tracker for auto mode. When consecutive denials
@@ -559,6 +567,7 @@ export class PermissionBroker {
               cwd: session.cwd ?? '',
               signal: ctx.signal,
               target: this.auxTargetFor(session.id),
+              onUsage: (usage, model) => this.recordAuxUsage?.(session.id, usage, model),
             })
             if (result.allow) {
               tracker.recordAllow()

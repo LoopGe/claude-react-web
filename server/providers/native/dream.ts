@@ -21,7 +21,8 @@
 // never a host import.
 
 import { createLogger } from '../../log.js'
-import { runTurn, type LoopDeps } from './loop.js'
+import { runTurn, type LoopDeps, type TurnStats } from './loop.js'
+import type { TokenUsage } from './vocabulary/types.js'
 import type { AgentToolDeps } from './subagent.js'
 import type { FrameContext } from './vocabulary/frame-context.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
@@ -154,6 +155,9 @@ export interface DreamRunInput {
   model: string
   system: string
   signal: AbortSignal
+  /** Optional auxiliary-usage sink: the run's accumulated rounds, recorded
+   *  once the nested turn settles (aborted/failed included). */
+  recordUsage?: (model: string, usage: TokenUsage, calls: number) => void
 }
 
 /** The handle the trigger awaits: the dream task id and a promise that settles
@@ -199,7 +203,17 @@ export async function startDreamRun(deps: DreamRunDeps, input: DreamRunInput): P
     },
   })
 
+  // Auxiliary accounting: the dream is a nested multi-round turn; its usage
+// rides the turn accumulator and is reported once the run settles.
+  const stats: TurnStats = {
+    startedAt: Date.now(),
+    rounds: 0,
+    phase: 'streaming',
+    usage: { inputTokens: 0, outputTokens: 0 },
+  }
+
   const turnDeps: LoopDeps = {
+    turnStats: stats,
     stream: (req) => deps.streamFor(req, {
       suppressRetryFrames: true,
       effortLevel: () => nestedEffort,
@@ -234,6 +248,9 @@ export async function startDreamRun(deps: DreamRunDeps, input: DreamRunInput): P
       } catch (err) {
         return { text: err instanceof Error ? err.message : String(err), isError: true }
       } finally {
+        if (stats.rounds > 0 || stats.usage.inputTokens > 0 || stats.usage.outputTokens > 0) {
+          input.recordUsage?.(input.model, stats.usage, Math.max(1, stats.rounds))
+        }
         deps.attachmentProjection.preparedPdfs?.clearHistory(toolUseId)
         deps.attachmentProjection.preparedImages?.clearHistory(toolUseId)
       }

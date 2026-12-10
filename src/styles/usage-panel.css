@@ -23,75 +23,7 @@
   color: var(--fg-muted);
 }
 
-.usage-cost-row {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
-.usage-cost {
-  font-family: var(--mono);
-  font-size: calc(22px * var(--fs-scale));
-  font-weight: 700;
-  color: var(--fg);
-  font-variant-numeric: tabular-nums;
-}
-
-.usage-cost-caption {
-  font-size: var(--fs-sm);
-  color: var(--fg-muted);
-}
-
-.usage-totals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  color: var(--fg-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.usage-sub-badge {
-  font-size: var(--fs-xs);
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border);
-  color: var(--fg-muted);
-  background: var(--bg-elev-2);
-}
-
-/* Account rows (SDK accountInfo): email / org / plan / auth backend */
-.usage-account-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.usage-account-row {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  font-size: var(--fs-sm);
-  min-width: 0;
-}
-
-.usage-account-label {
-  flex-shrink: 0;
-  width: 44px;
-  font-size: var(--fs-xs);
-  color: var(--fg-muted);
-}
-
-.usage-account-value {
-  font-family: var(--mono);
-  color: var(--fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Per-model token/cost table */
+/* Per-model token table + the auxiliary-call table */
 .usage-model-table {
   width: 100%;
   border-collapse: collapse;
@@ -127,69 +59,14 @@
   text-overflow: ellipsis;
 }
 
-/* Rate-limit window meters */
-.usage-window {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.usage-window-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: var(--fs-sm);
-}
-
-.usage-window-label { color: var(--fg); }
-
-.usage-window-pct {
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
+.usage-total-row td {
+  border-bottom: none;
+  border-top: 1px solid var(--border);
   font-weight: 600;
 }
 
-.usage-window-pct-ok { color: var(--fg-muted); }
-.usage-window-pct-warn { color: var(--warn-text); }
-.usage-window-pct-danger { color: var(--danger-text); }
-
-.usage-meter-track {
-  height: 5px;
-  background: var(--bg);
-  border-radius: var(--radius-2xs);
-  overflow: hidden;
-}
-
-/* Width (not scaleX) is fine here — the panel refreshes only on open /
-   manual refresh, so the compositor optimization ContextBar needs doesn't
-   apply. */
-.usage-meter-fill {
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  /* Fill level rides scaleX (inline from UsagePanel), never width. */
-  transform-origin: left center;
-  transition: transform var(--motion-duration-moderate) var(--motion-ease-standard);
-}
-@media (prefers-reduced-motion: reduce) {
-  .usage-meter-fill { transition: none; }
-}
-
-.usage-meter-fill-ok { background: var(--ok, var(--accent)); }
-.usage-meter-fill-warn { background: var(--warn); }
-.usage-meter-fill-danger { background: var(--danger); }
-
-.usage-window-resets {
-  font-size: var(--fs-xs);
-  color: var(--fg-muted);
-}
-
-.usage-extra {
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  color: var(--fg-muted);
-  font-variant-numeric: tabular-nums;
+.usage-aux-hint {
+  margin-top: calc(var(--space-1) * -1);
 }
 
 .usage-muted {

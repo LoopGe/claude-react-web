@@ -18,6 +18,7 @@
  *     action are sent, keeping latency and cost low.
  */
 
+import type { UsageAuxReading } from '../shared/usage.js'
 import { callAnthropicMessages, type AuxLlmTarget } from './anthropic-api.js'
 import { createLogger } from './log.js'
 import { metrics } from './metrics.js'
@@ -164,6 +165,8 @@ export async function classifyToolAction(params: {
    *  credentials, and `config.autoClassifierModel` (global — it has no
    *  per-profile field) else its own model. */
   target?: AuxLlmTarget
+  /** Optional auxiliary-usage sink (one reading per verdict call). */
+  onUsage?: (usage: UsageAuxReading, model: string) => void
 }): Promise<ClassifierResult> {
   const { toolName, toolInput, messages, cwd, signal, target } = params
 
@@ -227,6 +230,7 @@ export async function classifyToolAction(params: {
       temperature: 0,
       signal: mergedSignal,
       caller: 'auto-classifier',
+      onUsage: params.onUsage,
     })
 
     const elapsed = Date.now() - startMs

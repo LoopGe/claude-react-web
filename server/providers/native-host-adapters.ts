@@ -27,6 +27,7 @@ import { createHostMemoryPort } from '../memory-sources/registry.js'
 import { loadSettingsFileHooks } from './native-settings-hooks.js'
 import { createAutoMemoryPort, resolveMemoryRoots } from './native-host-auto-memory.js'
 import type { UploadStore } from '../upload-store.js'
+import type { AuxUsageTracker } from '../aux-usage.js'
 import { resolveNativeStateDir } from './native/session-log/paths.js'
 import type { NativeAutoMemoryPort, NativeConfigPort, NativeContributionPort, NativeHostPorts, NativeMemoryPort, NativeWorktreePort } from './native/ports.js'
 import { digestOfImageRef } from '../../shared/image-attachment.js'
@@ -68,6 +69,9 @@ export interface NativeHostPortsDeps {
   /** Auto-memory port override (tests inject fixture-backed ports); absent =
    *  the real host port over the resolved stateDir. */
   autoMemory?: NativeAutoMemoryPort
+  /** Host auxiliary-usage tracker. Absent in unit fixtures: the native core
+   *  then records nothing (the port is omitted). */
+  auxUsage?: AuxUsageTracker
 }
 
 /** Build a contribution port over the marketplace store. Sources are re-derived
@@ -127,11 +131,30 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
       return profile
     },
   }
+  const auxUsage = deps.auxUsage
   return {
     config: configPort,
     auxLlm: {
       call: (req) => callAnthropicMessages(req),
     },
+    ...(auxUsage
+      ? {
+          auxUsage: {
+            record: ({ sessionId, caller, usage, model, calls }) => auxUsage.record(
+              sessionId,
+              caller,
+              {
+                inputTokens: usage.inputTokens,
+                outputTokens: usage.outputTokens,
+                ...(usage.cacheReadTokens !== undefined ? { cacheReadInputTokens: usage.cacheReadTokens } : {}),
+                ...(usage.cacheWriteTokens !== undefined ? { cacheCreationInputTokens: usage.cacheWriteTokens } : {}),
+              },
+              model,
+              calls,
+            ),
+          },
+        }
+      : {}),
     mcpTransport: {
       createTransport: (target, opts) => createMcpTransport(target, opts),
       isAuthError: (err) => isMcpAuthError(err),

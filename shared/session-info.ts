@@ -270,7 +270,7 @@ export interface SessionInfoBase<PM = string> {
   taskOutputStreamSupported?: boolean
   /** Locked-feature capability booleans, each mirroring its
    *  ProviderCapabilities flag for this session's provider (plugins, hooks,
-   *  auto-memory, account info). Three-state like taskControlSupported:
+   *  auto-memory). Three-state like taskControlSupported:
    *  undefined on legacy frames retains the full surface (gate with
    *  `!== false`); explicit false means the provider lacks the feature and the
    *  surface shows-but-disables with a locked-feature note. Not persisted —
@@ -279,7 +279,6 @@ export interface SessionInfoBase<PM = string> {
   pluginsSupported?: boolean
   hooksSupported?: boolean
   memorySupported?: boolean
-  accountInfoSupported?: boolean
   /** Whether this session's provider supports selective plugin-SKILL
    *  discovery from enabledPlugins (the create-dialog plugin picker).
    *  Distinct from pluginsSupported (plugins as agent extensions, locked on

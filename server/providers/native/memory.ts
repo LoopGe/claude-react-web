@@ -13,6 +13,7 @@
 // signal (AbortSignal.timeout(RECALL_DEADLINE_MS)); this module honours it by
 // forwarding it to the port and treating the resulting rejection as a skip.
 import { createLogger } from '../../log.js'
+import type { UsageAuxReading } from '../../../shared/usage.js'
 import { memoryReadPathKey } from './read-state.js'
 import type { MemoryCandidate, NativeAuxLlmPort } from './ports.js'
 
@@ -68,7 +69,12 @@ function errMessage(err: unknown): string {
  *  selection. The caller supplies the deadline signal; it is forwarded to the
  *  port, which replaces its built-in timeout with it. */
 export async function selectMemories(
-  deps: { auxLlm: NativeAuxLlmPort; model: string; credentials: () => { baseUrl: string; authToken: string } },
+  deps: {
+    auxLlm: NativeAuxLlmPort
+    model: string
+    credentials: () => { baseUrl: string; authToken: string }
+    onUsage?: (usage: UsageAuxReading, model: string) => void
+  },
   query: string,
   candidates: MemoryCandidate[],
   signal: AbortSignal,
@@ -91,6 +97,7 @@ export async function selectMemories(
       caller: 'memory_recall_select',
       target: deps.credentials(),
       signal,
+      onUsage: deps.onUsage,
     })
   } catch (err) {
     log.warn(`recall selection skipped (aux failure/abort): ${errMessage(err)}`)

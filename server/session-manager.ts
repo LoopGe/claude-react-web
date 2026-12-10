@@ -49,6 +49,8 @@ import { SnapshotService, type RewindPreview } from './snapshot/snapshot-service
 import { McpConfigStore } from './mcp-config.js'
 import { agentUnusableReason, normalizeAgentName, type AgentDefinitionStore } from './agent-definition-store.js'
 import { RecapManager } from './recap.js'
+import { AuxUsageTracker } from './aux-usage.js'
+import type { UsageAuxCaller, UsageAuxReading } from '../shared/usage.js'
 import { mergeCompactInstructions, summarizeForCompact } from './compact-summary.js'
 import { buildCompactAttachmentContent } from './compact-attachments.js'
 import type { SessionActivity, SessionPhase, SessionRecap, SessionTurnSnapshot } from './session-types.js'
@@ -127,7 +129,6 @@ import type { ProviderProfile } from '../shared/profile.js'
 import type { ModelInfo } from '../shared/model-info.js'
 import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { isTerminalTaskStatus, pageTaskResult, taskResultVersionForRecord, type TaskRecordUi, type TaskResultPage, type TaskResultUnavailable } from '../shared/tasks.js'
-import { coerceAccountInfo, type AccountInfoData } from '../shared/account-info.js'
 import { type RewindFilesResult } from '../shared/rewind.js'
 import { coerceStructuredOutput, type StructuredRunRequest, type StructuredRunResult } from '../shared/structured.js'
 import { coerceReadFileOutput, type FileReadResult } from '../shared/read-file.js'
@@ -1014,6 +1015,12 @@ const MEMORY_SETTING_KEYS = ['autoMemoryEnabled', 'autoMemoryDirectory', 'autoDr
 
 export class SessionManager {
   private sessions = new Map<string, Session>()
+  /** Auxiliary-call usage per session/caller (recap, suggestions, hooks, …).
+   *  In-memory by design: /usage is a live-session read, and the main
+   *  per-model totals are rebuilt from the durable log while these counters
+   *  restart with the process. Cleared when the session is deleted/cleared,
+   *  kept across ordinary hibernate/resume. */
+  private readonly auxUsage = new AuxUsageTracker()
   /** Latest auto-compact operation per session. Retained after settlement so a
    *  pre-dispatch check can detect (and re-read pressure after) a compaction
    *  that both started and finished while its usage control call was awaited. */
@@ -1252,7 +1259,10 @@ export class SessionManager {
     // resolver reads the same capability flag the mode-forward path uses:
     // providers that steer plan mode CLI-side (claude) never hit the host
     // gate; host-enforced providers (native) do.
-    this.permBroker = new PermissionBroker((id) => this.auxTargetFor(id, 'classifier'))
+    this.permBroker = new PermissionBroker(
+      (id) => this.auxTargetFor(id, 'classifier'),
+      (id, usage, model) => this.auxUsage.record(id, 'autoClassifier', usage, model),
+    )
     this.elicitBroker = new ElicitationBroker()
     // Retraction eviction for user dialogs (Task 5): a resolved
     // refusal_fallback dialog retracts the refused leg
@@ -1312,6 +1322,7 @@ export class SessionManager {
       stateDir: this.store.getDir(),
       uploadStore: this.uploadStore,
       taskOutputStore: this.taskOutputStore,
+      auxUsage: this.auxUsage,
     })
     this.defaultProviderOverride = opts.defaultProvider
     // Stuck-session monitor — periodic GC tick with auto-interrupt.
@@ -1342,6 +1353,7 @@ export class SessionManager {
         s.recap = recap
       },
       broadcastRecap: (id, recap) => this.broadcastSessionRecap(id, recap),
+      recordUsage: (id, usage, model) => this.auxUsage.record(id, 'recap', usage, model),
     })
 
     this.mcp = new SessionMcpManager({
@@ -8043,8 +8055,8 @@ export class SessionManager {
     return true
   }
 
-  /** Structured /usage data for one session: cost/usage totals plus
-   *  claude.ai plan rate-limit windows when available. Mirrors
+  /** Structured /usage data for one session: the provider's MAIN-conversation
+   *  per-model totals plus this manager's auxiliary-call aggregate. Mirrors
    *  contextUsage — a capability-gated passthrough to the provider handle. */
   async usage(id: string) {
     const s = this.requireLive(id)
@@ -8054,7 +8066,20 @@ export class SessionManager {
       'session usage',
       'supportsUsage',
     )
-    return this.timeSdkControl(id, 'getUsage', fn)
+    const payload = await this.timeSdkControl(id, 'getUsage', fn)
+    const auxiliary = this.auxUsage.snapshot(id)
+    if (Object.keys(auxiliary).length === 0) return payload
+    // Provider payloads are plain objects today; spread defensively so a
+    // future provider that already reports auxiliary usage keeps its fields.
+    return { ...(payload as Record<string, unknown>), auxiliary }
+  }
+
+  /** Record one auxiliary LLM call's usage for a session (recap is wired via
+   *  RecapManager; manager-level callers such as commit-message and plugin AI
+   *  call this directly). Safe for dormant sessions: the entry survives until
+   *  delete/clear and shows once the session is live again. */
+  recordAuxUsage(id: string, caller: UsageAuxCaller, usage: UsageAuxReading, model: string): void {
+    this.auxUsage.record(id, caller, usage, model)
   }
 
   /** Auto-generate a session title from a short description plus the first
@@ -8064,7 +8089,7 @@ export class SessionManager {
    *  see what the user attached instead of titling a request that merely
    *  REFERENCES an image. NO-OP when the session already has a title — the
    *  user named it, or an earlier auto-title landed — so a user-chosen title
-   *  is never overwritten. Mirrors usage()/accountInfo() as a
+   *  is never overwritten. Mirrors usage() as a
    *  capability-gated provider passthrough, but additionally writes the title
    *  into SessionMeta + broadcasts a session-update so every tab's sidebar
    *  refreshes. */
@@ -8104,22 +8129,6 @@ export class SessionManager {
     // (same as rename()).
     this.persist(s)
     return this.info(s)
-  }
-
-  /** Authenticated-account info for the session's CLI subprocess (email,
-   *  organization, subscription type, auth backend). Live-Query-only control
-   *  read like /usage; narrowed to the clean wire shape so the client never
-   *  renders a raw SDK response. Undefined when the SDK reports nothing. */
-  async accountInfo(id: string): Promise<AccountInfoData | undefined> {
-    const s = this.requireLive(id)
-    const fn = this.requireHandleMethod<() => Promise<unknown>>(
-      s,
-      'accountInfo',
-      'account info',
-      'supportsAccountInfo',
-    )
-    const raw = await this.timeSdkControl(id, 'accountInfo', fn)
-    return coerceAccountInfo(raw)
   }
 
   /** Restore the session's tracked files to their state at user message
@@ -8933,7 +8942,12 @@ export class SessionManager {
         }
       }
     }
-    const summary = await summarizeForCompact(merged, this.auxTargetFor(s.id, 'recap'), { ...options, signal, customInstructions })
+    const summary = await summarizeForCompact(merged, this.auxTargetFor(s.id, 'recap'), {
+      ...options,
+      signal,
+      customInstructions,
+      onUsage: (usage, model) => this.auxUsage.record(s.id, 'compactSummary', usage, model),
+    })
     // A summarizer mock/provider that resolves blank must never turn an
     // attachment-bearing compact into a destructive plain clear.
     if (!summary && hasAttachments) {
@@ -11282,6 +11296,8 @@ export class SessionManager {
       // see the old summary. unload() already calls invalidate() but we
       // do it again here as a safety net for delete-without-unload paths.
       this.recapManager.invalidate(id)
+      // Same reuse hazard for auxiliary usage counters.
+      this.auxUsage.clear(id)
       if (opts?.deleteTranscript) this.finishPermanentDelete(id)
       else this.finishOrdinaryDelete(id)
       this.broadcastGlobal({ kind: 'removed', id })
@@ -11385,6 +11401,9 @@ export class SessionManager {
     // Recap is in-memory only, so dropping the session here is the end of the line.
     this.recapManager.invalidate(id)
     this.recapManager.cleanup(id)
+    // Delete / clear / permanent discard drop the session entirely; an
+    // ordinary hibernate keeps the counters for the resumed session.
+    if (opts.removeFromStore || opts.terminated) this.auxUsage.clear(id)
     this.permBroker.removeDenialTracker(id)
     if (opts.removeFromStore) {
       // clear(): drop X from sessions.json so it leaves the sidebar, but
@@ -12098,7 +12117,6 @@ export class SessionManager {
       pluginsSupported: caps.supportsPlugins,
       hooksSupported: caps.supportsHooks,
       memorySupported: caps.supportsMemory,
-      accountInfoSupported: caps.supportsAccountInfo,
       // Plugin-skill discovery is distinct from plugin agent extensions
       // (pluginsSupported): native consumes enabledPlugins to narrow its
       // plugin-skill catalog.

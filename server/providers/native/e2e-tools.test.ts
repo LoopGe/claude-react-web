@@ -1,9 +1,8 @@
 // server/providers/native/e2e-tools.test.ts
 //
 // End-to-end proof of P1.6 through SessionManager: the extra tools (Glob, LS,
-// WebFetch, WebSearch, NotebookEdit, AskUserQuestion), auto-title
-// and the honest accountInfo all ride the same manager → provider → turn-loop
-// path the HTTP routes use. Fixture shape copied from e2e-skills.test.ts
+// WebFetch, WebSearch, NotebookEdit, AskUserQuestion) and auto-title all ride
+// the same manager → provider → turn-loop path the HTTP routes use. Fixture shape copied from e2e-skills.test.ts
 // (temp-dir SessionStore + custom ProviderRegistry + scripted `_testStream`),
 // with one difference that matters: the AskUserQuestion cases do NOT install an
 // allowing canUseTool, so the manager's real PermissionBroker owns the pending
@@ -658,7 +657,7 @@ describe('native P1.6 tools end to end through SessionManager', () => {
     unsubscribe()
   })
 
-  it('persists an auto-generated title, reports no account info, and drops removed create keys', async () => {
+  it('persists an auto-generated title and drops removed create keys', async () => {
     const { project, stateDir } = await makeEnv()
     const fx = await makeFixture(stateDir)
     // No preset title: auto-title must be allowed to name the session.
@@ -697,14 +696,6 @@ describe('native P1.6 tools end to end through SessionManager', () => {
     // The entry guard also kept the log single-titled: no second append.
     expect(loadNativeSessionLogSync(stateDir, id)!.neutralEvents!
       .filter((e) => e.type === 'session/title')).toHaveLength(1)
-
-    // Native has no account state to report: the capability is false, so the
-    // account read rejects with 501 and the UI locks the section (no empty
-    // rows, no invented fields).
-    await expect(fx.sm.accountInfo(id)).rejects.toMatchObject({
-      status: 501,
-      message: 'provider native does not support account info',
-    })
 
     // A removed app-level key neither rejects the create nor resurfaces on the
     // session: it used to 501 before worktree provisioning, now it is unread.

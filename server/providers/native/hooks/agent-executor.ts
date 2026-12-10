@@ -38,7 +38,7 @@
 import { randomUUID } from 'node:crypto'
 import { createLogger } from '../../../log.js'
 import type { AgentHookConfig } from '../../../../shared/hooks.js'
-import { runTurn, type LoopDeps } from '../loop.js'
+import { runTurn, type LoopDeps, type TurnStats } from '../loop.js'
 import type { ToolDef } from '../tools/types.js'
 import type { NativeTaskManager } from '../task-manager.js'
 import type { NativeProjectionOptions } from '../attachment-projection.js'
@@ -211,9 +211,19 @@ export async function runAgentHook(
   // transcript-evidence wrapping (that is the prompt executor's `iTn` shape).
   const userText = fillArguments(hook.prompt, JSON.stringify(input))
 
+  // Auxiliary accounting: the evaluator is a full nested turn loop (up to
+  // MAX_ROUNDS rounds), so its usage rides the turn accumulator.
+  const stats: TurnStats = {
+    startedAt: Date.now(),
+    rounds: 0,
+    phase: 'streaming',
+    usage: { inputTokens: 0, outputTokens: 0 },
+  }
+
   try {
     const turn = await runTurn(
       {
+        turnStats: stats,
         stream: (req) => {
           // The CLI aborts the query the moment structured output arrives; the
           // native equivalent short-circuits the NEXT round to an empty stream
@@ -276,6 +286,11 @@ export async function runAgentHook(
   } finally {
     clearTimeout(timer)
     ctx.signal.removeEventListener('abort', onParentAbort)
+    // Report whatever rounds the evaluator actually ran (aborted/timeout
+    // included; the upstream billed them). Round count is the request count.
+    if (stats.rounds > 0 || stats.usage.inputTokens > 0 || stats.usage.outputTokens > 0) {
+      ctx.recordUsage?.(model, stats.usage, Math.max(1, stats.rounds))
+    }
     // Release the evaluator's PDF reservations (the nested-runner pattern);
     // its history key never collides with the main thread's.
     ctx.attachmentProjection.preparedPdfs?.clearHistory(hookAgentId)

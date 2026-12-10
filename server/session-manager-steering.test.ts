@@ -84,7 +84,6 @@ const FAKE_CAPS: ProviderCapabilities = {
   supportsAgents: false,
   supportsContextUsage: false,
   supportsUsage: false,
-  supportsAccountInfo: false,
   supportsSessionTitle: false,
   supportsTaskControl: false,
   supportsStructuredOutput: false,

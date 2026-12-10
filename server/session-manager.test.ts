@@ -537,7 +537,6 @@ describe('SessionManager', () => {
       supportsAgents: false,
       supportsContextUsage: false,
       supportsUsage: false,
-      supportsAccountInfo: false,
       supportsSessionTitle: false,
       supportsTaskControl: false,
       supportsStructuredOutput: true,
@@ -898,20 +897,13 @@ describe('SessionManager', () => {
     expect(sm.list().find((session) => session.id === native.id)?.taskControlSupported).toBe(true)
   })
 
-  it('projects locked-feature booleans for native (plugins + memory supported) and claude (live and dormant)', async () => {
+  it('projects supported-feature booleans for native and claude (live and dormant)', async () => {
     const claude = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
     const native = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
-    // Plugins, hooks and memory are supported on native too; account stays
-    // claude-only.
-    const keys = ['accountInfoSupported'] as const
     expect(claude.pluginsSupported).toBe(true)
     expect(native.pluginsSupported).toBe(true)
     expect(claude.memorySupported).toBe(true)
     expect(native.memorySupported).toBe(true)
-    for (const k of keys) {
-      expect(claude[k]).toBe(true)
-      expect(native[k]).toBe(false)
-    }
     // Hooks is NOT locked on native: its engine runs the session-scoped config.
     expect(native.hooksSupported).toBe(true)
     expect(claude.hooksSupported).toBe(true)
@@ -925,10 +917,6 @@ describe('SessionManager', () => {
     expect(dormantClaude?.pluginsSupported).toBe(true)
     expect(dormantNative?.memorySupported).toBe(true)
     expect(dormantClaude?.memorySupported).toBe(true)
-    for (const k of keys) {
-      expect(dormantNative?.[k]).toBe(false)
-      expect(dormantClaude?.[k]).toBe(true)
-    }
     expect(dormantNative?.hooksSupported).toBe(true)
     expect(dormantClaude?.hooksSupported).toBe(true)
   })
@@ -6831,40 +6819,47 @@ describe('SessionManager', () => {
     expect(sm.get(info.id).thinkingSupported).toBe(true)
   })
 
-  // --- accountInfo (SDK accountInfo control read) ---
+  // --- usage (provider totals + auxiliary aggregate) ---
 
-  it('accountInfo() forwards the control request and narrows the raw response', async () => {
+  it('usage() returns the provider payload unchanged when no auxiliary call ran', async () => {
     const info = await sm.create({})
-    mockHandles[0].accountInfo.mockResolvedValueOnce({
-      email: 'user@example.com',
-      organization: 'Acme',
-      subscriptionType: 'max',
-      tokenSource: 'oauth',
-      apiKeySource: '',
-      apiProvider: 'firstParty',
-      junk: 'dropped',
+    mockHandles[0].usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET.mockResolvedValueOnce({
+      session: { model_usage: { m: { inputTokens: 5, outputTokens: 7 } } },
     })
-    const account = await sm.accountInfo(info.id)
-    expect(mockHandles[0].accountInfo).toHaveBeenCalled()
-    expect(account).toEqual({
-      email: 'user@example.com',
-      organization: 'Acme',
-      subscriptionType: 'max',
-      tokenSource: 'oauth',
-      apiProvider: 'firstParty',
+    await expect(sm.usage(info.id)).resolves.toEqual({
+      session: { model_usage: { m: { inputTokens: 5, outputTokens: 7 } } },
     })
   })
 
-  it('accountInfo() collapses a malformed / empty response to undefined', async () => {
+  it('usage() merges the recorded auxiliary usage next to the provider payload', async () => {
     const info = await sm.create({})
-    mockHandles[0].accountInfo.mockResolvedValueOnce({ email: '  ', apiProvider: 'not-a-provider' })
-    expect(await sm.accountInfo(info.id)).toBeUndefined()
-    mockHandles[0].accountInfo.mockResolvedValueOnce(null)
-    expect(await sm.accountInfo(info.id)).toBeUndefined()
+    mockHandles[0].usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET.mockResolvedValueOnce({
+      session: { model_usage: { m: { inputTokens: 5, outputTokens: 7 } } },
+    })
+    sm.recordAuxUsage(info.id, 'recap', { inputTokens: 900, outputTokens: 120 }, 'recap-model')
+    sm.recordAuxUsage(info.id, 'promptSuggestion', { inputTokens: 10, cacheReadInputTokens: 4000, outputTokens: 3 }, 'm')
+    await expect(sm.usage(info.id)).resolves.toEqual({
+      session: { model_usage: { m: { inputTokens: 5, outputTokens: 7 } } },
+      auxiliary: {
+        recap: { calls: 1, inputTokens: 900, outputTokens: 120, models: ['recap-model'] },
+        promptSuggestion: {
+          calls: 1,
+          inputTokens: 10,
+          outputTokens: 3,
+          cacheReadInputTokens: 4000,
+          models: ['m'],
+        },
+      },
+    })
   })
 
-  it('accountInfo() 404s for an unknown session', async () => {
-    await expect(sm.accountInfo('nope')).rejects.toThrow()
+  it('delete() drops the session auxiliary counters', async () => {
+    const info = await sm.create({})
+    sm.recordAuxUsage(info.id, 'recap', { inputTokens: 1, outputTokens: 1 }, 'm')
+    const tracker = (sm as unknown as { auxUsage: { snapshot(id: string): Record<string, unknown> } }).auxUsage
+    expect(tracker.snapshot(info.id)).not.toEqual({})
+    await sm.delete(info.id)
+    expect(tracker.snapshot(info.id)).toEqual({})
   })
 
   // --- rewindFiles (shadow-repo snapshot rewind) ---

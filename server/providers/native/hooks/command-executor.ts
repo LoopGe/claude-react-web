@@ -27,6 +27,14 @@ export interface HookExecContext {
   signal: AbortSignal
   effortLevel?: string
   env?: NodeJS.ProcessEnv
+  /** Optional LLM-usage sink for the prompt/agent evaluators (the dispatcher
+   *  forwards it to the host auxiliary tracker as promptHook / agentHook).
+   *  `calls` is the model-request count (agent hooks run up to N rounds). */
+  recordUsage?: (
+    model: string,
+    usage: import('../vocabulary/types.js').TokenUsage,
+    calls?: number,
+  ) => void
 }
 
 /** The CLI `yEr` PowerShell command transform (RS §4.8): `${CLAUDE_PROJECT_DIR}`

@@ -6,6 +6,7 @@
 // ToolDef because the aux call needs the session's model and profile
 // credentials.
 import type { ProviderProfile } from '../../../../shared/profile.js'
+import type { UsageAuxReading } from '../../../../shared/usage.js'
 import type { NativeAuxLlmPort } from '../ports.js'
 import { capToolText } from './bash.js'
 import { ToolInputError, type ToolDef } from './types.js'
@@ -27,6 +28,9 @@ export interface WebFetchDeps {
   credentials: () => { baseUrl: string; authToken: string }
   /** The injected auxiliary LLM port; the host adapter owns the wire call. */
   auxLlm: NativeAuxLlmPort
+  /** Optional auxiliary-usage sink (the session forwards to its host
+   *  tracker as 'webFetch'). */
+  onUsage?: (usage: UsageAuxReading, model: string) => void
 }
 
 export type WebFetchInput = {
@@ -96,6 +100,7 @@ export function createWebFetchTool(deps: WebFetchDeps): ToolDef<WebFetchInput> {
         caller: 'web-fetch',
         target: deps.credentials(),
         signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(AUX_TIMEOUT_MS)]),
+        onUsage: deps.onUsage,
       })
       const output: WebFetchOutput = {
         bytes: page.bytes,

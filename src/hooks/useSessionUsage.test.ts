@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
-import type { AccountInfoData, SessionUsageData } from '../types'
+import type { SessionUsageData } from '../types'
 
 // ── Mock useApi ─────────────────────────────────────────────────────
 
@@ -17,19 +17,10 @@ import { useSessionUsage } from './useSessionUsage'
 
 // ── Tests ──────────────────────────────────────────────────────────
 
-// refresh() fires TWO GETs (usage + account). Route the shared mock by URL
-// so queued mockResolvedValueOnce ordering never leaks across endpoints.
-function routeMock(handlers: {
-  usage?: SessionUsageData | Promise<never>
-  account?: AccountInfoData | null | Promise<never>
-}) {
-  mockGet.mockImplementation((url: string) => {
-    if (url.endsWith('/account')) {
-      if (handlers.account instanceof Promise) return handlers.account
-      return Promise.resolve({ account: handlers.account ?? null })
-    }
-    if (handlers.usage instanceof Promise) return handlers.usage
-    return Promise.resolve({ usage: handlers.usage ?? null })
+function routeMock(usage?: SessionUsageData | Promise<never>) {
+  mockGet.mockImplementation(() => {
+    if (usage instanceof Promise) return usage
+    return Promise.resolve({ usage: usage ?? null })
   })
 }
 
@@ -45,7 +36,6 @@ describe('useSessionUsage', () => {
   it('starts idle with no data and does not fetch until refresh()', () => {
     const { result } = renderHook(() => useSessionUsage('s1'))
     expect(result.current.data).toBeNull()
-    expect(result.current.account).toBeNull()
     expect(result.current.loading).toBe(false)
     expect(result.current.error).toBeNull()
     expect(mockGet).not.toHaveBeenCalled()
@@ -53,11 +43,10 @@ describe('useSessionUsage', () => {
 
   it('refresh() fetches and exposes the wrapped usage payload', async () => {
     const usage: SessionUsageData = {
-      session: { total_cost_usd: 0.0123 },
-      subscription_type: 'pro',
-      rate_limits_available: true,
+      session: { model_usage: { 'vendor/model': { inputTokens: 10, outputTokens: 20 } } },
+      auxiliary: { recap: { calls: 1, inputTokens: 100, outputTokens: 50 } },
     }
-    routeMock({ usage })
+    routeMock(usage)
 
     const { result } = renderHook(() => useSessionUsage('s1'))
     act(() => result.current.refresh())
@@ -70,38 +59,16 @@ describe('useSessionUsage', () => {
     expect(mockGet).toHaveBeenCalledWith('/sessions/s1/usage', expect.anything())
   })
 
-  it('refresh() also exposes account info from the same refresh', async () => {
-    const account: AccountInfoData = {
-      email: 'user@example.com',
-      subscriptionType: 'pro',
-      apiProvider: 'firstParty',
-    }
-    routeMock({ usage: { session: { total_cost_usd: 0 } }, account })
-
+  it('issues exactly one GET — no account read rides along', async () => {
+    routeMock({ session: { model_usage: {} } })
     const { result } = renderHook(() => useSessionUsage('s1'))
     act(() => result.current.refresh())
-
-    await waitFor(() => {
-      expect(result.current.account).toEqual(account)
-    })
-    expect(mockGet).toHaveBeenCalledWith('/sessions/s1/account', expect.anything())
-  })
-
-  it('an account fetch failure never fails the usage display', async () => {
-    routeMock({ usage: { session: { total_cost_usd: 1 } }, account: Promise.reject(new Error('acct down')) })
-
-    const { result } = renderHook(() => useSessionUsage('s1'))
-    act(() => result.current.refresh())
-
-    await waitFor(() => {
-      expect(result.current.data).toEqual({ session: { total_cost_usd: 1 } })
-    })
-    expect(result.current.error).toBeNull()
-    expect(result.current.account).toBeNull()
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(mockGet).toHaveBeenCalledTimes(1)
   })
 
   it('records the error message when the usage fetch fails', async () => {
-    routeMock({ usage: Promise.reject(new Error('boom')) })
+    routeMock(Promise.reject(new Error('boom')))
 
     const { result } = renderHook(() => useSessionUsage('s1'))
     act(() => result.current.refresh())
@@ -121,7 +88,7 @@ describe('useSessionUsage', () => {
   })
 
   it('clears data when the session id changes', async () => {
-    routeMock({ usage: { session: { total_cost_usd: 1 } } })
+    routeMock({ session: { model_usage: { a: { inputTokens: 1 } } } })
 
     const { result, rerender } = renderHook(
       ({ id }: { id: string | undefined }) => useSessionUsage(id),
@@ -129,12 +96,11 @@ describe('useSessionUsage', () => {
     )
     act(() => result.current.refresh())
     await waitFor(() => {
-      expect(result.current.data).toEqual({ session: { total_cost_usd: 1 } })
+      expect(result.current.data).toEqual({ session: { model_usage: { a: { inputTokens: 1 } } } })
     })
 
     rerender({ id: 's2' })
     expect(result.current.data).toBeNull()
-    expect(result.current.account).toBeNull()
     expect(result.current.error).toBeNull()
   })
 })

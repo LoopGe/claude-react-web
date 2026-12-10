@@ -9,6 +9,7 @@ import { HttpError } from './errors.js'
 import { createLogger } from './log.js'
 import { metrics } from './metrics.js'
 import { LOG_PREVIEW_CAP } from './constants.js'
+import type { UsageAuxReading } from '../shared/usage.js'
 
 const log = createLogger('anthropic-api')
 const STREAM_IDLE_TIMEOUT_MS = 60_000
@@ -43,6 +44,56 @@ interface CallOptions {
   caller?: string
   /** Per-session endpoint + credential. See AuxLlmTarget. */
   target?: AuxLlmTarget
+  /** Observes the response's usage bucket (input/output/cache) for auxiliary
+   *  accounting. Fires once per request — including a request whose stream
+   *  later fails, because the upstream has already billed it. Extra calls may
+   *  occur only when a streaming attempt is retried. */
+  onUsage?: (usage: UsageAuxReading, model: string) => void
+}
+
+/** Wire usage as the Anthropic API spells it (snake_case). */
+type ApiUsage = {
+  input_tokens?: number
+  output_tokens?: number
+  cache_read_input_tokens?: number
+  cache_creation_input_tokens?: number
+}
+
+const API_USAGE_KEYS = [
+  'input_tokens',
+  'output_tokens',
+  'cache_read_input_tokens',
+  'cache_creation_input_tokens',
+] as const
+
+/** Overwrite-style merge: a later event's present field wins; absent fields
+ *  keep the earlier reading (message_start carries input/cache, message_delta
+ *  carries output). `message_end` never adds the two together. */
+function mergeApiUsage(base: ApiUsage, next: unknown): ApiUsage {
+  if (typeof next !== 'object' || next === null) return base
+  const source = next as Record<string, unknown>
+  const merged: ApiUsage = { ...base }
+  for (const key of API_USAGE_KEYS) {
+    const value = source[key]
+    if (typeof value === 'number' && Number.isFinite(value)) merged[key] = value
+  }
+  return merged
+}
+
+/** API usage bucket → the shared auxiliary reading. Null when the response
+ *  carried no usable counters at all. */
+function auxReadingOf(usage: ApiUsage): UsageAuxReading | null {
+  const reading: UsageAuxReading = {
+    ...(typeof usage.input_tokens === 'number' ? { inputTokens: usage.input_tokens } : {}),
+    ...(typeof usage.output_tokens === 'number' ? { outputTokens: usage.output_tokens } : {}),
+    ...(typeof usage.cache_read_input_tokens === 'number'
+      ? { cacheReadInputTokens: usage.cache_read_input_tokens }
+      : {}),
+    ...(typeof usage.cache_creation_input_tokens === 'number'
+      ? { cacheCreationInputTokens: usage.cache_creation_input_tokens }
+      : {}),
+  }
+  return Object.keys(reading).length > 0 ? reading : null
 }
 
 function carriesNativeMedia(value: unknown): boolean {
@@ -97,10 +148,13 @@ function firstTextBlock(content: Array<{ type?: string; text?: string }> | undef
 }
 
 /** Incremental SSE parser. Text is grouped by content-block index so the first
- * non-empty text block wins, matching the JSON caller's reasoning-block rule. */
+ *  non-empty text block wins, matching the JSON caller's reasoning-block rule.
+ *  Usage accumulates from `message_start.message.usage` and `message_delta.usage`
+ *  so a stream that later aborts still reports what the upstream billed. */
 class AnthropicSseText {
   private buffer = ''
   private readonly textByIndex = new Map<number, string>()
+  private usage: ApiUsage = {}
 
   feed(chunk: string): void {
     this.buffer += chunk
@@ -113,6 +167,10 @@ class AnthropicSseText {
       if (text) return text
     }
     throw new Error('Empty response from Anthropic API')
+  }
+
+  usageReading(): UsageAuxReading | null {
+    return auxReadingOf(this.usage)
   }
 
   private drain(final: boolean): void {
@@ -140,10 +198,18 @@ class AnthropicSseText {
       index?: number
       delta?: { type?: string; text?: string }
       content_block?: { type?: string; text?: string }
+      message?: { usage?: unknown }
+      usage?: unknown
       error?: { message?: string }
     }
     if (parsed.type === 'error') {
       throw new Error(`Anthropic API stream error: ${parsed.error?.message ?? 'unknown error'}`)
+    }
+    if (parsed.type === 'message_start') {
+      this.usage = mergeApiUsage(this.usage, parsed.message?.usage)
+    }
+    if (parsed.type === 'message_delta') {
+      this.usage = mergeApiUsage(this.usage, parsed.usage)
     }
     if (parsed.type === 'content_block_start' && parsed.content_block?.type === 'text'
       && typeof parsed.content_block.text === 'string' && typeof parsed.index === 'number') {
@@ -160,18 +226,29 @@ class AnthropicSseText {
   }
 }
 
-async function readStreamingText(res: Response, idle: StreamIdleDeadline): Promise<string> {
+async function readStreamingText(
+  res: Response,
+  idle: StreamIdleDeadline,
+  onUsage?: (usage: UsageAuxReading) => void,
+): Promise<string> {
   if (!res.body) throw new Error('Empty streaming response from Anthropic API')
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
   const parser = new AnthropicSseText()
-  for (;;) {
-    const next = await idle.run(reader.read())
-    if (next.done) break
-    parser.feed(decoder.decode(next.value, { stream: true }))
+  try {
+    for (;;) {
+      const next = await idle.run(reader.read())
+      if (next.done) break
+      parser.feed(decoder.decode(next.value, { stream: true }))
+    }
+    parser.feed(decoder.decode())
+    return parser.finish()
+  } finally {
+    // Report even on an abort/idle-timeout throw: message_start already
+    // witnessed a billed request. Absent counters stay unreported.
+    const reading = parser.usageReading()
+    if (reading) onUsage?.(reading)
   }
-  parser.feed(decoder.decode())
-  return parser.finish()
 }
 
 /** POST /v1/messages. Returns the first non-empty text block, skipping
@@ -220,9 +297,18 @@ export async function callAnthropicMessages(opts: CallOptions): Promise<string> 
       log.error(`api error status=${res.status} elapsed=${Date.now() - start}ms model=${opts.model} baseUrl=${baseUrl} body=${body.slice(0, LOG_PREVIEW_CAP)}`)
       throw new Error(`Anthropic API ${res.status}: ${body.slice(0, LOG_PREVIEW_CAP)}`)
     }
-    const text = idle
-      ? await readStreamingText(res, idle)
-      : firstTextBlock(((await res.json()) as { content?: Array<{ type?: string; text?: string }> }).content)
+    let text: string | undefined
+    if (idle) {
+      text = await readStreamingText(res, idle, (usage) => opts.onUsage?.(usage, opts.model))
+    } else {
+      const body = (await res.json()) as {
+        content?: Array<{ type?: string; text?: string }>
+        usage?: unknown
+      }
+      const reading = auxReadingOf(mergeApiUsage({}, body.usage))
+      if (reading) opts.onUsage?.(reading, opts.model)
+      text = firstTextBlock(body.content)
+    }
     if (!text) {
       log.error(`empty response elapsed=${Date.now() - start}ms model=${opts.model} baseUrl=${baseUrl}`)
       throw new Error('Empty response from Anthropic API')

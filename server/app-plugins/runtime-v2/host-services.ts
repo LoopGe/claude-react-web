@@ -50,7 +50,11 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
   const secrets = new SecretsService(input.pluginId, input.stateDir)
   const config = new ConfigurationStore(input.pluginId, input.dataDir)
   const network = new NetworkBroker(checker)
-  const ai = new AiBroker(checker, (id) => input.sm.auxTargetFor(id, 'pluginAi'))
+  const ai = new AiBroker(
+    checker,
+    (id) => input.sm.auxTargetFor(id, 'pluginAi'),
+    (id, usage, model) => input.sm.recordAuxUsage(id, 'pluginAi', usage, model),
+  )
   const gateway = new GitGateway({
     sessions: input.sm,
     changeSink: {

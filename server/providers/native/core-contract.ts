@@ -191,7 +191,6 @@ export interface NativeSessionCore {
   getEffectiveSettings?(): NativeEffectiveSettings
   getResetBaseSettings?(): NativeResetBaseSettings
   getUsage?(): Promise<unknown>
-  accountInfo?(): Promise<unknown>
   generateTitle?(description: string, images?: readonly ImageAttachmentRef[]): Promise<unknown>
 
   interrupt?(opts?: { cancelQueued?: boolean }): Promise<NativeInterruptReceipt | void>

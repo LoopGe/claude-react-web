@@ -1782,8 +1782,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         <UsagePanel
           sessionId={session.id}
           data={sessionUsage.data}
-          account={sessionUsage.account}
-          accountInfoSupported={session.accountInfoSupported}
           loading={sessionUsage.loading}
           error={sessionUsage.error}
           onRefresh={sessionUsage.refresh}

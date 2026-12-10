@@ -15,6 +15,7 @@
 // (the active profile), which is all a background service with no session
 // context can do.
 
+import type { UsageAuxReading } from '../../../shared/usage.js'
 import { callAnthropicMessages, type AuxLlmTarget } from '../../anthropic-api.js'
 import { config as serverConfig } from '../../config.js'
 import { createLogger } from '../../log.js'
@@ -53,6 +54,9 @@ export class AiBroker {
      *  Required: a broker built without it would silently fall back to the
      *  global config for every session-scoped call. */
     private readonly auxTargetFor: (sessionId: string) => AuxLlmTarget | undefined,
+    /** Session-scoped auxiliary-usage sink (host tracker). Optional so the
+     *  broker still works in hosts/tests without usage accounting. */
+    private readonly recordAuxUsage?: (sessionId: string, usage: UsageAuxReading, model: string) => void,
   ) {}
 
   async request(opts: AiRequestOptions): Promise<AiRequestResult> {
@@ -91,8 +95,7 @@ export class AiBroker {
     const maxTokens = Math.min(opts.maxTokens ?? 1024, MAX_TOKENS_CAP)
 
     log.info(`ai.request purpose=${opts.purpose} model=${model} msgs=${messages.length}`)
-    // callAnthropicMessages returns the first text block; usage isn't
-    // surfaced by the shared caller, so it's omitted from the result.
+    let observed: UsageAuxReading | undefined
     const content = await callAnthropicMessages({
       model,
       target,
@@ -101,7 +104,21 @@ export class AiBroker {
       maxTokens,
       temperature: 0,
       caller: 'app-plugin-ai',
+      ...(opts.sessionId
+        ? {
+            onUsage: (usage: UsageAuxReading, usedModel: string) => {
+              observed = usage
+              this.recordAuxUsage?.(opts.sessionId!, usage, usedModel)
+            },
+          }
+        : {}),
     })
-    return { content, model }
+    return {
+      content,
+      model,
+      ...(observed
+        ? { usage: { inputTokens: observed.inputTokens ?? 0, outputTokens: observed.outputTokens ?? 0 } }
+        : {}),
+    }
   }
 }

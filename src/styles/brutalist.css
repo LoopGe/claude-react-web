@@ -219,10 +219,9 @@
      drag lines) → --accent, untouched here.
    Remap audit (bucket | selectors | source):
    • yellow — meter/progress fills: .ctx-bar-fill (chat), .uploads-progress-
-     fill (uploads-manager), .usage-meter-fill (usage-panel; its ok/warn/
-     danger tiers keep their semantic fills), .perf-bar (utilities; the
-     overflow hatch keeps its warn stripes), .stat-bar-fill (app-plugins;
-     [data-tone] tiers keep theirs)
+     fill (uploads-manager), .perf-bar (utilities; the overflow hatch keeps
+     its warn stripes), .stat-bar-fill (app-plugins; [data-tone] tiers keep
+     theirs)
    • yellow — highlight surfaces: .composer-bash-badge, focused panel slots
    • orange — on-state controls: .settings-switch.on + checkbox :checked +
      .question-inline-reopen (group 5 above), radio :checked fills
@@ -246,9 +245,7 @@
 [data-skin="brutalist"] .stat-bar-fill {
   background: var(--bt-yellow);
 }
-[data-skin="brutalist"] .usage-meter-fill:not(.usage-meter-fill-ok):not(.usage-meter-fill-warn):not(.usage-meter-fill-danger) {
-  background: var(--bt-yellow);
-}
+
 /* The perf overflow bar is an overflow MARKER (warn hatch), not a plain
    fill — its base rule shares this specificity and would otherwise be
    clobbered by the yellow above (brutalist.css sorts last). Re-assert it. */

@@ -27,6 +27,7 @@ import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { config as serverConfig } from './config.js'
 import { callAnthropicMessages, type AuxLlmTarget } from './anthropic-api.js'
 import type { SessionRecap, SessionRecapStats } from '../shared/session-info.js'
+import type { UsageAuxReading } from '../shared/usage.js'
 import { stripHandles } from '../shared/attachment-handle.js'
 import { HttpError } from './errors.js'
 
@@ -54,6 +55,9 @@ export interface RecapManagerDeps {
    *  fan out a session-update on the global channel so the sidebar
    *  recap-status indicator (if any) stays current. */
   broadcastRecap: (sessionId: string, recap: SessionRecap | undefined) => void
+  /** Optional auxiliary-usage sink: one reading per recap LLM call. The
+   *  SessionManager forwards it to its AuxUsageTracker under 'recap'. */
+  recordUsage?: (sessionId: string, usage: UsageAuxReading, model: string) => void
 }
 
 // ── Language detection ─────────────────────────────────────────────
@@ -287,7 +291,12 @@ ${formatRule}
 ${languageRule}`
 }
 
-async function callAnthropic(transcript: string, language: string | null, target?: AuxLlmTarget): Promise<string> {
+async function callAnthropic(
+  transcript: string,
+  language: string | null,
+  target?: AuxLlmTarget,
+  onUsage?: (usage: UsageAuxReading, model: string) => void,
+): Promise<string> {
   // The model arrives fully resolved (profile override → session model)
   // together with the credentials of the SESSION's own profile — see
   // SessionManager.auxTargetFor.
@@ -306,6 +315,7 @@ async function callAnthropic(transcript: string, language: string | null, target
     maxTokens: 2048,
     temperature: 0,
     caller: 'recap',
+    onUsage,
   })
   return text.replace(/<\/?React\.Fragment\s*>|<>|<\/>/g, '').replace(/\s{2,}/g, ' ').trim()
 }
@@ -488,7 +498,9 @@ export class RecapManager {
 
     try {
       const transcript = buildTranscript(lines, language)
-      const summary = await callAnthropic(transcript, language, target)
+      const summary = await callAnthropic(transcript, language, target, (usage, model) => {
+        this.deps.recordUsage?.(sessionId, usage, model)
+      })
       const ready: SessionRecap = {
         status: 'ready',
         summary,

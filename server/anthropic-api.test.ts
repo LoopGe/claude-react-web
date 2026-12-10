@@ -143,6 +143,109 @@ describe('callAnthropicMessages', () => {
     expect(request.model).toBe('effective-model')
   })
 
+  it('reports the JSON response usage to the auxiliary sink', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          content: [{ type: 'text', text: 'ok' }],
+          usage: {
+            input_tokens: 120,
+            output_tokens: 30,
+            cache_read_input_tokens: 4000,
+            cache_creation_input_tokens: 500,
+          },
+        }),
+      ),
+    )
+    const seen: Array<{ usage: unknown; model: string }> = []
+    await callAnthropicMessages({
+      model: 'test-model',
+      system: 'sys',
+      userContent: 'hi',
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'recap',
+      onUsage: (usage, model) => seen.push({ usage, model }),
+    })
+    expect(seen).toEqual([{
+      usage: {
+        inputTokens: 120,
+        outputTokens: 30,
+        cacheReadInputTokens: 4000,
+        cacheCreationInputTokens: 500,
+      },
+      model: 'test-model',
+    }])
+  })
+
+  it('merges streaming message_start input/cache with message_delta output', async () => {
+    const encoder = new TextEncoder()
+    const events = [
+      'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":80,"cache_read_input_tokens":9000}}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":12}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ]
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const event of events) controller.enqueue(encoder.encode(event))
+        controller.close()
+      },
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, body }) as unknown as Response))
+    const seen: unknown[] = []
+    await callAnthropicMessages({
+      model: 'effective-model',
+      system: 'sys',
+      userContent: [{ type: 'text', text: 'compact' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } }],
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'compact-summary',
+      onUsage: (usage) => seen.push(usage),
+    })
+    expect(seen).toEqual([{
+      inputTokens: 80,
+      outputTokens: 12,
+      cacheReadInputTokens: 9000,
+    }])
+  })
+
+  it('reports usage already witnessed when a stream later times out', async () => {
+    vi.useFakeTimers()
+    try {
+      const encoder = new TextEncoder()
+      let controller!: ReadableStreamDefaultController<Uint8Array>
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          controller = c
+          c.enqueue(encoder.encode(
+            'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":77}}}\n\n',
+          ))
+        },
+      })
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, body }) as unknown as Response))
+      const seen: unknown[] = []
+      const pending = callAnthropicMessages({
+        model: 'effective-model',
+        system: 'sys',
+        userContent: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } }],
+        maxTokens: 100,
+        temperature: 0,
+        caller: 'compact-summary',
+        onUsage: (usage) => seen.push(usage),
+      })
+      const rejection = expect(pending).rejects.toThrow(/60 seconds/i)
+      await vi.advanceTimersByTimeAsync(60_000)
+      await rejection
+      expect(seen).toEqual([{ inputTokens: 77 }])
+      // Keep the controller referenced so the stream is not GC'd mid-test.
+      expect(controller).toBeDefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps the existing non-streaming request shape for text-only auxiliary calls', async () => {
     const fetchMock = vi.fn(async (_input: unknown, _init?: RequestInit) => jsonResponse({ content: [{ type: 'text', text: 'plain' }] }))
     vi.stubGlobal('fetch', fetchMock)

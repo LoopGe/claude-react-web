@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { NativeProvider, TASK_MANAGEMENT_GUIDANCE } from './native-provider.js'
+import { AuxUsageTracker } from '../../aux-usage.js'
 import { makeNativePorts as makeHostPorts } from '../native-host-adapters.js'
 import { createAutoMemoryPort, claudeProjectSlug } from '../native-host-auto-memory.js'
 import type { NativeHostPortsDeps } from '../native-host-adapters.js'
@@ -4773,8 +4774,6 @@ describe('NativeSession', () => {
           'claude-sonnet-4-5': { inputTokens: 7, outputTokens: 3 },
         },
       },
-      rate_limits_available: false,
-      cost_available: false,
     })
     await resumed.destroy()
   })
@@ -4800,8 +4799,6 @@ describe('NativeSession', () => {
           'claude-sonnet-4-5': { inputTokens: 47, outputTokens: 12 },
         },
       },
-      rate_limits_available: false,
-      cost_available: false,
     })
     // Sidechain frames never reach the main model history.
     const history = JSON.stringify((coreOf(resumed) as unknown as { history: unknown[] }).history)
@@ -5776,8 +5773,6 @@ describe('NativeSession', () => {
           'claude-sonnet-4-5': { inputTokens: 20, outputTokens: 10 },
         },
       },
-      rate_limits_available: false,
-      cost_available: false,
     })
     await session.destroy()
 
@@ -5885,8 +5880,6 @@ describe('NativeSession', () => {
           'claude-sonnet-4-5': { inputTokens: 10, outputTokens: 5 },
         },
       },
-      rate_limits_available: false,
-      cost_available: false,
     })
     await forked.destroy()
 
@@ -6395,8 +6388,6 @@ describe('NativeSession', () => {
           'claude-sonnet-4-5': { inputTokens: 10, outputTokens: 5 },
         },
       },
-      rate_limits_available: false,
-      cost_available: false,
     })
     const history = JSON.stringify((coreOf(resumed) as unknown as { history: unknown[] }).history)
     expect(history).toContain('SUMMARY')
@@ -7091,6 +7082,40 @@ describe('NativeSession', () => {
         expect(tail[1].content[0].text).toBe(SUGGESTION_PROMPT)
         // The appended tail carries no cache breakpoint (skipCacheWrite).
         expect(JSON.stringify(tail)).not.toContain('cache_control')
+      } finally {
+        await session.destroy()
+      }
+    })
+
+    it('records the fork usage into the host auxiliary tracker', async () => {
+      const dir = await tempDir('native-sug-usage-')
+      const aux = new AuxUsageTracker()
+      const provider = new NativeProvider({
+        stateDir: dir,
+        ports: makeNativePorts({ stateDir: dir, auxUsage: aux }),
+      })
+      ;(provider as unknown as { _testStream: unknown })._testStream =
+        suggestionSeam(warmMain(), [textTurn('跑测试')], [])
+      const session = provider.createSession({ id: 'sug-usage', cwd: dir })
+      const frames = collectFrames(session)
+      try {
+        session.enqueueUserMessage(userMsg('第一条') as never)
+        await vi.waitFor(() => expect(resultFrames(frames)).toHaveLength(1))
+        session.enqueueUserMessage(userMsg('第二条') as never)
+        await vi.waitFor(() => expect(resultFrames(frames)).toHaveLength(2))
+        await vi.waitFor(() => expect(suggestionFrames(frames)).toHaveLength(1))
+        await settled(session)
+        const entry = aux.snapshot('sug-usage').promptSuggestion
+        expect(entry).toMatchObject({ calls: 1, inputTokens: 10, outputTokens: 5 })
+        expect(entry?.models).toHaveLength(1)
+        // The main conversation's own totals stay independent of the fork.
+        await expect(session.getUsage?.()).resolves.toEqual({
+          session: {
+            model_usage: {
+              'claude-sonnet-4-5': expect.objectContaining({ inputTokens: 220, outputTokens: 12 }),
+            },
+          },
+        })
       } finally {
         await session.destroy()
       }
@@ -7888,7 +7913,7 @@ describe('NativeSession', () => {
     })
   })
 
-  describe('title generation and account info', () => {
+  describe('title generation', () => {
     const profile = (recapModel: string) => ({
       id: 'p1',
       name: 'Profile 1',
@@ -7901,11 +7926,15 @@ describe('NativeSession', () => {
     /** A stub auxLlm port recording every request and answering with a canned
      *  title — the wire body is the host adapter's concern. Injected over the
      *  real ports so the session's call site is observed at the boundary. */
-    const stubAuxLlm = (text = 'First title') => {
+    const stubAuxLlm = (
+      text = 'First title',
+      usage?: { inputTokens: number; outputTokens: number },
+    ) => {
       const requests: Array<Parameters<NativeAuxLlmPort['call']>[0]> = []
       const port: NativeAuxLlmPort = {
         call: async (req) => {
           requests.push(req)
+          if (usage) req.onUsage?.(usage, req.model)
           return text
         },
       }
@@ -7944,6 +7973,33 @@ describe('NativeSession', () => {
           userContent: '<request>\ndescribe the session\n</request>',
           caller: 'session-title',
           target: { baseUrl: 'https://api.example.test', authToken: 'tok' },
+        })
+      } finally {
+        await session.destroy()
+      }
+    })
+
+    it('records title usage into the host auxiliary tracker', async () => {
+      const dir = await tempDir('native-title-usage-')
+      const aux = new AuxUsageTracker()
+      const { port: auxLlm } = stubAuxLlm('Title', { inputTokens: 30, outputTokens: 4 })
+      const provider = new NativeProvider({
+        stateDir: dir,
+        ports: { ...makeNativePorts({ stateDir: dir, auxUsage: aux }), auxLlm },
+      })
+      const session = provider.createSession({
+        id: 'title-usage',
+        cwd: dir,
+        model: 'session-model',
+        profile: profile('recap-model'),
+      })
+      try {
+        await session.generateTitle?.('describe the session')
+        expect(aux.snapshot('title-usage').sessionTitle).toMatchObject({
+          calls: 1,
+          inputTokens: 30,
+          outputTokens: 4,
+          models: ['recap-model'],
         })
       } finally {
         await session.destroy()
@@ -8225,22 +8281,6 @@ describe('NativeSession', () => {
         const titles = snap.neutralEvents!.filter((e) => e.type === 'session/title')
         expect(titles).toHaveLength(2)
         expect(titles.at(-1)).toMatchObject({ data: { title: 'Manual later' } })
-      } finally {
-        await session.destroy()
-      }
-    })
-
-    it('accountInfo resolves undefined and the capability is false (no displayable account)', async () => {
-      const dir = await tempDir('native-account-')
-      const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
-      // API-key auth has no subscription account: the handle method exists
-      // and resolves undefined, but the capability is false so the manager's
-      // account route 501s and the UI locks the section instead of rendering
-      // empty rows.
-      expect(provider.capabilities.supportsAccountInfo).toBe(false)
-      const session = provider.createSession({ id: 'account-1', cwd: dir })
-      try {
-        await expect(session.accountInfo?.()).resolves.toBeUndefined()
       } finally {
         await session.destroy()
       }

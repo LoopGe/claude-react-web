@@ -24,7 +24,9 @@ import type {
 } from '../../../shared/session-contributions/types.js'
 import type { HistoryPage, RawLine } from '../../../shared/transcript-format.js'
 import type { MemoryStoreSnapshot } from '../../../shared/memory-store.js'
+import type { UsageAuxCaller, UsageAuxReading } from '../../../shared/usage.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
+import type { TokenUsage } from './vocabulary/types.js'
 
 /** Getter-backed LIVE view of the host config plus resolved-profile methods.
  *  Getters read the CURRENT config binding, so runtime reload and call-time
@@ -82,7 +84,25 @@ export interface NativeAuxLlmPort {
     messages?: Array<{ role: string; content: string | unknown[] }>
     caller?: string
     target: { model?: string; baseUrl: string; authToken: string }
+    /** Observes the response's usage bucket for auxiliary accounting. */
+    onUsage?: (usage: UsageAuxReading, model: string) => void
   }): Promise<string>
+}
+
+/** Host-owned auxiliary-call usage accounting. The core records calls that
+ *  are NOT the main turn (title, memory recall, web fetch, prompt suggestion,
+ *  hooks, dream); the host aggregates per session and serves them from the
+ *  /usage route. Optional: fixtures without a host tracker record nothing. */
+export interface NativeAuxUsagePort {
+  record(input: {
+    sessionId: string
+    caller: UsageAuxCaller
+    usage: TokenUsage
+    model: string
+    /** Model requests folded into this record (default 1). Multi-round
+     *  runners pass their round count. */
+    calls?: number
+  }): void
 }
 
 /** MCP client transport construction + auth-failure classification. OAuth
@@ -275,6 +295,8 @@ export interface NativeHostPorts {
   /** Absent = no settings-file bridge (the session builds no settings source). */
   settingsHooks?: NativeSettingsHooksPort
   auxLlm: NativeAuxLlmPort
+  /** Absent = the host keeps no auxiliary usage (unit fixtures). */
+  auxUsage?: NativeAuxUsagePort
   mcpTransport: NativeMcpTransportPort
   attachment: NativeAttachmentPort
   /** Absent only on hosts without a content-addressed store; a session that

@@ -807,3 +807,39 @@ describe('recap', () => {
     })
   })
 })
+
+describe('RecapManager auxiliary usage', () => {
+  it('reports one reading per recap call with the resolved model', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          content: [{ type: 'text', text: 'summary' }],
+          usage: { input_tokens: 900, output_tokens: 120, cache_read_input_tokens: 3000 },
+        }),
+      }),
+    )
+    const readings: Array<{ sessionId: string; usage: unknown; model: string }> = []
+    const mgr = new RecapManager({
+      getPhase: () => 'idle',
+      getHistory: () => [userMsg('a', 'u1'), assistantMsg('b', 'a1')],
+      getTarget: () => ({
+        model: 'recap-model',
+        baseUrl: 'https://api.anthropic.com',
+        authToken: 'tok',
+      }),
+      setRecap: () => {},
+      broadcastRecap: () => {},
+      recordUsage: (sessionId, usage, model) => readings.push({ sessionId, usage, model }),
+    })
+
+    await mgr.requestGenerate('s1')
+
+    expect(readings).toEqual([{
+      sessionId: 's1',
+      usage: { inputTokens: 900, outputTokens: 120, cacheReadInputTokens: 3000 },
+      model: 'recap-model',
+    }])
+  })
+})

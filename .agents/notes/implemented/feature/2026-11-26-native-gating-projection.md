@@ -110,6 +110,13 @@ capability gate) instead of returning `{account: null}`; the client's account
 fetch is supplementary and tolerates the failure, and the UsagePanel shows
 the locked note.
 
+**Superseded (2026-12-10):** the account surface was removed outright with
+the native-only usage page — `supportsAccountInfo`, `accountInfo()`, the
+`/sessions/:id/account` route and `SessionInfo.accountInfoSupported` no longer
+exist. See
+[native-only usage page + auxiliary-call accounting](2026-12-10-native-usage-aux-accounting.md).
+The paragraphs below record why the flag was false while it existed.
+
 This supersedes the account paragraph ("`accountInfo` 诚实为空") of the
 [native session persistence design](../../../../docs/superpowers/specs/2026-11-09-native-session-persistence-design.md),
 which encodes `supportsAccountInfo: true` → `{account: null}`. That record's

@@ -966,7 +966,7 @@ describe('SettingsPanel plugins tab — per-session enabled state', () => {
 describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () => {
   // The projected native frame: plugins supported (the T6 capability flip) and
   // hooks supported (the engine runs the session-scoped config plus plugin
-  // sources); memory/account explicit false. The gate convention is
+  // sources); memory explicit false. The gate convention is
   // `!== false`, so a legacy frame (booleans undefined) stays claude-compatible
   // — pinned in its own tests below.
   const nativeSession = {
@@ -977,7 +977,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     pluginsSupported: true,
     hooksSupported: true,
     memorySupported: false,
-    accountInfoSupported: false,
   } as unknown as SessionInfo
   const claudeSession = {
     id: 's1',
@@ -987,7 +986,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     pluginsSupported: true,
     hooksSupported: true,
     memorySupported: true,
-    accountInfoSupported: true,
   } as unknown as SessionInfo
 
   const leaves = (container: HTMLElement) =>
@@ -1008,7 +1006,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
       if (url.endsWith('/tools')) return Promise.resolve({ tools: [] })
       if (url.endsWith('/hooks')) return Promise.resolve({ hooks: {}, runs: [] })
       if (url.endsWith('/usage')) return Promise.resolve({ usage: null })
-      if (url.endsWith('/account')) return Promise.resolve({ account: null })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       if (url === '/profiles') return Promise.resolve({ profiles: [] })
       if (url === '/config') return Promise.resolve({ models: [] })
@@ -1146,20 +1143,14 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     expect(findGroup(container, 'Memory')!.querySelector('.locked-feature-notice')).not.toBeNull()
   })
 
-  // ── Account section (Usage tab) ──
+  // ── Usage tab is native-only: no account / plan surfaces ──
 
-  it('native usage tab shows the account locked note', async () => {
+  it('usage tab renders no account or plan-rate-limit sections', async () => {
     const { container } = renderPanel({ session: nativeSession, tab: 'usage' })
     await waitFor(() => expect(container.textContent).toContain('Session usage'))
-    const account = container.querySelector('.usage-account')!
-    expect(account, 'Account section').toBeDefined()
-    expect(account.querySelector('.locked-feature-notice')?.textContent).toContain('not supported by the native provider')
-  })
-
-  it('claude usage tab shows no locked note', async () => {
-    const { container } = renderPanel({ session: claudeSession, tab: 'usage' })
-    await waitFor(() => expect(container.textContent).toContain('Session usage'))
-    expect(notice(container)).toBeNull()
+    expect(container.querySelector('.usage-account')).toBeNull()
+    expect(container.querySelector('.locked-feature-notice')).toBeNull()
+    expect(container.textContent).not.toContain('Plan rate limits')
   })
 })
 

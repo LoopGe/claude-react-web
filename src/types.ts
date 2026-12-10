@@ -225,23 +225,16 @@ export type { UserDialogRequestUi, UserDialogDecision }
 // TasksPanel and the session-store mirror; browser-safe (no SDK dependency).
 export type { TaskRecordUi } from '../shared/tasks.js'
 
-// Structured /usage data (session cost/token totals + claude.ai plan
-// rate-limit windows) — loose shapes shared with the server. EXPERIMENTAL
-// SDK API; every field optional, render defensively.
-import type { UsageModelEntry } from '../shared/usage'
+// Structured /usage data — the provider's main-conversation per-model totals
+// plus the server's auxiliary-call aggregate. Browser-safe shared shapes.
 export type {
   SessionUsageData,
   UsageSessionTotals,
   UsageModelEntry,
-  UsageRateLimitWindow,
-  UsageRateLimits,
-  UsageExtraUsage,
-  UsageWindowKey,
+  UsageAuxCaller,
+  UsageAuxEntry,
+  UsageAuxReading,
 } from '../shared/usage'
-
-// Authenticated-account info (SDK accountInfo control request) — the
-// server narrows the raw response, so the client shape is clean already.
-export type { AccountInfoData } from '../shared/account-info'
 
 // File-snapshot rewind (shadow-repo sidecar) — narrowed server-side.
 export type { RewindFilesResult } from '../shared/rewind'
@@ -436,10 +429,13 @@ export interface StructuredUsageReport {
     total_duration_ms?: number
     total_lines_added?: number
     total_lines_removed?: number
-    // Single source: shared/usage.ts's defensive mirror of the SDK's
-    // ModelUsage — re-declaring the entry inline here drifted the moment a
-    // field landed in one copy and not the other.
-    model_usage?: Record<string, UsageModelEntry>
+    /** The SDK's CLI report shape (adopted/legacy transcripts can carry it).
+     *  Distinct from the native provider's live UsageModelEntry: this card
+     *  renders only the CLI-side thinking/cost extras. */
+    model_usage?: Record<string, {
+      thinkingTokens?: number
+      costUSD?: number
+    }>
   }
   rate_limits?: {
     limits?:

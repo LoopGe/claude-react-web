@@ -11,6 +11,7 @@
 // it reads like the user restating where they are — not like a status report.
 
 import type { SDKMessage } from '../shared/sdk-shapes/index.js'
+import type { UsageAuxReading } from '../shared/usage.js'
 import { callAnthropicMessages, type AuxLlmTarget } from './anthropic-api.js'
 import { extractHistory, buildTranscript } from './recap.js'
 
@@ -49,6 +50,8 @@ export interface CompactSummaryOptions {
    *  exit-0 stdout via mergeCompactInstructions (hook stdout appends after the
    *  user text). Absent when neither side contributed instructions. */
   customInstructions?: string
+  /** Optional auxiliary-usage sink (one reading per summarizer call). */
+  onUsage?: (usage: UsageAuxReading, model: string) => void
 }
 
 /** Summarise a session's message history into a compact continuation seed.
@@ -103,6 +106,7 @@ export async function summarizeForCompact(
     temperature: 0,
     caller: 'compact-summary',
     signal: options?.signal,
+    onUsage: options?.onUsage,
   })
   // Compact summaries are plain prose; collapse the same whitespace-trim
   // recap uses (no code fences / JSX fragments to strip here).

@@ -1384,19 +1384,11 @@ export function buildSessionRouter(
   })
 
 
-  // Session usage — cost/token totals + claude.ai plan rate-limit windows
-  // (the structured data behind the CLI's /usage command).
+  // Session usage — main-conversation per-model totals + auxiliary aggregate
+  // (live-session control read).
   app.get('/sessions/:id/usage', async (c) => {
     const usage = await sm.usage(c.req.param('id'))
     return c.json({ usage })
-  })
-
-  // Authenticated-account info (email / organization / subscription type /
-  // auth backend) via the SDK's accountInfo control request. Live sessions
-  // only; `{ account: null }` when the SDK reports nothing.
-  app.get('/sessions/:id/account', async (c) => {
-    const account = await sm.accountInfo(c.req.param('id'))
-    return c.json({ account: account ?? null })
   })
 
   // Restore files to their state at a user message via the shadow-repo

@@ -1,106 +1,81 @@
 /**
- * Loose, browser-safe shapes for the SDK's structured /usage data
- * (`Query.usage_EXPERIMENTAL_...()` — the data behind the CLI `/usage`
- * command). The SDK response type is EXPERIMENTAL and will be renamed /
- * reshaped when stabilized, so every field here is optional and all client
- * rendering must be defensive (`typeof` checks, ignore unknown fields).
+ * Wire shapes for one session's usage read (`GET /sessions/:id/usage`).
+ *
+ * The native provider reports the MAIN conversation's per-model token totals
+ * (one assistant frame per API round); every other LLM round-trip the app
+ * makes for the session — recap, prompt suggestions, titles, hooks, compact
+ * summaries, … — is accounted separately as an "auxiliary call" so the two
+ * never double-count the same cache reads. There is no pricing table: cost is
+ * not part of this shape, only tokens and request counts.
  */
 
-/** One claude.ai plan rate-limit window. */
-export interface UsageRateLimitWindow {
-  /** 0–100, or null when the backend can't compute it yet. */
-  utilization?: number | null
-  /** ISO timestamp, or null when unknown. */
-  resets_at?: string | null
+/** Every auxiliary (non-main-conversation) LLM caller the app can attribute
+ *  usage to. The client renders in `USAGE_AUX_CALLER_KEYS` order. */
+export type UsageAuxCaller =
+  | 'recap'
+  | 'promptSuggestion'
+  | 'sessionTitle'
+  | 'memoryRecall'
+  | 'webFetch'
+  | 'promptHook'
+  | 'agentHook'
+  | 'dream'
+  | 'compactSummary'
+  | 'commitMessage'
+  | 'autoClassifier'
+  | 'pluginAi'
+
+/** Fixed display order for the auxiliary table. Only callers with a
+ *  recorded call render, so this is an order, not a completeness claim. */
+export const USAGE_AUX_CALLER_KEYS: readonly UsageAuxCaller[] = [
+  'recap',
+  'promptSuggestion',
+  'sessionTitle',
+  'memoryRecall',
+  'webFetch',
+  'promptHook',
+  'agentHook',
+  'dream',
+  'compactSummary',
+  'commitMessage',
+  'autoClassifier',
+  'pluginAi',
+]
+
+/** One observed usage reading from an auxiliary API call. Cache fields are
+ *  absent when the route/response omitted them (absence is unknown, never a
+ *  measured zero). */
+export interface UsageAuxReading {
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadInputTokens?: number
+  cacheCreationInputTokens?: number
 }
 
-/** `rate_limits.extra_usage` — purchased extra-usage credits. */
-export interface UsageExtraUsage {
-  is_enabled?: boolean
-  monthly_limit?: number
-  used_credits?: number
-  utilization?: number | null
-  currency?: string
+/** Aggregated auxiliary usage for one caller within one session. */
+export interface UsageAuxEntry extends UsageAuxReading {
+  /** Model requests attributed to this caller (agent hooks / dream count
+   *  their rounds). */
+  calls: number
+  /** Distinct models this caller used, in first-seen order. */
+  models?: string[]
 }
 
-export interface UsageRateLimits {
-  five_hour?: UsageRateLimitWindow | null
-  seven_day?: UsageRateLimitWindow | null
-  seven_day_oauth_apps?: UsageRateLimitWindow | null
-  seven_day_opus?: UsageRateLimitWindow | null
-  seven_day_sonnet?: UsageRateLimitWindow | null
-  extra_usage?: UsageExtraUsage | null
-}
-
-/** Per-model token/cost breakdown for the session. */
+/** Per-model token breakdown for the MAIN conversation. */
 export interface UsageModelEntry {
   inputTokens?: number
   outputTokens?: number
-  /** Thinking tokens (SDK 0.3.257), a subset of outputTokens. Absent for turns
-   *  run on CLIs that predate the field. */
-  thinkingTokens?: number
   cacheReadInputTokens?: number
   cacheCreationInputTokens?: number
-  /** Cache writes with a 5-minute lifetime (SDK 0.3.311) — already counted
-   *  inside cacheCreationInputTokens; the two sub-fields can sum to less
-   *  than the total because a write with unreported lifetime adds to
-   *  neither. Absent on CLIs that predate the field. */
-  cacheCreationEphemeral5mInputTokens?: number
-  /** Cache writes with a 1-hour lifetime — same counting rules as the
-   *  5-minute field. */
-  cacheCreationEphemeral1hInputTokens?: number
-  webSearchRequests?: number
-  costUSD?: number
-  contextWindow?: number
-  maxOutputTokens?: number
 }
 
 export interface UsageSessionTotals {
-  total_cost_usd?: number
-  total_api_duration_ms?: number
-  total_duration_ms?: number
-  total_lines_added?: number
-  total_lines_removed?: number
   model_usage?: Record<string, UsageModelEntry>
 }
 
 export interface SessionUsageData {
   session?: UsageSessionTotals
-  subscription_type?: 'pro' | 'max' | 'team' | 'enterprise' | null
-  rate_limits_available?: boolean
-  rate_limits?: UsageRateLimits | null
-  /** False when the provider reports tokens but no cost (e.g. the native
-   *  provider has no pricing table). The panel renders `—` instead of a
-   *  misleading `$0.0000`. Undefined keeps the legacy CLI behavior. */
-  cost_available?: boolean
-  behaviors?: Record<string, unknown>
-}
-
-/** Ordered window keys actually rendered in the UsagePanel. */
-export const USAGE_WINDOW_KEYS = [
-  'five_hour',
-  'seven_day',
-  'seven_day_opus',
-  'seven_day_sonnet',
-  'seven_day_oauth_apps',
-] as const
-
-export type UsageWindowKey = (typeof USAGE_WINDOW_KEYS)[number]
-
-/** Display keys for the plan rate-limit windows (keyed by SDK field name).
- *  `shared/` keeps no dependency on the dictionary tables; the UsagePanel
- *  resolves these through `useT('settingsPanel')`. */
-export type UsageWindowLabelKey =
-  | 'panel.usage.window.fiveHour'
-  | 'panel.usage.window.sevenDay'
-  | 'panel.usage.window.oauthApps'
-  | 'panel.usage.window.opus'
-  | 'panel.usage.window.sonnet'
-
-export const USAGE_WINDOW_LABEL_KEYS: Record<UsageWindowKey, UsageWindowLabelKey> = {
-  five_hour: 'panel.usage.window.fiveHour',
-  seven_day: 'panel.usage.window.sevenDay',
-  seven_day_oauth_apps: 'panel.usage.window.oauthApps',
-  seven_day_opus: 'panel.usage.window.opus',
-  seven_day_sonnet: 'panel.usage.window.sonnet',
+  /** Auxiliary callers with at least one recorded request. Absent when the
+   *  session has not made any auxiliary call yet. */
+  auxiliary?: Partial<Record<UsageAuxCaller, UsageAuxEntry>>
 }

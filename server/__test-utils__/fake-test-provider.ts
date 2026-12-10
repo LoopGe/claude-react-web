@@ -80,7 +80,6 @@ export interface MockQueryHandle {
   setMcpServers: ReturnType<typeof vi.fn>
   setMcpPermissionModeOverride: ReturnType<typeof vi.fn>
   getContextUsage: ReturnType<typeof vi.fn>
-  accountInfo: ReturnType<typeof vi.fn>
   generateSessionTitle: ReturnType<typeof vi.fn>
   readFile: ReturnType<typeof vi.fn>
   seedReadState: ReturnType<typeof vi.fn>
@@ -152,7 +151,6 @@ export function createMockQuery(prompt: AsyncIterable<unknown>, options: Record<
     setMcpServers: vi.fn(async (servers: Record<string, unknown>) => ({ added: Object.keys(servers), removed: [], errors: {} })),
     setMcpPermissionModeOverride: vi.fn(async () => ({})),
     getContextUsage: vi.fn(async () => ({})),
-    accountInfo: vi.fn(async () => ({})),
     generateSessionTitle: vi.fn(async (_desc: string, _opts?: { persist?: boolean }) => 'Mock auto title'),
     readFile: vi.fn(async () => ({ available: false })),
     seedReadState: vi.fn(async () => {}),
@@ -251,7 +249,6 @@ export class FakeTestHandle implements ProviderSessionHandle {
   reloadPlugins(): Promise<unknown> { return this.q.reloadPlugins() }
   reloadSkills(): Promise<unknown> { return this.q.reloadSkills() }
   getContextUsage(opts?: { detail?: 'summary' | 'full' }): Promise<unknown> { return this.q.getContextUsage(opts) }
-  accountInfo(): Promise<unknown> { return this.q.accountInfo() }
   generateTitle(description: string): Promise<unknown> { return this.q.generateSessionTitle(description, { persist: true }) }
   readFile(path: string, options?: { maxBytes?: number; encoding?: 'utf-8' | 'base64' }): Promise<unknown> { return this.q.readFile(path, options) }
   seedReadState(path: string, mtime: number): Promise<void> { return this.q.seedReadState(path, mtime) }
@@ -275,7 +272,6 @@ const CAPABILITIES: ProviderCapabilities = {
   supportsAgents: true,
   supportsContextUsage: true,
   supportsUsage: true,
-  supportsAccountInfo: true,
   supportsSessionTitle: true,
   supportsTaskControl: true,
   supportsStructuredOutput: true,

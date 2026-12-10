@@ -3,6 +3,7 @@ import type { AgentDefinitionStore } from '../agent-definition-store.js'
 import { createMcpOAuthProvider, type McpConfigStore } from '../mcp-config.js'
 import type { TaskOutputStore } from '../task-output-store.js'
 import type { UploadStore } from '../upload-store.js'
+import type { AuxUsageTracker } from '../aux-usage.js'
 import { NativeProvider } from './native/native-provider.js'
 import { createNativeHostPorts } from './native-host-adapters.js'
 import { ProviderRegistry } from './registry.js'
@@ -21,6 +22,9 @@ export interface DefaultProvidersOptions {
    *  and retention state are shared with SessionManager's read/delete paths.
    *  Omitted (fixtures) = no spool, Phase 1 behaviour. */
   taskOutputStore?: TaskOutputStore
+  /** Host auxiliary-usage tracker (per SessionManager). Omitted = the native
+   *  core records no auxiliary usage. */
+  auxUsage?: AuxUsageTracker
 }
 
 export function createDefaultProviders(opts: DefaultProvidersOptions = {}): ProviderRegistry {
@@ -51,7 +55,13 @@ export function createDefaultProviders(opts: DefaultProvidersOptions = {}): Prov
     agentStore: opts.agentStore,
     uploadStore: opts.uploadStore,
     taskOutputStore: opts.taskOutputStore,
-    ports: createNativeHostPorts({ stateDir: opts.stateDir, uploadStore: opts.uploadStore, authFor, mpStore: opts.mpStore }),
+    ports: createNativeHostPorts({
+      stateDir: opts.stateDir,
+      uploadStore: opts.uploadStore,
+      authFor,
+      mpStore: opts.mpStore,
+      auxUsage: opts.auxUsage,
+    }),
   }))
   return registry
 }
