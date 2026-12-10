@@ -13953,6 +13953,22 @@ describe('SessionManager', () => {
       await expect(sm.readTaskOutput('unknown-session', 't1')).rejects.toMatchObject({ status: 404 })
     })
 
+    it('names why a task-output subscription is refused', async () => {
+      const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
+      const live = (sm as unknown as {
+        sessions: Map<string, { handle: Record<string, unknown> }>
+      }).sessions.get(info.id)!
+      // Handle without the byte lane (a provider that cannot stream).
+      expect(sm.subscribeTaskOutput(info.id, 't1')).toEqual({ kind: 'unavailable', reason: 'unsupported' })
+      // Lane present, but the in-memory run record is gone (a restart).
+      live.handle.subscribeTaskOutput = () => null
+      expect(sm.subscribeTaskOutput(info.id, 't1')).toEqual({ kind: 'unavailable', reason: 'task-not-live' })
+      // A dormant session is a distinct cause, and an unknown id stays a 404.
+      await sm.sleep(info.id)
+      expect(sm.subscribeTaskOutput(info.id, 't1')).toEqual({ kind: 'unavailable', reason: 'session-dormant' })
+      expect(() => sm.subscribeTaskOutput('unknown-session', 't1')).toThrow('session unknown-session not found')
+    })
+
     it('answers available:false for a run that never spooled', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const live = (sm as unknown as {

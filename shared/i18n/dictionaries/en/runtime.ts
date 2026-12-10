@@ -221,7 +221,6 @@ export const en = {
 
   'task.resultUnavailable': 'No result is available for this task.',
   'task.resultChanged': 'Result changed; reload the current task.',
-  'task.outputUnavailable': 'task output unavailable',
   'task.loadEarlierFailed': 'could not load earlier output',
 
   'skill.loadFailed': 'Failed to load skills',

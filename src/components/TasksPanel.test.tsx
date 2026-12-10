@@ -52,6 +52,10 @@ const tailState = (over: Record<string, unknown> = {}) => ({
   loadingEarlier: false,
   exhausted: false,
   error: null,
+  channelDown: false,
+  channelReason: null,
+  source: 'live' as const,
+  resultText: null,
   ...over,
 })
 vi.mock('../hooks/useTaskOutputStore', async () => {
@@ -378,6 +382,55 @@ describe('TasksPanel output lane', () => {
     fireEvent.click(done.getByRole('button', { name: 'Show output' }))
     expect(done.getByText('No output was captured.')).toBeTruthy()
     done.unmount()
+  })
+
+  it('explains a refused live channel and shows the fallback body', () => {
+    // A run from an earlier server process: the live channel is gone, and the
+    // pane says why instead of leaving "live / waiting for output" on screen.
+    outputRef.current = {
+      state: tailState({ live: false, channelDown: true, channelReason: 'task-not-live', source: 'spool' }),
+      loadEarlier: loadEarlierMock,
+    }
+    const saved = renderTasks([task({ taskId: 't1', status: 'completed', taskType: 'shell' })])
+    fireEvent.click(saved.getByRole('button', { name: 'Show output' }))
+    expect(saved.getByText('hello from the tail')).toBeTruthy()
+    expect(saved.getByText('Live output is unavailable; showing the saved run output.')).toBeTruthy()
+    expect(saved.queryByLabelText('Streaming')).toBeNull()
+    saved.unmount()
+
+    outputRef.current = {
+      state: tailState({
+        chunks: [], live: false, channelDown: true, channelReason: 'task-not-live',
+        source: 'result', resultText: 'command timed out after 120000ms\n200',
+      }),
+      loadEarlier: loadEarlierMock,
+    }
+    const capped = renderTasks([task({ taskId: 't2', status: 'completed', taskType: 'shell' })])
+    fireEvent.click(capped.getByRole('button', { name: 'Show output' }))
+    expect(capped.container.textContent).toContain('command timed out after 120000ms')
+    expect(capped.container.textContent).toContain('200')
+    expect(capped.getByText('Live output is unavailable; showing the task result (may be truncated).')).toBeTruthy()
+    capped.unmount()
+
+    outputRef.current = {
+      state: tailState({ chunks: [], live: false, channelDown: true, channelReason: 'session-dormant', source: 'none' }),
+      loadEarlier: loadEarlierMock,
+    }
+    const gone = renderTasks([task({ taskId: 't3', status: 'completed', taskType: 'shell' })])
+    fireEvent.click(gone.getByRole('button', { name: 'Show output' }))
+    expect(gone.getByText(/The session is asleep — live output is unavailable/)).toBeTruthy()
+    gone.unmount()
+
+    // A spool that exists but holds no visible records is "no output", not
+    // "nothing was found" — the run itself is saved.
+    outputRef.current = {
+      state: tailState({ chunks: [], live: false, channelDown: true, channelReason: 'task-not-live', source: 'spool' }),
+      loadEarlier: loadEarlierMock,
+    }
+    const emptyRuns = renderTasks([task({ taskId: 't4', status: 'completed', taskType: 'shell' })])
+    fireEvent.click(emptyRuns.getByRole('button', { name: 'Show output' }))
+    expect(emptyRuns.getByText('No output was captured.')).toBeTruthy()
+    emptyRuns.unmount()
   })
 
   it('opens a RUNNING subagent transcript when the provider streams live frames', () => {

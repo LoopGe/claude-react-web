@@ -206,7 +206,6 @@ export const zh = {
 
   'task.resultUnavailable': '此任务没有可用结果。',
   'task.resultChanged': '结果已变化；请重新加载当前任务。',
-  'task.outputUnavailable': '任务输出不可用',
   'task.loadEarlierFailed': '无法加载更早的输出',
 
   'skill.loadFailed': '无法加载技能',

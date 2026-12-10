@@ -7,8 +7,8 @@
 //
 // Rendering stays deliberately plain: a monospace pre, an `exit N` chip, a
 // live dot, and notes wherever the view had to stop (pruned head, render cap,
-// write error). Colour comes from theme tokens so the text reads as terminal
-// output without hardcoding a palette.
+// write error, a refused live channel). Colour comes from theme tokens so the
+// text reads as terminal output without hardcoding a palette.
 //
 
 import { renderTaskOutput, useTaskOutputStore } from '../hooks/useTaskOutputStore'
@@ -37,6 +37,15 @@ export function TaskOutputPane({
   // `headAt > 0` is the only truthful "there may be more" signal the pane has:
   // byte 0 means the window already reaches the run's first byte.
   const canLoadEarlier = state.headAt > 0 && !state.exhausted && !state.capReached
+  // A refused live channel states WHY: a dormant session, a provider without
+  // a byte lane, or a run record the restarted process no longer holds.
+  const unavailableText = state.channelDown
+    ? t(state.channelReason === 'session-dormant'
+      ? 'output.unavailableDormant'
+      : state.channelReason === 'unsupported'
+        ? 'output.unavailableUnsupported'
+        : 'output.unavailableRestarted')
+    : null
   return (
     <div className="task-output-pane">
       <div className="task-output-head">
@@ -63,14 +72,26 @@ export function TaskOutputPane({
           )}
         </div>
       </div>
-      {state.chunks.length === 0 ? (
+      {state.resultText !== null ? (
+        <div className="task-output" ref={setOutputOs}>
+          <pre className="task-output-text">{state.resultText}</pre>
+        </div>
+      ) : state.chunks.length === 0 ? (
         <div className="task-output-note">
-          {state.live ? t('output.waiting') : t('output.none')}
+          {state.channelDown && state.source !== 'spool' && unavailableText
+            ? unavailableText
+            : state.live ? t('output.waiting') : t('output.none')}
         </div>
       ) : (
         <div className="task-output" ref={setOutputOs}>
           <pre className="task-output-text">{text}</pre>
         </div>
+      )}
+      {state.channelDown && state.source === 'spool' && state.chunks.length > 0 && (
+        <div className="task-output-note">{t('output.spoolFallback')}</div>
+      )}
+      {state.channelDown && state.source === 'result' && (
+        <div className="task-output-note">{t('output.resultFallback')}</div>
       )}
       {state.truncatedHead && (
         <div className="task-output-note">{t('output.headDropped')}</div>

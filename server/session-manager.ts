@@ -117,6 +117,7 @@ import {
   type FirstPartyToolServerStatus,
   type DebugSessionSummary,
   type DebugSessionDetail,
+  type TaskOutputStreamResult,
   endAllSubscribers,
 } from './session-types.js'
 import type { MpStore } from './mp-store.js'
@@ -216,7 +217,7 @@ import {
 import { SUPPORTED_DIALOG_KINDS } from '../shared/user-dialog.js'
 import { ONE_M_CONTEXT_BETA } from '../shared/context-steps.js'
 import { raceWithFallback, withTimeout } from './with-timeout.js'
-import type { TaskOutputDelta, TaskOutputRead } from '../shared/task-output.js'
+import type { TaskOutputRead } from '../shared/task-output.js'
 import { COMMAND_PREVIEW_CAP, DELETE_LOCK_MAX_WAIT_MS, PERMANENT_DELETE_WAIT_MS } from './constants.js'
 
 // Re-export types so existing importers continue to work.
@@ -5184,16 +5185,22 @@ export class SessionManager {
     return result
   }
 
-  /** Live stdout/stderr tail of one background shell / monitor run. Null for a
-   *  dormant session (a viewer must never resume an SDK subprocess) or a
-   *  provider without a byte lane (claude); unknown session ids throw 404. */
-  subscribeTaskOutput(id: string, taskId: string): { iterable: AsyncIterable<TaskOutputDelta>; unsubscribe: () => void } | null {
+  /** Live stdout/stderr tail of one background shell / monitor run. A refused
+   *  subscribe carries its cause (dormant session, provider without a byte
+   *  lane, or a run record the provider no longer holds — a restart); unknown
+   *  session ids throw 404. */
+  subscribeTaskOutput(id: string, taskId: string): TaskOutputStreamResult {
     if (!this.sessions.has(id)) {
       this.requireKnownSession(id)
-      return null
+      return { kind: 'unavailable', reason: 'session-dormant' }
     }
     const handle = this.sessions.get(id)!.handle
-    return handle.subscribeTaskOutput?.(taskId) ?? null
+    if (typeof handle.subscribeTaskOutput !== 'function') {
+      return { kind: 'unavailable', reason: 'unsupported' }
+    }
+    const sub = handle.subscribeTaskOutput(taskId)
+    if (!sub) return { kind: 'unavailable', reason: 'task-not-live' }
+    return { kind: 'subscribed', iterable: sub.iterable, unsubscribe: sub.unsubscribe }
   }
 
   /** Stop a running background task by id. The SDK emits a

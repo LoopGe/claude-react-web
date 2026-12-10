@@ -24,7 +24,7 @@ import type { CliNotification, WsMessageConsumed, WsMessageSteered, WsMessageQue
 import type { TerminalSnapshot } from '../shared/terminal.js'
 import type { UserDialogDecision, UserDialogRequestUi } from '../shared/user-dialog.js'
 import type { FirstPartyToolStatus } from '../shared/first-party.js'
-import type { TaskOutputDelta } from '../shared/task-output.js'
+import type { TaskOutputDelta, TaskOutputStreamUnavailableReason } from '../shared/task-output.js'
 
 /** CLI subprocess diagnostics for one session (SDK stderr tail + the
  *  optional per-session CLI debug log file). */
@@ -969,6 +969,14 @@ export interface GlobalSubscriber {
   end: () => void
 }
 
+/** Answer to a live task-output subscription. `unavailable` carries the
+ *  machine cause so the frame bridge can echo it and the pane can explain the
+ *  refusal + pick a fallback, instead of every miss reading "unavailable for
+ *  this session". */
+export type TaskOutputStreamResult =
+  | { kind: 'subscribed'; iterable: AsyncIterable<TaskOutputDelta>; unsubscribe: () => void }
+  | { kind: 'unavailable'; reason: TaskOutputStreamUnavailableReason }
+
 /** Subscription surface used by ws.ts / the frame bridge.
  *  Narrower than the full SessionManager — depends only on the fan-out
  *  methods plus the two operations needed to *begin streaming* a session:
@@ -1153,14 +1161,13 @@ export interface SessionBroadcaster {
     unsubscribe: () => void
   } | null
   /** Live stdout/stderr tail of one background shell / monitor run (native
-   *  only). Null for a dormant session — a viewer must never resume an SDK
-   *  subprocess — or for a provider/run without a byte lane; unknown session
-   *  ids throw 404. Synchronous by design: the frame bridge subscribes inside
-   *  the WS frame's own turn. */
-  subscribeTaskOutput(sessionId: string, taskId: string): {
-    iterable: AsyncIterable<TaskOutputDelta>
-    unsubscribe: () => void
-  } | null
+   *  only). `session-dormant` for a known-but-dormant session (a viewer must
+   *  never resume an SDK subprocess), `unsupported` for a provider without a
+   *  byte lane, and `task-not-live` when the provider's in-memory run record
+   *  is gone (a restart, or a run that never had one). Unknown session ids
+   *  throw 404. Synchronous by design: the frame bridge subscribes inside the
+   *  WS frame's own turn. */
+  subscribeTaskOutput(sessionId: string, taskId: string): TaskOutputStreamResult
 }
 
 // Re-export HttpError from its canonical location so existing importers

@@ -493,26 +493,35 @@ export class SessionConnection {
         }
         const key = `${f.sessionId}::${f.taskId}`
         if (this.taskOutputSubs.has(key)) return // duplicate subscribe — already streaming
-        let sub: ReturnType<SessionBroadcaster['subscribeTaskOutput']>
+        let out: ReturnType<SessionBroadcaster['subscribeTaskOutput']>
         try {
-          sub = this.sm.subscribeTaskOutput(f.sessionId, f.taskId)
+          out = this.sm.subscribeTaskOutput(f.sessionId, f.taskId)
         } catch (err) {
           this.sink.send({
             kind: 'error',
             sessionId: f.sessionId,
+            taskId: f.taskId,
             message: `task-output subscribe: ${(err as Error).message}`,
           })
           return
         }
-        if (!sub) {
+        if (out.kind === 'unavailable') {
+          // The cause rides the frame: the pane explains it in the user's
+          // language and falls back to the spool / capped result instead of
+          // showing one session-blaming sentence for every miss.
           this.sink.send({
             kind: 'error',
             sessionId: f.sessionId,
-            message: 'task output streaming unavailable for this session',
+            taskId: f.taskId,
+            reason: out.reason,
+            message: `task output streaming unavailable (${out.reason})`,
           })
           return
         }
-        this.taskOutputSubs.set(key, sub)
+        this.taskOutputSubs.set(key, out)
+        // Bind the narrowed variant: a `let` narrowing does not survive into
+        // the async closure below.
+        const sub = out
         void (async () => {
           try {
             for await (const delta of sub.iterable) {
@@ -520,7 +529,14 @@ export class SessionConnection {
               this.sink.send({ kind: 'task-output', sessionId: f.sessionId, taskId: f.taskId, ...delta })
             }
           } catch (err) {
-            if (!this.closed) this.sink.send({ kind: 'error', message: `task-output channel: ${(err as Error).message}` })
+            if (!this.closed) {
+              this.sink.send({
+                kind: 'error',
+                sessionId: f.sessionId,
+                taskId: f.taskId,
+                message: `task-output channel: ${(err as Error).message}`,
+              })
+            }
           }
         })()
         return

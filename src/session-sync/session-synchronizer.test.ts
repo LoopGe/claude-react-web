@@ -684,6 +684,34 @@ describe('SessionSynchronizer protocol', () => {
     sync.stop()
   })
 
+  it('leaves a task-channel refusal to the task pane instead of the session error band', () => {
+    const sid = 's1'
+    const store = getSessionStore(sid)
+    const sync = newSync({
+      sessionId: sid,
+      store,
+      hub: fakeHub,
+      get: fakeGet,
+      post: fakePost,
+      handlers: noopHandlers,
+    })
+    sync.start()
+
+    // A refused task-output subscription names its task; the pane explains it
+    // and falls back to the spool/result. It must not paint a session-level
+    // error (or force replayReady for a transcript channel that never failed).
+    dispatchToSession(sid, {
+      kind: 'error',
+      sessionId: sid,
+      taskId: 't1',
+      reason: 'task-not-live',
+      message: 'task output streaming unavailable (task-not-live)',
+    } as WsServerFrame)
+    expect(store.getSnapshot().error).toBeNull()
+    expect(store.getSnapshot().replayReady).toBe(false)
+    sync.stop()
+  })
+
   // ── clear (CLEAR_TRANSCRIPT) ───────────────────────────────────
 
   it('wipes state on CLEAR_TRANSCRIPT and leaves no stale live-turn flush', async () => {

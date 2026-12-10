@@ -364,9 +364,9 @@ class FakeBroadcaster implements SessionBroadcaster {
   // a control op reaching this fake is a wiring bug and fails loudly.
   subscribeTerminal() { return null }
   /** Task-output streaming is a native-provider concern; this fake reports
-   *  "no byte lane" by default. Its wiring is covered by the channel tests
-   *  that opt in with a pushable. */
-  subscribeTaskOutput() { return null }
+   *  "no live run record" by default. Its wiring is covered by the channel
+   *  tests that opt in with a pushable. */
+  subscribeTaskOutput() { return { kind: 'unavailable' as const, reason: 'task-not-live' as const } }
   terminalCreate(): never { throw new Error('terminal ops not wired in FakeBroadcaster') }
   terminalInput(): never { throw new Error('terminal ops not wired in FakeBroadcaster') }
   terminalResize(): never { throw new Error('terminal ops not wired in FakeBroadcaster') }
@@ -1348,7 +1348,7 @@ describe('SessionConnection: task-output channel', () => {
         calls.push({ sessionId, taskId })
         const p = createPushable<TaskOutputDelta>()
         pushed.push(p)
-        return { iterable: p.iterable, unsubscribe: () => p.end() }
+        return { kind: 'subscribed' as const, iterable: p.iterable, unsubscribe: () => p.end() }
       },
     })
     return { pushed, calls }
@@ -1384,10 +1384,16 @@ describe('SessionConnection: task-output channel', () => {
     expect(sink.frames.length).toBe(before)
   })
 
-  it('answers an unavailable run with an error frame', async () => {
-    const { sink, conn } = setup() // FakeBroadcaster reports no byte lane
+  it('answers an unavailable run with an error frame carrying the task and cause', async () => {
+    const { sink, conn } = setup() // FakeBroadcaster reports no live run record
     send(conn, { kind: 'task-output-subscribe', sessionId: 's1', taskId: 't1' })
-    await waitForFrame(sink, (f) => f.kind === 'error' && String(f.message).includes('task output streaming unavailable'))
+    const frame = await waitForFrame(
+      sink,
+      (f) => f.kind === 'error' && String(f.message).includes('task output streaming unavailable'),
+    )
+    // The pane attributes the refusal by taskId and explains it by reason —
+    // without both, every miss would read as one session-blaming sentence.
+    expect(frame).toMatchObject({ sessionId: 's1', taskId: 't1', reason: 'task-not-live' })
   })
 
   it('surfaces a thrown subscribe error without registering a subscription', async () => {

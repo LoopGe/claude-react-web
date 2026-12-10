@@ -1,17 +1,50 @@
-import { describe, expect, it } from 'vitest'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TaskOutputPage } from '../../shared/task-output'
 import {
   OUTPUT_RENDER_CAP_CHARS,
+  applyChannelUnavailable,
+  applyResultFallback,
+  applySpoolFallback,
   applyTaskOutputFrame,
   applyTaskOutputPage,
   renderTaskOutput,
+  useTaskOutputStore,
   type TaskOutputState,
 } from './useTaskOutputStore'
+import { api } from './useApi'
+
+vi.mock('./useApi', () => ({ api: { get: vi.fn() } }))
+
+// Stub hub: capture the session listener and deliver frames by hand, exactly
+// as the real hub would fan a `task-output` / `error` frame out to this pane.
+// The hub object must be STABLE across renders (the real one is memoized):
+// a fresh object per render re-runs the subscription effect, and its cleanup
+// would drop an in-flight fallback fetch as disposed.
+const hubStub = vi.hoisted(() => {
+  const listeners: { current: ((frame: unknown) => void) | null } = { current: null }
+  const subscribeTaskOutput = vi.fn(() => () => {})
+  return {
+    listeners,
+    subscribeTaskOutput,
+    hub: {
+      addSessionListener: (_sid: string, fn: (frame: unknown) => void) => {
+        listeners.current = fn
+        return () => { listeners.current = null }
+      },
+      subscribeTaskOutput,
+    },
+  }
+})
+vi.mock('./useWsHub', () => ({ useWsHub: () => hubStub.hub }))
+
+const deliver = (frame: Record<string, unknown>) => hubStub.listeners.current?.(frame)
 
 const EMPTY: TaskOutputState = {
   chunks: [], headAt: 0, total: 0, live: true, pruned: false,
   truncatedHead: false, capReached: false, loadingEarlier: false,
-  exhausted: false, error: null,
+  exhausted: false, error: null, channelDown: false, channelReason: null,
+  source: 'live', resultText: null,
 }
 
 const chunk = (at: number, text: string, channel: 'stdout' | 'stderr' = 'stdout') => ({
@@ -90,6 +123,69 @@ describe('applyTaskOutputFrame', () => {
   })
 })
 
+describe('channel-unavailable fallbacks', () => {
+  it('seeds the window from the saved spool and ends the live state', () => {
+    const next = applySpoolFallback(EMPTY, page({
+      earliest: 10, total: 20, pageStart: 10, chunks: [chunk(10, 'saved')], pruned: true,
+    }), 'task-not-live')
+    expect(renderTaskOutput(next.chunks)).toBe('saved')
+    expect(next.live).toBe(false)
+    expect(next.channelDown).toBe(true)
+    expect(next.channelReason).toBe('task-not-live')
+    expect(next.source).toBe('spool')
+    expect(next.pruned).toBe(true)
+    // The page head already reaches the retained start: nothing older exists.
+    expect(next.exhausted).toBe(true)
+  })
+
+  it('keeps Load earlier available when the saved page starts past byte 0', () => {
+    const next = applySpoolFallback(EMPTY, page({
+      earliest: 0, total: 200, pageStart: 100, chunks: [chunk(100, 'tail')],
+    }), 'task-not-live')
+    expect(next.headAt).toBe(100)
+    expect(next.exhausted).toBe(false)
+    expect(next.pruned).toBe(false)
+  })
+
+  it('shows the capped result when the spool has nothing', () => {
+    const next = applyResultFallback(EMPTY, 'command timed out\n200', 'task-not-live')
+    expect(next.resultText).toBe('command timed out\n200')
+    expect(next.source).toBe('result')
+    expect(next.live).toBe(false)
+    expect(next.channelDown).toBe(true)
+  })
+
+  it('keeps live text instead of replacing it with the capped result', () => {
+    const live = applyTaskOutputFrame(EMPTY, { reset: true, earliest: 0, total: 2, chunks: [chunk(0, 'hi')] })
+    const next = applyResultFallback(live, 'capped', 'task-not-live')
+    expect(next.resultText).toBeNull()
+    expect(next.source).toBe('live')
+    expect(next.chunks).toEqual(live.chunks)
+  })
+
+  it('explains the refusal when nothing is left to show, and keeps live text otherwise', () => {
+    const empty = applyChannelUnavailable(EMPTY, 'session-dormant')
+    expect(empty.source).toBe('none')
+    expect(empty.live).toBe(false)
+    expect(empty.channelReason).toBe('session-dormant')
+
+    const live = applyTaskOutputFrame(EMPTY, { reset: true, earliest: 0, total: 2, chunks: [chunk(0, 'hi')] })
+    const kept = applyChannelUnavailable(live, 'task-not-live')
+    expect(kept.source).toBe('live')
+    expect(kept.chunks).toEqual(live.chunks)
+  })
+
+  it('a live frame supersedes a fallback', () => {
+    const down = applyResultFallback(EMPTY, 'stale', 'task-not-live')
+    const back = applyTaskOutputFrame(down, { reset: true, earliest: 0, total: 2, chunks: [chunk(0, 'hi')] })
+    expect(back.channelDown).toBe(false)
+    expect(back.channelReason).toBeNull()
+    expect(back.resultText).toBeNull()
+    expect(back.source).toBe('live')
+    expect(renderTaskOutput(back.chunks)).toBe('hi')
+  })
+})
+
 describe('applyTaskOutputPage', () => {
   it('prepends a page in front of the window and moves the head', () => {
     const live = applyTaskOutputFrame(EMPTY, { reset: true, earliest: 10, total: 14, chunks: [chunk(10, 'tail')] })
@@ -134,5 +230,79 @@ describe('applyTaskOutputPage', () => {
     expect(next.error).toBe('ENOSPC')
     expect(next.total).toBe(104)
     expect(renderTaskOutput(next.chunks)).toBe('mid\ntail')
+  })
+})
+
+describe('useTaskOutputStore channel refusal', () => {
+  const get = vi.mocked(api.get)
+  beforeEach(() => {
+    hubStub.listeners.current = null
+    get.mockReset()
+    hubStub.subscribeTaskOutput.mockClear()
+  })
+
+  it('stops claiming live and seeds the pane from the spool', async () => {
+    get.mockImplementation(((path: string) => {
+      expect(path).toContain('/tasks/t1/output')
+      return Promise.resolve({
+        available: true, taskId: 't1', earliest: 0, total: 5, pageStart: 0,
+        chunks: [chunk(0, 'saved')], pruned: false, complete: true,
+      })
+    }) as never)
+    const { result } = renderHook(() => useTaskOutputStore('s1', 't1'))
+    expect(hubStub.subscribeTaskOutput).toHaveBeenCalledWith('s1', 't1')
+    expect(result.current.state.live).toBe(true)
+
+    act(() => deliver({
+      kind: 'error', sessionId: 's1', taskId: 't1', reason: 'task-not-live',
+      message: 'task output streaming unavailable (task-not-live)',
+    }))
+    // The refusal ends the live claim immediately, before the fetch lands.
+    expect(result.current.state.live).toBe(false)
+    expect(result.current.state.channelReason).toBe('task-not-live')
+
+    await waitFor(() => expect(result.current.state.source).toBe('spool'))
+    expect(renderTaskOutput(result.current.state.chunks)).toBe('saved')
+    expect(result.current.state.error).toBeNull()
+    expect(get).toHaveBeenCalledTimes(1) // the spool answered; no result read
+  })
+
+  it('falls back to the capped result when the spool has nothing', async () => {
+    get.mockImplementation(((path: string) => {
+      if (path.includes('/output')) {
+        return Promise.resolve({ available: false, taskId: 't1', reason: 'none' })
+      }
+      expect(path).toContain('/tasks/t1/result?offset=0')
+      return Promise.resolve({
+        available: true, taskId: 't1', updatedAt: 1, offset: 0, totalChars: 6,
+        result: 'capped', nextOffset: 6, previousOffset: 0, hasMore: false,
+      })
+    }) as never)
+    const { result } = renderHook(() => useTaskOutputStore('s1', 't1'))
+    act(() => deliver({
+      kind: 'error', sessionId: 's1', taskId: 't1', reason: 'task-not-live', message: 'x',
+    }))
+    await waitFor(() => expect(result.current.state.source).toBe('result'))
+    expect(result.current.state.resultText).toBe('capped')
+    expect(result.current.state.live).toBe(false)
+  })
+
+  it('ignores another task\'s refusal and falls back to the reason when nothing survives', async () => {
+    get.mockImplementation((() => Promise.resolve({
+      available: false, taskId: 't1', reason: 'none',
+    })) as never)
+    const { result } = renderHook(() => useTaskOutputStore('s1', 't1'))
+    act(() => deliver({
+      kind: 'error', sessionId: 's1', taskId: 'other', reason: 'task-not-live', message: 'x',
+    }))
+    expect(result.current.state.live).toBe(true)
+    expect(get).not.toHaveBeenCalled()
+
+    act(() => deliver({
+      kind: 'error', sessionId: 's1', taskId: 't1', reason: 'session-dormant', message: 'x',
+    }))
+    await waitFor(() => expect(result.current.state.source).toBe('none'))
+    expect(result.current.state.channelReason).toBe('session-dormant')
+    expect(result.current.state.live).toBe(false)
   })
 })

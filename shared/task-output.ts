@@ -176,6 +176,10 @@ export interface TaskOutputSnapshot {
   cursorAhead: boolean
 }
 
+/** Why a live subscription could not serve a run. The pane maps this to a
+ *  localized note and decides its fallback (spool page, then capped result). */
+export type TaskOutputStreamUnavailableReason = 'session-dormant' | 'task-not-live' | 'unsupported'
+
 /** One subscription item: a full snapshot (`reset: true`) or an increment.
  *  `closed: true` is the run's final item — the text stays on screen, only
  *  the live indicator ends. */

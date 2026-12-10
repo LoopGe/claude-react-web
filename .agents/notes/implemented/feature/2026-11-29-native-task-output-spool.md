@@ -127,6 +127,37 @@ on the core contract (neutral `shared/task-output` delta type) and forward
 it in the adapter beside `stopTask`. Lesson recorded: an optional handle
 method needs a wiring pin at the adapter, not just provider-side tests.
 
+## Consequence (2026-12-10): a refused live subscribe explains itself and falls back
+
+A restarted server keeps the Tasks panel roster (the `task-results` sidecar) but
+not the native run record the byte lane lives on, so opening a row's output pane
+answered one prose sentence — "task output streaming unavailable for this
+session" — that blamed the session for every miss (dormant session, missing run
+record, provider without a lane) and left the client showing `live` +
+"waiting for output".
+
+- **Typed refusal.** `SessionBroadcaster.subscribeTaskOutput` returns
+  `TaskOutputStreamResult` (`subscribed` | `unavailable` carrying
+  `session-dormant`, `task-not-live` or `unsupported`); the frame bridge echoes
+  the reason and the taskId on the `error` frame (`WsError.taskId` /
+  `WsError.reason`). Unknown session ids remain HTTP 404s.
+- **Fallback chain.** On a refusal the pane stops claiming liveness and walks
+  the two surviving sources: `GET …/tasks/:taskId/output` (this note's spool,
+  which already served dormant sessions), then `GET …/tasks/:taskId/result`
+  (the capped model-facing body in the sidecar). The spool page keeps
+  "Load earlier" working; the result fallback renders one capped body with a
+  provenance note; when neither exists the pane states the refusal reason in
+  the user's language.
+- **Session band.** The session synchronizer ignores `error` frames that carry
+  a `taskId` — a channel-scoped refusal is the pane's to explain, and it must
+  not force `replayReady` for a transcript channel that never failed.
+
+Consequence: a refused channel reaches the same text a dormant read would, and
+the "live / waiting" contradiction is gone. The sweep of old spool run
+directories observed while investigating this (a session directory survives
+while its run directories vanish) is a separate retention question and is not
+addressed here.
+
 ## Files
 
 - `server/task-output-store.ts` (+ `task-output-store.test.ts`)

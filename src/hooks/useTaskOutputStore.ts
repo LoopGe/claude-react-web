@@ -19,7 +19,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useT } from '../i18n/useT'
 import { api } from './useApi'
 import { useWsHub } from './useWsHub'
-import type { WsTaskOutput } from '../ws-types'
+import type { WsError, WsTaskOutput } from '../ws-types'
+import type { TaskResultPage, TaskResultUnavailable } from '../../shared/tasks'
+import type { TaskOutputStreamUnavailableReason } from '../../shared/task-output'
 import {
   renderTaskOutputChunks,
   type TaskOutputChunk,
@@ -55,6 +57,16 @@ export interface TaskOutputState {
   exhausted: boolean
   /** A fetch / channel failure, or a spool write error reported by the page. */
   error: string | null
+  /** The live channel refused this run (or died). Text already on screen from
+   *  the live tail stays; fallback text is labelled by `source`. */
+  channelDown: boolean
+  /** Machine cause of the refusal; the pane maps it to a localized note. */
+  channelReason: TaskOutputStreamUnavailableReason | null
+  /** Where the on-screen text came from. */
+  source: 'live' | 'spool' | 'result' | 'none'
+  /** The capped model-facing result when neither the channel nor the spool
+   *  could serve the run. */
+  resultText: string | null
 }
 
 const EMPTY: TaskOutputState = {
@@ -68,6 +80,10 @@ const EMPTY: TaskOutputState = {
   loadingEarlier: false,
   exhausted: false,
   error: null,
+  channelDown: false,
+  channelReason: null,
+  source: 'live',
+  resultText: null,
 }
 
 function charsOf(chunks: readonly TaskOutputChunk[]): number {
@@ -137,6 +153,12 @@ export function applyTaskOutputFrame(
     pruned: prev.pruned || (delta.reset && delta.earliest > 0),
     truncatedHead: prev.truncatedHead || capped.truncated,
     error: null,
+    // A frame is the channel speaking again: whatever refusal or fallback the
+    // pane held is superseded by the live truth.
+    channelDown: false,
+    channelReason: null,
+    source: 'live',
+    resultText: null,
   }
 }
 
@@ -168,6 +190,71 @@ export function applyTaskOutputPage(prev: TaskOutputState, page: TaskOutputPage)
   }
 }
 
+/** Seed the pane from the newest spool page after the live channel refused
+ *  the run (restart, dormant session, …). The page is the saved truth, so it
+ *  replaces the window whole; `exhausted` is decided by whether its head
+ *  already reaches the retained start. */
+export function applySpoolFallback(
+  prev: TaskOutputState,
+  page: TaskOutputPage,
+  reason: TaskOutputStreamUnavailableReason,
+): TaskOutputState {
+  const headAt = page.chunks[0]?.at ?? page.pageStart
+  return {
+    ...prev,
+    chunks: page.chunks,
+    headAt,
+    total: page.total,
+    live: false,
+    pruned: page.pruned,
+    truncatedHead: false,
+    capReached: false,
+    loadingEarlier: false,
+    exhausted: headAt <= page.earliest,
+    error: null,
+    channelDown: true,
+    channelReason: reason,
+    source: 'spool',
+    resultText: null,
+  }
+}
+
+/** Show the capped model-facing result — the last surviving body — when
+ *  neither the live channel nor a spool page could serve the run. */
+export function applyResultFallback(
+  prev: TaskOutputState,
+  result: string,
+  reason: TaskOutputStreamUnavailableReason,
+): TaskOutputState {
+  // A channel that died mid-stream leaves real text on screen; the capped
+  // result is not an upgrade over it.
+  if (prev.chunks.length > 0) return applyChannelUnavailable(prev, reason)
+  return {
+    ...prev,
+    live: false,
+    error: null,
+    channelDown: true,
+    channelReason: reason,
+    source: 'result',
+    resultText: result,
+  }
+}
+
+/** No live channel. Keep any text the pane already holds; the pane shows the
+ *  reason note only when there is nothing else to show. */
+export function applyChannelUnavailable(
+  prev: TaskOutputState,
+  reason: TaskOutputStreamUnavailableReason,
+): TaskOutputState {
+  return {
+    ...prev,
+    live: false,
+    channelDown: true,
+    channelReason: reason,
+    source: prev.chunks.length > 0 || prev.resultText !== null ? prev.source : 'none',
+  }
+}
+
 /** The `<pre>` body. The fold itself lives in `shared/task-output.ts` so a
  *  model-facing page marks a hole exactly as this pane does; this is the
  *  pane's name for it. */
@@ -196,13 +283,49 @@ export function useTaskOutputStore(
     // No manual reset: the server's first item is always a `reset` snapshot,
     // which replaces whatever this state held.
     let disposed = false
+    let fallbackStarted = false
+    // A refused channel is not the end of the run's text: the durable spool
+    // survives a restart, and the task-results sidecar keeps the capped
+    // model-facing result. Walk that fallback chain once per mount.
+    const fetchFallback = async (reason: TaskOutputStreamUnavailableReason) => {
+      if (fallbackStarted) return
+      fallbackStarted = true
+      let page: TaskOutputRead | null = null
+      try {
+        page = await api.get<TaskOutputRead>(
+          `/sessions/${sessionId}/tasks/${encodeURIComponent(taskId)}/output`,
+        )
+      } catch { /* fall through to the capped result */ }
+      if (disposed) return
+      if (page?.available) {
+        const spoolPage = page
+        setState((prev) => applySpoolFallback(prev, spoolPage, reason))
+        return
+      }
+      let result: TaskResultPage | TaskResultUnavailable | null = null
+      try {
+        result = await api.get<TaskResultPage | TaskResultUnavailable>(
+          `/sessions/${sessionId}/tasks/${encodeURIComponent(taskId)}/result?offset=0`,
+        )
+      } catch { /* nothing else to read */ }
+      if (disposed) return
+      if (result?.available) {
+        const body = result.result
+        setState((prev) => applyResultFallback(prev, body, reason))
+        return
+      }
+      setState((prev) => applyChannelUnavailable(prev, reason))
+    }
     const removeListener = hub.addSessionListener(sessionId, (frame) => {
       if (disposed) return
       if (frame.kind === 'error') {
-        setState((prev) => ({
-          ...prev,
-          error: (frame as { message?: string }).message ?? tRuntime('task.outputUnavailable'),
-        }))
+        const err = frame as WsError
+        // Errors are session-scoped and several channels share the frame
+        // kind; only this task's refusal concerns this pane.
+        if (err.taskId !== taskId) return
+        const reason = err.reason ?? 'task-not-live'
+        setState((prev) => applyChannelUnavailable(prev, reason))
+        void fetchFallback(reason)
         return
       }
       if (frame.kind !== 'task-output') return

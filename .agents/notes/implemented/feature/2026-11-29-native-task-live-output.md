@@ -88,7 +88,8 @@ observation.
   feature's to change.
 - The tail does not survive a restart (`tasksSurviveRestart: false`, and the ring is in-memory);
   reopening a dormant session's panel reports "streaming unavailable" rather than silently showing
-  nothing.
+  nothing. (Superseded 2026-12-10: the refusal now carries a typed reason and the pane falls back to
+  the durable spool, then the capped result — see the spool note's 2026-12-10 section.)
 - Phase 2 (spool to disk, exact terminal fidelity, paging) stays open in the 2026-11-14 design.
 
 ## Files

@@ -37,6 +37,11 @@ export const zh = {
   'output.headDropped': '为保持视图有界，已丢弃开头部分。',
   'output.pruned': '为保持运行有界，已丢弃更早的输出。',
   'output.capReached': '未加载更早的输出——此面板最多保留 1 MiB。',
+  'output.unavailableDormant': '会话已休眠——实时输出不可用，且没有找到已保存的输出或结果。',
+  'output.unavailableRestarted': '实时输出不可用——该任务已在之前的服务进程中结束，且没有找到已保存的输出或结果。',
+  'output.unavailableUnsupported': '此任务不支持实时输出。',
+  'output.spoolFallback': '实时输出不可用，以下为已保存的运行输出。',
+  'output.resultFallback': '实时输出不可用，以下为任务结果（可能被截断）。',
 
   'result.loading': '正在加载结果…',
   'result.previous': '上一页',

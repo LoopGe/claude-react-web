@@ -36,6 +36,13 @@ export const en = {
   'output.headDropped': 'The head of this view was dropped to keep it bounded.',
   'output.pruned': 'Earlier output was dropped to keep the run bounded.',
   'output.capReached': 'Older output not loaded — the pane keeps 1 MiB.',
+  'output.unavailableDormant':
+    'The session is asleep — live output is unavailable, and no saved output or result was found.',
+  'output.unavailableRestarted':
+    'Live output is unavailable — this run ended in an earlier server process, and no saved output or result was found.',
+  'output.unavailableUnsupported': 'Live output is not supported for this task.',
+  'output.spoolFallback': 'Live output is unavailable; showing the saved run output.',
+  'output.resultFallback': 'Live output is unavailable; showing the task result (may be truncated).',
 
   'result.loading': 'Loading result…',
   'result.previous': 'Previous',

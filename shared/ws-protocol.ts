@@ -12,7 +12,7 @@
 
 import type { GitStatusResponse, GitBranch, GitStashEntry } from './git-types.js'
 import type { TerminalSnapshot, TerminalState } from './terminal.js'
-import type { TaskOutputDelta } from './task-output.js'
+import type { TaskOutputDelta, TaskOutputStreamUnavailableReason } from './task-output.js'
 import type { WsTurnChanges } from './turn-changes.js'
 
 export type { WsTurnChanges } from './turn-changes.js'
@@ -701,6 +701,12 @@ export interface WsError {
   message: string
   /** Best-effort echo of the sessionId involved, when applicable. */
   sessionId?: string
+  /** Echo of the task a task-output error concerns. A pane filters on it so
+   *  an unrelated session error never lands in its note slot. */
+  taskId?: string
+  /** Machine cause of a task-output subscription refusal. The pane maps it to
+   *  a localized note and drives its spool/result fallback. */
+  reason?: TaskOutputStreamUnavailableReason
 }
 
 /** The server's answer to one client `subscribe` frame — the STATE of the

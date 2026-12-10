@@ -800,6 +800,12 @@ export class SessionSynchronizer {
         break
       }
       case 'error': {
+        // A channel-scoped refusal (the task-output pane) names its task; the
+        // pane owns that note and its fallback. Painting it here would put a
+        // session-level red band over routine conditions (a run from an
+        // earlier server process) and, worse, force replayReady for a
+        // transcript channel that never failed.
+        if (frame.taskId !== undefined) break
         // If the transcript never became ready (e.g. the subscribe failed
         // because the session was already torn down), MessageList shows an
         // infinite skeleton. Force the ready state so the error becomes
