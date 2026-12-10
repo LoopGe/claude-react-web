@@ -5,12 +5,14 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { IconEye } from '../components/icons/ToolIcons'
 import { HoverHint } from '../components/HoverHint'
+import { useT } from '../i18n/useT'
 import { useResourcePaneStore } from './context'
 import type { ResourcePaneState } from './tab-store'
 
 const EMPTY_STATE: ResourcePaneState = { tabs: [], activeTabId: null, expanded: false, closed: [] }
 
 export function ResourcePreviewButton({ sessionId }: { sessionId: string | null }) {
+  const t = useT('resources')
   const store = useResourcePaneStore()
   const getSnapshot = useCallback(
     () => (sessionId ? store.getState(sessionId) : EMPTY_STATE),
@@ -21,17 +23,17 @@ export function ResourcePreviewButton({ sessionId }: { sessionId: string | null 
 
   const tabs = state.tabs.length
   const expanded = state.expanded
-  const label = expanded ? 'Hide resource preview' : 'Show resource preview'
+  const label = expanded ? t('preview.hide') : t('preview.show')
   return (
     <HoverHint
-      label={tabs === 0 ? 'No resource previews open in this panel' : label}
+      label={tabs === 0 ? t('preview.noneOpen') : label}
       side="bottom"
       align="end"
     >
       <button
         type="button"
         className={`btn btn-icon resource-preview-btn${expanded ? ' active' : ''}`}
-        aria-label={tabs > 0 ? `${label} (${tabs} open)` : label}
+        aria-label={tabs > 0 ? t('preview.openCount', { label, count: tabs }) : label}
         aria-pressed={expanded}
         onClick={() => {
           // No tabs yet → nothing to show; the button stays enabled so it reads

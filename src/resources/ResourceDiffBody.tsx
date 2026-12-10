@@ -11,8 +11,10 @@ import { DiffView } from '../components/DiffView'
 import { FullDiffViewer } from '../components/FullDiffViewer'
 import { useResource } from './useResource'
 import { diffQueryFor } from './providers/diff'
+import { useT } from '../i18n/useT'
 
 export function ResourceDiffBody({ address }: { address: string }) {
+  const t = useT('resources')
   const snapshot = useResource<GitDiff>(address)
   const resource = useMemo(() => parseDiffResource(address), [address])
   const [fullOpen, setFullOpen] = useState(false)
@@ -28,11 +30,11 @@ export function ResourceDiffBody({ address }: { address: string }) {
     [resource],
   )
 
-  if (!resource) return <div className="hint">Nothing can open this address.</div>
+  if (!resource) return <div className="hint">{t('modal.invalidAddress')}</div>
 
   const diff = snapshot.value
   const error =
-    snapshot.status === 'failed' ? (snapshot.failure?.message ?? 'Failed to load the diff.') : null
+    snapshot.status === 'failed' ? (snapshot.failure?.message ?? t('diff.loadFailed')) : null
   const loading = snapshot.status === 'loading' && !diff
 
   return (
@@ -43,9 +45,9 @@ export function ResourceDiffBody({ address }: { address: string }) {
         </span>
         <span className="resource-diff-basis">{diffBasisLabel(resource.basis)}</span>
       </div>
-      {loading && <div className="hint">Loading diff…</div>}
+      {loading && <div className="hint">{t('diff.loading')}</div>}
       {error && <div className="field-error">{error}</div>}
-      {diff?.isBinary && <div className="hint">(binary file)</div>}
+      {diff?.isBinary && <div className="hint">{t('diff.binary')}</div>}
       {diff && !diff.isBinary && (
         <DiffView
           text={diff.text}

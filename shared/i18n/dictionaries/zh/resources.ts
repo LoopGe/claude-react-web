@@ -12,6 +12,13 @@ export const zh = {
   'modal.openInBrowser': '在系统浏览器中打开',
   'modal.openBrowserFailed': '无法在系统浏览器中打开：{error}',
   'modal.invalidAddress': '无法打开此地址。',
+  'diff.loading': '正在加载差异…',
+  'diff.binary': '（二进制文件）',
+  'diff.loadFailed': '加载差异失败。',
+  'preview.show': '显示资源预览',
+  'preview.hide': '隐藏资源预览',
+  'preview.noneOpen': '此面板中没有打开的资源预览',
+  'preview.openCount': '{label}（已打开 {count} 个）',
 
   'snapshot.title': '自这条消息以来的变更',
   'snapshot.refreshAria': '刷新快照差异',

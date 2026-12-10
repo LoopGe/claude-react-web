@@ -11,6 +11,13 @@ export const en = {
   'modal.openInBrowser': 'Open in system browser',
   'modal.openBrowserFailed': "Couldn't open in system browser: {error}",
   'modal.invalidAddress': 'Nothing can open this address.',
+  'diff.loading': 'Loading diff…',
+  'diff.binary': '(binary file)',
+  'diff.loadFailed': 'Failed to load the diff.',
+  'preview.show': 'Show resource preview',
+  'preview.hide': 'Hide resource preview',
+  'preview.noneOpen': 'No resource previews open in this panel',
+  'preview.openCount': '{label} ({count} open)',
 
   'snapshot.title': 'Changes since this message',
   'snapshot.refreshAria': 'Refresh snapshot diff',

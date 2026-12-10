@@ -1,13 +1,11 @@
 {
-  "total": 23,
+  "total": 16,
   "files": {
     "app/terminal-shortcut.ts": 1,
     "components/EasterEggGame.tsx": 5,
     "dnd/payload.ts": 3,
     "error-capture-boundary.tsx": 3,
     "error-capture.ts": 2,
-    "resources/ResourceDiffBody.tsx": 3,
-    "resources/ResourcePreviewButton.tsx": 4,
     "session-sync/useSessionStreamError.ts": 1,
     "setup-required.ts": 1
   }
