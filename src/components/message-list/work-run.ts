@@ -167,6 +167,17 @@ export function isAlwaysVisibleRow(row: TranscriptRow): boolean {
   return false
 }
 
+/** A pure reasoning row (thinking blocks only). A lone one still folds: the
+ *  header is the density win, and a single hidden thinking line is the noise
+ *  this layer exists to remove. Lone tool/monitor rows keep the single-row
+ *  guard (a header over one tool card adds chrome without hiding meaning). */
+function isReasoningRow(row: TranscriptRow): boolean {
+  if (row.toolGroup || row.workRun || row.monitorEvent) return false
+  if (row.msg.type !== 'assistant') return false
+  const blocks = getBlocks(row.msg)
+  return blocks.length > 0 && blocks.every(block => block.type === 'thinking')
+}
+
 export function isProcessRow(
   row: TranscriptRow,
   presentation: Pick<WorkRunPresentation, 'intermediateReplies'>,
@@ -175,8 +186,8 @@ export function isProcessRow(
   if (row.toolGroup || row.monitorEvent) return true
   if (row.msg.type !== 'assistant') return false
 
+  if (isReasoningRow(row)) return true
   const blocks = getBlocks(row.msg)
-  if (blocks.length > 0 && blocks.every(block => block.type === 'thinking')) return true
   if (blocks.length > 0 && blocks.every(block => block.type === 'tool_use')) return true
 
   if (presentation.intermediateReplies === 'fold'
@@ -348,7 +359,8 @@ export function foldTurnWorkRows(
   const nextSyntheticIndex = (): number => -(WORK_RUN_ITEM_INDEX_BASE + syntheticIndex++)
 
   const emitWorkRun = (segment: TranscriptRow[], context: EmitContext): void => {
-    if (segment.length < 2) {
+    const foldableSingle = segment.length === 1 && isReasoningRow(segment[0]!)
+    if (segment.length < 2 && !foldableSingle) {
       out.push(...segment)
       return
     }

@@ -7004,6 +7004,36 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     expect(container.querySelector('[data-message-id="item-4:r1"]')).toBeTruthy()
   })
 
+  it('folds a lone reasoning row before the final answer', () => {
+    const items = toItems([
+      makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
+      makeMsg('assistant', {
+        uuid: 'm1',
+        message: {
+          content: [
+            { type: 'thinking', thinking: 'final reasoning', signature: 's' },
+            { type: 'text', text: 'final answer' },
+          ],
+        },
+      }),
+      makeMsg('result', {
+        uuid: 'res1',
+        subtype: 'success',
+        is_error: false,
+        num_turns: 1,
+        result: 'done',
+        duration_ms: 1000,
+      }),
+    ] as SdkMessage[])
+    const { container } = render(
+      <MessageList items={items} transcriptDetail="standard" />,
+    )
+
+    expect(container.querySelector('[data-work-run-id="work:u1:start"]')).toBeTruthy()
+    expect(container.querySelector('[data-message-id="item-1:r0"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-1:r1"]')).toBeTruthy()
+  })
+
   it('folds intermediate assistant replies under compact', () => {
     const items = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
