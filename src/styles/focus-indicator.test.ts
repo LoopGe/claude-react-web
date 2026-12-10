@@ -168,6 +168,7 @@ const LOAD_ORDER = [
   'hover-popover.css',
   'titlebar.css',
   'glass.css',
+  'glass-v2.css',
   'brutalist.css',
   'overlay-scrollbar.css',
 ]

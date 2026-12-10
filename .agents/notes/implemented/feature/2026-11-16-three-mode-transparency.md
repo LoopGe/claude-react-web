@@ -30,6 +30,8 @@ Opaque removes backdrop-filter work and prevents wallpaper from showing through 
 
 Adding a new neutral translucent surface requires either routing it through the shared glass tokens or adding it to the explicit opaque roster. `src/styles/opaque-transparency.test.ts` pins the current roster and effective-token contract.
 
+The [LiquidGlass V2 material layer](../architecture/2026-12-10-liquid-glass-v2-material.md) scopes a second material to controls and floating surfaces on the default/Glow/Anthropic skins. Those surfaces derive the same three states from their own `--v2-*` tokens (no-frost collapses the fill and drops frost/sheen/grain; opaque aliases the solid values) and are therefore not part of the V1 opaque roster; `src/styles/glass-v2.test.ts` pins their contract.
+
 ## Testing
 
 Unit tests cover legacy boolean migration, document attribute mapping, the three-mode control, and the CSS contract. Browser verification covers Default, Glow, and Anthropic skins, dark and light modes, a translucent wallpaper, portal surfaces, and restoration of the original wallpaper slider values after returning to Glass.

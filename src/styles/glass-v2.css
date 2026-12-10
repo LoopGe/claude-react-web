@@ -667,6 +667,103 @@
   color: var(--fg);
 }
 
+/* ── Settings controls ──────────────────────────────────────────────
+   Switch / segmented / status badges are controls, so they take the same
+   material as the icon buttons: a recessed well for the track, a raised
+   control plate for the active segment and the badge body. Semantic
+   badge tones keep their own border colour and swap only the fill. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-switch {
+  background-color: var(--v2-field-fill);
+  box-shadow: var(--v2-field-inset), inset 0 0 0 1px var(--v2-glass-border);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-switch.on {
+  background-color: var(--accent);
+  background-image: var(--v2-glass-sheen);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 55%, transparent);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-switch-thumb {
+  box-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .segmented {
+  background-color: var(--v2-field-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-field-inset);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .segmented-btn:hover {
+  background-color: var(--v2-control-hover-fill);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .segmented-btn.active {
+  background-color: color-mix(in srgb, var(--accent) 12%, var(--v2-glass-fill));
+  background-image: var(--v2-glass-sheen);
+  box-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim);
+}
+/* The active segment's divider is already suppressed by its own rule; the
+   V2 rim replaces the border line. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .segmented-btn.active::after {
+  display: none;
+}
+
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .status-badge {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+/* Semantic tones keep their colour-coded border; only the body goes glass. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .status-badge-warn {
+  border-color: var(--warn);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .status-badge-danger {
+  border-color: var(--danger);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .status-badge-accent {
+  border-color: var(--accent);
+}
+
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-icon-btn:hover {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-retry {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+
+/* The side-chat drawer is a paper panel; its editor is the control, so it
+   takes the recessed field recipe instead of the panel's own surface. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-chat-drawer-input {
+  background-color: var(--v2-field-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-field-inset);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-chat-drawer-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--v2-glass-border));
+  box-shadow:
+    var(--v2-field-inset),
+    0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* The transcript drawers themselves stay paper (their scroller must never
+   sit under a backdrop-filter); only the header buttons are controls. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-overlay-back:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-overlay-close:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-overlay-open:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .workflow-overlay-close:hover {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+
 /* ── Floating surfaces ─────────────────────────────────────────────
    The app's existing floating glass (glass.css) keeps its per-surface
    radii, padding and elevation tokens; this layer swaps its body to the
@@ -747,6 +844,82 @@
     0 0 18px color-mix(in srgb, var(--kind-tint, var(--accent)) 12%, transparent);
 }
 
+/* Popovers whose surfaces predate the V2 adoption carry their own
+   classes (they never joined glass.css's top-light roster): the schedule
+   sheet, project switch, effort slider, swarm monitor, context-orb
+   breakdown and the monitor/todo detail cards. They share the small
+   floating recipe and keep their own elevation token. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-picker,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .effort-slider,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-swarm-pop,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-orb-pop,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-detail-pop,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-detail-pop {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  backdrop-filter: var(--v2-glass-blur);
+  -webkit-backdrop-filter: var(--v2-glass-blur);
+  box-shadow: var(--v2-surface-insets-small), var(--card-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-picker {
+  box-shadow: var(--v2-surface-insets-small), var(--schedule-picker-shadow);
+}
+/* The orb's pointer follows the body fill, or the glass body would sit on
+   a solid triangle. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-orb-pop::after {
+  border-top-color: var(--v2-glass-fill);
+  filter: drop-shadow(0 1px 0 var(--v2-glass-border));
+}
+
+/* Selection toolbar + lightbox tools: the control-sized translation of
+   the surface recipe (both are ~28px strips that float above content). */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .quote-selection-toolbar,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-toolbar {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  backdrop-filter: var(--v2-glass-blur);
+  -webkit-backdrop-filter: var(--v2-glass-blur);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .quote-selection-toolbar:hover {
+  background-color: var(--v2-control-hover-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-tool:hover:not(:disabled) {
+/* Controls inside those popovers follow the same glass family: the
+   project actions and schedule presets are chips, the custom-time field is
+   a recessed well, and the effort ticks only take the hover plate. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop-action,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-preset {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop-action:hover:not(:disabled),
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-preset:hover {
+  background-color: var(--v2-control-hover-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .effort-slider-tick:hover:not(:disabled) {
+  background-color: var(--v2-control-hover-fill);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-custom input {
+  background-color: var(--v2-field-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-field-inset);
+}
+
+  background-color: var(--v2-control-hover-fill);
+}
+
 /* Interior dividers follow the glass line, not the opaque border. */
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal .modal-header,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal .modal-footer,
@@ -785,6 +958,15 @@
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .toast,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .recap-window,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-picker,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .effort-slider,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-swarm-pop,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-orb-pop,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-detail-pop,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-detail-pop,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .quote-selection-toolbar,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-toolbar,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar {
     background-color: var(--bg-elev);
     background-image: none;
