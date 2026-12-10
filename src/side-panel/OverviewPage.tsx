@@ -35,7 +35,14 @@ function Card({
     <section className="side-card">
       <header className="side-card-head">
         <h3>{title}</h3>
-        {aside && <span className={count ? 'side-card-count' : 'side-card-aside'}>{aside}</span>}
+        {aside &&
+          (count ? (
+            // Keyed by value: a changed count remounts the chip and replays
+            // its tick, the same "live number" feedback as the composer badge.
+            <span key={aside} className="side-card-count">{aside}</span>
+          ) : (
+            <span className="side-card-aside">{aside}</span>
+          ))}
       </header>
       <div className="side-card-body">{children}</div>
     </section>
@@ -46,7 +53,10 @@ function Stat({ label, value, title }: { label: string; value: string; title?: s
   return (
     <div className="side-stat">
       <dt className="side-stat-label">{label}</dt>
-      <dd className="side-stat-value" title={title}>{value}</dd>
+      <dd className="side-stat-value" title={title}>
+        {/* Keyed by text so only a real value change replays the tick. */}
+        <span key={value} className="side-stat-tick">{value}</span>
+      </dd>
     </div>
   )
 }
@@ -223,6 +233,7 @@ function ContextCard({ sessionId }: { sessionId: string }) {
   const autoCompactOff = usage.autoCompactEnabled === false
   const headroom = threshold != null ? Math.max(0, threshold - usedTokens) : null
   const markerPct = thresholdPct != null ? Math.min(100, Math.max(0, thresholdPct)) : null
+  const progress = Math.min(1, Math.max(0, pct / 100))
   const markerTitle =
     threshold == null
       ? undefined
@@ -239,7 +250,10 @@ function ContextCard({ sessionId }: { sessionId: string }) {
         aria-valuemax={100}
         aria-valuenow={Math.round(pct)}
       >
-        <span className="side-meter-fill" style={{ width: `${pct}%` }} />
+        <span
+          className="side-meter-fill"
+          style={{ ['--side-meter-progress' as string]: progress } as React.CSSProperties}
+        />
         {markerPct != null && (
           <span
             className={`side-meter-threshold${autoCompactOff ? ' off' : ''}`}
