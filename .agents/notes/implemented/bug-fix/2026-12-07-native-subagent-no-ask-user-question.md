@@ -45,8 +45,8 @@ from the subagent prompt for the same reason it drops the Agent section.
 
 - A subagent can no longer block the delegation on user input. Work that needs
   a decision comes back as a report; the parent owns the user conversation.
-- The subagent system prompt loses the 159-character
-  `ASK_USER_QUESTION_GUIDANCE` section; the parent prompt is unchanged.
+- The subagent system prompt loses the `ASK_USER_QUESTION_GUIDANCE`
+  section; the parent prompt is unchanged.
 - A custom agent definition that lists `AskUserQuestion` no longer receives it:
   the interaction filter runs after profile allow/deny filtering and drops the
   tool unconditionally.
