@@ -386,8 +386,11 @@
 
 /* ── Per-turn delivery cards (Present) ────────────────────────────────── */
 
+/* The delivery block is the first child of the result row; the Virtuoso
+   wrapper already owns half of the transcript row gap on each side. Adding a
+   second full gap here double-spaced the card from the closing reply. */
 .turn-deliveries {
-  margin: var(--chat-row-gap) 0 0;
+  margin: 0;
 }
 
 .turn-deliveries-grid {
