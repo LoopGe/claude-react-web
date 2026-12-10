@@ -2181,6 +2181,20 @@ export const Chat = memo(function Chat({
       toast.error(tChat('queued.cancelFailed'))
     })
   }, [session.id, toast, tChat])
+  /** Per-card steer (the dock card's zap) — promotes exactly that queued
+   *  prompt into the running turn. `steered: false` is not an error: the turn
+   *  already ended or admission closed, so the prompt simply keeps its place
+   *  in the normal queue (light info toast instead of an error). */
+  const handleSteerQueuedMessage = useCallback((uuid: string) => {
+    void api
+      .post<{ steered?: boolean }>(`/sessions/${session.id}/messages/${encodeURIComponent(uuid)}/steer`)
+      .then((res) => {
+        if (res?.steered !== true) toast.info(tChat('queued.steerMissed'))
+      })
+      .catch(() => {
+        toast.error(tChat('queued.steerFailed'))
+      })
+  }, [session.id, toast, tChat])
   // Alt+B-only entry: the Composer's shared control no longer morphs into
   // Background (phase-keyed morph flickered on every phase transition), so
   // this callback's only consumer is the App-level shortcut registry.
@@ -2878,6 +2892,7 @@ export const Chat = memo(function Chat({
               queuedCount={queuedCount}
               queuedMessages={queuedItems}
               onCancelQueuedMessage={handleCancelQueuedMessage}
+              onSteerQueuedMessage={session.steeringSupported === false ? undefined : handleSteerQueuedMessage}
               focusSignal={effectiveComposerFocusSignal}
               onRecap={recap.refresh}
               canRecap={!!session.lastTurnAt}

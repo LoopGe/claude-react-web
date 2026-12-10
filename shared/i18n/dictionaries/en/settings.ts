@@ -281,13 +281,6 @@ export const en = {
     'When on, acceptEdits and auto also auto-approve edits and commands targeting',
   'global.server.sensitiveHintSuffix':
     ', and shell/git config files instead of prompting. Off (default) keeps the safe behavior. Bypass already allows everything. Plan review (SubmitPlan) and questions (AskUserQuestion) still prompt regardless.',
-  'global.server.steering': 'Steering',
-  'global.server.steeringDesc': 'Mid-run message injection while an agent is working.',
-  'global.server.steeringTitle': 'Inject into the running turn (mid-run steering)',
-  'global.server.steeringSwitch': 'Inject into the running turn',
-  'global.server.steeringHint':
-    'On (default): plain-text messages sent while the agent is working are injected into the current turn at the next tool boundary (injecting → injected chips), instead of queueing for the next turn. Images and other multimodal content always queue — injection is text-only. Off restores pure queueing.',
-
   // ── Global Settings → Appearance tab ──
   'global.display.title': 'Display defaults',
   'global.display.desc':

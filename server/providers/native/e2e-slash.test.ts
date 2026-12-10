@@ -879,14 +879,14 @@ describe('native /compact control action', () => {
 
     fx.scripts.push(textTurn('first reply'))
     await fx.sm.send(id, 'hello') // parked on the gate — turn in flight
-    // The consumed prompt means native's steering admission is OPEN: a
-    // plain-text send here would steer. The slash form must still queue —
-    // a steered supplement injects literal text and the control action
-    // never fires.
+    // The consumed prompt means native's steering admission is OPEN. The slash
+    // form must still queue — an explicit steer is refused because a steered
+    // supplement injects literal text and the control action never fires.
     await vi.waitFor(() => {
       expect(ringUserFrame(fx, id, 'hello')?.consumedAt).toEqual(expect.any(Number))
     }, { timeout: 5000 })
-    await fx.sm.send(id, '/compact 保留 API 决策')
+    const compact = await fx.sm.send(id, '/compact 保留 API 决策')
+    expect(await fx.sm.steerQueuedMessage(id, compact.uuid!)).toBe(false)
     release()
 
     await vi.waitFor(() => {

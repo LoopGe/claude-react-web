@@ -704,3 +704,30 @@ describe('POST /sessions/:id/messages/:messageUuid/withdraw', () => {
     expect(await res.json()).toEqual({ error: 'message is not queued' })
   })
 })
+
+describe('POST /sessions/:id/messages/:messageUuid/steer', () => {
+  function makeSteerApp() {
+    const sm = {
+      steerQueuedMessage: vi.fn(async () => true),
+      send: vi.fn(),
+      sendContent: vi.fn(),
+    }
+    return { app: buildSessionRouter(sm as unknown as SessionManager), sm }
+  }
+
+  it('forwards the uuid and returns the steered outcome', async () => {
+    const { app, sm } = makeSteerApp()
+    const res = await app.request('/sessions/s1/messages/u-1/steer', { method: 'POST' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ steered: true })
+    expect(sm.steerQueuedMessage).toHaveBeenCalledWith('s1', 'u-1')
+  })
+
+  it('a refusal is a successful response with steered:false (the prompt keeps queueing)', async () => {
+    const { app, sm } = makeSteerApp()
+    sm.steerQueuedMessage.mockResolvedValueOnce(false)
+    const res = await app.request('/sessions/s1/messages/u-1/steer', { method: 'POST' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ steered: false })
+  })
+})

@@ -2076,6 +2076,29 @@ button.composer-shelf-branch:hover {
 .queued-msg-cancel:hover {
   color: var(--danger-text);
 }
+/* Per-card steer — promote this queued prompt into the running turn. Same
+   20px hit target as the ×; non-steerable cards keep the icon visible but
+   disabled so the reason stays discoverable via tooltip. */
+.queued-msg-steer {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+}
+.queued-msg-steer:hover:not(:disabled) {
+  color: var(--accent-text);
+}
+.queued-msg-steer:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 
 /* Schedule-time popover: fixed-position panel + full-screen transparent
    backdrop, so it floats above the chat area without being clipped. */

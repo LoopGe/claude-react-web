@@ -107,6 +107,61 @@ describe('QueuedMessages', () => {
     const { container } = render(<QueuedMessages items={[queuedItem('q1', 'first')]} />)
     expect(container.querySelector('.queued-msg-cancel')).toBeNull()
   })
+
+  it('per-card steer: an acked text card gets an enabled zap reporting its uuid', () => {
+    const steered: string[] = []
+    const { container } = render(
+      <QueuedMessages
+        items={[queuedItem('q1', 'first'), { ...queuedItem('q2', 'second'), sending: true }]}
+        onSteer={(uuid) => steered.push(uuid)}
+      />,
+    )
+    const buttons = container.querySelectorAll('.queued-msg-steer')
+    // Sending cards have no server uuid yet — no steer action.
+    expect(buttons).toHaveLength(1)
+    expect((buttons[0] as HTMLButtonElement).disabled).toBe(false)
+    expect(buttons[0]!.getAttribute('aria-label')).toBe('Steer into the running turn')
+    fireEvent.click(buttons[0]!)
+    expect(steered).toEqual(['q1'])
+  })
+
+  it('steer is rendered but disabled for attachment and slash prompts (reason in the tooltip)', () => {
+    const { container } = render(
+      <QueuedMessages
+        items={[
+          queuedItem('q-img', [imageBlock, fileBlock]),
+          queuedItem('q-slash', '/compact keep API decisions'),
+        ]}
+        onSteer={() => { throw new Error('disabled steer must not fire') }}
+      />,
+    )
+    const buttons = container.querySelectorAll<HTMLButtonElement>('.queued-msg-steer')
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) {
+      expect(button.disabled).toBe(true)
+      expect(button.getAttribute('aria-label')).toBe('Attachments and slash commands can only wait in the queue')
+    }
+    fireEvent.click(buttons[0]!)
+  })
+
+  it('steer treats an injected mention-context prefix as prose, not a slash command', () => {
+    const steered: string[] = []
+    const { container } = render(
+      <QueuedMessages
+        items={[queuedItem('q-mention', '[mention-context v1 refs=1]\nUser: other\n[/mention-context]\n\npivot now')]}
+        onSteer={(uuid) => steered.push(uuid)}
+      />,
+    )
+    const button = container.querySelector<HTMLButtonElement>('.queued-msg-steer')!
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    expect(steered).toEqual(['q-mention'])
+  })
+
+  it('renders no steer action without an onSteer handler', () => {
+    const { container } = render(<QueuedMessages items={[queuedItem('q1', 'first')]} />)
+    expect(container.querySelector('.queued-msg-steer')).toBeNull()
+  })
 })
 
 describe('queuedPreviewOf', () => {

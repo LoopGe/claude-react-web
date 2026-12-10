@@ -236,8 +236,8 @@ describe('isSteerableUserText', () => {
 
 // ── 路由矩阵 ─────────────────────────────────────────────────────────────
 
-describe('steering routing (dispatchUserMessage)', () => {
-  it('mid-turn plain text steers: no SDK queue, no promptUuids, steeredAt stamped, ring + sidecar', async () => {
+describe('queue-first sends + explicit steer routing', () => {
+  it('mid-turn plain text QUEUES by default: no supplement, no ring append, promptUuid recorded', async () => {
     const ctx = await makeSteeringSession()
     dirs.push(ctx.dir)
     const { sm, s, handle, info } = ctx
@@ -246,20 +246,72 @@ describe('steering routing (dispatchUserMessage)', () => {
     const first = await sm.send(info.id, 'first message')
     expect(handle.enqueueSupplement).not.toHaveBeenCalled()
     expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1)
-    // 第二条：mid-turn 纯文本 → steer
+    // 第二条：mid-turn 纯文本 → queued-not-published（不自动 steer）
     const second = await sm.send(info.id, 'pivot to python')
+    expect(handle.enqueueSupplement).not.toHaveBeenCalled()
+    expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1) // still only 'first'
+    expect((second as { steeredAt?: number }).steeredAt).toBeUndefined()
+    expect((second as { receivedAt?: number }).receivedAt).toEqual(expect.any(Number))
+    // ring 仍只有 first；第二条在 writer 的 queued-not-published 里等回合终结
+    expect(s.history).toHaveLength(1)
+    expect(s.promptUuids?.map((e) => e.u)).toEqual([first.uuid, second.uuid])
+    const writer = (sm as unknown as {
+      writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
+    }).writerFor(info.id)
+    expect(writer.queuedOps.map((o) => o.operationId)).toEqual([second.uuid])
+    await sm.shutdown()
+  })
+
+  it('explicit steer promotes a queued prompt: supplement, steeredAt, ring + sidecar, promptUuid pruned', async () => {
+    const ctx = await makeSteeringSession()
+    dirs.push(ctx.dir)
+    const { sm, s, handle, info } = ctx
+    const first = await sm.send(info.id, 'first message')
+    const second = await sm.send(info.id, 'pivot to python')
+    const steered = await sm.steerQueuedMessage(info.id, second.uuid!)
+    expect(steered).toBe(true)
     expect(handle.enqueueSupplement).toHaveBeenCalledWith({ uuid: second.uuid, text: 'pivot to python' })
     expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1) // 仍只有 first
     expect((second as { steeredAt?: number }).steeredAt).toEqual(expect.any(Number))
-    expect((second as { receivedAt?: number }).receivedAt).toEqual(expect.any(Number))
-    // ring 里两条都在；promptUuids 只有 first（steered 永不 echo，不进 FIFO）
+    // The steered prompt is published into the transcript now.
     expect(s.history).toHaveLength(2)
+    // A steered message starts no turn: only the real turn keeps a prompt uuid.
     expect(s.promptUuids?.map((e) => e.u)).toEqual([first.uuid])
     // sidecar 已落盘
     const steeredLoaded = await (sm as unknown as { steeredStore: { load(id: string): Promise<Array<{ u: string }>> } }).steeredStore.load(info.id)
     expect(steeredLoaded?.map((e) => e.u)).toEqual([second.uuid])
     // steeredInFlight 持有原文
     expect(s.steeredInFlight.get(second.uuid!)).toBeTruthy()
+    await sm.shutdown()
+  })
+
+  it('steer refuses a uuid that is not queued (idempotent: false, nothing changes)', async () => {
+    const ctx = await makeSteeringSession()
+    dirs.push(ctx.dir)
+    const { sm, handle, info } = ctx
+    await sm.send(info.id, 'first')
+    expect(await sm.steerQueuedMessage(info.id, 'not-a-real-uuid')).toBe(false)
+    expect(handle.enqueueSupplement).not.toHaveBeenCalled()
+    await sm.shutdown()
+  })
+
+  it('steer refuses when the turn already settled and restores the queued op', async () => {
+    const ctx = await makeSteeringSession()
+    dirs.push(ctx.dir)
+    const { sm, s, handle, info } = ctx
+    await sm.send(info.id, 'first')
+    const second = await sm.send(info.id, 'pivot')
+    const third = await sm.send(info.id, 'third')
+    s.pendingTurns = 0
+    s.turnActive = false
+    expect(await sm.steerQueuedMessage(info.id, third.uuid!)).toBe(false)
+    expect(handle.enqueueSupplement).not.toHaveBeenCalled()
+    expect((third as { steeredAt?: number }).steeredAt).toBeUndefined()
+    const writer = (sm as unknown as {
+      writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
+    }).writerFor(info.id)
+    // Refused prompt restored at ITS position — the prompt ahead keeps order.
+    expect(writer.queuedOps.map((o) => o.operationId)).toEqual([second.uuid, third.uuid])
     await sm.shutdown()
   })
 
@@ -295,39 +347,43 @@ describe('steering routing (dispatchUserMessage)', () => {
     await sm.shutdown()
   })
 
-  it('enqueue rejection (admission closed) falls through to the normal queue', async () => {
+  it('steer refusal (admission closed) leaves the prompt queued — no loss, no stamp', async () => {
     const ctx = await makeSteeringSession()
     dirs.push(ctx.dir)
     const { sm, handle, info } = ctx
     await sm.send(info.id, 'first')
-    handle.enqueueSupplement.mockReturnValue(false)
     const second = await sm.send(info.id, 'second')
-    // T7b: admission rejected → not steered → normal mid-turn path =
-    // queued-not-published ('first' enqueued immediately; 'second' materializes
-    // at the turn terminal). Both ledger entries present, neither lost.
+    handle.enqueueSupplement.mockReturnValue(false)
+    expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(false)
+    // Refused → restored to the writer queue ('first' enqueued immediately;
+    // 'second' materializes at the turn terminal). Both prompt uuids present.
     expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1)
     expect((second as { steeredAt?: number }).steeredAt).toBeUndefined()
     expect(s_of(sm, info.id).promptUuids?.map((e) => e.u)).toEqual([first_uuid(sm, info.id), second.uuid])
+    const writer = (sm as unknown as {
+      writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
+    }).writerFor(info.id)
+    expect(writer.queuedOps.map((o) => o.operationId)).toEqual([second.uuid])
     await sm.shutdown()
   })
 
-  it('handle without enqueueSupplement never steers (non-steering provider)', async () => {
+  it('steer refuses when the provider has no enqueueSupplement (non-steering provider)', async () => {
     const ctx = await makeSteeringSession()
     dirs.push(ctx.dir)
     const { sm, s, info } = ctx
     delete (s.handle as Partial<FakeHandle>).enqueueSupplement
     await sm.send(info.id, 'first')
     const second = await sm.send(info.id, 'second')
+    expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(false)
     expect((second as { steeredAt?: number }).steeredAt).toBeUndefined()
-    // T7b: a non-steering provider's mid-turn send is queued-not-published —
-    // only 'first' is in the ring now; 'second' materializes at the turn
-    // terminal (recorded in the ledger, not lost).
+    // Still queued-not-published — only 'first' is in the ring now; 'second'
+    // materializes at the turn terminal (recorded in the ledger, not lost).
     expect(s.history).toHaveLength(1)
     expect(s_of(sm, info.id).promptUuids?.map((e) => e.u)).toContain((second as { uuid: string }).uuid)
     await sm.shutdown()
   })
 
-  it('mid-turn slash invocation routes to the normal queue (turn-start interception owns it)', async () => {
+  it('mid-turn slash invocation stays queued even when explicitly steered (turn-start interception owns it)', async () => {
     const ctx = await makeSteeringSession()
     dirs.push(ctx.dir)
     const { sm, handle, info } = ctx
@@ -335,14 +391,19 @@ describe('steering routing (dispatchUserMessage)', () => {
     // A steered supplement injects LITERAL text at a tool-hook boundary — the
     // provider's turn-start interception/expansion (compact control action,
     // command/skill bodies, MCP prompts) never runs on it. Slash-shaped text
-    // must queue so that path owns it.
+    // must queue so that path owns it, so an explicit steer is refused.
     const second = await sm.send(info.id, '/compact keep API decisions')
+    expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(false)
     expect(handle.enqueueSupplement).not.toHaveBeenCalled()
     expect((second as { steeredAt?: number }).steeredAt).toBeUndefined()
-    // T7b queued-not-published: only 'first' enqueued immediately; the slash
+    // queued-not-published: only 'first' enqueued immediately; the slash
     // prompt materializes at the turn terminal (recorded in the ledger).
     expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1)
     expect(s_of(sm, info.id).promptUuids?.map((e) => e.u)).toContain((second as { uuid: string }).uuid)
+    const writer = (sm as unknown as {
+      writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
+    }).writerFor(info.id)
+    expect(writer.queuedOps.map((o) => o.operationId)).toEqual([second.uuid])
     await sm.shutdown()
   })
 })
@@ -374,6 +435,7 @@ describe('supplement delivery handler', () => {
     })()
     await sm.send(info.id, 'first') // 置 mid-turn
     const second = await sm.send(info.id, 'steer me')
+    expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
     const steeredAt = (second as { steeredAt?: number }).steeredAt
     // 模拟 provider 在钩子边界投递完成
     delivered(second.uuid!, { ok: true, boundary: 'PreToolUse' })
@@ -398,6 +460,7 @@ describe('supplement delivery handler', () => {
     const delivered = provider.lastOpts!.onSupplementDelivered!
     await sm.send(info.id, 'first')
     const second = await sm.send(info.id, 'steer me')
+    expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
     delivered(second.uuid!, { ok: false, reason: 'aborted' })
     const ringEntry = s.history.find((m) => (m as { uuid?: string }).uuid === second.uuid) as { injectedAt?: number }
     expect(ringEntry.injectedAt).toBeUndefined()
@@ -433,6 +496,7 @@ describe('turn-end steer fallback', () => {
     const { sm, s, handle, info } = ctx
     const first = await sm.send(info.id, 'first message')
     const second = await sm.send(info.id, 'pivot now')
+    expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
     expect(s.steeredInFlight.size).toBe(1)
     handle.drainSupplements.mockReturnValue([{ uuid: second.uuid! }])
     handle.enqueueUserMessage.mockClear()
@@ -459,8 +523,11 @@ describe('turn-end steer fallback', () => {
     const first = await sm.send(info.id, 'first message')
     // The ordinary dispatch path already records before enqueue.
     expect(s.promptUuids?.find((e) => e.u === first.uuid)?.v).toBe(first.uuid)
-    // Mid-turn steer: not enqueued, so no promptUuids entry yet.
+    // A mid-turn send queues and records a prompt uuid; the explicit steer
+    // promotes it and prunes that entry (a steered message starts no turn).
     const second = await sm.send(info.id, 'pivot now')
+    expect(s.promptUuids?.map((e) => e.u)).toEqual([first.uuid, second.uuid])
+    expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
     expect(s.promptUuids?.map((e) => e.u)).toEqual([first.uuid])
     handle.drainSupplements.mockReturnValue([{ uuid: second.uuid! }])
     ;(sm as unknown as { drainAndRequeueSteered: (s: unknown, settlesTurn: boolean) => void }).drainAndRequeueSteered(s, true)
@@ -476,6 +543,7 @@ describe('turn-end steer fallback', () => {
     const { sm, s, handle, info } = ctx
     await sm.send(info.id, 'first')
     const second = await sm.send(info.id, 'pivot now')
+    expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
     handle.drainSupplements.mockReturnValue([{ uuid: second.uuid! }])
     handle.enqueueUserMessage.mockClear()
     ;(sm as unknown as { drainAndRequeueSteered: (s: unknown, settlesTurn: boolean) => void }).drainAndRequeueSteered(
@@ -493,7 +561,8 @@ describe('turn-end steer fallback', () => {
     dirs.push(ctx.dir)
     const { sm, s, handle, info } = ctx
     await sm.send(info.id, 'first')
-    await sm.send(info.id, 'second')
+    const second = await sm.send(info.id, 'second')
+    expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
     handle.drainSupplements.mockReturnValue([])
     handle.enqueueUserMessage.mockClear()
     ;(sm as unknown as { drainAndRequeueSteered: (s: unknown, settlesTurn: boolean) => void }).drainAndRequeueSteered(s, true)
@@ -508,6 +577,7 @@ async function seedSteeredPending(sm: SessionManager, s: { id: string; steeredIn
   // 直接复用 send 路径置 mid-turn + steer，然后让 drain 返回该 uuid
   await sm.send(s.id, 'first')
   const steered = await sm.send(s.id, text)
+  expect(await sm.steerQueuedMessage(s.id, steered.uuid!)).toBe(true)
   handle.drainSupplements.mockReturnValue([{ uuid: steered.uuid! }])
   return steered
 }
@@ -590,35 +660,6 @@ describe('getHistoryPage splice integration', () => {
   })
 })
 
-// ── Task 11: config 开关 ────────────────────────────────────────────────
-
-describe('steering config toggle', () => {
-  it('defaults on; steering === false disables routing; snapshot exposes steeringSupported', async () => {
-    const ctx = await makeSteeringSession()
-    dirs.push(ctx.dir)
-    const { sm, handle, info } = ctx
-    const { config: liveConfig, __setConfigForTest } = await import('./config.js')
-    const before = { ...liveConfig }
-    try {
-      expect(liveConfig.steering).toBe(true)
-      // 默认开：mid-turn steer 生效 + 快照暴露能力位
-      await sm.send(info.id, 'first')
-      const steered = await sm.send(info.id, 'steer me')
-      expect(handle.enqueueSupplement).toHaveBeenCalledWith({ uuid: steered.uuid, text: 'steer me' })
-      expect(sm.list().find((i) => i.id === info.id)).toMatchObject({ steeringSupported: true })
-      // 关掉 → mid-turn 回退排队
-      handle.enqueueSupplement.mockClear()
-      __setConfigForTest({ ...before, steering: false })
-      const queued = await sm.send(info.id, 'queued now')
-      expect(handle.enqueueSupplement).not.toHaveBeenCalled()
-      expect((queued as { steeredAt?: number }).steeredAt).toBeUndefined()
-    } finally {
-      __setConfigForTest(before)
-      await sm.shutdown()
-    }
-  })
-})
-
 // ── seq 窗口集成（merge pinning test）────────────────────────────────────
 // Steered 消息在 dispatch 时由 pushToSession → recordTranscriptFor 打上 seq，
 // 自动进入 transcript seq store；重启后的 reconcile 从 sidecar 还原整窗，
@@ -640,6 +681,7 @@ describe('steered messages ride the transcript seq window', () => {
     // 第一条正常排队 → mid-turn；第二条 mid-turn 纯文本 → steer
     await sm.send(info.id, 'first message')
     const steered = await sm.send(info.id, 'pivot to python')
+    expect(await sm.steerQueuedMessage(info.id, steered.uuid!)).toBe(true)
     expect(handle.enqueueSupplement).toHaveBeenCalledWith({ uuid: steered.uuid, text: 'pivot to python' })
 
     // Dispatch 即打 seq（recordTranscriptFor 在 pushToSession 内同步执行）。

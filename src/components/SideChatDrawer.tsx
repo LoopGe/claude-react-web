@@ -237,6 +237,20 @@ export const SideChatDrawer = memo(function SideChatDrawer({
     })
   }, [session.id, toast, t])
 
+  /** Per-card steer (the dock zap). Same server route as the main composer;
+   *  `steered: false` just means the turn already ended — the prompt keeps its
+   *  normal queue slot. */
+  const handleSteerQueuedMessage = useCallback((uuid: string) => {
+    void api
+      .post<{ steered?: boolean }>(`/sessions/${session.id}/messages/${encodeURIComponent(uuid)}/steer`)
+      .then((res) => {
+        if (res?.steered !== true) toast.info(t('queued.steerMissed'))
+      })
+      .catch(() => {
+        toast.error(t('queued.steerFailed'))
+      })
+  }, [session.id, toast, t])
+
   const drawerRef = useRef<HTMLDivElement>(null)
   const { surfaceId } = useFloatingSurface({
     kind: 'dialog',
@@ -433,7 +447,13 @@ export const SideChatDrawer = memo(function SideChatDrawer({
       )}
 
       <div className="side-chat-drawer-footer">
-        {queuedItems.length > 0 && <QueuedMessages items={queuedItems} onCancel={handleCancelQueuedMessage} />}
+        {queuedItems.length > 0 && (
+          <QueuedMessages
+            items={queuedItems}
+            onCancel={handleCancelQueuedMessage}
+            onSteer={session.steeringSupported === false ? undefined : handleSteerQueuedMessage}
+          />
+        )}
         {pastedImages.images.length > 0 && (
           <ComposerImagePreviews images={pastedImages.images} onRemove={pastedImages.removeImage} />
         )}

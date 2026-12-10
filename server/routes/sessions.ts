@@ -742,6 +742,15 @@ export function buildSessionRouter(
     return c.json({ withdrawn })
   })
 
+  // Promote ONE queued user message into the running turn (the queued card's
+  // steer action). `{ steered: false }` is NOT an error: the prompt stays on
+  // its normal queue path (the turn terminal already materialized it, the
+  // content cannot ride a supplement, or steering admission just closed).
+  app.post('/sessions/:id/messages/:messageUuid/steer', async (c) => {
+    const steered = await sm.steerQueuedMessage(c.req.param('id'), c.req.param('messageUuid'))
+    return c.json({ steered })
+  })
+
   // Legacy history shim — kept one version period for old clients (spec §3:
   // "现有 /history 保留一个版本期，内部转发新端点，随后删除"). The response
   // shape { messages, totalCount, startIndex, hasMore } is unchanged, but the

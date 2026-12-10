@@ -1513,6 +1513,19 @@ describe('Composer queued messages row', () => {
     expect(onCancelQueuedMessage).toHaveBeenCalledWith('q1')
   })
 
+  it('forwards onSteerQueuedMessage to the card zap', () => {
+    const onSteerQueuedMessage = vi.fn()
+    const { container } = render(
+      <Composer
+        {...defaultProps}
+        queuedMessages={[queuedItem('q1', 'hello')]}
+        onSteerQueuedMessage={onSteerQueuedMessage}
+      />,
+    )
+    fireEvent.click(container.querySelector('.queued-msg-steer')!)
+    expect(onSteerQueuedMessage).toHaveBeenCalledWith('q1')
+  })
+
   it('unmounts the queued row immediately when the queue clears (no exit tween)', () => {
     // The dock card and the materialized transcript bubble must swap in ONE
     // commit: a collapse exit tween keeping the card mounted would render the

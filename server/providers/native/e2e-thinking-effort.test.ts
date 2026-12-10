@@ -393,6 +393,9 @@ describe('native steering through SessionManager', () => {
     await sm.send(id, 'start the turn')
     await streamingStarted
     const steer = await sm.send(id, 'pivot')
+    // Mid-turn sends queue by default; the explicit steer is what promotes
+    // this prompt into the running turn.
+    expect(await sm.steerQueuedMessage(id, steer.uuid!)).toBe(true)
     // Admission is the steering path, not the next-turn queue: the bubble is
     // stamped steeredAt and never enters promptUuids (it starts no turn).
     expect(liveSession(sm, id).steeredInFlight.has(steer.uuid!)).toBe(true)
@@ -470,6 +473,7 @@ describe('native steering through SessionManager', () => {
     await sm.send(id, 'start the turn')
     await streamingStarted
     const steer = await sm.send(id, 'late pivot')
+    expect(await sm.steerQueuedMessage(id, steer.uuid!)).toBe(true)
     release()
     // The turn ends, the manager requeues the leftover, and the requeued
     // prompt runs as its own turn: two terminal frames, two API requests.

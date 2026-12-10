@@ -194,6 +194,9 @@ interface Props {
   queuedMessages?: TranscriptItem[]
   /** Withdraw ONE acked-queued prompt by server uuid (the dock card's ×). */
   onCancelQueuedMessage?: (uuid: string) => void
+  /** Promote ONE acked-queued prompt into the running turn (the dock card's
+   *  steer action). Hidden when the session's provider cannot steer. */
+  onSteerQueuedMessage?: (uuid: string) => void
   /** Bump this number whenever the parent wants the textarea refocused
    *  (e.g. after a successful send, where the click on the Send button
    *  would otherwise leave focus on the button). */
@@ -331,6 +334,7 @@ export const Composer = memo(function Composer({
   queuedCount,
   queuedMessages = [],
   onCancelQueuedMessage,
+  onSteerQueuedMessage,
   focusSignal,
   onRecap,
   canRecap,
@@ -1416,7 +1420,13 @@ export const Composer = memo(function Composer({
             commit — an exit tween here would keep the card mounted (prompt
             visible in both places) for the tween's duration. Per-card
             chip-enter still animates the entrance. */}
-        {queuedMessages.length > 0 && <QueuedMessages items={queuedMessages} onCancel={onCancelQueuedMessage} />}
+        {queuedMessages.length > 0 && (
+          <QueuedMessages
+            items={queuedMessages}
+            onCancel={onCancelQueuedMessage}
+            onSteer={onSteerQueuedMessage}
+          />
+        )}
         {/* Rows above the editor. One AnimatedCollapse owns their height, so a
             row appearing or disappearing tweens instead of jumping the card —
             and it renders the same `composerRows` array its `open` is derived

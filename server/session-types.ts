@@ -823,7 +823,7 @@ export interface Session {
    *  signature fallback handles dedup). */
   promptUuids?: PromptUuidEntry[]
   /** In-flight steered messages (uuid → ring message object), populated by
-   *  SessionManager.trySteerMessage and cleared on injected / requeued /
+   *  SessionManager.steerQueuedMessage and cleared on injected / requeued /
    *  withdrawn (spec §6.1). Kept as a Map rather than a ring scan so the
    *  turn-end fallback can recover the original message even after ring
    *  eviction (historyCap). */

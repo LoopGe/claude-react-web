@@ -4405,13 +4405,10 @@ export class SessionManager {
     if (s.lastPromptSuggestions != null) {
       s.lastPromptSuggestions = undefined
     }
-    // Mid-run steering route (spec §6.1): a plain-text message sent while a
-    // turn is active goes into the supplement queue (injected at the next
-    // tool-hook boundary) INSTEAD of the SDK input queue. All downstream
-    // bookkeeping a queued prompt gets — SDK enqueue, promptUuids pairing,
-    // snapshot anchor — is skipped; the turn-end fallback re-routes anything
-    // undelivered back through the normal path.
-    if (this.trySteerMessage(s, userMsg)) return
+    // Sends NEVER steer implicitly: a mid-turn prompt always takes the queue
+    // route below. Steering is an explicit per-message action on the queued
+    // card (`steerQueuedMessage`), so the queue is the single source of truth
+    // for "what happens next" until the user promotes one prompt.
     // Providers receive resolved neutral blocks; the ring/broadcast keeps the
     // public structured content. File blocks stay neutral here (each provider
     // owns its file projection); resolved image blocks are projected to the
@@ -4506,49 +4503,80 @@ export class SessionManager {
     })
   }
 
-  /** Try to route a mid-turn plain-text message into steering (spec §6.1).
-   *  Returns true when the message took the steering path (broadcast + ring
-   *  still happen via pushToSession); false means the caller must run the
-   *  normal queue path. Four conditions (plan Task 6 / pre-flight ruling):
-   *  the global switch, the provider's steering member, plain-text-only
-   *  content (additionalContext is a string — images cannot ride it), and a
-   *  live turn. enqueue()'s own admission/version gate is the final arbiter
-   *  — a false return here is a transparent fallback, never an error. */
-  private trySteerMessage(s: Session, userMsg: AnyAgentUserMessage): boolean {
-    if (defaultConfig.steering === false) return false
-    const enqueue = (s.handle as ProviderSessionHandle & {
-      enqueueSupplement?: (entry: { uuid: string; text: string }) => boolean
-    }).enqueueSupplement
-    if (typeof enqueue !== 'function') return false
-    if (!isSteerableUserText(userMsg)) return false
-    if (!(s.pendingTurns > 0 || s.turnActive === true)) return false
-    if (!userMsg.uuid) return false // 无法跟踪的消息不 steer
-    const text = userTextOf(userMsg)
-    // Slash invocations belong to the provider's TURN-START path (the compact
-    // control action, command/skill expansion, MCP prompts). A steered
-    // supplement injects literal text at a tool-hook boundary — that path
-    // never runs on it, so `/compact` would reach the model as prose and no
-    // compaction would fire. Queue it instead; the normal-queue fallback
-    // materializes it at the turn terminal where interception owns it.
-    if (isSlashInvocation(text)) return false
-    if (!enqueue.call(s.handle, { uuid: userMsg.uuid, text })) return false
-    const steeredAt = stampSteeredAt(userMsg)
-    s.steeredInFlight.set(userMsg.uuid, userMsg as SDKUserMessage)
-    // Dispatch ledger (spec §8.1 drain-preserve): a undelivered supplement is
-    // preserved by a rebuild quiesce and replayed as a normal queued user turn.
-    const ledger = (s.dispatchLedger ??= new Map())
-    ledger.set(userMsg.uuid, { kind: 'supplement', dispatchOrdinal: this.writerFor(s.id).nextDispatchOrdinal(), payload: userMsg as SDKUserMessage })
-    // A steered message never starts a turn, so it must not keep the snapshot
-    // anchor captureAnchor just deferred for it (steering is mid-turn-only,
-    // so the defer path is the only one it can have taken). Drop it now, at
-    // the moment the steer decision is known (spec §6.1 skip list).
-    if (s.pendingSnapshotAnchors?.length) {
-      s.pendingSnapshotAnchors = s.pendingSnapshotAnchors.filter((u) => u !== userMsg.uuid)
-    }
-    void this.steeredStore.record(s.id, { u: userMsg.uuid, text, steeredAt })
-    log.info(`[session ${s.id}] steered ${userMsg.uuid.slice(0, 8)} mid-turn (${text.length} chars)`)
-    this.pushToSession(s, userMsg)
-    return true
+  /** Promote ONE queued-not-published prompt into the live turn (the queued
+   *  card's steer action). Runs on the writer's dispatch chain so it cannot
+   *  interleave a materialization: a prompt still queued here is guaranteed
+   *  unpublished (no seq, no ring), so the steer can publish it exactly like
+   *  the old automatic path did. Returns false — leaving the prompt on the
+   *  normal queue path — when the prompt is no longer queued (the turn
+   *  terminal already materialized it), when its content cannot ride a
+   *  supplement (attachments), when it is a slash invocation (turn-start
+   *  interception would never run), or when steering admission is closed.
+   *  Refusal is transparent by design: never an error, never a lost message. */
+  async steerQueuedMessage(id: string, uuid: string): Promise<boolean> {
+    return this.opLock.run(id, async () => {
+      const s = this.requireLive(id)
+      if (s.withdrawnUuids.includes(uuid)) return false
+      const writer = this.writerFor(id)
+      return writer.runSerialized(() => {
+        // Capture the position BEFORE the take so a refusal restores the prompt
+        // where the user queued it (not at the head). The serialized turn
+        // guarantees the array cannot shift between the capture and the take.
+        const index = writer.queuedOps.findIndex((o) => (o.payload as { uuid?: unknown }).uuid === uuid)
+        if (index < 0) return false
+        const op = writer.takeQueued(uuid)
+        if (!op) return false
+        const userMsg = op.payload as AnyAgentUserMessage
+        const enqueue = (s.handle as ProviderSessionHandle & {
+          enqueueSupplement?: (entry: { uuid: string; text: string }) => boolean
+        }).enqueueSupplement
+        const text = userTextOf(userMsg)
+        const admitted = typeof enqueue === 'function'
+          && isSteerableUserText(userMsg)
+          && userMsg.uuid === uuid
+          && text.length > 0
+          // Slash invocations belong to the provider's TURN-START path (the
+          // compact control action, command/skill expansion, MCP prompts). A
+          // supplement injects literal text at a tool-hook boundary, so the
+          // interception would never run; leave it queued.
+          && !isSlashInvocation(text)
+          && (s.pendingTurns > 0 || s.turnActive === true)
+          && enqueue.call(s.handle, { uuid, text })
+        if (!admitted) {
+          // Restore at its original position: the prompt never left the user's
+          // ordered queue from its point of view, and the turn terminal will
+          // materialize it normally.
+          writer.restoreQueuedAt(op, index)
+          return false
+        }
+        const steeredAt = stampSteeredAt(userMsg)
+        s.steeredInFlight.set(uuid, userMsg as SDKUserMessage)
+        // Dispatch ledger (spec §8.1 drain-preserve): an undelivered supplement
+        // is preserved by a rebuild quiesce and replayed as a normal queued
+        // user turn. Keep the op's original ordinal so the replay order matches
+        // the user's send order.
+        const ledger = (s.dispatchLedger ??= new Map())
+        ledger.set(uuid, { kind: 'supplement', dispatchOrdinal: op.dispatchOrdinal, payload: userMsg as SDKUserMessage })
+        // The queued route recorded this prompt as an upcoming turn; a steered
+        // message starts no turn, so its prompt-ledger entry and deferred
+        // snapshot anchor must not survive (the same skip list as the old
+        // automatic steer path).
+        s.promptUuids = (s.promptUuids ?? []).filter((e) => e.u !== uuid)
+        if (s.pendingSnapshotAnchors?.length) {
+          s.pendingSnapshotAnchors = s.pendingSnapshotAnchors.filter((u) => u !== uuid)
+          if (s.pendingSnapshotAnchors.length === 0) s.pendingSnapshotAnchors = undefined
+        }
+        void this.steeredStore.record(id, { u: uuid, text, steeredAt })
+        // Publish the prompt now (seq + ring + broadcast). The broadcast carries
+        // steeredAt, so every tab drops the dock card, renders the bubble with
+        // the injecting chip, and the message-queued placeholder is consumed by
+        // the exact-uuid echo. The turn-end fallback still owns requeueing it
+        // if no round boundary arrives.
+        this.pushToSession(s, userMsg)
+        log.info(`[session ${id}] steered queued ${uuid.slice(0, 8)} mid-turn (${text.length} chars)`)
+        return true
+      })
+    })
   }
 
   /** Record a just-sent top-level prompt's server-minted uuid (`u`) as an

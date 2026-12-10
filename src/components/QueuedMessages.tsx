@@ -5,15 +5,18 @@
  *  render pair and hands them here in send order; materialization or
  *  withdrawal drops the placeholder from intent, so a card disappears exactly
  *  when its bubble lands in (or leaves) the transcript. Each acked card
- *  carries a per-message × (single-message withdrawal); a still-sending card
- *  has no server uuid to address yet, and Stop's cancelQueued affordance
- *  remains the whole-set fallback. */
+ *  carries a per-message × (single-message withdrawal) and a steer action
+ *  (promote it into the running turn); a still-sending card has no server
+ *  uuid to address yet, and Stop's cancelQueued affordance remains the
+ *  whole-set fallback. */
 import { memo } from 'react'
 import type { TranscriptItem } from '../session-store/types'
 import type { SdkMessage } from '../types'
 import { useT } from '../i18n/useT'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
-import { IconClock, IconImage, IconPaperclip, IconX } from './icons/ToolIcons'
+import { IconClock, IconImage, IconPaperclip, IconX, IconZap } from './icons/ToolIcons'
+import { isSlashInvocation } from '../../shared/skills'
+import { splitMentionContext } from '../../shared/session-mention'
 
 /** Raw text preview + attachment counts for a queued prompt. Deliberately NO
  *  markdown stripping (extractMessagePlainText's remark parse is the search
@@ -34,11 +37,27 @@ export function queuedPreviewOf(msg: SdkMessage): { text: string; images: number
   return { text: texts.join('\n'), images, files }
 }
 
-export const QueuedMessages = memo(function QueuedMessages({ items, onCancel }: {
+/** Mirrors the server's steer gate (isSteerableUserText + isSlashInvocation):
+ *  text-only content, non-empty meaning, and not a slash invocation. A
+ *  disabled button is still rendered so the reason stays discoverable. */
+function queuedSteerable(item: TranscriptItem): boolean {
+  const content = item.msg.message?.content
+  const textOnly = typeof content === 'string'
+    || (Array.isArray(content) && content.every((b) => (b as { type?: string }).type === 'text'))
+  if (!textOnly) return false
+  const body = splitMentionContext(queuedPreviewOf(item.msg).text).body
+  return body.trim().length > 0 && !isSlashInvocation(body)
+}
+
+export const QueuedMessages = memo(function QueuedMessages({ items, onCancel, onSteer }: {
   items: TranscriptItem[]
   /** Withdraw ONE acked-queued prompt by server uuid. Sending cards (no server
    *  uuid yet) do not render the ×. */
   onCancel?: (uuid: string) => void
+  /** Promote ONE acked-queued prompt into the running turn by server uuid.
+   *  Sending cards render nothing; non-steerable cards render a disabled
+   *  button with the reason (attachments / slash invocation). */
+  onSteer?: (uuid: string) => void
 }) {
   const t = useT('chat')
   const setListOs = useOverlayScrollbar({ autoHide: 'leave' })
@@ -52,6 +71,7 @@ export const QueuedMessages = memo(function QueuedMessages({ items, onCancel }: 
     >
       {items.map((item) => {
         const { text, images, files } = queuedPreviewOf(item.msg)
+        const steerable = queuedSteerable(item)
         // Attachment-only prompts get a summary label instead of an empty card;
         // the summary already names the attachments, so badges are omitted.
         const summary = text === ''
@@ -72,6 +92,18 @@ export const QueuedMessages = memo(function QueuedMessages({ items, onCancel }: 
               <span className="queued-msg-badge"><IconPaperclip size={12} aria-hidden />{files}</span>
             )}
             <span className="queued-msg-status">{item.sending ? t('queued.sending') : t('queued.queued')}</span>
+            {!item.sending && onSteer && (
+              <button
+                type="button"
+                className="queued-msg-steer"
+                title={steerable ? t('queued.steer') : t('queued.steerDisabled')}
+                aria-label={steerable ? t('queued.steer') : t('queued.steerDisabled')}
+                disabled={!steerable}
+                onClick={() => onSteer(item.id)}
+              >
+                <IconZap size={12} />
+              </button>
+            )}
             {!item.sending && onCancel && (
               <button
                 type="button"

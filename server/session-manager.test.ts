@@ -11800,6 +11800,7 @@ describe('SessionManager', () => {
       const handle = s.handle as ClaudeSessionHandle
       handle.enqueueSupplement = () => true
       const supp = (await sm.send(info.id, 'pivot supplement') as { uuid: string }).uuid
+      expect(await sm.steerQueuedMessage(info.id, supp)).toBe(true)
       handle.drainSupplements = () => [{ uuid: supp }]
       expect(s.steeredInFlight.has(supp)).toBe(true)
       // The queued prompt has NO public seq yet (queued-not-published guarantee):
@@ -12130,6 +12131,7 @@ describe('SessionManager', () => {
       const handle = s.handle as ClaudeSessionHandle
       handle.enqueueSupplement = () => true
       const supp = (await sm.send(info.id, 'pivot') as { uuid: string }).uuid
+      expect(await sm.steerQueuedMessage(info.id, supp)).toBe(true)
       handle.drainSupplements = () => [{ uuid: supp }]
       const depthBefore = s.handle.queueDepth
       expect(depthBefore).toBeGreaterThan(0)
@@ -12160,6 +12162,7 @@ describe('SessionManager', () => {
       const handle = s.handle as ClaudeSessionHandle
       handle.enqueueSupplement = () => true
       const supp = (await sm.send(info.id, 'pivot') as { uuid: string }).uuid
+      expect(await sm.steerQueuedMessage(info.id, supp)).toBe(true)
       handle.drainSupplements = () => [{ uuid: supp }]
       writeJsonl(info.id, [
         JSON.stringify({ type: 'user', uuid: first, parent_tool_use_id: null, message: { role: 'user', content: 'first' } }),

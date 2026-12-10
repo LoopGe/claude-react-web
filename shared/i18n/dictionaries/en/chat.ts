@@ -111,6 +111,10 @@ export const en = {
   'queued.files.other': '{count} files',
   'queued.cancel': 'Cancel queued message',
   'queued.cancelFailed': 'Message already started processing — it can no longer be cancelled',
+  'queued.steer': 'Steer into the running turn',
+  'queued.steerDisabled': 'Attachments and slash commands can only wait in the queue',
+  'queued.steerMissed': 'The turn already ended — the message will send in order',
+  'queued.steerFailed': 'Could not steer the message',
 
   // Composer chrome.
   'composer.tasks.label': 'Background tasks',

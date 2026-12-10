@@ -21,6 +21,11 @@ The feasibility research (`docs/research/2026-11-30-queued-message-above-compose
 established that the server/protocol half of the split already exists —
 transcript membership for a queued prompt is purely a client render decision.
 
+**Updated 2026-12-10:** every mid-turn send now queues by default, and
+steering is an explicit per-card action on this dock — see
+[queue-first sends + explicit per-card steer](./2026-12-10-queued-message-steer.md).
+The dock layout, partition, and lifecycle described below are unchanged.
+
 ## Decision
 
 **The render merge partitions; the data flow does not change.**

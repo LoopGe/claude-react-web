@@ -153,7 +153,6 @@ export function GlobalSettingsModal({
   const [workingStuckMs, setWorkingStuckMs] = useState(0)
   const [defaultCwd, setDefaultCwd] = useState('')
   const [allowSensitivePathEdits, setAllowSensitivePathEdits] = useState(false)
-  const [steering, setSteering] = useState(true)
 
   // — Appearance tab state ?
   // Display / behaviour defaults for every session, staged as one object.
@@ -211,7 +210,6 @@ export function GlobalSettingsModal({
         setEnabledSkills(cfg.enabledSkills ?? [])
         setAppearance(appearanceFromFullConfig(cfg))
         setAllowSensitivePathEdits(cfg.allowSensitivePathEdits ?? false)
-        setSteering(cfg.steering ?? true)
       } catch (e) {
         if ((e as Error).name !== 'AbortError') setErr((e as Error).message)
       } finally {
@@ -284,7 +282,6 @@ export function GlobalSettingsModal({
         // a real OFF default).
         ...appearance,
         allowSensitivePathEdits,
-        steering,
       }
       await api.put('/config', updates)
       onSaved?.()
@@ -435,12 +432,10 @@ export function GlobalSettingsModal({
                   historyCap={historyCap}
                   workingStuckMs={workingStuckMs}
                   allowSensitivePathEdits={allowSensitivePathEdits}
-                  steering={steering}
                   onMaxUploadBytesChange={setMaxUploadBytes}
                   onHistoryCapChange={setHistoryCap}
                   onWorkingStuckMsChange={setWorkingStuckMs}
                   onAllowSensitivePathEditsChange={setAllowSensitivePathEdits}
-                  onSteeringChange={setSteering}
                 />
               )}
               {tab === 'appearance' && (
@@ -581,20 +576,17 @@ const MIN_MS = 60 * 1000
 
 function ServerTab({
   maxUploadBytes, historyCap, workingStuckMs, allowSensitivePathEdits,
-  steering,
   onMaxUploadBytesChange, onHistoryCapChange,
-  onWorkingStuckMsChange, onAllowSensitivePathEditsChange, onSteeringChange,
+  onWorkingStuckMsChange, onAllowSensitivePathEditsChange,
 }: {
   maxUploadBytes: number
   historyCap: number
   workingStuckMs: number
   allowSensitivePathEdits: boolean
-  steering: boolean
   onMaxUploadBytesChange: (v: number) => void
   onHistoryCapChange: (v: number) => void
   onWorkingStuckMsChange: (v: number) => void
   onAllowSensitivePathEditsChange: (v: boolean) => void
-  onSteeringChange: (v: boolean) => void
 }) {
   const uploadMb = Math.round(maxUploadBytes / MB)
   const stuckMin = Math.round(workingStuckMs / MIN_MS)
@@ -675,25 +667,6 @@ function ServerTab({
             label={t('global.server.sensitiveTitle')}
             checked={allowSensitivePathEdits}
             onChange={onAllowSensitivePathEditsChange}
-          />
-        </SettingsRow>
-      </section>
-
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('global.server.steering')}</h4>
-          <span className="settings-group-desc">
-            {t('global.server.steeringDesc')}
-          </span>
-        </div>
-        <SettingsRow
-          title={t('global.server.steeringTitle')}
-          hint={t('global.server.steeringHint')}
-        >
-          <Switch
-            label={t('global.server.steeringSwitch')}
-            checked={steering}
-            onChange={onSteeringChange}
           />
         </SettingsRow>
       </section>

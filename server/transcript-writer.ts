@@ -380,6 +380,19 @@ export class TranscriptWriter {
     return this.queued.splice(idx, 1)[0]
   }
 
+  /** Run a SYNCHRONOUS manager operation on the dispatch chain, serialized
+   *  against materializeQueued and every queued-not-published commit. A queued
+   *  prompt inspected here is guaranteed still unpublished (no seq, no ring):
+   *  the reverse of the withdrawal race, where a take may interleave a
+   *  materialization's fsync. The callback must not await — an await would
+   *  stall every later dispatch commit. Returns the callback's result. */
+  runSerialized<T>(fn: () => T): Promise<T> {
+    const run = this.dispatchQueue.then(fn)
+    this.pendingDispatch++
+    this.dispatchQueue = run.then(() => {}, () => {}).finally(() => { this.pendingDispatch-- })
+    return run
+  }
+
   /** Seed crash-recovered ops (Task 6) into the queue for materialization at the
    *  prior turn terminal. The caller follows with materializeQueued(). Restored
    *  ops keep their pre-crash ordinals, so the counter resumes past the recovered
@@ -413,6 +426,13 @@ export class TranscriptWriter {
    *  their original dispatch order. */
   restoreQueued(ops: readonly DispatchOp[]): void {
     this.queued.unshift(...ops)
+  }
+
+  /** Restore ONE taken op at its original queue position (a refused steer).
+   *  The caller captures the index from `queuedOps` inside a serialized turn,
+   *  so the array cannot have shifted between the capture and the take. */
+  restoreQueuedAt(op: DispatchOp, index: number): void {
+    this.queued.splice(index, 0, op)
   }
 
   /** Persist a rebuild-quiesce drain as `drained-to-pending` (spec §8.1 step 3,

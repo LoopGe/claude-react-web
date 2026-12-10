@@ -301,10 +301,10 @@ export interface SessionInfoBase<PM = string> {
    *  transitions only (spawn / exit / close / dispose), never per chunk.
    *  Not persisted — a shell never outlives its server lifetime. */
   terminalRunning?: boolean
-  /** Whether this session's provider implements mid-run steering (the
-   *  claude provider does; runtime degradation on old CLIs is handled inside
-   *  the handle, so this is the provider mechanism flag — spec §9). Drives
-   *  the composer's "will inject into the running turn" affordance. Not
+  /** Whether this session's provider implements mid-run steering (runtime
+   *  degradation is handled inside the handle, so this is the provider
+   *  mechanism flag — spec §9). The queued-message cards hide their steer
+   *  action when false; sends themselves never steer implicitly. Not
    *  persisted — re-derived from the provider registry on every snapshot. */
   steeringSupported?: boolean
   running: boolean

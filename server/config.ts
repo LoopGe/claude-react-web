@@ -214,10 +214,6 @@ interface ConfigFile {
    *  captures tool-mutated files into a lightweight git sidecar so sessions
    *  can preview or rewind individual file states. Default: true. */
   fileSnapshots?: boolean
-  /** Enable mid-run steering: plain-text messages sent while a turn is
-   *  active are injected into the current turn at tool-hook boundaries
-   *  instead of queueing as next-turn prompts. Default: true. */
-  steering?: boolean
   /** Desired state for OS-login auto-start (daemon). The OS registration is
    *  the actual state — this field records user intent so /api/daemon/status
    *  can detect drift (config on, task missing). Written ONLY by the daemon
@@ -353,8 +349,6 @@ export interface ServerConfig {
   readonly maxOutputTokens: number
   /** Enable shadow-repo file snapshots. Default: true. */
   readonly fileSnapshots: boolean
-  /** Mid-run steering global switch (spec §9). Default: true. */
-  readonly steering: boolean
   /** Mention pipeline kill switch — see ConfigFile.mentions. When false the
    *  send route parses nothing, resolves nothing and rewrites nothing: tokens
    *  stay literal text, byte-identical to legacy sends. Default: true. */
@@ -424,7 +418,6 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   allowSensitivePathEdits: false,
   maxOutputTokens: 128000,
   fileSnapshots: true,
-  steering: true,
   mentionsPayloadEnabled: true,
   autoStart: false,
   fileSnapshotsMaxUntrackedBytes: DEFAULT_MAX_UNTRACKED_BYTES,
@@ -918,10 +911,6 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     log.info(`fileSnapshots: ${merged.fileSnapshots}`)
   }
 
-  if (typeof file_.steering === 'boolean') {
-    ;(merged as { steering: boolean }).steering = file_.steering
-  }
-
   if (typeof file_.autoStart === 'boolean') {
     ;(merged as { autoStart: boolean }).autoStart = file_.autoStart
   }
@@ -1005,7 +994,6 @@ export const WRITABLE_CONFIG_KEYS = [
   'allowSensitivePathEdits',
   'maxOutputTokens',
   'fileSnapshots',
-  'steering',
   // Nested kill switch, written as config.json's `mentions.payload.enabled`.
   // A dotted key keeps PUT /config and `cli config set` flat while the file
   // keeps the spec's shape; see NESTED_WRITABLE_PATHS.
