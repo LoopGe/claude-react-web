@@ -777,6 +777,30 @@
   border-color: var(--v2-glass-border);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
 }
+/* Message-stream cards are paper, not glass: they take the same V2 edge
+   and 1px top rim as the chrome cards, with no backdrop-filter (the
+   virtual list pays a paint pass only, never a composite layer). The user
+   bubble and the semantic variants (tool/system/error/notice) keep their
+   own border colours. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .msg.assistant,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tool-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tool-group-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .workflow-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .findings-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .turn-changes-card {
+  border-color: var(--v2-glass-border);
+  box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
+}
+/* Nested subagent turns keep their dashed left rail. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .msg.assistant.subagent {
+  border-left-color: color-mix(in srgb, var(--fg-muted) 55%, transparent);
+}
+/* Re-assert the two clickable cards' hover edge over the base rule. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-card:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .workflow-card:hover {
+  border-color: var(--accent);
+}
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-card {
   border-color: var(--v2-glass-border);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
