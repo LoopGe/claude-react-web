@@ -34,7 +34,6 @@ import { useControlErrorText } from '../i18n/errorText'
 import { mcpDiagnostic } from '../../shared/mcp-types'
 import { McpToolRow } from './McpToolsList'
 import { CopyButton } from './ToolCard'
-import { FlagSettingsEditor } from './FlagSettingsEditor'
 import { ContextBar } from './ContextBar'
 import { ContextComposition } from './ContextComposition'
 import { IconChevronUp, IconChevronDown, IconLoader, IconSparkles, IconTerminal } from './icons/ToolIcons'
@@ -120,7 +119,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // mounts once per Chat panel (up to 3), so ids must not collide across
   // instances — useId guarantees document-unique values.
   const panelUid = useId()
-  const [settingsText, setSettingsText] = useState('{}')
   // Full context-usage breakdown from the (blocking) REST endpoint. Null
   // until it is fetched — now automatic when the Context or Skills tab
   // opens (see the effect near loadDetailedUsage()).
@@ -558,19 +556,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   const setSkillOverride = (override: SessionSkillOverride) =>
     runAndRefresh(() => api.post<{ session: SessionInfo }>(`/sessions/${session.id}/skill-override`, { override }))
 
-  const applySettings = async () => {
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(settingsText || '{}')
-    } catch (e) {
-      toast.error(tRuntime('settings.invalidJson', { message: (e as Error).message }))
-      return
-    }
-    await runAndRefresh(() =>
-      api.post<{ session: SessionInfo }>(`/sessions/${session.id}/settings`, { settings: parsed }),
-    )
-  }
-
   // ── Task budget (SDK Options.taskBudget — spawn-time only) ─────────
   // Persisted per-session intent. The SDK has no live setter (no Settings
   // key, no control method), so unlike the controls above this never
@@ -602,8 +587,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 
   // ── Auto-memory (enable / directory / auto-dream) ──────────────────
   // Persisted per-session intent: forwarded to the SDK via
-  // applyFlagSettings and re-applied on every re-spawn, so unlike the
-  // FlagSettingsEditor above these survive resume / fork / clear.
+  // applyFlagSettings and re-applied on every re-spawn, so these survive
+  // resume / fork / clear.
   // Dormant sessions have no live Query (setMemorySettings 404s), so the
   // controls are disabled until resumed. A provider without the memory
   // pipeline (memorySupported === false) locks them permanently — the
@@ -1199,17 +1184,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             }}
           />
         </SettingsRow>
-
-        <div className="settings-group-body">
-          <FlagSettingsEditor
-            value={settingsText}
-            onChange={setSettingsText}
-            disabled={busy || session.terminated}
-          />
-          <button className="btn btn-primary settings-apply-btn" onClick={applySettings} disabled={busy || session.terminated}>
-            {t('panel.live.apply')}
-          </button>
-        </div>
       </section>
 
       <section className="settings-group">

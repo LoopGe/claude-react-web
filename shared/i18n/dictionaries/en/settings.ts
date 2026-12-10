@@ -93,28 +93,6 @@ export const en = {
   'skillAdd.pickerSelect': 'Install this folder',
   'skillAdd.pickerHint': 'Select a folder that contains SKILL.md',
 
-  // ── SDK flag editor (Profiles tab) ──
-  'flags.tabPermissions': 'Permissions',
-  'flags.tabEnv': 'Env',
-  'flags.tabRaw': 'Raw JSON',
-  'flags.title': 'Flag settings',
-  'flags.defaultMode': 'Default mode',
-  'flags.allowRules': 'Allow rules',
-  'flags.denyRules': 'Deny rules',
-  'flags.onePerLine': 'one per line',
-  'flags.rulesHintPrefix': 'Rules use',
-  'flags.rulesHintSuffix': "syntax. Leave empty to use the session's default permissions.",
-  'flags.envKeyAria': 'Environment variable key',
-  'flags.envKeyPlaceholder': 'key',
-  'flags.envValueAria': 'Environment variable value',
-  'flags.envValuePlaceholder': 'value',
-  'flags.removeRow': 'Remove row',
-  'flags.addVariable': '+ Add variable',
-  'flags.envHint': 'Environment variables passed to the SDK subprocess.',
-  'flags.rawAria': 'Flag settings JSON',
-  'flags.rawHintPrefix': 'Calls',
-  'flags.rawHintSuffix': '. Top-level keys are shallow-merged across calls.',
-
   // ── Profiles tab ──
   'profiles.title': 'Profiles',
   'profiles.addProfile': '+ Add profile',

@@ -47,7 +47,6 @@ export const en = {
   'panel.live.taskBudgetHint':
     'API-side budget the model paces itself against. Applies on the next spawn (auto-recovery resume / fork / clear) — the running session is not affected.',
   'panel.live.nonePlaceholder': '(none)',
-  'panel.live.apply': 'Apply settings',
 
   // ── General tab: memory ──
   'panel.memory.title': 'Memory',

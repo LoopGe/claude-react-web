@@ -7366,60 +7366,6 @@ describe('SessionManager', () => {
       expect(liveRoots(info.id)).toBeUndefined()
     })
 
-    // The generic /settings route is a second door onto the same live memory
-    // state: it must run the SAME normalisation + mirror + roots refresh as
-    // the dedicated /memory route, or the live core and the persisted meta /
-    // broker roots diverge.
-    it('generic applySettings with memory keys mirrors s.memory and refreshes roots (setMemorySettings parity)', async () => {
-      const override = join(dir, 'custom-mem-generic')
-      const partial = { autoMemoryEnabled: true, autoMemoryDirectory: `  ${override}  `, autoDreamEnabled: false }
-      const generic = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
-      const viaGeneric = await sm.applySettings(generic.id, partial as never)
-      expect(viaGeneric.memory).toEqual({ autoMemoryEnabled: true, autoMemoryDirectory: override, autoDreamEnabled: false })
-      expect(liveRoots(generic.id)?.own).toBe(override)
-
-      const dedicated = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
-      const viaDedicated = await sm.setMemorySettings(dedicated.id, partial)
-      // Identical host state (mirror + broker roots) AND core state: the flag
-      // layer saw the same normalised values (the trimmed directory), so the
-      // core's live memorySettings agree with the persisted record.
-      expect(viaGeneric.memory).toEqual(viaDedicated.memory)
-      expect(liveRoots(generic.id)).toEqual(liveRoots(dedicated.id))
-      const coreOfSession = (id: string): { memorySettings: Record<string, unknown> } => nativeCoreOf(
-        (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!.handle,
-      ) as unknown as { memorySettings: Record<string, unknown> }
-      expect(coreOfSession(generic.id).memorySettings).toEqual(coreOfSession(dedicated.id).memorySettings)
-      expect(coreOfSession(generic.id).memorySettings.autoMemoryDirectory).toBe(override)
-      await store.flush()
-      expect(store.get(generic.id)?.memory).toEqual(viaDedicated.memory)
-    })
-
-    it('generic applySettings null-clears memory keys exactly like setMemorySettings', async () => {
-      const info = await sm.create({})
-      await sm.applySettings(info.id, { autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' } as never)
-      expect(sm.get(info.id).memory).toEqual({ autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-      await sm.applySettings(info.id, { autoMemoryEnabled: null, autoMemoryDirectory: null } as never)
-      expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ autoMemoryEnabled: null, autoMemoryDirectory: null })
-      expect(sm.get(info.id).memory).toBeUndefined()
-    })
-
-    it('generic applySettings forwards memory keys alongside other settings in one call', async () => {
-      const info = await sm.create({})
-      await sm.applySettings(info.id, { autoMemoryEnabled: true, autoCompactEnabled: true } as never)
-      expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ autoMemoryEnabled: true, autoCompactEnabled: true })
-      expect(sm.get(info.id).memory).toEqual({ autoMemoryEnabled: true })
-    })
-
-    it('generic applySettings rejects bad memory key types with 400 before forwarding (the /memory route guard)', async () => {
-      const info = await sm.create({})
-      const callsBefore = mockHandles[0].applyFlagSettings.mock.calls.length
-      await expect(sm.applySettings(info.id, { autoMemoryEnabled: 'yes' } as never)).rejects.toMatchObject({ status: 400 })
-      await expect(sm.applySettings(info.id, { autoDreamEnabled: 1 } as never)).rejects.toMatchObject({ status: 400 })
-      await expect(sm.applySettings(info.id, { autoMemoryDirectory: 42 } as never)).rejects.toMatchObject({ status: 400 })
-      await expect(sm.applySettings(info.id, { autoMemoryDirectory: '/mem\n/../etc' } as never)).rejects.toMatchObject({ status: 400 })
-      expect(mockHandles[0].applyFlagSettings.mock.calls.length).toBe(callsBefore)
-      expect(sm.get(info.id).memory).toBeUndefined()
-    })
   })
 
   it('applyHooks() forwards, records, and persists structured hooks', async () => {
@@ -7435,35 +7381,6 @@ describe('SessionManager', () => {
     expect(sm.getHooks(info.id).hooks).toEqual(hooks)
     await store.flush()
     expect(store.get(info.id)?.hooks).toEqual(hooks)
-  })
-
-  it('applySettings() validates raw hooks and persists them only after SDK success', async () => {
-    const info = await sm.create({})
-    const hooks = {
-      Notification: [{ hooks: [{ type: 'http' as const, url: 'https://example.com/hook' }] }],
-    }
-
-    await sm.applySettings(info.id, { hooks } as never)
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenCalledWith({ hooks })
-    expect(store.get(info.id)?.hooks).toEqual(hooks)
-
-    mockHandles[0].applyFlagSettings.mockRejectedValueOnce(new Error('SDK failed'))
-    await expect(sm.applySettings(info.id, { hooks: {} } as never)).rejects.toThrow('SDK failed')
-    expect(store.get(info.id)?.hooks).toEqual(hooks)
-  })
-
-  // `settings.env` reaches the live CLI through this generic route, so the
-  // spawn-merge blocklist has to apply here too — otherwise the rule only
-  // holds for the HTTP doors that happen to validate, and any other caller of
-  // this public method reopens the override.
-  it('applySettings() strips a blocked env override before forwarding', async () => {
-    const info = await sm.create({})
-
-    await sm.applySettings(info.id, {
-      env: { CLAUDE_CONFIG_DIR: '/tmp/sess-home', MY_FLAG: '1' },
-    } as never)
-
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenCalledWith({ env: { MY_FLAG: '1' } })
   })
 
   // --- capability projection (DECLARED per exact route) ---
@@ -16876,62 +16793,6 @@ describe('setAgent (mid-session persona switch)', () => {
     const { smLocal } = await setup()
     await expect(smLocal.setAgent('nope', 'reviewer')).rejects.toThrow(/not found/)
     await smLocal.shutdown()
-  })
-
-  describe('via the generic /settings door', () => {
-    it('validates a raw Settings.agent and mirrors it onto the session', async () => {
-      const { smLocal, sessionStore } = await setup()
-      const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
-      const handle = mockHandles[mockHandles.length - 1]
-      handle.applyFlagSettings.mockClear()
-
-      const next = await smLocal.applySettings(info.id, { agent: 'reviewer' } as never)
-
-      expect(handle.applyFlagSettings).toHaveBeenCalledWith(expect.objectContaining({ agent: 'reviewer' }))
-      // Without the mirror, SessionInfo.agent would disagree with the live
-      // process forever — the exact desync this feature exists to avoid.
-      expect(next.agent).toBe('reviewer')
-      expect(sessionStore.get(info.id)?.agent).toBe('reviewer')
-      await smLocal.shutdown()
-    })
-
-    it('rejects an unknown / disabled name instead of forwarding it', async () => {
-      const { smLocal } = await setup()
-      const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model' })
-      const handle = mockHandles[mockHandles.length - 1]
-      handle.applyFlagSettings.mockClear()
-
-      await expect(smLocal.applySettings(info.id, { agent: 'ghost' } as never))
-        .rejects.toThrow('agent "ghost" is not defined')
-      await expect(smLocal.applySettings(info.id, { agent: 'off' } as never))
-        .rejects.toThrow('agent "off" is disabled')
-
-      expect(handle.applyFlagSettings).not.toHaveBeenCalled()
-      await smLocal.shutdown()
-    })
-
-    it('normalizes a blank name to null so the CLI never sees an empty agent', async () => {
-      const { smLocal } = await setup()
-      const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model', agent: 'reviewer' })
-      const handle = mockHandles[mockHandles.length - 1]
-      handle.applyFlagSettings.mockClear()
-
-      const next = await smLocal.applySettings(info.id, { agent: '  ' } as never)
-
-      expect(handle.applyFlagSettings).toHaveBeenCalledWith(expect.objectContaining({ agent: null }))
-      expect(next.agent).toBeUndefined()
-      await smLocal.shutdown()
-    })
-
-    it('leaves the persona untouched when the payload has no agent key', async () => {
-      const { smLocal } = await setup()
-      const info = await smLocal.create({ cwd: TEST_CWD, model: 'test-model', agent: 'reviewer' })
-
-      const next = await smLocal.applySettings(info.id, { autoCompactEnabled: true } as never)
-
-      expect(next.agent).toBe('reviewer')
-      await smLocal.shutdown()
-    })
   })
 })
 

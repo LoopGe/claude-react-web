@@ -599,13 +599,9 @@ export interface Session {
    *  happens to call getContextUsage — see SdkAutoCompactFacts for why this is
    *  opportunistic rather than fetched per turn. Not persisted. */
   lastSdkAutoCompact?: import('./session-pump.js').SdkAutoCompactFacts
-  /** True while a background getContextUsage() probe for the above is in
-   *  flight. The control request has no SDK-side timeout, so this keeps a
-   *  wedged subprocess from accumulating one hung promise per pin drag. */
-  autoCompactProbeInFlight?: boolean
   /** True while the turn-end context-usage reconciliation probe (see
-   *  PumpDeps.reconcileContextUsage) is in flight — same no-timeout concern
-   *  as autoCompactProbeInFlight. Deliberately a SEPARATE flag: the pin probe
+   *  PumpDeps.reconcileContextUsage) is in flight — the control request has no
+   *  SDK-side timeout. Deliberately a SEPARATE flag from the seed's: the seed
    *  skips mid-turn while the reconcile probe fires exactly at turn end
    *  (including with queued turns still pending), so the two can coexist. */
   contextUsageProbeInFlight?: boolean

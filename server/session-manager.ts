@@ -47,7 +47,7 @@ import { TaskOutputStore } from './task-output-store.js'
 import { SnapshotStore } from './snapshot/snapshot-store.js'
 import { SnapshotService, type RewindPreview } from './snapshot/snapshot-service.js'
 import { McpConfigStore } from './mcp-config.js'
-import { agentUnusableReason, normalizeAgentName, type AgentDefinitionStore } from './agent-definition-store.js'
+import { agentUnusableReason, type AgentDefinitionStore } from './agent-definition-store.js'
 import { RecapManager } from './recap.js'
 import { AuxUsageTracker } from './aux-usage.js'
 import type { UsageAuxCaller, UsageAuxReading } from '../shared/usage.js'
@@ -200,9 +200,7 @@ import type { ProviderRegistry } from './providers/registry.js'
 import { canAdoptToNative } from './providers/native-availability.js'
 import {
   emptyHooksConfig,
-  formatHooksValidationErrors,
   toSdkHooksSettings,
-  validateSessionHooksConfig,
   type HookRunRecord,
   type HookRuntimeEvent,
   type SessionHooksConfig,
@@ -1003,16 +1001,14 @@ function autoCompactPressureFromRaw(raw: unknown): AutoCompactPressure | null {
   }
 }
 
-/** The memory-key partial both settings doors accept: the dedicated /memory
- *  route (setMemorySettings) and the generic /settings route (applySettings).
- *  A null value clears the key back to its project/SDK default. */
+/** The memory-key partial the dedicated /memory route accepts
+ *  (setMemorySettings). A null value clears the key back to its project/SDK
+ *  default. */
 type MemorySettingsPartial = {
   autoMemoryEnabled?: boolean | null
   autoMemoryDirectory?: string | null
   autoDreamEnabled?: boolean | null
 }
-
-const MEMORY_SETTING_KEYS = ['autoMemoryEnabled', 'autoMemoryDirectory', 'autoDreamEnabled'] as const
 
 export class SessionManager {
   private sessions = new Map<string, Session>()
@@ -6946,92 +6942,6 @@ export class SessionManager {
     return this.info(s)
   }
 
-  async applySettings(id: string, settings: Settings): Promise<SessionInfo> {
-    const forwarded = settings && typeof settings === 'object' && !Array.isArray(settings)
-      ? { ...(settings as Record<string, unknown>) }
-      : {}
-    // Product rule: auto-compact never turns off in this app. The raw-JSON
-    // settings box can send `autoCompactEnabled: false` — coerce before the
-    // SDK sees it so a stray toggle cannot disable compaction.
-    if ('autoCompactEnabled' in forwarded) forwarded.autoCompactEnabled = true
-    const hooksResult = 'hooks' in forwarded
-      ? validateSessionHooksConfig(forwarded.hooks ?? {})
-      : null
-    // Another second-door case, exactly like `agent` below: `settings.env`
-    // reaches the live CLI through this generic route, so the blocklist has to
-    // be applied here rather than only at the HTTP sites that validate it.
-    if ('env' in forwarded) {
-      forwarded.env = filterClientEnv(forwarded.env as Record<string, string> | undefined)
-    }
-    // `agent` is a legitimate Settings key, so this generic route is a SECOND
-    // door onto the main-thread persona (the raw-JSON settings box can send
-    // it). Left unhandled it would forward an unvalidated name to the SDK and
-    // never touch `s.agent`, leaving the live process and the broadcast
-    // SessionInfo permanently disagreeing. So: same normalisation and same
-    // store check as setAgent, and mirror the result onto the session below.
-    let agentIntent: { next: string | null } | undefined
-    if ('agent' in forwarded) {
-      const parsed = normalizeAgentName(forwarded.agent)
-      if (!parsed.ok) throw new HttpError(400, parsed.error)
-      if (parsed.name != null) {
-        const reason = agentUnusableReason(this.agentStore, parsed.name)
-        if (reason) throw new HttpError(400, reason)
-      }
-      // Normalised so the flag layer receives the same `null`-means-clear
-      // value setAgent sends (a blank string would otherwise reach the CLI).
-      forwarded.agent = parsed.name
-      agentIntent = { next: parsed.name }
-    }
-    // The memory keys are a SECOND door onto the same live state as the
-    // dedicated /memory route: the core accepts them, so forwarding them raw
-    // would mutate its live memorySettings/roots while s.memory and the
-    // broker's containment roots kept the old values. Extract them and run
-    // the SAME normalisation + mirror as setMemorySettings (the env/agent
-    // second-door precedent above); the type guards match the /memory route's.
-    let memoryPartial: MemorySettingsPartial | undefined
-    if (MEMORY_SETTING_KEYS.some((key) => key in forwarded)) {
-      memoryPartial = {}
-      for (const key of MEMORY_SETTING_KEYS) {
-        if (!(key in forwarded)) continue
-        const value = forwarded[key]
-        if (key === 'autoMemoryDirectory') {
-          if (value !== null && typeof value !== 'string') throw new HttpError(400, 'autoMemoryDirectory must be a string or null')
-          if (typeof value === 'string' && /[\0\n\r]/.test(value)) throw new HttpError(400, 'autoMemoryDirectory contains invalid characters')
-          memoryPartial.autoMemoryDirectory = value
-        } else {
-          if (value !== null && typeof value !== 'boolean') throw new HttpError(400, `${key} must be a boolean or null`)
-          memoryPartial[key] = value
-        }
-        delete forwarded[key]
-      }
-      Object.assign(forwarded, this.memoryFlagsOf(memoryPartial))
-    }
-    let normalizedHooks: SessionHooksConfig | undefined
-    if (hooksResult && !hooksResult.ok) {
-      throw new HttpError(400, `invalid hooks settings: ${formatHooksValidationErrors(hooksResult.errors)}`)
-    }
-    if (hooksResult?.ok) {
-      normalizedHooks = emptyHooksConfig(hooksResult.value) ? {} : hooksResult.value
-      forwarded.hooks = toSdkHooksSettings(normalizedHooks)
-    }
-    return this.applyFlagSettingAndPersist(id, forwarded, 'flag settings', (s) => {
-      if (normalizedHooks) s.hooks = normalizedHooks
-      // Mirror the persona onto the session so SessionInfo / the persisted
-      // meta / every re-spawn path agree with what the CLI was just told.
-      if (agentIntent) s.agent = agentIntent.next ?? undefined
-      // Memory keys ride the same mirror + roots refresh as setMemorySettings.
-      if (memoryPartial) this.mirrorMemorySettings(s, memoryPartial)
-      // `autoCompactEnabled` (the CLI's on/off toggle) — refresh the cached
-      // CLI facts so the ContextBar's off-state display follows. The
-      // compaction WINDOW is no longer managed here: it rides spawn-time
-      // Options.settings or the CLI's /autocompact.
-      if ('autoCompactEnabled' in forwarded) {
-        s.lastSdkAutoCompact = undefined
-        this.probeAutoCompactFacts(s)
-      }
-    })
-  }
-
   getHooks(id: string): { hooks: SessionHooksConfig; runs: HookRunRecord[] } {
     const s = this.sessions.get(id)
     if (s) return { hooks: s.hooks ?? {}, runs: s.hookRuns.slice() }
@@ -7192,7 +7102,7 @@ export class SessionManager {
   /** Shared implementation for the "forward a flag to the SDK via
    *  applyFlagSettings, then record the intent locally" pattern shared by
    *  ~10 session setters (setFastMode, setEffortLevel,
-   *  setMemorySettings, togglePlugin, applyHooks, applySettings).
+   *  setMemorySettings, togglePlugin, applyHooks).
    *  Each setter differs only in: which flags to send, the action label
    *  (for capability gating + error messages), an optional capability, and
    *  what to mutate on the Session once the SDK call succeeds. Centralizing
@@ -7247,9 +7157,7 @@ export class SessionManager {
    *  present in `partial` are touched; when the last key is cleared the
    *  whole `memory` object becomes undefined ("never pinned"). The SDK
    *  silently ignores autoMemoryDirectory when projectSettings pins it —
-   *  no error surfaces here. The generic /settings route (applySettings)
-   *  shares the same normalisation and mirror, so both doors produce
-   *  identical host + core state. */
+   *  no error surfaces here. */
   async setMemorySettings(id: string, partial: MemorySettingsPartial): Promise<SessionInfo> {
     const flags = this.memoryFlagsOf(partial)
     if (Object.keys(flags).length === 0) return this.info(this.requireLive(id))
@@ -7285,8 +7193,7 @@ export class SessionManager {
   /** Normalise the memory keys for the flag layer: only present keys ride,
    *  null clears, and the directory is trimmed / whitespace-only normalised
    *  to null (a literal " " dir would otherwise reach the SDK while the UI
-   *  shows "not set"). Shared by setMemorySettings and applySettings so both
-   *  doors forward identical flags. */
+   *  shows "not set"). */
   private memoryFlagsOf(partial: MemorySettingsPartial): Record<string, boolean | string | null> {
     const flags: Record<string, boolean | string | null> = {}
     if ('autoMemoryEnabled' in partial) flags.autoMemoryEnabled = partial.autoMemoryEnabled ?? null
@@ -7819,27 +7726,6 @@ export class SessionManager {
     return { ...(raw as Record<string, unknown>), autoCompactEnabled: rawEnabled }
   }
 
-  /** Fire-and-forget getContextUsage() purely to refresh the CLI's real
-   *  auto-compact facts after an `autoCompactEnabled` toggle, so the
-   *  ContextBar settles on the truth instead of our derived approximation.
-   *
-   *  Deliberately background: this control request has no SDK-side timeout, so
-   *  awaiting it would let a wedged subprocess hang the settings response.
-   *  Skipped mid-turn (a busy subprocess delays control_response) and while
-   *  another probe is in flight, and every failure is swallowed to debug —
-   *  the derived threshold already on the snapshot stays as the fallback. */
-  private probeAutoCompactFacts(s: Session): void {
-    this.fireContextUsageProbe(s, {
-      flag: 'autoCompactProbeInFlight',
-      skipMidTurn: true,
-      label: 'auto-compact fact probe',
-      onResolved: (raw) => {
-        const facts = parseSdkAutoCompactFacts(raw)
-        if (facts) applySdkAutoCompactFacts(s, facts)
-      },
-    })
-  }
-
   /** Fire-and-forget getContextUsage() that REPLACES the pump-derived
    *  context snapshot with the CLI's OWN accounting, fired by the pump after
    *  every non-empty result whose derivation failed (see
@@ -7858,7 +7744,7 @@ export class SessionManager {
    *  Session.aggregateUsageWire from the first real such result to disable the
    *  partial assistant derivation mid-turn (see session-pump.ts).
    *
-   *  Unlike probeAutoCompactFacts this deliberately does NOT skip while
+   *  Unlike the zero-turn seed probe this deliberately does NOT skip while
    *  pendingTurns > 0: queued-input sessions flow from turn to turn without
    *  ever going idle, so a pendingTurns guard would starve the correction
    *  forever — the exact scenario it exists for. Control requests do get
@@ -8030,7 +7916,7 @@ export class SessionManager {
    *  local formula replica — a threshold-less response would resolve the
    *  local FORMULA and overwrite a real number (see reconcile's note).
    *  logDrift=false: probes fire per-turn/periodically — the drift warning
-   *  is for the rare paths (pin probe, REST pull). */
+   *  is for the rare paths (REST pull). */
   private foldSdkAutoCompactFacts(s: Session, raw: unknown): void {
     const facts = parseSdkAutoCompactFacts(raw)
     if (!facts) return
@@ -8046,18 +7932,17 @@ export class SessionManager {
    *  delay control_response indefinitely), so background probes race their
    *  own timer — without it, one wedged subprocess would hold the in-flight
    *  flag for the session's remaining life and silently disable the probe
-   *  forever. Shared scaffolding for probeAutoCompactFacts (pin changes),
-   *  reconcileContextUsage (turn-end correction), and seedContextUsage
-   *  (zero-turn bar paint): running/terminated guard, optional mid-turn
-   *  skip, per-flag in-flight dedup, sync-throw containment, timeout race,
-   *  and flag release in finally. Returns whether the probe actually
-   *  started — skipped attempts (mid-turn, flag-busy, non-running, missing
-   *  capability) report false so callers that meter attempts (the seed
-   *  cooldown) don't charge for them. */
+   *  forever. Shared scaffolding for reconcileContextUsage (turn-end
+   *  correction) and seedContextUsage (zero-turn bar paint): running/terminated
+   *  guard, optional mid-turn skip, per-flag in-flight dedup, sync-throw
+   *  containment, timeout race, and flag release in finally. Returns whether
+   *  the probe actually started — skipped attempts (mid-turn, flag-busy,
+   *  non-running, missing capability) report false so callers that meter
+   *  attempts (the seed cooldown) don't charge for them. */
   private fireContextUsageProbe(
     s: Session,
     opts: {
-      flag: 'autoCompactProbeInFlight' | 'contextUsageProbeInFlight' | 'contextUsageSeedInFlight'
+      flag: 'contextUsageProbeInFlight' | 'contextUsageSeedInFlight'
       label: string
       onResolved: (raw: unknown) => void
       /** Called AFTER the in-flight flag has been released (both success and
@@ -12670,7 +12555,7 @@ export class SessionManager {
    *    setCliDebug, setFirstPartyTool (setAppTools nests it), setMcpServers,
    *    attachGlobalMcpServer, detachGlobalMcpServer, setSkillOverride
    *    applyFlagSettingAndPersist — the sole persist path of setAgent,
-   *                        applySettings, applyHooks, setFastMode,
+   *                        applyHooks, setFastMode,
    *                        setMemorySettings, setEffortLevel,
    *                        togglePlugin; locked there.
    *

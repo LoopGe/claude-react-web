@@ -31,7 +31,6 @@ export const zh = {
   'settings.applied': '设置已应用',
   'settings.applyFailed': '无法应用设置：{message}',
   'settings.renameSessionFailed': '无法重命名会话：{message}',
-  'settings.invalidJson': 'JSON 无效：{message}',
   'settings.taskBudgetInvalid': '任务预算必须是正整数',
   'settings.mcpReconnected': '已重新连接 MCP 服务器“{name}”',
   'settings.mcpReconnectUnconfirmed': '重新连接未恢复 MCP 服务器“{name}”',

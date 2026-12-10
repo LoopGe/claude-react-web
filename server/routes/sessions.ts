@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { serverDefaultCwd, withDefaultCwd } from '../default-cwd.js'
 import { isAbsolute, join, resolve } from 'node:path'
-import type { Options, PermissionMode, Settings } from '../../shared/sdk-shapes/index.js'
+import type { Options, PermissionMode } from '../../shared/sdk-shapes/index.js'
 import { SessionManager, cwdMissing, workingDirMissingMsg } from '../session-manager.js'
 import { safeJson, safeJsonOptional } from './index.js'
 import type { TranscriptDetailMode } from '../../shared/transcript-detail.js'
@@ -1116,18 +1116,6 @@ export function buildSessionRouter(
     return c.json({ session: info })
   })
 
-  // Apply flag settings
-  app.post('/sessions/:id/settings', async (c) => {
-    const body = await safeJson<{ settings?: Settings }>(c.req)
-    // Flag settings carry their own `env` map, which applySettings forwards to
-    // the live session. Without repeating the create-time guard here, this
-    // door reopens the very overrides validateEnv exists to block.
-    const envErr = validateEnv((body?.settings as { env?: unknown } | undefined)?.env)
-    if (envErr) return c.json({ error: envErr }, 400)
-    const info = await sm.applySettings(c.req.param('id'), body.settings ?? {})
-    return c.json({ session: info })
-  })
-
   // Read the session's RAM tool-surface profile (tools / allowedTools /
   // disallowedTools / toolAliases / toolConfig). Undefined = inherit defaults.
   app.get('/sessions/:id/tool-profile', async (c) => {
@@ -1173,9 +1161,7 @@ export function buildSessionRouter(
   // applyFlagSettings({ agent }) and persisted so re-spawns keep it.
   //
   // Only the SHAPE is normalized here; existence / enabled-ness is validated in
-  // SessionManager.setAgent, which the raw-`Settings.agent` door
-  // (POST /sessions/:id/settings) routes through too — so neither door can set
-  // a persona the store doesn't back.
+  // SessionManager.setAgent, so a persona the store doesn't back is refused.
   //
   // Scope: names must be AgentDefinitionStore entries. SDK built-ins and
   // filesystem agents (which GET /sessions/:id/agents also lists) are NOT

@@ -13,7 +13,6 @@ function makeApp() {
     list: vi.fn(() => []),
     create: vi.fn(() => ({ id: 's1' })),
     mergeMcpServersAsync: vi.fn(async () => undefined),
-    applySettings: vi.fn(() => ({ id: 's1' })),
   }
   return { app: buildSessionRouter(sm as unknown as SessionManager), sm }
 }
@@ -46,34 +45,6 @@ describe('POST /sessions env validation', () => {
     // object is no longer empty: the route applies the host default cwd to any
     // create that omits one, so this asserts only that the env stayed outside it.
     expect(sm.create).toHaveBeenCalledWith(expect.any(Object), { MY_FLAG: '1' }, undefined, false)
-  })
-
-  // Flag settings carry their own `env` map and are forwarded straight to
-  // applySettings, so the create-time guard alone leaves a second door open
-  // for the same override.
-  it('rejects a per-session CLAUDE_CONFIG_DIR override via the settings door', async () => {
-    const { app, sm } = makeApp()
-    const res = await app.request('/sessions/s1/settings', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ settings: { env: { CLAUDE_CONFIG_DIR: '/tmp/sess-home' } } }),
-    })
-    expect(res.status).toBe(400)
-    expect((await res.json()) as { error: string }).toMatchObject({
-      error: expect.stringContaining('CLAUDE_CONFIG_DIR'),
-    })
-    expect(sm.applySettings).not.toHaveBeenCalled()
-  })
-
-  it('still applies ordinary flag settings', async () => {
-    const { app, sm } = makeApp()
-    const res = await app.request('/sessions/s1/settings', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ settings: { env: { MY_FLAG: '1' } } }),
-    })
-    expect(res.status).toBe(200)
-    expect(sm.applySettings).toHaveBeenCalledWith('s1', { env: { MY_FLAG: '1' } })
   })
 
   // The create body carries its OWN optional `settings` object, which reaches

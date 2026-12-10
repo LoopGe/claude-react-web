@@ -105,9 +105,8 @@ export class AgentDefinitionStore extends JsonFileStore<StoredAgentDefinition> {
  *  Blank matters: an empty string reaching `agentUnusableReason` would produce
  *  a baffling `agent "" is not defined` instead of just clearing the persona.
  *
- *  Shared by the two doors that can set a main-thread agent on a LIVE session —
- *  `POST /sessions/:id/agent` and the raw `Settings.agent` key accepted by
- *  `POST /sessions/:id/settings` — so the two can't drift on what counts as
+ *  Shared by the `POST /sessions/:id/agent` route and
+ *  `SessionManager.setAgent` so the two can't drift on what counts as
  *  "clear" or on the error message. */
 export function normalizeAgentName(
   raw: unknown,

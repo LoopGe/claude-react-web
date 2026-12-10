@@ -34,7 +34,6 @@ export const en = {
   'settings.applied': 'Settings applied',
   'settings.applyFailed': "Couldn't apply settings: {message}",
   'settings.renameSessionFailed': "Couldn't rename session: {message}",
-  'settings.invalidJson': 'Invalid JSON: {message}',
   'settings.taskBudgetInvalid': 'Task budget must be a positive whole number',
   'settings.mcpReconnected': 'Reconnected MCP server "{name}"',
   'settings.mcpReconnectUnconfirmed': 'Reconnect did not restore MCP server "{name}"',

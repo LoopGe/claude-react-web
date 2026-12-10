@@ -295,6 +295,14 @@ What it costs / discloses:
   all removed (the last of it in a Phase 4 follow-up). A legacy meta's persisted
   `sandbox` key is not read on load, so an old sandbox-enabled session resumes
   normally instead of 501-ing. The permission broker is the execution gate.
+- **The SDK flag-settings surface is gone.** The session Settings panel's
+  Permissions / Env / Raw-JSON editor (`FlagSettingsEditor`) predated the native
+  provider: its `permissions` and `env` keys only ever reached the CLI
+  subprocess, and the native `applyFlagSettings` rejects both (502). The card,
+  the generic `POST /sessions/:id/settings` route and
+  `SessionManager.applySettings` were removed rather than re-interpreted;
+  permission mode stays on the session's Ask/Auto/Bypass picker, and
+  hooks/skills/plugins/memory keep their dedicated tabs.
 - **Decided capability gaps are permanent.** Sandbox, restart-surviving tasks,
   MCPB extraction and output-styles are dropped by verdict, not deferred — each
   needs its honest surface (the restart notice, the MCPB refusal, HooksPanel-style

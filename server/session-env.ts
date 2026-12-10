@@ -3,10 +3,10 @@
 //
 // It lives here, rather than beside any single route, because a client env map
 // reaches the subprocess through more than one door: `POST /sessions`'s
-// top-level `env`, its nested `settings.env`, and `POST /sessions/:id/settings`
-// have all carried it at one point. The routes validate so they can answer with
-// a precise 400; `filterClientEnv` is applied at the merge site as well, so the
-// rule still holds if another door appears.
+// top-level `env` and its nested `settings.env` have both carried it at one
+// point. The routes validate so they can answer with a precise 400;
+// `filterClientEnv` is applied at the merge site as well, so the rule still
+// holds if another door appears.
 
 import { createLogger } from './log.js'
 

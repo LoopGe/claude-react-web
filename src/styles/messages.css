@@ -1492,38 +1492,6 @@
 }
 .settings-advanced summary:hover { color: var(--fg); }
 
-/* Flag settings editor tabs */
-.fse-tabs {
-  display: flex;
-  gap: 0;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: var(--space-2-5);
-}
-.fse-tab {
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  padding: var(--space-1-5) var(--space-3);
-  font-size: var(--fs-sm);
-  color: var(--fg-muted);
-  cursor: pointer;
-  transition:
-    color var(--motion-duration-fast) var(--motion-ease-standard),
-    border-color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.fse-tab:hover { color: var(--fg); }
-.fse-tab.active {
-  color: var(--accent-text);
-  border-bottom-color: var(--accent);
-}
-.fse-tab:disabled { opacity: .5; cursor: not-allowed; }
-.fse-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-
 /* Recent-model chips were replaced by the Model FieldPicker menu (recents
    with forget live there now); the chip rules are gone with them. */
 
