@@ -20,6 +20,8 @@ Without `backdrop-filter` support the translucent fill would expose the transcri
 
 Tab lenses are positioned by `useSlidingLens` (offset geometry + `ResizeObserver`, `data-ready` gating the first transition so a 0×0 plate does not slide in). The lens geometry lives outside the V2 scope; only its paint is V2.
 
+The V1 surface tokens are aliases now: `--glass-surface-bg`, `--glass-surface-border`, `--glass-blur-strong` and `--glass-edge-highlight` point at the V2 fill/border/blur/rim on the glass-capable skins, and the scrim blur moves from the 2px film to `blur(10px) saturate(1.4)` — one strength below the surface blur, because a full-viewport blur repainted on scroll is the expensive one. The excluded skins keep their own values, so the aliases never resolve there. Prompt-suggestion chips take the V2 blur, and settings-panel form inputs take the recessed well; standalone form pages keep the shared `.input` language.
+
 ## Alternatives considered
 
 **Edit `glass.css` tokens in place.** The V1 sheet is consumed by surfaces that must stay paper (sidebar chrome, transcript containers) and by the excluded skins. Rewriting its tokens would leak the material everywhere and require per-skin exclusions in the same file that defines the older language. A separate material sheet can be adopted, audited, or rolled back as one layer.
@@ -40,7 +42,7 @@ The fill derives from each skin's `--bg-elev`, so Glow's accent-tinted rim/borde
 
 ## Testing
 
-`src/styles/glass-v2.test.ts` derives every rule from the sheet and asserts: every `--v2-*` consumer carries the three skin exclusions; no `!important`; the base token vocabulary exists; the three transparency modes keep their material semantics; every surface on the floating roster appears in a V2-body rule; and the `@supports not` fallback covers the whole roster. Browser verification covered the default/Anthropic skins in light mode and the Anthropic skin in dark mode, including the composer, tab lenses, settings panel (switch/segmented/badge), project popover, schedule picker, context-orb breakdown, and a static probe of the quote/lightbox/monitor/todo surfaces.
+`src/styles/glass-v2.test.ts` derives every rule from the sheet and asserts: every `--v2-*` consumer carries the three skin exclusions; no `!important`; the base token vocabulary exists; the three transparency modes keep their material semantics; every surface on the floating roster appears in a V2-body rule; the `@supports not` fallback covers the whole roster; and the V1 surface aliases still point at the V2 tokens. `focus-indicator.test.ts` registers the V2 search wrappers (model/field/project picker, git filter) as `:focus-within` companion indicators after the redundant `outline: none` was dropped from the wrapper rule. Browser verification covered the default/Anthropic skins in light mode and the Anthropic skin in dark mode, including the composer, tab lenses, settings panel (switch/segmented/badge, form inputs), project popover, schedule picker, context-orb breakdown, and a static probe of the quote/lightbox/monitor/todo surfaces.
 
 ## Related
 
