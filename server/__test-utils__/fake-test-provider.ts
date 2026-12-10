@@ -205,6 +205,20 @@ export class FakeTestHandle implements ProviderSessionHandle {
   }
   clearQueuedInput(): number { return this.input.clearQueue() }
   drainQueuedInput(): AgentUserMessage[] { return this.input.drainQueue() }
+  /** Single-message cancellation: drain, take the named host uuid, and push
+   *  the rest back in order (the manager must be the only consumer at this
+   *  instant — the fake pump reads through the same pushable iterator). */
+  withdrawQueuedInput(uuid: string): AgentUserMessage | null {
+    const items = this.input.drainQueue()
+    const idx = items.findIndex((m) => m.uuid === uuid)
+    if (idx < 0) {
+      for (const m of items) this.input.push(m)
+      return null
+    }
+    const [withdrawn] = items.splice(idx, 1)
+    for (const m of items) this.input.push(m)
+    return withdrawn
+  }
   // Minimal mid-run steering double: a bounded supplement queue the manager
   // contract tests drive. The real CLI version gate / SupplementSession is gone
   // with the claude provider; native steering lives in the native core.

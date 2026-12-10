@@ -109,6 +109,8 @@ export const en = {
   'queued.images.other': '{count} images',
   'queued.files.one': '{count} file',
   'queued.files.other': '{count} files',
+  'queued.cancel': 'Cancel queued message',
+  'queued.cancelFailed': 'Message already started processing — it can no longer be cancelled',
 
   // Composer chrome.
   'composer.tasks.label': 'Background tasks',

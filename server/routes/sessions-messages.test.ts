@@ -668,3 +668,39 @@ describe('plugin mention sources (phase 5.3)', () => {
     expect(host.resolve).not.toHaveBeenCalled()
   })
 })
+
+describe('POST /sessions/:id/messages/:messageUuid/withdraw', () => {
+  function makeWithdrawApp() {
+    const sm = {
+      withdrawQueuedMessage: vi.fn(async () => 1),
+      send: vi.fn(),
+      sendContent: vi.fn(),
+    }
+    return { app: buildSessionRouter(sm as unknown as SessionManager), sm }
+  }
+
+  it('forwards the uuid and returns the withdrawn count', async () => {
+    const { app, sm } = makeWithdrawApp()
+    const res = await app.request('/sessions/s1/messages/u-1/withdraw', { method: 'POST' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ withdrawn: 1 })
+    expect(sm.withdrawQueuedMessage).toHaveBeenCalledWith('s1', 'u-1')
+  })
+
+  it('an idempotent retry (uuid already in the withdrawal window) returns 0', async () => {
+    const { app, sm } = makeWithdrawApp()
+    sm.withdrawQueuedMessage.mockResolvedValueOnce(0)
+    const res = await app.request('/sessions/s1/messages/u-1/withdraw', { method: 'POST' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ withdrawn: 0 })
+  })
+
+  it('a consumed/unknown message maps the manager 409 through the error handler', async () => {
+    const sm = { withdrawQueuedMessage: vi.fn(async () => { throw new HttpError(409, 'message is not queued') }) }
+    const app = buildSessionRouter(sm as unknown as SessionManager)
+    app.onError(createErrorHandler('[test]'))
+    const res = await app.request('/sessions/s1/messages/u-1/withdraw', { method: 'POST' })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'message is not queued' })
+  })
+})

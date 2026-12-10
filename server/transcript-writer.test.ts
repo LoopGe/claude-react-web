@@ -245,6 +245,42 @@ describe('TranscriptWriter.enqueueDispatch (spec §8.1)', () => {
     expect(deps.publish).toHaveBeenCalledTimes(1)
   })
 
+  it('takeQueued removes exactly one op and preserves the order of the rest', async () => {
+    const turnActive = true
+    const { deps } = makeDeps({ isTurnActive: () => turnActive })
+    const w = new TranscriptWriter(deps)
+    await w.enqueueDispatch({ operationId: 'a', dispatchOrdinal: 1, kind: 'user', payload: userMsg('a') })
+    await w.enqueueDispatch({ operationId: 'b', dispatchOrdinal: 2, kind: 'user', payload: userMsg('b') })
+    await w.enqueueDispatch({ operationId: 'c', dispatchOrdinal: 3, kind: 'user', payload: userMsg('c') })
+    expect(w.takeQueued('b')?.operationId).toBe('b')
+    expect(w.queuedOps.map((o) => o.operationId)).toEqual(['a', 'c'])
+    // Idempotent / unknown lookups are null, never a splice of the wrong op.
+    expect(w.takeQueued('b')).toBeNull()
+    expect(w.takeQueued('missing')).toBeNull()
+    expect(w.queuedCount).toBe(2)
+  })
+
+  it('a single take mid-materialization is not dispatched (single-op F1)', async () => {
+    let turnActive = true
+    let releaseLive!: () => void
+    const liveGate = new Promise<void>((r) => { releaseLive = r })
+    const appendBatch = vi.fn(async (_rows: object[], commit: object) => {
+      if ((commit as { batchType?: string }).batchType === 'live') await liveGate
+    })
+    const { deps } = makeDeps({ isTurnActive: () => turnActive, appendBatch })
+    const w = new TranscriptWriter(deps)
+    await w.enqueueDispatch({ operationId: 'u2', dispatchOrdinal: 1, kind: 'user', payload: userMsg('U2') })
+    turnActive = false
+    const mat = w.materializeQueued()
+    await new Promise<void>((r) => setTimeout(r, 0))
+    await new Promise<void>((r) => setTimeout(r, 0))
+    expect(w.takeQueued('U2')?.operationId).toBe('u2')
+    releaseLive()
+    await mat
+    expect(deps.dispatchUser).not.toHaveBeenCalled()
+    expect(w.queuedCount).toBe(0)
+  })
+
   it('T7b-2 review F2: a failed materialize leaves the prompt queued for retry (not stranded)', async () => {
     let turnActive = true
     let failLive = true

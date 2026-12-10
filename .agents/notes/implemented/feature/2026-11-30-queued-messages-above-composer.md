@@ -83,10 +83,11 @@ bubble in one commit (per-card `chip-enter` still animates the entrance);
 The dock's height rides the existing
 `bottomStackHeight` ResizeObserver → scroll-padding machinery, so no new
 scroll coupling. The Side Chat drawer (its own session/store, same optimistic
-send commands) renders the same component in its footer. No per-card cancel:
-withdrawal remains the Stop button's `cancelQueued` affordance, whose tooltip
-already names the count; `EVICT_MESSAGES` drops the intent placeholder and the
-card disappears with it.
+send commands) renders the same component in its footer. `EVICT_MESSAGES`
+drops the intent placeholder and the card disappears with it. (The original
+cut had no per-card cancel — Stop's `cancelQueued` was the whole-set
+withdrawal; a per-card × and its one-uuid server API landed later, see
+[single queued-message withdrawal](./2026-12-10-queued-message-single-withdraw.md).)
 
 **The empty-state predicates count docked prompts as data.** Between the REST
 ack and the consumed/materialization frames a first send leaves the render
@@ -122,9 +123,11 @@ included); recomputing it as "filtered count + dock length" forks the counting
 logic and invites drift. One `fullMessages` accessor serves count and export
 unchanged.
 
-**Per-card cancel button.** Rejected: the server withdraws the whole queued
-set (`drainQueued`), not individual prompts; a per-card × would need a new
-server API for a marginal gain over the existing Stop affordance.
+**Per-card cancel button.** Rejected at the time: the server withdrew the whole
+queued set (`drainQueued`), not individual prompts; a per-card × would need a
+new server API for a marginal gain over the existing Stop affordance.
+**Superseded 2026-12-10:** the single-message withdraw API and the dock card ×
+shipped — see [single queued-message withdrawal](./2026-12-10-queued-message-single-withdraw.md).
 
 ## Consequences
 

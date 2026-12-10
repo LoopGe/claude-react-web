@@ -230,6 +230,12 @@ export interface ProviderSessionHandle {
    *  input queue can't be drained can omit it, and crash recovery falls back
    *  to losing the pending turn. */
   drainQueuedInput?(): AgentUserMessage[]
+  /** Remove ONE queued user turn by uuid and return its host message; null
+   *  when it is not queued (already consumed, unknown, or parked behind a
+   *  durable-append retry). Fires the same terminal persistence 'failed'
+   *  outcome as a withdrawal drain, so the host pair/lease is released for
+   *  exactly this message. Optional like drainQueuedInput. */
+  withdrawQueuedInput?(uuid: string): AgentUserMessage | null
   readonly queueDepth: number
   /** True when the provider has parked a not-yet-persisted head prompt after a
    * pre-append failure and paused its turn loop: no turn is in flight and NO

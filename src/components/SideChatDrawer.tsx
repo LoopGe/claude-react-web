@@ -229,6 +229,14 @@ export const SideChatDrawer = memo(function SideChatDrawer({
     try { await api.post(`/sessions/${session.id}/interrupt`, {}) } catch { /* */ }
   }, [session.id])
 
+  /** Per-card queued-prompt withdrawal (the dock ×). Same server route as the
+   *  main composer, scoped to the drawer's own session. */
+  const handleCancelQueuedMessage = useCallback((uuid: string) => {
+    void api.post(`/sessions/${session.id}/messages/${encodeURIComponent(uuid)}/withdraw`).catch(() => {
+      toast.error(t('queued.cancelFailed'))
+    })
+  }, [session.id, toast, t])
+
   const drawerRef = useRef<HTMLDivElement>(null)
   const { surfaceId } = useFloatingSurface({
     kind: 'dialog',
@@ -425,7 +433,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
       )}
 
       <div className="side-chat-drawer-footer">
-        {queuedItems.length > 0 && <QueuedMessages items={queuedItems} />}
+        {queuedItems.length > 0 && <QueuedMessages items={queuedItems} onCancel={handleCancelQueuedMessage} />}
         {pastedImages.images.length > 0 && (
           <ComposerImagePreviews images={pastedImages.images} onRemove={pastedImages.removeImage} />
         )}

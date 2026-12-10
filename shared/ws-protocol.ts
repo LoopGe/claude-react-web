@@ -554,13 +554,16 @@ export interface WsMessageConsumed {
 }
 
 /** Queued user messages were withdrawn from the input queue — the client
- *  interrupted with `cancelQueued` ("stop means stop everything"), so the
- *  server dropped its host-side input queue and asked the CLI (SDK
- *  interrupt_cancel_queued_v1) to cancel what it had already taken. The
- *  named messages are removed server-side from the replay ring; live tabs
- *  evict the matching bubbles immediately. May include CLI-internal uuids
- *  the tab never sent (cron triggers, auto-resume continuations) — the
- *  client's eviction lookup simply finds nothing for those.
+ *  interrupted with `cancelQueued` ("stop means stop everything"), or cancelled
+ *  ONE queued prompt via `POST /sessions/:id/messages/:messageUuid/withdraw`.
+ *  In the interrupt case the server dropped its host-side input queue and
+ *  asked the CLI (SDK interrupt_cancel_queued_v1) to cancel what it had
+ *  already taken; a single-message withdrawal removes exactly the named
+ *  unconsumed prompt without touching the in-flight turn. The named messages
+ *  are removed server-side from the replay ring; live tabs evict the matching
+ *  bubbles immediately. May include CLI-internal uuids the tab never sent
+ *  (cron triggers, auto-resume continuations) — the client's eviction lookup
+ *  simply finds nothing for those.
  *
  *  Unlike `message-consumed` this frame has NO replay mirror — the durable
  *  truth is the ring removal, and replay can never re-send what isn't in it,

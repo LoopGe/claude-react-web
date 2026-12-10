@@ -5518,6 +5518,56 @@ describe('NativeSession', () => {
     }
   })
 
+  it('withdrawQueuedInput removes ONE queued prompt and leaves its siblings in order', async () => {
+    const dir = await tempDir('native-single-withdraw-')
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    ;(provider as unknown as { _testStream: unknown })._testStream = async function* (req: { signal: AbortSignal }) {
+      if (req.signal.aborted) throw req.signal.reason ?? new Error('aborted')
+      await new Promise<never>((_, reject) => {
+        req.signal.addEventListener('abort', () => reject(req.signal.reason), { once: true })
+      })
+      yield // unreachable
+    }
+    const session = provider.createSession({ id: 'single-withdraw', cwd: dir })
+    const frames: Frame[] = []
+    void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
+    session.enqueueUserMessage(userMsg('first', 'first') as never)
+    session.enqueueUserMessage(userMsg('second', 'second') as never)
+    session.enqueueUserMessage(userMsg('third', 'third') as never)
+    await vi.waitFor(() => expect(session.queueDepth).toBe(2))
+    const withdrawn = session.withdrawQueuedInput!('second')
+    expect(withdrawn?.uuid).toBe('second')
+    expect(session.queueDepth).toBe(1)
+    // Unknown / twice-withdrawn ids are null, never a splice of a sibling.
+    expect(session.withdrawQueuedInput!('second')).toBeNull()
+    expect(session.withdrawQueuedInput!('missing')).toBeNull()
+    expect(session.drainQueuedInput!().map((message) => message.uuid)).toEqual(['third'])
+    await session.interrupt?.({ cancelQueued: true })
+    await session.destroy()
+  })
+
+  it('withdrawQueuedInput refuses the parked durable head (its append retry owns it)', async () => {
+    const dir = await tempDir('native-parked-withdraw-')
+    const provider = providerWithStreamer([textTurn('after withdrawal')], dir)
+    const session = provider.createSession({ id: 'parked-withdraw', cwd: dir })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    const sessionLog = (coreOf(session) as unknown as { log: NativeSessionLog }).log
+    const originalAppend = sessionLog.append.bind(sessionLog)
+    vi.spyOn(sessionLog, 'append').mockImplementation((event) => {
+      if (event.type === 'user/message' && event.data.id === 'withdraw-me') throw new Error('append failed')
+      return originalAppend(event)
+    })
+    session.enqueueUserMessage(userMsg('withdraw-me', 'withdraw-me') as never)
+    await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+    await vi.waitFor(() => expect((coreOf(session) as unknown as { pumping: boolean }).pumping).toBe(false))
+    expect(session.queueDepth).toBe(1)
+    expect(session.withdrawQueuedInput!('withdraw-me')).toBeNull()
+    expect(session.queueDepth).toBe(1)
+    expect(session.clearQueuedInput()).toBe(1)
+    await session.destroy()
+  })
+
   it('restores an appended prompt exactly once when a later projection fails', async () => {
     const previous = { ...config }
     __setConfigForTest({ nativeAttachmentFidelity: true })

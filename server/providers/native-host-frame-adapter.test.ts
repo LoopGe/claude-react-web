@@ -825,6 +825,13 @@ function makeFakeCore(opts: { sessionId?: string; frames?: NativeCoreFrame[] } =
     enqueueControl(msg) { control.push(msg) },
     drainQueued() { return queued.splice(0) },
     clearQueued() { const n = queued.length; queued.length = 0; return n },
+    withdrawQueued(uuid) {
+      const idx = queued.findIndex((m) => m.id === uuid)
+      if (idx < 0) return null
+      const [msg] = queued.splice(idx, 1)
+      core.onUserMessagePersistence?.(msg, 'failed')
+      return msg
+    },
     get queueDepth() { return queued.length },
     closed: false,
     abortSignal: new AbortController().signal,
@@ -1219,6 +1226,13 @@ describe('wrapNativeCore — drain modes: withdrawal fires failed, transfer pres
         return drained
       },
       clearQueued() { return core.drainQueued('withdrawal').length },
+      withdrawQueued(uuid) {
+        const idx = queued.findIndex((m) => m.id === uuid)
+        if (idx < 0) return null
+        const [msg] = queued.splice(idx, 1)
+        core.onUserMessagePersistence?.(msg, 'failed')
+        return msg
+      },
       get queueDepth() { return queued.length },
       closed: false,
       abortSignal: new AbortController().signal,
@@ -1280,6 +1294,33 @@ describe('wrapNativeCore — drain modes: withdrawal fires failed, transfer pres
     expect(persisted).toEqual(['u1', 'u2'])
     expect(leased.size).toBe(0) // withdrawal released the send leases
     expect(handle.drainQueuedInput!()).toEqual([])
+  })
+
+  it('withdrawQueuedInput withdraws ONE prompt: returns the ORIGINAL host object and fires failed only for it', () => {
+    const { core, enqueued } = makeDrainingCore()
+    const leased = new Set<string>(['u1', 'u2'])
+    const persisted: string[] = []
+    const handle = wrapNativeCore(core, {
+      onUserMessagePersistence: (m) => { persisted.push(m.uuid!); leased.delete(m.uuid!) },
+    })
+    const a = hostUserMsg('one', 'u1')
+    const b = hostUserMsg('two', 'u2')
+    handle.enqueueUserMessage(a)
+    handle.enqueueUserMessage(b)
+    const withdrawn = handle.withdrawQueuedInput!('u1')
+    // The adapter snapshots the pairing BEFORE the core's 'failed' outcome
+    // forgets it, so the manager still receives the original host object.
+    expect(withdrawn).toBe(a)
+    expect(persisted).toEqual(['u1'])
+    expect(leased.has('u1')).toBe(false)
+    expect(leased.has('u2')).toBe(true) // sibling untouched
+    expect(handle.queueDepth).toBe(1)
+    expect(handle.withdrawQueuedInput!('u1')).toBeNull()
+    expect(handle.withdrawQueuedInput!('missing')).toBeNull()
+    // The withdrawn uuid's pairing is gone (a repeat outcome is loud); the
+    // sibling remains paired and in the queue.
+    expect(() => core.onUserMessagePersistence!(enqueued[0], 'failed')).toThrow(/unpaired/)
+    expect(core.drainQueued('withdrawal').map((m) => m.id)).toEqual(['u2'])
   })
 
   it('WITHDRAWAL interrupt-cancel fires failed per entry, returns the receipt, and releases the pairing', async () => {

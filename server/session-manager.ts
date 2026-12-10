@@ -5028,6 +5028,89 @@ export class SessionManager {
     return { msgs, uuids }
   }
 
+  /** Cancel ONE queued user turn by uuid without touching the in-flight turn
+   *  (the composer dock card's ×). Mirrors the two queue legs of
+   *  interrupt({ cancelQueued }):
+   *    1. the dispatch writer's queued-not-published prompts (the dock cards),
+   *    2. the provider's host input queue (materialized prompts the model has
+   *       not consumed yet — the dimmed transcript bubble).
+   *  The bookkeeping is the interrupt withdrawal path over a one-element set:
+   *  durable `withdrawn` state, attachment leases, ring removal + seq
+   *  tombstone, ledger prune, the capped reconnect seed, and the
+   *  messages-withdrawn frame. Idempotent: a uuid already in the withdrawal
+   *  window returns 0 (double-click / retry). 409 when the prompt is gone or
+   *  already consumed. */
+  async withdrawQueuedMessage(id: string, uuid: string): Promise<number> {
+    return this.opLock.run(id, async () => {
+      const s = this.requireLive(id)
+      if (s.withdrawnUuids.includes(uuid)) return 0
+      const writer = this.writerFor(id)
+      // Both lookups MUST stay in one synchronous block: takeQueued racing
+      // materializeQueued's post-append check breaks its loop (no ring push,
+      // no provider dispatch), and anything it already handed to the host
+      // queue is found by the second lookup.
+      const op = writer.takeQueued(uuid)
+      const hostMsg = op ? null : (s.handle.withdrawQueuedInput?.(uuid) ?? null)
+      if (!op && !hostMsg) {
+        throw new HttpError(409, `message ${uuid} is not queued (already consumed or started)`)
+      }
+      // Durable withdrawn state BEFORE the broadcast: a publishQueued frame
+      // still on dispatchQueue would otherwise re-create the dock card after
+      // the withdrawal frame evicts it. A failed commit keeps the leases
+      // (recovery may re-dispatch), matching interrupt().
+      let withdrawnCommitted = true
+      if (op) {
+        try {
+          await writer.commitWithdrawnStates([op])
+        } catch (err) {
+          withdrawnCommitted = false
+          log.warn(`[session ${id}] single withdrawal commit failed: ${(err as Error).message ?? err}`)
+        }
+      }
+      if (withdrawnCommitted) this.releaseAttachmentLeasesForUuid(id, uuid)
+      if (op) {
+        // Drop the withdrawn op from the cached recovery view and refresh the
+        // pending-input deletion references, so its files become deletable
+        // immediately (same bookkeeping as the interrupt withdrawal).
+        const holder = this.transcriptStores.get(id)
+        if (holder?.pendingRecovery) {
+          const gone = new Set([op.operationId])
+          const v = holder.pendingRecovery
+          holder.pendingRecovery = {
+            queued: v.queued.filter((o) => !gone.has(o.operationId)),
+            notAttempted: v.notAttempted.filter((o) => !gone.has(o.operationId)),
+            dispatchUnknown: v.dispatchUnknown.filter((o) => !gone.has(o.operationId)),
+            drainedToPending: v.drainedToPending.filter((o) => !gone.has(o.operationId)),
+            withdrawn: [...v.withdrawn, ...gone],
+          }
+          this.registerPendingInputReferences(id, holder.pendingRecovery)
+        }
+      }
+      const uuids = new Set([uuid])
+      // removeFromHistory no-ops for a queued-not-published prompt; a prompt
+      // materialized mid-race (seq allocated) is removed and tombstoned below.
+      removeFromHistory(s.history, uuids)
+      // A withdrawn prompt is dead work: drop the ledger entries so the heal
+      // probe reads idle, and the deferred snapshot anchor so it cannot linger.
+      s.promptUuids = (s.promptUuids ?? []).filter((e) => !uuids.has(e.u))
+      s.dispatchLedger?.delete(uuid)
+      if (s.pendingSnapshotAnchors?.length) {
+        s.pendingSnapshotAnchors = s.pendingSnapshotAnchors.filter((u) => !uuids.has(u))
+        if (s.pendingSnapshotAnchors.length === 0) s.pendingSnapshotAnchors = undefined
+      }
+      s.withdrawnUuids.push(uuid)
+      if (s.withdrawnUuids.length > WITHDRAWN_UUIDS_CAP) {
+        s.withdrawnUuids.splice(0, s.withdrawnUuids.length - WITHDRAWN_UUIDS_CAP)
+      }
+      this.pushMessageStatus(id, { kind: 'messages-withdrawn', sessionId: id, uuids: [uuid] })
+      this.evictTranscriptAndBroadcast(id, [uuid])
+      s.lastActivityAt = Date.now()
+      this.persist(s)
+      log.info(`[session ${id}] withdrew queued message ${uuid} (${op ? 'queued-not-published' : 'host-queue'})`)
+      return 1
+    })
+  }
+
   /** Push a message-status frame (`message-consumed` / `messages-withdrawn`
    *  / `messages-evicted`) to every subscriber of the session. No-op when
    *  the session is unknown or has no subscribers. The durable state lives

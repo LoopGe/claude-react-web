@@ -733,6 +733,15 @@ export function buildSessionRouter(
     return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
   })
 
+  // Withdraw ONE queued user message by uuid ("cancel this queued message")
+  // without interrupting the running turn. Idempotent by design: a retry or a
+  // double-click returns { withdrawn: 0 } once the uuid is in the server's
+  // withdrawal window; 409 means the prompt was already consumed or started.
+  app.post('/sessions/:id/messages/:messageUuid/withdraw', async (c) => {
+    const withdrawn = await sm.withdrawQueuedMessage(c.req.param('id'), c.req.param('messageUuid'))
+    return c.json({ withdrawn })
+  })
+
   // Legacy history shim — kept one version period for old clients (spec §3:
   // "现有 /history 保留一个版本期，内部转发新端点，随后删除"). The response
   // shape { messages, totalCount, startIndex, hasMore } is unchanged, but the

@@ -2057,6 +2057,25 @@ button.composer-shelf-branch:hover {
   flex-shrink: 0;
   color: var(--fg-muted);
 }
+/* Per-card withdrawal — same quiet register as .scheduled-chip-cancel: no
+   fill at rest, muted ink, danger on hover. The 20px square keeps a usable
+   hit target inside the compact card without growing its height. */
+.queued-msg-cancel {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+}
+.queued-msg-cancel:hover {
+  color: var(--danger-text);
+}
 
 /* Schedule-time popover: fixed-position panel + full-screen transparent
    backdrop, so it floats above the chat area without being clipped. */

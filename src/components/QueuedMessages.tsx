@@ -4,15 +4,16 @@
  *  mid-turn send's pre-ack optimistic, or a server-queued prompt) from the
  *  render pair and hands them here in send order; materialization or
  *  withdrawal drops the placeholder from intent, so a card disappears exactly
- *  when its bubble lands in (or leaves) the transcript. No per-card cancel:
- *  withdrawal is the Stop button's cancelQueued affordance, whose tooltip
- *  already names the queued count. */
+ *  when its bubble lands in (or leaves) the transcript. Each acked card
+ *  carries a per-message × (single-message withdrawal); a still-sending card
+ *  has no server uuid to address yet, and Stop's cancelQueued affordance
+ *  remains the whole-set fallback. */
 import { memo } from 'react'
 import type { TranscriptItem } from '../session-store/types'
 import type { SdkMessage } from '../types'
 import { useT } from '../i18n/useT'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
-import { IconClock, IconImage, IconPaperclip } from './icons/ToolIcons'
+import { IconClock, IconImage, IconPaperclip, IconX } from './icons/ToolIcons'
 
 /** Raw text preview + attachment counts for a queued prompt. Deliberately NO
  *  markdown stripping (extractMessagePlainText's remark parse is the search
@@ -33,7 +34,12 @@ export function queuedPreviewOf(msg: SdkMessage): { text: string; images: number
   return { text: texts.join('\n'), images, files }
 }
 
-export const QueuedMessages = memo(function QueuedMessages({ items }: { items: TranscriptItem[] }) {
+export const QueuedMessages = memo(function QueuedMessages({ items, onCancel }: {
+  items: TranscriptItem[]
+  /** Withdraw ONE acked-queued prompt by server uuid. Sending cards (no server
+   *  uuid yet) do not render the ×. */
+  onCancel?: (uuid: string) => void
+}) {
   const t = useT('chat')
   const setListOs = useOverlayScrollbar({ autoHide: 'leave' })
   if (items.length === 0) return null
@@ -66,6 +72,17 @@ export const QueuedMessages = memo(function QueuedMessages({ items }: { items: T
               <span className="queued-msg-badge"><IconPaperclip size={12} aria-hidden />{files}</span>
             )}
             <span className="queued-msg-status">{item.sending ? t('queued.sending') : t('queued.queued')}</span>
+            {!item.sending && onCancel && (
+              <button
+                type="button"
+                className="queued-msg-cancel"
+                title={t('queued.cancel')}
+                aria-label={t('queued.cancel')}
+                onClick={() => onCancel(item.id)}
+              >
+                <IconX size={12} />
+              </button>
+            )}
           </div>
         )
       })}

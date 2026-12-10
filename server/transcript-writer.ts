@@ -367,6 +367,19 @@ export class TranscriptWriter {
     return this.queued.splice(0)
   }
 
+  /** Remove + return ONE queued-not-published op by uuid (single-message
+   *  cancel). The remaining ops keep their order; null when the uuid is not
+   *  queued (already materialized, withdrawn, or never queued). A take that
+   *  races materializeQueued is caught by its `queued.includes` guards: an op
+   *  spliced before the post-append check breaks the loop (no ring push, no
+   *  provider dispatch), and the store-side seq tombstone covers an append
+   *  that already landed. */
+  takeQueued(uuid: string): DispatchOp | null {
+    const idx = this.queued.findIndex((op) => (op.payload as { uuid?: unknown }).uuid === uuid)
+    if (idx < 0) return null
+    return this.queued.splice(idx, 1)[0]
+  }
+
   /** Seed crash-recovered ops (Task 6) into the queue for materialization at the
    *  prior turn terminal. The caller follows with materializeQueued(). Restored
    *  ops keep their pre-crash ordinals, so the counter resumes past the recovered

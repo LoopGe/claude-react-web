@@ -2172,6 +2172,15 @@ export const Chat = memo(function Chat({
     [onSaveCurrentAsSnippet, expandPastedText],
   )
   const handleInterrupt = useCallback(() => void interrupt(), [interrupt])
+  /** Per-card queued-prompt withdrawal (the dock card's ×) — cancels exactly
+   *  that prompt, not the running turn. The server's messages-withdrawn frame
+   *  drops the card on every tab; a 409 means the model already took it (toast
+   *  instead of leaving a dead card clickable). */
+  const handleCancelQueuedMessage = useCallback((uuid: string) => {
+    void api.post(`/sessions/${session.id}/messages/${encodeURIComponent(uuid)}/withdraw`).catch(() => {
+      toast.error(tChat('queued.cancelFailed'))
+    })
+  }, [session.id, toast, tChat])
   // Alt+B-only entry: the Composer's shared control no longer morphs into
   // Background (phase-keyed morph flickered on every phase transition), so
   // this callback's only consumer is the App-level shortcut registry.
@@ -2868,6 +2877,7 @@ export const Chat = memo(function Chat({
               backgroundTasksSupported={session.taskControlSupported !== false}
               queuedCount={queuedCount}
               queuedMessages={queuedItems}
+              onCancelQueuedMessage={handleCancelQueuedMessage}
               focusSignal={effectiveComposerFocusSignal}
               onRecap={recap.refresh}
               canRecap={!!session.lastTurnAt}

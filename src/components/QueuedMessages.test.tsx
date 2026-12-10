@@ -2,7 +2,7 @@
 // composer instead of the transcript. Pure render tests — the store partition
 // (store.test.ts) owns which items arrive here.
 import { describe, it, expect } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, fireEvent } from '@testing-library/react'
 import { QueuedMessages, queuedPreviewOf } from './QueuedMessages'
 import type { TranscriptItem } from '../session-store/types'
 import type { SdkMessage } from '../types'
@@ -86,6 +86,26 @@ describe('QueuedMessages', () => {
       <QueuedMessages items={[queuedItem('q1', [imageBlock, fileBlock, fileBlock])]} />,
     )
     expect(container.querySelector('.queued-msg-text')!.textContent).toBe('1 image · 2 files')
+  })
+
+  it('per-card cancel: acked cards get a ×, a still-sending card does not', () => {
+    const cancelled: string[] = []
+    const { container } = render(
+      <QueuedMessages
+        items={[queuedItem('q1', 'first'), { ...queuedItem('q2', 'second'), sending: true }]}
+        onCancel={(uuid) => cancelled.push(uuid)}
+      />,
+    )
+    const buttons = container.querySelectorAll('.queued-msg-cancel')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]!.getAttribute('aria-label')).toBe('Cancel queued message')
+    fireEvent.click(buttons[0]!)
+    expect(cancelled).toEqual(['q1'])
+  })
+
+  it('renders no × without an onCancel handler', () => {
+    const { container } = render(<QueuedMessages items={[queuedItem('q1', 'first')]} />)
+    expect(container.querySelector('.queued-msg-cancel')).toBeNull()
   })
 })
 

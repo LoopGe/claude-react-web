@@ -94,6 +94,8 @@ export const zh = {
   'queued.images.other': '{count} 张图片',
   'queued.files.one': '{count} 个文件',
   'queued.files.other': '{count} 个文件',
+  'queued.cancel': '取消排队消息',
+  'queued.cancelFailed': '消息已开始处理，无法再取消',
   'composer.tasks.label': '后台任务',
   'composer.tasks.housekeeping.one': '{count} 个后台维护任务',
   'composer.tasks.housekeeping.other': '{count} 个后台维护任务',

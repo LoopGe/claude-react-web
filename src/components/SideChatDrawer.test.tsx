@@ -374,6 +374,24 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
     expect(card!.textContent).toContain('queued side')
   })
 
+  it('the dock card × posts the single-message withdraw route for its server uuid', async () => {
+    const props = makeProps()
+    seedPage(props.session.id, [])
+    const store = getSessionStore(props.session.id)
+    const { container } = render(<SideChatDrawer {...props} />)
+    await act(() => sleep(50))
+    act(() => {
+      store.dispatch({
+        type: 'MESSAGE_QUEUED',
+        uuid: 'q-side',
+        message: { ...userMsg('q-side', 'queued side'), receivedAt: 100 } as SdkMessage,
+      })
+    })
+    await act(() => sleep(20))
+    fireEvent.click(container.querySelector('.queued-msg-cancel')!)
+    expect(postMock).toHaveBeenCalledWith('/sessions/side-1/messages/q-side/withdraw')
+  })
+
   it('sends clientOperationId matching the optimistic placeholder (queued-bubble dedup)', async () => {
     const props = makeProps()
     seedPage(props.session.id, [])

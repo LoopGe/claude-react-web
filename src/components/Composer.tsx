@@ -188,9 +188,12 @@ interface Props {
    *  tooltip says so instead of leaving the queued messages' fate ambiguous. */
   queuedCount?: number
   /** Queued-not-published prompts (store `queuedItems`), rendered as dock
-   *  cards above the editor instead of transcript bubbles. No per-card
-   *  cancel — withdrawal is the Stop button's cancelQueued affordance. */
+   *  cards above the editor instead of transcript bubbles. Acked cards carry
+   *  a × (onCancelQueuedMessage); Stop's cancelQueued remains the whole-set
+   *  affordance. */
   queuedMessages?: TranscriptItem[]
+  /** Withdraw ONE acked-queued prompt by server uuid (the dock card's ×). */
+  onCancelQueuedMessage?: (uuid: string) => void
   /** Bump this number whenever the parent wants the textarea refocused
    *  (e.g. after a successful send, where the click on the Send button
    *  would otherwise leave focus on the button). */
@@ -327,6 +330,7 @@ export const Composer = memo(function Composer({
   backgroundTasksSupported = true,
   queuedCount,
   queuedMessages = [],
+  onCancelQueuedMessage,
   focusSignal,
   onRecap,
   canRecap,
@@ -1412,7 +1416,7 @@ export const Composer = memo(function Composer({
             commit — an exit tween here would keep the card mounted (prompt
             visible in both places) for the tween's duration. Per-card
             chip-enter still animates the entrance. */}
-        {queuedMessages.length > 0 && <QueuedMessages items={queuedMessages} />}
+        {queuedMessages.length > 0 && <QueuedMessages items={queuedMessages} onCancel={onCancelQueuedMessage} />}
         {/* Rows above the editor. One AnimatedCollapse owns their height, so a
             row appearing or disappearing tweens instead of jumping the card —
             and it renders the same `composerRows` array its `open` is derived

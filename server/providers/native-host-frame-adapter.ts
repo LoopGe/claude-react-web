@@ -955,6 +955,19 @@ export function wrapNativeCore(
         return host
       })
     },
+    withdrawQueuedInput(uuid: string): AgentUserMessage | null {
+      // Snapshot the pairing BEFORE the core runs: a withdrawal outcome fires
+      // the host 'failed' callback synchronously, which forgets this uuid's
+      // pairing, and the returned host object must still resolve afterwards.
+      const snapshot = new Map(hostByUuid)
+      const withdrawn = core.withdrawQueued(uuid)
+      if (!withdrawn) return null
+      const host = snapshot.get(neutralIdOf(withdrawn))
+      if (!host) {
+        throw new Error('native host adapter: withdrawn prompt has no paired host uuid')
+      }
+      return host
+    },
     get queueDepth() { return core.queueDepth },
     get closed() { return core.closed },
     abortSignal: core.abortSignal,

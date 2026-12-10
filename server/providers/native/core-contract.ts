@@ -122,6 +122,12 @@ export interface NativeSessionCore {
   drainQueued(mode?: NativeDrainMode): RequestMessage[]
   /** Drop queued neutral user turns (withdrawal); returns the count dropped. */
   clearQueued(): number
+  /** Remove ONE queued neutral user turn by id (single-message cancel).
+   *  Returns null when the id is not queued — including the parked durable
+   *  head, whose append retry owns it. Fires the same terminal 'failed'
+   *  persistence outcome as a 'withdrawal' drain, so the adapter releases the
+   *  host pairing and the manager's send lease for exactly this message. */
+  withdrawQueued(uuid: string): RequestMessage | null
   readonly queueDepth: number
   readonly closed: boolean
   readonly abortSignal: AbortSignal

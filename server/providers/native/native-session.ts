@@ -4023,6 +4023,23 @@ export class NativeSession implements NativeSessionCore {
     return drained
   }
 
+  /** Withdraw ONE queued user turn (single-message cancel). The parked durable
+   *  head is NOT withdrawable: its append retry is in flight and has no queue
+   *  slot to splice. Everything else gets exactly the withdrawal-drain
+   *  treatment (delete the arrival stamp, fire the terminal 'failed' outcome)
+   *  so the adapter drops the host↔neutral pairing and the manager's send
+   *  lease for precisely this message; the caller owns the transcript/durable
+   *  bookkeeping. */
+  withdrawQueued(uuid: string): RequestMessage | null {
+    if (this.pendingDurableInitial?.message.id === uuid) return null
+    const idx = this.input.findIndex((msg) => msg.id === uuid)
+    if (idx < 0) return null
+    const [msg] = this.input.splice(idx, 1)
+    this.receivedAt.delete(msg.id!)
+    this.onUserMessagePersistence?.(msg, 'failed')
+    return msg
+  }
+
   /** Mid-run steering intake: admitted ONLY while a turn is live — i.e. since
    *  the pump consumed its prompt and before the manager settles the turn.
    *  False means "not now", and the manager transparently falls back to its

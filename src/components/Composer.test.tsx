@@ -1500,6 +1500,19 @@ describe('Composer queued messages row', () => {
     expect(container.querySelector('.queued-messages')).toBeNull()
   })
 
+  it('forwards onCancelQueuedMessage to the card ×', () => {
+    const onCancelQueuedMessage = vi.fn()
+    const { container } = render(
+      <Composer
+        {...defaultProps}
+        queuedMessages={[queuedItem('q1', 'hello')]}
+        onCancelQueuedMessage={onCancelQueuedMessage}
+      />,
+    )
+    fireEvent.click(container.querySelector('.queued-msg-cancel')!)
+    expect(onCancelQueuedMessage).toHaveBeenCalledWith('q1')
+  })
+
   it('unmounts the queued row immediately when the queue clears (no exit tween)', () => {
     // The dock card and the materialized transcript bubble must swap in ONE
     // commit: a collapse exit tween keeping the card mounted would render the

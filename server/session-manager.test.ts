@@ -15683,6 +15683,38 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       sub!.unsubscribe()
     })
 
+    it('withdrawQueuedMessage withdraws ONLY the named queued prompt and is idempotent', async () => {
+      const { info, queuedUuids } = await setupQueued(2)
+      const frames: Array<{ kind?: string; uuids?: string[] }> = []
+      const sub = sm.subscribeMessageStatus(info.id)
+      void (async () => {
+        for await (const v of sub!.iterable) frames.push(v as { kind?: string; uuids?: string[] })
+      })()
+
+      expect(await sm.withdrawQueuedMessage(info.id, queuedUuids[0]!)).toBe(1)
+
+      await waitFor(() => frames.some((f) => f.kind === 'messages-withdrawn'))
+      const withdrawn = frames.filter((f) => f.kind === 'messages-withdrawn')
+      // One frame naming exactly the target — the sibling never appears.
+      expect(withdrawn).toHaveLength(1)
+      expect(withdrawn[0]!.uuids).toEqual([queuedUuids[0]])
+      // Idempotent retry: the uuid is in the reconnect window.
+      expect(await sm.withdrawQueuedMessage(info.id, queuedUuids[0]!)).toBe(0)
+      // The sibling is still queued behind the in-flight turn; Stop withdraws it.
+      await sm.interrupt(info.id, { cancelQueued: true })
+      await waitFor(() => frames.some((f) => f.kind === 'messages-withdrawn' && f.uuids?.includes(queuedUuids[1]!)))
+      // The replay ring never carried the queued-not-published prompts.
+      expect(ringOf(info.id).map((m) => m.uuid)).not.toContain(queuedUuids[0])
+      sub!.unsubscribe()
+    })
+
+    it('withdrawQueuedMessage 409s for a uuid that is not queued and 404s an unknown session', async () => {
+      const info = await sm.create({ cwd: dir })
+      await sm.send(info.id, 'in-flight turn seed')
+      await expect(sm.withdrawQueuedMessage(info.id, 'never-queued')).rejects.toMatchObject({ status: 409 })
+      await expect(sm.withdrawQueuedMessage('missing-session', 'never-queued')).rejects.toMatchObject({ status: 404 })
+    })
+
     it('withdraws a queued-not-published prompt durably (withdrawn input state, no seq tombstone) and does not resurrect it after a restart', async () => {
       // T7b: a mid-turn root prompt is queued-not-published — it never reached
       // the SDK queue and has NO public seq. interrupt(cancelQueued) withdraws it
