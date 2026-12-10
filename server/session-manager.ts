@@ -92,6 +92,7 @@ import {
   applyContextUsage,
   liteContextUsageFromSdkUsage,
   pluginErrorsEqual,
+  settleTasksOnProcessExit,
   type PumpDeps,
 } from './session-pump.js'
 import { planTaskRestartNotice } from './task-restart-notice.js'
@@ -12485,13 +12486,9 @@ export class SessionManager {
           return materialized
         },
         persist: (s) => this.persist(s),
-        denyPendingPermissions: (s) => {
-          this.permBroker.denyAll(s)
-          this.elicitBroker.cancelAll(s)
-          this.dialogBroker.cancelAll(s)
-        },
-        isLive: (s) => this.sessions.get(s.id) === s,
-        autoResume: this.autoResumeEnabled ? (s) => this.autoResume(s) : undefined,
+        // The pump's only lifecycle signal; every decision behind it lives
+        // on this side of the seam (handlePumpExit), under the op lock.
+        onPumpExit: (s, h) => this.handlePumpExit(s, h),
         // The pump's mutating-tool detector calls broadcaster.broadcastGitStatusChanged
         // through the debounce helper. `this` satisfies the SessionBroadcaster
         // interface (subscribeContextUsage, subscribeGitStatus, etc.).
@@ -12691,19 +12688,24 @@ export class SessionManager {
    *    unload            — internal primitive used under locks (clear, discard,
    *                        sleep, delete, resume) and by the health monitor /
    *                        shutdown; delete is its locked public entry.
-   *    CLI-event-driven  — autoResume, respawnInPlace,
-   *                        reconcileTasksFromStopHook:
-   *                        driven by the pump lifecycle and already guarded by
-   *                        `clearing` / `terminated` / identity checks.
+   *    pump-driven       — handlePumpExit takes the lock for its DECISION half
+   *                        (auto-resume vs terminate); autoResume and
+   *                        respawnInPlace then run inside that locked context.
+   *                        Its lock-free fast paths (unloaded / superseded
+   *                        handle / pre-stamped terminated) never queue.
+   *                        reconcileTasksFromStopHook stays event-driven and
+   *                        unlocked, guarded by `clearing` / `terminated` /
+   *                        identity checks.
    *
    *  DEADLOCK RULE: a locked op must never await work that runs in a
    *  DIFFERENT async context and itself takes the same session's lock (the
    *  token is per context, so that work would queue behind its own waiter).
    *  The one cross-context await is unload({ terminated: true }) awaiting the
-   *  pump (delete, discard with deleteOriginal); the pump's teardown only
-   *  reaches unlocked methods (PumpDeps: persist, autoResume,
-   *  broadcasters, recorders), and that await is
-   *  additionally capped at 1 s by raceWithFallback. */
+   *  pump (delete, discard with deleteOriginal); unload stamps `terminated`
+   *  BEFORE destroying the handle, and handlePumpExit closes a pre-stamped
+   *  session lock-free, so the pump's lock acquisition never queues behind a
+   *  context that is awaiting that very pump. The await is additionally
+   *  capped at 1 s by raceWithFallback. */
   private readonly opLock = new SessionOpLock()
 
   /** Re-spawn a session's Query after a clean exit (idle timeout).
@@ -12716,7 +12718,7 @@ export class SessionManager {
     // live pump; recovery is an explicit Retry, not an idle ladder step.
     if (this.transcriptStores.get(session.id)?.degraded === true) return false
     // Guard: SessionManager.clear() is mid-flight and drives its own
-    // respawn path. Returning false here lets cleanupPump skip its
+    // respawn path. Returning false here lets handlePumpExit skip its
     // terminate tail (the `clearing` branch above) and clear() do the
     // fresh spawn without racing against an idle resume.
     if (session.clearing) return false
@@ -12752,8 +12754,8 @@ export class SessionManager {
     try {
       resumeOpts = await this.buildResumeOpts(session)
     } catch (err) {
-      // No re-spawn will happen (the throw propagates to cleanupPump, which
-      // terminates the session). Surface any user turns that arrived during
+      // No re-spawn will happen (the throw propagates to handlePumpExit,
+      // which terminates the session). Surface any user turns that arrived during
       // the resume window but can't be carried over: we kept the old handle's
       // queue open precisely so a window send would queue, and a plain
       // destroy() would abandon them silently. Drain and report each as an
@@ -12778,6 +12780,130 @@ export class SessionManager {
     await this.respawnInPlace(session, resumeOpts, 'auto-resume')
     this.autoResumeCounts.set(session, resumeCount + 1)
     return true
+  }
+
+  /** Sole owner of the pump-exit decision. The pump reports "my stream
+   *  ended" (PumpDeps.onPumpExit) and nothing else: supersession detection,
+   *  auto-resume and the terminate tail all run here, and the decision half
+   *  runs under the session's op lock so restart() / clear() / setProfile() /
+   *  delete() serialize against it instead of racing it from another async
+   *  context.
+   *
+   *  The races this closes (field-observed; previously guarded only by handle
+   *  identity inside the pump's cleanup):
+   *  - restart() destroys the old handle but stamps the replacement only
+   *    after createSession returns. A teardown running in that window used to
+   *    see its own handle as current, re-enter respawnInPlace through
+   *    autoResume, destroy the handle the restart had just created, and
+   *    cascade until the resume budget burned out — terminating a healthy
+   *    session with 'query_ended' (the client's "session ended" dead end,
+   *    observed on a profile-switch restart). Here the teardown queues on the
+   *    lock and re-checks handle identity under it, after the restart stamped
+   *    the replacement.
+   *  - unload() stamps `terminated` BEFORE destroying the handle and (when
+   *    terminated) awaits this very pumpTask. Taking the lock on that path
+   *    would queue the pump exit behind a lock its own caller (delete /
+   *    discard / shutdown) holds until the capped pump await lapses, so a
+   *    pre-stamped session closes lock-free.
+   *
+   *  DEADLOCK RULE interaction: the only lock holders that await a pumpTask
+   *  are unload({terminated:true}) paths, and those always stamp `terminated`
+   *  first — the lock-free branch below — so a pump exit that needs the lock
+   *  never waits on a context that is itself waiting on that pump. */
+  private async handlePumpExit(session: Session, pumpHandle: ProviderSessionHandle): Promise<void> {
+    // Unloaded or same-id superseded: teardown already persisted the correct
+    // state. Still release parked permits and end subscriber queues so an
+    // attached client doesn't hang on a dead channel (idempotent when unload
+    // already did both).
+    if (this.sessions.get(session.id) !== session) {
+      this.abandonPumpExit(session)
+      return
+    }
+    // A replacement handle owns the lifecycle (restart / clear stamped it, or
+    // clear is mid-flight with the handle untouched): neither terminate nor
+    // auto-resume may run against the superseded pump, and subscribers stay
+    // attached for the replacement.
+    if (session.handle !== pumpHandle || session.clearing) return
+    // unload() stamped terminated before destroying the handle: it owns the
+    // teardown and may be awaiting this pumpTask — close lock-free.
+    if (session.terminated) {
+      this.closePumpExit(session)
+      return
+    }
+    await this.opLock.run(session.id, async () => {
+      // Re-check under the lock: a restart / clear / unload that landed after
+      // the fast path shows up here before any decision runs.
+      if (this.sessions.get(session.id) !== session) {
+        this.abandonPumpExit(session)
+        return
+      }
+      if (session.handle !== pumpHandle || session.clearing) return
+      if (session.terminated) {
+        this.closePumpExit(session)
+        return
+      }
+      // Clean exit: try auto-resume first — an idle-timeout exit is not user
+      // intent, and the respawn keeps the session alive transparently. A
+      // throw (resume-opts build or respawn failure) falls through to the
+      // terminate tail, same as a declined resume.
+      if (!session.error && this.autoResumeEnabled) {
+        try {
+          const resumed = await this.autoResume(session)
+          if (resumed) return
+        } catch (resumeErr) {
+          log.error(`[session ${session.id}] auto-resume failed, falling back to termination:`, resumeErr)
+        }
+        // The resume attempt awaits (buildResumeOpts, respawn): re-check
+        // before terminating so a concurrent unload / restart / clear that
+        // landed inside it owns the outcome.
+        if (this.sessions.get(session.id) !== session) return
+        if (session.handle !== pumpHandle || session.clearing || session.terminated) return
+      }
+      this.closePumpExit(session)
+    })
+  }
+
+  /** Terminal bookkeeping for a pump exit nobody superseded: settle stranded
+   *  task records, stamp the terminal state, release parked brokers, end
+   *  subscribers, persist + broadcast. Shared by the unload-owned lock-free
+   *  path and the locked terminate decision. */
+  private closePumpExit(session: Session): void {
+    session.running = false
+    session.terminated = true
+    // Dead end for task records: the provider is gone, so no Stop hook and no
+    // completion frame will ever settle what is left in the map, and a
+    // `running` record would spin in the TasksPanel for the rest of the
+    // session's life. Runs before endAllSubscribers so the snapshot reaches
+    // live panels, and before persist so the terminating broadcast reads the
+    // settled counts.
+    if (settleTasksOnProcessExit(session)) {
+      try { this.persistTasks(session) }
+      catch (err) { log.warn(`[session ${session.id}] recordTasksSnapshot threw: ${err}`) }
+    }
+    // Only stamp a reason when none was set upstream (e.g. 'stuck' by the
+    // health monitor's force-unload, or unload's own reason).
+    if (!session.terminatedReason) {
+      session.terminatedReason = session.error ? 'query_error' : 'query_ended'
+    }
+    // Reset pending turns so the UI doesn't stay stuck in "working" when the
+    // SDK merged queued messages into fewer turns than were sent, or the
+    // session ended before emitting a result for every queued turn.
+    session.pendingTurns = 0
+    session.workingSince = undefined
+    session.turnActive = false
+    this.abandonPumpExit(session, true)
+  }
+
+  /** Release everything parked on a dying session's channels — parked
+   *  permission / elicitation / dialog awaits and live subscriber queues —
+   *  and optionally persist + broadcast its state. Idempotent; safe on
+   *  sessions unload() already tore down. */
+  private abandonPumpExit(session: Session, persist = false): void {
+    this.permBroker.denyAll(session)
+    this.elicitBroker.cancelAll(session)
+    this.dialogBroker.cancelAll(session)
+    endAllSubscribers(session)
+    if (persist) this.persist(session)
   }
 
   /** Re-apply the session's OWN MCP selection onto a re-spawn Options object.
@@ -12979,7 +13105,7 @@ export class SessionManager {
    *  terminate the resumed session, and info() would show a stale error badge.
    *
    *  Throws if createSession fails — callers wrap per their semantics
-   *  (autoResume lets it propagate to cleanupPump). */
+   *  (autoResume lets it propagate to handlePumpExit). */
   private async respawnInPlace(session: Session, resumeOpts: Options, destroyReason: string): Promise<void> {
     if (this.isSessionDeleteTombstoned(session.id)) {
       throw new HttpError(410, `session ${session.id} was deleted and cannot be restarted`)

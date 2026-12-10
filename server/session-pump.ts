@@ -3,14 +3,14 @@
 // subscribers. Extracted from SessionManager.pump() for modularity.
 //
 // The pump is the session's main loop — it runs until the Query ends or
-// crashes, then performs cleanup (deny pending permissions, end subscribers,
-// mark session as terminated, persist final state).
+// crashes, then hands the lifecycle decision to the manager via
+// PumpDeps.onPumpExit (the manager owns termination / auto-resume / subscriber
+// teardown under the session's op lock — see SessionManager.handlePumpExit).
 
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { FastModeState, SDKMessage, SlashCommand } from '../shared/sdk-shapes/index.js'
 import type { Session, SessionBroadcaster } from './session-types.js'
-import { endAllSubscribers } from './session-types.js'
 import type { ProviderSessionHandle } from './providers/types.js'
 import { getParentToolUseId, isTranscriptMessage, pushBounded, stampReceivedAt, shouldBroadcastMessage, trimLargeToolResults, truncateMiddle } from './history-utils.js'
 import { mutatingToolUseId, scheduleGitBroadcast } from './git-broadcast.js'
@@ -893,19 +893,16 @@ export interface PumpDeps {
    *  frames from the replay surface. */
   subagentHistoryCap: number
   persist: (session: Session) => void
-  denyPendingPermissions: (session: Session) => void
-  /** Return true if `session` is still the live entry for its id in the
-   *  manager's map (identity, not just presence). A same-id replacement (a
-   *  new spawn superseding an orphaned Query) must read the stale session as
-   *  not-live so its cleanup tail can't persist terminated=true over the new
-   *  session — without identity this the resurrected session would be
-   *  immediately stamped dead. */
-  isLive: (session: Session) => boolean
-  /** Called when the Query exits cleanly (no error). If it returns true,
-   *  the session is being auto-resumed — skip full cleanup (don't mark
-   *  terminated, don't end subscribers). If it returns false or throws,
-   *  fall through to normal termination. */
-  autoResume?: (session: Session) => Promise<boolean>
+  /** The pump's ONLY lifecycle signal: this pump's stream has ended. The
+   *  manager owns every decision that follows (auto-resume vs terminate,
+   *  subscriber teardown, terminal persist) under the session's op lock —
+   *  see SessionManager.handlePumpExit. The pump itself never mutates
+   *  lifecycle state: a teardown that decides in the pump's async context
+   *  races restart()/clear()/unload(), which replace the handle from
+   *  another context (field-observed: a superseded pump's auto-resume
+   *  cascade burned the resume budget and terminated a live session with
+   *  'query_ended'). */
+  onPumpExit: (session: Session, pumpHandle: ProviderSessionHandle) => Promise<void>
   /** Record a successfully-completed turn's anchor (the uuid of its last
    *  main-thread assistant message) to the turn-anchor sidecar. Used by
    *  the "discard messages from here onward" feature to mark legal cut
@@ -2055,104 +2052,19 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
   }
 }
 
+/** The pump's lifecycle hand-off: the stream ended, nothing more. Every
+ *  decision that follows (supersession, auto-resume, termination, subscriber
+ *  teardown) belongs to the manager and runs under the session's op lock —
+ *  see SessionManager.handlePumpExit for the ownership contract and the
+ *  restart/clear/unload races it closes. */
 async function cleanupPump(session: Session, deps: PumpDeps, pumpHandle: ProviderSessionHandle): Promise<void> {
-  // Wrap in its own try/catch so a failure in cleanup (e.g.
+  // Wrap in its own try/catch so a failure in the exit handler (e.g.
   // subscriber.push() throwing, persist() failing) doesn't escape
   // as an unhandledRejection from the pumpTask promise.
   try {
-    // If unload() already removed this session from the map (idle GC
-    // or graceful shutdown), it has already persisted the correct
-    // state. Overwriting here would stamp terminated=true, which
-    // prevents the user from resuming the session later. Skip.
-    //
-    // Same-id replacement (spawn() superseded this session): the id is now
-    // owned by a fresh session object. Still settle the superseded session's
-    // parked permission awaits and end its subscriber queues — otherwise a
-    // client attached to the replaced session hangs on a dead message channel
-    // (it only recovers on a manual refresh), and parked SDK permits never
-    // resolve. Both are idempotent for the already-unloaded case (unload has
-    // already ended subscribers and cleared the pending maps).
-    if (!deps.isLive(session)) {
-      deps.denyPendingPermissions(session)
-      endAllSubscribers(session)
-      return
-    }
-
-    // This pump's handle is no longer the session's — SessionManager.restart()
-    // replaced it in place (setProfile's "Restart now") while this pump was
-    // still parked on iter.next(), and destroying the old handle is what ended
-    // us. The session is alive and already owned by the replacement pump, so
-    // the whole tail below is wrong here: `autoResume` would re-enter
-    // respawnInPlace and destroy the handle the restart just created, whose own
-    // pump then repeats the cycle until the resume budget is exhausted and the
-    // session terminates with 'query_ended' — the client's "This session ended
-    // unexpectedly: Connection closed" banner. Leaving subscribers attached and
-    // the pending maps alone is also required: the restart kept the same
-    // session object precisely so the tab's transcript stream survives.
-    // Not to be folded together with the `clearing` guard below: that one
-    // covers clear(), which keeps the session in the map (handle untouched)
-    // while it awaits the pre-destroy interrupt — there the handle identity
-    // still matches, so only `clearing` stops the tail.
-    if (session.handle !== pumpHandle) return
-
-    // SessionManager.clear() drives its own respawn after destroying the
-    // current handle. Skip both the auto-resume probe AND the cleanup
-    // tail (mark-terminated, end-subscribers, persist) so the live
-    // subscribers stay attached across the gap and the next pump can
-    // pick up exactly where this one left off. clear() resets running /
-    // pendingTurns / etc. as part of the respawn.
-    if (session.clearing) return
-
-    // When the Query exits cleanly (no error), try auto-resume first.
-    // This keeps the session alive transparently — the CLI subprocess
-    // likely exited due to idle timeout, not user intent.
-    if (!session.error && deps.autoResume) {
-      try {
-        const resumed = await deps.autoResume(session)
-        if (resumed) return // Session re-spawned — skip full cleanup
-      } catch (resumeErr) {
-        log.error(`[session ${session.id}] auto-resume failed, falling back to termination:`, resumeErr)
-      }
-    }
-
-    session.running = false
-    session.terminated = true
-    // This is the dead end for task records, reached through an exit that
-    // declined to resume (an error was set, or autoResume was exhausted /
-    // threw). The provider is gone, so no Stop hook and no
-    // completion frame will ever settle what is left in the map, and a
-    // `running` record would spin in the TasksPanel for the rest of the
-    // session's life. Runs before endAllSubscribers so the snapshot reaches
-    // live panels, and before persist so the terminating broadcast below reads
-    // the settled counts.
-    if (settleTasksOnProcessExit(session)) {
-      // The settle is the FIFTH session.tasks mutation site — outside the
-      // four fold branches above — so the manager's durable sidecar must be
-      // told about it explicitly or a record terminal-ized on the clean-exit
-      // path is lost across a restart. Same guarded fire as the loop sites,
-      // gated on the settle's "anything changed" boolean to skip no-op writes.
-      try { deps.recordTasksSnapshot?.(session.id) }
-      catch (err) { log.warn(`[session ${session.id}] recordTasksSnapshot threw: ${err}`) }
-    }
-    // Only set terminatedReason if a more specific one was already stamped
-    // upstream (e.g. 'stuck' by the health monitor's force-unload).
-    if (!session.terminatedReason) {
-      session.terminatedReason = session.error ? 'query_error' : 'query_ended'
-    }
-    // Reset pending turns so the UI doesn't stay stuck in "working"
-    // when the SDK merged queued messages into fewer turns than were
-    // sent, or the session ended before emitting a result for every
-    // queued turn.
-    session.pendingTurns = 0
-    session.workingSince = undefined
-    session.turnActive = false
-    deps.denyPendingPermissions(session)
-    endAllSubscribers(session)
-    // Persist the terminal state so the UI shows the transcript as
-    // "ended" after a reload, and resume() can refuse to re-spawn it.
-    deps.persist(session)
+    await deps.onPumpExit(session, pumpHandle)
   } catch (cleanupErr) {
-    log.error(`[session ${session.id}] pump cleanup error:`, cleanupErr)
+    log.error(`[session ${session.id}] pump exit handling error:`, cleanupErr)
   }
 }
 
