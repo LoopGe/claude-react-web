@@ -2789,17 +2789,6 @@
   border-bottom-left-radius: var(--radius-xl);
   border-bottom-right-radius: var(--radius-xl);
 }
-/* While the prediction strip is open it is the dock's top surface, and its
-   own row-gap padding IS the gap above the chips. The card immediately
-   above must stop paying the transcript row gap at the same time, or the
-   two stack (row-gap + row-gap) and the strip sits farther from the card
-   than from the composer. Only the LAST card before the dock releases it —
-   cards above it keep their rhythm, and the card's margin transition (base
-   rules) animates the handoff in step with the strip's height fold. */
-.chat-bottom-overlay:has(.chat-dock .prompt-suggestions-open) .bottom-card-motion:has(+ .chat-dock-slot) > .todo-panel,
-.chat-bottom-overlay:has(.chat-dock .prompt-suggestions-open) .bottom-card-motion:has(+ .chat-dock-slot) > .monitor-bar {
-  margin-bottom: 0;
-}
 /* The collapsed-header rotor's STRUCTURE is the shared .dock-rotor* block in
    the TaskList section above (rendered by src/components/DockRotor.tsx); its
    sweep recipe is the shared single-line shimmer rule there too. This card

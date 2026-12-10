@@ -1218,14 +1218,12 @@ button.chat-empty-env-chip:hover {
    three). The strip is a sibling of .composer-card inside .chat-composer, so
    it shares the card's reading-column width. AnimatedCollapse owns the
    open/close and row-count height (the strip grows upward as candidates
-   arrive); the content's symmetric row-gap padding is the whole visible gap
-   on both sides: above it doubles as the clip room (the focus ring is 4px,
-   the shadow 1px) while the upper neighbour releases its own gap — the
-   transcript's last row drops its trailing padding and a bottom card drops
-   its margin (below / messages.css) — so the strip is never one extra
-   row-gap farther from the message above than from the composer. Below it
-   is the same rhythm to the composer as everywhere else, and inside the
-   animated height so no phantom gap survives a fold. Chips use the
+   arrive). Spacing follows the stack's ownership contract — a surface pays
+   only the gap BELOW itself — so the strip owns just the row-gap between
+   the chips and the composer, inside the animated height so it folds away
+   with the strip. The gap ABOVE belongs to whatever precedes it (the
+   transcript's last-row padding or the card's bottom margin, both the same
+   token), which is why no open-state release rule is needed. Chips use the
    composer's own glass vocabulary (translucent --bg-elev + backdrop blur +
    --border), one line each with the full text in `title`; the row wraps, so
    the height follows the count. */
@@ -1233,15 +1231,15 @@ button.chat-empty-env-chip:hover {
   min-height: 0;
 }
 .prompt-suggestions-content {
-  padding: var(--chat-row-gap) 0;
+  padding: 0 0 var(--chat-row-gap);
 }
-/* The strip's top padding is the whole gap to the transcript, so the last
-   row must not stack its trailing row-gap on top of it (the between-rows
-   rhythm only applies when the strip is closed). Scoped to the stage that
-   owns both the scroller and the dock; the bottom-card override lives in
-   messages.css (margin, not padding). */
-.chat-messages-stage:has(.prompt-suggestions-open) .virtuoso-item-wrapper.transcript-last-item {
-  padding-bottom: 0;
+/* The collapse clips its body for the height fold. Once the strip is settled
+   open the chips' focus ring (outline 2px + 2px offset) and shadow must be
+   able to paint into the gap above, which now belongs to the preceding
+   surface. Closed and animating states keep the clip — a 0-height closed
+   body must never leave its chips hit-testable. */
+.prompt-suggestions.animated-collapse.prompt-suggestions-open:not(.animating) {
+  overflow-y: visible;
 }
 .prompt-suggestions-row {
   display: flex;

@@ -39,14 +39,14 @@ would pay the conversation prefix's cache read three times.
    reopening a measured body after an unmount would start from its natural
    height and snap. Each chip rises with a 55ms staircase; the
    `prompt-suggestion-enter` class is present only while open so the same
-   chips replay the rise on the next open. Spacing is the project's own:
-   `--space-1-5` between chips, the global `--chat-row-gap` as symmetric
-   padding inside the animated content — the top token doubles as the
-   focus-ring/shadow clip room and is the whole gap above the chips (the
-   transcript's last row releases its trailing padding and a bottom card
-   releases its margin while the strip is open), the bottom token is the gap
-   to the composer, and both match the composer card's own row-gap vertical
-   inset.
+   chips replay the rise on the next open. Spacing follows the stack's
+   ownership contract — a surface pays only the gap BELOW itself — so the
+   strip owns `--chat-row-gap` between the chips and the composer only,
+   inside the animated height so it folds away with the strip. The gap above
+   belongs to whatever precedes the strip (the transcript's last-row padding
+   or a bottom card's margin, both the same token), so no open-state release
+   rule is needed. `--space-1-5` separates the chips; the settled-open body
+   lifts its clip so the chip focus ring can paint into the gap above.
 
 5. **An open strip un-docks the collapsed bottom cards.** The strip is a
    sibling of `.composer-card` inside `.chat-composer`, so while it is open it
