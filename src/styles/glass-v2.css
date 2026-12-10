@@ -425,6 +425,8 @@
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
+  backdrop-filter: var(--v2-glass-blur);
+  -webkit-backdrop-filter: var(--v2-glass-blur);
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .prompt-suggestion-chip:hover {
   background-color: var(--v2-control-hover-fill);
@@ -636,7 +638,6 @@
   box-shadow:
     var(--v2-field-inset),
     0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
-  outline: none;
 }
 /* The wrapper owns the focus ring; keep the bare input from painting a
    second outline inside the pill. */
@@ -751,6 +752,18 @@
   box-shadow:
     var(--v2-field-inset),
     0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* Form inputs inside the settings panel take the same recessed well as
+   the search fields; the shared .input/.select classes stay untouched so
+   standalone pages keep their own form language. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-panel .input,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-panel .textarea,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-panel .select,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-panel select {
+  background-color: var(--v2-field-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-field-inset);
 }
 
 /* The transcript drawers themselves stay paper (their scroller must never

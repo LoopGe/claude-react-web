@@ -197,10 +197,10 @@ describe('focus indicator contract for text-entry controls', () => {
 
   const tracked: Array<{ cls: string; allowNonOutlineCompanion?: boolean; note?: string }> = [
     { cls: 'stepper-input' },
-    { cls: 'project-picker-search' },
-    { cls: 'field-picker-search' },
-    { cls: 'model-picker-input' },
-    { cls: 'git-panel-filter-input' },
+    { cls: 'project-picker-search', allowNonOutlineCompanion: true, note: 'wrapper :focus-within border+halo (glass-v2)' },
+    { cls: 'field-picker-search', allowNonOutlineCompanion: true, note: 'wrapper :focus-within border+halo (glass-v2)' },
+    { cls: 'model-picker-input', allowNonOutlineCompanion: true, note: 'wrapper :focus-within border+halo (glass-v2)' },
+    { cls: 'git-panel-filter-input', allowNonOutlineCompanion: true, note: 'wrapper :focus-within border+halo (glass-v2)' },
     { cls: 'palette-input', allowNonOutlineCompanion: true, note: 'CommandPalette wraps it in .palette-search-field (accent border+halo); standalone palettes keep the global ring' },
     { cls: 'git-commit-textarea', allowNonOutlineCompanion: true, note: 'border+shadow glow' },
     { cls: 'git-new-branch-input', allowNonOutlineCompanion: true, note: 'border-color' },

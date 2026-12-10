@@ -137,4 +137,22 @@ describe('liquid glass v2 material', () => {
     expect(fallback).toContain('background-image: none')
     expect(fallback).toContain('background-color: var(--bg-elev)')
   })
+
+  it('keeps the V1 surface aliases pointed at the V2 tokens', () => {
+    const tokens = parseBlocks(readCss('tokens.css'))
+    const dark = tokens.find((b) => b.sel === ':root')
+    expect(dark).toBeDefined()
+    expect(dark!.tokens['--glass-surface-bg']).toBe('var(--v2-glass-fill)')
+    expect(dark!.tokens['--glass-surface-border']).toBe('var(--v2-glass-border)')
+    expect(dark!.tokens['--glass-blur-strong']).toBe('var(--v2-glass-blur)')
+    expect(dark!.tokens['--glass-edge-highlight']).toBe('inset 0 1px 0 var(--v2-glass-rim-top)')
+    expect(dark!.tokens['--glass-blur']).toContain('blur(10px)')
+
+    const light = tokens.find((b) => b.sel === '[data-theme="light"]')
+    expect(light).toBeDefined()
+    expect(light!.tokens['--glass-surface-bg']).toBe('var(--v2-glass-fill)')
+    expect(light!.tokens['--glass-surface-border']).toBe('var(--v2-glass-border)')
+    expect(light!.tokens['--glass-blur-strong']).toBe('var(--v2-glass-blur)')
+    expect(light!.tokens['--glass-edge-highlight']).toBe('inset 0 1px 0 var(--v2-glass-rim-top)')
+  })
 })

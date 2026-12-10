@@ -428,24 +428,19 @@
   --warn-hover: color-mix(in srgb, var(--warn) 85%, black);
   --danger-hover: color-mix(in srgb, var(--danger) 88%, black);
   --accent-bright: color-mix(in srgb, var(--accent) 60%, white);
-  /* Blur applied to overlay scrims (backdrop-filter). */
-  --glass-blur: blur(2px);
-  /* ── Liquid-glass surface tokens ──────────────────────────────────
-     Applied to floating surfaces (modals, popovers, overlays, toasts)
-     so content underneath blurs through them instead of being hidden
-     behind an opaque panel. Light theme + skins override these below.
-       --glass-surface-bg    : translucent panel fill
-       --glass-surface-border: slightly brighter rim than --border so the
-                               translucent edge stays readable
-       --glass-blur-strong   : the actual backdrop-filter for the panel
-                               body (the scrim still uses --glass-blur)
-       --glass-edge-highlight: the iOS-style top inset highlight that
-                               sells the "glass" read (subtle on default,
-                               brighter on glow). Plug into box-shadow. */
-  --glass-surface-bg: color-mix(in srgb, var(--bg-elev) 72%, transparent);
-  --glass-surface-border: color-mix(in srgb, var(--border) 80%, transparent);
-  --glass-blur-strong: blur(18px) saturate(160%);
-  --glass-edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  /* Scrim blur: the same frosted family as the V2 surface sheet, one
+     strength lower (a full-viewport 10px blur repainted on scroll would
+     be the expensive one). */
+  --glass-blur: blur(10px) saturate(1.4);
+  /* ── V1 surface aliases ───────────────────────────────────────────
+     The V2 material sheet (glass-v2.css) owns controls and floating
+     surfaces on the glass-capable skins; these aliases point at its
+     tokens so any remaining V1 consumer reads the same material.
+     Excluded skins define their own values and never resolve these. */
+  --glass-surface-bg: var(--v2-glass-fill);
+  --glass-surface-border: var(--v2-glass-border);
+  --glass-blur-strong: var(--v2-glass-blur);
+  --glass-edge-highlight: inset 0 1px 0 var(--v2-glass-rim-top);
   /* Surface treatments — default skin keeps them inert (no gradient,
      no glow) so nothing changes. The glow skin lights them up. */
   --surface-gradient: none;
@@ -552,13 +547,12 @@
   --tooltip-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
   --handle-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
   --backdrop-color: rgba(0, 0, 0, 0.35);
-  /* Liquid-glass overrides for light theme: surface stays brighter and the
-     top-edge highlight is barely visible (a too-strong white inset on a
-     near-white panel reads as a flat band, not a glass meniscus). */
-  --glass-surface-bg: color-mix(in srgb, var(--bg-elev) 78%, transparent);
-  --glass-surface-border: color-mix(in srgb, var(--border) 85%, transparent);
-  --glass-blur-strong: blur(16px) saturate(140%);
-  --glass-edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  /* Light keeps the V2 aliases: the V2 sheet already ships a light frost
+     (72% fill) and its own white meniscus, so no per-theme V1 values. */
+  --glass-surface-bg: var(--v2-glass-fill);
+  --glass-surface-border: var(--v2-glass-border);
+  --glass-blur-strong: var(--v2-glass-blur);
+  --glass-edge-highlight: inset 0 1px 0 var(--v2-glass-rim-top);
 }
 
 /* ════════════════════════════════════════════════════════════════════
