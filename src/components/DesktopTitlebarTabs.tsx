@@ -15,6 +15,7 @@ import type { SessionInfo } from '../types'
 import { useT } from '../i18n/useT'
 import { tabDotStatus } from '../utils/session-status'
 import { CreateMenuButton } from './CreateMenuButton'
+import { useSlidingLens } from '../hooks/useSlidingLens'
 import { HoverPopover } from './HoverPopover'
 import { SessionHoverContent } from './session-list/SessionHoverContent'
 import type { PromptRequest } from '../hooks/useDialogHosts'
@@ -163,6 +164,8 @@ export const DesktopTitlebarTabs = memo(function DesktopTitlebarTabs({
   resumingIds,
 }: Props) {
   const t = useT('nav')
+  const tabsRef = useRef<HTMLDivElement | null>(null)
+  const { lensRef: titlebarLensRef, ready: titlebarLensReady } = useSlidingLens(tabsRef, '.titlebar-tab.active')
   // New session… is parked at panel capacity; the + itself stays so
   // New group… (no panel slot) remains reachable from the titlebar.
   const newSessionDisabled = sessions.length >= maxOpen
@@ -170,7 +173,13 @@ export const DesktopTitlebarTabs = memo(function DesktopTitlebarTabs({
   if (sessions.length === 0) {
     // Still render the + so the empty titlebar offers a create path.
     return (
-      <div className="titlebar-tabs" role="group" aria-label={t('shell.openSessionsAria')}>
+      <div ref={tabsRef} className="titlebar-tabs" role="group" aria-label={t('shell.openSessionsAria')}>
+        <span
+          ref={titlebarLensRef}
+          className="titlebar-tab-lens"
+          data-ready={titlebarLensReady ? 'true' : undefined}
+          aria-hidden
+        />
         <NewButton
           onNewSession={onNewSession}
           onNewDefaultSession={onNewDefaultSession}
@@ -186,7 +195,13 @@ export const DesktopTitlebarTabs = memo(function DesktopTitlebarTabs({
     // role="group" not "tablist": the ARIA tab pattern promises Left/Right
     // roving focus, which this strip does not implement (same call as
     // App.tsx's .main-toolbar). Tabs remain clickable/focusable buttons.
-    <div className="titlebar-tabs" role="group" aria-label={t('shell.openSessionsAria')}>
+    <div ref={tabsRef} className="titlebar-tabs" role="group" aria-label={t('shell.openSessionsAria')}>
+      <span
+        ref={titlebarLensRef}
+        className="titlebar-tab-lens"
+        data-ready={titlebarLensReady ? 'true' : undefined}
+        aria-hidden
+      />
       {sessions.map((s) => (
         <TitlebarTab
           key={s.id}

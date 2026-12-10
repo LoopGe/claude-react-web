@@ -18,6 +18,7 @@ import { api } from '../hooks/useApi'
 import { apiErrorToastOpts, useToast } from '../hooks/useToast'
 import { formatError } from '../utils/format-error'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useSlidingLens } from '../hooks/useSlidingLens'
 import { resourceTabLabels } from '../resources/tab-labels'
 import type { ClosedTab, ResourceTab } from '../resources/tab-store'
 import { IconChevronDown, IconDownload, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconX } from '../components/icons/ToolIcons'
@@ -226,6 +227,8 @@ function SidePanelTabs({
   const [menu, setMenu] = useState<MenuState | null>(null)
   const addRef = useRef<HTMLButtonElement>(null)
   const switchRef = useRef<HTMLButtonElement>(null)
+  const sideTabsRef = useRef<HTMLDivElement>(null)
+  const { lensRef: sideLensRef, ready: sideLensReady } = useSlidingLens(sideTabsRef, '.side-tab.on', 2, 4)
   const runningCount = useRunningCount(session.id)
   const store = useResourcePaneStore()
   const baseId = useId()
@@ -409,7 +412,13 @@ function SidePanelTabs({
   return (
     <>
       <div className="side-tabs-row">
-      <div className="side-tabs" role="tablist" aria-label={t('sidePanel.tabsAria')} onKeyDown={onKeyDown}>
+      <div ref={sideTabsRef} className="side-tabs" role="tablist" aria-label={t('sidePanel.tabsAria')} onKeyDown={onKeyDown}>
+        <span
+          ref={sideLensRef}
+          className="side-tab-lens"
+          data-ready={sideLensReady ? 'true' : undefined}
+          aria-hidden
+        />
         {tabs.map((tab, index) => {
           const selected = tab.id === active.id
           const tabPage = parsePageResource(tab.address)

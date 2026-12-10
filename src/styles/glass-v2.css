@@ -1,0 +1,793 @@
+/* ════════════════════════════════════════════════════════════════════
+   V2 LIQUID GLASS — composer + primary actions
+   ────────────────────────────────────────────────────────────────────
+   A CSS-only transplant of the LiquidGlass v2 material:
+
+     · a frosted, tinted body (not a transparent film)
+     · a bright top rim + a faint full inner line
+     · inner shading bands (top, sides) and a warm caustic at the bottom
+     · a soft two-layer drop shadow
+     · a tinted-glass gradient on primary actions (top-lit, bottom-seated)
+
+   Scope: every glass-capable skin — the default skin, Glow and Anthropic. The
+   a11y / brutalist skins keep their own languages, and
+   `data-transparency="off"| "opaque"` collapses the fill to solid and
+   drops the blur / sheen; the V2 rims, insets and lenses remain. Nothing here touches layout.
+
+   Why a separate sheet: chat.css/controls.css own the anatomy; this is a
+   material layer. Loading it after glass.css (same as that file) lets the
+   material win over the earlier background/border shorthands without
+   `!important`; the skin exclusions keep the a11y / brutalist languages intact.
+   ════════════════════════════════════════════════════════════════════ */
+
+/* Tab lenses are positioned by useSlidingLens in content coordinates. The
+   geometry lives here (not inside the V2 scope) so the absolute span is out
+   of flex flow in every skin; the V2 block below paints and reveals it. */
+.session-nav-lens,
+.titlebar-tab-lens,
+.side-tab-lens {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+.session-nav-scroll,
+.titlebar-tabs,
+.side-tabs {
+  position: relative;
+}
+
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+  /* Composer body: an opaque-enough frost so the card has substance. The
+     V2 reference sits at 62–74% tint; --bg-elev keeps it theme-tinted. */
+  --v2-glass-fill: color-mix(in srgb, var(--bg-elev) 64%, transparent);
+  --v2-glass-blur: blur(10px) saturate(2) brightness(1.02);
+  --v2-glass-border: rgba(255, 255, 255, 0.14);
+  --v2-glass-rim: rgba(255, 255, 255, 0.26);
+  --v2-glass-rim-top: rgba(255, 255, 255, 0.62);
+  --v2-glass-inner: rgba(0, 0, 0, 0.5);
+  --v2-glass-shade: rgba(0, 0, 0, 0.48);
+  --v2-glass-caustic: rgba(255, 236, 214, 0.18);
+  --v2-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.08),
+    rgba(255, 255, 255, 0.022) 38%,
+    rgba(255, 255, 255, 0) 70%
+  );
+  /* A very quiet grain, baked into the background image (alpha in the
+     SVG, because a background layer has no opacity of its own). */
+  --v2-glass-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+  --v2-glass-shadow: 0 18px 44px -12px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.25);
+
+  /* Small controls (icon buttons, chips, shelf) reuse the input's own
+     surface, so the whole control family reads as pieces of one glass. */
+  --v2-control-hover-fill: color-mix(in srgb, var(--bg-elev) 74%, transparent);
+  --v2-control-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    0 2px 6px -2px rgba(0, 0, 0, 0.18);
+  --v2-control-hover-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    0 3px 8px -3px rgba(0, 0, 0, 0.28);
+
+  /* Search fields read as recessed wells inside the glass panels: darker
+     fill than the panel, a top inner shadow, and a bottom light line. */
+  --v2-field-fill: color-mix(in srgb, var(--bg) 58%, transparent);
+  --v2-field-inset:
+    inset 0 1px 2px rgba(0, 0, 0, 0.32),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+
+  /* Floating surfaces: the same rim/thickness language at three sizes.
+     The elevation token is chained per surface below; these presets carry
+     only the glass insets. */
+  --v2-surface-insets:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    inset 0 20px 30px -24px var(--v2-glass-inner),
+    inset 0 -22px 32px -26px var(--v2-glass-caustic);
+  --v2-surface-insets-medium:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    inset 0 16px 26px -22px var(--v2-glass-inner),
+    inset 0 -18px 28px -24px var(--v2-glass-caustic);
+  --v2-surface-insets-small:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    inset 0 10px 18px -16px var(--v2-glass-inner),
+    inset 0 -12px 20px -18px var(--v2-glass-caustic);
+
+  /* Primary actions: the accent becomes the tint of a glass button. The
+     top-lit gradient + inset meniscus is the small-size translation of the
+     composer's rim; the outer shadow is tinted so the button sits in its
+     own colour rather than a grey smudge. */
+  --v2-btn-top: color-mix(in srgb, var(--accent-strong) 92%, #fff);
+  --v2-btn-bottom: var(--accent-strong);
+  --v2-btn-border: color-mix(in srgb, var(--accent) 62%, var(--border));
+  --v2-btn-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.14),
+    0 8px 18px -10px color-mix(in srgb, var(--accent) 55%, transparent);
+  --v2-danger-top: color-mix(in srgb, var(--danger) 70%, #fff);
+  --v2-danger-bottom: var(--danger);
+  --v2-danger-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 8px 18px -10px color-mix(in srgb, var(--danger) 55%, transparent);
+}
+
+/* Light: a white frost with the V2 light rim. The mix is gentler than
+   dark because a near-white card over a near-white page needs the border
+   and the top meniscus to carry the edge, not stronger fill. */
+:root[data-theme="light"]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+  --v2-glass-fill: color-mix(in srgb, var(--bg-elev) 72%, transparent);
+  --v2-glass-blur: blur(10px) saturate(1.7) brightness(1.02);
+  --v2-glass-border: rgba(0, 0, 0, 0.1);
+  --v2-glass-rim: rgba(0, 0, 0, 0.05);
+  --v2-glass-rim-top: rgba(255, 255, 255, 0.95);
+  --v2-glass-inner: rgba(15, 20, 30, 0.1);
+  --v2-glass-shade: rgba(15, 20, 30, 0.1);
+  --v2-glass-caustic: rgba(255, 255, 255, 0.5);
+  --v2-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.85),
+    rgba(255, 255, 255, 0.25) 40%,
+    rgba(255, 255, 255, 0) 72%
+  );
+  --v2-glass-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='.02'/%3E%3C/svg%3E");
+  --v2-glass-shadow: 0 16px 36px rgba(15, 20, 30, 0.1), 0 26px 56px rgba(15, 20, 30, 0.08);
+  --v2-control-hover-fill: color-mix(in srgb, var(--bg-elev) 82%, transparent);
+  --v2-control-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    0 2px 6px -2px rgba(15, 20, 30, 0.08);
+  --v2-control-hover-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    0 3px 8px -3px rgba(15, 20, 30, 0.12);
+  --v2-field-fill: color-mix(in srgb, var(--bg-elev-2) 62%, transparent);
+  --v2-field-inset:
+    inset 0 1px 2px rgba(15, 20, 30, 0.07),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.55);
+  --v2-surface-insets:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    inset 0 20px 30px -24px var(--v2-glass-inner),
+    inset 0 -22px 32px -26px var(--v2-glass-caustic);
+  --v2-surface-insets-medium:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    inset 0 16px 26px -22px var(--v2-glass-inner),
+    inset 0 -18px 28px -24px var(--v2-glass-caustic);
+  --v2-surface-insets-small:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    inset 0 10px 18px -16px var(--v2-glass-inner),
+    inset 0 -12px 20px -18px var(--v2-glass-caustic);
+  --v2-btn-border: color-mix(in srgb, var(--accent) 55%, var(--border));
+  --v2-btn-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+    0 8px 18px -10px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+/* Glow keeps its accent-tinted rim / border on the V2 body; the fill and
+   shadows still derive from the skin's own --bg-elev. */
+:root[data-skin="glow"]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+  --v2-glass-border: var(--glass-surface-border);
+  --v2-glass-rim: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+:root[data-skin="glow"][data-theme="light"]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+  --v2-glass-border: var(--glass-surface-border);
+  --v2-glass-rim: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+/* Transparency is a property of the V2 body, not a switch that removes it:
+   Off -> solid --bg-elev fill, no blur / sheen / grain; Opaque -> the
+   opaque aliases. The rims, insets, lenses and buttons stay. */
+:root[data-transparency]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+  --v2-glass-fill: var(--bg-elev);
+  --v2-glass-blur: none;
+  --v2-glass-sheen: none;
+  --v2-glass-grain: none;
+  --v2-field-fill: var(--bg-elev-2);
+  --v2-control-hover-fill: var(--btn-hover-bg);
+}
+:root[data-transparency="opaque"]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+  --v2-glass-fill: var(--bg-elev-solid);
+  --v2-field-fill: var(--bg-elev-solid);
+  --v2-control-hover-fill: var(--btn-hover-bg-solid);
+}
+
+/* ── Composer ─────────────────────────────────────────────────────── */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-card {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen), var(--v2-glass-grain);
+  background-size: auto, 120px 120px;
+  backdrop-filter: var(--v2-glass-blur);
+  -webkit-backdrop-filter: var(--v2-glass-blur);
+  border: 1px solid var(--v2-glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    inset 14px 0 30px -30px var(--v2-glass-shade),
+    inset -14px 0 30px -30px var(--v2-glass-shade),
+    inset 0 20px 30px -24px var(--v2-glass-inner),
+    inset 0 -22px 32px -26px var(--v2-glass-caustic),
+    var(--v2-glass-shadow);
+}
+
+/* The focus ring is part of the material: the flat 3px halo alone would
+   flatten the new rim, so the inset layers are repeated around it. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-card:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--v2-glass-border));
+  box-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim),
+    inset 0 20px 30px -24px var(--v2-glass-inner),
+    inset 0 -22px 32px -26px var(--v2-glass-caustic),
+    0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent),
+    var(--v2-glass-shadow);
+}
+
+/* Drag-over: keep the dashed accent frame and the drag tint, but preserve
+   the V2 body/sheen layers the shorthand would otherwise reset. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .chat-composer-drag .composer-card {
+  border-color: var(--accent);
+  border-style: dashed;
+  background-color: color-mix(in srgb, var(--drag-over-bg) 64%, transparent);
+  background-image: var(--v2-glass-sheen), var(--v2-glass-grain);
+}
+
+/* ── Primary actions ──────────────────────────────────────────────── */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-primary {
+  background: linear-gradient(180deg, var(--v2-btn-top), var(--v2-btn-bottom));
+  border-color: var(--v2-btn-border);
+  color: var(--on-accent);
+  box-shadow: var(--v2-btn-shadow);
+  transition:
+    transform var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard),
+    filter var(--motion-duration-fast) var(--motion-ease-standard);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-primary:hover:not(:disabled) {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.14),
+    0 10px 22px -10px color-mix(in srgb, var(--accent) 62%, transparent);
+  transform: translateY(-0.5px) scale(1.01);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-primary:active:not(:disabled) {
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.18),
+    0 3px 10px -8px color-mix(in srgb, var(--accent) 50%, transparent);
+  transform: scale(0.985);
+}
+
+/* The circular send control keeps the material but a tighter shadow: at
+   32px the full-size rim would crowd the 18px glyph. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon.btn-primary {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.14),
+    0 4px 12px -6px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+/* Interrupt keeps the same geometry and swaps only the tint: a red glass
+   cap, not a flat danger fill. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-danger-solid {
+  background: linear-gradient(180deg, var(--v2-danger-top), var(--v2-danger-bottom));
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  color: var(--on-danger);
+  box-shadow: var(--v2-danger-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-danger-solid:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--v2-danger-top), var(--danger-hover));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 10px 22px -10px color-mix(in srgb, var(--danger) 55%, transparent);
+}
+
+/* ── Icon buttons ──────────────────────────────────────────────────
+   Primary / solid-danger keep their filled V2 gradients; every other
+   .btn-icon takes the input's glass. The :not() exclusions are load-bearing:
+   without them this base would overwrite the send/interrupt gradients. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon:not(.btn-primary):not(.btn-danger-solid) {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard),
+    transform var(--motion-duration-instant) var(--motion-ease-standard);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon:not(.btn-primary):not(.btn-danger-solid):hover:not(:disabled) {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+/* Secondary destructive icons keep their red ink and edge on the same
+   glass body (the hover needs its own rule to out-specify the generic
+   hover's glass border). */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon.btn-danger:not(.btn-primary):not(.btn-danger-solid) {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--v2-glass-border));
+  color: var(--danger);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon.btn-danger:not(.btn-primary):not(.btn-danger-solid):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--v2-glass-border));
+  color: var(--danger);
+}
+/* Preserve the accent "on" ring; the glass base out-specifies the old
+   .btn-icon.active rule. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon.active:not(.btn-primary):not(.btn-danger-solid):not(.btn-danger) {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+}
+
+/* ── Secondary buttons ─────────────────────────────────────────────
+   Text buttons (Cancel / Close / empty-state secondary / plugin actions)
+   take the same glass body; primary, solid-danger and icon buttons keep
+   their own variants above. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon) {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard),
+    transform var(--motion-duration-instant) var(--motion-ease-standard);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon):hover:not(:disabled) {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+/* Text danger keeps its red ink/edge on the glass body. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-danger:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon) {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--v2-glass-border));
+  color: var(--danger-text);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-danger:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--v2-glass-border));
+  color: var(--danger-text);
+}
+
+/* ── Top-bar profile/model chip + its menu ─────────────────────────── */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__trigger {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__trigger:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__trigger[aria-expanded="true"] {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+
+/* ── Composer chips (permission / fast / effort / persona / thinking) ── */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-mode-badge,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-fast-badge,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-effort-badge,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-persona-badge,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-thinking-badge {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-mode-badge:hover:not(:disabled),
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-fast-badge:hover:not(:disabled),
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-effort-badge:hover:not(:disabled),
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-persona-badge:hover:not(:disabled),
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-thinking-badge:hover:not(:disabled) {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+
+/* ── Composer shelf chips (persona / project / branch / model) ─────── */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-persona-badge,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-project,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-shelf-branch,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-model-badge {
+  /* Same corner + same V2 surface as the input card: the shelf reads as a
+     row of small pieces of the input's glass, not as grey chip chrome. */
+  border-radius: var(--radius-2xl);
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border: 1px solid var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-persona-badge.persona-on {
+  color: var(--accent-text);
+  background-color: color-mix(in srgb, var(--accent) 12%, var(--v2-glass-fill));
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-persona-badge:hover:not(:disabled),
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-project:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-shelf-branch:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-model-badge:hover:not(:disabled) {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+
+/* ── Suggested next-message chips above the composer ───────────────── */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .prompt-suggestion-chip {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .prompt-suggestion-chip:hover {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+
+/* ── Tab lenses ─────────────────────────────────────────────────────
+   The active tab's plate becomes a V2 glass pill that travels between
+   tabs (useSlidingLens). Only the V2 default skin swaps the existing
+   active affordance: the session strip's accent wash, the titlebar's
+   filled plate, and the side panel's accent underline all yield to the
+   same lens. Other skins keep their own active treatments. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-tab,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab {
+  position: relative;
+  z-index: 1;
+}
+/* Flex/grid-item z-index works without position; adding `position: relative`
+   here would make the slot the active tab's offsetParent and collapse every
+   lens measurement to 0. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-slot {
+  z-index: 1;
+}
+/* All header tabs use the lens's pill so idle / hover / working washes and
+   the active lens share one corner (the working pulse is an inset box-shadow
+   on the tab, so its corners follow this radius too). */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-tab,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab {
+  border-radius: var(--radius-pill);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-tab.active {
+  background: transparent;
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab.active {
+  background: transparent;
+  border-color: transparent;
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab.on {
+  border-bottom-color: transparent;
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab-lens,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens {
+  border-radius: var(--radius-pill);
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border: 1px solid var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens[data-ready="true"],
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab-lens[data-ready="true"],
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens[data-ready="true"] {
+  transition:
+    left var(--motion-duration-moderate) var(--motion-ease-standard),
+    width var(--motion-duration-moderate) var(--motion-ease-standard),
+    opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+/* The tab-strip's other small controls follow the same glass: the session
+   group chip and the side panel's add / switch buttons. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-chip,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-add,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-switch {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border: 1px solid var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-chip:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-add:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-add.on,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-switch:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-switch.on {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+
+/* ── Status strips ──────────────────────────────────────────────────
+   The working bar keeps its animated accent halo on the outer box (the
+   halo is load-bearing status feedback); its static ::before plate takes
+   the V2 body/rim, same split the original CSS uses to avoid the Chromium
+   backdrop-filter + animation layer bug. The pinned-question card and the
+   older-history pill get the same small-surface recipe directly. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .working-bar {
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--v2-glass-border));
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .working-bar.working-bar-idle {
+  border-color: var(--v2-glass-border);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .working-bar::before {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  backdrop-filter: var(--v2-glass-blur);
+  -webkit-backdrop-filter: var(--v2-glass-blur);
+  box-shadow: var(--v2-surface-insets-small);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .pinned-user-message {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  backdrop-filter: var(--v2-glass-blur);
+  -webkit-backdrop-filter: var(--v2-glass-blur);
+  box-shadow: var(--v2-surface-insets-small), var(--drawer-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .pinned-user-message:hover {
+  border-color: var(--msg-user-border);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .chat-older-float-pill {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  backdrop-filter: var(--v2-glass-blur);
+  -webkit-backdrop-filter: var(--v2-glass-blur);
+  box-shadow: var(--v2-surface-insets-small), var(--drawer-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .chat-older-float-pill--error {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--v2-glass-border));
+}
+
+/* ── Composer content chips ─────────────────────────────────────────
+   Attachments, scheduled sends, queued prompts and the file/image preview
+   cards are controls living INSIDE the composer glass; they take the same
+   V2 surface without their own backdrop-filter (a second blur inside the
+   card would double-layer and muddy the text). Semantic states (failed /
+   deferred / file-failed) keep their danger/warn tint over the glass. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .attachment-chip,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .scheduled-chip,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .queued-msg,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-preview-card {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .scheduled-chip-failed {
+  background-color: color-mix(in srgb, var(--danger) 12%, var(--v2-glass-fill));
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--v2-glass-border));
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .scheduled-chip-deferred {
+  background-color: color-mix(in srgb, var(--warn) 12%, var(--v2-glass-fill));
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--v2-glass-border));
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-preview-failed {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--v2-glass-border));
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .image-preview-card {
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+/* Small overlay controls on those chips: file remove, image remove, the
+   image's "Compressed" badge. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-preview-remove,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .image-preview-remove,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .image-preview-compressed {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border: 1px solid var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-preview-remove:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .image-preview-remove:hover {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+
+/* ── Search / filter fields ─────────────────────────────────────────
+   These sit INSIDE the V2 floating panels, so they are recessed wells
+   (darker fill + top inner shadow) rather than a second raised card: the
+   glass panel keeps one surface, and the field reads as cut into it. The
+   standalone Files search uses the same well; the wrapper's focus-within
+   carries the accent ring so the bare inputs inside keep a visible focus
+   state without painting an inner outline. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-search-field,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker-search,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-search,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-search,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-input-row,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-files-search,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-filter-bar {
+  background-color: var(--v2-field-fill);
+  border: 1px solid var(--v2-glass-border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--v2-field-inset);
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
+}
+/* Full-row search headers become inset pills with breathing room. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker-search,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-search,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-search,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-input-row,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-filter-bar {
+  margin: var(--space-2) var(--space-3);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-search-field:focus-within,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker-search:focus-within,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-search:focus-within,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-search:focus-within,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-input-row:focus-within,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-filter-bar:focus-within,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-files-search:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--v2-glass-border));
+  box-shadow:
+    var(--v2-field-inset),
+    0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: none;
+}
+/* The wrapper owns the focus ring; keep the bare input from painting a
+   second outline inside the pill. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker-input:focus-visible,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-search input:focus-visible,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-search input:focus-visible,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-input:focus-visible,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-filter-input:focus-visible {
+  outline: none;
+}
+
+/* Command-palette category filters are chips, so they take the raised
+   control glass; the active pill keeps the accent tint over it. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-filter {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-filter:hover {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-filter.active {
+  background-color: color-mix(in srgb, var(--accent) 14%, var(--v2-glass-fill));
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--v2-glass-border));
+  color: var(--fg);
+}
+
+/* ── Floating surfaces ─────────────────────────────────────────────
+   The app's existing floating glass (glass.css) keeps its per-surface
+   radii, padding and elevation tokens; this layer swaps its body to the
+   V2 tint/rim and chains the glass insets in front of the original
+   shadow. Group 1 (modals/pickers/overlays) keeps glass.css's existing
+   top-light wash; Group 2 (transcript cards) has no wash, so it gets the
+   V2 sheen; the few surfaces outside both groups get the sheen too. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-overlay > .settings-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-overlay > .git-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay > .panel-overlay-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-overlay > .perm-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-menu,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .cmd-picker,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-picker,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__menu,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .hover-pop,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .toast,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .recap-window,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar {
+  background-color: var(--v2-glass-fill);
+  border-color: var(--v2-glass-border);
+  backdrop-filter: var(--v2-glass-blur);
+  -webkit-backdrop-filter: var(--v2-glass-blur);
+}
+
+/* Transcript cards carried a 2px frame; the V2 edge is a 1px line + rim. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .recap-window,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar {
+  border: 1px solid var(--v2-glass-border);
+  background-image: var(--v2-glass-sheen);
+}
+/* These sit outside glass.css's top-light roster and had no wash. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-picker,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__menu,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .hover-pop,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .toast {
+  background-image: var(--v2-glass-sheen);
+}
+
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette {
+  box-shadow: var(--v2-surface-insets), var(--modal-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-overlay > .settings-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-overlay > .git-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay > .panel-overlay-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-overlay > .perm-card {
+  box-shadow: var(--v2-surface-insets), var(--overlay-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-panel {
+  box-shadow: var(--v2-surface-insets), var(--card-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .recap-window,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar {
+  box-shadow: var(--v2-surface-insets-medium), var(--drawer-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-menu,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .cmd-picker,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-picker,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__menu {
+  box-shadow: var(--v2-surface-insets-small), var(--card-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .hover-pop {
+  box-shadow: var(--v2-surface-insets-small), var(--tooltip-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .toast {
+  box-shadow:
+    var(--v2-surface-insets-small),
+    var(--toast-shadow),
+    0 0 18px color-mix(in srgb, var(--kind-tint, var(--accent)) 12%, transparent);
+}
+
+/* Interior dividers follow the glass line, not the opaque border. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal .modal-header,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal .modal-footer,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay-card .modal-header,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay-card .modal-footer,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-card .modal-header,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-card .modal-footer,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette .palette-input,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay-card .palette-input,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-overlay > .git-panel .git-panel-header,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-overlay > .settings-panel .settings-panel-header {
+  border-color: color-mix(in srgb, var(--v2-glass-border) 85%, transparent);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-menu .ctx-menu-sep {
+  background: color-mix(in srgb, var(--v2-glass-border) 85%, transparent);
+}
+
+/* Without backdrop-filter the translucent fill would expose the transcript
+   under the editor; fall back to the solid surface (same safety net as
+   glass.css's floating surfaces). */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-card,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-overlay > .settings-panel,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-overlay > .git-panel,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay > .panel-overlay-card,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-overlay > .perm-card,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-menu,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .cmd-picker,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-picker,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__menu,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-panel,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .hover-pop,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .toast,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .recap-window,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar {
+    background-color: var(--bg-elev);
+    background-image: none;
+    border-color: var(--border);
+  }
+}

@@ -38,6 +38,7 @@ import { SessionHoverContent } from './session-list/SessionHoverContent'
 import { dndData } from '../dnd/payload'
 import { SortableNode } from '../dnd/SortableNode'
 import { CreateMenuButton } from './CreateMenuButton'
+import { useSlidingLens } from '../hooks/useSlidingLens'
 import type { PromptRequest } from '../hooks/useDialogHosts'
 import { useExitRetention } from '../hooks/useExitRetention'
 import { NAV_ITEM_ID_ATTR } from '../utils/flip'
@@ -346,6 +347,7 @@ export const SessionNavStrip = memo(function SessionNavStrip({
   const t = useT('nav')
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const { lensRef: navLensRef, ready: navLensReady } = useSlidingLens(scrollRef, '.session-nav-tab.active')
   const [fade, setFade] = useState({ start: false, end: false })
 
   const syncFade = useCallback(() => {
@@ -500,6 +502,14 @@ export const SessionNavStrip = memo(function SessionNavStrip({
           next to a lone + reads as a glitch). */}
       {hasContent && <div className="session-nav-divider" aria-hidden />}
       <div ref={scrollRef} className="session-nav-scroll">
+        {/* Decorative glass lens behind the active tab; measured by
+            useSlidingLens. Absolute, so it cancels the flex gap. */}
+        <span
+          ref={navLensRef}
+          className="session-nav-lens"
+          data-ready={navLensReady ? 'true' : undefined}
+          aria-hidden
+        />
         {/* Outer context = chips only (see stripDndPlan for the partitioning
             rationale); member tabs nest in their own per-section contexts. */}
         <SortableContext items={plan.chipItems} strategy={horizontalListSortingStrategy}>
