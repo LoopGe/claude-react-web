@@ -387,10 +387,14 @@
 /* ── Per-turn delivery cards (Present) ────────────────────────────────── */
 
 /* The delivery block is the first child of the result row; the Virtuoso
-   wrapper already owns half of the transcript row gap on each side. Adding a
-   second full gap here double-spaced the card from the closing reply. */
+   wrapper already owns half of the transcript row gap above it, so no top
+   margin (a second full gap double-spaced the card from the closing reply).
+   The bottom margin is the action row's full gap — .turn-changes-card's top
+   margin, mirrored: the tail row inside the same wrapper contributes no row
+   rhythm of its own, only its own 2px padding, which left the icons glued to
+   the card without this. */
 .turn-deliveries {
-  margin: 0;
+  margin: 0 0 var(--chat-row-gap);
 }
 
 .turn-deliveries-grid {
