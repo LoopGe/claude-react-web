@@ -22,6 +22,8 @@ Tab lenses are positioned by `useSlidingLens` (offset geometry + `ResizeObserver
 
 The V1 surface tokens are aliases now: `--glass-surface-bg`, `--glass-surface-border`, `--glass-blur-strong` and `--glass-edge-highlight` point at the V2 fill/border/blur/rim on the glass-capable skins, and the scrim blur moves from the 2px film to `blur(10px) saturate(1.4)` — one strength below the surface blur, because a full-viewport blur repainted on scroll is the expensive one. The excluded skins keep their own values, so the aliases never resolve there. Prompt-suggestion chips take the V2 blur, and settings-panel form inputs take the recessed well; standalone form pages keep the shared `.input` language.
 
+Paper chrome joins the same family at zero frost. Application-chrome cards — the side panel's stat cards, the settings groups, the empty-state card — take the V2 border and top rim over their solid fills (the group head owns the rim because the group clips its children). The sidebar's group-run hairlines alias `--v2-glass-border`/`--v2-glass-rim-top` through `var()` fallbacks, so the excluded skins keep `--border`. Paper is therefore not a second material language: it is the family with the frost removed.
+
 ## Alternatives considered
 
 **Edit `glass.css` tokens in place.** The V1 sheet is consumed by surfaces that must stay paper (sidebar chrome, transcript containers) and by the excluded skins. Rewriting its tokens would leak the material everywhere and require per-skin exclusions in the same file that defines the older language. A separate material sheet can be adopted, audited, or rolled back as one layer.
