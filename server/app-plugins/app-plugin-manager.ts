@@ -21,6 +21,7 @@ import { AppPluginStore } from './app-plugin-store.js'
 import { PluginStore } from './plugin-store.js'
 import { BUNDLED_PLUGIN_IDS, BUILTIN_MARKETPLACE_ID } from './builtin-marketplace.js'
 import { ContributionRegistry } from './contribution-registry.js'
+import type { ContributionRegistry as SessionContributionRegistry } from '../session-contributions/registry.js'
 import { AppPluginEventBus, type AppPluginBroadcaster } from './event-bus.js'
 import { loadManifest, resolvePluginDir } from './manifest-loader.js'
 import { AppPluginMarketplaceStore } from './marketplace-store.js'
@@ -79,6 +80,9 @@ export interface AppPluginManagerOptions {
    *  plugins by marketplace on refresh/remove. Optional so tests/local-dir
    *  use work without it. */
   marketplaceStore?: AppPluginMarketplaceStore
+  /** Process-wide session-contribution registry the service halves register
+   *  into. Defaults to the process-wide instance when omitted. */
+  sessionContributions?: SessionContributionRegistry
 }
 
 export type InstallSource =
@@ -157,6 +161,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.pmV2 = new InProcessRuntimePool({
       stateDir: this.stateDir,
       sm: opts.sm,
+      sessionContributions: opts.sessionContributions,
       onActivated: (pluginId) => {
         this.markActive(pluginId)
         const refresh = (this.sm as { refreshToolServers?: (reason: string) => Promise<void> }).refreshToolServers
@@ -1174,6 +1179,7 @@ function emptyContributions(): ResolvedPluginContributions {
     memorySources: [],
     settingsPages: [],
     toolServers: [],
+    contributionSources: [],
     diagnostics: [],
   }
 }

@@ -11,6 +11,7 @@ import type { LocalizedText } from './localized-text.js'
 import type { WhenLiteral } from './when.js'
 import type { TranscriptRootId } from '../transcript-importers.js'
 import type { PluginMentionSourceContribution } from './mention-sources.js'
+import type { ContributionKind } from '../session-contributions/types.js'
 
 /** Re-exported so manifest/UI code imports the contribution shape from the
  *  same module as every other contribution point. */
@@ -250,6 +251,22 @@ export interface PluginToolServerContribution {
   requiresCwd: boolean
 }
 
+/** A family of session-contribution sources a service plugin may register
+ *  through `ctx.contributions`. The manifest declares the kinds and trust-
+ *  relevant priority once; every registered source id must be prefixed with
+ *  `<pluginId>:<familyId>:`, and the host composes with the declared kinds
+ *  (a source cannot widen them). */
+export interface PluginContributionSourceContribution {
+  /** Local id, e.g. `marketplace` → resolved as `<pluginId>.marketplace`. */
+  id: string
+  title: LocalizedText
+  description?: LocalizedText
+  /** Kinds sources under this family may emit. */
+  kinds: ContributionKind[]
+  /** Collision priority; lower wins. Defaults to 1000 (third-party). */
+  priority?: number
+}
+
 // ── Aggregate ────────────────────────────────────────────────────────
 
 export interface PluginContributions {
@@ -269,6 +286,7 @@ export interface PluginContributions {
   memorySources?: PluginMemorySourceContribution[]
   settingsPages?: PluginSettingsPageContribution[]
   toolServers?: PluginToolServerContribution[]
+  contributionSources?: PluginContributionSourceContribution[]
 }
 
 /** A plugin's contributions after manifest validation, with `when` clauses
@@ -289,6 +307,7 @@ export interface ResolvedPluginContributions {
   memorySources: PluginMemorySourceContribution[]
   settingsPages: PluginSettingsPageContribution[]
   toolServers: PluginToolServerContribution[]
+  contributionSources: PluginContributionSourceContribution[]
   /** Contribution-level diagnostics (unknown location, duplicate id, etc.)
    *  that did not block registration. Surfaced in the management UI. */
   diagnostics: string[]

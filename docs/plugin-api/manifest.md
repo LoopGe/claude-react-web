@@ -66,15 +66,25 @@ match, so the manifest is reported as `incompatible`.
 | `statusIndicators` | see `shared/app-plugins/contributions.ts` | Working-indicator replacement |
 | `mentionSources` | see `shared/app-plugins/contributions.ts` | `@prefix` mention family |
 | `transcriptImporters` | `{ id, title, format, roots }` | Resume-source provider |
+| `contributionSources` | `{ id, title, kinds, priority? }` | Session-contribution family registered through `ctx.contributions` (needs `agent.contributions` + `runtime.service`) |
 
-`panels`, `headerChips`, `transcriptImporters`, and `settingsPages` are
-**v2-only**. A v2 manifest without a `runtime.client` may not declare
-`panels` / `headerChips` / `settingsPages`; the host rejects them as dead
-weight.
+`panels`, `headerChips`, `transcriptImporters`, `settingsPages`, and
+`contributionSources` are **v2-only**. A v2 manifest without a
+`runtime.client` may not declare `panels` / `headerChips` /
+`settingsPages`; the host rejects them as dead weight. `contributionSources`
+is server-only and does not need a client module.
 
-Ids for `panels`, `headerChips`, `settingsPages`, and `transcriptImporters` are
-**plugin-local** (`git`); the host qualifies them to `<pluginId>.git`. Command
-ids and `toolServers[].id` remain global.
+Ids for `panels`, `headerChips`, `settingsPages`, `transcriptImporters`, and
+`contributionSources` are **plugin-local** (`git`); the host qualifies them to
+`<pluginId>.git`. Command ids and `toolServers[].id` remain global.
+
+A `contributionSources` family is a trust/kind allowlist, not the source
+itself. Every source registered at runtime must carry an id prefixed
+`<pluginId>:<familyId>:` (for example
+`com.example.marketplace:marketplace:review@official`); the host supplies
+`trust: 'third-party'` and intersects the source's kinds with the declared
+list. The family declares `runtime.service` and the `agent.contributions`
+permission; registration is refused otherwise.
 
 A command may set `clientData: true` to opt into the client-safe session RPC
 route (`POST /api/app-plugins/:pluginId/sessions/:sessionId/rpc`). The

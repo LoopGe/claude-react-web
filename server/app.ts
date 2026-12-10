@@ -24,6 +24,7 @@ import { metrics } from './metrics.js'
 import type { AgentDefinitionStore } from './agent-definition-store.js'
 import { buildUiStateRouter } from './routes/ui-state-routes.js'
 import { buildResetRouter } from './routes/reset.js'
+import type { ContributionRegistry } from './session-contributions/registry.js'
 import { config as serverConfig, effectiveDefaultProvider, MAX_PASTED_IMAGE_BYTES } from './config.js'
 import { createLogger } from './log.js'
 import type { SessionStore } from './persistence.js'
@@ -80,6 +81,10 @@ export interface AppOptions {
    *  into Options.plugins. Optional to keep existing tests / standalone
    *  buildApp callers working without churn. */
   mpStore?: MpStore
+  /** Session-contribution registry. When provided, the generic
+   *  /api/contribution-sources and per-session selection routes are mounted.
+   *  Optional so tests / standalone buildApp callers keep working. */
+  contributionRegistry?: ContributionRegistry
   /** App Plugin manager. When provided, the /api/app-plugins/* routes are
    *  mounted and the WS layer broadcasts app-plugin state frames. Optional
    *  so tests / standalone buildApp callers keep working without it. */
@@ -254,6 +259,7 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     // narrowed to the three calls the mention pipeline needs, so the router
     // never reaches into the plugin manager directly.
     opts.appPluginManager?.mentionHost(),
+    opts.contributionRegistry,
   )
   // Expose server defaults to the UI (used to prefill the "new session" form).
   // The fallback model string is sent through to the SDK unchanged when the

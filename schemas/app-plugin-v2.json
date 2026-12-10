@@ -73,6 +73,8 @@
         "sessions.compact",
         "sessions.transcript.read",
         "sessions.transcript.import",
+        "memory.files.read",
+        "agent.contributions",
         "messages.selectedText",
         "git.read",
         "git.write",
@@ -130,6 +132,7 @@
         "headerChips": { "type": "array", "items": { "$ref": "#/$defs/headerChip" } },
         "toolServers": { "type": "array", "items": { "$ref": "#/$defs/toolServer" } },
         "settingsPages": { "type": "array", "items": { "$ref": "#/$defs/settingsPage" } },
+        "contributionSources": { "type": "array", "items": { "$ref": "#/$defs/contributionSource" } },
         "widgets": { "type": "array", "items": { "$ref": "#/$defs/widget" } },
         "configuration": { "type": "object", "required": ["properties"] },
         "statusIndicators": { "type": "array", "items": { "type": "object" } },
@@ -230,6 +233,30 @@
         "description": { "type": "string" },
         "defaultEnabled": { "type": "boolean" },
         "requiresCwd": { "type": "boolean" }
+      }
+    },
+    "contributionSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "kinds"],
+      "properties": {
+        "id": { "$ref": "#/$defs/idLocal" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "kinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["skill", "command", "agent", "hook", "mcpServer"]
+          },
+          "description": "Kinds sources registered under this family may emit. The host intersects this with the source's own declaration."
+        },
+        "priority": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Collision priority; lower wins. Defaults to 1000 (third-party)."
+        }
       }
     },
     "settingsPage": {

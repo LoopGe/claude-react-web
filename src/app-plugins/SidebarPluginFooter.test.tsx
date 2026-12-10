@@ -32,6 +32,7 @@ const contribution: ResolvedPluginContributions = {
   transcriptImporters: [],
   memorySources: [],
   settingsPages: [],
+  contributionSources: [],
   toolServers: [],
   diagnostics: [],
 }

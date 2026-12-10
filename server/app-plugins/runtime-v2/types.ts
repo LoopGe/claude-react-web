@@ -22,6 +22,7 @@ import type { StatGridPayload } from '../../../shared/app-plugins/widget.js'
 import type { SessionGitApi, GitCallOptions } from '../../../shared/git-api.js'
 import type { PluginTranscriptImporterHandler } from '../../../shared/transcript-importers.js'
 import type { PluginMemorySourceHandler } from '../../../shared/memory-sources.js'
+import type { PluginContributionSource } from '../../../shared/session-contributions/types.js'
 import type { z } from 'zod'
 import type {
   PluginToolDefinition,
@@ -127,6 +128,18 @@ export interface PluginCtx extends PluginEffectHost {
    *  released automatically when the plugin deactivates. */
   memory: {
     register(localId: string, handler: PluginMemorySourceHandler): { dispose(): void }
+  }
+  /** Register session-contribution sources declared in
+   *  `contributes.contributionSources` (needs `agent.contributions`). Source
+   *  ids must be prefixed `<pluginId>:<family>:<key>`; trust/priority/kinds
+   *  come from the manifest, never from the source. The lease is released
+   *  automatically when the plugin deactivates. */
+  contributions: {
+    register(familyId: string, source: PluginContributionSource): { dispose(): void }
+    getSessionSelection(sessionId: string): string[] | undefined
+    setSessionSelection(sessionId: string, tokens: string[] | undefined): Promise<void>
+    getEnabledTokens(): string[]
+    refresh(): void
   }
   /** Push a `stat-grid` payload for a widget this manifest declares
    *  (`contributes.widgets[]`). This replaces v1's `app.event` notification:

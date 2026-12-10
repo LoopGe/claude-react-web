@@ -35,6 +35,13 @@ function baseCtx(
     mentions: { register: registerMention as PluginCtx['mentions']['register'] },
     transcripts: { register: deny },
     memory: { register: deny },
+    contributions: {
+      register: deny,
+      getSessionSelection: () => undefined,
+      setSessionSelection: async () => {},
+      getEnabledTokens: () => [],
+      refresh: () => {},
+    },
     widgets: { update: deny },
     tools: {
       z: zod as unknown as typeof import('zod'),

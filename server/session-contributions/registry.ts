@@ -13,7 +13,9 @@ import { composeSessionContributions, type ContributionEntry } from './compose.j
 import { createLogger } from '../log.js'
 import type {
   ContributionSource,
+  ContributionSourceDescriptor,
   SessionContributionSnapshot,
+  SourceDescriptor,
   SourceQuery,
 } from '../../shared/session-contributions/types.js'
 
@@ -27,6 +29,12 @@ export class ContributionRegistry {
   private readonly sessionActive = new Map<string, Map<string, boolean>>()
   private readonly listeners = new Set<ContributionChangeListener>()
   private nextOrder = 0
+  /** While > 0, notifications coalesce into `pendingNotifications` and flush
+   *  once when the outermost batch ends. A plugin activation registers one
+   *  source per enabled bundle; without this it would pay one live-session
+   *  reload per source. */
+  private batchDepth = 0
+  private readonly pendingNotifications = new Set<string>()
 
   /** Register a source. Throws on a duplicate id, an empty id, or an empty kind
    *  declaration — a source that contributes nothing is a caller bug, not a
@@ -93,12 +101,17 @@ export class ContributionRegistry {
     return this.activeEntries(sessionId).map((entry) => entry.source.id)
   }
 
-  /** Every registered selection token, in registration order. Core treats them
-   *  as opaque; only the adapter that set `selectionKey` knows their shape. */
+  /** The globally active selection tokens, in registration order. This is the
+   *  "follow the global set" universe a session inherits when it has no pinned
+   *  subset; a registered-but-globally-disabled source is excluded, matching the
+   *  old marketplace rule (a per-session enable cannot resurrect a globally
+   *  disabled plugin). Core treats them as opaque. */
   selectionTokens(): string[] {
     const tokens: string[] = []
     for (const entry of this.entries.values()) {
-      if (entry.source.selectionKey !== undefined) tokens.push(entry.source.selectionKey)
+      if (entry.source.selectionKey === undefined) continue
+      if (!(this.globalActive.get(entry.source.id) ?? true)) continue
+      if (!tokens.includes(entry.source.selectionKey)) tokens.push(entry.source.selectionKey)
     }
     return tokens
   }
@@ -106,6 +119,37 @@ export class ContributionRegistry {
   /** Forget a destroyed session's overrides. */
   clearSession(sessionId: string): void {
     this.sessionActive.delete(sessionId)
+  }
+
+  /** Catalog descriptors for the generic contribution-source UI. Without a
+   *  session id this lists the globally active sources (what the new-session
+   *  picker shows); with one it lists that session's effective sources. */
+  async descriptors(sessionId?: string): Promise<ContributionSourceDescriptor[]> {
+    const entries = sessionId === undefined
+      ? [...this.entries.values()].filter((entry) => this.globalActive.get(entry.source.id) ?? true)
+      : this.activeEntries(sessionId)
+    const out: ContributionSourceDescriptor[] = []
+    for (const { source } of entries) {
+      let described: SourceDescriptor | null = null
+      if (source.describe) {
+        try {
+          described = await source.describe()
+        } catch (err) {
+          log.warn(`contribution source ${source.id} describe failed:`, err)
+        }
+      }
+      out.push({
+        sourceId: source.id,
+        trust: source.trust,
+        priority: source.priority,
+        ...(source.selectionKey !== undefined ? { selectionKey: source.selectionKey } : {}),
+        name: described?.name ?? source.id,
+        ...(described?.description !== undefined ? { description: described.description } : {}),
+        ...(described?.mcpServers !== undefined ? { mcpServers: described.mcpServers } : {}),
+        ...(described?.tags !== undefined ? { tags: described.tags } : {}),
+      })
+    }
+    return out
   }
 
   async snapshot(query: SourceQuery): Promise<SessionContributionSnapshot> {
@@ -120,6 +164,47 @@ export class ContributionRegistry {
   }
 
   notify(sourceIds: readonly string[]): void {
+    if (this.batchDepth > 0) {
+      for (const id of sourceIds) this.pendingNotifications.add(id)
+      return
+    }
+    this.emit(sourceIds)
+  }
+
+  /** Coalesce every notification raised inside `fn` into one flush at the end.
+   *  Nested calls join the outermost batch; a throw still flushes the changes
+   *  that landed before it (the registry state is already mutated). */
+  batch<T>(fn: () => T): T {
+    this.batchDepth++
+    try {
+      return fn()
+    } finally {
+      this.batchDepth--
+      if (this.batchDepth === 0 && this.pendingNotifications.size > 0) {
+        const ids = [...this.pendingNotifications]
+        this.pendingNotifications.clear()
+        this.emit(ids)
+      }
+    }
+  }
+
+  /** Async form of `batch`; activation registers its sources across `await`
+   *  points, and the live-session fan-out must still happen once. */
+  async batchAsync<T>(fn: () => Promise<T>): Promise<T> {
+    this.batchDepth++
+    try {
+      return await fn()
+    } finally {
+      this.batchDepth--
+      if (this.batchDepth === 0 && this.pendingNotifications.size > 0) {
+        const ids = [...this.pendingNotifications]
+        this.pendingNotifications.clear()
+        this.emit(ids)
+      }
+    }
+  }
+
+  private emit(sourceIds: readonly string[]): void {
     for (const listener of this.listeners) {
       try {
         listener(sourceIds)
@@ -132,3 +217,7 @@ export class ContributionRegistry {
     }
   }
 }
+
+/** Process-wide registry. Host adapters and App Plugin service halves register
+ *  into the same instance; tests pass their own. */
+export const sessionContributionRegistry = new ContributionRegistry()

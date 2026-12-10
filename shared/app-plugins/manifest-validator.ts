@@ -26,6 +26,7 @@ import type {
   PluginMemorySourceContribution,
   PluginToolServerContribution,
   PluginWidgetContribution,
+  PluginContributionSourceContribution,
   ResolvedPluginContributions,
 } from './contributions.js'
 import { validatePluginId, satisfiesRange, utf8ByteLength, LIMITS } from './validation.js'
@@ -35,6 +36,7 @@ import { compileWhen } from './when.js'
 import { validateConfigValue } from './configuration.js'
 import { isLocalizedText, localizedTextStrings, type LocalizedText } from './localized-text.js'
 import { TRANSCRIPT_ROOT_IDS } from '../transcript-importers.js'
+import { ALL_CONTRIBUTION_KINDS, type ContributionKind } from '../session-contributions/types.js'
 import {
   isValidMentionPrefix,
   MENTION_PREFIX_PATTERN,
@@ -81,9 +83,9 @@ const ACTION_LOCATIONS = new Set(['chat.header', 'chat.composer', 'sidebar.foote
 const WIDGET_LOCATIONS = new Set(['global.bottomLeft'])
 const WIDGET_KINDS = new Set(['stat-grid'])
 const PANEL_LOCATIONS = new Set(['chat.overlay', 'session.side'])
-const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'transcriptImporters', 'memorySources', 'settingsPages'] as const
+const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'transcriptImporters', 'memorySources', 'settingsPages', 'contributionSources'] as const
 /** V2 points that run server-side only; they do not need a client module. */
-const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['transcriptImporters', 'memorySources'])
+const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['transcriptImporters', 'memorySources', 'contributionSources'])
 const TRANSCRIPT_ROOT_SET = new Set<string>(TRANSCRIPT_ROOT_IDS)
 
 /** Validate a parsed manifest object. Never throws — bad shapes produce
@@ -254,6 +256,16 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
     }
   }
 
+  // contribution sources change what the agent sees (skills/commands/agents/
+  // hooks/MCP): a service entry and the dedicated permission are mandatory.
+  const declaredSourceFamilies = (contributes as PluginContributions | undefined)?.contributionSources
+  if (Array.isArray(declaredSourceFamilies) && declaredSourceFamilies.length > 0) {
+    if (typeof service !== 'string') errors.push('contributes.contributionSources requires runtime.service')
+    if (!hasPermission(permissions, 'agent.contributions')) {
+      errors.push("contributes.contributionSources requires permission 'agent.contributions'")
+    }
+  }
+
   // manifest size budget (defensive — installer also checks the file).
   const serialized = utf8ByteLength(JSON.stringify(raw))
   if (serialized > LIMITS.manifestBytes) {
@@ -305,6 +317,7 @@ function packageContributions(c: ContributionResolution): ResolvedPluginContribu
     memorySources: c.memorySources,
     settingsPages: c.settingsPages,
     toolServers: c.toolServers,
+    contributionSources: c.contributionSources,
     diagnostics: c.diagnostics,
   }
 }
@@ -325,6 +338,7 @@ interface ContributionResolution {
   memorySources: PluginMemorySourceContribution[]
   settingsPages: PluginSettingsPageContribution[]
   toolServers: PluginToolServerContribution[]
+  contributionSources: PluginContributionSourceContribution[]
   diagnostics: string[]
 }
 
@@ -347,10 +361,12 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   const memorySources: PluginMemorySourceContribution[] = []
   const settingsPages: PluginSettingsPageContribution[] = []
   const toolServers: PluginToolServerContribution[] = []
+  const contributionSources: PluginContributionSourceContribution[] = []
   const panelLocalIds = new Set<string>()
 
   const seenIds = new Set<string>()
   const seenToolServerIds = new Set<string>()
+  const seenContributionSourceIds = new Set<string>()
   const requirePrefix = (id: string, kind: string): boolean => {
     if (typeof id !== 'string' || id.length === 0) {
       diagnostics.push(`${kind} id is required`)
@@ -661,6 +677,45 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     })
   }
 
+  for (const source of c.contributionSources ?? []) {
+    if (!isLocalContributionId(source.id)) {
+      diagnostics.push(`contributionSource id must be a lowercase slug (got ${JSON.stringify(source.id)})`)
+      continue
+    }
+    if (seenContributionSourceIds.has(source.id)) {
+      diagnostics.push(`contributionSource id '${source.id}' is duplicated`)
+      continue
+    }
+    if (!checkLabel(source.title, `contributionSource '${source.id}' title is required`)) continue
+    if (!Array.isArray(source.kinds) || source.kinds.length === 0) {
+      diagnostics.push(`contributionSource '${source.id}' kinds must be a non-empty array`)
+      continue
+    }
+    const kinds: ContributionKind[] = []
+    let badKind = false
+    for (const kind of source.kinds) {
+      if (!ALL_CONTRIBUTION_KINDS.includes(kind as ContributionKind)) {
+        diagnostics.push(`contributionSource '${source.id}' has unknown kind ${JSON.stringify(kind)}`)
+        badKind = true
+        break
+      }
+      if (!kinds.includes(kind as ContributionKind)) kinds.push(kind as ContributionKind)
+    }
+    if (badKind) continue
+    if (source.priority !== undefined && (!Number.isFinite(source.priority) || source.priority < 0)) {
+      diagnostics.push(`contributionSource '${source.id}' priority must be a non-negative number`)
+      continue
+    }
+    seenContributionSourceIds.add(source.id)
+    contributionSources.push({
+      id: qualify(source.id),
+      title: source.title,
+      ...(source.description !== undefined ? { description: source.description } : {}),
+      kinds,
+      ...(source.priority !== undefined ? { priority: source.priority } : {}),
+    })
+  }
+
   return {
     commands,
     contextMenus,
@@ -675,6 +730,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     memorySources,
     settingsPages,
     toolServers,
+    contributionSources,
     diagnostics,
   }
 }

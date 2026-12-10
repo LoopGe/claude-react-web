@@ -65,6 +65,29 @@ export interface SourceQuery {
   selection?: readonly string[]
 }
 
+/** Display metadata for the generic contribution-source catalog (the plugin
+ *  pickers and the chat empty-state chips). Sources that omit `describe` are
+ *  still selectable but list under their namespace. */
+export interface SourceDescriptor {
+  /** Opaque token a session uses to select this source. Absent = always on. */
+  selectionKey?: string
+  /** Display name (the plugin's own title). */
+  name: string
+  description?: string
+  /** MCP server names this source contributes; menu metadata only. */
+  mcpServers?: string[]
+  /** Free-form markers for the plugin detail UI ("agents", "hooks", ...). */
+  tags?: string[]
+}
+
+/** A descriptor plus host-assigned provenance, as served by the generic
+ *  contribution-source catalog. */
+export interface ContributionSourceDescriptor extends SourceDescriptor {
+  sourceId: string
+  trust: ContributionTrust
+  priority: number
+}
+
 /** One producer of session content. `id` is an opaque, namespaced string owned
  *  by the registering host adapter; core only compares it for identity, it never
  *  parses it. */
@@ -81,6 +104,20 @@ export interface ContributionSource {
    *  without a token are always on once registered. */
   selectionKey?: string
   list(query: SourceQuery): Promise<SourcePayload>
+  /** Optional catalog metadata. No session context: the source already knows
+   *  its own identity; a source that needs a session can return null. */
+  describe?(): SourceDescriptor | null | Promise<SourceDescriptor | null>
+}
+
+/** The subset of a source an App Plugin implements. The host fills in `trust`,
+ *  `priority` and `kinds` from the manifest declaration, so a plugin cannot
+ *  widen its own trust or emit undeclared kinds. */
+export interface PluginContributionSource {
+  /** Stable source id. The host requires `<pluginId>:<familyId>:` as prefix. */
+  id: string
+  selectionKey?: string
+  list(query: SourceQuery): Promise<SourcePayload> | SourcePayload
+  describe?(): SourceDescriptor | null | Promise<SourceDescriptor | null>
 }
 
 /** One command after composition: bare name plus the namespace to qualify it

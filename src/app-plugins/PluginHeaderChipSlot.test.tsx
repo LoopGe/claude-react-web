@@ -21,6 +21,7 @@ function withChip(panelId = 'git'): ResolvedPluginContributions {
     transcriptImporters: [],
     memorySources: [],
     settingsPages: [],
+    contributionSources: [],
     toolServers: [],
     diagnostics: [],
   }

@@ -15,7 +15,9 @@ import { createHostServices } from './host-services.js'
 import { buildHostToolContext } from './host-tool-context.js'
 import { createTranscriptsService } from './transcripts.js'
 import { createMemoryService } from './memory.js'
+import { createContributionService } from './contributions.js'
 import { memorySourceRegistry, type MemorySourceRegistry } from '../../memory-sources/registry.js'
+import { sessionContributionRegistry, type ContributionRegistry } from '../../session-contributions/registry.js'
 import { InProcessPluginRuntime } from './runner.js'
 import { toolServerRegistry, defineTool } from '../../tool-servers/registry.js'
 import type { ToolServerRegistry } from '../../tool-servers/registry.js'
@@ -41,6 +43,8 @@ export interface RuntimePoolOptions {
   toolServers?: ToolServerRegistry
   /** Defaults to the process-wide memory-source registry. */
   memorySources?: MemorySourceRegistry
+  /** Defaults to the process-wide session-contribution registry. */
+  sessionContributions?: ContributionRegistry
   onActivated: (pluginId: string) => void
   /** Activation threw. The manager records the error and disables the plugin. */
   onActivateError: (pluginId: string, err: Error) => void
@@ -126,6 +130,17 @@ export class InProcessRuntimePool {
         sm: this.opts.sm,
         configurationProps: manifest.contributes?.configuration?.properties,
         onLog: this.opts.onLog ? (line) => this.opts.onLog?.(record.id, line) : undefined,
+      })
+      const declaredContributionSources = (manifest.contributes?.contributionSources ?? []).length > 0
+        ? resolvePluginContributions(record.id, manifest.contributes ?? {}, process.platform === 'win32').contributionSources
+        : []
+      const contributionRegistry = this.opts.sessionContributions ?? sessionContributionRegistry
+      const contributions = createContributionService({
+        pluginId: record.id,
+        declared: declaredContributionSources,
+        registry: contributionRegistry,
+        checker,
+        sm: this.opts.sm,
       })
       const widgets = createWidgetSink(
         record.id,
@@ -251,6 +266,29 @@ export class InProcessRuntimePool {
               return memory.register(localId, handler)
             },
           },
+          contributions: {
+            register(familyId, source) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] contribution source for '${familyId}' registered after teardown; refused`)
+                return { dispose() {} }
+              }
+              return contributions.register(familyId, source)
+            },
+            getSessionSelection(sessionId) {
+              return contributions.getSessionSelection(sessionId)
+            },
+            setSessionSelection(sessionId, tokens) {
+              if (scope.closed) return Promise.reject(new Error('plugin is not active'))
+              return contributions.setSessionSelection(sessionId, tokens)
+            },
+            getEnabledTokens() {
+              return contributions.getEnabledTokens()
+            },
+            refresh() {
+              if (scope.closed) return
+              contributions.refresh()
+            },
+          },
           mentions: {
             register(sourceId, handlers) {
               if (scope.closed) {
@@ -278,9 +316,10 @@ export class InProcessRuntimePool {
           for (const lease of leases.splice(0)) lease.dispose()
           transcripts.dispose()
           memory.dispose()
+          contributions.dispose()
         },
       })
-      await runtime.activate()
+      await contributionRegistry.batchAsync(() => runtime.activate())
       const current = this.pool.get(record.id)
       if (!current || current.token !== token) {
         // Disable/uninstall landed mid-activation — this runtime is an orphan.

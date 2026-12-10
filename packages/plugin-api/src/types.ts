@@ -121,6 +121,19 @@ export interface PluginToolServerContribution {
   requiresCwd: boolean
 }
 
+/** A declared family of session-contribution sources. Registration requires
+ *  the `agent.contributions` permission; the host takes trust, priority and
+ *  the kind allowlist from this declaration. */
+export interface PluginContributionSourceContribution {
+  /** Local id (`marketplace`), qualified by the host to `<pluginId>.marketplace`. */
+  id: string
+  title: string
+  description?: string
+  kinds: Array<'skill' | 'command' | 'agent' | 'hook' | 'mcpServer'>
+  /** Collision priority; lower wins. Defaults to 1000. */
+  priority?: number
+}
+
 export interface PluginSettingsPageContribution {
   id: string
   title: string
@@ -146,6 +159,7 @@ export interface PluginContributions {
   headerChips?: PluginHeaderChipContribution[]
   toolServers?: PluginToolServerContribution[]
   settingsPages?: PluginSettingsPageContribution[]
+  contributionSources?: PluginContributionSourceContribution[]
   widgets?: PluginWidgetContribution[]
   configuration?: { properties: Array<Record<string, unknown>> }
   [key: string]: unknown
@@ -346,6 +360,43 @@ export interface PluginEffectHost {
   ): PluginDisposable
 }
 
+/** The session view a contribution source resolves against. */
+export interface PluginContributionQuery {
+  sessionId: string
+  cwd: string
+  providerId: string
+  /** Opaque per-session selection tokens; undefined = every registered source. */
+  selection?: readonly string[]
+}
+
+/** What one source resolves for one session. The host validates the container
+ *  and composes the items with the other sources; keep `namespace` stable. */
+export interface PluginContributionPayload {
+  namespace: string
+  skills?: Array<Record<string, unknown>>
+  commands?: Array<{ name: string; description: string; argumentHint: string; body: string }>
+  agents?: Array<Record<string, unknown>>
+  hooks?: Record<string, unknown>
+  mcpServers?: Record<string, unknown>
+  errors?: Array<{ kind: string; detail: string }>
+}
+
+export interface PluginContributionDescriptor {
+  name: string
+  description?: string
+  mcpServers?: string[]
+  tags?: string[]
+}
+
+/** One session-contribution source. The host fills trust/priority/kinds from
+ *  the manifest family; `id` must be prefixed `<pluginId>:<familyId>:`. */
+export interface PluginContributionSource {
+  id: string
+  selectionKey?: string
+  list(query: PluginContributionQuery): PluginContributionPayload | Promise<PluginContributionPayload>
+  describe?(): PluginContributionDescriptor | null | Promise<PluginContributionDescriptor | null>
+}
+
 export interface PluginCtx extends PluginEffectHost {
   readonly pluginId: string
   readonly dataDir: string
@@ -402,6 +453,16 @@ export interface PluginCtx extends PluginEffectHost {
           | Promise<{ files: Array<{ path: string; scope: 'user' | 'project' | 'local'; content: string }>; isGitRepo?: boolean }>
       },
     ): { dispose(): void }
+  }
+  /** Register session-contribution sources declared in
+   *  `contributes.contributionSources` (needs `agent.contributions`). The
+   *  source id must be prefixed `<pluginId>:<familyId>:`. */
+  contributions: {
+    register(familyId: string, source: PluginContributionSource): { dispose(): void }
+    getSessionSelection(sessionId: string): string[] | undefined
+    setSessionSelection(sessionId: string, tokens: string[] | undefined): Promise<void>
+    getEnabledTokens(): string[]
+    refresh(): void
   }
   widgets: { update(widgetId: string, payload: unknown): void }
 }

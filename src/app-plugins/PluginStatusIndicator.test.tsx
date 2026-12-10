@@ -21,6 +21,7 @@ function withIndicator(order?: number, asset = 'working.gif'): ResolvedPluginCon
     transcriptImporters: [],
     memorySources: [],
     settingsPages: [],
+    contributionSources: [],
     toolServers: [],
     diagnostics: [],
   }

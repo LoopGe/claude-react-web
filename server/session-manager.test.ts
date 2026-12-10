@@ -225,6 +225,7 @@ import { ensureWorktreeForResume } from './session-worktree.js'
 import type { Session } from './session-types.js'
 import { FakeTestHandle as ClaudeSessionHandle } from './__test-utils__/fake-test-provider.js'
 import { SessionStore } from './persistence.js'
+import { ContributionRegistry } from './session-contributions/registry.js'
 import { resolveMemoryRoots } from './providers/native-host-auto-memory.js'
 import { AgentDefinitionStore } from './agent-definition-store.js'
 import { __setConfigForTest, config as defaultConfig } from './config.js'
@@ -5389,6 +5390,37 @@ describe('SessionManager', () => {
     await sm.setFastMode(info.id, true)
     await store.flush()
     expect(store.get(info.id)?.fastMode).toBe(true)
+  })
+
+  it('setContributionSelection() forwards the diff and pins/clears the subset', async () => {
+    const registry = new ContributionRegistry()
+    registry.register({
+      id: 'demo:a',
+      trust: 'third-party',
+      priority: 1,
+      kinds: ['command'],
+      selectionKey: 'plug@market',
+      list: async () => ({ namespace: 'demo' }),
+    })
+    const sessionStore = new SessionStore({ stateDir: makeTmpDir() })
+    await sessionStore.load()
+    const smLocal = new SessionManager({ defaultProvider: 'test', store: sessionStore, contributionRegistry: registry })
+    const info = await smLocal.create({})
+    const handle = mockHandles[mockHandles.length - 1]
+    handle.applyFlagSettings.mockClear()
+
+    // An explicit [] pins "none" even though the global default is the full set.
+    const off = await smLocal.setContributionSelection(info.id, [])
+    expect(handle.applyFlagSettings).toHaveBeenCalledWith({ enabledPlugins: { 'plug@market': false } })
+    expect(off.enabledPlugins).toEqual([])
+    expect(sessionStore.get(info.id)?.enabledPlugins).toEqual([])
+
+    // Undefined clears the pin back to "follow global".
+    const follow = await smLocal.setContributionSelection(info.id, undefined)
+    expect(handle.applyFlagSettings).toHaveBeenLastCalledWith({ enabledPlugins: { 'plug@market': true } })
+    expect(follow.enabledPlugins).toBeUndefined()
+    expect(sessionStore.get(info.id)?.enabledPlugins).toBeUndefined()
+    await smLocal.shutdown()
   })
 
   it('setEffortLevel() records the level and forwards applyFlagSettings({ effortLevel })', async () => {

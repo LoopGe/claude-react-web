@@ -121,6 +121,7 @@ import {
   endAllSubscribers,
 } from './session-types.js'
 import type { MpStore } from './mp-store.js'
+import { ContributionRegistry } from './session-contributions/registry.js'
 import type { ClientDebugAnswer, ClientDebugOp } from '../shared/client-debug.js'
 import type { WsClientDebugRequest } from '../shared/ws-protocol.js'
 import { HttpError, controlHttpError, type ControlWrapOpts } from './errors.js'
@@ -1109,6 +1110,11 @@ export class SessionManager {
    *  (resolving the session's spawn set when enabledPlugins is undefined) —
    *  the providers get their own reference for spawn-time path injection. */
   private mpStore?: MpStore
+  /** Session-contribution sources: read for opaque selection tokens and
+   *  fanned out to live sessions when a plugin registers/disposes a source. */
+  private readonly contributionRegistry: ContributionRegistry
+  private contributionReloadTimer?: ReturnType<typeof setTimeout>
+  private readonly pendingContributionSourceIds = new Set<string>()
   private agentStore?: AgentDefinitionStore
   private providers: ProviderRegistry
   /** Explicit `opts.defaultProvider` override (tests / embedded hosts). When
@@ -1311,6 +1317,7 @@ export class SessionManager {
     })
     this.mcpStore = opts.mcpConfigStore ?? new McpConfigStore()
     this.mpStore = opts.mpStore
+    this.contributionRegistry = opts.contributionRegistry ?? new ContributionRegistry()
     this.agentStore = opts.agentStore
     this.providers = opts.providers ?? createDefaultProviders({
       mpStore: opts.mpStore,
@@ -7488,6 +7495,80 @@ export class SessionManager {
       this.broadcastCommandsChanged(id, (await this.supportedCommands(id)) as unknown[])
     } catch (err) {
       log.warn(`[session ${id}] plugin toggle applied; commands-changed broadcast failed:`, err)
+    }
+    return info
+  }
+
+  /** A contribution source was registered/disposed (or its payload changed).
+   *  Coalesce bursts — a plugin activation registers one source per enabled
+   *  bundle — and reload every live session once. Dormant sessions read the
+   *  fresh registry on their next spawn. */
+  onContributionSourcesChanged(sourceIds: readonly string[]): void {
+    for (const id of sourceIds) this.pendingContributionSourceIds.add(id)
+    if (this.contributionReloadTimer !== undefined) return
+    this.contributionReloadTimer = setTimeout(() => {
+      this.contributionReloadTimer = undefined
+      const pending = [...this.pendingContributionSourceIds]
+      this.pendingContributionSourceIds.clear()
+      if (pending.length > 0) void this.reloadContributionSources()
+    }, 250)
+    this.contributionReloadTimer.unref?.()
+  }
+
+  private async reloadContributionSources(): Promise<void> {
+    for (const s of [...this.sessions.values()]) {
+      if (!s.handle) continue
+      try {
+        const result = await this.reloadPlugins(s.id)
+        const commands = (result as { skills?: unknown } | undefined)?.skills
+        if (Array.isArray(commands)) this.broadcastCommandsChanged(s.id, commands)
+      } catch (err) {
+        log.warn(`[session ${s.id}] contribution source reload failed:`, err)
+      }
+    }
+  }
+
+  /** Replace a session's opaque contribution-source selection. `undefined`
+   *  means "follow the global enabled set"; an explicit list narrows it. The
+   *  live provider flag is driven by a diff against the current effective set,
+   *  so the native session's own `enabledPlugins` field stays in lockstep.
+   *  Dormant sessions persist the field directly. */
+  async setContributionSelection(id: string, tokens: string[] | undefined): Promise<SessionInfo> {
+    this.assertRebuildAdmission(id)
+    const all = new Set(this.contributionRegistry.selectionTokens())
+    const deduped = tokens === undefined
+      ? undefined
+      : [...new Set(tokens.filter((token): token is string => typeof token === 'string' && token.length > 0))].sort()
+    const normalised = deduped !== undefined &&
+      deduped.length === all.size &&
+      deduped.every((token) => all.has(token))
+      ? undefined
+      : deduped
+    const live = this.sessions.get(id)
+    if (!live) {
+      if (!this.store) throw new HttpError(404, `session ${id} not found`)
+      const nextMeta = this.store.patch(id, { enabledPlugins: normalised, lastActivityAt: Date.now() })
+      if (!nextMeta) throw new HttpError(404, `session ${id} not found`)
+      const info = this.infoFromMeta(nextMeta)
+      this.broadcastGlobal({ kind: 'update', session: info })
+      return info
+    }
+    const effectiveNext = normalised ?? [...all]
+    const nextSet = new Set(effectiveNext)
+    const currentSet = new Set(live.enabledPlugins ?? [...all])
+    const flags: Record<string, boolean> = {}
+    for (const key of new Set([...all, ...currentSet, ...nextSet])) flags[key] = nextSet.has(key)
+    const info = await this.applyFlagSettingAndPersist(
+      id,
+      { enabledPlugins: flags },
+      'plugins',
+      (s) => { s.enabledPlugins = normalised },
+      'supportsPlugins',
+    )
+    try {
+      this.broadcastCommandsChanged(id, (await this.supportedCommands(id)) as unknown[])
+    } catch (err) {
+      log.warn(`[session ${id}] contribution selection applied; commands-changed broadcast failed:`, err)
     }
     return info
   }

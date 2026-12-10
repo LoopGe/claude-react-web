@@ -77,6 +77,12 @@ export async function composeSessionContributions(
 ): Promise<SessionContributionSnapshot> {
   const ordered = [...entries].sort((a, b) =>
     a.source.priority - b.source.priority || a.order - b.order)
+  // Selection filtering happens BEFORE any source runs: a source the session
+  // did not select must not pay a disk scan (or a plugin timeout) at all.
+  const selected = ordered.filter(({ source }) =>
+    source.selectionKey === undefined ||
+    query.selection === undefined ||
+    query.selection.includes(source.selectionKey))
   const snapshot: SessionContributionSnapshot = {
     skills: [],
     commands: [],
@@ -91,14 +97,24 @@ export async function composeSessionContributions(
   const agentNames = new Map<string, string>()
   const mcpNames = new Map<string, string>()
 
-  for (const { source } of ordered) {
-    let payload: SourcePayload
+  // Fetch in parallel, merge in priority order. Parallel fetch bounds the pass
+  // by the slowest source instead of the SUM of every source's latency; the
+  // ordered merge keeps first-wins dedupe and the conflict report deterministic.
+  const results = await Promise.all(selected.map(async ({ source }) => {
     try {
-      payload = await source.list(query)
+      return { source, payload: await source.list(query) }
     } catch (err) {
-      snapshot.errors.push({ sourceId: source.id, kind: 'source', detail: message(err) })
+      return { source, error: err as unknown }
+    }
+  }))
+
+  for (const result of results) {
+    const { source } = result
+    if ('error' in result) {
+      snapshot.errors.push({ sourceId: source.id, kind: 'source', detail: message(result.error) })
       continue
     }
+    const payload = result.payload
     if (!payload || typeof payload.namespace !== 'string' || !payload.namespace) {
       snapshot.errors.push({ sourceId: source.id, kind: 'source', detail: 'payload has no namespace' })
       continue

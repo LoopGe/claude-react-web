@@ -1,0 +1,94 @@
+# Agent Note: Claude plugin compatibility as an App Plugin
+
+Status: proposed
+
+## Problem
+
+The host still owns Claude plugin-marketplace compatibility: `server/mp-store.ts`,
+`server/session-contributions/claude/`, the `/mp/*` routes, `marketplace-tools`,
+and the client marketplace UI all know `.claude-plugin` / `plugin@marketplace`.
+The approved direction is that the main project stays Claude-agnostic and the
+compatibility ships as the default-installed `claude-plugins` App Plugin.
+
+The blocking question was where a plugin may inject agent-visible content.
+`ContributionRegistry` already defines the neutral payload (skill, command,
+agent, hook, MCP server) and its own comment names "later an app plugin" as the
+intended producer, but the public plugin API exposed no registration path.
+
+## Proposal
+
+Expose the registry through `ctx.contributions` and a manifest family:
+
+- Manifest v2 `contributes.contributionSources: { id, title, description?, kinds, priority? }`
+  requires `runtime.service` and the new `agent.contributions` permission.
+- Every registered source id must start with `<pluginId>:<familyId>:`; the host
+  supplies `trust: 'third-party'`, the collision priority, and the kind
+  allowlist from the manifest. A source cannot widen its own trust or kinds.
+- Registration asserts the permission once, and every `list()`/`describe()`
+  re-asserts it; a revoked grant stops the next turn.
+- The host wraps `list()` in a 5 s timeout (10 s cap). Composition now fetches
+  all selected sources in parallel and merges in priority order, so the pass is
+  bounded by the slowest source, not the sum.
+- `ContributionRegistry.batch` / `batchAsync` coalesce the one-source-per-bundle
+  registration burst into one live-session fan-out. `SessionManager` debounces
+  the fan-out (250 ms) and reloads every live session; dormant sessions read the
+  fresh snapshot on spawn.
+- Selection stays opaque: the existing `enabledPlugins` session field remains
+  the carrier, and the new generic routes
+  (`/api/contribution-sources`, `/api/sessions/:id/contribution-sources/*`)
+  replace the Claude-specific `/mp/enabled-plugins` and
+  `/sessions/:id/plugins/*` surfaces in Phase 2.
+
+Phase 1 deliberately leaves the legacy Claude paths working: the native
+contribution port still derives its sources from `mp-store`, and the client
+still calls the old routes. Switching the client before the Claude sources are
+registered through the new seam would empty the plugin pickers.
+
+Phase 2 moves `mp-store`, the Claude source adapter, the marketplace UI, and
+`marketplace-tools` into `plugins/claude-plugins`, deletes the legacy modules,
+and switches the client to the generic catalog. The session `enabledPlugins`
+field survives as an opaque selection list.
+
+## Alternatives considered
+
+**Keep compatibility in core but hide it behind a setting.** Rejected: the
+goal is a Claude-agnostic core, and a setting leaves the format knowledge in
+`server/`.
+
+**Generic marketplace core + format-adapter plugins.** Viable but keeps a
+marketplace subsystem in core and adds a second plugin API (format adapters).
+Full extraction has one owner (the plugin owns the store and the sources) and
+a cleaner end state.
+
+**Compose source payloads sequentially.** Simpler, but one slow plugin source
+would add its full timeout to every turn. Parallel fetch + ordered merge keeps
+first-wins dedupe and the conflict report deterministic.
+
+## Acceptance criteria
+
+- A service plugin declaring `contributionSources` + `agent.contributions` can
+  register sources, and a live native session receives their skills, commands,
+  agents, hooks, and MCP servers after one debounced reload.
+- A source without the permission, without a declared family, or with an
+  unprefixed id is refused with a diagnostic; a revoked grant stops the next
+  list.
+- `GET /api/contribution-sources` returns the active catalog; the per-session
+  toggle pins/clears the opaque selection without any marketplace knowledge in
+  core.
+- Phase 2 removes `.claude-plugin` / `mp-store` knowledge from `server/`,
+  `shared/`, and `src/` (except tests/docs), and uninstalling
+  `claude-plugins` removes the capability without affecting the App Plugin
+  marketplace, MCP, or `AGENTS.md` memory.
+
+## Risks
+
+- `agent.contributions` is a published, long-lived API (`packages/plugin-api`,
+  `plugin-testkit`, `schemas/app-plugin-v2.json`); it must stay stable.
+- An App Plugin can now change the agent surface (commands/agents/hooks/MCP).
+  The permission is consent UX, not a sandbox; the trust model is unchanged.
+- `ctx.contributions` is server-only; client-only manifests cannot declare it.
+- A hung source costs up to the timeout on a turn start; the per-source timeout
+  bounds it but does not cancel the underlying work (no cancellation contract
+  yet).
+- Phase 1 adds an API with no production consumer until Phase 2; it must not be
+  documented as generally available before the cutover ships.

@@ -68,4 +68,70 @@ describe('ContributionRegistry', () => {
     registry.onChange(() => { throw new Error('boom') })
     expect(() => registry.notify(['a'])).not.toThrow()
   })
+
+  it('coalesces notifications inside one batch into a single flush', () => {
+    const registry = new ContributionRegistry()
+    const listener = vi.fn()
+    registry.onChange(listener)
+    registry.batch(() => {
+      registry.register(source('a'))
+      registry.register(source('b'))
+      registry.notify(['c'])
+    })
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(new Set(listener.mock.calls[0]![0])).toEqual(new Set(['a', 'b', 'c']))
+  })
+
+  it('nests batches and still flushes once', () => {
+    const registry = new ContributionRegistry()
+    const listener = vi.fn()
+    registry.onChange(listener)
+    registry.batch(() => {
+      registry.register(source('a'))
+      registry.batch(() => {
+        registry.register(source('b'))
+      })
+      expect(listener).not.toHaveBeenCalled()
+    })
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(new Set(listener.mock.calls[0]![0])).toEqual(new Set(['a', 'b']))
+  })
+
+  it('lists catalog descriptors with manifest fallbacks and source overrides', async () => {
+    const registry = new ContributionRegistry()
+    registry.register(source('plain'))
+    registry.register({
+      ...source('described'),
+      selectionKey: 'vendor:described',
+      describe: async () => ({ name: 'Described', description: 'd', mcpServers: ['srv'], tags: ['agents'] }),
+    })
+    const descriptors = await registry.descriptors()
+    expect(descriptors.map((d) => d.sourceId)).toEqual(['plain', 'described'])
+    expect(descriptors[0]).toMatchObject({ name: 'plain', trust: 'third-party', priority: 100 })
+    expect(descriptors[1]).toMatchObject({
+      name: 'Described',
+      description: 'd',
+      mcpServers: ['srv'],
+      tags: ['agents'],
+      selectionKey: 'vendor:described',
+    })
+  })
+
+  it('lists a session view through the same activation filter', async () => {
+    const registry = new ContributionRegistry()
+    registry.register(source('a'))
+    registry.register(source('b'))
+    registry.setActive('s1', 'b', false)
+    expect((await registry.descriptors('s1')).map((d) => d.sourceId)).toEqual(['a'])
+    expect((await registry.descriptors()).map((d) => d.sourceId)).toEqual(['a', 'b'])
+  })
+
+  it('excludes globally disabled sources from the selection-token universe', () => {
+    const registry = new ContributionRegistry()
+    registry.register({ ...source('a'), selectionKey: 'tok:a' })
+    registry.register({ ...source('b'), selectionKey: 'tok:b' })
+    expect(registry.selectionTokens()).toEqual(['tok:a', 'tok:b'])
+    registry.setActive(null, 'b', false)
+    expect(registry.selectionTokens()).toEqual(['tok:a'])
+  })
 })

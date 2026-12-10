@@ -27,7 +27,9 @@ import { buildConfigRouter } from './config-routes.js'
 import { buildDaemonRouter } from './daemon-routes.js'
 import { buildProfilesRouter } from './profiles.js'
 import { buildMpRouter } from './mp-marketplace.js'
+import { buildContributionSourceRouter } from './contribution-sources.js'
 import { buildWebImportRouter } from './web-import.js'
+import type { ContributionRegistry } from '../session-contributions/registry.js'
 import { buildGitWriteRouter } from './git-write.js'
 import { buildUpdateRouter } from './update-routes.js'
 import { buildSearchRouter } from './search.js'
@@ -114,6 +116,9 @@ export function buildApiRouter(
   /** Plugin-contributed mention sources (phase 5.3). Absent on hosts that
    *  never built an AppPluginManager (tests, standalone tooling). */
   mentionHost?: PluginMentionHost,
+  /** Session-contribution catalog. Absent on tests/standalone tooling that
+   *  never build a registry; the generic routes are then unmounted. */
+  contributionRegistry?: ContributionRegistry,
 ): Hono {
   const app = new Hono()
 
@@ -181,6 +186,9 @@ export function buildApiRouter(
   // tooling) skip it cleanly.
   if (mpStore) {
     app.route('/', buildMpRouter(sm, mpStore))
+  }
+  if (contributionRegistry) {
+    app.route('/', buildContributionSourceRouter(sm, contributionRegistry))
   }
   // Desktop-only: importing the web build's config into the desktop state dir.
   // Mounted ONLY on the desktop host — the web host has nothing to import from

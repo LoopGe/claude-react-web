@@ -20,6 +20,7 @@ import { SnippetStore } from './snippet-store.js'
 import { UiStateStore } from './ui-state-store.js'
 import { UploadStore } from './upload-store.js'
 import { MpStore } from './mp-store.js'
+import { ContributionRegistry } from './session-contributions/registry.js'
 import { AppPluginStore } from './app-plugins/app-plugin-store.js'
 import { AppPluginMarketplaceStore } from './app-plugins/marketplace-store.js'
 import { AppPluginManager } from './app-plugins/app-plugin-manager.js'
@@ -126,15 +127,19 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     .then((removed) => { if (removed) log.info(`cleaned ${removed} stale CLI diagnostic file(s)`) })
     .catch(() => undefined)
 
+  const sessionContributions = new ContributionRegistry()
   const sessionManager = new SessionManager({
     store,
     providers: opts.providers,
     mcpConfigStore: mcpStore,
     mpStore,
+    contributionRegistry: sessionContributions,
     agentStore: agentDefinitionStore,
     autoResume: true,
     uploadStore,
   })
+  const offContributionFanout = sessionContributions.onChange((ids) =>
+    sessionManager.onContributionSourcesChanged(ids))
 
   // The config-management tool servers (skills / MCP / marketplace) are
   // production features, not dev tooling: register them as soon as the
@@ -182,6 +187,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     safeMode,
     disabled: !appPluginsEnabled,
     marketplaceStore: appPluginMarketplaceStore,
+    sessionContributions,
   })
   await appPluginManager.initialize()
   if (!appPluginsEnabled) log.info('app plugins disabled')
@@ -212,6 +218,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     uiStateStore,
     agentDefinitionStore,
     mpStore,
+    contributionRegistry: sessionContributions,
     appPluginManager: appPluginsEnabled ? appPluginManager : undefined,
     appPluginMarketplaceStore: appPluginsEnabled ? appPluginMarketplaceStore : undefined,
     defaults: { model: opts.model },
@@ -234,6 +241,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   }
 
   const shutdown = async () => {
+    offContributionFanout()
     try {
       // allSettled, not all: one failing store must not mask the others or
       // strand sibling flushes as unhandled rejections during teardown.

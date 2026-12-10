@@ -5,6 +5,7 @@
 
 import type {
   CallToolResult,
+  PluginContributionSource,
   PluginCtx,
   PluginDisposable,
   PluginToolContext,
@@ -193,9 +194,11 @@ export function createTestPluginContext(options: {
   config?: Record<string, unknown>
 } = {}): PluginCtx & {
   registeredToolServers: Array<{ id: string; tools: PluginToolDefinition<any>[] }>
+  registeredContributionSources: Array<{ familyId: string; source: PluginContributionSource }>
   dispose(): Promise<void>
 } {
   const registeredToolServers: Array<{ id: string; tools: PluginToolDefinition<any>[] }> = []
+  const registeredContributionSources: Array<{ familyId: string; source: PluginContributionSource }> = []
   const scope = new RecordingScope()
   const ctx = {
     pluginId: options.pluginId ?? 'test.plugin',
@@ -237,8 +240,24 @@ export function createTestPluginContext(options: {
     mentions: { register: () => {} },
     transcripts: { register: () => ({ dispose: () => {} }) },
     memory: { register: () => ({ dispose: () => {} }) },
+    contributions: {
+      register: (familyId: string, source: PluginContributionSource) => {
+        registeredContributionSources.push({ familyId, source })
+        return {
+          dispose: () => {
+            const index = registeredContributionSources.findIndex((entry) => entry.source === source)
+            if (index >= 0) registeredContributionSources.splice(index, 1)
+          },
+        }
+      },
+      getSessionSelection: () => undefined,
+      setSessionSelection: async () => undefined,
+      getEnabledTokens: () => [],
+      refresh: () => {},
+    },
     widgets: { update: () => {} },
     registeredToolServers,
+    registeredContributionSources,
     dispose: () => scope.dispose(),
   }
   return ctx

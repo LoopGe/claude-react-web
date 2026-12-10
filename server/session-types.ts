@@ -9,6 +9,7 @@ import type { MemoryRoots } from './memory-permission.js'
 import type { SessionStore } from './persistence.js'
 import type { McpConfigStore } from './mcp-config.js'
 import type { MpStore } from './mp-store.js'
+import type { ContributionRegistry } from './session-contributions/registry.js'
 import type { AgentDefinitionStore } from './agent-definition-store.js'
 import type { PluginLoadError, SessionInfoBase, SessionMemorySettings, ThinkingSetting, WorktreeInfo } from '../shared/session-info.js'
 import type { ProviderRegistry } from './providers/registry.js'
@@ -922,6 +923,10 @@ export interface SessionManagerOptions {
   /** When set, every new SDK Query is spawned with plugin paths from
    *  enabled marketplace plugins injected into Options.plugins. */
   mpStore?: MpStore
+  /** Session-contribution registry the manager fans live sessions out to and
+   *  reads selection tokens from. Defaults to a private empty registry in
+   *  tests; production passes the process-wide instance. */
+  contributionRegistry?: ContributionRegistry
   /** When set, every new SDK Query is spawned with enabled custom agent
    *  definitions injected into Options.agents. See agent-definition-store. */
   agentStore?: AgentDefinitionStore

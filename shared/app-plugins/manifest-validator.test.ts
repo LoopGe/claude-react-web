@@ -476,3 +476,73 @@ describe('validateManifest — v2 contribution points', () => {
     expect(r.contributions?.panels).toEqual([])
   })
 })
+
+describe('validateManifest — contribution sources', () => {
+  const declared = {
+    contributionSources: [
+      { id: 'marketplace', title: { en: 'Market' }, kinds: ['skill', 'command'], priority: 50 },
+    ],
+  }
+
+  it('resolves and qualifies a server-only contribution family', () => {
+    const r = validateManifest({
+      ...base,
+      permissions: ['agent.contributions'],
+      runtime: { service: 'dist/service.mjs' },
+      contributes: declared,
+    }, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.contributionSources).toEqual([
+      { id: 'com.example.plugin.marketplace', title: { en: 'Market' }, kinds: ['skill', 'command'], priority: 50 },
+    ])
+  })
+
+  it('requires both the permission and a service entry', () => {
+    const noPerm = validateManifest({
+      ...base,
+      permissions: [],
+      runtime: { service: 'dist/service.mjs' },
+      contributes: declared,
+    }, opts)
+    expect(noPerm.ok).toBe(false)
+    expect(noPerm.errors.join()).toContain("requires permission 'agent.contributions'")
+
+    const noService = validateManifest({
+      ...base,
+      permissions: ['agent.contributions'],
+      runtime: { client: 'dist/client.mjs' },
+      contributes: declared,
+    }, opts)
+    expect(noService.ok).toBe(false)
+    expect(noService.errors.join()).toContain('contributes.contributionSources requires runtime.service')
+  })
+
+  it('drops unknown kinds and negative priorities with diagnostics', () => {
+    const r = validateManifest({
+      ...base,
+      permissions: ['agent.contributions'],
+      contributes: {
+        contributionSources: [
+          { id: 'bad-kind', title: 'Bad', kinds: ['nope'] as never },
+          { id: 'bad-priority', title: 'Bad', kinds: ['skill'], priority: -1 },
+          { id: 'Bad Id', title: 'Bad', kinds: ['skill'] } as never,
+        ],
+      },
+    }, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.contributionSources).toEqual([])
+    expect(r.warnings.join()).toContain('unknown kind')
+    expect(r.warnings.join()).toContain('priority must be a non-negative number')
+  })
+
+  it('rejects the point on a v1 manifest', () => {
+    const r = validateManifest({
+      ...base,
+      manifestVersion: 1,
+      permissions: ['agent.contributions'],
+      contributes: declared,
+    }, opts)
+    expect(r.ok).toBe(false)
+    expect(r.errors.join()).toContain('requires manifestVersion 2')
+  })
+})

@@ -140,4 +140,62 @@ describe('composeSessionContributions', () => {
     expect(snapshot.commands).toHaveLength(1)
     expect(snapshot.errors).toContainEqual({ sourceId: 'broken', kind: 'source', detail: 'boom' })
   })
+
+  it('filters unselected sources before calling list()', async () => {
+    let calls = 0
+    const selectable: ContributionSource = {
+      id: 'selectable',
+      trust: 'third-party',
+      priority: 1,
+      kinds: ['command'],
+      selectionKey: 'tok',
+      list: async () => {
+        calls++
+        return { namespace: 'sel', commands: [{ name: 'c', description: '', argumentHint: '', body: 'x' }] }
+      },
+    }
+    const skipped = await composeSessionContributions([entry(selectable, 0)], {
+      ...QUERY,
+      selection: ['other'],
+    })
+    expect(skipped.commands).toHaveLength(0)
+    expect(calls).toBe(0)
+    const included = await composeSessionContributions([entry(selectable, 0)], {
+      ...QUERY,
+      selection: ['tok'],
+    })
+    expect(included.commands).toHaveLength(1)
+    expect(calls).toBe(1)
+    const unpinned = await composeSessionContributions([entry(selectable, 0)], QUERY)
+    expect(unpinned.commands).toHaveLength(1)
+    expect(calls).toBe(2)
+  })
+
+  it('fetches sources in parallel while merging in priority order', async () => {
+    let releaseFirst!: () => void
+    const firstStarted = new Promise<void>((resolve) => { releaseFirst = resolve })
+    const first: ContributionSource = {
+      id: 'first',
+      trust: 'third-party',
+      priority: 1,
+      kinds: ['command'],
+      // Waits for the SECOND source to run. A sequential pass deadlocks here.
+      list: async () => {
+        await firstStarted
+        return { namespace: 'a', commands: [{ name: 'c', description: '', argumentHint: '', body: 'a' }] }
+      },
+    }
+    const second: ContributionSource = {
+      id: 'second',
+      trust: 'third-party',
+      priority: 2,
+      kinds: ['command'],
+      list: async () => {
+        releaseFirst()
+        return { namespace: 'b', commands: [{ name: 'c', description: '', argumentHint: '', body: 'b' }] }
+      },
+    }
+    const snapshot = await composeSessionContributions([entry(first, 0), entry(second, 1)], QUERY)
+    expect(snapshot.commands.map((c) => c.namespace)).toEqual(['a', 'b'])
+  }, 1000)
 })

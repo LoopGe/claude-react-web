@@ -51,6 +51,7 @@ function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClie
       transcriptImporters: [],
       memorySources: [],
       settingsPages: [],
+      contributionSources: [],
       toolServers: [],
       diagnostics: [],
     },
