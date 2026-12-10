@@ -40,8 +40,13 @@ would pay the conversation prefix's cache read three times.
    height and snap. Each chip rises with a 55ms staircase; the
    `prompt-suggestion-enter` class is present only while open so the same
    chips replay the rise on the next open. Spacing is the project's own:
-   `--space-1-5` between chips, `--space-2` inside the animated content as the
-   gap to the composer, matching `.chat-dock > .error-bar`.
+   `--space-1-5` between chips, the global `--chat-row-gap` as symmetric
+   padding inside the animated content — the top token doubles as the
+   focus-ring/shadow clip room and is the whole gap above the chips (the
+   transcript's last row releases its trailing padding and a bottom card
+   releases its margin while the strip is open), the bottom token is the gap
+   to the composer, and both match the composer card's own row-gap vertical
+   inset.
 
 5. **An open strip un-docks the collapsed bottom cards.** The strip is a
    sibling of `.composer-card` inside `.chat-composer`, so while it is open it

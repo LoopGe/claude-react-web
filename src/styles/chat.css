@@ -1218,17 +1218,30 @@ button.chat-empty-env-chip:hover {
    three). The strip is a sibling of .composer-card inside .chat-composer, so
    it shares the card's reading-column width. AnimatedCollapse owns the
    open/close and row-count height (the strip grows upward as candidates
-   arrive); the content's asymmetric padding supplies the 4px shadow room and
-   the project's 8px rhythm to the composer — the same gap .chat-dock gives an
-   error bar, and inside the animated height so no phantom gap survives a
-   fold. Chips use the composer's own glass vocabulary (translucent
-   --bg-elev + backdrop blur + --border), one line each with the full text in
-   `title`; the row wraps, so the height follows the count. */
+   arrive); the content's symmetric row-gap padding is the whole visible gap
+   on both sides: above it doubles as the clip room (the focus ring is 4px,
+   the shadow 1px) while the upper neighbour releases its own gap — the
+   transcript's last row drops its trailing padding and a bottom card drops
+   its margin (below / messages.css) — so the strip is never one extra
+   row-gap farther from the message above than from the composer. Below it
+   is the same rhythm to the composer as everywhere else, and inside the
+   animated height so no phantom gap survives a fold. Chips use the
+   composer's own glass vocabulary (translucent --bg-elev + backdrop blur +
+   --border), one line each with the full text in `title`; the row wraps, so
+   the height follows the count. */
 .prompt-suggestions {
   min-height: 0;
 }
 .prompt-suggestions-content {
-  padding: var(--space-1) 0 var(--space-2);
+  padding: var(--chat-row-gap) 0;
+}
+/* The strip's top padding is the whole gap to the transcript, so the last
+   row must not stack its trailing row-gap on top of it (the between-rows
+   rhythm only applies when the strip is closed). Scoped to the stage that
+   owns both the scroller and the dock; the bottom-card override lives in
+   messages.css (margin, not padding). */
+.chat-messages-stage:has(.prompt-suggestions-open) .virtuoso-item-wrapper.transcript-last-item {
+  padding-bottom: 0;
 }
 .prompt-suggestions-row {
   display: flex;
@@ -1295,6 +1308,13 @@ button.chat-empty-env-chip:hover {
 .composer-card {
   display: flex;
   flex-direction: column;
+  /* The card owns the uniform vertical inset — the global row-gap token,
+     the same one that drives message rows, the folded tool-group body and
+     the floating bottom cards. Inner rows, the editor and the toolbar only
+     own their internal gaps, so every composer variant starts and ends on
+     the same inset. Horizontal padding stays on .composer-main /
+     .composer-bar (they carry the shared side inset). */
+  padding: var(--chat-row-gap) 0;
   /* Same frosted recipe as .todo-panel / .monitor-bar: translucent fill +
      backdrop-filter ON THIS BOX. No transitions/animations here — a
      composited property on the same box as backdrop-filter makes Chromium
@@ -1362,6 +1382,17 @@ button.chat-empty-env-chip:hover {
    tweens to zero when no other row is open. */
 .composer-main .queued-messages {
   margin-bottom: var(--space-2);
+}
+/* The card's padding is the card's top inset now, so the first in-flow child
+   must not stack its own 8px (or a margin) on top of it: the queued slot,
+   the first open row, or the editor when nothing else precedes it. Later
+   rows keep theirs as the gap between rows, on top of the collapse's own
+   6px, and a non-first editor keeps its 8px as the rows-to-text gap. */
+.composer-main > .queued-messages,
+.composer-main > .composer-rows:first-child > .animated-collapse-content > :first-child,
+.composer-main > .rich-prompt:first-child {
+  margin-top: 0;
+  padding-top: 0;
 }
 /* The rows are one AnimatedCollapse, so they are a single flex item. This
    content box owns BOTH spacings: `gap` between rows, and `padding-bottom` for
@@ -1439,7 +1470,9 @@ button.chat-empty-env-chip:hover {
   resize: none;
   /* Strip the shared .textarea chrome — the floating card is the frame.
      Horizontal padding is owned by .composer-main so chips and the editor
-     share one inset. */
+     share one inset. Vertical padding stays as the internal rows/editor and
+     text-to-toolbar gaps; only the first content drops its top padding (see
+     `.composer-main > .rich-prompt:first-child`). */
   border: none;
   border-radius: 0;
   background: transparent;
@@ -1485,8 +1518,12 @@ button.chat-empty-env-chip:hover {
   flex-direction: row;
   align-items: center;
   gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-2) var(--space-2);
-  min-height: 44px;
+  /* Bottom inset belongs to .composer-card; the bar keeps only its own
+     internal top/side spacing. 36 = the 32px send control + this 4px top
+     padding, so the bar's content sits flush and the card's row-gap
+     padding is the visible bottom inset. */
+  padding: var(--space-1) var(--space-2) 0;
+  min-height: 36px;
 }
 .composer-bar-spacer {
   flex: 1;
