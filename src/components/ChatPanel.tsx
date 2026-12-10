@@ -27,6 +27,7 @@ import { SidePanelDockContext } from '../side-panel/dock-context'
 import { ResourcePaneContext, useOptionalOpenResource } from '../resources/context'
 import { closeSidePage, usePageSlot } from '../side-panel/page-slots'
 import { SidePanelToggle } from '../side-panel/SidePanelToggle'
+import type { GitSegment } from '../side-panel/GitPage'
 import { createPortal } from 'react-dom'
 import { pageResource, pluginPageResource } from '../../shared/resource-address'
 import { useIsSidePanelLocation } from '../side-panel/plugin-pages'
@@ -46,7 +47,7 @@ import { AgentPicker } from './AgentPicker'
 import { EffortSlider } from './EffortSlider'
 import { basenameOf } from '../utils/paths'
 import { ProjectPopover } from './ProjectPopover'
-import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask, IconGitBranch } from './icons/ToolIcons'
+import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask, IconGitBranch, IconGitFork } from './icons/ToolIcons'
 import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 import { PermissionModeIcon, permissionModeLabel } from './permission-mode-display'
 import {
@@ -260,9 +261,9 @@ export interface ChatPanelProps {
    *  Mutually exclusive with `settingsOpen` / `tasksPanelOpen` (parent App
    *  enforces via the same shared dispatch). */
   worktreeOpen?: boolean
-  /** Currently has no in-panel caller: the header worktree chip (its only
-   *  trigger) was removed. Kept wired so a future entry can open the
-   *  Worktree-changes overlay without re-threading App. */
+  /** Opens the Worktree-changes overlay. The composer shelf's branch readout
+   *  calls it while the agent is isolated in an EnterWorktree worktree and the
+   *  dock cannot host the Git page's Worktree segment (narrow viewports). */
   onOpenWorktree: (sessionId: string) => void
   onCloseWorktree: () => void
   /** Forwarded to <Chat> so it can register its interrupt callback with
@@ -355,6 +356,7 @@ export const ChatPanel = memo(function ChatPanel({
   onOpenTerminal,
   onCloseTerminal,
   worktreeOpen,
+  onOpenWorktree,
   onCloseWorktree,
   onRegisterInterrupt,
   onRegisterRecap,
@@ -572,6 +574,9 @@ export const ChatPanel = memo(function ChatPanel({
   // clicking opens ProjectPopover, which carries the full path and the
   // Finder/Terminal/copy actions.
   const [projectOpen, setProjectOpen] = useState(false)
+  /** Docked Git page segment, owned here so the composer branch chip can
+   *  reveal the Worktree view even while the page is open on Repository. */
+  const [gitSegment, setGitSegment] = useState<GitSegment>('repo')
   const projectChipRef = useRef<HTMLButtonElement | null>(null)
 
   // ── Inline title rename (double-click the header title) ──────────
@@ -641,6 +646,15 @@ export const ChatPanel = memo(function ChatPanel({
     const wts = gitStatus.data?.isRepo === true ? gitStatus.data.linkedWorktrees : undefined
     return worktreeMatch(activeWorktree, wts)
   }, [activeWorktree, gitStatus.data])
+  // EnterWorktree is not in the pump's mutating-tool set, so entering a
+  // worktree never broadcasts a git snapshot on its own. Refresh once when the
+  // active worktree changes so the linkedWorktrees list gains it promptly; the
+  // composer branch readout and the worktree view both reconcile against it.
+  const activeWorktreeName = activeWorktree?.name ?? null
+  const refreshGitStatus = gitStatus.refresh
+  useEffect(() => {
+    if (activeWorktreeName) refreshGitStatus()
+  }, [activeWorktreeName, refreshGitStatus])
   // Data for the Worktree-changes overlay. Precomputed here (the header chip
   // already owns the match) and threaded into <Chat>, which hosts the overlay
   // inside .chat so its .git-overlay fills the body below the header — the
@@ -1065,14 +1079,27 @@ export const ChatPanel = memo(function ChatPanel({
   // them. They keep their existing state/menus; only their mount point moved
   // off the header / toolbar.
   const composerShelf = useMemo(() => {
-    const gitBranch = gitStatus.data?.isRepo === true
+    // The readout follows the session's EFFECTIVE checkout: while the agent is
+    // isolated in an EnterWorktree worktree, the launch checkout's branch is no
+    // longer where edits land. The transcript's claim is reconciled against
+    // git's linked-worktree list; until git confirms it (the snapshot can
+    // predate the creation), EnterWorktree creates branch `worktree-<name>`, so
+    // that convention is the truthful interim label.
+    const worktreeBranch = activeWorktree
+      ? (activeWorktreeMatch?.branch ?? `worktree-${activeWorktree.name}`)
+      : null
+    const gitBranch = worktreeBranch ?? (gitStatus.data?.isRepo === true
       ? (gitStatus.data.detached
           ? tGit('status.detached')
           : (gitStatus.data.branch ?? tGit('status.unknown')))
-      : null
+      : null)
     // The Git workbench lives in the docked side panel; without the dock
-    // (mobile) or the resource host (tests) the chip stays a readout.
+    // (mobile) or the resource host (tests) the chip opens the Git page only
+    // when both exist; a worktree readout falls back to the overlay below.
     const gitPageOpenable = gitBranch !== null && sidePanelDocked && openResource !== null
+    // A worktree readout always has a destination: the docked Git page or the
+    // per-panel Worktree-changes overlay (no dock required).
+    const branchClickable = activeWorktree !== null || gitPageOpenable
     return (
     <>
       {/* Persona control — the custom agent driving the MAIN thread (its
@@ -1133,20 +1160,37 @@ export const ChatPanel = memo(function ChatPanel({
           <span className="chat-panel-project-name">{basenameOf(session.cwd)}</span>
         </button>
       )}
-      {/* Checked-out branch, read from the same git snapshot the header chip
-          uses. Click jumps to the Git page in the side panel. */}
-      {gitBranch !== null && (gitPageOpenable ? (
+      {/* Branch readout. Follows the session's effective checkout: while the
+          agent is isolated in a worktree this shows that worktree's branch
+          (fork glyph); clicking it opens the docked Git page's Worktree
+          segment, or the Worktree-changes overlay when there is no side panel
+          to dock into. Otherwise it shows the launch checkout's branch and
+          jumps to the Git page. */}
+      {gitBranch !== null && (branchClickable ? (
         <button
           type="button"
           className="composer-shelf-branch"
-          aria-label={tGit('composer.openBranch', { branch: gitBranch })}
+          aria-label={activeWorktree
+            ? tGit('composer.openWorktree', { branch: gitBranch })
+            : tGit('composer.openBranch', { branch: gitBranch })}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
-            openResource(session.id, pageResource('git'))
+            if (activeWorktree) {
+              if (sidePanelDocked && openResource) {
+                setGitSegment('worktree')
+                openResource(session.id, pageResource('git'))
+              } else {
+                onOpenWorktree(session.id)
+              }
+            } else if (openResource) {
+              openResource(session.id, pageResource('git'))
+            }
           }}
         >
-          <IconGitBranch size={12} className="composer-shelf-branch-icon" aria-hidden />
+          {activeWorktree
+            ? <IconGitFork size={12} className="composer-shelf-branch-icon" aria-hidden />
+            : <IconGitBranch size={12} className="composer-shelf-branch-icon" aria-hidden />}
           <span className="composer-shelf-branch-name">{gitBranch}</span>
         </button>
       ) : (
@@ -1203,7 +1247,7 @@ export const ChatPanel = memo(function ChatPanel({
       </HoverHint>
     </>
     )
-  }, [chipsDisabled, gitStatus.data, modelMenu, modelSwitchLabel, modelSwitching, openResource, personaMenu, projectOpen, refreshAgentDefs, session, sidePanelDocked, t, tGit, tNav, tStatus])
+  }, [activeWorktree, activeWorktreeMatch, chipsDisabled, gitStatus.data, modelMenu, modelSwitchLabel, modelSwitching, onOpenWorktree, openResource, personaMenu, projectOpen, refreshAgentDefs, session, sidePanelDocked, t, tGit, tNav, tStatus])
 
   return (
     <section
@@ -1557,6 +1601,8 @@ export const ChatPanel = memo(function ChatPanel({
             onCloseWorktree={onCloseWorktree}
             worktreeView={worktreeView}
             gitStatus={gitStatus}
+            gitSegment={gitSegment}
+            onGitSegmentChange={setGitSegment}
             recapOpen={recapOpen}
             onCloseRecap={() => setRecapDismissedAt(session.recap?.generatedAt ?? null)}
             onRegisterInterrupt={onRegisterInterrupt}

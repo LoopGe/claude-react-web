@@ -260,6 +260,7 @@ export const en = {
 
   'panel.aria': 'Git',
   'composer.openBranch': 'Open the Git page (branch {branch})',
+  'composer.openWorktree': 'Open the worktree changes (branch {branch})',
 
   'worktree.namePlaceholder': 'worktree-name',
   'worktree.branchPlaceholder': 'worktree-branch',

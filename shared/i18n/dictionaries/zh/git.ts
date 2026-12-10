@@ -248,6 +248,7 @@ export const zh = {
 
   'panel.aria': 'Git',
   'composer.openBranch': '打开 Git 页面（分支 {branch}）',
+  'composer.openWorktree': '打开工作树变更（分支 {branch}）',
 
   'worktree.namePlaceholder': '工作树名称',
   'worktree.branchPlaceholder': '分支名',

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
+import { useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { GitPage } from './GitPage'
+import { GitPage, type DockedWorktreeView, type GitSegment } from './GitPage'
 
 vi.mock('../components/WorktreeChanges', () => ({
   WorktreeChanges: ({ displayName, docked }: { displayName: string; docked?: boolean }) => (
@@ -8,26 +9,47 @@ vi.mock('../components/WorktreeChanges', () => ({
   ),
 }))
 
+const WORKTREE: DockedWorktreeView = {
+  cwd: '/wt',
+  branchName: 'crw/x',
+  baseRef: 'main',
+  displayName: 'wt-x',
+}
+
+/** The segment is controlled by ChatPanel in the app; this harness owns it
+ *  the same way so tab clicks are observable. */
+function Harness({ worktree, initial = 'repo' }: { worktree: DockedWorktreeView | null; initial?: GitSegment }) {
+  const [segment, setSegment] = useState<GitSegment>(initial)
+  return (
+    <GitPage sessionId="s1" worktree={worktree} segment={segment} onSegmentChange={setSegment}>
+      <div data-testid="repo" />
+    </GitPage>
+  )
+}
+
 describe('GitPage', () => {
   it('shows only the repository workbench when no worktree is active', () => {
-    render(<GitPage sessionId="s1" worktree={null}><div data-testid="repo" /></GitPage>)
+    render(
+      <GitPage sessionId="s1" worktree={null} segment="repo" onSegmentChange={() => {}}>
+        <div data-testid="repo" />
+      </GitPage>,
+    )
     expect(screen.getByTestId('repo')).toBeTruthy()
     expect(screen.queryByRole('tab', { name: 'Worktree' })).toBeNull()
   })
 
   it('switches to the docked worktree view and back', () => {
-    render(
-      <GitPage
-        sessionId="s1"
-        worktree={{ cwd: '/wt', branchName: 'crw/x', baseRef: 'main', displayName: 'wt-x' }}
-      >
-        <div data-testid="repo" />
-      </GitPage>,
-    )
+    render(<Harness worktree={WORKTREE} />)
     fireEvent.click(screen.getByRole('tab', { name: 'Worktree' }))
     expect(screen.getByTestId('worktree').dataset.docked).toBe('true')
     expect(screen.queryByTestId('repo')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Repository' }))
     expect(screen.getByTestId('repo')).toBeTruthy()
+  })
+
+  it('renders the segment the owner requests (composer reveal)', () => {
+    render(<Harness worktree={WORKTREE} initial="worktree" />)
+    expect(screen.getByTestId('worktree')).toBeTruthy()
+    expect(screen.queryByTestId('repo')).toBeNull()
   })
 })

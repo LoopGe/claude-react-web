@@ -49,7 +49,7 @@ import { useOptionalOpenResource } from '../resources/context'
 import { snapshotDiffResource, subagentResource, taskResource, turnDiffResource } from '../../shared/resource-address'
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { closeSidePage, useDockPageShown, usePageSlot, type ChatOwnedPage } from '../side-panel/page-slots'
-import { GitPage } from '../side-panel/GitPage'
+import { GitPage, type GitSegment } from '../side-panel/GitPage'
 import { GitPanel } from './GitPanel'
 import { PluginSidePages } from '../side-panel/PluginSidePages'
 import { ResourcePaneContext } from '../resources/context'
@@ -353,6 +353,11 @@ interface Props {
   /** The session's Git status probe, owned by ChatPanel. The docked Git
    *  page renders straight from it (and from its WS sink). */
   gitStatus: UseGitStatusReturn
+  /** Docked Git page segment (repository workbench vs the active worktree),
+   *  owned by ChatPanel so the composer shelf's worktree branch readout can
+   *  reveal that view even while the page is open. */
+  gitSegment?: GitSegment
+  onGitSegmentChange?: (segment: GitSegment) => void
   /** When true, render the Tasks overlay (background-task list) on top of
    *  this chat panel. Data comes from the session store's `tasks` mirror —
    *  TasksPanel subscribes itself, no prop drilling of the list. */
@@ -519,12 +524,16 @@ const PENDING_TURN_SAFETY_MS = 30_000
  *  longer running". */
 const BACKGROUND_DEDUP_HOLD_MS = 2_000
 
+/** Default for the controlled Git page segment when a caller (tests) does
+ *  not wire it. */
+function ignoreGitSegment(): void {}
+
 export const Chat = memo(function Chat({
   session,
   clearing: clearingProp,
   settingsOpen, onCloseSettings,
   pluginPanel, onClosePluginPanel,
-  worktreeOpen, onCloseWorktree, worktreeView, gitStatus,
+  worktreeOpen, onCloseWorktree, worktreeView, gitStatus, gitSegment, onGitSegmentChange,
   tasksPanelOpen, onCloseTasksPanel, onOpenTasksPanel,
   recapOpen, onCloseRecap,
   onSessionUpdate, onRequestResumeForPanel, resumeOpen, onResumeIntoPanel, onCloseResume, onOpenSettingsTab, onShowHelp, onClearSession, onHandoffSession, onCancelHandoff, handoffing, settingsTabRequest, messageJumpTarget, searchOpen, onOpenSearch, onCloseSearch, terminalOpen, onCloseTerminal, onOpenTerminal, focused, panelVisible, showEpoch, composerFocusSignal: externalComposerFocusSignal, composerControls, composerShelf, globalPrefs, onRegisterInterrupt, onRegisterRecap, onRegisterBackground, onRegisterTurnActive, onRegisterScrollNav, onInterruptFired, historyOpen, onCloseHistory,
@@ -3146,7 +3155,12 @@ export const Chat = memo(function Chat({
       {gitSlot && createPortal(
         // The Worktree segment appears while the agent works in an isolated
         // worktree — the docked entry to WorktreeChanges.
-        <GitPage sessionId={session.id} worktree={worktreeView ?? null}>
+        <GitPage
+          sessionId={session.id}
+          worktree={worktreeView ?? null}
+          segment={gitSegment ?? 'repo'}
+          onSegmentChange={onGitSegmentChange ?? ignoreGitSegment}
+        >
           <GitPanel
             sessionId={session.id}
             cwd={session.cwd}
@@ -3177,8 +3191,8 @@ export const Chat = memo(function Chat({
           mounted directly here inside .chat, giving it the same body-only
           footprint as the Git overlay above rather than covering the whole
           panel incl. the header. Data is precomputed by ChatPanel. The
-          overlay currently has no entry: the header worktree chip was
-          removed; this mount stays so a future entry can reuse it. */}
+          overlay is the no-dock fallback for the composer shelf's worktree
+          branch readout (ChatPanel -> onOpenWorktree). */}
       {worktreeOpen && worktreeView && (
         <WorktreeChanges
           sessionId={session.id}

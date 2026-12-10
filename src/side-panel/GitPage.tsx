@@ -4,7 +4,7 @@
 // second segment shows that worktree's own changes — the WorktreeChanges
 // view, docked.
 
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { WorktreeChanges } from '../components/WorktreeChanges'
 import { useT } from '../i18n/useT'
 
@@ -15,22 +15,28 @@ export interface DockedWorktreeView {
   displayName: string
 }
 
-type Segment = 'repo' | 'worktree'
+export type GitSegment = 'repo' | 'worktree'
 
 export function GitPage({
   sessionId,
   worktree,
+  segment,
+  onSegmentChange,
   children,
 }: {
   sessionId: string
   /** The active agent worktree, or null when there is none. */
   worktree: DockedWorktreeView | null
+  /** Controlled segment, owned by ChatPanel so the composer shelf's worktree
+   *  branch readout can reveal the Worktree view even while this page is
+   *  already open on Repository. */
+  segment: GitSegment
+  onSegmentChange: (segment: GitSegment) => void
   /** The repository workbench (the built-in GitPanel). */
   children: ReactNode
 }) {
   const t = useT('chat')
-  const [segment, setSegment] = useState<Segment>('repo')
-  const shown: Segment = worktree ? segment : 'repo'
+  const shown: GitSegment = worktree ? segment : 'repo'
   return (
     <div className="side-git-page">
       {worktree && (
@@ -40,7 +46,7 @@ export function GitPage({
             role="tab"
             aria-selected={shown === 'repo'}
             className={`side-git-segment${shown === 'repo' ? ' on' : ''}`}
-            onClick={() => setSegment('repo')}
+            onClick={() => onSegmentChange('repo')}
           >
             {t('sidePanel.repository')}
           </button>
@@ -50,7 +56,7 @@ export function GitPage({
             aria-selected={shown === 'worktree'}
             className={`side-git-segment${shown === 'worktree' ? ' on' : ''}`}
             title={worktree.displayName}
-            onClick={() => setSegment('worktree')}
+            onClick={() => onSegmentChange('worktree')}
           >
             {t('sidePanel.worktree')}
           </button>
@@ -65,7 +71,7 @@ export function GitPage({
             branchName={worktree.branchName}
             baseRef={worktree.baseRef}
             displayName={worktree.displayName}
-            onClose={() => setSegment('repo')}
+            onClose={() => onSegmentChange('repo')}
           />
         ) : (
           children
