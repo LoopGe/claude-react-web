@@ -287,7 +287,6 @@
 [data-skin="brutalist"] .session-status-dot.status-unread,
 [data-skin="brutalist"] .chat-panel-status.working,
 [data-skin="brutalist"] .chat-panel-working-dot,
-[data-skin="brutalist"] .titlebar-tab.working .titlebar-tab-dot,
 [data-skin="brutalist"] .side-chat-expand-tab-dot {
   background: var(--bt-orange);
 }

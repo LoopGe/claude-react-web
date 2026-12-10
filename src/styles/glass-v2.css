@@ -24,7 +24,6 @@
    geometry lives here (not inside the V2 scope) so the absolute span is out
    of flex flow in every skin; the V2 block below paints and reveals it. */
 .session-nav-lens,
-.titlebar-tab-lens,
 .side-tab-lens,
 .settings-group-lens,
 .settings-leaf-lens,
@@ -40,7 +39,6 @@
   z-index: 0;
 }
 .session-nav-scroll,
-.titlebar-tabs,
 .side-tabs,
 .settings-tab-groups,
 .settings-tab-leaves,
@@ -484,11 +482,10 @@
 /* ── Tab lenses ─────────────────────────────────────────────────────
    The active tab's plate becomes a V2 glass pill that travels between
    tabs (useSlidingLens). Only the V2 default skin swaps the existing
-   active affordance: the session strip's accent wash, the titlebar's
-   filled plate, and the side panel's accent underline all yield to the
-   same lens. Other skins keep their own active treatments. */
+   active affordance: the session strip's accent wash and the side
+   panel's accent underline yield to the same lens. Other skins keep
+   their own active treatments. */
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-tab,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab {
   position: relative;
   z-index: 1;
@@ -502,16 +499,11 @@
 /* All header tabs use the lens's pill so idle / hover / working washes and
    the active lens share one corner (the working pulse is an inset box-shadow
    on the tab, so its corners follow this radius too). */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-tab,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-tab {
   border-radius: var(--radius-pill);
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-tab.active {
   background: transparent;
-}
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab.active {
-  background: transparent;
-  border-color: transparent;
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab.on {
   border-bottom-color: transparent;
@@ -567,7 +559,6 @@
   box-shadow: var(--row-hairline);
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab-lens,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens,
@@ -581,7 +572,6 @@
   transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab-lens[data-ready="true"],
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens[data-ready="true"],
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens[data-ready="true"],
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens[data-ready="true"],

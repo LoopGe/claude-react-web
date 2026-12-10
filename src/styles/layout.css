@@ -513,17 +513,16 @@ body.resizing-col .app-body {
 .session-nav-tab .session-status-dot.exiting {
   animation: session-nav-dot-out var(--motion-duration-fast) var(--motion-ease-exit) forwards;
 }
-/* Dormant (slept) tab: the whole tab recedes — label, hollow-ring dot and
-   (on the titlebar) the close button dim together at the container, the same
-   mechanism as the sidebar's .session-item.dormant row dim, so dot and text
-   always read as one colour. The focused tab is exempt — its content is on
-   screen and the active plate already marks it; dimming the text you are
-   reading would only cost contrast. :not(.dragging) keeps the drag source's
-   stronger 0.4 "dimmed hole" winning on a dormant tab being dragged (the
-   ghost carries the dormant dim instead). The tab's own transition list
-   covers opacity, so sleep/wake fades instead of snapping. */
-.session-nav-tab.dormant:not(.active):not(.dragging),
-.titlebar-tab.dormant:not(.active) {
+/* Dormant (slept) tab: the whole tab recedes — label and hollow-ring dot dim
+   together at the container, the same mechanism as the sidebar's
+   .session-item.dormant row dim, so dot and text always read as one colour.
+   The focused tab is exempt — its content is on screen and the active plate
+   already marks it; dimming the text you are reading would only cost
+   contrast. :not(.dragging) keeps the drag source's stronger 0.4 "dimmed
+   hole" winning on a dormant tab being dragged (the ghost carries the
+   dormant dim instead). The tab's own transition list covers opacity, so
+   sleep/wake fades instead of snapping. */
+.session-nav-tab.dormant:not(.active):not(.dragging) {
   opacity: 0.55;
 }
 /* SortableNode wrapper around a drag-enabled tab / chip — the element
@@ -598,8 +597,7 @@ body.resizing-col .app-body {
   .session-nav-tab,
   .session-nav-chip,
   .session-nav-slot,
-  .session-nav-label,
-  .titlebar-tab-label {
+  .session-nav-label {
     transition: none;
   }
   .session-nav-slot.deleting > .session-nav-tab {

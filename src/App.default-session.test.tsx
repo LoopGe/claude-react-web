@@ -113,10 +113,6 @@ vi.mock('./components/SessionNavStrip', () => ({
   SessionNavChipGhost: () => null,
 }))
 
-vi.mock('./components/DesktopTitlebarTabs', () => ({
-  DesktopTitlebarTabs: () => null,
-}))
-
 import { App } from './App'
 import { PluginRegistryProvider } from './app-plugins/PluginRegistryProvider'
 import { ToastProvider } from './components/ToastProvider'

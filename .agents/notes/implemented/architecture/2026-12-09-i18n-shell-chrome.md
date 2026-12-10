@@ -28,6 +28,10 @@ strings.
 3. **Titlebar reuses existing nav keys where they already exist**
    (`newButton.title`, `menu.closePanel`, `shell.openSessionsAria`) and adds
    only `titlebar.createAria`, `titlebar.closeTab` and `titlebar.fallback`.
+   (All three were retired again on 2026-12-10 with `DesktopTitlebarTabs`
+   itself — the header nav strip became the single nav surface on every
+   host; see
+   [unified header nav strip](../simplification/2026-12-10-unified-header-nav-strip.md).)
 4. **Scroll shortcut descriptions join `nav.shortcut.*`.** The two user-message
    descriptions mirror the context-menu copy; the two turn descriptions are new.
 5. **Toast kinds are common keys.** `KIND_LABEL` stores `CommonKey`s and the
@@ -56,3 +60,6 @@ strings.
   (t is a dependency); the menu rows update live.
 - `scrollNavShortcuts`' descriptions now follow the active locale wherever the
   shortcut help renders them.
+- 2026-12-10: `nav.titlebar.*` (3 keys) is gone with `DesktopTitlebarTabs`;
+  the strip's own `nav.strip.*` / `nav.createMenu.*` keys cover the unified
+  header surface, so the baseline sits 3 strings below this note's numbers.

@@ -1,7 +1,7 @@
-// Create-menu button for the sidebar, SessionNavStrip and DesktopTitlebarTabs.
+// Create-menu button for the sidebar and the header SessionNavStrip.
 // The ordinary flow opens New session… / New group…; a caller that wires
-// onNewDefaultSession also gets an immediate New Session (Default) row (all
-// three surfaces do). Owns its open-state + ContextMenu; the caller supplies
+// onNewDefaultSession also gets an immediate New Session (Default) row (both
+// surfaces do). Owns its open-state + ContextMenu; the caller supplies
 // the actions and prompt host.
 //
 // The trigger TOGGLES the menu: ContextMenu gets `triggerRef` so a press on

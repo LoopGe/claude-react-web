@@ -1469,7 +1469,6 @@ button.tool-group-failed-jump:focus-visible {
 [data-motion="off"] .chat-panel-git-badge,
 [data-motion="off"] .session-item-perm-badge,
 [data-motion="off"] .session-status-dot.status-working,
-[data-motion="off"] .titlebar-tab.working,
 [data-motion="off"] .working-bar,
 [data-motion="off"] .working-bar-label,
 [data-motion="off"] .subagent-swarm,
@@ -1491,7 +1490,6 @@ button.tool-group-failed-jump:focus-visible {
 [data-motion="off"] .session-nav-chip,
 [data-motion="off"] .session-nav-slot,
 [data-motion="off"] .session-nav-label,
-[data-motion="off"] .titlebar-tab-label,
 [data-motion="off"] .session-status-dot {
   transition: none;
 }

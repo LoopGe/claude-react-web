@@ -33,7 +33,7 @@
 .titlebar-win .main-header a,
 .titlebar-win .main-header input,
 .titlebar-win .main-header [role='button'],
-.titlebar-win .main-header .titlebar-tabs,
+.titlebar-win .main-header .session-nav-strip,
 .titlebar-win .main-header .profile-switcher,
 .titlebar-mac .brand button,
 .titlebar-mac .brand a,
@@ -43,7 +43,7 @@
 .titlebar-mac .main-header a,
 .titlebar-mac .main-header input,
 .titlebar-mac .main-header [role='button'],
-.titlebar-mac .main-header .titlebar-tabs,
+.titlebar-mac .main-header .session-nav-strip,
 .titlebar-mac .main-header .profile-switcher {
   -webkit-app-region: no-drag;
   app-region: no-drag;
@@ -100,140 +100,16 @@
   letter-spacing: 0.02em;
 }
 
-/* ── Open-panel tabs in the custom titlebar ─────────────────────────
- * A no-drag island (listed above) so clicks land on tabs, not window-move.
+/* ── Full-session nav strip inside the custom titlebar ─────────────
+ * The SAME strip as the web header (geometry in styles/layout.css); the
+ * host split between open-panel titlebar tabs and the nav strip is gone.
+ * Two titlebar-scoped overrides: the shell must NOT stretch — on the web
+ * its flex: 1 1 auto absorbs the header's free width, but here the drag
+ * spacer is the grab surface — and the strip joins the no-drag island
+ * list above so tab clicks and horizontal scrolls never become window
+ * moves.
  */
-.titlebar-tabs {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  /* Do NOT stretch: a full-width no-drag island would leave the collapsed
-     sidebar layout with almost no grab target. The flex spacer is the drag
-     surface. */
+.titlebar-win .main-header .session-nav-strip,
+.titlebar-mac .main-header .session-nav-strip {
   flex: 0 1 auto;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-right: var(--space-2);
-}
-.titlebar-tabs::-webkit-scrollbar {
-  display: none;
-}
-.titlebar-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  max-width: 180px;
-  min-width: 0;
-  height: calc(var(--titlebar-height) - 12px);
-  padding: 0 var(--space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--fg-muted);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  user-select: none;
-  flex-shrink: 0;
-  transition:
-    background var(--motion-duration-fast) var(--motion-ease-standard),
-    border-color var(--motion-duration-fast) var(--motion-ease-standard),
-    color var(--motion-duration-fast) var(--motion-ease-standard),
-    /* Covers the .dormant container dim (layout.css) — sleep/wake fades. */
-    opacity var(--motion-duration-moderate) var(--motion-ease-standard);
-}
-.titlebar-tab:hover {
-  background: var(--btn-hover-bg);
-}
-.titlebar-tab.active {
-  background: var(--bg-elev-2);
-  border-color: var(--border);
-  color: var(--fg);
-}
-/* Whole-tab breathing for the working state, mirroring the chat WorkingBubble
-   (working-bubble-pulse in chat.css): the same accent-wash colour recipe
-   (color-mix ... 18%) and the same 1.8s ease-in-out rhythm. Carried by an INSET
-   box-shadow wash rather than the bubble's outer halo or a background-colour
-   animation, for two reasons: .titlebar-tabs is an overflow-x:auto scroller
-   that would clip an outer shadow at the container edges (first tab's left
-   side, top/bottom), and an animated background-color would paint OVER the
-   hover/active fills (animations beat normal declarations in the cascade,
-   killing .titlebar-tab:hover and the active tab's --bg-elev-2 plate). An
-   inset shadow sits between background and content, so it composes with both
-   automatically — one keyframes block serves active and inactive tabs. The
-   huge spread just floods the tab's own border box; nothing paints outside
-   it, so nothing can be clipped. The 6px dot breathes in phase with this
-   wash (see .titlebar-tab-dot) so the two read as one breath. */
-.titlebar-tab.working {
-  animation: accent-wash-pulse 1.8s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .titlebar-tab.working {
-    animation: none;
-  }
-}
-.titlebar-tab.working .titlebar-tab-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-circle);
-  background: var(--accent);
-  flex-shrink: 0;
-  /* Same 1.8s period as the whole-tab wash (accent-wash-pulse), and
-     phase-locked to it: both animations start on the same frame (both begin
-     when .working lands), and the keyframes are inverted so the dot is
-     BRIGHTEST when the wash peaks and dims as it recedes — one shared breath
-     instead of two competing pulses. */
-  animation: status-pulse 1.8s ease-in-out infinite;
-}
-.titlebar-tab-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-/* The header status dots take their 6px geometry from the shared
-   `.session-status-dot` base rule (styles/session-list.css). The dormant-label
-   dim is shared with the nav strip's tabs by the selector list in
-   styles/layout.css. Do not re-declare either here. */
-.titlebar-tab-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: inherit;
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0.55;
-  flex-shrink: 0;
-  /* Anchor for the ::after hit-area extension below. */
-  position: relative;
-}
-/* Extend the 16x16 glyph box to the WCAG 2.5.8 24px floor without moving
-   layout. Same recipe as .toast-dismiss::after in overlays.css.
-   Horizontal budget: .titlebar-tab has gap: var(--space-1) (4px) between the
-   label/dot and this button, and padding: 0 var(--space-2) (8px) on its right
-   edge. So -4px reaches exactly to the neighbouring element's box on the left
-   (it steals only empty gap, never the label or the aria-hidden dot) and
-   leaves 4px of tab padding untouched on the right. Do not widen this inset
-   beyond those gaps. */
-.titlebar-tab-close::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-}
-.titlebar-tab-close:hover {
-  opacity: 1;
-  background: var(--btn-hover-bg);
-}
-.titlebar-tab-new {
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  font-size: 16px;
-  line-height: 1;
 }

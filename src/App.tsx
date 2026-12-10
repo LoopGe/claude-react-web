@@ -83,7 +83,6 @@ import type { UpdateDialogMode } from './components/UpdateDialog'
 import { getHostCapabilities } from './host-capabilities'
 import { DesktopAppMenu } from './components/DesktopAppMenu'
 import { ReconnectToasts } from './components/ReconnectToasts'
-import { DesktopTitlebarTabs } from './components/DesktopTitlebarTabs'
 import { TITLEBAR_HEIGHT_PX } from '../shared/desktop-bridge'
 import { useUiState } from './hooks/useUiState'
 import { sessionStoreRegistry } from './session-store/registry'
@@ -2839,7 +2838,6 @@ export function App() {
     () => resolvedOpenIds.map((id) => sessions.find((s) => s.id === id)).filter((s): s is SessionInfo => !!s),
     [resolvedOpenIds, sessions],
   )
-  const resolvedOpenIdSet = useMemo(() => new Set(resolvedOpenIds), [resolvedOpenIds])
   // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync
   reopenClosedTabRef.current = () => {
     // Reopens into the shown session's resource pane (the dock or, on narrow
@@ -2847,15 +2845,6 @@ export function App() {
     const id = openSessions[0]?.id
     if (id) resourcePaneStore.reopenClosed(id)
   }
-
-  /** Titlebar session tabs: the live members of the shown session's group in
-   *  group order, or the open view itself when it is ungrouped / empty. */
-  const titlebarSessions = useMemo(() => {
-    const group = activeGroupId ? groups.find((g) => g.id === activeGroupId) : undefined
-    if (!group) return openSessions
-    const byId = new Map(sessions.map((s) => [s.id, s]))
-    return group.sessionIds.map((id) => byId.get(id)).filter((s): s is SessionInfo => !!s)
-  }, [activeGroupId, groups, sessions, openSessions])
 
   /** Sessions whose PanelSlot must render: the open view first, then cached
    *  (hidden) ids. Open ids first keeps the visible panels' DOM order — and
@@ -3057,13 +3046,12 @@ export function App() {
   //     the dialog covers the drawer, etc.).
 
   // ── Header nav strip context menus ───────────────────────────────
-  // On desktop hosts without a custom titlebar the header's SessionNavStrip
-  // lists every session/group (sidebar collapsed or not — see
-  // utils/nav-strip-mount). Right-clicks there forward raw events (the strip
-  // stays presentational) into the menu state below, which mirrors the
-  // sidebar's per-card / per-group menus: same SessionContextMenu component,
-  // same group-menu builder, same App-level handlers. Right-click does NOT
-  // select — same as the sidebar.
+  // The header's SessionNavStrip lists every session/group on every desktop
+  // host (sidebar collapsed or not — see utils/nav-strip-mount). Right-clicks
+  // there forward raw events (the strip stays presentational) into the menu
+  // state below, which mirrors the sidebar's per-card / per-group menus: same
+  // SessionContextMenu component, same group-menu builder, same App-level
+  // handlers. Right-click does NOT select — same as the sidebar.
   // Declared BEFORE the shortcut list below: mod+b toggles the sidebar
   // through toggleSidebarCollapsed, which also drops any open strip menu
   // (the strip shifts as the sidebar column animates, so the pinned menu
@@ -3107,7 +3095,7 @@ export function App() {
   /** The strip's mount condition (single source for the JSX below). The
    *  sidebar's collapsed state is deliberately NOT consulted — the strip is
    *  a permanent header surface (see utils/nav-strip-mount). */
-  const stripMounted = navStripMounted({ isMobile, sidebarCollapsed, customTitlebar: hostCaps.customTitlebar })
+  const stripMounted = navStripMounted({ isMobile, sidebarCollapsed })
   // The strip outlives its mount condition by one exit window so its
   // slide-out (slide-up-exit) can play before the unmount lands
   // (viewport flips across the isMobile boundary are the only runtime
@@ -5202,13 +5190,11 @@ export function App() {
               sidebar button. The cell is permanent, so it also reopens a
               collapsed sidebar. */}
           <ProfileSwitcher onManageProfiles={() => setGlobalSettingsOpen(true)} />
-          {/* Full-session nav strip (hosts without a custom titlebar:
-              browser, Linux desktop): every session stays reachable from the
-              header — sidebar collapsed or expanded — as groups-as-chips +
-              sessions-as-tabs in sidebar order. Clicking routes through the
-              same handler as a sidebar card click. Win/darwin Electron
-              titlebars keep their own always-visible open-panel tabs instead
-              (no double strip). */}
+          {/* Full-session nav strip — the one header nav surface on every
+              desktop host (custom titlebars included): every session stays
+              reachable from the header — sidebar collapsed or expanded — as
+              groups-as-chips + sessions-as-tabs in sidebar order. Clicking
+              routes through the same handler as a sidebar card click. */}
           {stripExit.shown !== null && (
             <SessionNavStrip
               exiting={stripExit.exiting}
@@ -5286,32 +5272,11 @@ export function App() {
               />
             )
           })()}
-          {/* Session tabs in the custom titlebar (desktop win/darwin): the
-              members of the shown session's group (just the shown session
-              when it is ungrouped) — click switches, × closes the view, +
-              opens the create menu (New session… / New Session (Default) /
-              New group…). Sits AFTER the left chrome cluster (☰ / sidebar /
-              profile) so the drag spacer below cannot shove those buttons to
-              the right. */}
-          {hostCaps.customTitlebar && (
-            <DesktopTitlebarTabs
-              sessions={titlebarSessions}
-              focusedId={focusedId}
-              onSelect={(id) => void handleSelect(id)}
-              onClose={closeSession}
-              closableIds={resolvedOpenIdSet}
-              onNewSession={openNewSessionDialog}
-              onNewDefaultSession={handleCreateDefaultSession}
-              onCreateGroup={handleCreateGroup}
-              askPrompt={stripDialogs.askPrompt}
-              maxOpen={maxGroupSize}
-              resumingIds={resuming}
-            />
-          )}
-          {/* Drag island between the left chrome cluster and the right-hand
-              toolbar. flex:1 absorbs leftover width — it must stay HERE, not
-              between ☰ and the sidebar toggle, or the toggle/profile/toolbar
-              get pushed flush-right when the sidebar collapses. */}
+          {/* Drag island between the left chrome cluster (☰ / profile / nav
+              strip) and the right-hand toolbar. flex:1 absorbs leftover
+              width — it must stay HERE, not between ☰ and the sidebar
+              toggle, or the toggle/profile/toolbar get pushed flush-right
+              when the sidebar collapses. */}
           {hostCaps.customTitlebar && <div className="titlebar-drag-spacer" aria-hidden />}
           {/* role="group" rather than "toolbar": ARIA's toolbar pattern
               expects arrow-key roving between items, which we don't
