@@ -383,3 +383,94 @@
   color: var(--fg-muted);
   font-size: 12px;
 }
+
+/* ── Per-turn delivery cards (Present) ────────────────────────────────── */
+
+.turn-deliveries {
+  margin: var(--chat-row-gap) 0 0;
+}
+
+.turn-deliveries-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn-deliveries-grid-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.turn-deliveries-grid-tail {
+  margin-top: var(--space-2);
+}
+
+.delivery-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--bg-elev);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.delivery-card:hover {
+  background: var(--btn-hover-bg);
+}
+
+.delivery-card:not(button) {
+  cursor: default;
+}
+
+.delivery-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.delivery-card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.delivery-card-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.turn-deliveries-toggle {
+  width: 100%;
+  margin-top: var(--space-2);
+  padding: var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.turn-deliveries-toggle:hover {
+  background: var(--btn-hover-bg);
+}
+
+@media (max-width: 560px) {
+  .turn-deliveries-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

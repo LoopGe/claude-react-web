@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lastResultUuid, mentionedPaths, runningItems, sessionStats, workingTreeSections, changedFileCount } from './overview-data'
+import { lastResultUuid, runningItems, sessionStats, workingTreeSections, changedFileCount } from './overview-data'
 import type { SdkMessage, SessionInfo } from '../types'
 import type { GitFileEntry, GitStatus } from '../../shared/git-types'
 import type { TaskRecordUi } from '../../shared/tasks'
@@ -15,28 +15,6 @@ describe('lastResultUuid', () => {
 
   it('is null before any turn closed', () => {
     expect(lastResultUuid([user('hi')])).toBeNull()
-  })
-})
-
-describe('mentionedPaths', () => {
-  it('lists path-shaped mentions newest first, deduped', () => {
-    const messages = [
-      user('look at @src/a.ts and @bob'),
-      user([{ type: 'text', text: 'also @src/a.ts and @"docs/my notes.md" and @src/' }]),
-    ]
-    expect(mentionedPaths(messages)).toEqual([
-      { path: 'src', dir: true },
-      { path: 'docs/my notes.md', dir: false },
-      { path: 'src/a.ts', dir: false },
-    ])
-  })
-
-  it('skips tool results and caps the list', () => {
-    const messages = [
-      user([{ type: 'tool_result', content: '@x/y.ts' }]),
-      user('@a/1.ts @a/2.ts @a/3.ts'),
-    ]
-    expect(mentionedPaths(messages, 2).map((m) => m.path)).toEqual(['a/3.ts', 'a/2.ts'])
   })
 })
 

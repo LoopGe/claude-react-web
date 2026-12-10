@@ -52,6 +52,7 @@ import {
 } from './views/frame-views'
 import { ContextUsageReportCard, UsageReportCard } from './views/structured-reports'
 import { TurnTailRow } from './TurnTailRow'
+import { TurnDeliveriesCard } from './TurnDeliveriesCard'
 import { TurnMaxTokensNotice } from './TurnMaxTokensNotice'
 import { StatusRow } from './StatusRow'
 import { useT } from '../../i18n/useT'
@@ -799,6 +800,7 @@ export const MessageView = memo(function MessageView({
     return (
       <>
         {msg.terminal_reason === 'max_tokens' && <TurnMaxTokensNotice />}
+        <TurnDeliveriesCard resultUuid={String(msg.uuid ?? '')} />
         <TurnTailRow
           sessionId={sessionId ?? ''}
           msg={msg}

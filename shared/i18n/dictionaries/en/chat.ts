@@ -388,7 +388,6 @@ export const en = {
   'sidePanel.taskList': 'TaskList',
   'sidePanel.running': 'Running',
   'sidePanel.lastTurn': 'Last turn',
-  'sidePanel.referencedFiles': 'Referenced files',
   'sidePanel.emptyFolder': 'Empty folder',
   'sidePanel.moreEntries': 'More entries not shown',
   'sidePanel.noWorkingDir': 'This session has no working directory.',

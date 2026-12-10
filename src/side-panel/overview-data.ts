@@ -2,11 +2,10 @@
 // already holds (the session mirror's messages / tasks / subagents); nothing
 // here fetches.
 
-import type { Block, SdkMessage, SessionInfo } from '../types'
+import type { SdkMessage, SessionInfo } from '../types'
 import type { GitFileEntry, GitStatus } from '../../shared/git-types'
 import type { TaskRecordUi } from '../../shared/tasks'
 import type { ActiveSubagent } from '../session-store/types'
-import { splitUserContentSegments } from '../utils/file-blocks'
 
 /** The uuid of the most recent `result` frame (the turn the "last turn"
  *  card summarizes), or null before any turn has closed. */
@@ -16,43 +15,6 @@ export function lastResultUuid(messages: readonly SdkMessage[]): string | null {
     if (msg.type === 'result' && typeof msg.uuid === 'string' && msg.uuid) return msg.uuid
   }
   return null
-}
-
-export interface MentionedPath {
-  path: string
-  dir: boolean
-}
-
-/** File/folder mentions across the user's messages, most recent first,
- *  deduped by path. Uses the same segment split as the sent-message chips, so
- *  quoted or fenced `@tokens` stay out. Only path-shaped tokens are kept (a
- *  directory marker, a `/` or a dotted name): any `@word` is a mention by
- *  grammar, but `@bob` in prose is not worth a card row. */
-export function mentionedPaths(messages: readonly SdkMessage[], limit = 12): MentionedPath[] {
-  const seen = new Set<string>()
-  const out: MentionedPath[] = []
-  for (let i = messages.length - 1; i >= 0 && out.length < limit; i--) {
-    const msg = messages[i]
-    if (msg.type !== 'user') continue
-    const content = msg.message?.content
-    const blocks: Block[] =
-      typeof content === 'string'
-        ? [{ type: 'text', text: content } as Block]
-        : Array.isArray(content)
-          ? (content as Block[])
-          : []
-    if (blocks.some((block) => block.type === 'tool_result')) continue
-    const segments = splitUserContentSegments(blocks)
-    for (let j = segments.length - 1; j >= 0 && out.length < limit; j--) {
-      const segment = segments[j]
-      if (segment.type !== 'mention') continue
-      const pathShaped = segment.dir || /[/.]/.test(segment.path)
-      if (!pathShaped || seen.has(segment.path)) continue
-      seen.add(segment.path)
-      out.push({ path: segment.path, dir: segment.dir })
-    }
-  }
-  return out
 }
 
 export interface RunningItem {

@@ -50,6 +50,7 @@ import { bashTool } from './tools/bash.js'
 import { createReadTool } from './tools/read.js'
 import { writeTool } from './tools/write.js'
 import { createEditTool } from './tools/edit.js'
+import { presentTool } from './tools/present.js'
 import { grepTool } from './tools/grep.js'
 import { globTool } from './tools/glob.js'
 import { lsTool } from './tools/ls.js'
@@ -345,6 +346,7 @@ export class NativeProvider implements AgentProvider {
       createReadTool(readState, mediaDeps),
       writeTool,
       createEditTool(readState),
+      presentTool,
       ...STATIC_TOOLS,
     ]
     const tools = configPort.nativeAttachmentFidelity && this.uploadStore

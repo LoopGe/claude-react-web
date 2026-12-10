@@ -18,6 +18,7 @@ import type { RequestMessage } from './vocabulary/message.js'
 import type { HookDecision, HookEvent } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
 import { SUBMIT_PLAN_TOOL_NAME } from '../../../shared/interactive-tools.js'
+import { PRESENT_TOOL_NAME } from '../../../shared/present.js'
 import {
   EXPLORE_AGENT_INSTRUCTION,
   EXPLORE_AGENT_NAME,
@@ -169,6 +170,7 @@ export const AGENT_GUIDANCE =
 export const MAIN_THREAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'AskUserQuestion',
   SUBMIT_PLAN_TOOL_NAME,
+  PRESENT_TOOL_NAME,
 ])
 
 export function stripMainThreadOnlyTools(tools: readonly ToolDef[]): ToolDef[] {

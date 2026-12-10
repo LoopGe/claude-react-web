@@ -15,7 +15,7 @@ import { resolveAbsolutePath } from '../utils/paths'
 import { formatElapsed, formatRelativeFromMsLocalized } from '../utils/format'
 import { contextUsageStats } from '../utils/context-usage'
 import { useLocale, useT } from '../i18n/useT'
-import { lastResultUuid, mentionedPaths, runningItems, sessionStats, workingTreeSections, changedFileCount, type RunningItem } from './overview-data'
+import { lastResultUuid, runningItems, sessionStats, workingTreeSections, changedFileCount, type RunningItem } from './overview-data'
 import { IconCheck, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
 import type { Todo } from '../components/TodoChecklist'
 
@@ -376,35 +376,6 @@ function LastTurnCard({ session }: { session: SessionInfo }) {
   )
 }
 
-function MentionsCard({ session }: { session: SessionInfo }) {
-  const t = useT('chat')
-  const messages = useSessionField(session.id, 'messages')
-  const mentions = useMemo(() => mentionedPaths(messages), [messages])
-  const openResource = useOptionalOpenResource()
-  if (mentions.length === 0) return null
-  return (
-    <Card title={t('sidePanel.referencedFiles')} aside={String(mentions.length)} count>
-      <ul className="side-list">
-        {mentions.map((mention) => (
-          <li key={mention.path}>
-            <button
-              type="button"
-              className="side-list-row"
-              disabled={mention.dir || !openResource || !session.cwd}
-              onClick={() => {
-                if (!openResource || !session.cwd) return
-                openResource(session.id, fileResource(session.id, resolveAbsolutePath(session.cwd, mention.path)))
-              }}
-            >
-              <span className="side-list-text" title={mention.path}>@{mention.path}{mention.dir ? '/' : ''}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </Card>
-  )
-}
-
 export function OverviewPage({ session }: { session: SessionInfo }) {
   // One status read feeds both the Environment rows and the working-tree card;
   // a second useGitStatus instance would duplicate the mount fetch/listener.
@@ -418,7 +389,6 @@ export function OverviewPage({ session }: { session: SessionInfo }) {
       <TodoCard session={session} />
       <RunningCard sessionId={session.id} />
       <LastTurnCard session={session} />
-      <MentionsCard session={session} />
     </div>
   )
 }

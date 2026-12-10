@@ -529,6 +529,12 @@ export const en = {
   'turnChanges.showFewer': 'Show fewer',
   'turnChanges.showAll': 'Show all {count}',
 
+  // ── Delivered files (Present) ──
+  'deliveries.previewFile': 'Preview {name}',
+  'deliveries.showMore': 'Show {count} more',
+  'deliveries.showFewer': 'Show fewer',
+  'deliveries.fileType': 'File',
+
   // ── Shared tool-card path helpers ──
   'tool.copyPathHint': 'Click to copy path\n{path}',
   'tool.inPath': 'in {path}',

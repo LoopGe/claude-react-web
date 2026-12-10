@@ -524,6 +524,12 @@ export const zh = {
   'turnChanges.showFewer': '收起',
   'turnChanges.showAll': '显示全部 {count}',
 
+  // ── 交付文件（Present） ──
+  'deliveries.previewFile': '预览 {name}',
+  'deliveries.showMore': '再显示 {count} 个',
+  'deliveries.showFewer': '收起',
+  'deliveries.fileType': '文件',
+
   // ── 共享工具卡片路径辅助 ──
   'tool.copyPathHint': '点击复制路径\n{path}',
   'tool.inPath': '位于 {path}',

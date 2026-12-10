@@ -41,6 +41,8 @@ import { ErrorBoundary } from './ErrorBoundary'
 import { ResultConsumedCtx } from './message-list/result-consumed-context'
 import { MentionStatCtx } from './message-list/mention-stat-context'
 import { useMentionStatValue } from '../hooks/useMentionStat'
+import { presentedFilesByResult, sameTurnDeliveries } from './message-list/presented-files'
+import { TurnDeliveriesProvider } from './message-list/turn-deliveries-context'
 import { extractUserText, makeResultConsumed, toolResultConsumedKey } from './message-list/rendering'
 import { MessageView } from './message-list/MessageView'
 import { userBodyFoldKey } from './message-list/fold-key'
@@ -726,6 +728,21 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   // rows hang under; a session SWITCH resets it inside the hook (the panel is
   // memo'd and does NOT remount on swap).
   const mentionStat = useMentionStatValue(sessionId)
+  // Successful Present calls grouped by the result that closed their turn.
+  // Derived once here so every result row only looks up its own uuid. The
+  // ref keeps the provider value stable across streaming flushes: `items`
+  // changes identity on every token, but a later turn's stream must not
+  // re-render every settled result row's delivery card.
+  const nextTurnDeliveries = useMemo(() => presentedFilesByResult(items, toolResults), [items, toolResults])
+  /* eslint-disable react-hooks/refs -- intentional render-time equality memo:
+     the ref lets sameTurnDeliveries reuse the previous provider value without
+     recreating an equal Map on each flush. */
+  const turnDeliveriesRef = useRef(nextTurnDeliveries)
+  const turnDeliveries = sameTurnDeliveries(turnDeliveriesRef.current, nextTurnDeliveries)
+    ? turnDeliveriesRef.current
+    : nextTurnDeliveries
+  turnDeliveriesRef.current = turnDeliveries
+  /* eslint-enable react-hooks/refs */
 
   // One policy for Work Run / ToolGroupCard / ThinkingBody. `transcriptDetail`
   // is the production input; `workRunPresentation` is the test/embed override
@@ -2257,6 +2274,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     <TaskInfoProvider value={taskInfoMap}>
     <McpAppsProvider sessionId={sessionId}>
     <ResultConsumedCtx.Provider value={resultConsumedCtx}>
+    <TurnDeliveriesProvider value={turnDeliveries}>
     <MentionStatCtx.Provider value={mentionStat}>
     {/* data-following mirrors the follow gate for the test suite's
         FOLLOWING/AWAY assertions (see useTranscriptScroll's setFollowing) —
@@ -2399,6 +2417,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       </div>
     </div>
     </MentionStatCtx.Provider>
+    </TurnDeliveriesProvider>
     </ResultConsumedCtx.Provider>
     </McpAppsProvider>
     </TaskInfoProvider>
