@@ -11,6 +11,7 @@
 
 import { build } from 'esbuild'
 import { mkdirSync, existsSync } from 'node:fs'
+import { copyPluginsMarketplace } from '../scripts/copy-plugins.mjs'
 
 mkdirSync('dist/desktop', { recursive: true })
 
@@ -45,6 +46,13 @@ await build({
   format: 'cjs',
   outfile: 'dist/desktop/preload.cjs',
 })
+
+// The packaged app ships this filtered marketplace copy through electron-
+// builder (`files`), so the built-in marketplace seeds on first launch of the
+// installed desktop app — resolvePluginsDirFrom finds it one level above
+// dist/desktop/main.mjs. It is the same copy the npm package gets (build.mjs);
+// both hosts read one layout.
+copyPluginsMarketplace('dist/plugins')
 
 // main.ts resolves the client at dist/client (one level up from dist/desktop),
 // so the desktop bundle and the web bundle share one client build. Just warn

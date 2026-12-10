@@ -38,7 +38,10 @@ describe('built-in app plugin marketplace', () => {
 
   beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), 'builtin-'))
-    pluginsDir = join(stateDir, 'plugins')
+    // One level down: the negative test below walks UP from a sibling dir, and
+    // the candidate list includes the parent — a fixture directly at
+    // stateDir/plugins would be found from stateDir/empty.
+    pluginsDir = join(stateDir, 'mk', 'plugins')
     writeMarketplaceFixture(pluginsDir)
   })
 
@@ -47,7 +50,7 @@ describe('built-in app plugin marketplace', () => {
   })
 
   it('resolvePluginsDirFrom finds a dir containing the marketplace marker', () => {
-    const found = resolvePluginsDirFrom(stateDir)
+    const found = resolvePluginsDirFrom(join(stateDir, 'mk'))
     expect(found).toBe(pluginsDir)
   })
 

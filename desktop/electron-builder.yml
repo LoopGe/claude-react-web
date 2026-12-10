@@ -4,6 +4,7 @@
 #
 # Packaged layout:
 #   - dist/desktop/{main.mjs,preload.cjs}   the host (from desktop/build.mjs)
+#   - dist/plugins                          bundled App Plugin marketplace
 #   - dist/client                           the renderer
 #
 # The native provider talks to the Anthropic API directly — there is no CLI
@@ -20,6 +21,7 @@ directories:
 files:
   - dist/desktop/main.mjs
   - dist/desktop/preload.cjs
+  - dist/plugins/**
   - dist/client/**
   - package.json
 
@@ -41,12 +43,18 @@ extraMetadata:
 # treatment: its N-API prebuilds (prebuilds/<platform>/*.node) cannot be
 # dlopen'd out of asar, and its JS lib forks helper processes
 # (conpty_console_list_agent on win32, spawn-helper on unix) that must exist as
-# real files. The whole tree is unpacked.
+# real files. The whole tree is unpacked. dist/plugins needs the real
+# filesystem for a different reason: plugin service entries are loaded with a
+# dynamic import() of a cache-busted file: URL (app-plugins/runtime-v2/runner),
+# which Node's ESM loader resolves outside Electron's asar fs patch — and
+# built-in-marketplace installs dev-link into this very dir, so plugin code
+# executes from exactly here at runtime.
 asar: true
 asarUnpack:
   - node_modules/koffi/**
   - node_modules/@koromix/**
   - node_modules/node-pty/**
+  - dist/plugins/**
 
 # Skip @electron/rebuild's native source rebuild. Both native deps are N-API
 # with shipped prebuilds that load under Electron's Node unchanged (N-API is

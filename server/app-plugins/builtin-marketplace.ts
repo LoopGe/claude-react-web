@@ -36,9 +36,10 @@ export const BUNDLED_PLUGIN_IDS = new Set([
 const MARKETPLACE_FILE = 'app-plugins-marketplace.json'
 
 /** Locate the bundled plugins dir at runtime. Mirrors resolveClientDir in
- *  server/app.ts: walk a few candidates so both the bundled dist/cli.mjs
- *  (sibling dist/plugins/) and source `tsx server/cli.ts` (repo-root
- *  plugins/) work without config. */
+ *  server/app.ts: walk a few candidates so the bundled dist/cli.mjs (sibling
+ *  dist/plugins/), the bundled desktop host (dist/plugins one level above
+ *  dist/desktop/main.mjs) and source `tsx server/cli.ts` (repo-root plugins/)
+ *  all work without config. */
 export function resolveBundledPluginsDir(): string | null {
   return resolvePluginsDirFrom(dirname(fileURLToPath(import.meta.url)))
 }
@@ -47,6 +48,7 @@ export function resolveBundledPluginsDir(): string | null {
 export function resolvePluginsDirFrom(here: string): string | null {
   const candidates = [
     join(here, 'plugins'),            // bundled as dist/cli.mjs → dist/plugins
+    join(here, '..', 'plugins'),      // bundled as dist/desktop/main.mjs → dist/plugins
     join(here, '..', '..', 'plugins'), // tsx dev from server/app-plugins → <repo>/plugins
   ]
   for (const dir of candidates) {
