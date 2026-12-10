@@ -14,6 +14,7 @@ import { useT } from '../../i18n/useT'
 import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
 import { api, apiRequest } from '../../hooks/useApi'
 import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
+import { useSlidingLens } from '../../hooks/useSlidingLens'
 import { measureCappedContentHeight } from '../../utils/capped-height-measure'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import { PluginCenterInstalledPane } from './PluginCenterInstalledPane'
@@ -69,6 +70,13 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
     discover: null,
     toolServers: null,
   })
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const { lensRef: tabLensRef, ready: tabLensReady } = useSlidingLens(
+    tabsRef,
+    '.global-settings-tab.active',
+    2,
+    4,
+  )
 
   const heightAnimationKey = `${pane}|${selectedPluginId ?? ''}|${plugins.length}|${error ? 'error' : ''}`
   const measureBodyHeight = useCallback(() => {
@@ -296,7 +304,13 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
         </div>
       </div>
 
-      <div className="global-settings-tabs" role="tablist" aria-label={t('page.sectionsAria')}>
+      <div className="global-settings-tabs plugin-center-tabs" role="tablist" aria-label={t('page.sectionsAria')} ref={tabsRef}>
+        <span
+          className="plugin-center-lens"
+          ref={tabLensRef}
+          data-ready={tabLensReady ? 'true' : undefined}
+          aria-hidden="true"
+        />
         {PANE_ORDER.map((item) => (
           <button
             key={item}
