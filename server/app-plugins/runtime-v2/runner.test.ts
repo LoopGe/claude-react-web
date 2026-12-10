@@ -22,6 +22,7 @@ function baseCtx(
   return {
     pluginId,
     dataDir: '/tmp',
+    paths: { stateDir: '/tmp/state' },
     log: noopLog,
     ai: { request: deny },
     storage: { get: deny, set: deny, delete: deny },

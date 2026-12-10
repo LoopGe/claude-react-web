@@ -46,6 +46,8 @@ export const en = {
   'detail.remove': 'Remove',
   'detail.components': 'Components',
   'detail.componentsDesc': 'Commands, menus, panels and widgets declared by this plugin.',
+  'detail.settingsPages': 'Settings',
+  'detail.settingsPagesDesc': 'Live configuration surfaces rendered by this plugin.',
   'detail.noComponents': 'No components declared.',
   'detail.kind.command': 'command:',
   'detail.kind.menu': 'menu:',

@@ -34,12 +34,12 @@
 
 import { promises as fs } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { createLogger } from '../../log.js'
-import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
+import { createLogger } from '../../../server/log.js'
+import type { EnabledPluginEntry, MpStore } from './store.js'
 import { MAX_SKILL_BYTES, parseSkillFrontmatter } from '../../../shared/skills.js'
 import { validateSessionHooksConfig, type HookEvent, type HookMatcherConfig, type SessionHooksConfig } from '../../../shared/hooks.js'
 import { isPlainObject } from '../../../shared/type-guards.js'
-import { coerceStoredAgentDefinition, type StoredAgentDefinition } from '../../agent-definition-store.js'
+import { coerceStoredAgentDefinition, type StoredAgentDefinition } from '../../../server/agent-definition-store.js'
 import type { ContributionCommand, ContributionError } from '../../../shared/session-contributions/types.js'
 
 const log = createLogger('claude-plugin-contributions')

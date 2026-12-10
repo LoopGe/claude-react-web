@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createClaudeMarketplaceSources, claudeMarketplaceSourceId } from './source.js'
-import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
+import { createClaudeMarketplaceSource } from './source.js'
+import type { EnabledPluginEntry, MpStore } from './store.js'
 
 let root: string
 
@@ -44,24 +44,17 @@ function stub(entries: EnabledPluginEntry[]): MpStore {
 }
 
 describe('claude marketplace contribution sources', () => {
-  it('derives one opaque source id per plugin entry', () => {
-    expect(claudeMarketplaceSourceId('demo@mp')).toBe('claude-marketplace:mp/demo')
-    expect(claudeMarketplaceSourceId('demo@team/market')).toBe('claude-marketplace:team/market/demo')
-    expect(claudeMarketplaceSourceId('broken-key')).toBe('claude-marketplace:broken-key')
-  })
-
-  it('registers one source per enabled entry with all five kinds', () => {
-    const sources = createClaudeMarketplaceSources(stub([
-      { key: 'a@mp', name: 'a', dir: join(root, 'missing-a'), cloneDir: join(root, 'mp-clone') },
-      { key: 'b@mp', name: 'b', dir: join(root, 'missing-b'), cloneDir: join(root, 'mp-clone') },
-    ]))
-    expect(sources.map((s) => s.id)).toEqual(['claude-marketplace:mp/a', 'claude-marketplace:mp/b'])
-    expect(sources[0]!.kinds).toEqual(['skill', 'command', 'agent', 'hook', 'mcpServer'])
-    expect(sources[0]!.trust).toBe('third-party')
+  it('derives one attributed source id per plugin entry', () => {
+    const store = stub([])
+    const a = createClaudeMarketplaceSource(store, { key: 'a@mp', name: 'a', dir: '/a', cloneDir: '/m' }, 'test-plugin')
+    const b = createClaudeMarketplaceSource(store, { key: 'b@team/market', name: 'b', dir: '/b', cloneDir: '/m' }, 'test-plugin')
+    expect(a.id).toBe('test-plugin:marketplace:a@mp')
+    expect(b.id).toBe('test-plugin:marketplace:b@team/market')
+    expect(a.selectionKey).toBe('a@mp')
+    expect(b.selectionKey).toBe('b@team/market')
   })
 
   it('resolves namespace from the manifest, plus commands, hooks, MCP and contained errors', async () => {
-    // A missing plugin dir is a scan failure, not a throw from list().
     const entry = await makePlugin('demo', 'demo-manifest')
     await mkdir(join(entry.dir, 'commands'), { recursive: true })
     await writeFile(join(entry.dir, 'commands', 'about.md'), 'Tell me about $ARGUMENTS\n', 'utf8')
@@ -72,8 +65,8 @@ describe('claude marketplace contribution sources', () => {
       'utf8',
     )
 
-    const [src] = createClaudeMarketplaceSources(stub([entry]))
-    const payload = await src!.list(QUERY)
+    const src = createClaudeMarketplaceSource(stub([entry]), entry, 'test-plugin')
+    const payload = await src.list(QUERY)
 
     expect(payload.namespace).toBe('demo-manifest')
     expect(payload.commands?.map((c) => c.name)).toEqual(['about'])
@@ -86,15 +79,31 @@ describe('claude marketplace contribution sources', () => {
     })
   })
 
+  it('drops out of the payload when the session selection excludes the entry', async () => {
+    const entry = await makePlugin('demo', 'demo')
+    const src = createClaudeMarketplaceSource(stub([entry]), entry, 'test-plugin')
+    const payload = await src.list({ ...QUERY, selection: ['other@mp'] })
+    expect(payload.namespace).toBe('demo')
+    expect(payload.commands).toBeUndefined()
+    expect(payload.skills).toBeUndefined()
+  })
+
   it('reports a scan failure for an entry without a resolvable record', async () => {
     const entry = await makePlugin('gone', 'gone')
     await rm(entry.dir, { recursive: true, force: true })
-    const [src] = createClaudeMarketplaceSources(stub([entry]))
-    const payload = await src!.list(QUERY)
+    const src = createClaudeMarketplaceSource(stub([entry]), entry, 'test-plugin')
+    const payload = await src.list(QUERY)
     expect(payload.namespace).toBe('gone')
     expect(payload.errors).toContainEqual({
       kind: 'scan',
       detail: expect.stringContaining('realpath'),
     })
+  })
+
+  it('describes the catalog entry with MCP names', async () => {
+    const entry = await makePlugin('demo', 'demo')
+    const src = createClaudeMarketplaceSource(stub([entry]), entry, 'test-plugin')
+    const descriptor = await src.describe?.()
+    expect(descriptor).toMatchObject({ name: 'demo', selectionKey: 'demo@mp', mcpServers: ['srv'] })
   })
 })

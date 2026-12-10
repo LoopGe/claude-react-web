@@ -12,7 +12,6 @@ const BROWSER_CHILDREN: BrowserDataItem[] = ['input-history', 'drafts', 'appeara
 const SERVER_LABELS: Record<ServerResetItem, RuntimeKey> = {
   'app-settings': 'reset.item.appSettings',
   'mcp-configs': 'reset.item.mcpConfigs',
-  'marketplaces': 'reset.item.marketplaces',
   'snippets': 'reset.item.snippets',
   'ui-state': 'reset.item.uiState',
   'logs': 'reset.item.logs',

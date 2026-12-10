@@ -50,6 +50,7 @@ const log = createLogger('app-plugins')
 const DEFAULT_INSTALLED_BUNDLED = [
   { id: 'claude-adoption.claude-react-web', pluginName: 'claude-adoption' },
   { id: 'claude-memory.claude-react-web', pluginName: 'claude-memory' },
+  { id: 'claude-plugins.claude-react-web', pluginName: 'claude-plugins' },
 ] as const
 const DEFAULTS_MARKER = 'default-installed.json'
 /** A marker written before the marker tracked ids covered exactly these. */

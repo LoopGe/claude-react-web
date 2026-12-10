@@ -1,7 +1,7 @@
 import { promises as fs, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { createLogger } from '../../log.js'
-import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
+import { createLogger } from '../../../server/log.js'
+import type { EnabledPluginEntry, MpStore } from './store.js'
 import type { SkillRecord } from '../../../shared/skills.js'
 import { MAX_SKILL_BYTES, parseSkillFrontmatter } from '../../../shared/skills.js'
 

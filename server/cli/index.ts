@@ -2,7 +2,6 @@ import { CliContext, CliError, CliGroup } from './types.js'
 import { parseArgs } from './parser.js'
 import { fmtJson } from './render.js'
 import { mcpGroup } from './mcp.js'
-import { marketplaceGroup } from './marketplace.js'
 import { appPluginGroup } from './app-plugin.js'
 import { configGroup } from './config.js'
 import { sessionsGroup } from './sessions.js'
@@ -12,7 +11,6 @@ import { daemonGroup } from '../daemon/cli-group.js'
 
 export const GROUPS: CliGroup[] = [
   mcpGroup,
-  marketplaceGroup,
   appPluginGroup,
   configGroup,
   sessionsGroup,

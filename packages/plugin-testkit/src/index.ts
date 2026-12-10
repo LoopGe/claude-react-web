@@ -190,6 +190,7 @@ function asCleanup(value: unknown): PluginDisposable | null {
 export function createTestPluginContext(options: {
   pluginId?: string
   dataDir?: string
+  stateDir?: string
   tools?: PluginToolDefinition<any>[]
   config?: Record<string, unknown>
 } = {}): PluginCtx & {
@@ -203,6 +204,7 @@ export function createTestPluginContext(options: {
   const ctx = {
     pluginId: options.pluginId ?? 'test.plugin',
     dataDir: options.dataDir ?? '/tmp/test-plugin',
+    paths: { stateDir: options.stateDir ?? '/tmp/test-state' },
     log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
     signal: scope.signal,
     effect: (execute: () => PluginDisposable | void | Promise<PluginDisposable | void>, label?: string) =>

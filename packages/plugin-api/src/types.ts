@@ -201,6 +201,9 @@ export interface BaseCommandContext {
   invocationId: string
   commandId: string
   invokedAt: number
+  /** Client-supplied arguments for a plugin-owned global command. Only the
+   *  plugin's own client half sets this; host gestures never do. */
+  params?: unknown
 }
 
 export interface GlobalCommandContext extends BaseCommandContext {
@@ -373,10 +376,13 @@ export interface PluginContributionQuery {
  *  and composes the items with the other sources; keep `namespace` stable. */
 export interface PluginContributionPayload {
   namespace: string
-  skills?: Array<Record<string, unknown>>
+  /** Host-model records (`SkillRecord`); the host validates the container. */
+  skills?: unknown[]
   commands?: Array<{ name: string; description: string; argumentHint: string; body: string }>
-  agents?: Array<Record<string, unknown>>
-  hooks?: Record<string, unknown>
+  /** Host-model records (`StoredAgentDefinition`). */
+  agents?: unknown[]
+  /** Host-model `SessionHooksConfig`. */
+  hooks?: unknown
   mcpServers?: Record<string, unknown>
   errors?: Array<{ kind: string; detail: string }>
 }
@@ -400,6 +406,9 @@ export interface PluginContributionSource {
 export interface PluginCtx extends PluginEffectHost {
   readonly pluginId: string
   readonly dataDir: string
+  /** Host paths a bundled plugin may need for compatibility migration (e.g.
+   *  reading an existing store file). Read-only. */
+  readonly paths: { readonly stateDir: string }
   log: PluginLogger
   ai: { request(params: unknown): Promise<unknown> }
   storage: {

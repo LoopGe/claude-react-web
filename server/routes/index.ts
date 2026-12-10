@@ -7,7 +7,6 @@ import { Hono } from 'hono'
 import { SessionManager } from '../session-manager.js'
 import { HttpError, createErrorHandler } from '../errors.js'
 import { isJsonContentType } from '../request-guard.js'
-import type { MpStore } from '../mp-store.js'
 import type { McpConfigStore } from '../mcp-config.js'
 import type { UploadStore } from '../upload-store.js'
 import type { AgentDefinitionStore } from '../agent-definition-store.js'
@@ -26,7 +25,6 @@ import { buildRecapRouter } from './recap.js'
 import { buildConfigRouter } from './config-routes.js'
 import { buildDaemonRouter } from './daemon-routes.js'
 import { buildProfilesRouter } from './profiles.js'
-import { buildMpRouter } from './mp-marketplace.js'
 import { buildContributionSourceRouter } from './contribution-sources.js'
 import { buildWebImportRouter } from './web-import.js'
 import type { ContributionRegistry } from '../session-contributions/registry.js'
@@ -108,7 +106,6 @@ export async function safeJsonOptional<T>(req: JsonBodyReader, fallback: T): Pro
 export function buildApiRouter(
   sm: SessionManager,
   configDir?: string,
-  mpStore?: MpStore,
   uploadStore?: UploadStore,
   agentDefinitionStore?: AgentDefinitionStore,
   host: 'web' | 'desktop' = 'web',
@@ -133,7 +130,12 @@ export function buildApiRouter(
   // a cross-session reference reflects the state at delivery. A preparation
   // failure falls back to the raw body (see createScheduledSendPlan): a missing
   // context block must never turn a message into a terminal `failed` schedule.
-  const outgoing = createOutgoingMentions({ sm, agentDefinitionStore, mpStore, mentionHost })
+  const outgoing = createOutgoingMentions({
+    sm,
+    agentDefinitionStore,
+    contributionRegistry: typeof sm.getContributionRegistry === 'function' ? sm.getContributionRegistry() : undefined,
+    mentionHost,
+  })
   const scheduledSends = new ScheduledSendManager({
     send: createScheduledSendPlan({ sm, prepare: outgoing.prepare }),
     subscribeGlobal: () => sm.subscribeGlobal(),
@@ -159,7 +161,7 @@ export function buildApiRouter(
     app.route('/', buildDaemonRouter(configDir))
   }
   app.route('/', buildProfilesRouter(configDir, sm))
-  app.route('/', buildSessionRouter(sm, mpStore, agentDefinitionStore, configDir, mentionHost))
+  app.route('/', buildSessionRouter(sm, agentDefinitionStore, configDir, mentionHost))
   app.route('/', buildHooksRouter(sm))
   app.route('/', buildSkillsRouter(sm))
   app.route('/', buildDiagnosticsRouter(sm))
@@ -181,12 +183,6 @@ export function buildApiRouter(
   app.route('/', buildSearchRouter(sm))
   app.route('/', buildStructuredRouter(sm))
   app.route('/', buildOpenPathRouter())
-  // Homegrown git-repo marketplace lives under /mp/*. Only mounted when an
-  // MpStore was provided — other buildApp callers (tests, standalone
-  // tooling) skip it cleanly.
-  if (mpStore) {
-    app.route('/', buildMpRouter(sm, mpStore))
-  }
   if (contributionRegistry) {
     app.route('/', buildContributionSourceRouter(sm, contributionRegistry))
   }
@@ -200,8 +196,8 @@ export function buildApiRouter(
   // mcpConfigStore is the SAME instance SessionManager holds (bootstrap hands
   // one BuildApp, which hands it to both) — the import must not construct a
   // second store, or the two would write over each other's mcp-config.json.
-  if (host === 'desktop' && configDir && mpStore && mcpConfigStore) {
-    app.route('/', buildWebImportRouter({ configDir, mpStore, mcpStore: mcpConfigStore }))
+  if (host === 'desktop' && configDir && mcpConfigStore) {
+    app.route('/', buildWebImportRouter({ configDir, mcpStore: mcpConfigStore }))
   }
   app.route('/', buildGitWriteRouter(sm))
   // Update checker — exposes GET /update-info for the in-app upgrade

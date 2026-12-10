@@ -31,7 +31,6 @@ import type {
 import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../history-reader.js'
 import type { SessionMeta } from '../persistence.js'
 import type { ResumableSession } from '../session-types.js'
-import type { MpStore } from '../mp-store.js'
 import type { AgentDefinitionStore } from '../agent-definition-store.js'
 
 // ── Injectable disk-presence mocks (the SDK standalone functions the real
@@ -303,7 +302,6 @@ const CAPABILITIES: ProviderCapabilities = {
 }
 
 export interface FakeTestProviderOptions {
-  mpStore?: MpStore
   agentStore?: AgentDefinitionStore
 }
 
@@ -314,7 +312,7 @@ export class FakeTestProvider implements AgentProvider {
     listSubagents: (ref: ProviderSessionRef): Promise<string[]> => fakeSdkMocks.listSubagents(ref.id, { dir: ref.cwd }),
     readTranscript: (ref: ProviderSessionRef, agentId: string): Promise<unknown[]> => readSubagentTranscript(ref.id, agentId),
   }
-  constructor(private readonly opts: FakeTestProviderOptions = {}) {}
+  constructor(_opts: FakeTestProviderOptions = {}) {}
 
   createSession(opts: CreateSessionOptions): ProviderSessionHandle {
     // Record the spawn options the manager passed (passthrough) plus the
@@ -334,14 +332,6 @@ export class FakeTestProvider implements AgentProvider {
     options.permissionMode = requestedMode && isSdkForwardedMode(requestedMode as never) ? requestedMode : 'default'
     if (!opts.resume || opts.forkSession) options.sessionId = opts.id
     if (opts.includePartialMessages === undefined) options.includePartialMessages = true
-    if (this.opts.mpStore) {
-      const enabledPaths = opts.enabledPlugins !== undefined
-        ? this.opts.mpStore.getEnabledPluginAbsolutePathsFor(opts.enabledPlugins)
-        : this.opts.mpStore.getEnabledPluginAbsolutePaths()
-      if (enabledPaths.length > 0) {
-        options.plugins = enabledPaths.map((path) => ({ type: 'local' as const, path }))
-      }
-    }
     const input = createPushable<AgentUserMessage>(
       'input-' + opts.id.slice(0, 8),
       64,

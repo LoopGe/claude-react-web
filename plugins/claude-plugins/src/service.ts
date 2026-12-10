@@ -1,0 +1,174 @@
+// Claude plugin compatibility — runtime v2 service half.
+//
+// Owns the git-repo marketplace store (the legacy `<stateDir>/marketplaces.json`
+// and its clone caches), registers one session-contribution source per globally
+// enabled plugin, exposes the marketplace management surface to the plugin's
+// client half, and hosts the agent-facing `marketplace-tools` MCP server.
+
+import type { PluginCtx } from '../../../packages/plugin-api/src/types.js'
+import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
+import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
+import { MpStore } from './store.js'
+import { createClaudeMarketplaceSource } from './source.js'
+import {
+  addMarketplaceByUrl,
+  checkMarketplaceUpdates,
+  listMarketplacePlugins,
+  listMarketplaces,
+  refreshMarketplace,
+  removeMarketplace,
+  setMarketplacePluginEnabled,
+  toMpListItem,
+} from './ops.js'
+import { buildMarketplaceTools, MARKETPLACE_TOOLS_SERVER_NAME } from './tools.js'
+
+let ctx: PluginCtx
+let store: MpStore
+const sourceLeases = new Map<string, { dispose(): void }>()
+
+type Params = Record<string, unknown>
+
+function paramsOf(context: PluginCommandContext): Params {
+  const value = (context as { params?: unknown }).params
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Params)
+    : {}
+}
+
+function dataResult(context: PluginCommandContext, data: unknown, level: 'info' | 'success' | 'error' = 'info'): PluginCommandResult {
+  return {
+    type: 'notification',
+    invocationId: context.invocationId,
+    level,
+    content: { kind: 'text', text: JSON.stringify(data) },
+  }
+}
+
+function errorResult(context: PluginCommandContext, err: unknown): PluginCommandResult {
+  return dataResult(context, { error: err instanceof Error ? err.message : String(err) }, 'error')
+}
+
+function command(
+  fn: (params: Params, context: PluginCommandContext) => Promise<unknown>,
+) {
+  return async (context: PluginCommandContext): Promise<PluginCommandResult> => {
+    try {
+      return dataResult(context, await fn(paramsOf(context), context))
+    } catch (err) {
+      return errorResult(context, err)
+    }
+  }
+}
+
+function requireString(params: Params, key: string): string {
+  const value = params[key]
+  if (typeof value !== 'string' || value.trim() === '') throw new Error(`${key} is required`)
+  return value.trim()
+}
+
+/** Keep the contribution registry in lockstep with the store's globally
+ *  enabled set: one source per enabled plugin, disposed when the entry goes
+ *  away. The registry fans the change out to live sessions. */
+function syncSources(): void {
+  const enabled = new Map(store.getEnabledPluginEntries().map((entry) => [entry.key, entry]))
+  for (const [key, lease] of Array.from(sourceLeases)) {
+    if (enabled.has(key)) continue
+    lease.dispose()
+    sourceLeases.delete(key)
+  }
+  for (const entry of enabled.values()) {
+    if (sourceLeases.has(entry.key)) continue
+    sourceLeases.set(entry.key, ctx.contributions.register(
+      'marketplace',
+      createClaudeMarketplaceSource(store, entry, ctx.pluginId),
+    ))
+  }
+  ctx.contributions.refresh()
+}
+
+function disposeSources(): void {
+  for (const lease of sourceLeases.values()) lease.dispose()
+  sourceLeases.clear()
+}
+
+async function loadStore(): Promise<void> {
+  store = new MpStore({ stateDir: ctx.paths.stateDir })
+  await store.load()
+}
+
+export default {
+  async activate(context: PluginCtx): Promise<void> {
+    ctx = context
+    await loadStore()
+    syncSources()
+    ctx.tools.register(MARKETPLACE_TOOLS_SERVER_NAME, {
+      tools: buildMarketplaceTools({
+        list: () => listMarketplaces(store),
+        plugins: (id) => listMarketplacePlugins(store, id),
+        add: async (url, ref) => {
+          const { entry, warnings } = await addMarketplaceByUrl(store, { url, ...(ref !== undefined ? { ref } : {}) })
+          syncSources()
+          return { id: entry.id, displayName: entry.displayName, plugins: listMarketplacePlugins(store, entry.id), warnings }
+        },
+        checkUpdates: () => checkMarketplaceUpdates(store),
+        setPluginEnabled: async (id, plugin, enabled) => {
+          const item = await setMarketplacePluginEnabled(store, id, plugin, enabled)
+          syncSources()
+          return item
+        },
+        remove: async (id) => {
+          await removeMarketplace(store, id)
+          syncSources()
+        },
+      }, { z: ctx.tools.z, defineTool: ctx.tools.defineTool }),
+    })
+
+    ctx.commands.register('list', command(async () => ({ marketplaces: listMarketplaces(store) })))
+    ctx.commands.register('plugins', command(async (params) => ({
+      plugins: listMarketplacePlugins(store, requireString(params, 'id')),
+    })))
+    ctx.commands.register('check-updates', command(async () => ({
+      updates: await checkMarketplaceUpdates(store),
+    })))
+    ctx.commands.register('add', command(async (params) => {
+      const { entry, warnings } = await addMarketplaceByUrl(store, {
+        url: requireString(params, 'url'),
+        ...(typeof params.ref === 'string' && params.ref.trim() !== '' ? { ref: params.ref.trim() } : {}),
+      })
+      syncSources()
+      return { entry: toMpListItem(entry, store), warnings }
+    }))
+    ctx.commands.register('refresh', command(async (params) => {
+      const result = await refreshMarketplace(store, requireString(params, 'id'))
+      syncSources()
+      return { entry: toMpListItem(result.entry, store), updated: result.updated, warnings: result.warnings }
+    }))
+    ctx.commands.register('remove', command(async (params) => {
+      if (params.confirm !== true) throw new Error('confirm: true required for destructive remove')
+      await removeMarketplace(store, requireString(params, 'id'))
+      syncSources()
+      return { ok: true }
+    }))
+    ctx.commands.register('toggle', command(async (params) => {
+      if (typeof params.enabled !== 'boolean') throw new Error('enabled boolean required')
+      const item = await setMarketplacePluginEnabled(
+        store,
+        requireString(params, 'id'),
+        requireString(params, 'plugin'),
+        params.enabled,
+      )
+      syncSources()
+      return { plugin: item }
+    }))
+    ctx.commands.register('reset', command(async () => {
+      disposeSources()
+      await store.clearAll()
+      syncSources()
+      return { ok: true }
+    }))
+  },
+
+  deactivate(): void {
+    disposeSources()
+  },
+}

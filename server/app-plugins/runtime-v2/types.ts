@@ -68,6 +68,8 @@ export interface PluginCtx extends PluginEffectHost {
   readonly pluginId: string
   /** Per-plugin data directory (same location v1 used). */
   readonly dataDir: string
+  /** Read-only host paths for bundled compatibility migrations. */
+  readonly paths: { readonly stateDir: string }
   log: PluginLogger
   ai: { request(params: PluginAiRequest): Promise<unknown> }
   storage: {

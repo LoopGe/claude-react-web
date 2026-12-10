@@ -57,9 +57,6 @@ const McpInstaller = lazy(() =>
 const ResetConfigDialog = lazy(() =>
   import('./ResetConfigDialog').then((m) => ({ default: m.ResetConfigDialog })),
 )
-const MarketplaceTab = lazy(() =>
-  import('./MarketplaceTab').then((m) => ({ default: m.MarketplaceTab })),
-)
 const McpExportDialog = lazy(() =>
   import('./McpExportDialog').then((m) => ({ default: m.McpExportDialog })),
 )
@@ -72,7 +69,7 @@ const ShareTab = lazy(() =>
   import('./ShareTab').then((m) => ({ default: m.ShareTab })),
 )
 
-type Tab = 'profiles' | 'server' | 'appearance' | 'skills' | 'agents' | 'mcp' | 'marketplace' | 'share' | 'logs' | 'about' | 'performance'
+type Tab = 'profiles' | 'server' | 'appearance' | 'skills' | 'agents' | 'mcp' | 'share' | 'logs' | 'about' | 'performance'
 
 type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace'
 
@@ -331,7 +328,6 @@ export function GlobalSettingsModal({
         { key: 'skills', label: t('tab.skills') },
         { key: 'agents', label: t('tab.agents') },
         { key: 'mcp', label: t('tab.mcpServers') },
-        { key: 'marketplace', label: t('tab.marketplace') },
       ],
     },
     {
@@ -464,11 +460,6 @@ export function GlobalSettingsModal({
                   onImport={() => mcpImportInputRef.current?.click()}
                   onExport={() => setShowMcpExport(true)}
                 />
-              )}
-              {tab === 'marketplace' && (
-                <Suspense fallback={<Skeleton className="lazy-tab-loading" />}>
-                  <MarketplaceTab />
-                </Suspense>
               )}
               {tab === 'share' && (
                 <Suspense fallback={<Skeleton className="lazy-tab-loading" />}>

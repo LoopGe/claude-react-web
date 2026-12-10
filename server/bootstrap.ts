@@ -19,7 +19,6 @@ import { SessionManager } from './session-manager.js'
 import { SnippetStore } from './snippet-store.js'
 import { UiStateStore } from './ui-state-store.js'
 import { UploadStore } from './upload-store.js'
-import { MpStore } from './mp-store.js'
 import { ContributionRegistry } from './session-contributions/registry.js'
 import { AppPluginStore } from './app-plugins/app-plugin-store.js'
 import { AppPluginMarketplaceStore } from './app-plugins/marketplace-store.js'
@@ -70,7 +69,6 @@ export interface ServerContext {
   stores: {
     session: SessionStore
     mcp: McpConfigStore
-    mp: MpStore
     snippet: SnippetStore
     uiState: UiStateStore
     agentDefinition: AgentDefinitionStore
@@ -101,10 +99,6 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   const mcpServers = await mcpStore.load()
   if (mcpServers.length) log.info(`loaded ${mcpServers.length} MCP server(s) from ${stateDir}`)
 
-  const mpStore = new MpStore({ stateDir })
-  const mpEntries = await mpStore.load()
-  if (mpEntries.length) log.info(`loaded ${mpEntries.length} marketplace(s) from ${stateDir}`)
-
   const snippetStore = new SnippetStore({ stateDir })
   const snippets = await snippetStore.load()
   if (snippets.length) log.info(`loaded ${snippets.length} composer snippet(s) from ${stateDir}`)
@@ -132,7 +126,6 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     store,
     providers: opts.providers,
     mcpConfigStore: mcpStore,
-    mpStore,
     contributionRegistry: sessionContributions,
     agentStore: agentDefinitionStore,
     autoResume: true,
@@ -147,7 +140,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   // afterwards — new or resumed — injects them. They register into the same
   // generic ToolServerRegistry plugin tool servers use, under the synthetic
   // host identity.
-  registerConfigToolServers({ registry: toolServerRegistry, sm: sessionManager, mcpStore, mpStore, stateDir })
+  registerConfigToolServers({ registry: toolServerRegistry, sm: sessionManager, mcpStore, stateDir })
 
   // The runtime signal alone (not the --dev/--no-dev tool override) decides
   // whether the Vite dev origins are trusted: `npm run dev` always proxies
@@ -217,7 +210,6 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     uploadStore,
     uiStateStore,
     agentDefinitionStore,
-    mpStore,
     contributionRegistry: sessionContributions,
     appPluginManager: appPluginsEnabled ? appPluginManager : undefined,
     appPluginMarketplaceStore: appPluginsEnabled ? appPluginMarketplaceStore : undefined,
@@ -231,7 +223,6 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   const stores = {
     session: store,
     mcp: mcpStore,
-    mp: mpStore,
     snippet: snippetStore,
     uiState: uiStateStore,
     agentDefinition: agentDefinitionStore,
@@ -248,7 +239,6 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
       const results = await Promise.allSettled([
         store.flush(),
         mcpStore.flush(),
-        mpStore.flush(),
         snippetStore.flush(),
         uiStateStore.flush(),
         agentDefinitionStore.flush(),

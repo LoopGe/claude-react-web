@@ -31,7 +31,6 @@ function makeApp(store = makeStore()) {
   }
   const app = buildSessionRouter(
     sm as unknown as SessionManager,
-    undefined,
     store as unknown as AgentDefinitionStore,
   )
   return { app, sm, store }

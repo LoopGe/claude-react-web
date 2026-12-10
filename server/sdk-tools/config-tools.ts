@@ -1,11 +1,11 @@
-// Production registration of the three first-party config tool servers
-// (`skills-tools`, `mcp-tools`, `marketplace-tools`).
+// Production registration of the first-party config tool servers
+// (`skills-tools`, `mcp-tools`). The Claude marketplace tool server now lives
+// in the `claude-plugins` App Plugin, which owns the marketplace store.
 //
 // The servers themselves own only their tool surfaces; this module builds the
 // hosts they call into — the live SessionManager (session-scoped MCP attach and
-// skill reload) and the two global disk stores (MCP config, plugin
-// marketplaces) — using the same mcp-ops / mp-ops operations the HTTP routes
-// use, so the agent and the UI cannot drift apart.
+// skill reload) and the MCP config store — using the same mcp-ops operations
+// the HTTP routes use, so the agent and the UI cannot drift apart.
 //
 // Host methods read `deps.*` at call time rather than capturing the underlying
 // function or store at construction, so a host stays valid when a dependency
@@ -17,7 +17,6 @@
 
 import type { SessionManager } from '../session-manager.js'
 import type { McpConfigStore } from '../mcp-config.js'
-import type { MpStore } from '../mp-store.js'
 import type { ToolServerRegistry } from '../tool-servers/registry.js'
 import { registerHostBuiltinToolServer } from '../tool-servers/builtin-servers.js'
 import { maskSecrets, testMcpConnection } from '../mcp-config.js'
@@ -27,25 +26,15 @@ import {
   setMcpServerEnabled,
   updateMcpServer,
 } from '../mcp-ops.js'
-import {
-  addMarketplaceByUrl,
-  checkMarketplaceUpdates,
-  listMarketplacePlugins,
-  listMarketplaces,
-  removeMarketplace,
-  setMarketplacePluginEnabled,
-} from '../mp-ops.js'
 import { HttpError } from '../errors.js'
 import { createSkillsTools, type SkillsToolsHost } from './skills-tools.js'
 import { createMcpTools, type McpToolsHost } from './mcp-tools.js'
-import { createMarketplaceTools, type MarketplaceToolsHost } from './marketplace-tools.js'
 
 export interface ConfigToolsDeps {
   /** The process-wide generic registry (or a fresh one in tests). */
   registry: ToolServerRegistry
   sm: SessionManager
   mcpStore: McpConfigStore
-  mpStore: MpStore
   /** State dir for the host identity's plugin data dir / secrets root. */
   stateDir: string
 }
@@ -74,28 +63,9 @@ export function registerConfigToolServers(deps: ConfigToolsDeps): void {
     },
   }
 
-  const marketplaceHost: MarketplaceToolsHost = {
-    list: () => listMarketplaces(deps.mpStore),
-    plugins: (id) => listMarketplacePlugins(deps.mpStore, id),
-    add: async (url, ref) => {
-      const { entry, warnings } = await addMarketplaceByUrl(deps.mpStore, { url, ref })
-      return {
-        id: entry.id,
-        displayName: entry.displayName,
-        plugins: listMarketplacePlugins(deps.mpStore, entry.id),
-        warnings,
-      }
-    },
-    checkUpdates: () => checkMarketplaceUpdates(deps.mpStore),
-    setPluginEnabled: (id, plugin, enabled) =>
-      setMarketplacePluginEnabled(deps.mpStore, deps.sm, id, plugin, enabled),
-    remove: (id) => removeMarketplace(deps.mpStore, deps.sm, id),
-  }
-
   for (const server of [
     createSkillsTools(skillsHost),
     createMcpTools(mcpHost),
-    createMarketplaceTools(marketplaceHost),
   ]) {
     registerHostBuiltinToolServer(deps, server)
   }

@@ -19,8 +19,6 @@
 import { config } from './config.js'
 import { createLogger } from './log.js'
 import { listSkills } from './skills.js'
-import { listClaudePluginSkills } from './session-contributions/claude/skills.js'
-import { mcpServerNames } from './plugin-descriptors.js'
 import { withMentionContext } from './session-reference.js'
 import { deriveMentionBudget, clipOneLine, type ContextGroup } from './mention-context.js'
 import type { SkillMentionBatch } from './agent-message.js'
@@ -39,7 +37,7 @@ import { maskInertRegions } from '../shared/quote-run.js'
 import type { ScheduledSendBody, ScheduledSendContentBlock } from '../shared/scheduled-send.js'
 import type { SessionTranscriptSource } from './session-reference.js'
 import type { AgentDefinitionStore } from './agent-definition-store.js'
-import type { MpStore } from './mp-store.js'
+import type { ContributionRegistry } from './session-contributions/registry.js'
 import type { SessionManager } from './session-manager.js'
 
 const log = createLogger('mentions')
@@ -78,12 +76,12 @@ export function resetOutgoingMentionCaches(): void {
  *  report the cached context snapshot (for the envelope budget) plus a
  *  workspace (for the skill scan). `SessionManager` satisfies it. */
 export type OutgoingSessionSource = SessionTranscriptSource
-  & Pick<SessionManager, 'get' | 'getCachedContextUsage'>
+  & Pick<SessionManager, 'get' | 'getCachedContextUsage' | 'listContributionSkills'>
 
 export interface OutgoingMentionOptions {
   sm: OutgoingSessionSource
   agentDefinitionStore?: AgentDefinitionStore | undefined
-  mpStore?: MpStore | undefined
+  contributionRegistry?: ContributionRegistry | undefined
   /** Plugin-contributed sources (phase 5.3); absent on hosts without plugins. */
   mentionHost?: PluginMentionHost | undefined
 }
@@ -153,7 +151,7 @@ function skillMentionsOf(applied: readonly ActionMention[], maxBytes: number): S
 }
 
 export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMentions {
-  const { sm, agentDefinitionStore, mpStore, mentionHost } = opts
+  const { sm, agentDefinitionStore, contributionRegistry, mentionHost } = opts
 
   /** The workspace a mention resolves against: the session cwd, or undefined
    *  for a session that is gone (file refs then degrade to `unavailable`). */
@@ -252,15 +250,13 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
       return { names: hit.names, descriptions: hit.descriptions }
     }
     try {
-      // Plugin skills are contributed as records (`plugin:skill`, so a name
-      // collision with a writable skill is impossible) and listSkills merges
-      // them into the native catalog. The session's `enabledPlugins` subset
-      // narrows the plugin part of the catalog, so the picker cannot offer a
-      // skill this chat never loaded; a provider without plugin-skill discovery
-      // gets the bare four-root catalog instead.
-      const contributed = mpStore === undefined || !pluginSkills
-        ? []
-        : await listClaudePluginSkills(mpStore, enabledPlugins)
+      // Plugin skills are contributed as records (`plugin:skill`) and merged
+      // into the native catalog. The manager resolves the session's opaque
+      // selection against the shared contribution registry, so the picker
+      // cannot offer a skill this chat never loaded.
+      const contributed = pluginSkills && typeof sm.listContributionSkills === 'function'
+        ? await sm.listContributionSkills(targetId)
+        : []
       const listed = await listSkills(cwd, contributed)
       const valid = listed.skills.filter((record) => record.valid)
       const names = valid.map((record) => record.name)
@@ -277,55 +273,35 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
     }
   }
 
-  /** What the `@` menu knows about the plugins it offers: a one-line
-   *  description (phase 7.8) and the MCP server names the plugin declares in its
-   *  `.mcp.json` (phase 7.9). Menu-only: the send path never reads either.
-   *  Best-effort — a stub store without `enabledPluginEntries`, a failing read,
-   *  a missing dir or a malformed manifest all degrade to "nothing to say", and
-   *  the picker falls back to its kind label. Names only for MCP: the command
-   *  line stays host-side. */
+  /** What the `@` menu knows about the plugin sources it offers: a one-line
+   *  description and the MCP server names from the neutral source descriptor.
+   *  Menu-only: the send path never reads either. Best-effort — a failing
+   *  registry degrades to "nothing to say". */
   async function pluginMenuInfoFor(
     names: readonly string[],
     subset: readonly string[] | undefined,
   ): Promise<{ descriptions: Record<string, string>; mcpServers: Record<string, string[]> }> {
     const empty = { descriptions: {}, mcpServers: {} }
-    if (mpStore === undefined || names.length === 0) return empty
-    // Stub stores in tests and older hosts expose only the dir-returning read.
-    if (typeof mpStore.enabledPluginEntries !== 'function') return empty
+    if (contributionRegistry === undefined || names.length === 0) return empty
     const wanted = new Set(names)
-    const offerings = new Map<string, { key: string; description?: string | undefined }>()
+    let descriptors
     try {
-      for (const entry of mpStore.enabledPluginEntries()) {
-        if (!wanted.has(entry.name) || offerings.has(entry.name)) continue
-        if (subset !== undefined && !subset.includes(entry.key)) continue
-        offerings.set(entry.name, entry)
-      }
+      descriptors = await contributionRegistry.descriptors()
     } catch (err) {
       log.warn(`plugin menu info unavailable: ${String(err)}`)
       return empty
     }
     const descriptions: Record<string, string> = {}
-    for (const [name, entry] of offerings) {
-      const text = clipOneLine(entry.description ?? '', MENU_SUMMARY_MAX_CHARS)
-      if (text !== '') descriptions[name] = text
-    }
-    const dirs = new Map<string, string>()
-    try {
-      for (const entry of mpStore.getEnabledPluginEntries([...offerings.values()].map((entry) => entry.key))) {
-        dirs.set(entry.key, entry.dir)
-      }
-    } catch (err) {
-      log.warn(`plugin directories unavailable, omitting mcp names: ${String(err)}`)
-    }
     const mcpServers: Record<string, string[]> = {}
-    await Promise.all(
-      [...offerings].map(async ([name, entry]) => {
-        const dir = dirs.get(entry.key)
-        if (dir === undefined) return
-        const servers = await mcpServerNames(dir)
-        if (servers.length > 0) mcpServers[name] = servers
-      }),
-    )
+    for (const descriptor of descriptors) {
+      if (!wanted.has(descriptor.name) || descriptions[descriptor.name] !== undefined) continue
+      if (subset !== undefined && (descriptor.selectionKey === undefined || !subset.includes(descriptor.selectionKey))) continue
+      const text = clipOneLine(descriptor.description ?? '', MENU_SUMMARY_MAX_CHARS)
+      if (text !== '') descriptions[descriptor.name] = text
+      if (descriptor.mcpServers !== undefined && descriptor.mcpServers.length > 0) {
+        mcpServers[descriptor.name] = descriptor.mcpServers
+      }
+    }
     return { descriptions, mcpServers }
   }
 
@@ -339,11 +315,15 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
       ? []
       : Object.keys(agentDefinitionStore.getEnabledDefinitions())
     // A provider that reports no plugin agent-extensions gets no `@plugin:`
-    // group at all (both providers report true today); a session with a subset
-    // only sees its own plugins.
-    const plugins = mpStore === undefined || !capability.plugins
+    // group at all; a session with a subset only sees its own sources.
+    const pluginDescriptors = contributionRegistry === undefined || !capability.plugins
       ? []
-      : [...new Set(mpStore.getEnabledPluginEntries(capability.enabledPlugins).map((entry) => entry.name))]
+      : await contributionRegistry.descriptors()
+    const plugins = [...new Set(pluginDescriptors
+      .filter((descriptor) =>
+        capability.enabledPlugins === undefined ||
+        (descriptor.selectionKey !== undefined && capability.enabledPlugins.includes(descriptor.selectionKey)))
+      .map((descriptor) => descriptor.name))]
     // Menu-only (phase 7.8/7.9): the send path must not pay for — or log about —
     // reads it never renders.
     const menu = options.descriptions === true && plugins.length > 0
@@ -378,11 +358,11 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
    *  store that cannot answer) contributes nothing and the directive still
    *  ships. */
   async function descriptorGroupFor(sessionId: string, names: readonly string[]): Promise<ContextGroup | null> {
-    if (mpStore === undefined) return null
+    if (contributionRegistry === undefined) return null
     const capability = capabilityOf(sessionId)
     if (!capability.plugins) return null
     return buildPluginDescriptorGroup(names, {
-      source: mpStore,
+      descriptors: await contributionRegistry.descriptors(),
       ...(capability.enabledPlugins === undefined ? {} : { enabledPlugins: capability.enabledPlugins }),
     })
   }

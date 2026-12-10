@@ -1,5 +1,5 @@
-import type { MpStore } from '../mp-store.js'
 import type { AgentDefinitionStore } from '../agent-definition-store.js'
+import type { ContributionRegistry } from '../session-contributions/registry.js'
 import { createMcpOAuthProvider, type McpConfigStore } from '../mcp-config.js'
 import type { TaskOutputStore } from '../task-output-store.js'
 import type { UploadStore } from '../upload-store.js'
@@ -9,7 +9,7 @@ import { createNativeHostPorts } from './native-host-adapters.js'
 import { ProviderRegistry } from './registry.js'
 
 export interface DefaultProvidersOptions {
-  mpStore?: MpStore
+  contributionRegistry?: ContributionRegistry
   agentStore?: AgentDefinitionStore
   mcpStore?: McpConfigStore
   /** App state directory. The native provider keeps its session logs under
@@ -59,7 +59,7 @@ export function createDefaultProviders(opts: DefaultProvidersOptions = {}): Prov
       stateDir: opts.stateDir,
       uploadStore: opts.uploadStore,
       authFor,
-      mpStore: opts.mpStore,
+      contributionRegistry: opts.contributionRegistry,
       auxUsage: opts.auxUsage,
     }),
   }))

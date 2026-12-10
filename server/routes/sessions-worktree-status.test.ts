@@ -22,7 +22,7 @@ function makeApp(stateDir: string, info: Partial<SessionInfo> & { id: string }) 
       return info
     }),
   }
-  return { app: buildSessionRouter(sm as unknown as SessionManager, undefined, undefined, stateDir), sm }
+  return { app: buildSessionRouter(sm as unknown as SessionManager, undefined, stateDir), sm }
 }
 
 async function get(app: { request: (path: string) => Response | Promise<Response> }, id: string) {

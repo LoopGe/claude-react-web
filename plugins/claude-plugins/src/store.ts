@@ -20,9 +20,9 @@ import { rm } from 'node:fs/promises'
 import { resolve as resolvePath, join } from 'node:path'
 
 import { createHash } from 'node:crypto'
-import { JsonFileStore, DEFAULT_DIR_NAME } from './json-file-store.js'
-import type { JsonFileStoreOptions } from './json-file-store.js'
-import { createLogger } from './log.js'
+import { JsonFileStore, DEFAULT_DIR_NAME } from '../../../server/json-file-store.js'
+import type { JsonFileStoreOptions } from '../../../server/json-file-store.js'
+import { createLogger } from '../../../server/log.js'
 import {
   MANIFEST_REL_PATH,
   PLUGIN_MANIFEST_REL_PATH,
@@ -31,7 +31,7 @@ import {
   type MarketplaceManifest,
   type ParsedPlugin,
   type ParsedPluginSource,
-} from './marketplace-parser.js'
+} from './parser.js'
 
 const log = createLogger('mp-store')
 
@@ -71,6 +71,8 @@ export interface EnabledPluginEntry {
   key: string
   /** Catalog plugin name from the marketplace manifest. */
   name: string
+  description?: string
+  version?: string
   /** Absolute on-disk plugin directory (resolved + existence-guarded). */
   dir: string
   /** Physical-location discriminator; undefined means in-repo (back-compat). */
@@ -490,6 +492,8 @@ export class MpStore extends JsonFileStore<MpEntry> {
       out.push({
         key,
         name: plugin.name,
+        ...(plugin.description !== undefined ? { description: plugin.description } : {}),
+        ...(plugin.version !== undefined ? { version: plugin.version } : {}),
         dir,
         source: plugin.source,
         // resolveEnabledPlugin found the plugin in this marketplace's manifest,

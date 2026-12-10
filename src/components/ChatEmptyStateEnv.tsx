@@ -50,7 +50,6 @@ import { useT } from '../i18n/useT'
 interface EnabledPluginEntry {
   key: string
   name: string
-  marketplace: string
 }
 
 type BuiltInToolStatus = Pick<FirstPartyToolStatus, 'name' | 'description' | 'injected' | 'error'>
@@ -130,8 +129,12 @@ export function ChatEmptyStateEnv({ mcpServerNames, enabledPlugins, sessionId, r
     if (!lookupMatters) return
     const ac = new AbortController()
     api
-      .get<{ plugins: EnabledPluginEntry[] }>('/mp/enabled-plugins', { signal: ac.signal })
-      .then((r) => setGlobalPlugins(r.plugins))
+      .get<{ sources: Array<{ selectionKey?: string; name: string }> }>('/contribution-sources', { signal: ac.signal })
+      .then((r) => setGlobalPlugins(
+        r.sources
+          .filter((source): source is { selectionKey: string; name: string } => typeof source.selectionKey === 'string')
+          .map((source) => ({ key: source.selectionKey, name: source.name })),
+      ))
       // No enrichment is not an error state: undefined defers to hidden,
       // explicit subsets keep their raw keys.
       .catch(() => {})

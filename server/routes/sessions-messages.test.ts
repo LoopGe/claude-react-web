@@ -1,11 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { buildSessionRouter } from './sessions.js'
 import type { SessionManager } from '../session-manager.js'
 import type { AgentDefinitionStore } from '../agent-definition-store.js'
-import type { MpStore } from '../mp-store.js'
+import { ContributionRegistry } from '../session-contributions/registry.js'
 import { __setConfigForTest } from '../config.js'
 import { createErrorHandler, HttpError } from '../errors.js'
 import { REBUILD_REQUIRED } from '../../shared/ws-protocol.js'
@@ -350,6 +347,27 @@ describe('POST /sessions/:id/messages — cross-session references', () => {
 
 /** Enabled agents 1..N, one enabled plugin, the PDF skill (mocked above).
  *  `mentionHost` is the optional phase 5.3 plugin mention surface. */
+
+function pluginRegistry(plugins: Array<{ name: string; description?: string; mcpServers?: string[] }>) {
+  const registry = new ContributionRegistry()
+  for (const p of plugins) {
+    registry.register({
+      id: 'test:plugin:' + p.name,
+      trust: 'third-party',
+      priority: 1000,
+      kinds: ['command'],
+      selectionKey: p.name + '@market',
+      list: async () => ({ namespace: p.name }),
+      describe: () => ({
+        name: p.name,
+        ...(p.description !== undefined ? { description: p.description } : {}),
+        ...(p.mcpServers !== undefined ? { mcpServers: p.mcpServers } : {}),
+      }),
+    })
+  }
+  return registry
+}
+
 function makeActionApp(agents = ['reviewer', 'a1', 'a2', 'a3'], mentionHost?: PluginMentionHost) {
   const sm = {
     // The optional trailing params mirror the real signatures (idempotency key,
@@ -362,13 +380,14 @@ function makeActionApp(agents = ['reviewer', 'a1', 'a2', 'a3'], mentionHost?: Pl
     getEnabledDefinitions: () =>
       Object.fromEntries(agents.map((name) => [name, { name, enabled: true }])),
   } as unknown as AgentDefinitionStore
-  const mpStore = {
-    getEnabledPluginEntries: () => [
-      { key: 'quota-monitor@market', name: 'quota-monitor', dir: 'D:\\p', cloneDir: 'D:\\m' },
-    ],
-  } as unknown as MpStore
+  const registry = pluginRegistry([{ name: 'quota-monitor' }])
   return {
-    app: buildSessionRouter(sm as unknown as SessionManager, mpStore, agentStore, undefined, mentionHost),
+    app: buildSessionRouter(
+      { ...sm, getContributionRegistry: () => registry } as unknown as SessionManager,
+      agentStore,
+      undefined,
+      mentionHost,
+    ),
     sm,
   }
 }
@@ -420,18 +439,15 @@ describe('POST /sessions/:id/messages — action mentions', () => {
   })
 
   it('ships one-line plugin descriptions for the names it offers (7.8)', async () => {
-    const mpStore = {
-      getEnabledPluginEntries: () => [
-        { key: 'quota-monitor@market', name: 'quota-monitor', dir: 'D:\\p', cloneDir: 'D:\\m' },
-        { key: 'gone@market', name: 'gone', dir: 'D:\\g', cloneDir: 'D:\\m' },
-      ],
-      enabledPluginEntries: () => [
-        { key: 'quota-monitor@market', name: 'quota-monitor', marketplace: 'market', description: 'Watches API\nquotas' },
-        { key: 'gone@market', name: 'gone', marketplace: 'market', description: 'never offered' },
-      ],
-    } as unknown as MpStore
+    const registry = pluginRegistry([
+      { name: 'quota-monitor', description: 'Watches API\nquotas' },
+      { name: 'gone', description: 'never offered' },
+    ])
     const agentStore = { getEnabledDefinitions: () => ({}) } as unknown as AgentDefinitionStore
-    const app = buildSessionRouter({ get: vi.fn(() => ({ cwd: 'C:\\work' })) } as unknown as SessionManager, mpStore, agentStore)
+    const app = buildSessionRouter(
+      { get: vi.fn(() => ({ cwd: 'C:\\work' })), getContributionRegistry: () => registry } as unknown as SessionManager,
+      agentStore,
+    )
     const body = (await (await app.request('/sessions/s1/mention-catalog')).json()) as {
       plugins: string[]
       pluginDescriptions?: Record<string, string>
@@ -443,28 +459,16 @@ describe('POST /sessions/:id/messages — action mentions', () => {
   })
 
   it('ships the MCP server names a plugin declares (7.9)', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'catalog-mcp-'))
-    try {
-      const dir = join(root, 'quota-monitor')
-      await mkdir(dir, { recursive: true })
-      await writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { quotas: { command: 'q' } } }))
-      const mpStore = {
-        getEnabledPluginEntries: () => [
-          { key: 'quota-monitor@market', name: 'quota-monitor', dir, cloneDir: root },
-        ],
-        enabledPluginEntries: () => [
-          { key: 'quota-monitor@market', name: 'quota-monitor', marketplace: 'market', description: 'Watches quotas' },
-        ],
-      } as unknown as MpStore
-      const agentStore = { getEnabledDefinitions: () => ({}) } as unknown as AgentDefinitionStore
-      const app = buildSessionRouter({ get: vi.fn(() => ({ cwd: 'C:\\work' })) } as unknown as SessionManager, mpStore, agentStore)
-      const body = (await (await app.request('/sessions/s1/mention-catalog')).json()) as {
-        pluginMcpServers?: Record<string, string[]>
-      }
-      expect(body.pluginMcpServers).toEqual({ 'quota-monitor': ['quotas'] })
-    } finally {
-      await rm(root, { recursive: true, force: true })
+    const registry = pluginRegistry([{ name: 'quota-monitor', description: 'Watches quotas', mcpServers: ['quotas'] }])
+    const agentStore = { getEnabledDefinitions: () => ({}) } as unknown as AgentDefinitionStore
+    const app = buildSessionRouter(
+      { get: vi.fn(() => ({ cwd: 'C:\\work' })), getContributionRegistry: () => registry } as unknown as SessionManager,
+      agentStore,
+    )
+    const body = (await (await app.request('/sessions/s1/mention-catalog')).json()) as {
+      pluginMcpServers?: Record<string, string[]>
     }
+    expect(body.pluginMcpServers).toEqual({ 'quota-monitor': ['quotas'] })
   })
 
   it('serves an empty catalog under the kill switch', async () => {
@@ -538,7 +542,6 @@ describe('POST /sessions/:id/messages — action mentions', () => {
     }
     const app2 = buildSessionRouter(
       windowSm as unknown as SessionManager,
-      { getEnabledPluginEntries: () => [] } as unknown as MpStore,
       { getEnabledDefinitions: () => ({ reviewer: { name: 'reviewer' } }) } as unknown as AgentDefinitionStore,
     )
     await send(app2, { text: `@agent:reviewer ${formatSessionMention({ id: 's-source', label: 'Source' })}` })

@@ -19,7 +19,6 @@ import {
 import { clearLogFile, createLogger } from '../log.js'
 import type { SessionManager } from '../session-manager.js'
 import type { McpConfigStore } from '../mcp-config.js'
-import type { MpStore } from '../mp-store.js'
 import type { SnippetStore } from '../snippet-store.js'
 import type { UiStateStore } from '../ui-state-store.js'
 
@@ -40,7 +39,6 @@ export interface ResetRouterDeps {
   sm: SessionManager
   configDir: string
   mcpStore: McpConfigStore
-  mpStore: MpStore
   snippetStore: SnippetStore
   uiStateStore: UiStateStore
 }
@@ -97,7 +95,6 @@ export function buildResetRouter(deps: ResetRouterDeps): Hono {
           })
           break
         case 'mcp-configs': await run(item, () => deps.mcpStore.clearAll()); break
-        case 'marketplaces': await run(item, () => deps.mpStore.clearAll()); break
         case 'snippets': await run(item, () => deps.snippetStore.clearAll()); break
         case 'ui-state': await run(item, () => deps.uiStateStore.clearAll()); break
         case 'logs': await run(item, () => clearLogFile(deps.configDir, !!serverConfig.logToFile)); break

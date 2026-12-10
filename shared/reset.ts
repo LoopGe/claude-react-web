@@ -6,7 +6,6 @@
 export type ServerResetItem =
   | 'app-settings'
   | 'mcp-configs'
-  | 'marketplaces'
   | 'snippets'
   | 'ui-state'
   | 'logs'
@@ -19,7 +18,6 @@ export type BrowserDataItem = 'input-history' | 'drafts' | 'appearance'
 export const SERVER_RESET_ITEMS: readonly ServerResetItem[] = [
   'app-settings',
   'mcp-configs',
-  'marketplaces',
   'snippets',
   'ui-state',
   'logs',

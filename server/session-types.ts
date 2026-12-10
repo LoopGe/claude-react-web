@@ -8,7 +8,6 @@ import type { ProviderProfile } from './config.js'
 import type { MemoryRoots } from './memory-permission.js'
 import type { SessionStore } from './persistence.js'
 import type { McpConfigStore } from './mcp-config.js'
-import type { MpStore } from './mp-store.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
 import type { AgentDefinitionStore } from './agent-definition-store.js'
 import type { PluginLoadError, SessionInfoBase, SessionMemorySettings, ThinkingSetting, WorktreeInfo } from '../shared/session-info.js'
@@ -920,9 +919,6 @@ export interface SessionManagerOptions {
   /** When set, global MCP server configs are available for merging
    *  into new sessions. See server/mcp-config.ts. */
   mcpConfigStore?: McpConfigStore
-  /** When set, every new SDK Query is spawned with plugin paths from
-   *  enabled marketplace plugins injected into Options.plugins. */
-  mpStore?: MpStore
   /** Session-contribution registry the manager fans live sessions out to and
    *  reads selection tokens from. Defaults to a private empty registry in
    *  tests; production passes the process-wide instance. */

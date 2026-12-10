@@ -3,9 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { resolveEffectiveSkillPolicy, type EffectiveSkillPolicy, type SessionSkillOverride } from '../shared/skills.js'
+import { resolveEffectiveSkillPolicy, type EffectiveSkillPolicy, type SessionSkillOverride, type SkillRecord } from '../shared/skills.js'
 import { SessionSkillManager, type SkillManagerDeps } from './session-manager-skills.js'
-import type { EnabledPluginEntry, MpStore } from './mp-store.js'
 import type { Session } from './session-types.js'
 
 /** Build a manager whose provider answers `result` for one reload, with the
@@ -106,9 +105,9 @@ describe('SessionSkillManager.setSkillOverride', () => {
 
   /** A user skill `local` plus a `superpowers` plugin with two skills
    *  (demo + other), so the keyspace spans user and plugin scopes. The
-   *  mpStore stub exposes only getEnabledPluginEntries() — the structural
-   *  minimum the scanner consumes (same pattern as skills.test.ts). */
-  async function pluginFixture(): Promise<MpStore> {
+   *  contribution callback mirrors the manager's registry snapshot and honors
+   *  the session's opaque selection. */
+  async function pluginFixture(): Promise<(s: Session) => Promise<SkillRecord[]>> {
     await mkdir(join(root, 'config', 'skills', 'local'), { recursive: true })
     await writeFile(join(root, 'config', 'skills', 'local', 'SKILL.md'), skillMd('local'), 'utf8')
     const pluginDir = join(root, 'mp', 'superpowers')
@@ -117,22 +116,26 @@ describe('SessionSkillManager.setSkillOverride', () => {
       await mkdir(dir, { recursive: true })
       await writeFile(join(dir, 'SKILL.md'), skillMd(name), 'utf8')
     }
-    const entry: EnabledPluginEntry = {
-      key: 'superpowers@mp',
-      name: 'superpowers',
-      dir: pluginDir,
-      cloneDir: join(root, 'mp', 'clone'),
+    return async (s) => {
+      if (s.enabledPlugins !== undefined && !s.enabledPlugins.includes('superpowers@mp')) return []
+      return ['demo', 'other'].map((name) => ({
+        scope: 'plugin' as const,
+        name: `superpowers:${name}`,
+        description: `${name} skill`,
+        path: join(pluginDir, 'skills', name),
+        relativePath: 'SKILL.md',
+        readOnly: true,
+        valid: true,
+        errors: [],
+        plugin: 'superpowers',
+      }))
     }
-    return {
-      getEnabledPluginEntries: (keys?: string[]) =>
-        keys === undefined || keys.includes(entry.key) ? [entry] : [],
-    } as unknown as MpStore
   }
 
   /** Manager whose provider handle captures the applyFlagSettings map. The
    *  policy resolver is the real shared one (global default), so only the
    *  session override under test drives the projection. */
-  function policyDeps(session: Session, mpStore?: MpStore) {
+  function policyDeps(session: Session, listContributionSkills?: (s: Session) => Promise<SkillRecord[]>) {
     const applyFlagSettings = vi.fn(async () => {})
     const supportedCommands = vi.fn(async (): Promise<unknown[]> => [])
     const deps = {
@@ -149,7 +152,7 @@ describe('SessionSkillManager.setSkillOverride', () => {
       sessions: new Map<string, Session>(),
       effectiveSkillPolicyFor: (override: SessionSkillOverride | undefined): EffectiveSkillPolicy =>
         resolveEffectiveSkillPolicy(override, 'default', []),
-      mpStore,
+      listContributionSkills,
     } as unknown as SkillManagerDeps
     return { manager: new SessionSkillManager(deps), applyFlagSettings }
   }
@@ -159,8 +162,8 @@ describe('SessionSkillManager.setSkillOverride', () => {
   }
 
   it('disabled forces plugin skills off alongside user/project skills', async () => {
-    const mpStore = await pluginFixture()
-    const { manager, applyFlagSettings } = policyDeps(pluginSession(), mpStore)
+    const contributed = await pluginFixture()
+    const { manager, applyFlagSettings } = policyDeps(pluginSession(), contributed)
     await manager.setSkillOverride('s1', { kind: 'disabled' })
     expect(applyFlagSettings).toHaveBeenCalledWith({
       skillOverrides: { local: 'off', 'superpowers:demo': 'off', 'superpowers:other': 'off' },
@@ -168,8 +171,8 @@ describe('SessionSkillManager.setSkillOverride', () => {
   })
 
   it('allowlist pins a plugin skill on and other plugin skills off', async () => {
-    const mpStore = await pluginFixture()
-    const { manager, applyFlagSettings } = policyDeps(pluginSession(), mpStore)
+    const contributed = await pluginFixture()
+    const { manager, applyFlagSettings } = policyDeps(pluginSession(), contributed)
     await manager.setSkillOverride('s1', { kind: 'mode', mode: 'allowlist', allowlist: ['superpowers:demo'] })
     expect(applyFlagSettings).toHaveBeenCalledWith({
       skillOverrides: { local: 'off', 'superpowers:demo': 'on', 'superpowers:other': 'off' },
@@ -177,8 +180,8 @@ describe('SessionSkillManager.setSkillOverride', () => {
   })
 
   it('all turns every plugin skill on', async () => {
-    const mpStore = await pluginFixture()
-    const { manager, applyFlagSettings } = policyDeps(pluginSession(), mpStore)
+    const contributed = await pluginFixture()
+    const { manager, applyFlagSettings } = policyDeps(pluginSession(), contributed)
     await manager.setSkillOverride('s1', { kind: 'mode', mode: 'all' })
     expect(applyFlagSettings).toHaveBeenCalledWith({
       skillOverrides: { local: 'on', 'superpowers:demo': 'on', 'superpowers:other': 'on' },
@@ -186,13 +189,13 @@ describe('SessionSkillManager.setSkillOverride', () => {
   })
 
   it('honors the session enabledPlugins subset ([] = no plugin skills in the keyspace)', async () => {
-    const mpStore = await pluginFixture()
-    const { manager, applyFlagSettings } = policyDeps(pluginSession({ enabledPlugins: [] }), mpStore)
+    const contributed = await pluginFixture()
+    const { manager, applyFlagSettings } = policyDeps(pluginSession({ enabledPlugins: [] }), contributed)
     await manager.setSkillOverride('s1', { kind: 'disabled' })
     expect(applyFlagSettings).toHaveBeenCalledWith({ skillOverrides: { local: 'off' } })
   })
 
-  it('without a wired mpStore the keyspace stays user/project', async () => {
+  it('without a wired contribution source the keyspace stays user/project', async () => {
     await pluginFixture() // plugin skills exist on disk, but no store is wired
     const { manager, applyFlagSettings } = policyDeps(pluginSession())
     await manager.setSkillOverride('s1', { kind: 'disabled' })

@@ -29,6 +29,10 @@ interface BaseCommandContext {
   actionId?: string
   /** ms epoch when the host created the gesture. */
   invokedAt: number
+  /** Client-supplied arguments for a plugin-owned global command. Only the
+   *  plugin's own client half sets this (via `executeCommand(id, { params })`);
+   *  host gestures never do. Plugins validate their own shape. */
+  params?: unknown
 }
 
 export interface GlobalCommandContext extends BaseCommandContext {

@@ -3,9 +3,12 @@ import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { listClaudePluginContributions } from './contributions.js'
-import { MpStore, type EnabledPluginEntry } from '../../mp-store.js'
-import { makeNativePorts } from '../../providers/native-host-adapters.js'
-import { coerceStoredAgentDefinition } from '../../agent-definition-store.js'
+import { MpStore, type EnabledPluginEntry } from './store.js'
+import { createClaudeMarketplaceSource } from './source.js'
+import { ContributionRegistry } from '../../../server/session-contributions/registry.js'
+import { ALL_CONTRIBUTION_KINDS } from '../../../shared/session-contributions/types.js'
+import { makeNativePorts } from '../../../server/providers/native-host-adapters.js'
+import { coerceStoredAgentDefinition } from '../../../server/agent-definition-store.js'
 
 // CLI plugin-contribution conventions, verified against the SDK bundle's
 // manifest schemas (core-0bjz4v5z.mjs): `commands` is string | string[] |
@@ -796,9 +799,17 @@ describe('NativeContributionPort host adapter', () => {
     // Flush so no debounced write timer outlives the temp dir (afterEach rm).
     await store.flush()
 
-    expect(makeNativePorts({ stateDir: join(root, 'state') }).contribution).toBeUndefined()
+    expect(makeNativePorts({ stateDir: join(root, 'state') }).contribution).toBeDefined()
 
-    const port = makeNativePorts({ stateDir: join(root, 'state'), mpStore: store }).contribution
+    const registry = new ContributionRegistry()
+    const entry = store.getEnabledPluginEntries()[0]!
+    registry.register({
+      ...createClaudeMarketplaceSource(store, entry, 'test-plugin'),
+      trust: 'third-party',
+      priority: 1000,
+      kinds: ALL_CONTRIBUTION_KINDS,
+    } as never)
+    const port = makeNativePorts({ stateDir: join(root, 'state'), contributionRegistry: registry }).contribution
     const query = { sessionId: 'port-test', cwd: root, providerId: 'native' }
     expect((await port!.list(query)).commands.map((c) => [c.namespace, c.name])).toEqual([
       ['demo', 'about'],

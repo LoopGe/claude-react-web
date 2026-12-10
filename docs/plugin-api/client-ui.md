@@ -32,6 +32,8 @@ interface PluginClientHostApi {
   sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
   registerPanel(panelId: string, mount: PluginPanelMount): () => void
+  /** Mount a page declared in `contributes.settingsPages` inside Plugin Center. */
+  registerSettingsPage(pageId: string, mount: PluginPanelMount): () => void
 }
 ```
 
@@ -50,6 +52,15 @@ single gate. A client bundle must not call `/api/git/*` with an arbitrary cwd
 or any other session endpoint directly unless the host documents it as
 client-safe; session-scoped Git HTTP (`/api/sessions/:id/git/*`) is
 client-safe and permission-checked.
+
+For a global surface (a settings page) pass arguments as
+`executeCommand(id, { params })`; the server forwards them on the command
+context and the handler reads `context.params`. A client-initiated result is
+returned to the panel, never rendered by the host.
+
+A `contributes.settingsPages` page mounts through `registerSettingsPage`; the
+host normalises a local page id to `<pluginId>.<local>` before lookup, so a
+bundle may register either form.
 
 ## Session RPC (client-safe data)
 

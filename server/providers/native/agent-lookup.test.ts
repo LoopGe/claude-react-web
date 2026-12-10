@@ -12,10 +12,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentDefinitionStore } from '../../agent-definition-store.js'
 import { agentUnusableReason, type StoredAgentDefinition } from '../../../shared/agent-definitions.js'
-import { listClaudePluginContributions } from '../../session-contributions/claude/contributions.js'
-import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
+import { listClaudePluginContributions } from '../../../plugins/claude-plugins/src/contributions.js'
+import type { EnabledPluginEntry, MpStore } from '../../../plugins/claude-plugins/src/store.js'
 import { ContributionRegistry } from '../../session-contributions/registry.js'
-import { createClaudeMarketplaceSources } from '../../session-contributions/claude/source.js'
+import { createClaudeMarketplaceSource } from '../../../plugins/claude-plugins/src/source.js'
+import { ALL_CONTRIBUTION_KINDS, type ContributionSource } from '../../../shared/session-contributions/types.js'
 import { makeNativePorts } from '../native-host-adapters.js'
 import { NativeProvider } from './native-provider.js'
 import type { NativeHostPorts } from './ports.js'
@@ -328,7 +329,7 @@ function portsWithPlugins(stateDir: string, entries: EnabledPluginEntry[]): Nati
       keys === undefined ? entries : entries.filter((e) => keys.includes(e.key)),
   }
   const registry = new ContributionRegistry()
-  for (const entry of createClaudeMarketplaceSources(source as MpStore)) registry.register(entry)
+  for (const entry of entries) registry.register({ ...createClaudeMarketplaceSource(source as unknown as MpStore, entry, 'test-plugin'), trust: 'third-party', priority: 1000, kinds: ALL_CONTRIBUTION_KINDS } as unknown as ContributionSource)
   return {
     ...makeNativePorts({ stateDir }),
     contribution: {
@@ -504,7 +505,7 @@ describe('GET /sessions/:id/agents — plugin union', () => {
     const session = provider.createSession({ id: 'plugin-agents-route', cwd: dir })
     try {
       const sm = { supportedAgents: vi.fn(async () => session.supportedAgents?.()) }
-      const app = buildSessionRouter(sm as unknown as SessionManager, undefined, store)
+      const app = buildSessionRouter(sm as unknown as SessionManager, store)
       const res = await app.request('/sessions/plugin-agents-route/agents')
       expect(res.status).toBe(200)
       const { agents } = await res.json() as { agents: Array<{ name: string }> }

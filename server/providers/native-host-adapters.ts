@@ -16,9 +16,7 @@ import { createMcpTransport, isMcpAuthError } from '../mcp-config.js'
 import { AttachmentObjectStore } from '../attachment-object-store.js'
 import { resolveAuthorizedAttachment } from '../attachment-access.js'
 import { listSkills } from '../skills.js'
-import type { MpStore } from '../mp-store.js'
-import { ContributionRegistry } from '../session-contributions/registry.js'
-import { createClaudeMarketplaceSources } from '../session-contributions/claude/source.js'
+import { sessionContributionRegistry, ContributionRegistry } from '../session-contributions/registry.js'
 import { normalize, paginateRenderable } from '../history-reader.js'
 import { normalizeSubagentLine } from '../subagent-transcripts.js'
 import { projectNativeEventToSdkLine } from './native-host-frame-adapter.js'
@@ -57,11 +55,10 @@ export interface NativeHostPortsDeps {
    *  which resolves the per-server provider and passes it to
    *  createTransport as opts.authProvider. */
   authFor?: (name: string) => OAuthClientProvider | undefined
-  /** Marketplace store for read-only plugin discovery (skills + the
-   *  commands/agents/hooks/MCP contributions). Absent = the skill port stays
-   *  user/project-only and the plugin port is undefined (handle-only unit
-   *  sessions). */
-  mpStore?: MpStore
+  /** Session-contribution registry shared by host adapters and App Plugins.
+   *  Absent = the process-wide registry (tests pass a fresh one). The port is
+   *  always present now; an empty registry simply composes an empty snapshot. */
+  contributionRegistry?: ContributionRegistry
   /** Memory-port override (tests inject fixture-backed readers); absent =
    *  the built-in AGENTS.md reader merged with every registered plugin memory
    *  source (createHostMemoryPort over the process-wide registry). */
@@ -74,19 +71,14 @@ export interface NativeHostPortsDeps {
   auxUsage?: AuxUsageTracker
 }
 
-/** Build a contribution port over the marketplace store. Sources are re-derived
- *  on EVERY call: the store's enabled set is live state (add / refresh / remove
- *  / toggle), and a session's reload must observe it without a provider restart.
- *  Composition still happens once per query. */
-function makeContributionPort(mpStore: MpStore): NativeContributionPort {
-  const derive = (): ContributionRegistry => {
-    const registry = new ContributionRegistry()
-    for (const source of createClaudeMarketplaceSources(mpStore)) registry.register(source)
-    return registry
-  }
+/** Build a contribution port over the process-wide registry. App Plugins
+ *  register/dispose sources at activation; the registry owns ordering,
+ *  activation, dedupe and the live-update fan-out. Composition happens once
+ *  per query. */
+function makeContributionPort(registry: ContributionRegistry): NativeContributionPort {
   return {
-    list: (query) => derive().snapshot(query),
-    listSelectionTokens: async () => derive().selectionTokens(),
+    list: (query) => registry.snapshot(query),
+    listSelectionTokens: async () => registry.selectionTokens(),
   }
 }
 
@@ -97,7 +89,7 @@ function makeContributionPort(mpStore: MpStore): NativeContributionPort {
 export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHostPorts {
   const stateDir = resolveNativeStateDir(deps.stateDir)
   const objects = new AttachmentObjectStore(stateDir)
-  const mpStore = deps.mpStore
+  const contributionRegistry = deps.contributionRegistry ?? sessionContributionRegistry
   // Mirrors native-provider.ts's per-config fallback cache: one snapshot per
   // config generation (the frozen binding is replaced on reload), so requests
   // and discovery share one route within a generation.
@@ -208,9 +200,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
     skill: {
       listSkills: (cwd, contributed = []) => listSkills(cwd, contributed),
     },
-    // Present only with a marketplace store — the always-on ports keep their
-    // key set when no contribution source exists.
-    ...(mpStore ? { contribution: makeContributionPort(mpStore) } : {}),
+    contribution: makeContributionPort(contributionRegistry),
     settingsHooks: { load: loadSettingsFileHooks },
     transcript: {
       normalize: (line, sessionId, trim) => normalize(line, sessionId, trim),

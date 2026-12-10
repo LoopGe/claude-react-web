@@ -49,6 +49,17 @@ Phase 2 moves `mp-store`, the Claude source adapter, the marketplace UI, and
 and switches the client to the generic catalog. The session `enabledPlugins`
 field survives as an opaque selection list.
 
+The cutover branch implements that end state: `plugins/claude-plugins/` owns
+the store/parser/ops/scanning source, registers `marketplace-tools` and the
+per-plugin contribution sources, and contributes a plain-DOM settings page
+(rendered inside Plugin Center) for marketplace management. Core keeps only
+the neutral registry/catalog routes; the client plugin pickers read
+`/api/contribution-sources`. Known deferred items: the desktop web-import
+marketplace section now reports an empty list instead of delegating to the
+plugin; `crw marketplace` was removed without the generic
+`crw plugin command` replacement; and the `@plugin:` envelope block uses the
+descriptor's identity/description/MCP names (no per-plugin skills/ships scan).
+
 ## Alternatives considered
 
 **Keep compatibility in core but hide it behind a setting.** Rejected: the

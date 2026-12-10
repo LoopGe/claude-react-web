@@ -83,6 +83,7 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
   > = {
     pluginId: input.pluginId,
     dataDir: input.dataDir,
+    paths: { stateDir: input.stateDir },
     log: {
       info: (m) => emitLog('info', m),
       warn: (m) => emitLog('warn', m),

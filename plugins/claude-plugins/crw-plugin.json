@@ -1,0 +1,63 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "claude-plugins.claude-react-web",
+  "name": { "en": "Claude plugins", "zh": "Claude 插件" },
+  "description": {
+    "en": "Claude Code plugin compatibility: git-repo marketplaces, plugin skills/commands/agents/hooks/MCP, and the agent-facing marketplace tools. Reuses the legacy marketplaces.json and clone caches; uninstalling this plugin removes Claude plugin support from the host.",
+    "zh": "Claude Code 插件兼容：git 仓库市场、插件的 skills/commands/agents/hooks/MCP，以及面向 agent 的市场工具。复用既有的 marketplaces.json 与克隆缓存；卸载本插件即移除宿主的 Claude 插件兼容能力。"
+  },
+  "version": "1.0.0",
+  "publisher": "claude-react-web",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.3.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs", "client": "dist/client.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": ["agent.contributions", "process.execute"],
+  "contributes": {
+    "contributionSources": [
+      {
+        "id": "marketplace",
+        "title": { "en": "Claude plugin marketplace", "zh": "Claude 插件市场" },
+        "description": {
+          "en": "Skills, commands, agents, hooks and MCP servers from enabled Claude marketplace plugins.",
+          "zh": "来自已启用 Claude 市场插件的 skills、commands、agents、hooks 与 MCP servers。"
+        },
+        "kinds": ["skill", "command", "agent", "hook", "mcpServer"],
+        "priority": 1000
+      }
+    ],
+    "toolServers": [
+      {
+        "id": "marketplace-tools",
+        "title": { "en": "Marketplace tools", "zh": "市场工具" },
+        "description": {
+          "en": "List, add, inspect and remove Claude plugin marketplaces and enable or disable their plugins.",
+          "zh": "列出、添加、检查、删除 Claude 插件市场，并启停其中的插件。"
+        },
+        "defaultEnabled": true,
+        "requiresCwd": false
+      }
+    ],
+    "settingsPages": [
+      {
+        "id": "marketplace",
+        "title": { "en": "Claude plugins", "zh": "Claude 插件" },
+        "description": {
+          "en": "Manage git-repo marketplaces and enable their plugins.",
+          "zh": "管理 git 仓库市场并启停其中的插件。"
+        }
+      }
+    ],
+    "commands": [
+      { "id": "claude-plugins.claude-react-web.list", "title": { "en": "List marketplaces", "zh": "列出市场" }, "category": "global", "showInPalette": false },
+      { "id": "claude-plugins.claude-react-web.plugins", "title": { "en": "List marketplace plugins", "zh": "列出市场插件" }, "category": "global", "showInPalette": false },
+      { "id": "claude-plugins.claude-react-web.check-updates", "title": { "en": "Check marketplace updates", "zh": "检查市场更新" }, "category": "global", "showInPalette": false },
+      { "id": "claude-plugins.claude-react-web.add", "title": { "en": "Add marketplace", "zh": "添加市场" }, "category": "global", "showInPalette": false },
+      { "id": "claude-plugins.claude-react-web.refresh", "title": { "en": "Refresh marketplace", "zh": "刷新市场" }, "category": "global", "showInPalette": false },
+      { "id": "claude-plugins.claude-react-web.remove", "title": { "en": "Remove marketplace", "zh": "删除市场" }, "category": "global", "showInPalette": false },
+      { "id": "claude-plugins.claude-react-web.toggle", "title": { "en": "Toggle marketplace plugin", "zh": "启停市场插件" }, "category": "global", "showInPalette": false },
+      { "id": "claude-plugins.claude-react-web.reset", "title": { "en": "Reset marketplaces", "zh": "重置市场" }, "category": "global", "showInPalette": false }
+    ]
+  }
+}

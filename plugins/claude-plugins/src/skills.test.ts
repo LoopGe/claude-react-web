@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { listClaudePluginSkills } from './skills.js'
-import { MpStore, type EnabledPluginEntry } from '../../mp-store.js'
+import { MpStore, type EnabledPluginEntry } from './store.js'
 import { MAX_SKILL_BYTES } from '../../../shared/skills.js'
 
 // Scan oracle: CLI §5.8 (docs/research/2026-11-25-native-slash-skill-discovery.md).

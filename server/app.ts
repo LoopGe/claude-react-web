@@ -32,7 +32,6 @@ import type { McpConfigStore } from './mcp-config.js'
 import type { SnippetStore } from './snippet-store.js'
 import type { UploadStore } from './upload-store.js'
 import type { UiStateStore } from './ui-state-store.js'
-import type { MpStore } from './mp-store.js'
 import type { AppPluginManager } from './app-plugins/app-plugin-manager.js'
 import { buildAppPluginRouter } from './app-plugins/routes.js'
 import type { AppPluginMarketplaceStore } from './app-plugins/marketplace-store.js'
@@ -76,11 +75,6 @@ export interface AppOptions {
    *  groups, sidebar order, and collapsed groups to disk (previously
    *  localStorage-only). */
   uiStateStore?: UiStateStore
-  /** Homegrown marketplace store. When provided, the /api/mp/* routes
-   *  are mounted and SessionManager spawns inject enabled plugin paths
-   *  into Options.plugins. Optional to keep existing tests / standalone
-   *  buildApp callers working without churn. */
-  mpStore?: MpStore
   /** Session-contribution registry. When provided, the generic
    *  /api/contribution-sources and per-session selection routes are mounted.
    *  Optional so tests / standalone buildApp callers keep working. */
@@ -137,7 +131,6 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     new SessionManager({
       store: opts.sessionStore,
       mcpConfigStore: opts.mcpConfigStore,
-      mpStore: opts.mpStore,
       agentStore: opts.agentDefinitionStore,
       autoResume: true,
     })
@@ -250,7 +243,6 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   const apiRouter = buildApiRouter(
     sessionManager,
     opts.configDir,
-    opts.mpStore,
     opts.uploadStore,
     opts.agentDefinitionStore,
     opts.host,
@@ -330,8 +322,8 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   if (opts.uiStateStore) {
     app.route('/api/ui-state', buildUiStateRouter(opts.uiStateStore))
   }
-  if (opts.mcpConfigStore && opts.mpStore && opts.snippetStore && opts.uiStateStore) {
-    app.route('/api', buildResetRouter({ sm: sessionManager, configDir: opts.configDir ?? '', mcpStore: opts.mcpConfigStore, mpStore: opts.mpStore, snippetStore: opts.snippetStore, uiStateStore: opts.uiStateStore }))
+  if (opts.mcpConfigStore && opts.snippetStore && opts.uiStateStore) {
+    app.route('/api', buildResetRouter({ sm: sessionManager, configDir: opts.configDir ?? '', mcpStore: opts.mcpConfigStore, snippetStore: opts.snippetStore, uiStateStore: opts.uiStateStore }))
   }
   if (opts.appPluginManager && opts.appPluginMarketplaceStore) {
     // Mount the marketplace router BEFORE the generic /:id router — Hono

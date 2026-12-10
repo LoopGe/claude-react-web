@@ -212,7 +212,7 @@ describe('session create body validation (narrowCreateBody)', () => {
       mergeMcpServersAsync: vi.fn(async () => ({ srv: { type: 'stdio', command: 'x' } })),
     }
     const agentStore = { get: () => ({ enabled: true }), has: () => true }
-    const app = buildSessionRouter(sm as unknown as SessionManager, undefined, agentStore as never)
+    const app = buildSessionRouter(sm as unknown as SessionManager, agentStore as never)
     const full = {
       // NewSessionDialog.submit
       provider: 'test',

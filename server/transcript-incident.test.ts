@@ -27,15 +27,15 @@ vi.mock('./providers/default-providers.js', async () => {
   const { createNativeHostPorts } = await import('./providers/native-host-adapters.js')
   const { ProviderRegistry } = await import('./providers/registry.js')
   return {
-    createDefaultProviders: (opts: { stateDir?: string; mpStore?: unknown; agentStore?: unknown; uploadStore?: unknown; taskOutputStore?: unknown } = {}) => {
+    createDefaultProviders: (opts: { stateDir?: string; agentStore?: unknown; uploadStore?: unknown; taskOutputStore?: unknown } = {}) => {
       const registry = new ProviderRegistry()
-      registry.register(new FakeTestProvider({ mpStore: opts.mpStore as never, agentStore: opts.agentStore as never }))
+      registry.register(new FakeTestProvider({ agentStore: opts.agentStore as never }))
       registry.register(new NativeProvider({
         stateDir: opts.stateDir,
         agentStore: opts.agentStore as never,
         uploadStore: opts.uploadStore as never,
         taskOutputStore: opts.taskOutputStore as never,
-        ports: createNativeHostPorts({ stateDir: opts.stateDir, uploadStore: opts.uploadStore as never, mpStore: opts.mpStore as never }),
+        ports: createNativeHostPorts({ stateDir: opts.stateDir, uploadStore: opts.uploadStore as never  }),
       }))
       return registry
     },

@@ -10,7 +10,6 @@ import { SessionManager, cwdMissing, workingDirMissingMsg } from '../session-man
 import { safeJson, safeJsonOptional } from './index.js'
 import type { TranscriptDetailMode } from '../../shared/transcript-detail.js'
 import { TRANSCRIPT_DETAIL_MODES, isTranscriptDetailMode } from '../../shared/transcript-detail.js'
-import type { MpStore } from '../mp-store.js'
 import { agentUnusableReason, normalizeAgentName, type AgentDefinitionStore } from '../agent-definition-store.js'
 import { isAcceptedPermissionMode, permissionModeList } from '../permission-modes.js'
 import type { SdkAgentPermissionMode } from '../../shared/permission-modes.js'
@@ -317,7 +316,6 @@ function narrowCreateBody(body: Record<string, unknown>): { ok: true; value: Rec
 
 export function buildSessionRouter(
   sm: SessionManager,
-  mpStore?: MpStore,
   agentDefinitionStore?: AgentDefinitionStore,
   // The state dir (AppOptions.configDir — bootstrap passes stateDir here).
   // Isolated worktrees live under <stateDir>/worktrees/<sessionId>, the same
@@ -332,7 +330,14 @@ export function buildSessionRouter(
    *  delegate in routes/index.ts builds its own instance; both share the
    *  module-level skill catalog cache, so a send and a fire never pay two
    *  scans for the same workspace. */
-  const outgoing = createOutgoingMentions({ sm, agentDefinitionStore, mpStore, mentionHost })
+  const outgoing = createOutgoingMentions({
+    sm,
+    agentDefinitionStore,
+    // Structural fakes in tests may predate the accessor; the real manager
+    // always has it.
+    contributionRegistry: typeof sm.getContributionRegistry === 'function' ? sm.getContributionRegistry() : undefined,
+    mentionHost,
+  })
 
   const sessionSearch = createSessionSearchIndex({
     getWindow: (id, before, limit) => sm.getTranscriptWindow(id, before, limit),
@@ -1673,28 +1678,6 @@ export function buildSessionRouter(
     }
     const result = await sm.setMcpPermissionModeOverride(c.req.param('id'), c.req.param('name'), mode)
     return c.json({ ok: true, ...(result?.warning ? { warning: result.warning } : {}) })
-  })
-
-  // Reload plugins from disk
-  app.post('/sessions/:id/plugins/reload', async (c) => {
-    const result = await sm.reloadPlugins(c.req.param('id'))
-    return c.json({ result })
-  })
-
-  // Toggle a plugin's enabled state.
-  // The SDK's enabledPlugins expects the "plugin@marketplace" compound key
-  // (see MpStore.keyOf). When an MpStore is available we resolve the bare
-  // URL-segment name to that format so the control_request actually matches.
-  // materialize: true pins the post-toggle spawn set onto the session's
-  // enabledPlugins subset — the durable per-session truth source (the global
-  // marketplace toggle's live ripple deliberately does NOT materialize).
-  app.post('/sessions/:id/plugins/:name/toggle', async (c) => {
-    const body = await safeJson<{ enabled?: boolean }>(c.req)
-    if (typeof body.enabled !== 'boolean') return c.json({ error: 'enabled (boolean) is required' }, 400)
-    const bare = c.req.param('name')
-    const pluginKey = mpStore?.resolveCompoundKey(bare) ?? bare
-    const info = await sm.togglePlugin(c.req.param('id'), pluginKey, body.enabled, { materialize: true })
-    return c.json({ session: info })
   })
 
   // Add/remove MCP servers on a live session. Accepts the same two inputs

@@ -216,9 +216,9 @@ describe('ConfigPort adapter cache + live-view semantics', () => {
 })
 
 describe('host adapters aggregate', () => {
-  it('exposes all eleven ports and delegates the pure transforms to the host modules', () => {
+  it('exposes all twelve ports and delegates the pure transforms to the host modules', () => {
     const ports = createNativeHostPorts()
-    expect(Object.keys(ports).sort()).toEqual(['attachment', 'autoMemory', 'auxLlm', 'config', 'image', 'mcpTransport', 'memory', 'settingsHooks', 'skill', 'transcript', 'worktree'])
+    expect(Object.keys(ports).sort()).toEqual(['attachment', 'autoMemory', 'auxLlm', 'config', 'contribution', 'image', 'mcpTransport', 'memory', 'settingsHooks', 'skill', 'transcript', 'worktree'])
     expect(ports.settingsHooks?.load).toBe(loadSettingsFileHooks)
     const line = { type: 'assistant', uuid: 'u1', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] } }
     expect(ports.transcript.normalize(line, 's1', true)).toEqual(normalize(line, 's1', true))

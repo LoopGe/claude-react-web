@@ -44,6 +44,8 @@ export const zh = {
   'detail.remove': '移除',
   'detail.components': '组件',
   'detail.componentsDesc': '此插件声明的命令、菜单、面板与组件。',
+  'detail.settingsPages': '设置',
+  'detail.settingsPagesDesc': '由插件自己渲染的实时配置界面。',
   'detail.noComponents': '没有声明组件。',
   'detail.kind.command': '命令：',
   'detail.kind.menu': '菜单：',

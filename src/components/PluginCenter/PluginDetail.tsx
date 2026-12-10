@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import type { NormalisedPermission, AppPluginPermission, PermissionSpec } from '../../../shared/app-plugins/permissions.js'
 import type { PluginConfigurationProperty } from '../../../shared/app-plugins/contributions.js'
@@ -13,6 +13,7 @@ import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
 import type { ToolServersState } from './tool-server-diagnostics'
 import { ToolServersSection } from './ToolServersSection'
+import { usePluginPanelMount, settingsPagePanelKey } from '../../app-plugins/panel-registry'
 
 export function PluginDetail({
   plugin,
@@ -111,6 +112,7 @@ export function PluginDetail({
 
       <div className="settings-stack">
         <ComponentsSection plugin={plugin} />
+        <SettingsPagesSection plugin={plugin} />
         <ToolServersSection
           plugin={plugin}
           state={toolServers}
@@ -190,6 +192,59 @@ function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
       )}
     </Section>
   )
+}
+
+function SettingsPagesSection({ plugin }: { plugin: AppPluginClientInfo }) {
+  const t = useT('pluginCenter')
+  const text = useLocalizedText()
+  const pages = plugin.contributions.settingsPages
+  if (pages.length === 0) return null
+  return (
+    <Section title={t('detail.settingsPages')} description={t('detail.settingsPagesDesc')}>
+      <div className="settings-stack">
+        {pages.map((page) => (
+          <div key={page.id} className="plugin-settings-page">
+            <h5>{text(page.title)}</h5>
+            {page.description !== undefined && (
+              <span className="settings-group-desc">{text(page.description)}</span>
+            )}
+            <SettingsPageMount pluginId={plugin.id} pageId={page.id} />
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+function SettingsPageMount({ pluginId, pageId }: { pluginId: string; pageId: string }) {
+  const mount = usePluginPanelMount(pluginId, settingsPagePanelKey(pageId))
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (!mount) {
+      el.replaceChildren()
+      return
+    }
+    let cancelled = false
+    let cleanup: (() => void) | undefined
+    void Promise.resolve(mount(el, {
+      pluginId,
+      panelId: pageId,
+      sessionId: '',
+      close: () => {},
+    })).then((result) => {
+      const fn = typeof result === 'function' ? result : undefined
+      if (cancelled) fn?.()
+      else cleanup = fn
+    }).catch(() => {})
+    return () => {
+      cancelled = true
+      cleanup?.()
+      el.replaceChildren()
+    }
+  }, [mount, pluginId, pageId])
+  return <div ref={ref} className="plugin-settings-page-mount" />
 }
 
 function PermissionsSection({ plugin }: { plugin: AppPluginClientInfo }) {

@@ -56,4 +56,6 @@ export interface PluginClientHostApi extends PluginEffectHost {
   sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
   registerPanel(panelId: string, mount: PluginPanelMount): () => void
+  /** Mount a page declared in `contributes.settingsPages` inside Plugin Center. */
+  registerSettingsPage(pageId: string, mount: PluginPanelMount): () => void
 }

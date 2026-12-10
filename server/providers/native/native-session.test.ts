@@ -63,11 +63,11 @@ import { UploadStore } from '../../upload-store.js'
 import { aliasPathOf, attachmentRoot } from '../../attachment-paths.js'
 import { estimateText, estimateMessage, estimateToolSchema, ROLE_OVERHEAD } from './estimate.js'
 import { BUILTIN_COMMANDS } from './commands.js'
-import type { EnabledPluginEntry, MpStore } from '../../mp-store.js'
+import type { EnabledPluginEntry, MpStore } from '../../../plugins/claude-plugins/src/store.js'
 import { ContributionRegistry } from '../../session-contributions/registry.js'
-import { createClaudeMarketplaceSources } from '../../session-contributions/claude/source.js'
+import { createClaudeMarketplaceSource } from '../../../plugins/claude-plugins/src/source.js'
 import type { NativeContributionPort } from './ports.js'
-import { ALL_CONTRIBUTION_KINDS, type SourcePayload } from '../../../shared/session-contributions/types.js'
+import { ALL_CONTRIBUTION_KINDS, type ContributionSource, type SourcePayload } from '../../../shared/session-contributions/types.js'
 import type { SkillRecord } from '../../../shared/skills.js'
 
 /** A port over hand-written payloads (no disk): one source per payload. */
@@ -96,7 +96,7 @@ function contributionPortFromPayloads(items: Array<{ key: string; payload: Sourc
 function contributionPortOf(source: Pick<MpStore, 'getEnabledPluginEntries'>): NativeContributionPort {
   const derive = (): ContributionRegistry => {
     const registry = new ContributionRegistry()
-    for (const entry of createClaudeMarketplaceSources(source as MpStore)) registry.register(entry)
+    for (const entry of source.getEnabledPluginEntries()) registry.register({ ...createClaudeMarketplaceSource(source as unknown as MpStore, entry, 'test-plugin'), trust: 'third-party', priority: 1000, kinds: ALL_CONTRIBUTION_KINDS } as unknown as ContributionSource)
     return registry
   }
   return {
@@ -2244,7 +2244,7 @@ describe('NativeSession', () => {
       model: 'parent-model',
       permissionMode: 'bypassPermissions',
       providerExtras: { sdkOptions: { tools: [
-        'Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit',
+        'Bash', 'Read', 'Write', 'Edit', 'Present', 'Grep', 'Glob', 'LS', 'NotebookEdit',
         'AskUserQuestion', 'WebFetch', 'WebSearch', 'Agent', 'Task',
         'TaskOutput', 'Skill', 'mcp__a__read', 'mcp__a__write', 'mcp__a__undeclared',
         'mcp__b__read', 'mcp__b__write', 'mcp__b__undeclared',

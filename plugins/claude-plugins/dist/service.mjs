@@ -1,0 +1,2938 @@
+// src/store.ts
+import { promises as fs3, existsSync as existsSync2 } from "node:fs";
+import { rm } from "node:fs/promises";
+import { resolve as resolvePath2, join as join3 } from "node:path";
+import { createHash } from "node:crypto";
+
+// ../../server/json-file-store.ts
+import { promises as fs } from "node:fs";
+import { join, resolve as resolvePath } from "node:path";
+import { homedir } from "node:os";
+import { randomBytes } from "node:crypto";
+
+// ../../server/log.ts
+import { createWriteStream, mkdirSync, readdirSync, unlinkSync } from "node:fs";
+import { join as joinPath } from "node:path";
+var LEVELS = {
+  error: 0,
+  warn: 1,
+  info: 2,
+  debug: 3,
+  trace: 4
+};
+function parseLevel(v, fallback) {
+  if (!v) return fallback;
+  const k = v.toLowerCase();
+  return k in LEVELS ? k : fallback;
+}
+function parseScopes(v) {
+  if (!v) return null;
+  const items = v.split(",").map((s) => s.trim()).filter(Boolean);
+  return items.length > 0 ? new Set(items) : null;
+}
+var DEBUG_SESSION_FORCED = process.env.DEBUG_SESSION === "1" || process.env.DEBUG_SESSION === "true";
+var DEFAULT_LEVEL = DEBUG_SESSION_FORCED ? "debug" : "info";
+var LOG_LEVEL_FROM_ENV = typeof process.env.LOG_LEVEL === "string" && process.env.LOG_LEVEL.trim() !== "" || DEBUG_SESSION_FORCED;
+var LOG_SCOPES_FROM_ENV = typeof process.env.LOG_SCOPES === "string" && process.env.LOG_SCOPES.trim() !== "";
+var state = {
+  level: parseLevel(process.env.LOG_LEVEL, DEFAULT_LEVEL),
+  scopes: parseScopes(process.env.LOG_SCOPES)
+};
+var forceStderr = false;
+function scopeAllowed(scope) {
+  if (!state.scopes) return true;
+  return state.scopes.has(scope) || state.scopes.has("*");
+}
+function passes(scope, level) {
+  if (LEVELS[level] > LEVELS[state.level]) return false;
+  return scopeAllowed(scope);
+}
+function createLogger(scope) {
+  const tag = `[${scope}]`;
+  function emit(level, consoleFn, args) {
+    if (!passes(scope, level)) return;
+    const fn = forceStderr && (level === "info" || level === "debug" || level === "trace") ? console.error : consoleFn;
+    fn(tag, ...args);
+    writeToFile(tag, args);
+    writeToRing(scope, level, args);
+  }
+  return {
+    error: (...args) => emit("error", console.error, args),
+    warn: (...args) => emit("warn", console.warn, args),
+    info: (...args) => emit("info", console.log, args),
+    debug: (...args) => emit("debug", console.log, args),
+    trace: (...args) => emit("trace", console.log, args),
+    enabled: (level) => passes(scope, level)
+  };
+}
+var fileStream = null;
+var fileStreamDate = "";
+var fileLoggingDir = null;
+var cachedDayKey = "";
+var cachedDayKeyExpiresAt = 0;
+var MAX_LOG_FILES = 14;
+function todayKey() {
+  const now = Date.now();
+  if (now < cachedDayKeyExpiresAt) return cachedDayKey;
+  const d = new Date(now);
+  cachedDayKey = d.toISOString().slice(0, 10);
+  cachedDayKeyExpiresAt = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+  return cachedDayKey;
+}
+function serverLogFileName(dateKey) {
+  return `server-${dateKey}.log`;
+}
+function formatFileLine(tag, msg, ts = (/* @__PURE__ */ new Date()).toISOString()) {
+  return `[${ts}] ${tag} ${msg}
+`;
+}
+function openStream(dir) {
+  const date = todayKey();
+  const logDir = joinPath(dir, "logs");
+  mkdirSync(logDir, { recursive: true });
+  const filePath = joinPath(logDir, serverLogFileName(date));
+  fileStream = createWriteStream(filePath, { flags: "a" });
+  fileStreamDate = date;
+  pruneOldLogs(logDir);
+}
+function pruneOldLogs(logDir) {
+  try {
+    const files = readdirSync(logDir).filter((f) => /^server-\d{4}-\d{2}-\d{2}\.log$/.test(f)).sort();
+    const excess = files.length - MAX_LOG_FILES;
+    if (excess <= 0) return;
+    for (let i = 0; i < excess; i++) {
+      try {
+        unlinkSync(joinPath(logDir, files[i]));
+      } catch {
+      }
+    }
+  } catch {
+  }
+}
+function formatArg(arg) {
+  if (typeof arg === "string") return arg;
+  if (arg instanceof Error) return arg.stack ?? arg.message;
+  try {
+    return JSON.stringify(arg) ?? String(arg);
+  } catch {
+    return String(arg);
+  }
+}
+function writeToFile(tag, args) {
+  if (!fileStream || !fileLoggingDir) return;
+  const date = todayKey();
+  if (date !== fileStreamDate) {
+    fileStream.end();
+    openStream(fileLoggingDir);
+  }
+  const ts = (/* @__PURE__ */ new Date()).toISOString();
+  const msg = args.map(formatArg).join(" ");
+  fileStream.write(formatFileLine(tag, msg, ts));
+}
+var RING_LINE_MAX = 4096;
+var ring = null;
+function writeToRing(scope, level, args) {
+  if (!ring) return;
+  const raw = args.map(formatArg).join(" ");
+  const msg = raw.length > RING_LINE_MAX ? `${raw.slice(0, RING_LINE_MAX - 1)}\u2026` : raw;
+  ring.lines.push({ ts: Date.now(), level, scope, msg });
+  const excess = ring.lines.length - ring.capacity;
+  if (excess > 0) {
+    ring.dropped += excess;
+    ring.lines.splice(0, excess);
+  }
+}
+
+// ../../server/constants.ts
+var MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+var MAX_SKILL_IMPORT_TOTAL_BYTES = 16 * 1024 * 1024;
+var DEBOUNCE_MS = 500;
+var DEFAULT_MAX_UNTRACKED_BYTES = 2 * 1024 * 1024;
+var MAX_DIFF_BYTES = 256 * 1024;
+var LOG_PREVIEW_CAP = 200;
+var ERROR_DETAIL_CAP = 300;
+var COMMAND_PREVIEW_CAP = 80;
+
+// ../../shared/transcript-format.ts
+var DEFAULT_DIR_NAME = ".claude-react-web";
+
+// ../../server/json-file-store.ts
+var JsonFileStore = class {
+  dir;
+  file;
+  index = /* @__PURE__ */ new Map();
+  dirty = false;
+  timer = null;
+  /** Set by close(): flushes still write, but no new debounce timer is armed. */
+  closed = false;
+  /** Serialises concurrent flushes so we never start a write while a previous
+   *  one is still renaming in. */
+  writing = Promise.resolve();
+  /** Label for log messages — set by subclass for clarity. */
+  label;
+  /** Scope logger created from `this.label`. */
+  storeLog;
+  constructor(opts, fileName, defaultDirName = DEFAULT_DIR_NAME, label) {
+    this.dir = resolvePath(opts.stateDir ?? join(homedir(), defaultDirName));
+    this.file = join(this.dir, fileName);
+    this.label = label ?? fileName;
+    this.storeLog = createLogger(this.label);
+  }
+  // ─── Shared concrete methods ─────────────────────────────────────
+  list() {
+    return Array.from(this.index.values());
+  }
+  /** The resolved state directory this store reads/writes. Exposed so a
+   *  sibling sidecar store (e.g. PromptUuidStore) can colocate its files
+   *  without a separate stateDir plumbing path — and so tests that pass a
+   *  temp-dir store automatically get a temp-dir sidecar (no home-dir leak). */
+  getDir() {
+    return this.dir;
+  }
+  /** Number of entries in the store without allocating an array. */
+  count() {
+    return this.index.size;
+  }
+  get(key) {
+    return this.index.get(key);
+  }
+  /** Check if a key exists without allocating the entry. */
+  has(key) {
+    return this.index.has(key);
+  }
+  /** Insert or replace an entry. Triggers a debounced flush. */
+  upsert(item) {
+    this.index.set(this.getKey(item), { ...item });
+    this.schedule();
+  }
+  /** Merge `partial` into the CURRENT entry for `key` (field-scoped write,
+   *  unlike `upsert`'s wholesale replace from a caller-held snapshot). An
+   *  explicit `undefined` value clears that field. Returns the merged entry,
+   *  or `undefined` — inserting nothing — when `key` is absent. Triggers a
+   *  debounced flush. */
+  patch(key, partial) {
+    const prev = this.index.get(key);
+    if (prev === void 0) return void 0;
+    const next = { ...prev };
+    for (const [field, value] of Object.entries(partial)) {
+      if (value === void 0) delete next[field];
+      else next[field] = value;
+    }
+    this.index.set(key, next);
+    this.schedule();
+    return next;
+  }
+  remove(key) {
+    if (this.index.delete(key)) this.schedule();
+  }
+  /** Remove every entry and flush to disk. */
+  async clearAll() {
+    this.index.clear();
+    this.dirty = true;
+    await this.flush();
+  }
+  /** Reorder the index to match `orderedKeys`. Entries whose key appears in
+   *  `orderedKeys` are placed first, in that order; any remaining entries
+   *  (keys not mentioned) are appended in their current relative order so
+   *  no data is lost on a partial/stale id list. Triggers a debounced
+   *  flush only when the order actually changes.
+   *
+   *  This exists because the base Map can't reorder via `upsert` — setting
+   *  an existing key updates in place without moving it, and a new key
+   *  always appends. Callers that expose user-controlled ordering (e.g. a
+   *  move up/down UI) use this to rebuild the sequence atomically. */
+  reorder(orderedKeys) {
+    const seen = /* @__PURE__ */ new Set();
+    const next = [];
+    for (const key of orderedKeys) {
+      if (seen.has(key)) continue;
+      const item = this.index.get(key);
+      if (item === void 0) continue;
+      seen.add(key);
+      next.push([key, item]);
+    }
+    for (const [key, item] of this.index) {
+      if (seen.has(key)) continue;
+      next.push([key, item]);
+    }
+    const currentKeys = Array.from(this.index.keys());
+    let changed = next.length !== currentKeys.length;
+    if (!changed) {
+      for (let i = 0; i < next.length; i++) {
+        if (next[i][0] !== currentKeys[i]) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return;
+    this.index.clear();
+    for (const [key, item] of next) this.index.set(key, item);
+    this.schedule();
+  }
+  /** Populate the index from parsed entries. Called by subclass `load()`. */
+  initEntries(entries) {
+    for (const entry of entries) {
+      this.index.set(this.getKey(entry), entry);
+    }
+  }
+  schedule() {
+    this.dirty = true;
+    if (this.closed || this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush();
+    }, DEBOUNCE_MS);
+    this.timer.unref?.();
+  }
+  /** Write immediately; safe to call from shutdown paths. */
+  async flush() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (!this.dirty) return;
+    const snapshot = this.serializeForWrite(Array.from(this.index.values()));
+    this.dirty = false;
+    this.writing = this.writing.then(() => writeAtomic(this.dir, this.file, snapshot)).catch((err2) => {
+      this.dirty = true;
+      this.storeLog.warn(`write failed: ${err2 instanceof Error ? err2.message : String(err2)}`);
+    });
+    await this.writing;
+    if (this.dirty && !this.timer && !this.closed) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        void this.flush();
+      }, DEBOUNCE_MS);
+      this.timer.unref?.();
+    }
+  }
+  /** Final flush for shutdown: drain changes that land while a write is in
+   *  flight, then stop the debounce from re-arming. Mutations after close are
+   *  not persisted — the process is exiting. */
+  async close() {
+    this.closed = true;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    for (let i = 0; i < 5; i++) {
+      await this.flush();
+      await this.writing;
+      if (!this.dirty) return;
+    }
+  }
+};
+async function writeAtomic(dir, file, data) {
+  await fs.mkdir(dir, { recursive: true });
+  const suffix = randomBytes(6).toString("hex");
+  const tmp = `${file}.${process.pid}.${suffix}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 384 });
+  try {
+    await fs.chmod(tmp, 384);
+  } catch {
+  }
+  await renameWithRetry(tmp, file);
+}
+async function renameWithRetry(src, dest, attempts = 5) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      await fs.rename(src, dest);
+      return;
+    } catch (err2) {
+      lastErr = err2;
+      const code = err2.code;
+      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY" && code !== "ENOTEMPTY") {
+        throw err2;
+      }
+      await new Promise((r) => setTimeout(r, 10 * 2 ** i));
+    }
+  }
+  throw lastErr;
+}
+
+// src/parser.ts
+import { promises as fs2 } from "node:fs";
+import { existsSync } from "node:fs";
+import { isAbsolute, join as join2, normalize, resolve, sep } from "node:path";
+var MANIFEST_REL_PATH = ".claude-plugin/marketplace.json";
+var PLUGIN_MANIFEST_REL_PATH = ".claude-plugin/plugin.json";
+var PLUGIN_NAME_RE = /^[a-zA-Z0-9._-]+$/;
+function isSafeName(s) {
+  return PLUGIN_NAME_RE.test(s) && !s.startsWith(".");
+}
+function flattenAuthor(raw) {
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  if (raw && typeof raw === "object") {
+    const r = raw;
+    if (typeof r.name === "string" && r.name.trim()) return r.name.trim();
+  }
+  return void 0;
+}
+function isHttpsUrl(url) {
+  return typeof url === "string" && url.length > 0 && url.length <= 4096 && !url.includes("\0") && /^https:\/\/[^\s]+$/.test(url);
+}
+function isValidSha(sha) {
+  return typeof sha === "string" && /^[0-9a-f]{7,40}$/i.test(sha);
+}
+function isValidParsedSource(source) {
+  if (!source || source.kind === "in-repo") return true;
+  return isHttpsUrl(source.url) && validateRelativePath(source.subPath) !== null && isValidSha(source.sha);
+}
+function validateRelativePath(p) {
+  if (typeof p !== "string" || !p) return null;
+  if (isAbsolute(p)) return null;
+  const normalised = normalize(p).split(sep).join("/");
+  if (normalised.startsWith("/") || normalised.startsWith("../")) return null;
+  if (normalised.split("/").some((seg) => seg === "..")) return null;
+  return normalised;
+}
+async function parseMarketplace(repoRoot) {
+  const manifestPath = join2(repoRoot, MANIFEST_REL_PATH);
+  let raw;
+  try {
+    raw = await fs2.readFile(manifestPath, "utf8");
+  } catch (err2) {
+    const e = err2;
+    if (e.code === "ENOENT") {
+      throw new Error(`marketplace manifest not found at ${MANIFEST_REL_PATH}`);
+    }
+    throw new Error(`failed to read marketplace manifest: ${e.message}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err2) {
+    throw new Error(`marketplace manifest is not valid JSON: ${err2.message}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("marketplace manifest must be a JSON object");
+  }
+  const root = parsed;
+  const warnings = [];
+  const name = typeof root.name === "string" && root.name.trim() ? root.name.trim() : "unnamed";
+  const version = typeof root.version === "string" ? root.version.trim() || void 0 : void 0;
+  const owner = root.owner && typeof root.owner === "object" && !Array.isArray(root.owner) ? coerceOwner(root.owner) : void 0;
+  if (!Array.isArray(root.plugins)) {
+    throw new Error("marketplace manifest must have a `plugins` array");
+  }
+  const plugins = [];
+  const seenNames = /* @__PURE__ */ new Set();
+  for (const rawEntry of root.plugins) {
+    if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+      warnings.push({ kind: "plugin-bad-shape", detail: "plugin entry is not an object" });
+      continue;
+    }
+    const entry = rawEntry;
+    const pName = typeof entry.name === "string" ? entry.name.trim() : "";
+    if (!pName) {
+      warnings.push({ kind: "plugin-missing-name", detail: "plugin entry missing `name` field" });
+      continue;
+    }
+    if (!isSafeName(pName)) {
+      warnings.push({
+        kind: "plugin-invalid-name",
+        detail: `plugin name "${pName}" rejected \u2014 must match [a-zA-Z0-9._-] and not start with a dot`
+      });
+      continue;
+    }
+    if (seenNames.has(pName)) {
+      warnings.push({ kind: "plugin-bad-shape", detail: `duplicate plugin name "${pName}"; ignoring later entry` });
+      continue;
+    }
+    seenNames.add(pName);
+    const meta = {
+      name: pName,
+      description: typeof entry.description === "string" ? entry.description : void 0,
+      version: typeof entry.version === "string" ? entry.version : void 0,
+      author: flattenAuthor(entry.author),
+      category: typeof entry.category === "string" ? entry.category : void 0,
+      tags: Array.isArray(entry.tags) ? entry.tags.filter((t) => typeof t === "string") : void 0
+    };
+    const srcType = entry.source && typeof entry.source === "object" && !Array.isArray(entry.source) ? entry.source.source : void 0;
+    if (srcType === "git-subdir" || srcType === "url" || srcType === "github") {
+      const src = entry.source;
+      let url;
+      let subPath;
+      let sha;
+      if (srcType === "github") {
+        const repo = typeof src.repo === "string" ? src.repo.trim() : "";
+        const repoSegs = repo.split("/");
+        const repoOk = repoSegs.length === 2 && repoSegs.every((s) => /^[A-Za-z0-9._-]+$/.test(s) && s !== "." && s !== "..");
+        if (!repoOk) {
+          warnings.push({
+            kind: "plugin-bad-shape",
+            detail: `plugin "${pName}" github source has an invalid repo; skipping`
+          });
+          continue;
+        }
+        url = `https://github.com/${repo}`;
+        subPath = typeof src.path === "string" && src.path.trim() ? validateRelativePath(src.path) : ".";
+        sha = typeof src.sha === "string" && src.sha.trim() ? src.sha.trim() : typeof src.commit === "string" && src.commit.trim() ? src.commit.trim() : void 0;
+      } else {
+        if (!isHttpsUrl(src.url)) {
+          warnings.push({
+            kind: "plugin-bad-shape",
+            detail: `plugin "${pName}" ${srcType} source has a non-https url; skipping`
+          });
+          continue;
+        }
+        url = src.url;
+        if (srcType === "url") {
+          subPath = typeof src.path === "string" && src.path.trim() ? validateRelativePath(src.path) : ".";
+        } else {
+          subPath = typeof src.path === "string" ? validateRelativePath(src.path) : null;
+        }
+        sha = src.sha;
+      }
+      if (!subPath) {
+        warnings.push({
+          kind: "plugin-bad-shape",
+          detail: `plugin "${pName}" ${srcType} source has an invalid path; skipping`
+        });
+        continue;
+      }
+      if (!isValidSha(sha)) {
+        warnings.push({
+          kind: "plugin-bad-shape",
+          detail: `plugin "${pName}" ${srcType} source is missing a valid sha; skipping`
+        });
+        continue;
+      }
+      const ref = typeof src.ref === "string" && src.ref.trim() && !src.ref.includes("\0") && src.ref.length <= 256 ? src.ref.trim() : void 0;
+      plugins.push({
+        ...meta,
+        dir: null,
+        source: { kind: "git-subdir", url, subPath, ref, sha }
+      });
+      continue;
+    }
+    let relDir = pName;
+    let rawSourcePath = null;
+    if (typeof entry.source === "string") {
+      const trimmed = entry.source.trim();
+      if (trimmed) rawSourcePath = trimmed;
+    } else if (entry.source && typeof entry.source === "object" && !Array.isArray(entry.source)) {
+      const src = entry.source;
+      if (typeof src.path === "string" && src.path.trim()) {
+        rawSourcePath = src.path.trim();
+      }
+    }
+    if (rawSourcePath !== null) {
+      const validated = validateRelativePath(rawSourcePath);
+      if (!validated) {
+        warnings.push({
+          kind: "plugin-bad-shape",
+          detail: `plugin "${pName}" has invalid source path; falling back to plugin name as directory`
+        });
+      } else {
+        relDir = validated;
+      }
+    }
+    const absDir = resolve(repoRoot, relDir);
+    if (!existsSync(absDir)) {
+      warnings.push({
+        kind: "plugin-dir-not-found",
+        detail: `plugin "${pName}" directory not found at ${relDir}; skipping`
+      });
+      continue;
+    }
+    plugins.push({
+      ...meta,
+      dir: absDir,
+      source: { kind: "in-repo" }
+    });
+  }
+  return {
+    manifest: { name, version, owner, plugins },
+    warnings
+  };
+}
+async function parseSinglePlugin(repoRoot) {
+  const manifestPath = join2(repoRoot, PLUGIN_MANIFEST_REL_PATH);
+  let raw;
+  try {
+    raw = await fs2.readFile(manifestPath, "utf8");
+  } catch (err2) {
+    const e = err2;
+    if (e.code === "ENOENT") {
+      throw new Error(`plugin manifest not found at ${PLUGIN_MANIFEST_REL_PATH}`);
+    }
+    throw new Error(`failed to read plugin manifest: ${e.message}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err2) {
+    throw new Error(`plugin manifest is not valid JSON: ${err2.message}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("plugin manifest must be a JSON object");
+  }
+  const root = parsed;
+  const pName = typeof root.name === "string" ? root.name.trim() : "";
+  if (!pName) {
+    throw new Error("plugin manifest must have a non-empty `name` field");
+  }
+  if (!isSafeName(pName)) {
+    throw new Error(
+      `plugin name "${pName}" rejected \u2014 must match [a-zA-Z0-9._-] and not start with a dot`
+    );
+  }
+  const description = typeof root.description === "string" ? root.description : void 0;
+  const version = typeof root.version === "string" ? root.version.trim() || void 0 : void 0;
+  const author = flattenAuthor(root.author);
+  const plugin = {
+    name: pName,
+    description,
+    version,
+    author,
+    dir: repoRoot,
+    source: { kind: "in-repo" }
+  };
+  let owner;
+  if (root.author && typeof root.author === "object" && !Array.isArray(root.author)) {
+    owner = coerceOwner(root.author);
+  } else if (author) {
+    owner = { name: author };
+  } else {
+    owner = void 0;
+  }
+  return {
+    manifest: { name: pName, version, owner, plugins: [plugin] },
+    warnings: []
+  };
+}
+async function parseRepoManifest(repoRoot) {
+  if (existsSync(join2(repoRoot, MANIFEST_REL_PATH))) {
+    return parseMarketplace(repoRoot);
+  }
+  if (existsSync(join2(repoRoot, PLUGIN_MANIFEST_REL_PATH))) {
+    return parseSinglePlugin(repoRoot);
+  }
+  throw new Error(
+    "no plugin manifest found \u2014 expected .claude-plugin/marketplace.json or .claude-plugin/plugin.json"
+  );
+}
+function coerceOwner(raw) {
+  const out = {};
+  if (typeof raw.name === "string" && raw.name.trim()) out.name = raw.name.trim();
+  if (typeof raw.url === "string" && raw.url.trim()) out.url = raw.url.trim();
+  return Object.keys(out).length > 0 ? out : void 0;
+}
+
+// src/store.ts
+var log = createLogger("mp-store");
+var MpStore = class _MpStore extends JsonFileStore {
+  /** Side state: `<plugin>@<marketplace>` ?enabled. Sits alongside the
+   *  `index` (which JsonFileStore manages for us). Mutations call
+   *  `markDirty()` which wraps the base class's debounce timer. */
+  enabled = /* @__PURE__ */ new Map();
+  /** Subdir under `dir` where cloned repos live. Each marketplace gets its
+   *  own folder name by its slug. */
+  cacheDir;
+  /** Holds clones of EXTERNAL repos referenced by `git-subdir` plugins.
+   *  Keyed by a hash of (url, sha) so the same repo at the same commit is
+   *  cloned once and shared across plugins / marketplaces. Deliberately a
+   *  SIBLING of `cacheDir` (not a child) so it can never collide with a
+   *  marketplace slug — a slug is always a child of `cacheDir`, so external
+   *  clones living one level up are in a separate namespace entirely. This
+   *  also keeps `gitPull --ff-only` on a marketplace repo from ever touching
+   *  an external clone. */
+  externalCacheDir;
+  constructor(opts = {}) {
+    super(opts, "marketplaces.json", DEFAULT_DIR_NAME, "mp-store");
+    this.cacheDir = join3(this.dir, "marketplace-cache");
+    this.externalCacheDir = join3(this.dir, "external-cache");
+  }
+  /** Deterministic on-disk dir for an external repo pinned at `sha`. Same
+   *  (url, sha) → same dir, so multiple git-subdir plugins from one repo
+   *  clone it once. */
+  externalCloneDir(url, sha) {
+    const hash = createHash("sha256").update(`${url}\0${sha}`).digest("hex").slice(0, 16);
+    return join3(this.externalCacheDir, hash);
+  }
+  getKey(entry) {
+    return entry.id;
+  }
+  parseItems(raw) {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      log.warn(`${this.file} is not an object; ignoring`);
+      return [];
+    }
+    const obj = parsed;
+    if (obj.enabledPlugins && typeof obj.enabledPlugins === "object" && !Array.isArray(obj.enabledPlugins)) {
+      this.enabled.clear();
+      for (const [k, v] of Object.entries(obj.enabledPlugins)) {
+        if (typeof v === "boolean") this.enabled.set(k, v);
+      }
+    }
+    const entries = [];
+    if (obj.marketplaces && typeof obj.marketplaces === "object" && !Array.isArray(obj.marketplaces)) {
+      for (const [id, value] of Object.entries(obj.marketplaces)) {
+        const coerced = coerceMpEntry(value, id);
+        if (coerced) entries.push(coerced);
+      }
+    }
+    return entries;
+  }
+  serializeForWrite(items) {
+    const marketplaces = {};
+    for (const e of items) marketplaces[e.id] = e;
+    const enabledPlugins = {};
+    for (const [k, v] of this.enabled) enabledPlugins[k] = v;
+    const out = { version: 1, marketplaces, enabledPlugins };
+    return out;
+  }
+  /** Load both halves of the file into memory. Same shape as
+   *  McpConfigStore.load() — missing/corrupt → empty store.
+   *
+   *  `readOnly: true` skips the manifest self-heal (reparseCachedManifests),
+   *  which rewrites THIS file when a cached manifest is stale against its
+   *  clone. Callers reading someone ELSE's state dir (the desktop's
+   *  web-import) must pass it: rewriting another app's state file from a
+   *  read is a side effect the import contract promises not to have. The
+   *  desktop's own store keeps the default (self-heal on). The cost of
+   *  skipping it is that a stale cached manifest is returned as-is — the
+   *  caller gets exactly what the other app last persisted. */
+  async load(opts = {}) {
+    try {
+      const raw = await fs3.readFile(this.file, "utf8");
+      const entries = this.parseItems(raw);
+      this.initEntries(entries);
+      if (!opts.readOnly) await this.reparseCachedManifests(entries);
+      return this.list();
+    } catch (err2) {
+      const e = err2;
+      if (e.code === "ENOENT") return [];
+      log.warn(`failed to read ${this.file}: ${e.message}`);
+      return [];
+    }
+  }
+  // ─── Marketplace operations ──────────────────────────────────────
+  /** Generate a unique slug from a URL. Prefers the last path segment
+   *  with `.git` stripped; sanitises to the safe charset; appends a
+   *  numeric suffix on collision. */
+  generateId(url) {
+    const stem = deriveSlug(url);
+    if (!this.has(stem)) return stem;
+    for (let i = 2; i < 1e3; i++) {
+      const candidate = `${stem}-${i}`;
+      if (!this.has(candidate)) return candidate;
+    }
+    return `${stem}-${Date.now()}`;
+  }
+  /** Compute the on-disk clone destination for a freshly-generated id.
+   *  Caller is responsible for ensuring the dir doesn't exist before
+   *  invoking gitClone (the JsonFileStore base writes to its `dir` lazily,
+   *  so the cache dir is created on first write — we mkdir defensively
+   *  before the clone in the route layer). */
+  cloneDirFor(id) {
+    return join3(this.cacheDir, id);
+  }
+  /** Remove every marketplace, all enabled-plugin flags, and the clone cache dirs. */
+  async clearAll() {
+    const cloneDirs = Array.from(this.index.values()).map((e) => e.cloneDir);
+    this.enabled.clear();
+    await super.clearAll();
+    await Promise.all([
+      ...cloneDirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
+      })),
+      rm(this.cacheDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
+      }),
+      rm(this.externalCacheDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
+      })
+    ]);
+  }
+  /** Hard-remove an entry: drop from index, drop all enabledPlugins
+   *  scope to this marketplace, recursively delete the clone dir.
+   *  Filesystem errors are swallowed — the store is still updated so a
+   *  stale clone dir doesn't keep the user from re-adding. */
+  async removeEntry(id) {
+    const entry = this.get(id);
+    this.remove(id);
+    for (const key of Array.from(this.enabled.keys())) {
+      if (key.endsWith(`@${id}`)) this.enabled.delete(key);
+    }
+    await this.flush();
+    if (entry?.cloneDir) {
+      try {
+        await rm(entry.cloneDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch (err2) {
+        log.warn(`failed to remove clone dir ${entry.cloneDir}: ${err2.message}`);
+      }
+    }
+    await this.pruneExternalClones();
+  }
+  // ─── Plugin enable/disable ───────────────────────────────────────
+  /** Compose the canonical key. Mirrors the SDK's Settings.enabledPlugins
+   *  format, so the same key can be passed straight to applyFlagSettings. */
+  static keyOf(plugin, marketplace) {
+    return `${plugin}@${marketplace}`;
+  }
+  isEnabled(plugin, marketplace) {
+    return this.enabled.get(_MpStore.keyOf(plugin, marketplace)) === true;
+  }
+  setEnabled(plugin, marketplace, enabled) {
+    const key = _MpStore.keyOf(plugin, marketplace);
+    if (enabled) {
+      this.enabled.set(key, true);
+    } else {
+      this.enabled.delete(key);
+    }
+    const owner = this.get(marketplace);
+    if (owner) this.upsert(owner);
+    else void this.flush();
+  }
+  /** Resolve a bare plugin name to the SDK compound key "<plugin>@<marketplace>".
+   *  Returns undefined when the name isn't found in any marketplace, or when it
+   *  appears in multiple marketplaces (ambiguous — the caller should fall back
+   *  to the bare name or error). */
+  resolveCompoundKey(bareName) {
+    let found;
+    for (const entry of this.list()) {
+      if (entry.manifest.plugins.some((p) => p.name === bareName)) {
+        if (found) return void 0;
+        found = _MpStore.keyOf(bareName, entry.id);
+      }
+    }
+    return found;
+  }
+  /** Snapshot the enabled flags for a single marketplace. Used to
+   *  populate the plugin-list response. */
+  enabledMapFor(marketplace) {
+    const out = {};
+    const suffix = `@${marketplace}`;
+    for (const [k, v] of this.enabled) {
+      if (k.endsWith(suffix)) out[k.slice(0, -suffix.length)] = v;
+    }
+    return out;
+  }
+  /** Parse a compound `<plugin>@<marketplace>` key and resolve it to the
+   *  plugin definition in its marketplace's manifest. Returns null if the
+   *  key is malformed, the marketplace is gone, or the plugin no longer
+   *  exists in the manifest. Shared by every method that walks
+   *  `this.enabled` so the parsing logic lives in one place. */
+  resolveEnabledPlugin(key) {
+    const at = key.lastIndexOf("@");
+    if (at <= 0) return null;
+    const pluginName = key.slice(0, at);
+    const marketplaceId = key.slice(at + 1);
+    const entry = this.get(marketplaceId);
+    if (!entry) return null;
+    const plugin = entry.manifest.plugins.find((p) => p.name === pluginName);
+    if (!plugin) return null;
+    return { marketplaceId, plugin };
+  }
+  /** Walk every enabled plugin and return its absolute on-disk dir.
+   *  Used by SessionManager.spawn() to populate Options.plugins. Plugins
+   *  whose marketplace is gone, or whose dir disappeared, are silently
+   *  dropped — the consumer is the SDK and a non-existent path would
+   *  fail the spawn outright. */
+  getEnabledPluginAbsolutePaths() {
+    const paths = [];
+    const seen = /* @__PURE__ */ new Set();
+    const push = (p) => {
+      if (seen.has(p)) return;
+      seen.add(p);
+      paths.push(p);
+    };
+    for (const [key, on] of this.enabled) {
+      if (!on) continue;
+      const resolved = this.resolveEnabledPlugin(key);
+      if (!resolved) continue;
+      const { plugin } = resolved;
+      if (plugin.source && plugin.source.kind === "git-subdir") {
+        const abs = resolvePath2(
+          this.externalCloneDir(plugin.source.url, plugin.source.sha),
+          plugin.source.subPath
+        );
+        if (existsSync2(abs)) push(abs);
+      } else if (plugin.dir) {
+        push(plugin.dir);
+      }
+    }
+    return paths;
+  }
+  /** Like {@link getEnabledPluginAbsolutePaths}, but resolve only the
+   *  plugins whose compound key is in `keys` (and which are still enabled).
+   *  Used when a session explicitly requests a subset of enabled plugins.
+   *  Disabled or unknown keys are silently dropped; the same path-dedupe
+   *  and existsSync guards as the parent method apply. */
+  getEnabledPluginAbsolutePathsFor(keys) {
+    const wanted = new Set(keys);
+    const paths = [];
+    const seen = /* @__PURE__ */ new Set();
+    const push = (p) => {
+      if (seen.has(p)) return;
+      seen.add(p);
+      paths.push(p);
+    };
+    for (const [key, on] of this.enabled) {
+      if (!on) continue;
+      if (!wanted.has(key)) continue;
+      const resolved = this.resolveEnabledPlugin(key);
+      if (!resolved) continue;
+      const { plugin } = resolved;
+      if (plugin.source && plugin.source.kind === "git-subdir") {
+        const abs = resolvePath2(
+          this.externalCloneDir(plugin.source.url, plugin.source.sha),
+          plugin.source.subPath
+        );
+        if (existsSync2(abs)) push(abs);
+      } else if (plugin.dir) {
+        push(plugin.dir);
+      }
+    }
+    return paths;
+  }
+  /** Best-effort GC of external git-subdir clones no longer referenced by
+   *  any still-enabled plugin across ALL marketplaces. Called after remove /
+   *  refresh. Filesystem errors are swallowed — an orphaned clone only costs
+   *  disk; deleting a still-referenced one would break a live plugin, so the
+   *  reference set is computed across every marketplace, not just one. */
+  async pruneExternalClones() {
+    if (!existsSync2(this.externalCacheDir)) return;
+    const referenced = /* @__PURE__ */ new Set();
+    for (const [key, on] of this.enabled) {
+      if (!on) continue;
+      const resolved = this.resolveEnabledPlugin(key);
+      if (!resolved) continue;
+      const { plugin } = resolved;
+      if (plugin.source?.kind === "git-subdir") {
+        referenced.add(this.externalCloneDir(plugin.source.url, plugin.source.sha));
+      }
+    }
+    try {
+      const entries = await fs3.readdir(this.externalCacheDir);
+      for (const name of entries) {
+        const full = join3(this.externalCacheDir, name);
+        if (!referenced.has(full)) {
+          await rm(full, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
+          });
+        }
+      }
+    } catch (err2) {
+      log.warn(`pruneExternalClones failed: ${err2.message}`);
+    }
+  }
+  /** Metadata for every enabled plugin across all marketplaces, for the
+   *  New Session dialog's plugin picker. `key` is the compound key the
+   *  dialog submits back as `enabledPlugins`. */
+  enabledPluginEntries() {
+    const out = [];
+    for (const [key, on] of this.enabled) {
+      if (!on) continue;
+      const resolved = this.resolveEnabledPlugin(key);
+      if (!resolved) continue;
+      out.push({
+        key,
+        name: resolved.plugin.name,
+        marketplace: resolved.marketplaceId,
+        description: resolved.plugin.description,
+        version: resolved.plugin.version
+      });
+    }
+    return out;
+  }
+  /** Enabled plugins with their resolved on-disk dir plus catalog metadata,
+   *  for skill/command discovery. Same dir-resolution and dedupe rules as
+   *  {@link getEnabledPluginAbsolutePaths}: git-subdir plugins resolve through
+   *  the external clone (skipped silently while it is absent), in-repo plugins
+   *  use their parse-time-verified dir, and two plugins resolving to one dir
+   *  collapse to the first entry. `keys` narrows the set like
+   *  {@link getEnabledPluginAbsolutePathsFor} (undefined = all enabled,
+   *  [] = none, else membership) — applied BEFORE the dir-dedup, so a subset
+   *  naming the second of two plugins sharing one dir still resolves it. */
+  getEnabledPluginEntries(keys) {
+    const wanted = keys === void 0 ? void 0 : new Set(keys);
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const [key, on] of this.enabled) {
+      if (!on) continue;
+      if (wanted && !wanted.has(key)) continue;
+      const resolved = this.resolveEnabledPlugin(key);
+      if (!resolved) continue;
+      const { marketplaceId, plugin } = resolved;
+      let dir = null;
+      if (plugin.source && plugin.source.kind === "git-subdir") {
+        const abs = resolvePath2(
+          this.externalCloneDir(plugin.source.url, plugin.source.sha),
+          plugin.source.subPath
+        );
+        if (existsSync2(abs)) dir = abs;
+      } else if (plugin.dir) {
+        dir = plugin.dir;
+      }
+      if (!dir || seen.has(dir)) continue;
+      seen.add(dir);
+      out.push({
+        key,
+        name: plugin.name,
+        ...plugin.description !== void 0 ? { description: plugin.description } : {},
+        ...plugin.version !== void 0 ? { version: plugin.version } : {},
+        dir,
+        source: plugin.source,
+        // resolveEnabledPlugin found the plugin in this marketplace's manifest,
+        // so the entry is guaranteed present.
+        cloneDir: this.get(marketplaceId).cloneDir
+      });
+    }
+    return out;
+  }
+  /** Snapshot of the enabled keys scoped to one marketplace
+   *  (`<plugin>@<id>` form, as applyFlagSettings expects). The single home
+   *  for the suffix-scoping rule — callers must not hand-roll
+   *  `endsWith(`@${id}`)` filters over enabledKeys(). */
+  enabledKeysFor(marketplace) {
+    const suffix = `@${marketplace}`;
+    const out = [];
+    for (const [k, v] of this.enabled) {
+      if (v && k.endsWith(suffix)) out.push(k);
+    }
+    return out;
+  }
+  /** Snapshot of every enabled `<plugin>@<marketplace>` key. Used by the
+   *  toggle route to push state into live sessions. */
+  enabledKeys() {
+    const out = [];
+    for (const [k, v] of this.enabled) {
+      if (v) out.push(k);
+    }
+    return out;
+  }
+  /** Re-parse already-cloned repo manifests with the current parser.
+   *  The persisted file caches parsed manifests for fast route reads, but older
+   *  app versions may have cached a lossy parse. Loading from the local clone
+   *  lets parser fixes take effect without requiring a network refresh. Handles
+   *  both manifest forms: a marketplace (marketplace.json) or a single-plugin
+   *  repo (plugin.json) — skipping entries whose clone (and both manifests)
+   *  has disappeared. */
+  async reparseCachedManifests(entries) {
+    let changed = false;
+    for (const entry of entries) {
+      const hasMarketplace = existsSync2(join3(entry.cloneDir, MANIFEST_REL_PATH));
+      const hasPlugin = existsSync2(join3(entry.cloneDir, PLUGIN_MANIFEST_REL_PATH));
+      if (!hasMarketplace && !hasPlugin) continue;
+      try {
+        const { manifest } = await parseRepoManifest(entry.cloneDir);
+        const displayName = manifest.name || entry.displayName;
+        if (displayName === entry.displayName && sameManifest(entry.manifest, manifest)) continue;
+        this.upsert({ ...entry, displayName, manifest });
+        changed = true;
+      } catch (err2) {
+        log.warn(`failed to reparse cached marketplace ${entry.id}: ${err2.message}`);
+      }
+    }
+    if (changed) await this.flush();
+  }
+};
+function deriveSlug(url) {
+  let raw = url.trim();
+  raw = raw.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  raw = raw.replace(/\.git$/i, "");
+  const segs = raw.split("/").filter(Boolean);
+  const last = segs[segs.length - 1] ?? "";
+  const sanitised = last.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+  if (sanitised && sanitised.length > 0 && sanitised.length <= 64) return sanitised;
+  return "marketplace";
+}
+function coerceMpEntry(raw, fallbackId) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw;
+  const id = typeof r.id === "string" && r.id.trim() ? r.id.trim() : fallbackId;
+  if (!id) return null;
+  const src = r.source && typeof r.source === "object" && !Array.isArray(r.source) ? r.source : null;
+  if (!src || src.type !== "https" || typeof src.url !== "string" || !src.url) return null;
+  const cloneDir = typeof r.cloneDir === "string" ? r.cloneDir : "";
+  if (!cloneDir) return null;
+  const lastSha = typeof r.lastSha === "string" ? r.lastSha : "";
+  if (!/^[0-9a-f]{40}$/i.test(lastSha)) return null;
+  const manifestRaw = r.manifest;
+  if (!manifestRaw || typeof manifestRaw !== "object") return null;
+  const manifest = manifestRaw;
+  if (typeof manifest.name !== "string" || !Array.isArray(manifest.plugins)) return null;
+  manifest.plugins = manifest.plugins.filter((p) => isValidParsedSource(p?.source));
+  return {
+    id,
+    displayName: typeof r.displayName === "string" && r.displayName ? r.displayName : manifest.name || id,
+    source: {
+      type: "https",
+      url: src.url,
+      ref: typeof src.ref === "string" ? src.ref : void 0
+    },
+    cloneDir,
+    addedAt: typeof r.addedAt === "number" ? r.addedAt : Date.now(),
+    lastRefreshedAt: typeof r.lastRefreshedAt === "number" ? r.lastRefreshedAt : Date.now(),
+    lastSha,
+    branch: typeof r.branch === "string" && r.branch ? r.branch : void 0,
+    manifest
+  };
+}
+function sameManifest(current, next) {
+  return JSON.stringify(current) === JSON.stringify(next);
+}
+
+// src/source.ts
+import { promises as fs6 } from "node:fs";
+import { join as join6 } from "node:path";
+
+// src/contributions.ts
+import { promises as fs4 } from "node:fs";
+import { basename, isAbsolute as isAbsolute2, join as join4, relative, resolve as resolve2, sep as sep2 } from "node:path";
+
+// ../../shared/skills.ts
+var MAX_SKILL_BYTES = 1024 * 1024;
+var VALID_SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+var CANONICAL_SKILL_NAME_SOURCE = "[A-Za-z0-9][A-Za-z0-9._-]{0,79}(?::[\\p{L}\\p{N}._-]{1,80})*";
+var CANONICAL_SKILL_NAME_FLAGS = "u";
+var CANONICAL_SKILL_NAME = new RegExp("^" + CANONICAL_SKILL_NAME_SOURCE + "$", CANONICAL_SKILL_NAME_FLAGS);
+var SLASH_INVOCATION = new RegExp("^/(" + CANONICAL_SKILL_NAME_SOURCE + ")(?:\\s+[\\s\\S]*)?$", CANONICAL_SKILL_NAME_FLAGS);
+function parseScalar(value) {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') || trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+var FRONTMATTER_PAIR = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/;
+var BLOCK_SCALAR_HEADER = /^([>|])([+-]?)\s*(?:#.*)?$/;
+function indentOf(line) {
+  return line.length - line.trimStart().length;
+}
+function dedentLines(lines) {
+  const indents = lines.filter((line) => line.trim() !== "").map(indentOf);
+  const base = indents.length > 0 ? Math.min(...indents) : 0;
+  return lines.map((line) => line.trim() === "" ? "" : line.slice(base));
+}
+function foldLines(lines) {
+  let out = "";
+  let breaks = 0;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) {
+      if (out !== "") breaks++;
+      continue;
+    }
+    if (out !== "") out += breaks > 0 ? "\n".repeat(breaks) : " ";
+    out += line;
+    breaks = 0;
+  }
+  return out;
+}
+function blockScalarValue(folded, lines) {
+  const dedented = dedentLines(lines);
+  const text = folded ? foldLines(dedented) : dedented.join("\n");
+  return text.replace(/\n+$/, "");
+}
+function parseFrontmatterLines(lines) {
+  const entries = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) {
+      index++;
+      continue;
+    }
+    const match = FRONTMATTER_PAIR.exec(trimmed);
+    if (!match) {
+      index++;
+      continue;
+    }
+    const key = match[1];
+    const inline = match[2];
+    const header = inline.trim().startsWith("#") ? "" : inline.trim();
+    const indent = indentOf(line);
+    const block = [];
+    let next = index + 1;
+    while (next < lines.length) {
+      if (lines[next].trim() === "") {
+        let after = next;
+        while (after < lines.length && lines[after].trim() === "") after++;
+        if (after < lines.length && indentOf(lines[after]) > indent) {
+          for (let blank = next; blank < after; blank++) block.push("");
+          next = after;
+          continue;
+        }
+        break;
+      }
+      if (indentOf(lines[next]) <= indent) break;
+      block.push(lines[next]);
+      next++;
+    }
+    index = next;
+    const headerMatch = BLOCK_SCALAR_HEADER.exec(header);
+    if (headerMatch) {
+      entries.push({ key, value: block.length > 0 ? blockScalarValue(headerMatch[1] === ">", block) : "" });
+      continue;
+    }
+    if (block.length === 0) {
+      entries.push({ key, value: parseScalar(header) });
+      continue;
+    }
+    const isComment = (entry) => entry.trim().startsWith("#");
+    const firstMeaningful = block.find((entry) => entry.trim() !== "" && !isComment(entry));
+    if (!header && firstMeaningful && FRONTMATTER_PAIR.test(firstMeaningful.trim())) {
+      entries.push({ key, value: parseScalar(header) });
+      entries.push(...parseFrontmatterLines(block));
+      continue;
+    }
+    const plain = block.filter((entry) => !isComment(entry));
+    if (plain.every((entry) => entry.trim() === "")) {
+      entries.push({ key, value: parseScalar(header) });
+      continue;
+    }
+    entries.push({ key, value: foldLines(header ? [header, ...plain] : plain) });
+  }
+  return entries;
+}
+function parseSkillFrontmatter(content) {
+  const errors = [];
+  const normalized = content.replace(/^\uFEFF/, "");
+  const lines = normalized.split(/\r?\n/);
+  if (lines[0]?.trim() !== "---") {
+    return { errors: ["SKILL.md must start with YAML frontmatter delimited by ---"] };
+  }
+  const end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  if (end < 0) return { errors: ["SKILL.md frontmatter is missing closing ---"] };
+  let bodyStart = 0;
+  for (let index = 0; index <= end; index++) {
+    bodyStart += lines[index].length;
+    if (normalized.startsWith("\r\n", bodyStart)) bodyStart += 2;
+    else if (normalized[bodyStart] === "\n") bodyStart += 1;
+  }
+  const body = normalized.slice(bodyStart);
+  let name;
+  let description;
+  let disableModelInvocation;
+  let userInvocable;
+  let argumentHint;
+  for (const { key, value } of parseFrontmatterLines(lines.slice(1, end))) {
+    if (key === "name") name = value;
+    if (key === "description") description = value;
+    if (key === "disable-model-invocation" && value === "true") disableModelInvocation = true;
+    if (key === "user-invocable" && value === "false") userInvocable = false;
+    if (key === "argument-hint" && value) argumentHint = value;
+  }
+  if (!description) errors.push("frontmatter.description is required");
+  if (name && !VALID_SKILL_NAME.test(name)) errors.push("frontmatter.name is not a valid skill name");
+  return {
+    name,
+    description,
+    ...disableModelInvocation !== void 0 ? { disableModelInvocation } : {},
+    ...userInvocable !== void 0 ? { userInvocable } : {},
+    ...argumentHint !== void 0 ? { argumentHint } : {},
+    body,
+    errors
+  };
+}
+
+// ../../shared/type-guards.ts
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// ../../shared/hooks.ts
+var SUPPORTED_HOOK_EVENTS = [
+  "PreToolUse",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "Notification",
+  "UserPromptSubmit",
+  "SessionStart",
+  "SessionEnd",
+  "Stop",
+  "StopFailure",
+  "SubagentStart",
+  "SubagentStop",
+  "PreCompact",
+  "PostCompact",
+  "PermissionRequest",
+  "PermissionDenied",
+  "Setup",
+  "TeammateIdle",
+  "TaskCreated",
+  "TaskCompleted",
+  "Elicitation",
+  "ElicitationResult",
+  "ConfigChange",
+  "WorktreeCreate",
+  "WorktreeRemove",
+  "InstructionsLoaded",
+  "CwdChanged",
+  "FileChanged"
+];
+var SUPPORTED_EVENT_SET = new Set(SUPPORTED_HOOK_EVENTS);
+var SHELL_SET = /* @__PURE__ */ new Set(["bash", "powershell"]);
+function optionalString(value, path, errors) {
+  if (value == null) return void 0;
+  if (typeof value !== "string") {
+    errors.push({ path, message: "must be a string" });
+    return void 0;
+  }
+  return value;
+}
+function optionalBoolean(value, path, errors) {
+  if (value == null) return void 0;
+  if (typeof value !== "boolean") {
+    errors.push({ path, message: "must be a boolean" });
+    return void 0;
+  }
+  return value;
+}
+function optionalPositiveNumber(value, path, errors) {
+  if (value == null) return void 0;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    errors.push({ path, message: "must be a positive number" });
+    return void 0;
+  }
+  return value;
+}
+function optionalStringRecord(value, path, errors) {
+  if (value == null) return void 0;
+  if (!isPlainObject(value)) {
+    errors.push({ path, message: "must be an object of string values" });
+    return void 0;
+  }
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== "string") {
+      errors.push({ path: `${path}.${key}`, message: "must be a string" });
+      continue;
+    }
+    out[key] = item;
+  }
+  return out;
+}
+function optionalStringArray(value, path, errors) {
+  if (value == null) return void 0;
+  if (!Array.isArray(value)) {
+    errors.push({ path, message: "must be an array of strings" });
+    return void 0;
+  }
+  const out = [];
+  value.forEach((item, index) => {
+    if (typeof item !== "string") {
+      errors.push({ path: `${path}[${index}]`, message: "must be a string" });
+    } else {
+      out.push(item);
+    }
+  });
+  return out;
+}
+var ON_FAILURE_SET = /* @__PURE__ */ new Set(["continue", "block"]);
+function assignBase(target, raw, path, errors) {
+  const condition = optionalString(raw.if, `${path}.if`, errors);
+  const timeout = optionalPositiveNumber(raw.timeout, `${path}.timeout`, errors);
+  const statusMessage = optionalString(raw.statusMessage, `${path}.statusMessage`, errors);
+  const once = optionalBoolean(raw.once, `${path}.once`, errors);
+  const onFailure = optionalString(raw.onFailure, `${path}.onFailure`, errors);
+  if (condition !== void 0) target.if = condition;
+  if (timeout !== void 0) target.timeout = timeout;
+  if (statusMessage !== void 0) target.statusMessage = statusMessage;
+  if (once !== void 0) target.once = once;
+  if (onFailure !== void 0) {
+    if (!ON_FAILURE_SET.has(onFailure)) errors.push({ path: `${path}.onFailure`, message: 'must be "continue" or "block"' });
+    else target.onFailure = onFailure;
+  }
+  return target;
+}
+function validatePromptLikeHook(raw, path, errors) {
+  if (typeof raw.prompt !== "string" || raw.prompt.trim().length === 0) {
+    errors.push({ path: `${path}.prompt`, message: "must be a non-empty string" });
+    return null;
+  }
+  const hook = raw.type === "prompt" ? { type: "prompt", prompt: raw.prompt } : { type: "agent", prompt: raw.prompt };
+  const model = optionalString(raw.model, `${path}.model`, errors);
+  if (model !== void 0) hook.model = model;
+  return assignBase(hook, raw, path, errors);
+}
+function validateHook(raw, path, errors) {
+  if (!isPlainObject(raw)) {
+    errors.push({ path, message: "must be an object" });
+    return null;
+  }
+  if (raw.type !== "command" && raw.type !== "http" && raw.type !== "prompt" && raw.type !== "agent") {
+    errors.push({ path: `${path}.type`, message: 'must be "command", "http", "prompt", or "agent"' });
+    return null;
+  }
+  if (raw.type === "command") {
+    if (typeof raw.command !== "string" || raw.command.trim().length === 0) {
+      errors.push({ path: `${path}.command`, message: "must be a non-empty string" });
+      return null;
+    }
+    const hook2 = { type: "command", command: raw.command };
+    const shell = optionalString(raw.shell, `${path}.shell`, errors);
+    if (shell !== void 0) {
+      if (!SHELL_SET.has(shell)) errors.push({ path: `${path}.shell`, message: 'must be "bash" or "powershell"' });
+      else hook2.shell = shell;
+    }
+    const asyncHook = optionalBoolean(raw.async, `${path}.async`, errors);
+    const asyncRewake = optionalBoolean(raw.asyncRewake, `${path}.asyncRewake`, errors);
+    if (asyncHook !== void 0) hook2.async = asyncHook;
+    if (asyncRewake !== void 0) hook2.asyncRewake = asyncRewake;
+    return assignBase(hook2, raw, path, errors);
+  }
+  if (raw.type === "prompt" || raw.type === "agent") {
+    return validatePromptLikeHook(raw, path, errors);
+  }
+  if (typeof raw.url !== "string" || raw.url.trim().length === 0) {
+    errors.push({ path: `${path}.url`, message: "must be a non-empty URL string" });
+    return null;
+  }
+  try {
+    const parsed = new URL(raw.url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      errors.push({ path: `${path}.url`, message: "must use http or https" });
+    }
+  } catch {
+    errors.push({ path: `${path}.url`, message: "must be a valid URL" });
+  }
+  const hook = { type: "http", url: raw.url };
+  const headers = optionalStringRecord(raw.headers, `${path}.headers`, errors);
+  const allowedEnvVars = optionalStringArray(raw.allowedEnvVars, `${path}.allowedEnvVars`, errors);
+  if (headers !== void 0) hook.headers = headers;
+  if (allowedEnvVars !== void 0) hook.allowedEnvVars = allowedEnvVars;
+  return assignBase(hook, raw, path, errors);
+}
+function validateSessionHooksConfig(input) {
+  if (!isPlainObject(input)) {
+    return { ok: false, errors: [{ path: "hooks", message: "must be an object" }] };
+  }
+  const errors = [];
+  const value = {};
+  for (const [event, matchers] of Object.entries(input)) {
+    if (!SUPPORTED_EVENT_SET.has(event)) {
+      errors.push({ path: event, message: `unsupported hook event; supported events: ${SUPPORTED_HOOK_EVENTS.join(", ")}` });
+      continue;
+    }
+    if (!Array.isArray(matchers)) {
+      errors.push({ path: event, message: "must be an array of matcher objects" });
+      continue;
+    }
+    const normalizedMatchers = [];
+    matchers.forEach((matcher, matcherIndex) => {
+      const matcherPath = `${event}[${matcherIndex}]`;
+      if (!isPlainObject(matcher)) {
+        errors.push({ path: matcherPath, message: "must be an object" });
+        return;
+      }
+      if (!Array.isArray(matcher.hooks)) {
+        errors.push({ path: `${matcherPath}.hooks`, message: "must be an array" });
+        return;
+      }
+      const normalizedHooks = [];
+      matcher.hooks.forEach((hook, hookIndex) => {
+        const normalized = validateHook(hook, `${matcherPath}.hooks[${hookIndex}]`, errors);
+        if (normalized) normalizedHooks.push(normalized);
+      });
+      const matcherValue = { hooks: normalizedHooks };
+      const matcherString = optionalString(matcher.matcher, `${matcherPath}.matcher`, errors);
+      if (matcherString !== void 0) matcherValue.matcher = matcherString;
+      normalizedMatchers.push(matcherValue);
+    });
+    value[event] = normalizedMatchers;
+  }
+  if (errors.length > 0) return { ok: false, errors };
+  return { ok: true, value };
+}
+
+// ../../shared/permission-modes.ts
+var SDK_PERMISSION_MODES = [
+  "default",
+  "acceptEdits",
+  "bypassPermissions",
+  "dontAsk",
+  "auto"
+];
+function isAcceptedPermissionMode(value) {
+  return typeof value === "string" && SDK_PERMISSION_MODES.includes(value);
+}
+
+// ../../shared/agent-definitions.ts
+var LEGACY_INVALID_PERMISSION_MODE = "disabled";
+var LEGACY_PLAN_PERMISSION_MODE = "plan";
+var AGENT_FIELDS = [
+  "description",
+  "prompt",
+  "tools",
+  "disallowedTools",
+  "model",
+  "mcpServers",
+  "skills",
+  "memory",
+  "effort",
+  "permissionMode",
+  "maxTurns",
+  "background",
+  "initialPrompt",
+  "observer",
+  "observerMessage",
+  "criticalSystemReminder_EXPERIMENTAL",
+  "omitClaudeMd"
+];
+
+// ../../server/agent-definition-store.ts
+var log2 = createLogger("agent-definitions");
+var STRING_OPTIONAL = ["model", "initialPrompt", "observer", "observerMessage", "criticalSystemReminder_EXPERIMENTAL"];
+var STRING_ARRAY_OPTIONAL = ["tools", "disallowedTools", "mcpServers", "skills"];
+var MEMORY_VALUES = ["user", "project", "local"];
+var EFFORT_VALUES = ["low", "medium", "high", "xhigh", "max"];
+var BOOKKEEPING_FIELDS = ["name", "enabled", "createdAt", "updatedAt", "hooks"];
+var KNOWN_KEYS = /* @__PURE__ */ new Set([...BOOKKEEPING_FIELDS, ...AGENT_FIELDS]);
+function coerceStoredAgentDefinition(raw) {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const d = raw;
+  if (typeof d.name !== "string" || !d.name.trim()) return null;
+  if (typeof d.description !== "string" || !d.description.trim()) return null;
+  if (typeof d.prompt !== "string" || !d.prompt.trim()) return null;
+  if (typeof d.enabled !== "boolean") return null;
+  if (typeof d.createdAt !== "number" || typeof d.updatedAt !== "number") return null;
+  const out = {};
+  for (const [k, v] of Object.entries(d)) {
+    if (KNOWN_KEYS.has(k)) out[k] = v;
+  }
+  const name = out.name;
+  const strip = (field, why) => {
+    log2.warn(`agent "${name}": dropping invalid ${field} ${JSON.stringify(out[field])} \u2014 ${why}`);
+    delete out[field];
+  };
+  for (const s of STRING_OPTIONAL) {
+    if (out[s] !== void 0 && (typeof out[s] !== "string" || !out[s].trim())) return null;
+  }
+  for (const a of STRING_ARRAY_OPTIONAL) {
+    if (out[a] === void 0) continue;
+    if (!Array.isArray(out[a]) || out[a].some((v) => typeof v !== "string" || !v.trim())) return null;
+  }
+  if (out.memory !== void 0 && !MEMORY_VALUES.includes(out.memory)) {
+    strip("memory", `must be one of ${MEMORY_VALUES.join(", ")}`);
+  }
+  const effort = out.effort;
+  if (effort !== void 0) {
+    const ok2 = typeof effort === "number" ? Number.isFinite(effort) : typeof effort === "string" && EFFORT_VALUES.includes(effort);
+    if (!ok2) strip("effort", `must be a finite number or one of ${EFFORT_VALUES.join(", ")}`);
+  }
+  const pm = out.permissionMode;
+  if (pm !== void 0 && !isAcceptedPermissionMode(pm)) {
+    if (pm === LEGACY_INVALID_PERMISSION_MODE) {
+      log2.warn(
+        `agent "${name}": legacy permissionMode 'disabled' was never an SDK mode \u2014 disabling the agent (enabled: false) to preserve inert intent; re-enable and pick a real mode if you want it to run`
+      );
+      delete out.permissionMode;
+      out.enabled = false;
+    } else if (pm === LEGACY_PLAN_PERMISSION_MODE) {
+      log2.warn(
+        `agent "${name}": permissionMode 'plan' is no longer a permission mode \u2014 dropping it`
+      );
+      delete out.permissionMode;
+    } else {
+      strip("permissionMode", "must be an SDK PermissionMode");
+    }
+  }
+  if (out.maxTurns !== void 0 && (typeof out.maxTurns !== "number" || !Number.isFinite(out.maxTurns))) {
+    strip("maxTurns", "must be a finite number");
+  }
+  if (out.background !== void 0 && typeof out.background !== "boolean") {
+    strip("background", "must be a boolean");
+  }
+  if (out.omitClaudeMd !== void 0 && typeof out.omitClaudeMd !== "boolean") {
+    strip("omitClaudeMd", "must be a boolean");
+  }
+  if (out.hooks !== void 0) {
+    const validation = validateSessionHooksConfig(out.hooks);
+    if (validation.ok) {
+      out.hooks = validation.value;
+    } else {
+      strip("hooks", validation.errors.map((e) => `${e.path}: ${e.message}`).join("; "));
+    }
+  }
+  return out;
+}
+
+// src/contributions.ts
+var log3 = createLogger("claude-plugin-contributions");
+var MANIFEST_FILE = join4(".claude-plugin", "plugin.json");
+var COMMANDS_DIR = "commands";
+var AGENTS_DIR = "agents";
+var HOOKS_FILE = join4("hooks", "hooks.json");
+var MCP_FILE = ".mcp.json";
+var SKILL_FILE = "SKILL.md";
+var MAX_SCAN_DEPTH = 8;
+var MAX_SCAN_FILES = 500;
+function message(err2) {
+  return err2?.message ?? String(err2);
+}
+function report(errors, kind, detail) {
+  log3.warn(`plugin contribution ${kind}: ${detail}`);
+  errors.push({ kind, detail });
+}
+function sanitizeName(name) {
+  return name.replace(/[^\p{L}\p{N}_-]/gu, "-");
+}
+function pathEntries(raw, field, dir, errors) {
+  if (typeof raw === "string") return { declared: raw !== "", entries: raw ? [raw] : [] };
+  if (Array.isArray(raw)) {
+    const entries = raw.filter((s) => typeof s === "string");
+    if (entries.length !== raw.length) {
+      report(errors, "manifest", `${dir}: ${field} has non-string entries, ignored`);
+    }
+    return { declared: true, entries };
+  }
+  if (raw !== void 0) {
+    report(errors, "manifest", `${dir}: ${field} must be a string or string[], ignored`);
+  }
+  return { declared: false, entries: [] };
+}
+function additions(raw, field, dir, errors) {
+  if (raw === void 0) return [];
+  const one = (value) => {
+    if (typeof value === "string") return value ? [{ path: value }] : [];
+    if (isPlainObject(value)) return [{ inline: value }];
+    report(errors, "manifest", `${dir}: ${field} entries must be a path or an object, ignored`);
+    return [];
+  };
+  return Array.isArray(raw) ? raw.flatMap(one) : one(raw);
+}
+function isMcpBundlePath(path) {
+  return /\.(mcpb|dxt)$/i.test(path.trim());
+}
+function optionalString2(value) {
+  return typeof value === "string" && value.trim() ? value : void 0;
+}
+async function readPluginManifest(dir, errors) {
+  let raw;
+  try {
+    raw = await fs4.readFile(join4(dir, MANIFEST_FILE), "utf8");
+  } catch (err2) {
+    if (err2.code === "ENOENT") return void 0;
+    throw err2;
+  }
+  const parsed = JSON.parse(raw);
+  const name = optionalString2(parsed.name)?.trim();
+  const rawCommands = parsed.commands;
+  const commands = isPlainObject(rawCommands) ? { declared: true, entries: [] } : pathEntries(rawCommands, "commands", dir, errors);
+  const commandMap = [];
+  if (isPlainObject(rawCommands)) {
+    for (const [commandName, value] of Object.entries(rawCommands)) {
+      if (!isPlainObject(value)) {
+        report(errors, "manifest", `${dir}: commands.${commandName} must be an object, ignored`);
+        continue;
+      }
+      const content = optionalString2(value.content);
+      const description = optionalString2(value.description);
+      const argumentHint = optionalString2(value.argumentHint);
+      commandMap.push({
+        // Sanitized like a path segment; error messages keep the RAW key so a
+        // refusal still names what the manifest authored.
+        name: sanitizeName(commandName),
+        spec: {
+          sources: pathEntries(value.source, `commands.${commandName}.source`, dir, errors).entries,
+          ...content !== void 0 ? { content } : {},
+          ...description !== void 0 ? { description } : {},
+          ...argumentHint !== void 0 ? { argumentHint } : {}
+        }
+      });
+    }
+  }
+  const agents = pathEntries(parsed.agents, "agents", dir, errors);
+  return {
+    name,
+    commandsDeclared: commands.declared,
+    commandPaths: commands.entries,
+    commandMap,
+    agentsDeclared: agents.declared,
+    agentPaths: agents.entries,
+    hooks: additions(parsed.hooks, "hooks", dir, errors),
+    mcpServers: additions(parsed.mcpServers, "mcpServers", dir, errors)
+  };
+}
+function lexicalTarget(dir, raw, kind, errors) {
+  const target = resolve2(dir, raw);
+  const rel = relative(dir, target);
+  if (rel === ".." || rel.startsWith(`..${sep2}`) || isAbsolute2(rel)) {
+    report(errors, "traversal", `${kind} entry escapes the plugin dir, skipping: ${raw}`);
+    return null;
+  }
+  return target;
+}
+async function realInside(pluginReal, target, kind, errors) {
+  let real;
+  try {
+    real = await fs4.realpath(target);
+  } catch (err2) {
+    if (err2.code === "ENOENT") return target;
+    report(errors, kind, `${target}: ${message(err2)}`);
+    return null;
+  }
+  const rel = relative(pluginReal, real);
+  if (rel === ".." || rel.startsWith(`..${sep2}`) || isAbsolute2(rel)) {
+    report(errors, "traversal", `${kind} target resolves outside the plugin dir, skipping: ${target}`);
+    return null;
+  }
+  return real;
+}
+async function readJsonDocument(file, kind, declared, errors) {
+  let raw;
+  try {
+    raw = await fs4.readFile(file, "utf8");
+  } catch (err2) {
+    if (err2.code === "ENOENT" && !declared) return null;
+    report(errors, kind, `${file}: ${message(err2)}`);
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err2) {
+    report(errors, kind, `${file}: ${message(err2)}`);
+    return null;
+  }
+  if (!isPlainObject(parsed)) {
+    report(errors, kind, `${file}: must be a JSON object`);
+    return null;
+  }
+  return parsed;
+}
+async function walkMarkdown(root, pluginReal, kind, errors, stopAtSkillDir) {
+  const out = [];
+  let capped = false;
+  const walk = async (dir, segments, depth) => {
+    let entries;
+    try {
+      entries = await fs4.readdir(dir, { withFileTypes: true });
+    } catch (err2) {
+      const code = err2.code;
+      if (code === "ENOENT" || code === "ENOTDIR") return;
+      report(errors, kind, `${dir}: ${message(err2)}`);
+      return;
+    }
+    const names = entries.map((e) => e.name).sort((a, b) => a.localeCompare(b));
+    if (stopAtSkillDir && depth > 0 && names.includes(SKILL_FILE)) return;
+    for (const name of names) {
+      if (out.length >= MAX_SCAN_FILES) {
+        if (!capped) {
+          capped = true;
+          report(errors, kind, `${root}: file cap ${MAX_SCAN_FILES} reached, remaining files omitted`);
+        }
+        return;
+      }
+      const full = join4(dir, name);
+      const real = await realInside(pluginReal, full, kind, errors);
+      if (!real) continue;
+      let stat;
+      try {
+        stat = await fs4.stat(real);
+      } catch (err2) {
+        report(errors, kind, `${full}: ${message(err2)}`);
+        continue;
+      }
+      if (stat.isFile()) {
+        if (!name.endsWith(".md") || stopAtSkillDir && name === SKILL_FILE) continue;
+        out.push({ file: real, name: [...segments, sanitizeName(basename(name, ".md"))].join(":") });
+      } else if (stat.isDirectory()) {
+        if (depth + 1 > MAX_SCAN_DEPTH) {
+          report(errors, kind, `${full}: depth cap ${MAX_SCAN_DEPTH} reached, subtree omitted`);
+          continue;
+        }
+        await walk(real, [...segments, sanitizeName(name)], depth + 1);
+      }
+    }
+  };
+  await walk(root, [], 0);
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+async function manifestMarkdownFiles(raw, dir, pluginReal, kind, errors, stopAtSkillDir) {
+  const target = lexicalTarget(dir, raw, kind, errors);
+  if (!target) return [];
+  const real = await realInside(pluginReal, target, kind, errors);
+  if (!real) return [];
+  let stat;
+  try {
+    stat = await fs4.stat(real);
+  } catch (err2) {
+    report(errors, kind, `${real}: ${message(err2)}`);
+    return [];
+  }
+  if (stat.isDirectory()) return walkMarkdown(real, pluginReal, kind, errors, stopAtSkillDir);
+  return [{ file: real, name: sanitizeName(basename(real, ".md")) }];
+}
+function parseCommandDocument(content) {
+  const normalized = content.replace(/^\uFEFF/, "");
+  if (normalized.split(/\r?\n/, 1)[0].trim() !== "---") {
+    return { description: "", argumentHint: "", body: normalized };
+  }
+  const parsed = parseSkillFrontmatter(normalized);
+  if (parsed.body === void 0) return null;
+  return {
+    description: parsed.description ?? "",
+    argumentHint: parsed.argumentHint ?? "",
+    // The single separator newline after the closing delimiter belongs to the
+    // document format, not the prompt (same strip as skill-render).
+    body: parsed.body.replace(/^\r?\n/, "")
+  };
+}
+async function readCommandFile(file, name, overrides, errors) {
+  let content;
+  try {
+    const stat = await fs4.stat(file);
+    if (!stat.isFile()) {
+      report(errors, "commands", `${file}: not a regular file`);
+      return null;
+    }
+    if (stat.size > MAX_SKILL_BYTES) {
+      report(errors, "commands", `${file}: over ${MAX_SKILL_BYTES} bytes, omitting`);
+      return null;
+    }
+    content = await fs4.readFile(file, "utf8");
+  } catch (err2) {
+    report(errors, "commands", `${file}: ${message(err2)}`);
+    return null;
+  }
+  const doc = parseCommandDocument(content);
+  if (!doc) {
+    report(errors, "commands", `${file}: frontmatter is missing its closing ---`);
+    return null;
+  }
+  return {
+    name,
+    description: overrides.description ?? doc.description,
+    argumentHint: overrides.argumentHint ?? doc.argumentHint,
+    body: doc.body
+  };
+}
+function nameClaimer(kind, errors) {
+  const seen = /* @__PURE__ */ new Map();
+  return (name, source) => {
+    const prior = seen.get(name);
+    if (prior !== void 0) {
+      report(errors, kind, `${source}: name "${name}" is already declared by ${prior}; refusing the duplicate`);
+      return false;
+    }
+    seen.set(name, source);
+    return true;
+  };
+}
+async function scanCommands(dir, pluginReal, manifest, errors) {
+  const out = [];
+  const claim = nameClaimer("commands", errors);
+  const files = [];
+  if (manifest?.commandsDeclared) {
+    for (const raw of manifest.commandPaths) {
+      files.push(...await manifestMarkdownFiles(raw, dir, pluginReal, "commands", errors, true));
+    }
+  } else {
+    files.push(...await walkMarkdown(join4(dir, COMMANDS_DIR), pluginReal, "commands", errors, true));
+  }
+  for (const { file, name } of files) {
+    const cmd = await readCommandFile(file, name, {}, errors);
+    if (cmd && claim(name, file)) out.push(cmd);
+  }
+  for (const { name, spec } of manifest?.commandMap ?? []) {
+    const overrides = { description: spec.description, argumentHint: spec.argumentHint };
+    if (spec.content !== void 0 && spec.sources.length > 0) {
+      report(errors, "commands", `commands.${name}: declares both source and content; the schema allows only one`);
+      continue;
+    }
+    if (spec.content !== void 0) {
+      const doc = parseCommandDocument(spec.content);
+      if (!doc) {
+        report(errors, "commands", `commands.${name}: inline content frontmatter is missing its closing ---`);
+        continue;
+      }
+      if (claim(name, `commands.${name}`)) {
+        out.push({
+          name,
+          description: overrides.description ?? doc.description,
+          argumentHint: overrides.argumentHint ?? doc.argumentHint,
+          body: doc.body
+        });
+      }
+      continue;
+    }
+    if (spec.sources.length !== 1) {
+      report(errors, "commands", `commands.${name}: needs exactly one source file, got ${spec.sources.length}`);
+      continue;
+    }
+    const sources = await manifestMarkdownFiles(spec.sources[0], dir, pluginReal, "commands", errors, true);
+    if (sources.length > 1) {
+      report(errors, "commands", `commands.${name}: source resolves to ${sources.length} files; one command name needs one file`);
+      continue;
+    }
+    for (const { file } of sources) {
+      const cmd = await readCommandFile(file, name, overrides, errors);
+      if (cmd && claim(name, `commands.${name}`)) out.push(cmd);
+    }
+  }
+  return out;
+}
+var AGENT_LIST_FIELDS = /* @__PURE__ */ new Set(["tools", "disallowedTools", "mcpServers", "skills"]);
+var AGENT_SCALAR_FIELDS = /* @__PURE__ */ new Set(["model", "permissionMode"]);
+var AGENT_NUMERIC_FIELDS = /* @__PURE__ */ new Set(["maxTurns", "effort"]);
+function unquote(value) {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') || trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+function listItems(value) {
+  const inner = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value;
+  return inner.split(",").map((item) => unquote(item)).filter((item) => item !== "");
+}
+function agentFrontmatterFields(content) {
+  const normalized = content.replace(/^\uFEFF/, "");
+  const lines = normalized.split(/\r?\n/);
+  if (lines[0]?.trim() !== "---") return {};
+  const end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  if (end < 0) return {};
+  const out = {};
+  let pending = null;
+  const flush = () => {
+    if (pending && pending.items.length > 0) out[pending.key] = pending.items;
+    pending = null;
+  };
+  for (const line of lines.slice(1, end)) {
+    const item = /^\s*-\s*(.+)$/.exec(line);
+    if (pending && item) {
+      pending.items.push(unquote(item[1]));
+      continue;
+    }
+    flush();
+    const match = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
+    if (!match) continue;
+    const key = match[1];
+    const value = unquote(match[2]);
+    if (AGENT_LIST_FIELDS.has(key)) {
+      if (value === "") pending = { key, items: [] };
+      else out[key] = listItems(value);
+    } else if (AGENT_SCALAR_FIELDS.has(key)) {
+      if (value !== "") out[key] = value;
+    } else if (AGENT_NUMERIC_FIELDS.has(key)) {
+      if (value === "") continue;
+      const numeric = Number(value);
+      out[key] = Number.isFinite(numeric) ? numeric : value;
+    }
+  }
+  flush();
+  return out;
+}
+async function readAgentFile(file, name, errors) {
+  let content;
+  let mtimeMs;
+  try {
+    const stat = await fs4.stat(file);
+    if (!stat.isFile()) {
+      report(errors, "agents", `${file}: not a regular file`);
+      return null;
+    }
+    if (stat.size > MAX_SKILL_BYTES) {
+      report(errors, "agents", `${file}: over ${MAX_SKILL_BYTES} bytes, omitting`);
+      return null;
+    }
+    mtimeMs = stat.mtimeMs;
+    content = await fs4.readFile(file, "utf8");
+  } catch (err2) {
+    report(errors, "agents", `${file}: ${message(err2)}`);
+    return null;
+  }
+  const parsed = parseSkillFrontmatter(content);
+  const def = coerceStoredAgentDefinition({
+    ...agentFrontmatterFields(content),
+    name,
+    description: parsed.description ?? "",
+    prompt: (parsed.body ?? "").replace(/^\r?\n/, ""),
+    enabled: true,
+    createdAt: mtimeMs,
+    updatedAt: mtimeMs
+  });
+  if (!def) {
+    report(errors, "agents", `${file}: definition failed validation${parsed.errors.length ? ` (${parsed.errors.join("; ")})` : ""}`);
+    return null;
+  }
+  return def;
+}
+async function scanAgents(dir, pluginReal, manifest, errors) {
+  const files = [];
+  if (manifest?.agentsDeclared) {
+    for (const raw of manifest.agentPaths) {
+      files.push(...await manifestMarkdownFiles(raw, dir, pluginReal, "agents", errors, false));
+    }
+  } else {
+    files.push(...await walkMarkdown(join4(dir, AGENTS_DIR), pluginReal, "agents", errors, false));
+  }
+  const out = [];
+  const claim = nameClaimer("agents", errors);
+  for (const { file, name } of files) {
+    const def = await readAgentFile(file, name, errors);
+    if (def && claim(name, file)) out.push(def);
+  }
+  return out;
+}
+function mergeHooks(target, value) {
+  for (const [event, matchers] of Object.entries(value)) {
+    target[event] = [...target[event] ?? [], ...matchers];
+  }
+}
+function validateHooks(raw, source, errors) {
+  const result = validateSessionHooksConfig(raw);
+  if (!result.ok) {
+    report(errors, "hooks", `${source}: ${result.errors.map((e) => `${e.path}: ${e.message}`).join("; ")}`);
+    return null;
+  }
+  return result.value;
+}
+async function applyHooksDocument(file, declared, pluginReal, errors, target, seen) {
+  const real = await realInside(pluginReal, file, "hooks", errors);
+  if (!real) return;
+  const doc = await readJsonDocument(real, "hooks", declared, errors);
+  if (!doc) return;
+  if (seen.has(real)) {
+    log3.debug(`plugin hooks file already loaded, skipping duplicate: ${file}`);
+    return;
+  }
+  seen.add(real);
+  if (doc.modules !== void 0) {
+    report(errors, "modules", `${file}: executable hook modules are not loaded (data-only): ${JSON.stringify(doc.modules)}`);
+  }
+  if (doc.hooks === void 0) return;
+  const value = validateHooks(doc.hooks, file, errors);
+  if (value) mergeHooks(target, value);
+}
+async function scanHooks(dir, pluginReal, manifest, errors) {
+  const hooks = {};
+  const seen = /* @__PURE__ */ new Set();
+  await applyHooksDocument(join4(dir, HOOKS_FILE), false, pluginReal, errors, hooks, seen);
+  for (const addition of manifest?.hooks ?? []) {
+    if ("inline" in addition) {
+      const value = validateHooks(addition.inline, `${dir}: manifest hooks`, errors);
+      if (value) mergeHooks(hooks, value);
+      continue;
+    }
+    const target = lexicalTarget(dir, addition.path, "hooks", errors);
+    if (target) await applyHooksDocument(target, true, pluginReal, errors, hooks, seen);
+  }
+  return hooks;
+}
+function mergeMcpServers(target, raw, source, dir, errors) {
+  if (raw === void 0) return;
+  if (!isPlainObject(raw)) {
+    report(errors, "mcp", `${source}: mcpServers must be an object keyed by server name`);
+    return;
+  }
+  for (const [name, config] of Object.entries(raw)) {
+    if (Object.hasOwn(target, name)) log3.warn(`plugin ${dir}: MCP server ${name} redeclared by ${source}, the later declaration wins`);
+    target[name] = config;
+  }
+}
+async function scanMcpServers(dir, pluginReal, manifest, errors) {
+  const servers = /* @__PURE__ */ Object.create(null);
+  const base = await realInside(pluginReal, join4(dir, MCP_FILE), "mcp", errors);
+  const baseDoc = base ? await readJsonDocument(base, "mcp", false, errors) : null;
+  if (baseDoc) mergeMcpServers(servers, baseDoc.mcpServers, MCP_FILE, dir, errors);
+  for (const addition of manifest?.mcpServers ?? []) {
+    if ("inline" in addition) {
+      mergeMcpServers(servers, addition.inline, "manifest mcpServers", dir, errors);
+      continue;
+    }
+    if (isMcpBundlePath(addition.path)) {
+      report(errors, "mcpb", `${addition.path}: MCPB/DXT binary bundles are not supported on the native provider`);
+      continue;
+    }
+    const target = lexicalTarget(dir, addition.path, "mcpServers", errors);
+    if (!target) continue;
+    const real = await realInside(pluginReal, target, "mcp", errors);
+    if (!real) continue;
+    const doc = await readJsonDocument(real, "mcp", true, errors);
+    if (doc) mergeMcpServers(servers, doc.mcpServers, addition.path, dir, errors);
+  }
+  return servers;
+}
+async function collect(kind, fallback, errors, scan) {
+  try {
+    return await scan();
+  } catch (err2) {
+    report(errors, kind, message(err2));
+    return fallback;
+  }
+}
+async function scanClaudePlugin(entry) {
+  const dir = entry.dir;
+  const errors = [];
+  const pluginReal = await fs4.realpath(dir);
+  let manifest;
+  try {
+    manifest = await readPluginManifest(dir, errors);
+  } catch (err2) {
+    report(errors, "manifest", `${join4(dir, MANIFEST_FILE)}: ${message(err2)}`);
+  }
+  const name = manifest?.name ?? entry.name;
+  const commands = await collect("commands", [], errors, () => scanCommands(dir, pluginReal, manifest, errors));
+  const agents = await collect("agents", [], errors, () => scanAgents(dir, pluginReal, manifest, errors));
+  const hooks = await collect("hooks", {}, errors, () => scanHooks(dir, pluginReal, manifest, errors));
+  const mcpServers = await collect("mcp", {}, errors, () => scanMcpServers(dir, pluginReal, manifest, errors));
+  return { key: entry.key, name, dir, commands, agents, hooks, mcpServers, errors };
+}
+async function listClaudePluginContributions(source, enabledPlugins) {
+  const entries = source.getEnabledPluginEntries(enabledPlugins);
+  const out = [];
+  for (const entry of entries) {
+    try {
+      out.push(await scanClaudePlugin(entry));
+    } catch (err2) {
+      const detail = message(err2);
+      log3.warn(`plugin ${entry.name} (${entry.dir}): contribution scan failed: ${detail}`);
+      out.push({
+        key: entry.key,
+        name: entry.name,
+        dir: entry.dir,
+        commands: [],
+        agents: [],
+        hooks: {},
+        mcpServers: {},
+        errors: [{ kind: "scan", detail }]
+      });
+    }
+  }
+  return out;
+}
+
+// src/skills.ts
+import { promises as fs5, realpathSync } from "node:fs";
+import { basename as basename2, dirname, isAbsolute as isAbsolute3, join as join5, relative as relative2, resolve as resolve3, sep as sep3 } from "node:path";
+var log4 = createLogger("claude-plugin-skills");
+var SKILL_FILE2 = "SKILL.md";
+var DEFAULT_SKILLS_DIR = "skills";
+var FRONTMATTER_NAME_ERROR = "frontmatter.name is not a valid skill name";
+function sanitizeSkillName(name) {
+  return name.replace(/[^a-zA-Z0-9_-]/g, "-");
+}
+function singleDirSkillName(prefix, frontmatterName, dir) {
+  const trimmed = frontmatterName?.trim() ?? "";
+  const stripped = trimmed.startsWith(`${prefix}:`) ? trimmed.slice(prefix.length + 1) : trimmed;
+  return sanitizeSkillName(stripped || basename2(dir));
+}
+async function readPluginManifest2(dir) {
+  let raw;
+  try {
+    raw = await fs5.readFile(join5(dir, ".claude-plugin", "plugin.json"), "utf8");
+  } catch (err2) {
+    if (err2.code === "ENOENT") return void 0;
+    throw err2;
+  }
+  const parsed = JSON.parse(raw);
+  const name = typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : void 0;
+  const rawSkills = parsed.skills;
+  if (typeof rawSkills === "string") {
+    return { name, skillsDeclared: rawSkills !== "", skillEntries: rawSkills ? [rawSkills] : [] };
+  }
+  if (Array.isArray(rawSkills)) {
+    const entries = rawSkills.filter((s) => typeof s === "string");
+    if (entries.length !== rawSkills.length) {
+      log4.warn(`plugin manifest ${dir}: non-string skills entries ignored`);
+    }
+    return { name, skillsDeclared: true, skillEntries: entries };
+  }
+  if (rawSkills !== void 0) {
+    log4.warn(`plugin manifest ${dir}: skills field must be a string or string[], ignored`);
+  }
+  return { name, skillsDeclared: false, skillEntries: [] };
+}
+async function isFile(path) {
+  try {
+    return (await fs5.stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+async function isDirectory(path) {
+  try {
+    return (await fs5.stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+async function readPluginSkill(file, pluginDir, prefix, seen, deriveName) {
+  let stat;
+  try {
+    stat = await fs5.stat(file);
+  } catch (err2) {
+    if (err2.code !== "ENOENT") {
+      log4.warn(`plugin skill stat failed ${file}: ${err2.message ?? err2}`);
+    }
+    return null;
+  }
+  if (!stat.isFile()) return null;
+  if (stat.size > MAX_SKILL_BYTES) {
+    log4.warn(`plugin skill over ${MAX_SKILL_BYTES} bytes, omitting: ${file}`);
+    return null;
+  }
+  let key;
+  try {
+    key = realpathSync(file);
+  } catch (err2) {
+    log4.warn(`plugin skill realpath failed, keeping without dedup ${file}: ${err2.message ?? err2}`);
+    key = file;
+  }
+  if (seen.has(key)) {
+    log4.debug(`skipping duplicate plugin skill (realpath already loaded): ${file}`);
+    return null;
+  }
+  let content;
+  try {
+    content = await fs5.readFile(file, "utf8");
+  } catch (err2) {
+    log4.warn(`plugin skill read failed, omitting ${file}: ${err2.message ?? err2}`);
+    return null;
+  }
+  seen.add(key);
+  const parsed = parseSkillFrontmatter(content);
+  const errors = parsed.errors.filter((e) => e !== FRONTMATTER_NAME_ERROR);
+  const skillName = deriveName(parsed.name, dirname(file));
+  return {
+    scope: "plugin",
+    name: `${prefix}:${skillName}`,
+    description: parsed.description ?? "",
+    path: file,
+    relativePath: relative2(pluginDir, file),
+    readOnly: true,
+    valid: errors.length === 0,
+    errors,
+    updatedAt: stat.mtimeMs,
+    size: stat.size,
+    plugin: prefix,
+    ...parsed.disableModelInvocation !== void 0 ? { disableModelInvocation: parsed.disableModelInvocation } : {},
+    ...parsed.userInvocable !== void 0 ? { userInvocable: parsed.userInvocable } : {},
+    ...parsed.argumentHint !== void 0 ? { argumentHint: parsed.argumentHint } : {}
+  };
+}
+async function scanSkillsRoot(root, pluginDir, prefix, seen) {
+  let entries;
+  try {
+    entries = await fs5.readdir(root, { withFileTypes: true });
+  } catch (err2) {
+    log4.warn(`plugin skills root readdir failed, omitting ${root}: ${err2.message ?? err2}`);
+    return [];
+  }
+  const dirs = entries.filter((e) => e.isDirectory() || e.isSymbolicLink()).sort((a, b) => a.name.localeCompare(b.name));
+  const out = [];
+  for (const entry of dirs) {
+    const record = await readPluginSkill(
+      join5(root, entry.name, SKILL_FILE2),
+      pluginDir,
+      prefix,
+      seen,
+      (_frontmatterName, dir) => sanitizeSkillName(basename2(dir))
+    );
+    if (record) out.push(record);
+  }
+  return out;
+}
+async function scanManifestEntry(target, pluginDir, prefix, seen) {
+  const direct = join5(target, SKILL_FILE2);
+  if (await isFile(direct)) {
+    const record = await readPluginSkill(direct, pluginDir, prefix, seen, (fmName, dir) => singleDirSkillName(prefix, fmName, dir));
+    return record ? [record] : [];
+  }
+  return scanSkillsRoot(target, pluginDir, prefix, seen);
+}
+async function scanPlugin(entry, seen) {
+  const dir = entry.dir;
+  const manifest = await readPluginManifest2(dir);
+  const prefix = manifest?.name ?? entry.name;
+  const isRoot = dir === entry.cloneDir;
+  const defaultRoot = resolve3(dir, DEFAULT_SKILLS_DIR);
+  const resolvedEntries = [];
+  for (const raw of manifest?.skillEntries ?? []) {
+    const target = resolve3(dir, raw);
+    const rel = relative2(dir, target);
+    if (rel === ".." || rel.startsWith(`..${sep3}`) || isAbsolute3(rel)) {
+      log4.warn(`plugin ${prefix}: manifest skills entry escapes the plugin dir, skipping: ${raw}`);
+      continue;
+    }
+    if (target === defaultRoot) continue;
+    if (isRoot && target === resolve3(dir)) continue;
+    resolvedEntries.push(target);
+  }
+  const out = [];
+  const defaultExists = await isDirectory(defaultRoot);
+  if (defaultExists && !(isRoot && resolvedEntries.length > 0)) {
+    out.push(...await scanSkillsRoot(defaultRoot, dir, prefix, seen));
+  }
+  for (const target of resolvedEntries) {
+    out.push(...await scanManifestEntry(target, dir, prefix, seen));
+  }
+  if (!isRoot && !defaultExists && !manifest?.skillsDeclared && await isFile(join5(dir, SKILL_FILE2))) {
+    const record = await readPluginSkill(
+      join5(dir, SKILL_FILE2),
+      dir,
+      prefix,
+      seen,
+      (fmName, skillDir) => singleDirSkillName(prefix, fmName, skillDir)
+    );
+    if (record) out.push(record);
+  }
+  return out;
+}
+async function listClaudePluginSkills(mpStore, enabledPlugins) {
+  const entries = mpStore.getEnabledPluginEntries(enabledPlugins);
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of entries) {
+    try {
+      out.push(...await scanPlugin(entry, seen));
+    } catch (err2) {
+      log4.warn(`plugin ${entry.name} (${entry.dir}): skill scan failed, omitting: ${err2.message ?? err2}`);
+    }
+  }
+  return out;
+}
+
+// src/source.ts
+var MCP_NAMES_CACHE_TTL_MS = 3e4;
+var MCP_SERVER_LIMIT = 24;
+var MCP_SERVER_NAME_MAX_CHARS = 64;
+var mcpCache = /* @__PURE__ */ new Map();
+async function mcpServerNames(dir) {
+  const now = Date.now();
+  const hit = mcpCache.get(dir);
+  if (hit !== void 0 && now - hit.at < MCP_NAMES_CACHE_TTL_MS) return hit.names;
+  let names = [];
+  try {
+    const raw = await fs6.readFile(join6(dir, ".mcp.json"), "utf8");
+    const parsed = JSON.parse(raw);
+    const servers = parsed?.mcpServers;
+    if (servers !== null && typeof servers === "object" && !Array.isArray(servers)) {
+      names = Object.keys(servers).filter((name) => name.trim() !== "" && !new RegExp("\\p{Cc}", "u").test(name)).sort().slice(0, MCP_SERVER_LIMIT).map((name) => name.slice(0, MCP_SERVER_NAME_MAX_CHARS));
+    }
+  } catch {
+  }
+  mcpCache.set(dir, { at: now, names });
+  return names;
+}
+function createClaudeMarketplaceSource(store2, entry, pluginId) {
+  return {
+    id: `${pluginId}:marketplace:${entry.key}`,
+    selectionKey: entry.key,
+    async list(query) {
+      if (query.selection !== void 0 && !query.selection.includes(entry.key)) {
+        return { namespace: entry.name };
+      }
+      const [contributions, skills] = await Promise.all([
+        listClaudePluginContributions(store2, [entry.key]),
+        listClaudePluginSkills(store2, [entry.key])
+      ]);
+      const contribution = contributions[0];
+      if (!contribution) {
+        return {
+          namespace: entry.name,
+          errors: [{ kind: "scan", detail: `no contribution record for ${entry.key}` }]
+        };
+      }
+      return {
+        namespace: contribution.name,
+        skills,
+        commands: contribution.commands,
+        agents: contribution.agents,
+        hooks: contribution.hooks,
+        mcpServers: contribution.mcpServers,
+        errors: contribution.errors
+      };
+    },
+    async describe() {
+      const mcpServers = await mcpServerNames(entry.dir);
+      return {
+        name: entry.name,
+        selectionKey: entry.key,
+        ...entry.description !== void 0 ? { description: entry.description } : {},
+        ...mcpServers.length > 0 ? { mcpServers } : {}
+      };
+    }
+  };
+}
+
+// src/ops.ts
+import { mkdir, rm as rm2 } from "node:fs/promises";
+import { existsSync as existsSync3 } from "node:fs";
+import { dirname as dirname2, join as join7 } from "node:path";
+
+// ../../server/git-clone.ts
+import { execFile as execFile2 } from "node:child_process";
+import { promisify as promisify2 } from "node:util";
+
+// ../../server/errors.ts
+var HttpError = class extends Error {
+  constructor(status, message2, body) {
+    super(message2);
+    this.status = status;
+    this.name = "HttpError";
+    this.body = body;
+  }
+  /** Optional structured response body. When set, the error handler emits
+   *  this verbatim instead of `{ error: message }` — used for typed error
+   *  contracts (e.g. PluginCommandError) the client branches on by field. */
+  body;
+};
+
+// ../../server/git.ts
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+var log5 = createLogger("git");
+var execFileAsync = promisify(execFile);
+var GIT_ERROR_CAP = 500;
+var ANSI_SGR_RE = new RegExp(String.fromCharCode(27, 91) + "[0-9;]*m", "g");
+function trimGitErrorOutput(raw) {
+  const clean = raw.replace(ANSI_SGR_RE, "");
+  const bytes = Buffer.byteLength(clean, "utf8");
+  if (bytes <= GIT_ERROR_CAP) return clean;
+  const ELISION = "\n... [stderr truncated] ...\n";
+  const headBytes = Math.floor(GIT_ERROR_CAP * 0.6);
+  const tailBytes = GIT_ERROR_CAP - headBytes - ELISION.length;
+  const buf = Buffer.from(clean, "utf8");
+  const headEnd = snapDownToCodepoint(buf, headBytes);
+  const tailStart = snapUpToCodepoint(buf, bytes - tailBytes);
+  return buf.subarray(0, headEnd).toString("utf8") + ELISION + buf.subarray(tailStart).toString("utf8");
+}
+var MAX_AI_DIFF_BYTES = 16 * 1024;
+function snapDownToCodepoint(buf, offset) {
+  let i = Math.min(offset, buf.length);
+  while (i > 0 && (buf[i] & 192) === 128) i--;
+  return i;
+}
+function snapUpToCodepoint(buf, offset) {
+  let i = Math.max(0, Math.min(offset, buf.length));
+  while (i < buf.length && (buf[i] & 192) === 128) i++;
+  return i;
+}
+
+// ../../server/git-clone.ts
+var log6 = createLogger("git-clone");
+var execFileAsync2 = promisify2(execFile2);
+var CLONE_TIMEOUT_MS = 5 * 60 * 1e3;
+var FULL_CLONE_TIMEOUT_MS = 10 * 60 * 1e3;
+var PULL_TIMEOUT_MS = 6e4;
+var NON_INTERACTIVE_ENV = {
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_ASKPASS: "echo",
+  GCM_INTERACTIVE: "never"
+};
+function assertHttpsUrl(url) {
+  if (typeof url !== "string" || !url) {
+    throw new HttpError(400, "git URL required");
+  }
+  if (url.length > 4096) {
+    throw new HttpError(400, "git URL too long");
+  }
+  if (url.includes("\0")) {
+    throw new HttpError(400, "git URL contains NUL byte");
+  }
+  if (!/^https:\/\/[^\s]+$/.test(url)) {
+    throw new HttpError(400, "only https:// URLs are supported");
+  }
+}
+async function runGitOutside(args, cwd, timeoutMs = PULL_TIMEOUT_MS) {
+  const start = Date.now();
+  try {
+    const { stdout } = await execFileAsync2("git", [...args], {
+      cwd,
+      timeout: timeoutMs,
+      maxBuffer: MAX_BUFFER_BYTES,
+      encoding: "utf8",
+      windowsHide: true,
+      env: { ...process.env, ...NON_INTERACTIVE_ENV }
+    });
+    log6.debug(`git ${args[0]} ok in ${Date.now() - start}ms`);
+    return stdout;
+  } catch (err2) {
+    const elapsed = Date.now() - start;
+    const e = err2;
+    if (e.code === "ENOENT") {
+      log6.error("git executable not found in PATH");
+      throw new HttpError(503, "git executable not found in PATH");
+    }
+    if (e.code === "ENOBUFS" || e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+      const partial = trimGitErrorOutput((e.stderr || e.message || "").trim());
+      throw new HttpError(500, `git output exceeded maxBuffer: ${partial}`);
+    }
+    if (e.killed) {
+      log6.error(`git ${args[0]} timed out after ${elapsed}ms`);
+      throw new HttpError(504, "git command timed out");
+    }
+    if (typeof e.code === "number") {
+      const detail = trimGitErrorOutput((e.stderr || e.message || "").trim());
+      log6.error(`git ${args[0]} exit=${e.code} elapsed=${elapsed}ms: ${detail.slice(0, LOG_PREVIEW_CAP)}`);
+      throw new HttpError(500, `git failed (exit ${e.code}): ${detail}`);
+    }
+    log6.error(`git ${args[0]} failed elapsed=${elapsed}ms: ${e.message}`);
+    throw new HttpError(500, `git failed: ${e.message}`);
+  }
+}
+async function gitClone(url, dest, opts = {}) {
+  assertHttpsUrl(url);
+  const args = ["clone", "--depth", "1", "--single-branch"];
+  if (opts.ref) {
+    if (typeof opts.ref !== "string" || opts.ref.includes("\0") || opts.ref.length > 256) {
+      throw new HttpError(400, "invalid ref");
+    }
+    args.push("--branch", opts.ref);
+  }
+  args.push("--", url, dest);
+  log6.info(`clone url=${url} ref=${opts.ref ?? "(default)"} dest=${dest}`);
+  await runGitOutside(args, void 0, CLONE_TIMEOUT_MS);
+}
+async function gitCloneAtSha(url, dest, opts) {
+  assertHttpsUrl(url);
+  if (typeof opts.sha !== "string" || !/^[0-9a-f]{7,40}$/i.test(opts.sha)) {
+    throw new HttpError(400, "invalid sha");
+  }
+  log6.info(`cloneAtSha url=${url} sha=${opts.sha} ref=${opts.ref ?? "(none)"}`);
+  await runGitOutside(["clone", "--no-checkout", "--", url, dest], void 0, FULL_CLONE_TIMEOUT_MS);
+  try {
+    await runGitOutside(["-C", dest, "checkout", opts.sha], void 0, CLONE_TIMEOUT_MS);
+  } catch (err2) {
+    if (opts.ref && typeof opts.ref === "string" && !opts.ref.includes("\0") && opts.ref.length <= 256) {
+      log6.warn(`cloneAtSha checkout failed, retrying with ref=${opts.ref}`);
+      await runGitOutside(["-C", dest, "fetch", "origin", opts.ref], void 0, FULL_CLONE_TIMEOUT_MS);
+      await runGitOutside(["-C", dest, "checkout", opts.sha], void 0, CLONE_TIMEOUT_MS);
+    } else {
+      throw err2;
+    }
+  }
+}
+async function gitPull(cwd) {
+  const before = await gitGetHeadSha(cwd);
+  await runGitOutside(["pull", "--ff-only"], cwd);
+  const after = await gitGetHeadSha(cwd);
+  return { updated: before !== after, newSha: after };
+}
+async function gitBranchName(cwd) {
+  try {
+    const out = await runGitOutside(["branch", "--show-current"], cwd);
+    return out.trim();
+  } catch (err2) {
+    log6.warn(`branch resolve failed for ${cwd}: ${err2.message}`);
+    return "";
+  }
+}
+async function gitGetHeadSha(cwd) {
+  const stdout = await runGitOutside(["rev-parse", "HEAD"], cwd);
+  const sha = stdout.trim();
+  if (!/^[0-9a-f]{40}$/i.test(sha)) {
+    throw new HttpError(500, `unexpected HEAD output: ${sha.slice(0, COMMAND_PREVIEW_CAP)}`);
+  }
+  return sha;
+}
+function parseLsRemoteSha(stdout) {
+  for (const line of stdout.split("\n")) {
+    const tok = line.trim().split(/\s+/)[0] ?? "";
+    if (/^[0-9a-f]{40}$/i.test(tok)) return tok;
+  }
+  return "";
+}
+async function gitLsRemoteHead(url, ref) {
+  assertHttpsUrl(url);
+  const refArg = ref && typeof ref === "string" && !ref.includes("\0") && ref.length <= 256 ? ref : "HEAD";
+  let stdout = await runGitOutside(["ls-remote", "--", url, refArg], void 0, PULL_TIMEOUT_MS);
+  let sha = parseLsRemoteSha(stdout);
+  if (!sha && refArg === "HEAD") {
+    stdout = await runGitOutside(["ls-remote", "--", url], void 0, PULL_TIMEOUT_MS);
+    sha = parseLsRemoteSha(stdout);
+  }
+  if (!sha) {
+    throw new HttpError(500, "ls-remote returned no parseable SHA");
+  }
+  return sha;
+}
+
+// src/ops.ts
+var log7 = createLogger("mp-ops");
+function assertSafeName(name, label) {
+  if (typeof name !== "string" || !/^[a-zA-Z0-9._-]+$/.test(name) || name.startsWith(".")) {
+    throw new HttpError(400, `invalid ${label}: "${name}" \u2014 must match [a-zA-Z0-9._-] and not start with a dot`);
+  }
+}
+function toMpListItem(e, store2) {
+  const enabledMap = store2.enabledMapFor(e.id);
+  const enabledCount = e.manifest.plugins.reduce(
+    (n, p) => enabledMap[p.name] === true ? n + 1 : n,
+    0
+  );
+  return {
+    id: e.id,
+    displayName: e.displayName,
+    source: { ...e.source, branch: e.branch ?? e.source.ref },
+    addedAt: e.addedAt,
+    lastRefreshedAt: e.lastRefreshedAt,
+    lastSha: e.lastSha,
+    pluginCount: e.manifest.plugins.length,
+    enabledCount,
+    manifestVersion: e.manifest.version,
+    ownerName: e.manifest.owner?.name
+  };
+}
+function toPluginListItem(p, enabled) {
+  return {
+    name: p.name,
+    description: p.description,
+    version: p.version,
+    author: p.author,
+    category: p.category,
+    tags: p.tags,
+    enabled
+  };
+}
+function listMarketplaces(store2) {
+  const items = store2.list().map((e) => toMpListItem(e, store2));
+  items.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return items;
+}
+function listMarketplacePlugins(store2, id) {
+  const entry = store2.get(id);
+  if (!entry) throw new HttpError(404, `marketplace ${id} not found`);
+  const enabledMap = store2.enabledMapFor(id);
+  const plugins = entry.manifest.plugins.map((p) => toPluginListItem(p, enabledMap[p.name] === true));
+  plugins.sort((a, b) => a.name.localeCompare(b.name));
+  return plugins;
+}
+async function checkMarketplaceUpdates(store2) {
+  const entries = store2.list();
+  const settled = await Promise.allSettled(
+    entries.map(async (e) => {
+      const remoteSha = await gitLsRemoteHead(e.source.url, e.source.ref);
+      return { id: e.id, hasUpdate: remoteSha !== e.lastSha, remoteSha };
+    })
+  );
+  return settled.map((r, i) => {
+    const id = entries[i].id;
+    if (r.status === "fulfilled") return r.value;
+    const reason = r.reason;
+    const msg = reason instanceof HttpError ? reason.message : reason instanceof Error ? reason.message : String(reason);
+    log7.warn(`check-updates failed for ${id}: ${msg.slice(0, LOG_PREVIEW_CAP)}`);
+    return { id, hasUpdate: false, error: msg.slice(0, ERROR_DETAIL_CAP) };
+  });
+}
+async function setMarketplacePluginEnabled(store2, id, plugin, enabled) {
+  assertSafeName(id, "marketplace id");
+  assertSafeName(plugin, "plugin name");
+  const entry = store2.get(id);
+  if (!entry) throw new HttpError(404, `marketplace ${id} not found`);
+  const pluginEntry = entry.manifest.plugins.find((p) => p.name === plugin);
+  if (!pluginEntry) {
+    throw new HttpError(404, `plugin ${plugin} not in marketplace ${id}`);
+  }
+  if (enabled && pluginEntry.source?.kind === "git-subdir") {
+    await ensureExternalClone(store2, pluginEntry.source);
+  }
+  store2.setEnabled(plugin, id, enabled);
+  await store2.flush();
+  if (!enabled && pluginEntry.source?.kind === "git-subdir") {
+    await store2.pruneExternalClones();
+  }
+  return toPluginListItem(pluginEntry, enabled);
+}
+async function removeMarketplace(store2, id) {
+  assertSafeName(id, "marketplace id");
+  if (!store2.has(id)) throw new HttpError(404, `marketplace ${id} not found`);
+  await store2.removeEntry(id);
+}
+async function ensureExternalClone(store2, src) {
+  const cloneDir = store2.externalCloneDir(src.url, src.sha);
+  if (existsSync3(cloneDir)) {
+    if (existsSync3(join7(cloneDir, ".git"))) {
+      try {
+        const head = await gitGetHeadSha(cloneDir);
+        if (head === src.sha || head.startsWith(src.sha)) return;
+      } catch {
+      }
+    }
+    await rm2(cloneDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
+    });
+  }
+  await mkdir(dirname2(cloneDir), { recursive: true });
+  try {
+    await gitCloneAtSha(src.url, cloneDir, { sha: src.sha, ref: src.ref });
+  } catch (err2) {
+    await rm2(cloneDir, { recursive: true, force: true }).catch(() => {
+    });
+    throw err2;
+  }
+}
+async function addMarketplaceByUrl(store2, opts) {
+  const { url, ref } = opts;
+  assertHttpsUrl(url);
+  const id = store2.generateId(url);
+  const cloneDir = store2.cloneDirFor(id);
+  await mkdir(dirname2(cloneDir), { recursive: true });
+  await gitClone(url, cloneDir, { ref });
+  let parseResult;
+  try {
+    parseResult = await parseRepoManifest(cloneDir);
+  } catch (err2) {
+    try {
+      await rm2(cloneDir, { recursive: true, force: true });
+    } catch {
+    }
+    throw new HttpError(400, `plugin source parse failed: ${err2.message}`);
+  }
+  const sha = await gitGetHeadSha(cloneDir);
+  const branch = await gitBranchName(cloneDir) || ref || void 0;
+  const now = Date.now();
+  const entry = {
+    id,
+    displayName: parseResult.manifest.name || id,
+    source: { type: "https", url, ref },
+    cloneDir,
+    addedAt: now,
+    lastRefreshedAt: now,
+    lastSha: sha,
+    branch,
+    manifest: parseResult.manifest
+  };
+  store2.upsert(entry);
+  await store2.flush();
+  return { entry, warnings: parseResult.warnings };
+}
+async function refreshMarketplace(store2, id) {
+  assertSafeName(id, "marketplace id");
+  const entry = store2.get(id);
+  if (!entry) throw new HttpError(404, `marketplace ${id} not found`);
+  const { newSha, updated } = await gitPull(entry.cloneDir);
+  const parseResult = await parseRepoManifest(entry.cloneDir);
+  const next = {
+    ...entry,
+    lastRefreshedAt: Date.now(),
+    lastSha: newSha,
+    manifest: parseResult.manifest,
+    displayName: parseResult.manifest.name || entry.displayName,
+    branch: await gitBranchName(entry.cloneDir) || entry.source.ref || void 0
+  };
+  store2.upsert(next);
+  await store2.flush();
+  const enabledMap = store2.enabledMapFor(id);
+  for (const p of next.manifest.plugins) {
+    if (p.source?.kind === "git-subdir" && enabledMap[p.name] === true) {
+      try {
+        await ensureExternalClone(store2, p.source);
+      } catch (err2) {
+        log7.warn(`refresh re-clone failed for ${p.name}@${id}: ${err2.message}`);
+      }
+    }
+  }
+  await store2.pruneExternalClones();
+  return { entry: next, updated, warnings: parseResult.warnings };
+}
+
+// src/tools.ts
+var MARKETPLACE_TOOLS_SERVER_NAME = "marketplace-tools";
+function ok(text) {
+  return { content: [{ type: "text", text }] };
+}
+function err(message2) {
+  return { content: [{ type: "text", text: message2 }], isError: true };
+}
+async function guard(fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    return err(e instanceof Error ? e.message : String(e));
+  }
+}
+function json(value) {
+  return ok(JSON.stringify(value, null, 2));
+}
+function buildMarketplaceTools(host, api) {
+  const { z, defineTool } = api;
+  const readOnly = { annotations: { readOnlyHint: true } };
+  return [
+    defineTool({
+      name: "list",
+      description: "List the installed plugin marketplaces with their source URL, plugin counts and last-refreshed metadata. Enabling a plugin IS installing it, so enabledCount is how many of the marketplace's plugins are installed.",
+      input: {},
+      handler: async () => guard(async () => json({ marketplaces: host.list() })),
+      ...readOnly
+    }),
+    defineTool({
+      name: "plugins",
+      description: "List one marketplace's plugins with their description, version, author, category, tags and whether each is enabled (installed). id is the marketplace id from list.",
+      input: { id: z.string().describe("marketplace id (from list)") },
+      handler: async (a) => guard(async () => json({ plugins: host.plugins(a.id) })),
+      ...readOnly
+    }),
+    defineTool({
+      name: "add",
+      description: "Install a plugin marketplace by cloning its git repository and parsing the manifest. url must be an HTTPS git URL; ref is an optional branch/tag. Returns the new marketplace id, its plugins and any manifest parse warnings.",
+      input: {
+        url: z.string().describe("HTTPS git URL of the marketplace repo"),
+        ref: z.string().optional().describe("branch or tag to clone; defaults to the remote default branch")
+      },
+      handler: async (a) => guard(async () => json(await host.add(a.url, a.ref)))
+    }),
+    defineTool({
+      name: "check_updates",
+      description: "Check every marketplace upstream for new commits (git ls-remote against the stored SHA). Per-marketplace failures are isolated and reported on that entry. Read-only: no store or disk writes; only `git ls-remote`.",
+      input: {},
+      handler: async () => guard(async () => json({ updates: await host.checkUpdates() })),
+      ...readOnly
+    }),
+    defineTool({
+      name: "set_plugin_enabled",
+      description: "Enable or disable a plugin in a marketplace. Enabling installs it for subsequent sessions; disabling removes it. Returns the plugin's updated record.",
+      input: {
+        id: z.string().describe("marketplace id (from list)"),
+        plugin: z.string().describe("plugin name (from plugins)"),
+        enabled: z.boolean()
+      },
+      handler: async (a) => guard(async () => json({ plugin: await host.setPluginEnabled(a.id, a.plugin, a.enabled) }))
+    }),
+    defineTool({
+      name: "remove",
+      description: "Hard-remove a plugin marketplace: disables its enabled plugins on every live session, then deletes the entry, its enabled-plugin flags and its clone directory. Destructive \u2014 requires confirm: true.",
+      input: {
+        id: z.string().describe("marketplace id (from list)"),
+        confirm: z.boolean().optional().describe("must be true; the call is refused otherwise")
+      },
+      handler: async (a) => guard(async () => {
+        if (a.confirm !== true) throw new Error("confirm: true required for destructive remove");
+        await host.remove(a.id);
+        return json({ ok: true });
+      })
+    })
+  ];
+}
+
+// src/service.ts
+var ctx;
+var store;
+var sourceLeases = /* @__PURE__ */ new Map();
+function paramsOf(context) {
+  const value = context.params;
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function dataResult(context, data, level = "info") {
+  return {
+    type: "notification",
+    invocationId: context.invocationId,
+    level,
+    content: { kind: "text", text: JSON.stringify(data) }
+  };
+}
+function errorResult(context, err2) {
+  return dataResult(context, { error: err2 instanceof Error ? err2.message : String(err2) }, "error");
+}
+function command(fn) {
+  return async (context) => {
+    try {
+      return dataResult(context, await fn(paramsOf(context), context));
+    } catch (err2) {
+      return errorResult(context, err2);
+    }
+  };
+}
+function requireString(params, key) {
+  const value = params[key];
+  if (typeof value !== "string" || value.trim() === "") throw new Error(`${key} is required`);
+  return value.trim();
+}
+function syncSources() {
+  const enabled = new Map(store.getEnabledPluginEntries().map((entry) => [entry.key, entry]));
+  for (const [key, lease] of Array.from(sourceLeases)) {
+    if (enabled.has(key)) continue;
+    lease.dispose();
+    sourceLeases.delete(key);
+  }
+  for (const entry of enabled.values()) {
+    if (sourceLeases.has(entry.key)) continue;
+    sourceLeases.set(entry.key, ctx.contributions.register(
+      "marketplace",
+      createClaudeMarketplaceSource(store, entry, ctx.pluginId)
+    ));
+  }
+  ctx.contributions.refresh();
+}
+function disposeSources() {
+  for (const lease of sourceLeases.values()) lease.dispose();
+  sourceLeases.clear();
+}
+async function loadStore() {
+  store = new MpStore({ stateDir: ctx.paths.stateDir });
+  await store.load();
+}
+var service_default = {
+  async activate(context) {
+    ctx = context;
+    await loadStore();
+    syncSources();
+    ctx.tools.register(MARKETPLACE_TOOLS_SERVER_NAME, {
+      tools: buildMarketplaceTools({
+        list: () => listMarketplaces(store),
+        plugins: (id) => listMarketplacePlugins(store, id),
+        add: async (url, ref) => {
+          const { entry, warnings } = await addMarketplaceByUrl(store, { url, ...ref !== void 0 ? { ref } : {} });
+          syncSources();
+          return { id: entry.id, displayName: entry.displayName, plugins: listMarketplacePlugins(store, entry.id), warnings };
+        },
+        checkUpdates: () => checkMarketplaceUpdates(store),
+        setPluginEnabled: async (id, plugin, enabled) => {
+          const item = await setMarketplacePluginEnabled(store, id, plugin, enabled);
+          syncSources();
+          return item;
+        },
+        remove: async (id) => {
+          await removeMarketplace(store, id);
+          syncSources();
+        }
+      }, { z: ctx.tools.z, defineTool: ctx.tools.defineTool })
+    });
+    ctx.commands.register("list", command(async () => ({ marketplaces: listMarketplaces(store) })));
+    ctx.commands.register("plugins", command(async (params) => ({
+      plugins: listMarketplacePlugins(store, requireString(params, "id"))
+    })));
+    ctx.commands.register("check-updates", command(async () => ({
+      updates: await checkMarketplaceUpdates(store)
+    })));
+    ctx.commands.register("add", command(async (params) => {
+      const { entry, warnings } = await addMarketplaceByUrl(store, {
+        url: requireString(params, "url"),
+        ...typeof params.ref === "string" && params.ref.trim() !== "" ? { ref: params.ref.trim() } : {}
+      });
+      syncSources();
+      return { entry: toMpListItem(entry, store), warnings };
+    }));
+    ctx.commands.register("refresh", command(async (params) => {
+      const result = await refreshMarketplace(store, requireString(params, "id"));
+      syncSources();
+      return { entry: toMpListItem(result.entry, store), updated: result.updated, warnings: result.warnings };
+    }));
+    ctx.commands.register("remove", command(async (params) => {
+      if (params.confirm !== true) throw new Error("confirm: true required for destructive remove");
+      await removeMarketplace(store, requireString(params, "id"));
+      syncSources();
+      return { ok: true };
+    }));
+    ctx.commands.register("toggle", command(async (params) => {
+      if (typeof params.enabled !== "boolean") throw new Error("enabled boolean required");
+      const item = await setMarketplacePluginEnabled(
+        store,
+        requireString(params, "id"),
+        requireString(params, "plugin"),
+        params.enabled
+      );
+      syncSources();
+      return { plugin: item };
+    }));
+    ctx.commands.register("reset", command(async () => {
+      disposeSources();
+      await store.clearAll();
+      syncSources();
+      return { ok: true };
+    }));
+  },
+  deactivate() {
+    disposeSources();
+  }
+};
+export {
+  service_default as default
+};

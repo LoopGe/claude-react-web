@@ -10,8 +10,8 @@ import {
   parseRepoManifest,
   MANIFEST_REL_PATH,
   PLUGIN_MANIFEST_REL_PATH,
-} from './marketplace-parser.js'
-import { tempDir } from './__test-utils__/index.js'
+} from './parser.js'
+import { tempDir } from '../../../server/__test-utils__/index.js'
 
 function makeRepo(): string {
   const dir = tempDir('mp-parser')

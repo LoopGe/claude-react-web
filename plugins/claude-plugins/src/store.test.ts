@@ -7,10 +7,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { rmSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { MANIFEST_REL_PATH } from './marketplace-parser.js'
-import { MpStore, type MpEntry } from './mp-store.js'
-import type { MarketplaceManifest } from './marketplace-parser.js'
-import { tempDir } from './__test-utils__/index.js'
+import { MANIFEST_REL_PATH } from './parser.js'
+import { MpStore, type MpEntry } from './store.js'
+import type { MarketplaceManifest } from './parser.js'
+import { tempDir } from '../../../server/__test-utils__/index.js'
 
 function fakeManifest(plugins: string[] = []): MarketplaceManifest {
   return {

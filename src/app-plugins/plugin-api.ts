@@ -13,7 +13,7 @@ import type { EffectScope, PluginEffectHost } from '../../shared/app-plugins/eff
 import { SessionRpcError } from '../../shared/app-plugins/session-rpc.js'
 import type { SessionRpcFailure, SessionRpcSuccess } from '../../shared/app-plugins/session-rpc.js'
 import type { PluginPanelMount } from './panel-registry'
-import { pluginPanelRegistry } from './panel-registry'
+import { pluginPanelRegistry, settingsPagePanelKey } from './panel-registry'
 
 export interface PluginClientHostApi extends PluginEffectHost {
   readonly pluginId: string
@@ -30,6 +30,9 @@ export interface PluginClientHostApi extends PluginEffectHost {
   /** Register the DOM surface for a panel declared in the manifest's
    *  `contributes.panels`. Returns an idempotent disposer. */
   registerPanel(panelId: string, mount: PluginPanelMount): () => void
+  /** Register the DOM surface for a page declared in
+   *  `contributes.settingsPages`; the host mounts it inside Plugin Center. */
+  registerSettingsPage(pageId: string, mount: PluginPanelMount): () => void
 }
 
 export interface PluginApiOptions {
@@ -124,6 +127,17 @@ export function createPluginHostApi(
         return () => {}
       }
       return pluginPanelRegistry.register(pluginId, panelId, mount)
+    },
+    registerSettingsPage(pageId, mount) {
+      if (scope.closed) {
+        log.warn(`[plugin:${pluginId}] settings page '${pageId}' registered after teardown; ignored`)
+        return () => {}
+      }
+      // Manifest contributions are qualified (`<pluginId>.<local>`) on the
+      // host side; a client registers the local id. Normalize both forms so
+      // the detail page finds the mount.
+      const fullId = pageId.startsWith(`${pluginId}.`) ? pageId : `${pluginId}.${pageId}`
+      return pluginPanelRegistry.register(pluginId, settingsPagePanelKey(fullId), mount)
     },
   }
 }

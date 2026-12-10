@@ -23,8 +23,7 @@
 import { policyToDynamicSkillOverrides, type SessionSkillOverride, type EffectiveSkillPolicy } from '../shared/skills.js'
 import type { SessionToolProfile } from '../shared/tool-profile.js'
 import { listSkills } from './skills.js'
-import { listClaudePluginSkills } from './session-contributions/claude/skills.js'
-import type { MpStore } from './mp-store.js'
+import type { SkillRecord } from '../shared/skills.js'
 import type { ControlWrapOpts } from './errors.js'
 import type { Session, SessionInfo } from './session-types.js'
 import type { ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
@@ -66,11 +65,10 @@ export interface SkillManagerDeps {
    *  which pulls defaultConfig.skillLoadMode/enabledSkills — not exported
    *  from shared/skills.ts, so it's injected here). */
   effectiveSkillPolicyFor(override: SessionSkillOverride | undefined): EffectiveSkillPolicy
-  /** Marketplace store for plugin-skill discovery. When wired, the dynamic
-   *  override keyspace includes the session's plugin skills (plugin-aware
-   *  listSkills, same opt-in as the native catalog's skill port); absent,
-   *  it stays user/project only. */
-  mpStore?: MpStore
+  /** Session-contribution skills for the session (plugin sources). When wired,
+   *  the dynamic override keyspace includes them (same opt-in as the native
+   *  catalog's skill port); absent, it stays user/project only. */
+  listContributionSkills?: (s: Session) => Promise<SkillRecord[]>
 }
 
 export class SessionSkillManager {
@@ -170,8 +168,8 @@ export class SessionSkillManager {
     let availableSkills: string[]
     try {
       const list = await listSkills(s.cwd)
-      const contributed = this.deps.mpStore
-        ? await listClaudePluginSkills(this.deps.mpStore, s.enabledPlugins)
+      const contributed = this.deps.listContributionSkills
+        ? await this.deps.listContributionSkills(s)
         : []
       availableSkills = [...list.skills, ...contributed].map((skill) => skill.name)
     } catch (err) {

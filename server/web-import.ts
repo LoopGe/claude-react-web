@@ -6,14 +6,12 @@
 // server/routes/config-routes.ts 的 /config/setup 注释里记的那个 P0 缺陷。
 
 import { readFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_DIR_NAME } from './json-file-store.js'
 import { DEFAULT_PROFILE } from './config.js'
 import { coerceProfileEntries, normalizeModelList, resolveActiveProfile } from './profiles.js'
 import { McpConfigStore, type StoredMcpServer } from './mcp-config.js'
-import { MpStore, type MpEntry } from './mp-store.js'
 
 /** 网页版默认 state 目录：`~/.claude-react-web`（与 server/config.ts 的默认、
  *  以及 CLI `--state-dir` 的缺省值一致）。桌面版只读它。 */
@@ -155,35 +153,4 @@ async function assertParseableJson(file: string): Promise<void> {
 export async function readSourceMcp(dir: string): Promise<StoredMcpServer[]> {
   await assertParseableJson(join(dir, 'mcp-config.json'))
   return await new McpConfigStore({ stateDir: dir }).load()
-}
-
-export interface SourceMarketplaces {
-  entries: MpEntry[]
-  /** marketplaceId → { pluginName: enabled }。enabledPlugins 是 side state，
-   *  不复制它等于"市场搬过去了但一个插件都没启用"。 */
-  enabled: Record<string, Record<string, boolean>>
-  /** marketplaceId → 源 cloneDir 是否真的存在。 */
-  cloneExists: Record<string, boolean>
-}
-
-/** 源目录里的 marketplace，含每个市场的启用标志与克隆目录存在性。
- *
- *  与 readSourceMcp 同一条不对称规则（是设计，不是遗漏）：文件不存在 →
- *  空值；存在但不是合法 JSON → throw；合法 JSON 但形状不对 → store 的
- *  宽容路径 → 空值。
- *
- *  `load({ readOnly: true })`：MpStore 的默认 load 会自愈过期缓存（重解析
- *  clone 里的 manifest 并回写 marketplaces.json）。读别人的 state 目录不能
- *  这样——那等于桌面版去改网页版的配置文件。代价是过期缓存会被原样返回。 */
-export async function readSourceMarketplaces(dir: string): Promise<SourceMarketplaces> {
-  await assertParseableJson(join(dir, 'marketplaces.json'))
-  const store = new MpStore({ stateDir: dir })
-  const entries = await store.load({ readOnly: true })
-  const enabled: Record<string, Record<string, boolean>> = {}
-  const cloneExists: Record<string, boolean> = {}
-  for (const entry of entries) {
-    enabled[entry.id] = store.enabledMapFor(entry.id)
-    cloneExists[entry.id] = existsSync(entry.cloneDir)
-  }
-  return { entries, enabled, cloneExists }
 }

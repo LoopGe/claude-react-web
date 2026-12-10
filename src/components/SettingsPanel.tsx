@@ -52,7 +52,6 @@ import type { SettingsNavGroup } from './SettingsTabNav'
 import { useT } from '../i18n/useT'
 import type { TFunction } from '../i18n/useT'
 import { BUILTIN_PLUGIN_NAME, CAN_USE_TOOL_CALLBACK, MEMORY_DIR_PLACEHOLDER, TILDE_HOME_DIR } from './settings/settings-copy'
-import { Overlay } from './Overlay'
 import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
 import { SkillPreviewModal } from './settings/SkillPreviewModal'
@@ -61,14 +60,10 @@ import { useSkillPreview } from '../hooks/useSkillPreview'
 import { useSkillList } from '../hooks/useSkillList'
 import ToolsTab from './tools/ToolsTab'
 
-// MarketplaceTab and McpInstaller are heavy modal-within-modal
-// components opened only on user intent (Browse plugins / Add MCP).
-// Lazy-load both so SettingsPanel itself stays thin.
+// McpInstaller is a heavy modal-within-modal component opened only on user
+// intent (Add MCP). Lazy-load it so SettingsPanel itself stays thin.
 const McpInstaller = lazy(() =>
   import('./McpInstaller').then((m) => ({ default: m.McpInstaller })),
-)
-const MarketplaceTab = lazy(() =>
-  import('./MarketplaceTab').then((m) => ({ default: m.MarketplaceTab })),
 )
 import { formatTokens, formatJson } from '../utils/format'
 import { pluginTagOf } from '../utils/text'
@@ -202,7 +197,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // One-shot guard so opening the Plugins tab auto-loads the plugin list
   // exactly once per mount (the panel remounts per session via key=).
   const pluginsAutoLoadedRef = useRef(false)
-  const [showMarketplace, setShowMarketplace] = useState(false)
   // Active tab. Mirrors the global settings modal's tabbed layout so the
   // session panel reads as one long scroll no more — each concern is its
   // own tab (General controls, Context usage, Plugins, MCP servers).
@@ -753,7 +747,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     if (reloadingPlugins) return
     setReloadingPlugins(true)
     try {
-      const res = await api.post<{ result: { plugins?: Plugin[] } }>(`/sessions/${session.id}/plugins/reload`)
+      const res = await api.post<{ result: { plugins?: Plugin[] } }>(`/sessions/${session.id}/contribution-sources/reload`)
       if (res.result?.plugins) setReloadedPlugins(res.result.plugins)
       await refreshMcp()
       onPluginsReloaded?.()
@@ -1627,20 +1621,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           ))}
         </div>
       </section>
-
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <div className="settings-group-head-row">
-            <h4>{t('panel.marketplaceTitle')}</h4>
-            <div className="settings-section-head-actions">
-              <button className="btn btn-sm" onClick={() => setShowMarketplace(true)}>
-                {t('panel.browsePlugins')}
-              </button>
-            </div>
-          </div>
-          <span className="settings-group-desc">{t('panel.marketplaceDesc')}</span>
-        </div>
-      </section>
       </div>
       ) : (
         /* Locked: the leaf stays visible and selectable; the panel explains
@@ -1774,28 +1754,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         </ErrorBoundary>
         </div>
       </div>
-
-      <Overlay
-        variant="marketplace"
-        portal
-        ariaLabel={t('panel.marketplaceAria')}
-        open={showMarketplace}
-        onClose={() => setShowMarketplace(false)}
-        trapFocus
-        // The `.marketplace-overlay` has no CSS transition, so match the old
-        // immediate unmount behavior with a zero-length exit window.
-        exitDurationMs={0}
-      >
-        <div className="modal-header">
-          <h3>{t('panel.marketplaceHeading')}</h3>
-          <button className="btn btn-sm" onClick={() => setShowMarketplace(false)}>{t('action.close')}</button>
-        </div>
-        <div style={{ overflowY: 'auto', padding: 16 }}>
-          <Suspense fallback={<Skeleton className="lazy-tab-loading" />}>
-            <MarketplaceTab onPluginToggled={() => { onPluginsReloaded?.() }} />
-          </Suspense>
-        </div>
-      </Overlay>
 
       {mcpInstallerPresence.shouldRender && (
         <Suspense fallback={null}>
@@ -2102,7 +2060,7 @@ function PluginCard({
     setEnabled(next)
     setToggling(true)
     try {
-      await api.post(`/sessions/${sessionId}/plugins/${encodeURIComponent(name)}/toggle`, { enabled: next })
+      await api.post(`/sessions/${sessionId}/contribution-sources/${encodeURIComponent(name)}/toggle`, { enabled: next })
     } catch (e) {
       setEnabled(!next) // rollback
       toast.error(t('panel.plugins.toggleFailed', { error: (e as Error).message }))

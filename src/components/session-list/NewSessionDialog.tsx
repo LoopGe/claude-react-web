@@ -548,11 +548,14 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   useEffect(() => {
     const ac = new AbortController()
     api
-      .get<{ plugins: { key: string; name: string; marketplace: string }[] }>('/mp/enabled-plugins', { signal: ac.signal })
+      .get<{ sources: Array<{ selectionKey?: string; name: string }> }>('/contribution-sources', { signal: ac.signal })
       .then((r) => {
-        setAllPluginKeys(r.plugins.map((p) => p.key))
+        const keys = r.sources
+          .filter((source): source is { selectionKey: string; name: string } => typeof source.selectionKey === 'string')
+          .map((source) => source.selectionKey)
+        setAllPluginKeys(keys)
         // Pre-select all (default = carry every enabled plugin)
-        setEnabledPlugins(new Set(r.plugins.map((p) => p.key)))
+        setEnabledPlugins(new Set(keys))
       })
       .catch(() => { /* no enabled plugins is fine */ })
     return () => { ac.abort() }

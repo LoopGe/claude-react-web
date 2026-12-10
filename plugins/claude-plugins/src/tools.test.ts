@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { pluginToolCtx } from '../__test-utils__/index.js'
+import { z } from 'zod'
+import { pluginToolCtx } from '../../../server/__test-utils__/index.js'
 import {
   buildMarketplaceTools,
-  createMarketplaceTools,
   MARKETPLACE_READ_ONLY_TOOLS,
   type MarketplaceToolsHost,
-} from './marketplace-tools.js'
+} from './tools.js'
 
 // The fake returns partial DTOs — only the fields the tools read — so it is
 // cast to the host type the way history-tools.test.ts casts its fake.
@@ -19,9 +19,10 @@ const host = {
 }
 
 const asHost = host as unknown as MarketplaceToolsHost
+const api = { z, defineTool: (def: unknown) => def } as never
 
 function call(name: string, input: unknown) {
-  const def = buildMarketplaceTools(asHost).find((t) => t.name === name)
+  const def = buildMarketplaceTools(asHost, api).find((t) => t.name === name)
   if (!def) throw new Error(`no tool ${name}`)
   return def.handler(input as never, pluginToolCtx())
 }
@@ -32,7 +33,7 @@ beforeEach(() => vi.clearAllMocks())
 describe('marketplace-tools', () => {
   it('pins the read-only set and the per-tool annotations exactly', () => {
     expect([...MARKETPLACE_READ_ONLY_TOOLS].sort()).toEqual(['check_updates', 'list', 'plugins'])
-    const tools = buildMarketplaceTools(asHost)
+    const tools = buildMarketplaceTools(asHost, api)
     const readOnlyHintOf = (name: string) => {
       const def = tools.find((t) => t.name === name)
       if (!def) throw new Error(`no tool ${name}`)
@@ -47,7 +48,7 @@ describe('marketplace-tools', () => {
   })
 
   it('keeps the annotation-derived read-only set equal to the legacy set', () => {
-    const tools = buildMarketplaceTools(asHost)
+    const tools = buildMarketplaceTools(asHost, api)
     const annotatedReadOnly = new Set(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name))
     expect(annotatedReadOnly).toEqual(MARKETPLACE_READ_ONLY_TOOLS)
   })
@@ -82,10 +83,4 @@ describe('marketplace-tools', () => {
     expect(text(res)).toContain('bad url')
   })
 
-  it('builds a server with the expected name and flags', () => {
-    const server = createMarketplaceTools(asHost)
-    expect(server.name).toBe('marketplace-tools')
-    expect(server.defaultEnabled).toBe(true)
-    expect(server.requiresCwd).toBe(false)
-  })
 })

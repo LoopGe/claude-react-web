@@ -121,7 +121,6 @@ import {
   type TaskOutputStreamResult,
   endAllSubscribers,
 } from './session-types.js'
-import type { MpStore } from './mp-store.js'
 import { ContributionRegistry } from './session-contributions/registry.js'
 import type { ClientDebugAnswer, ClientDebugOp } from '../shared/client-debug.js'
 import type { WsClientDebugRequest } from '../shared/ws-protocol.js'
@@ -213,6 +212,7 @@ import {
   resolveEffectiveSkillPolicy,
   type EffectiveSkillPolicy,
   type SessionSkillOverride,
+  type SkillRecord,
 } from '../shared/skills.js'
 import { SUPPORTED_DIALOG_KINDS } from '../shared/user-dialog.js'
 import { ONE_M_CONTEXT_BETA } from '../shared/context-steps.js'
@@ -1107,10 +1107,6 @@ export class SessionManager {
    *  producer or another tab; a viewer that detects a seq gap resyncs. */
   private terminalSubscribers = new Map<string, Set<Pushable<TerminalChannelFrame>>>()
   private mcpStore?: McpConfigStore
-  /** Global marketplace plugin store. Held for togglePlugin's materialization
-   *  (resolving the session's spawn set when enabledPlugins is undefined) —
-   *  the providers get their own reference for spawn-time path injection. */
-  private mpStore?: MpStore
   /** Session-contribution sources: read for opaque selection tokens and
    *  fanned out to live sessions when a plugin registers/disposes a source. */
   private readonly contributionRegistry: ContributionRegistry
@@ -1317,11 +1313,10 @@ export class SessionManager {
       maxUntrackedBytes: defaultConfig.fileSnapshotsMaxUntrackedBytes,
     })
     this.mcpStore = opts.mcpConfigStore ?? new McpConfigStore()
-    this.mpStore = opts.mpStore
     this.contributionRegistry = opts.contributionRegistry ?? new ContributionRegistry()
     this.agentStore = opts.agentStore
     this.providers = opts.providers ?? createDefaultProviders({
-      mpStore: opts.mpStore,
+      contributionRegistry: this.contributionRegistry,
       agentStore: this.agentStore,
       mcpStore: this.mcpStore,
       stateDir: this.store.getDir(),
@@ -1418,7 +1413,7 @@ export class SessionManager {
       info: (s) => this.info(s),
       sessions: this.sessions,
       effectiveSkillPolicyFor: (override) => effectiveSkillPolicyFor(override),
-      mpStore: this.mpStore,
+      listContributionSkills: (s) => this.contributionSkillsFor(s),
     })
 
     log.info(
@@ -7434,64 +7429,39 @@ export class SessionManager {
     })
   }
 
-  /** Toggle a marketplace plugin for a session. Two layers:
+  /** Toggle one opaque contribution token for a session.
    *  1. LIVE — applyFlagSettings({ enabledPlugins: { key: enabled } }) flips
-   *     the plugin in the running subprocess (always, both paths).
-   *  2. MATERIALIZED (opts.materialize, per-session route only) — record the
-   *     post-toggle spawn set onto the session's enabledPlugins subset so the
-   *     client gets a durable per-session truth source (the SDK's
-   *     applyFlagSettings is write-only — no state read-back exists). The
-   *     base list resolves the spawn contract: `undefined` = the global
-   *     enabled list at toggle time, an explicit array = the pinned subset.
-   *     The global-ripple path (applyPluginToggleToLiveSessions) passes no flag —
-   *     pinning every live session to the toggle-time global state would
-   *     freeze them against future global changes; their next spawn picks up
-   *     the global state via spawn-time injection instead.
-   *  Without an mpStore there is no global list to resolve and spawn
-   *  injection is a no-op anyway — materializing would record a lie, so the
-   *  override stays live-only.
-   *  Note: getEnabledPluginAbsolutePathsFor drops keys that are not
-   *  globally enabled at spawn time, so a per-session enable of a
-   *  globally-disabled plugin is a live-only state (recorded, but not
-   *  injected on respawn) — the marketplace tab governs the global axis. */
+   *     the source in the running provider.
+   *  2. MATERIALIZED (opts.materialize) — record the post-toggle spawn set onto
+   *     the session's enabledPlugins subset so the client gets a durable
+   *     per-session truth source. `undefined` = the global enabled list,
+   *     an explicit array = the pinned subset. A content no-op never pins.
+   *  The registry only contains globally enabled sources, so a per-session
+   *  enable cannot resurrect one the user disabled globally. */
   async togglePlugin(id: string, pluginName: string, enabled: boolean, opts?: { materialize?: boolean }): Promise<SessionInfo> {
-    // Plugin-mutation admission fence (spec §8.1:233, Task 5 carried ruling):
-    // a plugin enable/disable mutates the session's agent surface and is closed
-    // alongside send/fork/discard while a rebuild-pending operation awaits its
-    // committed generation. The global store flag still persists (the caller
-    // persists before the live push); the live push is skipped here and the
-    // session picks up the persisted state via spawn-time injection on resume.
     this.assertRebuildAdmission(id)
+    if (opts?.materialize) {
+      const s = this.requireLive(id)
+      const base = s.enabledPlugins !== undefined
+        ? [...s.enabledPlugins]
+        : this.contributionRegistry.selectionTokens()
+      // A content no-op must not pin: an unpinned session follows the global
+      // list, and freezing it to the toggle-time set would cut it off from
+      // future global changes.
+      if (base.includes(pluginName) !== enabled) {
+        const next = enabled ? [...base, pluginName] : base.filter((key) => key !== pluginName)
+        return this.setContributionSelection(id, next)
+      }
+    }
     const info = await this.applyFlagSettingAndPersist(
       id,
       { enabledPlugins: { [pluginName]: enabled } },
       'plugins',
-      (s) => {
-        if (!opts?.materialize || !this.mpStore) return
-        const base = s.enabledPlugins !== undefined
-          ? [...s.enabledPlugins]
-          : this.mpStore.enabledPluginEntries().map((e) => e.key)
-        // A content no-op (enabling a present key / disabling an absent one)
-        // must NOT pin: an unpinned session follows the global list, and
-        // freezing it to the toggle-time set would silently cut it off from
-        // future global ripples.
-        if (base.includes(pluginName) === enabled) return
-        s.enabledPlugins = enabled ? [...base, pluginName] : base.filter((k) => k !== pluginName)
-      },
+      () => {},
       'supportsPlugins',
     )
-    // A plugin toggle mutates the slash surface, so the open `/` picker must
-    // refresh. The claude CLI pushes commands_changed through the stream (the
-    // pump relays it); native has no such push — its applyFlagSettings reload
-    // commits the catalog but nothing broadcasts it. Re-read the committed
-    // catalog and broadcast here, the same re-read + broadcast
-    // applyDynamicSkillOverrides uses for its catalog-mutating flag change.
-    // For claude this duplicates the CLI push harmlessly (the client replaces
-    // state on either frame).
-    // Best-effort: the toggle already applied + persisted above. If the
-    // subprocess died between the apply and this catalog re-read, the re-read
-    // rejects — that must not 502 a toggle that landed. Log and let the result
-    // stand; the picker refreshes on the next catalog read regardless.
+    // A plugin toggle mutates the slash surface; native commits the catalog
+    // but does not broadcast it, so re-read and broadcast best-effort.
     try {
       this.broadcastCommandsChanged(id, (await this.supportedCommands(id)) as unknown[])
     } catch (err) {
@@ -7526,6 +7496,38 @@ export class SessionManager {
       } catch (err) {
         log.warn(`[session ${s.id}] contribution source reload failed:`, err)
       }
+    }
+  }
+
+  /** The shared session-contribution registry (outgoing mentions read the
+   *  catalog from the same instance plugins register into). */
+  getContributionRegistry(): ContributionRegistry {
+    return this.contributionRegistry
+  }
+
+  /** Skills contributed by the session's sources. Best-effort: a broken source
+   *  yields no contributed skills rather than failing the skill-policy path. */
+  async listContributionSkills(id: string): Promise<SkillRecord[]> {
+    return this.contributionSkillsFor(this.get(id))
+  }
+
+  private async contributionSkillsFor(s: {
+    id: string
+    cwd?: string
+    provider?: string
+    enabledPlugins?: string[]
+  }): Promise<SkillRecord[]> {
+    try {
+      const snapshot = await this.contributionRegistry.snapshot({
+        sessionId: s.id,
+        cwd: s.cwd ?? '',
+        providerId: s.provider ?? this.defaultProvider,
+        ...(s.enabledPlugins !== undefined ? { selection: s.enabledPlugins } : {}),
+      })
+      return snapshot.skills
+    } catch (err) {
+      log.warn(`[session ${s.id}] contribution skill snapshot failed:`, err)
+      return []
     }
   }
 

@@ -112,6 +112,15 @@ class PluginPanelRegistry {
 
 export const pluginPanelRegistry = new PluginPanelRegistry()
 
+/** Settings-page mounts reuse the panel registry under a reserved key prefix:
+ *  a page id is manifest-local and cannot contain NUL, so it can never collide
+ *  with a real panel id. */
+const SETTINGS_PAGE_PREFIX = '\u0000settings:'
+
+export function settingsPagePanelKey(pageId: string): string {
+  return `${SETTINGS_PAGE_PREFIX}${pageId}`
+}
+
 /** Reactive lookup for the host renderer. */
 export function usePluginPanelMount(pluginId: string, panelId: string): PluginPanelMount | null {
   return useSyncExternalStore(

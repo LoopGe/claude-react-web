@@ -5,20 +5,16 @@ import { HOST_TOOL_PLUGIN_ID } from '../../shared/first-party.js'
 import { registerConfigToolServers } from './config-tools.js'
 import { McpConfigStore } from '../mcp-config.js'
 import { createMcpServer } from '../mcp-ops.js'
-import { MpStore } from '../mp-store.js'
 import { tempDir, pluginToolCtx } from '../__test-utils__/index.js'
 import type { SessionManager } from '../session-manager.js'
 
 describe('registerConfigToolServers', () => {
   let dir: string
   let mcpStore: McpConfigStore
-  let mpStore: MpStore
   beforeEach(async () => {
     dir = tempDir('config-tools')
     mcpStore = new McpConfigStore({ stateDir: dir })
     await mcpStore.load()
-    mpStore = new MpStore({ stateDir: dir })
-    await mpStore.load()
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -30,7 +26,7 @@ describe('registerConfigToolServers', () => {
   } as unknown as SessionManager
 
   function register(registry: ToolServerRegistry) {
-    registerConfigToolServers({ registry, sm, mcpStore, mpStore, stateDir: dir })
+    registerConfigToolServers({ registry, sm, mcpStore, stateDir: dir })
   }
 
   it('registers the three servers under the host identity and is idempotent', () => {
@@ -38,9 +34,9 @@ describe('registerConfigToolServers', () => {
     register(registry)
     register(registry)
     expect(registry.list().map((s) => s.serverId).sort()).toEqual([
-      'marketplace-tools', 'mcp-tools', 'skills-tools',
+      'mcp-tools', 'skills-tools',
     ])
-    for (const name of ['skills-tools', 'mcp-tools', 'marketplace-tools']) {
+    for (const name of ['skills-tools', 'mcp-tools']) {
       const server = registry.get(name)!
       expect(server.defaultEnabled).toBe(true)
       expect(server.requiresCwd).toBe(false)
@@ -57,10 +53,9 @@ describe('registerConfigToolServers', () => {
     expect(readOnly).toEqual(new Set([
       'mcp__skills-tools__list', 'mcp__skills-tools__get', 'mcp__skills-tools__validate',
       'mcp__mcp-tools__list', 'mcp__mcp-tools__get',
-      'mcp__marketplace-tools__list', 'mcp__marketplace-tools__plugins', 'mcp__marketplace-tools__check_updates',
     ]))
     const mutating = registry.mutatingToolFqns()
-    for (const fqn of ['mcp__skills-tools__create', 'mcp__mcp-tools__add', 'mcp__marketplace-tools__add']) {
+    for (const fqn of ['mcp__skills-tools__create', 'mcp__mcp-tools__add']) {
       expect(mutating.has(fqn)).toBe(true)
     }
     for (const fqn of readOnly) expect(mutating.has(fqn)).toBe(false)

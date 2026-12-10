@@ -36,6 +36,12 @@
       "dir": "claude-memory",
       "description": "Load Claude CLI memory files (CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md and the user CLAUDE.md) into native sessions. Read-only.",
       "version": "1.0.0"
+    },
+    {
+      "name": "claude-plugins",
+      "dir": "claude-plugins",
+      "description": "Claude Code plugin marketplace compatibility: git-repo marketplaces, plugin skills/commands/agents/hooks/MCP, and the agent-facing marketplace tools.",
+      "version": "1.0.0"
     }
   ]
 }

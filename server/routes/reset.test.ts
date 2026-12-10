@@ -46,7 +46,6 @@ function makeDeps(overrides = {}) {
     sm: { list: vi.fn(() => []), delete: vi.fn(async () => {}) },
     configDir: '/tmp/cfg',
     mcpStore: { clearAll: vi.fn(async () => {}) },
-    mpStore: { clearAll: vi.fn(async () => {}) },
     snippetStore: { clearAll: vi.fn(async () => {}) },
     uiStateStore: { clearAll: vi.fn(async () => {}) },
     ...overrides,
@@ -68,7 +67,6 @@ describe('POST /config/reset', () => {
     expect(body.results['snippets']).toEqual({ ok: true })
     expect(deps.mcpStore.clearAll).toHaveBeenCalledOnce()
     expect(deps.snippetStore.clearAll).toHaveBeenCalledOnce()
-    expect(deps.mpStore.clearAll).not.toHaveBeenCalled()
   })
 
   it('continues on per-item failure and reports the error', async () => {

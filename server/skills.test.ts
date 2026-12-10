@@ -3,8 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createSkill, deleteSkill, getSkill, getSkillRoots, listSkills, parseSkillFrontmatter, updateSkill } from './skills.js'
-import { listClaudePluginSkills } from './session-contributions/claude/skills.js'
-import type { EnabledPluginEntry, MpStore } from './mp-store.js'
+import type { SkillRecord } from '../shared/skills.js'
 
 // The user-scope skills dir lives inside the CLI's config dir, so it has to
 // follow $CLAUDE_CONFIG_DIR rather than a hardcoded ~/.claude — otherwise a
@@ -165,16 +164,6 @@ describe('listSkills — opt-in plugin merge', () => {
     const linkPath = join(pluginDir, 'skills', 'linked')
     await mkdir(dirname(linkPath), { recursive: true })
     await symlink(join(root, 'config', 'skills', 'shared'), linkPath, 'junction')
-    const entry: EnabledPluginEntry = {
-      key: 'plug@mp',
-      name: 'plug',
-      dir: pluginDir,
-      cloneDir: join(root, 'mp', 'clone'),
-    }
-    const mpStore = {
-      getEnabledPluginEntries: (keys?: string[]) =>
-        keys === undefined || keys.includes(entry.key) ? [entry] : [],
-    } as unknown as MpStore
     const cleanup = async () => {
       if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
       else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
@@ -184,7 +173,7 @@ describe('listSkills — opt-in plugin merge', () => {
       else process.env.USERPROFILE = previousProfile
       await rm(root, { recursive: true, force: true })
     }
-    return { root, project, mpStore, cleanup }
+    return { root, project, pluginDir, linkPath, cleanup }
   }
 
   it('without pluginOpts stays user/project only', async () => {
@@ -200,12 +189,34 @@ describe('listSkills — opt-in plugin merge', () => {
   })
 
   it('with contributed records appends them and drops realpath collisions with user/project', async () => {
-    const { project, mpStore, cleanup } = await setup()
+    const { root, project, pluginDir, cleanup } = await setup()
     try {
       // The scanner itself surfaces the junctioned skill — the merge is what
       // drops it on the user-skill realpath collision.
-      const contributed = await listClaudePluginSkills(mpStore)
-      expect(contributed.map((s) => s.name).sort()).toEqual(['plug:linked', 'plug:unique'])
+      const contributed: SkillRecord[] = [
+        {
+          scope: 'plugin',
+          name: 'plug:unique',
+          description: 'unique skill',
+          path: join(pluginDir, 'skills', 'unique', 'SKILL.md'),
+          relativePath: 'SKILL.md',
+          readOnly: true,
+          valid: true,
+          errors: [],
+          plugin: 'plug',
+        },
+        {
+          scope: 'plugin',
+          name: 'plug:linked',
+          description: 'linked skill',
+          path: join(root, 'config', 'skills', 'shared', 'SKILL.md'),
+          relativePath: 'SKILL.md',
+          readOnly: true,
+          valid: true,
+          errors: [],
+          plugin: 'plug',
+        },
+      ]
       const { roots, skills } = await listSkills(project, contributed)
       expect(skills.map((s) => s.name).sort()).toEqual(['plug:unique', 'proj', 'shared'])
       // The junctioned plugin skill resolves to the user skill's realpath —
