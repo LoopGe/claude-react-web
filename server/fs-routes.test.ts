@@ -166,6 +166,41 @@ describe('fs-routes', () => {
     })
   })
 
+  // The virtual drives view only exists on Windows; skip elsewhere.
+  const describeWin = process.platform === 'win32' ? describe : describe.skip
+  describeWin('GET /list (windows drives view)', () => {
+    const cwdDrive = `${process.cwd().slice(0, 2)}\\`
+
+    it('lists drive roots at the virtual "/" path', async () => {
+      const app = buildFsRouter()
+      const res = await app.request('/list?path=/')
+      const body = await json(res)
+      expect(body.path).toBe('/')
+      expect(body.parent).toBeNull()
+      const entries = body.entries as { name: string; path: string }[]
+      expect(entries.length).toBeGreaterThan(0)
+      expect(entries.every((e) => /^[A-Za-z]:\\$/.test(e.name) && e.path === e.name)).toBe(true)
+      expect(entries.map((e) => e.name)).toContain(cwdDrive)
+    })
+
+    it('gives a drive root the drives view as parent', async () => {
+      const app = buildFsRouter()
+      const res = await app.request(`/list?path=${encodeURIComponent(cwdDrive)}`)
+      const body = await json(res)
+      expect(body.parent).toBe('/')
+    })
+
+    it('refuses mkdir inside the drives view', async () => {
+      const app = buildFsRouter()
+      const res = await app.request('/mkdir', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ parent: '/', name: 'nope' }),
+      })
+      expect(res.status).toBe(400)
+    })
+  })
+
   describe('GET /resolve-cwd', () => {
     it('returns 400 when path param is missing', async () => {
       const app = buildFsRouter()

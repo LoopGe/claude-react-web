@@ -48,6 +48,7 @@ export const en = {
   'directory.newFolder': 'New folder',
   'directory.pathAria': 'Path',
   'directory.go': 'Go',
+  'directory.computer': 'This PC',
   'directory.creating': 'Creating…',
   'directory.cancelCreateAria': 'Cancel create folder',
   'directory.loading': 'Loading...',

@@ -1864,9 +1864,18 @@
   padding: var(--space-2-5) var(--space-4);
   border-bottom: 1px solid var(--border);
 }
+/* The input's `width: 100%` makes its flex basis the whole row, so without
+   these the Go button shrinks to its CJK min-content (one char per line). */
+.modal-path .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.modal-path .btn {
+  flex: none;
+  white-space: nowrap;
+}
 .modal-crumbs {
   padding: var(--space-2) var(--space-4);
-  background: var(--bg);
   border-bottom: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;

@@ -77,7 +77,13 @@ export function buildFsRouter(): Hono {
   // List a directory's sub-directories.
   app.get('/list', async (c) => {
     const showHidden = c.req.query('hidden') === '1'
-    const check = requireAbsPath(c.req.query('path'), c)
+    const raw = c.req.query('path')
+    // On Windows `/` is the virtual "This PC" view (the drive list), not a
+    // real directory: path.resolve('/') would collapse it to the cwd drive.
+    if (process.platform === 'win32' && raw === WIN_DRIVES_PATH) {
+      return c.json({ path: WIN_DRIVES_PATH, parent: null, entries: await listWindowsDrives() })
+    }
+    const check = requireAbsPath(raw, c)
     if ('error' in check) return check.error
     const { path } = check
 
@@ -142,6 +148,11 @@ export function buildFsRouter(): Hono {
     if (!body || typeof body.parent !== 'string' || typeof body.name !== 'string') {
       return c.json({ error: 'parent and name are required' }, 400)
     }
+    // The Windows drives view is virtual — there is no directory to create
+    // a folder in (resolvePath('/') would silently target the cwd drive).
+    if (process.platform === 'win32' && body.parent === WIN_DRIVES_PATH) {
+      return c.json({ error: 'cannot create a folder in the drives view' }, 400)
+    }
     const parentCheck = requireAbsPath(body.parent, c)
     if ('error' in parentCheck) return parentCheck.error
     const { path: parent } = parentCheck
@@ -171,7 +182,32 @@ export function buildFsRouter(): Hono {
   return app
 }
 
+/** Sentinel path for the Windows "This PC" view: a virtual directory whose
+ *  entries are the machine's drive roots. `/` is not a real Windows
+ *  directory (it resolves to the cwd drive), so it is free to carry this
+ *  meaning and reads naturally in the path input. */
+const WIN_DRIVES_PATH = '/'
+
+/** Enumerate available drive roots (C:\, D:\, …). Empty optical/floppy bays
+ *  and stale network mounts throw on stat and are skipped. */
+async function listWindowsDrives(): Promise<DirEntry[]> {
+  const letters = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+  const found = await Promise.all(letters.map(async (letter) => {
+    const root = `${letter}:\\`
+    try {
+      const st = await stat(root)
+      return st.isDirectory() ? { name: root, path: root, isDir: true } : null
+    } catch {
+      return null
+    }
+  }))
+  return found.filter((e): e is DirEntry => e !== null)
+}
+
 function parentOf(p: string): string | null {
+  // A drive root's parent is the virtual drives view, not itself — without
+  // this the picker dead-ends at D:\ and can never reach the other drives.
+  if (process.platform === 'win32' && /^[A-Za-z]:\\$/.test(p)) return WIN_DRIVES_PATH
   const parent = resolvePath(p, '..')
   return parent === p ? null : parent
 }

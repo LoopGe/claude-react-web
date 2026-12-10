@@ -45,6 +45,7 @@ export const zh = {
   'directory.newFolder': '新建文件夹',
   'directory.pathAria': '路径',
   'directory.go': '前往',
+  'directory.computer': '此电脑',
   'directory.creating': '正在创建…',
   'directory.cancelCreateAria': '取消新建文件夹',
   'directory.loading': '加载中…',

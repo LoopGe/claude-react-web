@@ -158,7 +158,15 @@ export function DirectoryPicker({
     }
   }, [createName, list, creating, showHidden, loadList])
 
-  const crumbs = buildCrumbs(path)
+  // Windows: the server's virtual drives view (`/`) — there is no real
+  // directory to create folders in, and `/` is not a pickable cwd.
+  const isWindows = home?.sep === '\\'
+  const atDrivesView = isWindows && path === '/'
+  const pickTarget = draft.trim() || path
+
+  const crumbs = buildCrumbs(path).map((c) =>
+    isWindows && c.path === '/' ? { ...c, label: t('directory.computer') } : c,
+  )
 
   return (
     <Overlay
@@ -223,7 +231,7 @@ export function DirectoryPicker({
             <button
               className="btn"
               onClick={() => { setShowCreateRow(true); setCreateName('') }}
-              disabled={loading || !list || creating}
+              disabled={loading || !list || creating || atDrivesView}
             >
               + {t('directory.newFolder')}
             </button>
@@ -335,8 +343,8 @@ export function DirectoryPicker({
             </button>
             <button
               className="btn btn-primary"
-              onClick={() => onPick((draft.trim() || path))}
-              disabled={!draft.trim() && !path}
+              onClick={() => onPick(pickTarget)}
+              disabled={!pickTarget || (isWindows && pickTarget === '/')}
             >
               {resolvedSelectLabel}
             </button>
