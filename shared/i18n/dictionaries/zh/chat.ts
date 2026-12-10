@@ -404,6 +404,13 @@ export const zh = {
   'contextOrb.activatePct': '上下文用量 {percent}%。激活以查看详情。',
   'contextOrb.activate': '上下文用量。激活以查看详情。',
 
+  // ── 彩蛋 ──
+  'easterEgg.canvasAria': '彩蛋闪光恐龙游戏',
+  'easterEgg.unmute': '取消静音',
+  'easterEgg.mute': '静音',
+  'easterEgg.exitAria': '退出游戏',
+  'easterEgg.exit': '退出',
+
   'recap.title': '会话摘要',
   'recap.unavailable': '摘要不可用',
   'recap.retry': '重试摘要',

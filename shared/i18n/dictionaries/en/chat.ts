@@ -440,6 +440,13 @@ export const en = {
   'contextOrb.activatePct': 'Context usage {percent} percent. Activate for details.',
   'contextOrb.activate': 'Context usage. Activate for details.',
 
+  // ── Easter egg ──
+  'easterEgg.canvasAria': 'Easter egg sparkle dino game',
+  'easterEgg.unmute': 'Unmute sound',
+  'easterEgg.mute': 'Mute sound',
+  'easterEgg.exitAria': 'Exit game',
+  'easterEgg.exit': 'Exit',
+
   'recap.title': 'Session recap',
   'recap.unavailable': 'Recap unavailable',
   'recap.retry': 'Retry recap',

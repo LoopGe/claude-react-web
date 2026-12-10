@@ -9,6 +9,7 @@ import {
 } from './easter-egg-game/engine'
 import { IconVolume2, IconVolumeX, IconX } from './icons/ToolIcons'
 import { PORTAL_MARKER } from '../theme'
+import { useT } from '../i18n/useT'
 
 // Hidden easter-egg mini-game: a Chrome-offline-dino-style endless runner
 // themed after this app. The player is the same sparkle glyph used in the
@@ -20,6 +21,7 @@ import { PORTAL_MARKER } from '../theme'
 // ./easter-egg-game/engine.ts; this file holds only the React component.
 
 export function EasterEggGame({ onExit }: { onExit: () => void }) {
+  const t = useT('chat')
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const stateRef = useRef<GameState>(makeInitialState())
   const rafRef = useRef<number | null>(null)
@@ -235,13 +237,13 @@ export function EasterEggGame({ onExit }: { onExit: () => void }) {
     <div className="easter-egg-game">
       <canvas
         ref={canvasRef}
-        aria-label="Easter egg sparkle dino game"
+        aria-label={t('easterEgg.canvasAria')}
         onMouseDown={() => jumpRef.current()}
         onTouchStart={(e) => { e.preventDefault(); jumpRef.current() }}
       />
       <div className="easter-egg-game-toolbar">
-        <button className="easter-egg-game-btn" aria-label={muted ? 'Unmute sound' : 'Mute sound'} onClick={() => setMutedAll(!mutedRef.current)}>{muted ? <IconVolumeX size={14} /> : <IconVolume2 size={14} />}</button>
-        <button className="easter-egg-game-btn" aria-label="Exit game" onClick={onExit}><IconX size={14} /> Exit</button>
+        <button className="easter-egg-game-btn" aria-label={muted ? t('easterEgg.unmute') : t('easterEgg.mute')} onClick={() => setMutedAll(!mutedRef.current)}>{muted ? <IconVolumeX size={14} /> : <IconVolume2 size={14} />}</button>
+        <button className="easter-egg-game-btn" aria-label={t('easterEgg.exitAria')} onClick={onExit}><IconX size={14} /> {t('easterEgg.exit')}</button>
       </div>
     </div>
   )

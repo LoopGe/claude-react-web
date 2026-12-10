@@ -1,8 +1,7 @@
 {
-  "total": 16,
+  "total": 11,
   "files": {
     "app/terminal-shortcut.ts": 1,
-    "components/EasterEggGame.tsx": 5,
     "dnd/payload.ts": 3,
     "error-capture-boundary.tsx": 3,
     "error-capture.ts": 2,
