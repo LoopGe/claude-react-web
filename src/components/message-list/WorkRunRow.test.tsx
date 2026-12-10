@@ -22,6 +22,7 @@ function run(extra: Partial<WorkRun> = {}): WorkRun {
     members: [],
     memberIds: [],
     memberItemIndices: [],
+    memberRows: [],
     open: false,
     liveTail: 0,
     hiddenCount: 5,
@@ -31,7 +32,7 @@ function run(extra: Partial<WorkRun> = {}): WorkRun {
 
 describe('WorkRunRow', () => {
   it('renders the completed summary and count categories', () => {
-    render(<WorkRunRow workRun={run()} onToggle={() => {}} />)
+    render(<WorkRunRow workRun={run()} onToggle={() => {}} renderBody={() => null} />)
 
     expect(screen.getByText('Worked through 5 steps')).toBeTruthy()
     expect(screen.getByText(/1 command/)).toBeTruthy()
@@ -42,7 +43,7 @@ describe('WorkRunRow', () => {
 
   it('toggles the requested next state', () => {
     const onToggle = vi.fn()
-    render(<WorkRunRow workRun={run()} onToggle={onToggle} />)
+    render(<WorkRunRow workRun={run()} onToggle={onToggle} renderBody={() => null} />)
 
     fireEvent.click(screen.getByTestId('work-run-toggle'))
     expect(onToggle).toHaveBeenCalledWith(true)
@@ -50,19 +51,26 @@ describe('WorkRunRow', () => {
 
   it('renders a running header and the failed/stopped states', () => {
     const { rerender } = render(
-      <WorkRunRow workRun={run({ state: 'running', summary: { ...run().summary, durationMs: undefined } })} onToggle={() => {}} />,
+      <WorkRunRow workRun={run({ state: 'running', summary: { ...run().summary, durationMs: undefined } })} onToggle={() => {}} renderBody={() => null} />,
     )
     expect(screen.getByText('Working…')).toBeTruthy()
 
-    rerender(<WorkRunRow workRun={run({ state: 'failed' })} onToggle={() => {}} />)
+    rerender(<WorkRunRow workRun={run({ state: 'failed' })} onToggle={() => {}} renderBody={() => null} />)
     expect(screen.getByText('Failed after 5 steps')).toBeTruthy()
 
-    rerender(<WorkRunRow workRun={run({ state: 'stopped' })} onToggle={() => {}} />)
+    rerender(<WorkRunRow workRun={run({ state: 'stopped' })} onToggle={() => {}} renderBody={() => null} />)
     expect(screen.getByText('Stopped after 5 steps')).toBeTruthy()
   })
 
+  it('marks a live-tail body as expanded even when the run is not policy-open', () => {
+    const { container } = render(<WorkRunRow workRun={run({ state: 'running', open: false, liveTail: 2 })} onToggle={() => {}} renderBody={() => null} />)
+    const card = container.querySelector('[data-work-run-id="work:u1:start"]')
+    expect(card?.getAttribute('data-work-run-body-open')).toBe('true')
+    expect(screen.getByTestId('work-run-toggle').getAttribute('aria-expanded')).toBe('true')
+  })
+
   it('exposes aria-expanded and the run identity', () => {
-    const { container } = render(<WorkRunRow workRun={run({ open: true })} onToggle={() => {}} />)
+    const { container } = render(<WorkRunRow workRun={run({ open: true })} onToggle={() => {}} renderBody={() => null} />)
     const toggle = screen.getByTestId('work-run-toggle')
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(container.querySelector('[data-work-run-id="work:u1:start"]')).toBeTruthy()

@@ -4,9 +4,10 @@
  * `foldToolGroupRows` folds consecutive tool-only rows into one card. A long
  * turn still alternates thinking / tool groups / short narration, so it can
  * produce dozens of visible rows. This pass groups contiguous *process* rows
- * between two visible boundaries into one `WorkRun` header, and drops the
- * members while the run is collapsed. Expanded runs keep their members as
- * ordinary rows so Virtuoso still virtualizes them individually.
+ * between two visible boundaries into one `WorkRun` header. The header owns
+ * the members and renders them inside an AnimatedCollapse body (ToolGroupCard's
+ * height primitive), so expanding/collapsing tweens the card height; an open
+ * run is one measured box rather than individually virtualized rows.
  *
  * The pass is pure and runs on the rows AFTER tool-group folding and AFTER
  * frozen/live draft rows are merged. That placement is load-bearing: drafts
@@ -70,6 +71,8 @@ export interface WorkRun {
   memberIds: string[]
   /** items[] indices covered by the run, for search/navigation reveal. */
   memberItemIndices: number[]
+  /** The member rows, rendered inside the header card's collapse body. */
+  memberRows: TranscriptRow[]
   open: boolean
   /** Visible rows under a running header when the run is not manually open. */
   liveTail: number
@@ -406,6 +409,7 @@ export function foldTurnWorkRows(
         members,
         memberIds,
         memberItemIndices,
+        memberRows: segment,
         open,
         liveTail,
         hiddenCount,
@@ -413,9 +417,10 @@ export function foldTurnWorkRows(
       },
     }
 
+    // The header owns the members: WorkRunRow renders them inside an
+    // AnimatedCollapse body (ToolGroupCard's height animation). Keeping them
+    // out of the Virtuoso data is what gives the body a single box to tween.
     out.push(header)
-    if (open) out.push(...segment)
-    else if (liveTail > 0) out.push(...segment.slice(-liveTail))
 
     workRuns.push({
       id: runId,
@@ -463,8 +468,8 @@ export function foldTurnWorkRows(
     const anchors = result.turnAnchors
     const headIdx = findHeadIndex(turnRows, anchors?.userUuid)
     const finalIdx = findFinalAnswerIndex(turnRows, anchors?.assistantUuid)
-    const processEnd = finalIdx >= 0 ? finalIdx : turnRows.length
     const turnKey = anchors?.userUuid ?? turnRows[headIdx]?.msg.uuid ?? 'start'
+    const state = resultState(result.msg)
 
     const before = turnRows.slice(0, headIdx + 1)
     out.push(...before)
@@ -472,14 +477,21 @@ export function foldTurnWorkRows(
     // work run keeps a stable `...:start` id whether or not later rows land.
     lastVisibleId = 'start'
 
-    emitRegion(turnRows.slice(headIdx + 1, processEnd), {
-      turnKey,
-      state: resultState(result.msg),
-    })
-
-    for (const row of turnRows.slice(processEnd)) {
-      out.push(row)
-      lastVisibleId = row.id
+    // The final answer is a VISIBLE BOUNDARY, not the end of the fold: the
+    // work before it folds into one run, the answer stays visible, and work
+    // after it (a trailing tool call, a background launch) folds into its own
+    // run instead of leaking raw rows below the answer.
+    const regionStart = headIdx + 1
+    const finalInRegion = finalIdx >= regionStart ? finalIdx - regionStart : -1
+    const region = turnRows.slice(regionStart)
+    if (finalInRegion < 0) {
+      emitRegion(region, { turnKey, state })
+    } else {
+      emitRegion(region.slice(0, finalInRegion), { turnKey, state })
+      const answer = region[finalInRegion]!
+      out.push(answer)
+      lastVisibleId = answer.id
+      emitRegion(region.slice(finalInRegion + 1), { turnKey, state })
     }
 
     out.push(result)
@@ -511,21 +523,22 @@ export function foldTurnWorkRows(
         break
       }
     }
-    const processEnd = finalIdx >= 0 ? finalIdx : regionAll.length
     const before = turnRows.slice(0, headIdx + 1)
     const turnKey = before[before.length - 1]!.msg.uuid ?? before[before.length - 1]!.id
 
     out.push(...before)
     lastVisibleId = 'start'
 
-    emitRegion(regionAll.slice(0, processEnd), {
-      turnKey,
-      state: 'running',
-    })
-
-    for (const row of regionAll.slice(processEnd)) {
-      out.push(row)
-      lastVisibleId = row.id
+    // The latest prose is a visible boundary; work after it folds into its
+    // own running run (with its own live tail) instead of leaking raw rows.
+    if (finalIdx < 0) {
+      emitRegion(regionAll, { turnKey, state: 'running' })
+    } else {
+      emitRegion(regionAll.slice(0, finalIdx), { turnKey, state: 'running' })
+      const answer = regionAll[finalIdx]!
+      out.push(answer)
+      lastVisibleId = answer.id
+      emitRegion(regionAll.slice(finalIdx + 1), { turnKey, state: 'running' })
     }
   }
 

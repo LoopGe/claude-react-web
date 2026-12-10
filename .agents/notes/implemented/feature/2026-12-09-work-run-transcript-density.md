@@ -10,11 +10,11 @@ CRW was missing L2. Adding a turn-level row model, though, would rewrite the exi
 
 ## Decision
 
-Work Run is a **client-side synthetic row** produced by the pure `foldTurnWorkRows` pass over the existing `TranscriptRow` pipeline. There is no new server message type and no turn-level row model: the pass runs after tool-group folding and after frozen/live draft merge, collapses a contiguous process segment into one header row, and drops the member rows while collapsed. Expanded runs re-emit the original member rows, so Virtuoso still virtualizes each one. Static previews never fold.
+Work Run is a **client-side synthetic row** produced by the pure `foldTurnWorkRows` pass over the existing `TranscriptRow` pipeline. There is no new server message type and no turn-level row model: the pass runs after tool-group folding and after frozen/live draft merge, collapses a contiguous process segment into one header row, and drops the member rows while collapsed. The header owns the members and renders them inside an `AnimatedCollapse` body (ToolGroupCard's height primitive), so expanding/collapsing tweens the card height; an open run is one measured box rather than individually virtualized rows. Static previews never fold.
 
 Visible boundaries cut a work run and are never folded: human user messages and steers, `result` frames, system rows, drafts, error/max-token assistant rows, image/file blocks, and the question/plan/marker/findings tool cards. Monitor event batches are work output, not human input, so they stay eligible. Work Run ids are `work:<turnKey>:<boundaryId>`, where `turnKey` comes from `result.turnAnchors.userUuid` (or the turn's head user/message) and `boundaryId` is the preceding visible row — the id survives running → completed because the result frame does not change the turn key.
 
-A native combined assistant message (reasoning + text + tool_use in one SDK frame) is projected by `splitMixedAssistantMessage` into maximal reasoning / content / tool runs. The reasoning run is process, the content run is a visible boundary, and the tool run is fold-eligible — so a reply stays visible while its own thinking joins the surrounding work run (the DSH "one node, two rows" shape). The store, log, and wire message stays combined; only the row projection splits. A lone reasoning row still folds (the header hides one thinking line); lone tool/monitor rows keep the single-row guard.
+A native combined assistant message (reasoning + text + tool_use in one SDK frame) is projected by `splitMixedAssistantMessage` into maximal reasoning / content / tool runs. The reasoning run is process, the content run is a visible boundary, and the tool run is fold-eligible — so a reply stays visible while its own thinking joins the surrounding work run (the DSH "one node, two rows" shape). The store, log, and wire message stays combined; only the row projection splits. A lone reasoning row still folds (the header hides one thinking line); lone tool/monitor rows keep the single-row guard. The latest/final assistant prose is a visible boundary, not the end of the fold: work after it (a trailing tool call or background launch) folds into its own run, so a running turn never leaks raw process rows below its latest reply.
 
 The owner (`MessageList`) handles the lifecycle around the pure pass: live tail while running, post-completion hold timer, viewport anchor capture/restore, the user override map (expand/collapse wins over policy, search force-open wins over both), and background-live detection so a result frame does not fold a run whose tool/subagent is still working.
 
@@ -45,7 +45,9 @@ The mode is a global config value with a per-session override (session Settings 
 
 ## Consequences
 
-- Work Run headers are synthetic negative `itemIndex` rows (`-1_000_000 - n`), outside the existing leading/trailing sentinel ranges. They carry `ref`, `members`, `memberIds`, and `memberItemIndices`; row ids, not item indices, remain the identity for anchors and reveal.
+- Work Run headers are synthetic negative `itemIndex` rows (`-1_000_000 - n`), outside the existing leading/trailing sentinel ranges. They carry `ref`, `members`, `memberIds`, `memberItemIndices`, and `memberRows`; row ids, not item indices, remain the identity for anchors and reveal.
+- Open runs render their members inside the header's `AnimatedCollapse` body (ToolGroupCard's model); they are not individually virtualized. A historical collapsed run is header-only — the body mounts on first open — so a long transcript pays nothing until a run is opened.
+- The final/latest assistant prose is pushed visible and the fold continues after it: trailing work gets its own Work Run instead of raw rows.
 - The single-row guard is reasoning-aware: a segment of one reasoning row becomes a Work Run; a segment of one tool group or monitor event stays verbatim.
 - Split-run ids (`<item>:rN`) and search ordinals are derived from the same run enumeration as `routeSplitItemOrdinal`; the settled draft's DOM alias follows the content/reply run (`isContentRun`), not a preceding reasoning run.
 - Search and navigation force the target's run open before seeking; a collapsed run still exposes all member item indices through `workRunByItemIndex` so a jump can open then land on the member row.
@@ -55,7 +57,7 @@ The mode is a global config value with a per-session override (session Settings 
 
 ## Testing
 
-- `src/components/message-list/work-run.test.ts` — pure fold classification, id stability, overrides/search/live-tail, the intermediate-reply fold override, the reasoning/reply split, and `loadOlder` anchor regressions over folded rows.
+- `src/components/message-list/work-run.test.ts` — pure fold classification, id stability, overrides/search/live-tail, the intermediate-reply fold override, the reasoning/reply split, work after the final/latest prose, and `loadOlder` anchor regressions over folded rows.
 - `src/components/MessageList.test.tsx` — rendered headers, toggle/search reveal, completion hold, background-live, the reply-fold override, the mixed-message reasoning fold, and a `firstItemIndex` prepend integration test.
 - `src/components/message-list/transcript-presentation.test.ts` — the preset matrix, including `classic`.
 - `src/components/message-list/message-split.test.ts` — reasoning / content / tool run splitting and redacted-thinking placement.

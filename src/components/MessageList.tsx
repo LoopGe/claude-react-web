@@ -7,7 +7,7 @@
 // Filters out `stream_event` partials (the final assistant message
 // carries the complete content, so showing both just flickers).
 
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Virtuoso, type Components, type VirtuosoHandle } from 'react-virtuoso'
 import { MeasuredItem } from './message-list/MeasuredItem'
 import { lookupRowHeight, ROW_HEIGHT_FALLBACK_PX } from '../utils/row-height-cache'
@@ -471,6 +471,12 @@ function resolveSplitRoute(
     if (row.msg === targetMsg || row.toolGroup?.members.includes(targetMsg)) {
       return { activeRowId: row.id, localOrdinal: route.localOrdinal, targetMsg }
     }
+    if (!row.workRun) continue
+    for (const member of row.workRun.memberRows) {
+      if (member.msg === targetMsg || member.toolGroup?.members.includes(targetMsg)) {
+        return { activeRowId: member.id, localOrdinal: route.localOrdinal, targetMsg }
+      }
+    }
   }
   return null
 }
@@ -857,6 +863,16 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     const nextItemTypeMap = new Map<string, string>()
     for (let i = 0; i < finalRows.length - 1; i++) {
       nextItemTypeMap.set(finalRows[i]!.id, finalRows[i + 1]!.msg.type)
+    }
+    // Work Run bodies render member rows outside the Virtuoso data; their tool
+    // groups still need the next-row signal, so carry the base map's member
+    // entries into the final lookup.
+    for (const row of finalRows) {
+      if (!row.workRun) continue
+      for (const member of row.workRun.memberRows) {
+        const nextType = base.nextItemTypeMap.get(member.id)
+        if (nextType !== undefined) nextItemTypeMap.set(member.id, nextType)
+      }
     }
     return {
       rows: finalRows,
@@ -1879,7 +1895,12 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     })
   }, [onRegisterNavigate, navigate, navigateToIndex, jumpToBottom])
 
-  const itemContent = useCallback((_index: number, item: VirtuosoItem) => {
+  // Latest row renderer for the Work Run body's member rows: the body renders
+  // outside Virtuoso's data, so it re-enters the same renderer.
+  const itemContentRef = useRef<((item: VirtuosoItem, inWorkRun: boolean) => ReactNode) | null>(null)
+  const renderRow = useCallback((item: VirtuosoItem, inWorkRun: boolean) => {
+    // Member rows inside a Work Run body use a body-scoped wrapper instead of
+    // the Virtuoso row wrapper (no reading inset / transcript edge padding).
     // Search state read from a ref (not closure) so this callback stays
     // identity-stable across query changes — see searchRef above.
     const { searchQuery: sq, searchActiveMsgIdx: sami, searchActiveMatchInItem: samii, splitRoute } = searchRef.current
@@ -1922,11 +1943,11 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     const isRevealRow = revealSnapshot?.rowIds.has(item.id) ?? false
     const revealStagger = revealSnapshot?.staggerById.get(item.id) ?? 0
     const className = cx(
-      TRANSCRIPT_ROW_CLASS,
-      item.id === firstItemId ? 'transcript-first-item' : '',
-      item.id === lastItemId ? 'transcript-last-item' : '',
+      inWorkRun ? 'work-run-member' : TRANSCRIPT_ROW_CLASS,
+      !inWorkRun && item.id === firstItemId ? 'transcript-first-item' : '',
+      !inWorkRun && item.id === lastItemId ? 'transcript-last-item' : '',
       isEntering ? 'msg-enter' : '',
-      isRevealRow ? TRANSCRIPT_REVEAL_ROW_CLASS : '',
+      !inWorkRun && isRevealRow ? TRANSCRIPT_REVEAL_ROW_CLASS : '',
     )
     // Fold and reveal inputs for a real-user row use the same independent
     // search segments as both server indexes. Attachment names therefore pin
@@ -1998,6 +2019,11 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
           <WorkRunRow
             workRun={item.workRun}
             onToggle={(open) => toggleWorkRun(item.workRun!.id, open)}
+            renderBody={(rows) => rows.map((row) => (
+              <Fragment key={row.id}>
+                {itemContentRef.current?.(row, true)}
+              </Fragment>
+            ))}
           />
         ) : item.toolGroup ? (
           <ToolGroupCard
@@ -2096,6 +2122,12 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     // resultConsumedCtx: identity-stable (useCallback []), listed because
     // itemContent reads it for `consumedKey` — a no-op for invalidation.
   }, [isRowEntering, handleEnterAnimationEnd, handleRevealRowAnimationEnd, enterNodeRef, working, firstItemId, lastItemId, nextItemTypeMap, onSwitchModel, onAbortBash, expandedBodies, toggleBodyExpanded, toggleWorkRun, subagentCtx?.index, workflowCtx?.index, toolResults, revealSnapshot, resultConsumedCtx])
+  /* eslint-disable react-hooks/refs -- latest row renderer for the Work Run body */
+  itemContentRef.current = renderRow
+  /* eslint-enable react-hooks/refs */
+  // Virtuoso's itemContent signature is (index, item, context); keep the
+  // body's member-render flag off that surface by wrapping the row renderer.
+  const itemContent = useCallback((_index: number, item: VirtuosoItem) => renderRow(item, false), [renderRow])
 
   // Key rows by their stable message id instead of Virtuoso's default
   // (offset-space index).

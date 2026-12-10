@@ -6859,7 +6859,7 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     expect(container.querySelector('[data-message-id="item-1"]')).toBeTruthy()
   })
 
-  it('closes a policy-open run and keeps it closed', () => {
+  it('closes a policy-open run and keeps it closed', async () => {
     const open = { workRun: 'open' as const, intermediateReplies: 'visible' as const, liveTailRows: 3 }
     const { container } = render(
       <MessageList items={workRunItems()} workRunPresentation={open} />,
@@ -6869,8 +6869,11 @@ describe('MessageList — Work Run reveal (step 3)', () => {
 
     fireEvent.click(container.querySelector('[data-testid="work-run-toggle"]') as HTMLElement)
 
-    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
-    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+    // The body collapses via AnimatedCollapse; the member stays mounted in
+    // the closed body (unmountOnExit=false, like ToolGroupCard).
+    await waitFor(() => {
+      expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    })
   })
 
   it('holds a completed auto run briefly, then collapses it', async () => {
@@ -6905,6 +6908,10 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     )
     const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
     expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    // The live-tail body is visible even though the run is not policy-open;
+    // the chevron/aria must reflect the body, not the logical open flag.
+    expect(run()?.getAttribute('data-work-run-body-open')).toBe('true')
+    expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('true')
 
     rerender(
       <MessageList
@@ -6918,7 +6925,7 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     await waitFor(() => {
       expect(run()?.getAttribute('data-work-run-open')).toBe('false')
     }, { timeout: 1000 })
-    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+    expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
   })
 
   it('keeps a completed run live while a background tool is still running', () => {

@@ -4189,9 +4189,10 @@ select.input {
 
 /* ── Work Run (turn-level process summary) ─────────────────────────────
  *
- * A quieter band than .tool-group-card: it summarizes a whole turn's
- * process rows and must not read as a second card chrome. The members stay
- * ordinary transcript rows when open, so there is no body box here.
+ * The header is its own card; the member rows below are the normal transcript
+ * cards (no outer card wrapping them). The body still lives inside an
+ * AnimatedCollapse (ToolGroupCard's height primitive), so the disclosure
+ * tweens height without adding a visual nesting layer.
  */
 .work-run-card {
   min-width: 0;
@@ -4204,10 +4205,10 @@ select.input {
   align-items: center;
   gap: var(--space-2);
   min-height: 32px;
-  padding: var(--space-1) var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elev);
   color: var(--fg-muted);
   text-align: left;
   user-select: none;
@@ -4218,12 +4219,16 @@ select.input {
 }
 .work-run-toggle:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 .work-run-chevron {
   display: inline-flex;
   flex: none;
   line-height: 0;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.work-run-card[data-work-run-body-open="true"] .work-run-chevron {
+  transform: rotate(90deg);
 }
 .work-run-dot {
   width: 7px;
@@ -4267,4 +4272,27 @@ select.input {
   color: var(--fg-muted);
   font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
+}
+/* Work Run body: the member rows live inside the header row's
+   AnimatedCollapse (ToolGroupCard's height animation), but the body itself is
+   transparent — the members are the normal transcript cards, not nested in a
+   second card. */
+.work-run-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--chat-row-gap);
+  /* Same rhythm as the transcript rows: the header-to-first-member gap is the
+     full row gap, matching the inter-member gap and the gap below the run. */
+  padding-top: var(--chat-row-gap);
+}
+.work-run-member {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.work-run-member > .tool-card {
+  margin-top: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-run-chevron { transition: none; }
 }

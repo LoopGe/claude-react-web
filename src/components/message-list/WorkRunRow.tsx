@@ -1,15 +1,20 @@
 // The turn-level Work Run summary row (L2 density control).
 //
-// One row per contiguous run of process rows between visible boundaries. It
-// owns only the header; expanded members stay ordinary Virtuoso rows, so the
-// transcript never nests its virtualization. The row is deliberately quieter
-// than ToolGroupCard: a summary band, not a second card chrome.
+// One row per contiguous run of process rows between visible boundaries. The
+// header owns the run's member rows and renders them inside an
+// AnimatedCollapse body — the same height-animation primitive ToolGroupCard
+// uses — so expanding/collapsing tweens the card's height instead of jumping.
+// The members are no longer separate Virtuoso rows; the body is one measured
+// box, and the transcript's fold-lockstep (collapse-animation) already knows
+// how to pace an AnimatedCollapse.
 
-import { memo, useMemo } from 'react'
+import { memo, useId, useMemo, useRef, type ReactNode } from 'react'
+import { AnimatedCollapse } from '../AnimatedCollapse'
 import { ElapsedTimer } from '../ElapsedTimer'
-import { IconChevronDown, IconChevronRight } from '../icons/ToolIcons'
+import { IconChevronRight } from '../icons/ToolIcons'
 import { useT } from '../../i18n/useT'
 import { formatElapsed } from '../../utils/format'
+import type { TranscriptRow } from './transcript-rows'
 import type { WorkRun } from './work-run'
 
 /** How many count categories fit the summary line before the +N tail. */
@@ -18,13 +23,30 @@ const SUMMARY_PART_CAP = 3
 export const WorkRunRow = memo(function WorkRunRow({
   workRun,
   onToggle,
+  renderBody,
 }: {
   workRun: WorkRun
   onToggle: (open: boolean) => void
+  /** Render the member rows for the body. Called only once the body has been
+   *  mounted (first open), so a historical collapsed run stays header-only. */
+  renderBody: (rows: readonly TranscriptRow[]) => ReactNode
 }) {
   const t = useT('transcript')
   const summary = workRun.summary
   const steps = summary.rows
+  const bodyId = useId()
+  const bodyOpen = workRun.open || workRun.liveTail > 0
+  // ToolGroupCard's everOpened pattern: a run that has never been open is a
+  // header-only row; after the first open the body stays mounted so the exit
+  // height tween has content (and the members keep their inner state).
+  const everOpenedRef = useRef(bodyOpen)
+  if (bodyOpen) everOpenedRef.current = true
+  const bodyMounted = everOpenedRef.current
+  // While a run is live but not manually open, the body is the live tail; once
+  // open (or closing after open), it owns the full member list.
+  const bodyRows = workRun.state === 'running' && !workRun.open
+    ? workRun.memberRows.slice(-workRun.liveTail)
+    : workRun.memberRows
 
   const title = workRun.state === 'running'
     ? t('workRun.running')
@@ -92,22 +114,35 @@ export const WorkRunRow = memo(function WorkRunRow({
       data-work-run-id={workRun.id}
       data-work-run-state={workRun.state}
       data-work-run-open={workRun.open ? 'true' : 'false'}
+      data-work-run-body-open={bodyOpen ? 'true' : 'false'}
     >
       <button
         type="button"
         className="work-run-toggle"
         data-testid="work-run-toggle"
-        aria-expanded={workRun.open}
-        onClick={() => onToggle(!workRun.open)}
+        aria-expanded={bodyOpen}
+        aria-controls={bodyMounted ? bodyId : undefined}
+        onClick={() => onToggle(!bodyOpen)}
       >
         <span className="work-run-chevron" aria-hidden>
-          {workRun.open ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+          <IconChevronRight size={13} />
         </span>
         <span className="work-run-dot" data-state={workRun.state} aria-hidden />
         <span className="work-run-title">{title}</span>
         {counts !== '' && <span className="work-run-counts">{counts}</span>}
         {duration}
       </button>
+      <AnimatedCollapse
+        open={bodyOpen}
+        appear
+        unmountOnExit={false}
+        className="work-run-collapse"
+        contentClassName="work-run-body"
+        id={bodyId}
+        animateResize
+      >
+        {bodyMounted ? renderBody(bodyRows) : null}
+      </AnimatedCollapse>
     </div>
   )
 })

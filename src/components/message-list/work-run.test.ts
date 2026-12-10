@@ -205,17 +205,9 @@ describe('foldTurnWorkRows: completed turn', () => {
       working: false,
     })
 
-    expect(ids(expanded.rows)).toEqual([
-      'u1',
-      runId,
-      't1',
-      'r1',
-      'm1',
-      'work:u1:m1',
-      'f1',
-      'res1',
-    ])
+    expect(ids(expanded.rows)).toEqual(['u1', runId, 'm1', 'work:u1:m1', 'f1', 'res1'])
     expect(expanded.rows[1]!.workRun?.open).toBe(true)
+    expect(ids(expanded.rows[1]!.workRun!.memberRows)).toEqual(['t1', 'r1'])
     expect(expanded.rows[1]!.workRun?.hiddenCount).toBe(0)
   })
 
@@ -294,7 +286,8 @@ describe('foldTurnWorkRows: running turn', () => {
       working: true,
     })
 
-    expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 't2', 'b1'])
+    expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start'])
+    expect(ids(folded.rows[1]!.workRun!.memberRows)).toEqual(['t1', 'r1', 't2', 'b1'])
     expect(folded.rows[1]!.workRun).toMatchObject({
       state: 'running',
       open: false,
@@ -338,16 +331,9 @@ describe('foldTurnWorkRows: running turn', () => {
       working: true,
     })
 
-    expect(ids(folded.rows)).toEqual([
-      'u1',
-      'work:u1:start',
-      't1',
-      'r1',
-      'u2',
-      'work:u1:u2',
-      't2',
-      'b1',
-    ])
+    expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'u2', 'work:u1:u2'])
+    expect(ids(folded.rows[1]!.workRun!.memberRows)).toEqual(['t1', 'r1'])
+    expect(ids(folded.rows[3]!.workRun!.memberRows)).toEqual(['t2', 'b1'])
   })
 
   it('does not fold an open turn when the session is idle (partial history)', () => {
@@ -822,5 +808,48 @@ describe('foldTurnWorkRows: reasoning split from the reply', () => {
 
     expect(ids(folded.rows)).toEqual(['u1', 'r1', 'f1', 'res1'])
     expect(folded.workRuns).toHaveLength(0)
+  })
+})
+
+describe('foldTurnWorkRows: work after the answer', () => {
+  it('folds work after the final answer into its own completed run', () => {
+    const folded = foldTurnWorkRows(rows([
+      user('u1', 'do the work'),
+      thinking('t1'),
+      toolOnly('r1', 'Read'),
+      toolOnly('r2', 'Read'),
+      assistant('f1', 'final answer'),
+      thinking('t2'),
+      toolOnly('b1', 'Bash'),
+      result('res1'),
+    ]), {
+      presentation: visibleStandard,
+      workRunOverrides: new Map(),
+      working: false,
+    })
+
+    expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'f1', 'work:u1:f1', 'res1'])
+    expect(ids(folded.rows[3]!.workRun!.memberRows)).toEqual(['t2', 'b1'])
+    expect(folded.rows[3]!.workRun).toMatchObject({ state: 'done', open: false })
+  })
+
+  it('folds work after the latest prose into its own running run', () => {
+    const folded = foldTurnWorkRows(rows([
+      user('u1', 'do the work'),
+      thinking('t1'),
+      toolOnly('r1', 'Read'),
+      toolOnly('r2', 'Read'),
+      assistant('m1', 'latest prose'),
+      thinking('t2'),
+      toolOnly('b1', 'Bash'),
+    ]), {
+      presentation: visibleStandard,
+      workRunOverrides: new Map(),
+      working: true,
+    })
+
+    expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'm1', 'work:u1:m1'])
+    expect(ids(folded.rows[3]!.workRun!.memberRows)).toEqual(['t2', 'b1'])
+    expect(folded.rows[3]!.workRun).toMatchObject({ state: 'running', open: false, liveTail: 2 })
   })
 })
