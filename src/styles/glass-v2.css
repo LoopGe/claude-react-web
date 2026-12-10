@@ -27,7 +27,8 @@
 .titlebar-tab-lens,
 .side-tab-lens,
 .settings-group-lens,
-.settings-leaf-lens {
+.settings-leaf-lens,
+.shortcut-help-lens {
   position: absolute;
   left: 0;
   top: 0;
@@ -41,7 +42,8 @@
 .titlebar-tabs,
 .side-tabs,
 .settings-tab-groups,
-.settings-tab-leaves {
+.settings-tab-leaves,
+.shortcut-help-tabs {
   position: relative;
 }
 /* The session list is vertical: the focused row's halo travels between
@@ -522,6 +524,14 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-tab-groups .settings-tab-group:hover {
   background-color: var(--v2-control-hover-fill);
 }
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-tabs .global-settings-tab {
+  position: relative;
+  z-index: 1;
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-tabs .global-settings-tab.active {
+  border-bottom-color: transparent;
+  color: var(--fg);
+}
 /* ── Session list halo ──────────────────────────────────────────────
    The focused row's old static halo becomes one travelling ring + glow.
    The row keeps its --bg-elev-2 fill and its hairline, so the halo reads
@@ -545,7 +555,8 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab-lens,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-lens {
   border-radius: var(--radius-pill);
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
@@ -557,7 +568,8 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .titlebar-tab-lens[data-ready="true"],
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens[data-ready="true"],
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens[data-ready="true"] {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens[data-ready="true"],
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-lens[data-ready="true"] {
   transition:
     left var(--motion-duration-moderate) var(--motion-ease-standard),
     width var(--motion-duration-moderate) var(--motion-ease-standard),
@@ -758,6 +770,13 @@
     inset 0 1px 0 var(--v2-glass-rim-top),
     var(--card-shadow);
 }
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .app-plugins-list,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-detail-head,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .marketplace-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .snippet-row {
+  border-color: var(--v2-glass-border);
+  box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
+}
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-card {
   border-color: var(--v2-glass-border);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
@@ -856,13 +875,12 @@
     0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-/* Form inputs inside the settings panel take the same recessed well as
-   the search fields; the shared .input/.select classes stay untouched so
-   standalone pages keep their own form language. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-panel .input,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-panel .textarea,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-panel .select,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-panel select {
+/* Every text-entry control (the shared .input/.textarea/.select family)
+   takes the same recessed well as the search fields, wherever it sits:
+   dialogs, panels, the git bench, plugins, standalone pages. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) input.input,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) textarea.textarea,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) select {
   background-color: var(--v2-field-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-field-inset);

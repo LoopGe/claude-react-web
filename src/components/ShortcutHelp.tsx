@@ -10,6 +10,7 @@ import { formatCombo } from '../utils/format-combo'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useSlidingLens } from '../hooks/useSlidingLens'
 import { useMergedRef } from '../utils/mergedRef'
 import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
@@ -36,6 +37,13 @@ export function ShortcutHelp({ open, onClose, shortcuts, commands = [] }: Props)
   // conditionally renders this component (mounts on open, unmounts on
   // close) so useState re-initializes fresh each time the dialog opens.
   const [tab, setTab] = useState<Tab>(commands.length > 0 ? 'commands' : 'shortcuts')
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const { lensRef: tabLensRef, ready: tabLensReady } = useSlidingLens(
+    tabsRef,
+    '.global-settings-tab.active',
+    2,
+    4,
+  )
 
   // The commands and shortcuts tables are different heights; tween the section
   // between them instead of jumping. The measure caps at the card ceiling
@@ -72,7 +80,13 @@ export function ShortcutHelp({ open, onClose, shortcuts, commands = [] }: Props)
         </div>
 
         {showCommands && (
-          <div className="global-settings-tabs">
+          <div className="global-settings-tabs shortcut-help-tabs" ref={tabsRef}>
+            <span
+              className="shortcut-help-lens"
+              ref={tabLensRef}
+              data-ready={tabLensReady ? 'true' : undefined}
+              aria-hidden="true"
+            />
             <button
               className={`global-settings-tab${tab === 'commands' ? ' active' : ''}`}
               onClick={() => setTab('commands')}

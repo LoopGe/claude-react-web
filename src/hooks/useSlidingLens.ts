@@ -68,7 +68,9 @@ export function useSlidingLens<T extends HTMLElement>(
       ro?.disconnect()
       window.removeEventListener('resize', place)
     }
-  }, [containerRef, place])
+    // `ready` flips once the first placement lands; a container that mounts
+    // later (a conditionally rendered strip) is observed on that rerun.
+  }, [containerRef, place, ready])
 
   return { lensRef, ready }
 }
