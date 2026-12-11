@@ -215,7 +215,7 @@ export const zh = {
   'profiles.name': '名称',
   'profiles.authToken': '认证令牌',
   'profiles.baseUrl': '基础 URL',
-  'profiles.endpointHint': 'API 端点（默认：{url}）',
+  'profiles.endpointHint': '使用代理或中转时，可覆盖 API 端点。',
   'profiles.modelsTitle': '模型',
   'profiles.sortAZ': '按字母排序（A→Z）',
   'profiles.priorityAria': '调整模型优先级',

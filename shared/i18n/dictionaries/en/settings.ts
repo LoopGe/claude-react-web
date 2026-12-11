@@ -222,7 +222,7 @@ export const en = {
   'profiles.name': 'Name',
   'profiles.authToken': 'Auth Token',
   'profiles.baseUrl': 'Base URL',
-  'profiles.endpointHint': 'API endpoint (default: {url})',
+  'profiles.endpointHint': 'Override the API endpoint if using a proxy or relay.',
   'profiles.modelsTitle': 'Models',
   'profiles.sortAZ': 'Sort alphabetically (A→Z)',
   'profiles.priorityAria': 'Move model priority',

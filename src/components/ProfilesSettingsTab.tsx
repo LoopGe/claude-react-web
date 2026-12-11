@@ -943,7 +943,7 @@ function ProfileCard({
                 onChange={(e) => { setBaseUrl(e.target.value); setTestResult(null); setDirty(true) }}
                 placeholder={ANTHROPIC_API_URL}
               />
-              <span className="hint">{t('profiles.endpointHint', { url: ANTHROPIC_API_URL })}</span>
+              <span className="hint">{t('profiles.endpointHint')}</span>
             </div>
           </section>
 

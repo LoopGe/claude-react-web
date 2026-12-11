@@ -54,7 +54,7 @@ export const en = {
   'token.requiredFix': 'Auth token is required — clear-and-retry: click step 1.',
 
   'baseUrl.label': 'Base URL',
-  'baseUrl.hintPrefix': 'Override the API endpoint if using a proxy or relay. Defaults to',
+  'baseUrl.hint': 'Override the API endpoint if using a proxy or relay.',
 
   // ── Step 2: models ──
   // The editor's own vocabulary (label / hint / add / recap / commit / default

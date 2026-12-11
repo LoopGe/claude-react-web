@@ -782,8 +782,7 @@ export function SetupPage({ onConfigured }: Props) {
                     {t('baseUrl.label')} <span style={styles.optional}>{t('wizard.optional')}</span>
                   </label>
                   <p id="base-url-hint" className="setup-hint">
-                    {t('baseUrl.hintPrefix')}{' '}
-                    <code style={styles.code}>{ANTHROPIC_API_URL}</code>.
+                    {t('baseUrl.hint')}
                   </p>
                   <input
                     id="base-url"
