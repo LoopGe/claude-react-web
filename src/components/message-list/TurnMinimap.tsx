@@ -50,7 +50,6 @@ const UNLOADED_W = 8
 export interface TurnMinimapProps {
   scroller: HTMLElement | null
   firstItemIndex: number
-  bottomInset: number
   onNavigate: (row: PinnedMessageRow) => void
 }
 
@@ -124,7 +123,7 @@ export function TurnMinimap(props: TurnMinimapProps) {
   return <TurnMinimapBody {...props} nav={nav} />
 }
 
-function TurnMinimapBody({ scroller, firstItemIndex, bottomInset, onNavigate, nav }: TurnMinimapProps & { nav: TurnNavValue }) {
+function TurnMinimapBody({ scroller, firstItemIndex, onNavigate, nav }: TurnMinimapProps & { nav: TurnNavValue }) {
   const t = useT('transcript')
   const locale = useLocale()
   const [coarsePointer, setCoarsePointer] = useState(false)
@@ -452,7 +451,6 @@ useLayoutEffect(() => {
       className="turn-minimap"
       data-testid="turn-minimap"
       aria-label={t('turnMinimap.landmark')}
-      style={{ bottom: bottomInset + 16 }}
     >
       {/* Accessible-name changes on an already-focused control are announced
           inconsistently across AT; this live region speaks the keyboard

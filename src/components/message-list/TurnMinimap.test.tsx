@@ -91,7 +91,6 @@ function setup(opts: { props?: Partial<TurnMinimapProps>; value?: Partial<TurnNa
       <TurnMinimap
         scroller={scroller}
         firstItemIndex={0}
-        bottomInset={0}
         onNavigate={onNavigate}
         {...opts.props}
       />
@@ -136,7 +135,7 @@ describe('TurnMinimap', () => {
 
   it('renders nothing without a provider', () => {
     const scroller = buildScroller(ROWS, new Set([0, 1, 2]))
-    render(<TurnMinimap scroller={scroller} firstItemIndex={0} bottomInset={0} onNavigate={vi.fn()} />)
+    render(<TurnMinimap scroller={scroller} firstItemIndex={0} onNavigate={vi.fn()} />)
     expect(screen.queryByTestId('turn-minimap')).toBeNull()
   })
 

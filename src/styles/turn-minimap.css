@@ -1,15 +1,19 @@
 /* Turn minimap: the transcript's left-gutter rail and its floating card.
  *
- * The rail is position:absolute inside .chat-messages-wrap, NOT inside the
- * Virtuoso scroller (which is overflow:hidden). Markers are horizontal ticks;
- * active/visible states use the same text/border tokens as the transcript so
- * the rail reads as chrome rather than a second scrollbar. The card is
- * portalled to <body> and positioned fixed beside the rail. */
+ * The rail is position:absolute inside .chat-messages-stage, NOT inside the
+ * Virtuoso scroller (which is overflow:hidden). It centers in the full stage;
+ * the bottom stack (task cards + composer) overlays the reading column, not
+ * the left gutter, so it must not shorten the rail's centering box. Markers
+ * are horizontal ticks; active/visible states use the same text/border tokens
+ * as the transcript so the rail reads as chrome rather than a second
+ * scrollbar. The card is portalled to <body> and positioned fixed beside the
+ * rail. */
 
 .turn-minimap {
   position: absolute;
   left: 8px;
   top: calc(var(--chat-header-h, 0px) + 16px);
+  bottom: 16px;
   z-index: 3;
   width: 28px;
   display: flex;

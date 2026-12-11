@@ -21,10 +21,14 @@ has.
    `renderableItems` index; outline-only rows keep `loaded: false` and `index:
    null`.
 2. **Geometry stays in `MessageList`; data and page-back live in `Chat`.**
-   `TurnMinimap` mounts inside `.chat-messages-wrap` because that is where the
-   Virtuoso scroller, `firstItemIndex` and `bottomStackHeight` live. A context
-   carries the outline rows, the load-through callback and its progress; only
-   the minimap consumes it, so jump progress never re-renders the row list.
+   `TurnMinimap` mounts inside `.chat-messages-stage`, beside the scroller
+   wrapper, so its absolute top/bottom span the full stage while the Virtuoso
+   scroller stays `overflow:hidden`. The rail centers in that FULL stage: it
+   deliberately does not subtract the bottom stack, whose cards and composer
+   sit in the reading column and cannot cover the left-gutter rail.
+   A context carries the outline rows, the load-through callback and its
+   progress; only the minimap consumes it, so jump progress never re-renders
+   the row list.
    The provider wraps the MAIN `SessionMessageList` only — side chat, subagent,
    workflow and static search previews have no provider, and `MessageList`
    also gates on `subagent` / `static` / `parentToolUseIdFilter` / `clearing`.
@@ -71,9 +75,8 @@ has.
   duplicates the outline's prompt/response extraction, loses the complete
   ordinal and cannot preview an outline-only turn before loading it.
 - **Mount the rail in `Chat` and query `.chat-virtuoso-scroller` from the
-  DOM.** Rejected: the scroller, `firstItemIndex` and bottom-stack height are
-  `MessageList` state; querying by class would turn those into hidden
-  contracts.
+  DOM.** Rejected: the scroller and `firstItemIndex` are `MessageList` state;
+  querying by class would turn them into hidden contracts.
 - **One `HoverPopover` per marker.** Rejected: up to 45 triggers, admission
   registrations and observers for one rail; the card is positioned by marker
   fraction, not an element anchor.
@@ -95,6 +98,10 @@ has.
   `ts`; unloaded turns show no relative time until the server restarts or the
   turn is loaded (loaded rows supply `receivedAt`). No client workaround
   guesses a time.
+- The rail now gets the stage's full height. The old bottom-stack inset raised
+  it even at rest (the composer dock is always in the stack) and further when
+  a task or monitor card opened; that read as "the ticks are not vertically
+  centered".
 - The minimap adds one scroll/resize/mutation measurement loop, but only
   while it is visible; it renders at most 45 marker spans and never
   subscribes to live-token fields.

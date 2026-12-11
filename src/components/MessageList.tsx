@@ -2400,7 +2400,6 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
         <TurnMinimap
           scroller={transcriptScroller}
           firstItemIndex={firstItemIndex}
-          bottomInset={bottomStackHeight}
           onNavigate={handleMinimapNavigate}
         />
       )}
