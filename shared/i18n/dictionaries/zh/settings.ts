@@ -258,14 +258,6 @@ export const zh = {
   'global.server.panelsTitle': '分组面板上限',
   'global.server.panelsHint': '每个分组最多容纳的会话数。打开分组时会并排展开这么多面板。',
   'global.server.panelsAria': '分组面板上限',
-  'global.server.permissions': '权限',
-  'global.server.permissionsDesc':
-    '放宽敏感路径的安全检查——该检查在 acceptEdits 与 auto 模式下仍会询问。',
-  'global.server.sensitiveTitle': '在自动批准模式下允许编辑敏感路径',
-  'global.server.sensitiveHintPrefix':
-    '开启后，acceptEdits 与 auto 模式也会自动批准针对',
-  'global.server.sensitiveHintSuffix':
-    '以及 shell/git 配置文件的编辑与命令，不再询问。关闭（默认）则保持安全行为。Bypass 模式本就允许一切。计划审阅（SubmitPlan）与提问（AskUserQuestion）在任何模式下仍会提示。',
   'global.display.title': '显示默认值',
   'global.display.desc':
     '适用于每个会话的默认值。置顶标题与摘要两行可按会话覆盖（会话设置 → 外观）；流式预览仅是全局个人偏好。转录间距、消息文字密度、字号与动画速度现已移到顶栏的主题菜单。',

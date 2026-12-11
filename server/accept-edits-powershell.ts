@@ -24,7 +24,6 @@ const POWERSHELL_METACHARACTERS = /[|&;<>()$`"'*?[\]{}#~\n\r\t]/
 export function isAutoApprovableEditPowerShell(
   command: unknown,
   cwd?: string,
-  allowSensitive = false,
   extraRoots?: readonly string[],
 ): boolean {
   if (typeof command !== 'string') return false
@@ -39,7 +38,7 @@ export function isAutoApprovableEditPowerShell(
   let awaitingPath = false
   for (const token of tokens.slice(1)) {
     if (awaitingPath) {
-      if (!isAutoApprovableEditPath(token, cwd, allowSensitive, extraRoots)) return false
+      if (!isAutoApprovableEditPath(token, cwd, extraRoots)) return false
       awaitingPath = false
       continue
     }
@@ -49,7 +48,7 @@ export function isAutoApprovableEditPowerShell(
       const attached = splitAttachedParameterValue(lower, token)
       if (attached) {
         if (!PATH_PARAMETERS.has(attached.name)) return false
-        if (!isAutoApprovableEditPath(attached.value, cwd, allowSensitive, extraRoots)) return false
+        if (!isAutoApprovableEditPath(attached.value, cwd, extraRoots)) return false
         continue
       }
       if (!isSafeBareParameter(token)) return false
@@ -57,7 +56,7 @@ export function isAutoApprovableEditPowerShell(
       continue
     }
 
-    if (!isAutoApprovableEditPath(token, cwd, allowSensitive, extraRoots)) return false
+    if (!isAutoApprovableEditPath(token, cwd, extraRoots)) return false
   }
 
   return !awaitingPath

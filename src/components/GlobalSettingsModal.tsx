@@ -45,7 +45,7 @@ import { formatError } from '../utils/format-error'
 import { formatRelativeFromMs } from '../utils/format'
 import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
-import { CLAUDE_REACT_WEB_NAME, CONFIG_FILE_NAME, LOG_LEVEL_ENV, LOG_SCOPES_ENV, NPM_REGISTRY_URL, PROJECT_SKILL_DIR, SENSITIVE_DIR_NAMES } from './settings/settings-copy'
+import { CLAUDE_REACT_WEB_NAME, CONFIG_FILE_NAME, LOG_LEVEL_ENV, LOG_SCOPES_ENV, NPM_REGISTRY_URL, PROJECT_SKILL_DIR } from './settings/settings-copy'
 
 // MarketplaceTab pulls in catalog-rendering UI; McpInstaller is a heavy
 // modal-within-modal. Both are only opened on demand from inside the
@@ -149,7 +149,6 @@ export function GlobalSettingsModal({
   const [maxGroupPanels, setMaxGroupPanels] = useState(3)
   const [workingStuckMs, setWorkingStuckMs] = useState(0)
   const [defaultCwd, setDefaultCwd] = useState('')
-  const [allowSensitivePathEdits, setAllowSensitivePathEdits] = useState(false)
 
   // — Appearance tab state ?
   // Display / behaviour defaults for every session, staged as one object.
@@ -206,7 +205,6 @@ export function GlobalSettingsModal({
         setSkillLoadMode(cfg.skillLoadMode ?? 'default')
         setEnabledSkills(cfg.enabledSkills ?? [])
         setAppearance(appearanceFromFullConfig(cfg))
-        setAllowSensitivePathEdits(cfg.allowSensitivePathEdits ?? false)
       } catch (e) {
         if ((e as Error).name !== 'AbortError') setErr((e as Error).message)
       } finally {
@@ -278,7 +276,6 @@ export function GlobalSettingsModal({
         // (PUT /config treats null/'' as "delete key", so `false` must persist
         // a real OFF default).
         ...appearance,
-        allowSensitivePathEdits,
       }
       await api.put('/config', updates)
       onSaved?.()
@@ -427,11 +424,9 @@ export function GlobalSettingsModal({
                   maxUploadBytes={maxUploadBytes}
                   historyCap={historyCap}
                   workingStuckMs={workingStuckMs}
-                  allowSensitivePathEdits={allowSensitivePathEdits}
                   onMaxUploadBytesChange={setMaxUploadBytes}
                   onHistoryCapChange={setHistoryCap}
                   onWorkingStuckMsChange={setWorkingStuckMs}
-                  onAllowSensitivePathEditsChange={setAllowSensitivePathEdits}
                 />
               )}
               {tab === 'appearance' && (
@@ -566,18 +561,16 @@ const MB = 1024 * 1024
 const MIN_MS = 60 * 1000
 
 function ServerTab({
-  maxUploadBytes, historyCap, workingStuckMs, allowSensitivePathEdits,
+  maxUploadBytes, historyCap, workingStuckMs,
   onMaxUploadBytesChange, onHistoryCapChange,
-  onWorkingStuckMsChange, onAllowSensitivePathEditsChange,
+  onWorkingStuckMsChange,
 }: {
   maxUploadBytes: number
   historyCap: number
   workingStuckMs: number
-  allowSensitivePathEdits: boolean
   onMaxUploadBytesChange: (v: number) => void
   onHistoryCapChange: (v: number) => void
   onWorkingStuckMsChange: (v: number) => void
-  onAllowSensitivePathEditsChange: (v: boolean) => void
 }) {
   const uploadMb = Math.round(maxUploadBytes / MB)
   const stuckMin = Math.round(workingStuckMs / MIN_MS)
@@ -636,32 +629,6 @@ function ServerTab({
             reading the same config.json keeps its setting. */}
       </section>
 
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('global.server.permissions')}</h4>
-          <span className="settings-group-desc">
-            {t('global.server.permissionsDesc')}
-          </span>
-        </div>
-        <SettingsRow
-          title={t('global.server.sensitiveTitle')}
-          hint={<>{t('global.server.sensitiveHintPrefix')}{' '}
-            {SENSITIVE_DIR_NAMES.map((dir, i) => (
-              <span key={dir}>
-                <code>{dir}</code>
-                {i < SENSITIVE_DIR_NAMES.length - 1 ? ', ' : ''}
-              </span>
-            ))}
-            {t('global.server.sensitiveHintSuffix')}</>}
-        >
-          <Switch
-            label={t('global.server.sensitiveTitle')}
-            checked={allowSensitivePathEdits}
-            onChange={onAllowSensitivePathEditsChange}
-          />
-        </SettingsRow>
-      </section>
-
       <DaemonSection />
     </div>
   )
@@ -669,7 +636,7 @@ function ServerTab({
 
 /** Display / behaviour defaults applied to every session, overridable per
  *  session from the session Settings panel's own Appearance tab. Split out of
- *  the Server tab, which now holds only server-wide Limits + Permissions.
+ *  the Server tab, which now holds only server-wide limits.
  *  Receives the staged `ModalAppearancePrefs` object and a single `onPatch` callback
  *  that merges a Partial — each control patches only its own key, so an edit to
  *  one field never clobbers the others. Exported for direct unit testing of the

@@ -125,9 +125,6 @@ describe('GlobalSettingsModal Server tab', () => {
       historyCap: 1000,
       maxGroupPanels: 4,
       workingStuckMs: 3600000,
-      // Deliberately the NON-default (true) so this asserts the value came
-      // from /config/full rather than the useState(false) initial.
-      allowSensitivePathEdits: true,
     })
 
     // Bytes → MB and ms → minutes, with unit suffixes (not raw 31457280 / 3600000).
@@ -139,11 +136,6 @@ describe('GlobalSettingsModal Server tab', () => {
 
     // Single-session view: the group-panels picker is gone.
     expect(screen.queryByRole('radiogroup', { name: 'Max group panels' })).toBeNull()
-
-    // The one switch that stays on this tab reflects its loaded value. The
-    // display-defaults switches now live on the Appearance tab (covered by
-    // the 'Appearance tab' suite below).
-    expect(screen.getByRole('switch', { name: 'Allow editing sensitive paths in auto-approve modes' }).getAttribute('aria-checked')).toBe('true')
   })
 
   it('steps History cap by the field step and persists the raw value on Save', async () => {
@@ -200,21 +192,19 @@ describe('GlobalSettingsModal Server tab', () => {
     expect(input.value).toBe('500')
   })
 
-  it('persists a switch flip and round-trips the unused maxGroupPanels value', async () => {
+  it('round-trips the unused maxGroupPanels value on Save', async () => {
     await openServerTab({
       maxGroupPanels: 3,
       showPinnedUserMessage: true,
       autoRecap: true,
-      allowSensitivePathEdits: false,
     })
 
-    fireEvent.click(screen.getByRole('switch', { name: 'Allow editing sensitive paths in auto-approve modes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Increase History cap' }))
 
     save()
     await waitFor(() => expect(api.put).toHaveBeenCalled())
     expect(vi.mocked(api.put)).toHaveBeenCalledWith('/config', expect.objectContaining({
       maxGroupPanels: 3,
-      allowSensitivePathEdits: true,
     }))
   })
 })
@@ -434,7 +424,7 @@ describe('GlobalSettingsModal grouped tab nav', () => {
     fireEvent.click(groupBtns().find((b) => b.textContent === 'Extensions')!)
     await waitFor(() => expect(screen.getByText('MCP Servers')).toBeTruthy())
     expect(leafBtns().map((b) => b.textContent)).toEqual([
-      'Skills', 'Agents', 'MCP Servers', 'Marketplace',
+      'Skills', 'Agents', 'MCP Servers',
     ])
     // Plugin management is a top-level surface; Settings must not link to it.
     expect(screen.queryByText('App Plugins')).toBeNull()

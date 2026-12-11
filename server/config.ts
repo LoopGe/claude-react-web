@@ -198,13 +198,6 @@ interface ConfigFile {
    *  `appToolsGit` boolean (which is folded in at load when the structured
    *  key is absent). The pre-rename `apptools` key is migrated on load. */
   firstPartyTools?: Record<string, { enabled?: boolean }>
-  /** When true, acceptEdits and bypassPermissions modes also auto-approve
-   *  edits/commands targeting "sensitive" config paths (.git/, .claude/,
-   *  .vscode/, .idea/, shell & git config files) that otherwise still prompt
-   *  even in those modes. Default false preserves the safe behavior. Does NOT
-   *  affect SubmitPlan / AskUserQuestion (interactive review is never
-   *  bypassed) or the dontAsk lockdown mode. */
-  allowSensitivePathEdits: boolean
   /** Global default per-request output cap for the native provider (the
    *  `max_tokens` sent on main-turn requests). Profiles may override it with
    *  their own ceiling or an exact-model cap. 0 = unset = the native hard
@@ -341,9 +334,6 @@ export interface ServerConfig {
   readonly appToolsGit: boolean
   /** Per-first-party-server global defaults (see ConfigFile). */
   readonly firstPartyTools: Readonly<Record<string, Readonly<{ enabled: boolean }>>>
-  /** When true, acceptEdits/bypassPermissions also bypass the sensitive-path
-   *  safety checks. See ConfigFile.allowSensitivePathEdits. */
-  readonly allowSensitivePathEdits: boolean
   /** Global default per-request output cap; see ConfigFile.maxOutputTokens.
    *  Default: 128000. 0 = the native hard fallback. */
   readonly maxOutputTokens: number
@@ -415,7 +405,6 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   cliDebug: false,
   appToolsGit: true,
   firstPartyTools: Object.freeze({ [GIT_TOOLS_SERVER_NAME]: Object.freeze({ enabled: true }) }),
-  allowSensitivePathEdits: false,
   maxOutputTokens: 128000,
   fileSnapshots: true,
   mentionsPayloadEnabled: true,
@@ -898,10 +887,6 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     ;(merged as { appToolsGit: boolean }).appToolsGit = fileFirstParty[GIT_TOOLS_SERVER_NAME]!.enabled
   }
 
-  if (typeof file_.allowSensitivePathEdits === 'boolean') {
-    ;(merged as { allowSensitivePathEdits: boolean }).allowSensitivePathEdits = file_.allowSensitivePathEdits
-  }
-
   if (typeof file_.maxOutputTokens === 'number' && Number.isSafeInteger(file_.maxOutputTokens) && file_.maxOutputTokens >= 0) {
     ;(merged as { maxOutputTokens: number }).maxOutputTokens = file_.maxOutputTokens
   }
@@ -991,7 +976,6 @@ export const WRITABLE_CONFIG_KEYS = [
   'cliDebug',
   'appToolsGit',
   'firstPartyTools',
-  'allowSensitivePathEdits',
   'maxOutputTokens',
   'fileSnapshots',
   // Nested kill switch, written as config.json's `mentions.payload.enabled`.

@@ -281,7 +281,6 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       language: serverConfig.language,
       appToolsGit: serverConfig.appToolsGit,
       firstPartyTools: serverConfig.firstPartyTools,
-      allowSensitivePathEdits: serverConfig.allowSensitivePathEdits,
       mentionsPayloadEnabled: serverConfig.mentionsPayloadEnabled,
       defaults: {
         // Same one authority as GET /api/config — this surface used to

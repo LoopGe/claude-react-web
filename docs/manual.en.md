@@ -464,7 +464,7 @@ Tabs in order: `General` · `Appearance` · `Context` · `Hooks` · `Plugins` ·
 
 Tabs: `Profiles` · `Server` · `Appearance` · `Skills` · `Agents` · `MCP Servers` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About` · `Performance`. The footer notes `Changes are saved to config.json`; press `Save` to persist.
 
-- **Server**: `Max upload size`, `History cap`, `Working-stuck timeout`, `Max group panels` (2–5, i.e. how many conversations sit side by side), and `Allow editing sensitive paths in auto-approve modes`.
+- **Server**: `Max upload size`, `History cap`, and `Working-stuck timeout`.
 - **Appearance**: the defaults (pinned current question, auto recap, tool-group cards). `Transcript spacing`, `Message text density`, `Font size`, and `Animation speed` now live in the header's Theme menu and save immediately. Message cards are headerless — hover a card to see its full date and time.
 - **Logs**: `Level` (error/warn/info/debug/trace), `Scope filter`, and the `Log to file` toggle. Note that level/scope changes **apply immediately but are not persisted**.
 

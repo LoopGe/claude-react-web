@@ -241,9 +241,6 @@ export interface FullServerConfig extends GlobalPrefs {
   /** Global default for the first-party `git-tools` git MCP server (legacy
    *  single-entry form). */
   appToolsGit: boolean
-  /** When true, acceptEdits/bypassPermissions also auto-approve edits/commands
-   *  targeting sensitive config paths (.git/, .claude/, shell configs, …). */
-  allowSensitivePathEdits: boolean
   /** Enable shadow-repo file snapshots. Default: true. */
   fileSnapshots: boolean
   /** Maximum bytes per untracked file the sidecar ingests per capture.

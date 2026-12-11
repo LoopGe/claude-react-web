@@ -273,14 +273,6 @@ export const en = {
   'global.server.panelsHint':
     'Max sessions per group. Opening a group fans out that many side-by-side panels.',
   'global.server.panelsAria': 'Max group panels',
-  'global.server.permissions': 'Permissions',
-  'global.server.permissionsDesc':
-    'Relaxes the sensitive-path safety check that still prompts in acceptEdits and auto modes.',
-  'global.server.sensitiveTitle': 'Allow editing sensitive paths in auto-approve modes',
-  'global.server.sensitiveHintPrefix':
-    'When on, acceptEdits and auto also auto-approve edits and commands targeting',
-  'global.server.sensitiveHintSuffix':
-    ', and shell/git config files instead of prompting. Off (default) keeps the safe behavior. Bypass already allows everything. Plan review (SubmitPlan) and questions (AskUserQuestion) still prompt regardless.',
   // ── Global Settings → Appearance tab ──
   'global.display.title': 'Display defaults',
   'global.display.desc':

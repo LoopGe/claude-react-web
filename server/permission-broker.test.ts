@@ -177,7 +177,6 @@ describe('PermissionBroker', () => {
 
   afterEach(() => {
     vi.useRealTimers()
-    __setConfigForTest({ allowSensitivePathEdits: false })
   })
 
   // 鈹€鈹€鈹€ buildCanUseTool 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
@@ -352,34 +351,6 @@ describe('PermissionBroker', () => {
       })
       expect(session.pending.size).toBe(1)
       expect(Array.from(session.pending.values())[0].toolName).toBe('Write')
-    })
-
-    it('auto-allows sensitive-path edits in acceptEdits mode when allowSensitivePathEdits is on', async () => {
-      __setConfigForTest({ allowSensitivePathEdits: true })
-      const session = makeFakeSession({ permissionMode: 'acceptEdits', cwd: '/work/app' })
-      const canUseTool = broker.buildCanUseTool(session, vi.fn())
-      const input = { file_path: '/work/app/.claude/settings.json', content: 'x' }
-      const result = await canUseTool('Write', input, {
-        toolUseID: 'tu-1',
-        requestId: 'req-tu-1',
-        signal: new AbortController().signal,
-        title: 'Write file', displayName: 'Write', description: '', suggestions: [],
-      })
-      expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-1' })
-      expect(session.pending.size).toBe(0)
-    })
-
-    it('still prompts for OUT-of-cwd edits in acceptEdits mode even when allowSensitivePathEdits is on', () => {
-      __setConfigForTest({ allowSensitivePathEdits: true })
-      const session = makeFakeSession({ permissionMode: 'acceptEdits', cwd: '/work/app' })
-      const canUseTool = broker.buildCanUseTool(session, vi.fn())
-      canUseTool('Write', { file_path: '/etc/passwd', content: 'x' }, {
-        toolUseID: 'tu-1',
-        requestId: 'req-tu-1',
-        signal: new AbortController().signal,
-        title: 'Write file', displayName: 'Write', description: '', suggestions: [],
-      })
-      expect(session.pending.size).toBe(1)
     })
 
     it('still prompts for non-edit tools (Bash) in acceptEdits mode', () => {
@@ -1504,7 +1475,6 @@ describe('memory-root exemption', () => {
   })
 
   afterEach(async () => {
-    __setConfigForTest({ allowSensitivePathEdits: false })
     for (const dir of memDirs.splice(0)) {
       await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     }
@@ -1740,15 +1710,5 @@ describe('memory-root exemption', () => {
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, '.bashrc'), content: 'x' }, ctx('tu-sensitive-basename'))
     await vi.waitFor(() => expect(session.pending.size).toBe(1))
-  })
-
-  it('allowSensitivePathEdits opt-in: a sensitive file under the own root is exempt', async () => {
-    __setConfigForTest({ allowSensitivePathEdits: true })
-    const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, external: [claude] }, 'default', outside)
-    const canUseTool = broker.buildCanUseTool(session, vi.fn())
-    const result = await canUseTool('Write', { file_path: join(own, '.git', 'config'), content: 'x' }, ctx('tu-sensitive-optin'))
-    expect(result.behavior).toBe('allow')
-    expect(session.pending.size).toBe(0)
   })
 })

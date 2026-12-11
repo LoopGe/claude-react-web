@@ -123,10 +123,8 @@ describe('isMemoryRootWrite', () => {
     await mkdir(own, { recursive: true })
     const roots: MemoryRoots = { own, external: [] }
     expect(await isMemoryRootWrite('Write', { file_path: join(own, 'fact.md') }, roots)).toBe(true)
-    // A sensitive area UNDER the root still prompts (default opt-out).
+    // A sensitive area UNDER the root still prompts.
     expect(await isMemoryRootWrite('Write', { file_path: join(own, '.git', 'config') }, roots)).toBe(false)
-    // …and is exempt once the user opts in.
-    expect(await isMemoryRootWrite('Write', { file_path: join(own, '.git', 'config') }, roots, undefined, true)).toBe(true)
   })
 
   it('exempts Edit / MultiEdit / NotebookEdit through their path fields', async () => {

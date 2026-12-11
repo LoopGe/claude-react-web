@@ -58,14 +58,12 @@ const SAFE_ENV_PREFIX = /^[A-Z][A-Z0-9_]*=[A-Za-z0-9_.:-]*$/
  *                 path arguments that resolve INSIDE cwd are accepted (matching
  *                 official acceptEdits semantics). When omitted, only relative
  *                 in-scope paths are accepted (fail-closed).
- * @param allowSensitive  skip the sensitive-path exclusion (global opt-in).
  * @param extraRoots      additional working directories; path arguments inside
  *                 any of them are in scope, same as inside cwd.
  */
 export function isAutoApprovableEditBash(
   command: unknown,
   cwd?: string,
-  allowSensitive = false,
   extraRoots?: readonly string[],
 ): boolean {
   if (typeof command !== 'string') return false
@@ -116,7 +114,7 @@ export function isAutoApprovableEditBash(
       if (!isSafeBareFlag(arg)) return false
       continue
     }
-    if (!isAutoApprovableEditPath(arg, cwd, allowSensitive, extraRoots)) return false
+    if (!isAutoApprovableEditPath(arg, cwd, extraRoots)) return false
   }
   return true
 }
@@ -225,20 +223,13 @@ function relativePathForInspection(p: string, cwd: string, extraRoots?: readonly
 
 /** Auto-accept path predicate: inside the session cwd or one of the
  *  user-added additional working directories, and outside sensitive
- *  control/config areas that should still prompt even in acceptEdits mode.
- *
- *  When `allowSensitive` is true (user opted in via the global
- *  `allowSensitivePathEdits` setting), the sensitive-path exclusion is skipped
- *  — the path must still be inside an allowed root (out-of-root edits always
- *  prompt), but `.git/`, `.claude/`, shell configs, etc. are no longer forced
- *  to prompt. */
+ *  control/config areas that should still prompt even in acceptEdits mode. */
 export function isAutoApprovableEditPath(
   p: string,
   cwd?: string,
-  allowSensitive = false,
   extraRoots?: readonly string[],
 ): boolean {
-  return isInScopePath(p, cwd, extraRoots) && (allowSensitive || !isSensitiveAutoEditPath(p, cwd, extraRoots))
+  return isInScopePath(p, cwd, extraRoots) && !isSensitiveAutoEditPath(p, cwd, extraRoots)
 }
 
 /** Stricter relative-only check (no cwd available): rejects absolute paths,
@@ -280,19 +271,17 @@ export const EDIT_TOOL_PATH_FIELD: Record<string, string> = {
  * @param input     the tool's input object
  * @param cwd       the session working directory (required to validate; when
  *                  omitted, falls back to relative-only via isInScopePath)
- * @param allowSensitive  skip the sensitive-path exclusion (global opt-in)
  * @param extraRoots      additional working directories, in scope like cwd
  */
 export function isInScopeEditTool(
   toolName: string,
   input: unknown,
   cwd?: string,
-  allowSensitive = false,
   extraRoots?: readonly string[],
 ): boolean {
   const field = EDIT_TOOL_PATH_FIELD[toolName]
   if (!field) return false
   const path = (input as Record<string, unknown> | null | undefined)?.[field]
   if (typeof path !== 'string' || !path) return false
-  return isAutoApprovableEditPath(path, cwd, allowSensitive, extraRoots)
+  return isAutoApprovableEditPath(path, cwd, extraRoots)
 }

@@ -119,16 +119,14 @@ function errMessage(err: unknown): string {
  *  by construction. A new (absent) target under an existing root is exempt; an
  *  absent root or a symlink escape is not. `cwd` is the session working
  *  directory: relative path fields are anchored against it (the base the tool
- *  writes against), absolute fields are unchanged. `allowSensitive` mirrors the
- *  global allowSensitivePathEdits opt-in: a sensitive path (.git/, .claude/,
- *  shell configs, …) under an override root still prompts unless the user opted
- *  in — the exemption never silently widens the sensitive-path guard. */
+ *  writes against), absolute fields are unchanged. Sensitive paths (.git/,
+ *  .claude/, shell configs, …) under the root still prompt — the exemption
+ *  never widens the sensitive-path guard. */
 export async function isMemoryRootWrite(
   toolName: string,
   input: unknown,
   roots: MemoryRoots | undefined,
   cwd?: string,
-  allowSensitive = false,
 ): Promise<boolean> {
   if (!roots) return false
   const field = EDIT_TOOL_PATH_FIELD[toolName]
@@ -142,7 +140,7 @@ export async function isMemoryRootWrite(
   // a sensitive ancestor ABOVE the root (an override under `.claude/worktrees/…`,
   // a stateDir beneath a `.git` dir) does not disable the whole exemption, while a
   // sensitive file/area UNDER the root (`.git/config`, `.bashrc`) still prompts.
-  if (!allowSensitive && isSensitiveAutoEditPath(target, roots.own)) return false
+  if (isSensitiveAutoEditPath(target, roots.own)) return false
   try {
     const realRoot = await realpath(roots.own)
     const realTarget = await realpathNearestExisting(target)

@@ -32,7 +32,7 @@ const APP_SETTING_KEYS: readonly string[] = [
   'maxUploadBytes', 'historyCap',
   'maxGroupPanels', 'maxOpenPanels', 'workingStuckMs', 'updateCheckRegistry', 'skillLoadMode',
   'enabledSkills', 'autoClassifierModel', 'autoClassifierTimeout',
-  'showPinnedUserMessage', 'autoRecap', 'transcriptDetail', 'rowGap', 'textSpacing', 'fontSize', 'animationSpeed', 'appToolsGit', 'firstPartyTools', 'allowSensitivePathEdits',
+  'showPinnedUserMessage', 'autoRecap', 'transcriptDetail', 'rowGap', 'textSpacing', 'fontSize', 'animationSpeed', 'appToolsGit', 'firstPartyTools',
 ]
 
 export interface ResetRouterDeps {

@@ -40,9 +40,6 @@ export const ANTHROPIC_TOKEN_PLACEHOLDER = 'sk-ant-...'
 /** Sort-order glyph on the model list's A→Z button. */
 export const SORT_AZ_GLYPH = 'A→Z'
 
-/** Directory names the sensitive-path guard protects. Paths, never translated. */
-export const SENSITIVE_DIR_NAMES = ['.git/', '.claude/', '.vscode/', '.idea/'] as const
-
 /** Pseudo-plugin name the CLI uses for its own bundled skills/agents. */
 export const BUILTIN_PLUGIN_NAME = 'Built-in'
 
