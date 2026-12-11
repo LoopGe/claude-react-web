@@ -9,7 +9,7 @@
 
 import { Hono } from 'hono'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createErrorHandler, HttpError } from '../errors.js'
 import { createLogger } from '../log.js'
 import { safeJson } from './index.js'
@@ -26,6 +26,17 @@ const log = createLogger('web-import')
  *  belongs to the claude-plugins App Plugin, so a stale marketplaces.json in the
  *  web state dir no longer counts as importable content. */
 const PORTABLE_FILES = ['config.json', 'mcp-config.json'] as const
+
+/** True when the source and target are the same directory (the desktop now
+ *  shares the web root). Importing from oneself must be a no-op — and the
+ *  onboarding probe must skip the screen instead of offering it. */
+function sameDirectory(a: string, b: string): boolean {
+  const norm = (path: string) => {
+    const resolved = resolve(path)
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  }
+  return norm(a) === norm(b)
+}
 
 export interface WebImportRouterDeps {
   configDir: string
@@ -90,6 +101,14 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
 
   app.get('/config/web-import', async (c) => {
     const sourceDir = sourceDirOf()
+    if (sameDirectory(sourceDir, deps.configDir)) {
+      return c.json({
+        sourceDir,
+        exists: false,
+        credentials: null,
+        mcp: [],
+      } satisfies WebImportEnumeration)
+    }
     const exists = PORTABLE_FILES.some((f) => existsSync(join(sourceDir, f)))
     // 两栏各自 try/catch：源里任何一个文件读不动，只塌掉它自己那一栏，
     // 另一栏照常枚举（spec §7 的逐栏失败隔离）。不 500。
@@ -272,6 +291,9 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
     }
     const mcpNames = stringArrayOrThrow(body.mcp, 'mcp')
     const sourceDir = sourceDirOf()
+    if (sameDirectory(sourceDir, deps.configDir)) {
+      return c.json({ credentials: null, mcp: emptyCollection() } satisfies WebImportResult)
+    }
 
     let credentials: WebImportResult['credentials'] = null
     if (body.credentials === true) {

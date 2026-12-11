@@ -138,6 +138,57 @@ describe('SessionStore', () => {
     expect(loaded.map((m) => m.id)).toEqual(['b'])
   })
 
+  it('merges entries written by another store sharing the state dir', async () => {
+    const a = new SessionStore({ stateDir: dir })
+    const b = new SessionStore({ stateDir: dir })
+    await a.load()
+    await b.load()
+    a.upsert(makeMeta('a'))
+    await a.flush()
+    b.upsert(makeMeta('b'))
+    await b.flush()
+
+    const loaded = await new SessionStore({ stateDir: dir }).load()
+    expect(loaded.map((m) => m.id).sort()).toEqual(['a', 'b'])
+  })
+
+  it('does not resurrect an entry the other store removed', async () => {
+    const a = new SessionStore({ stateDir: dir })
+    await a.load()
+    a.upsert(makeMeta('a'))
+    await a.flush()
+
+    const b = new SessionStore({ stateDir: dir })
+    await b.load()
+    a.remove('a')
+    await a.flush()
+    b.upsert(makeMeta('b'))
+    await b.flush()
+
+    const loaded = await new SessionStore({ stateDir: dir }).load()
+    expect(loaded.map((m) => m.id)).toEqual(['b'])
+  })
+
+  it('keeps the newer copy of an entry both stores know about', async () => {
+    const a = new SessionStore({ stateDir: dir })
+    await a.load()
+    a.upsert(makeMeta('a', { title: 'old', lastActivityAt: 100 }))
+    await a.flush()
+
+    const b = new SessionStore({ stateDir: dir })
+    await b.load()
+    a.patch('a', { title: 'new', lastActivityAt: 200 })
+    await a.flush()
+    b.upsert(makeMeta('b'))
+    await b.flush()
+
+    const loaded = await new SessionStore({ stateDir: dir }).load()
+    const merged = loaded.find((m) => m.id === 'a')
+    expect(merged?.title).toBe('new')
+    expect(merged?.lastActivityAt).toBe(200)
+    expect(loaded.find((m) => m.id === 'b')).toBeDefined()
+  })
+
   it('upsert debounces and coalesces rapid writes', async () => {
     const store = new SessionStore({ stateDir: dir })
     await store.load()

@@ -2,8 +2,8 @@
 //
 // Construction of the server context (stores, SessionManager, Hono app) is
 // shared with the web launcher via server/bootstrap.ts. This host adds only:
-//   - a state dir under userData (see boot()), isolated from the web build's
-//     own state
+//   - the shared ~/.claude-react-web state root (see boot()); older desktop
+//     state under userData is migrated into it once
 //   - a default session workspace derived from the user's session history,
 //     because a GUI launch has no meaningful `process.cwd()` (see boot())
 //   - a custom `crw://` protocol that serves the built client and proxies
@@ -30,6 +30,7 @@ import { installAppMenu, nativeMenuLocale } from './menu.js'
 import { attachMaximizeMirror, wireWindowControls } from './window-controls.js'
 import { DESKTOP_MENU_LOCALE_CHANNEL, TITLEBAR_HEIGHT_PX } from '../shared/desktop-bridge.js'
 import { setupAutoUpdate } from './updater.js'
+import { prepareDesktopStateDir } from './state.js'
 import type { WsClientFrame } from '../shared/ws-protocol.js'
 import { createLogger } from '../server/log.js'
 
@@ -273,9 +274,13 @@ async function boot(): Promise<void> {  // Pin the process cwd before anything r
     log.warn('could not chdir to home:', (err as Error).message)
   }
 
-  // Desktop state lives under userData, isolated from the web build's
-  // ~/.claude-react-web so the two hosts never share sessions/config.
-  const stateDir = join(app.getPath('userData'), 'state')
+  // Both hosts share ~/.claude-react-web. An older desktop install may still
+  // have its isolated state under userData; migrate it once before loading the
+  // shared stores. Electron's userData keeps shell-only state (updates, etc.).
+  const { stateDir, migration } = await prepareDesktopStateDir({
+    legacyDir: join(app.getPath('userData'), 'state'),
+  })
+  if (migration !== 'none') log.info(`desktop state migration: ${migration} (${stateDir})`)
 
   const cwd = await resolveDefaultCwd(stateDir)
   ctx = await createServerContext({ stateDir, appPlugins: true, cwd, host: 'desktop' })

@@ -186,6 +186,23 @@ export abstract class JsonFileStore<T> {
     this.timer.unref?.()
   }
 
+  /** Optional cross-process hooks. Defaults are no-ops: only stores that
+   *  explicitly share their file between processes (the SessionStore) override
+   *  them. `withWriteLock` wraps the read-merge-write section; `prepareSnapshot`
+   *  may merge the file's current entries into `this.index`; `afterWrite`
+   *  commits whatever bookkeeping the merge prepared. */
+  protected async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+    return fn()
+  }
+
+  protected async prepareSnapshot(): Promise<void> {
+    // No-op for the default single-writer store.
+  }
+
+  protected afterWrite(_items: T[]): void {
+    // No-op for the default single-writer store.
+  }
+
   /** Write immediately; safe to call from shutdown paths. */
   async flush(): Promise<void> {
     if (this.timer) {
@@ -193,11 +210,20 @@ export abstract class JsonFileStore<T> {
       this.timer = null
     }
     if (!this.dirty) return
-    // Snapshot before the await so concurrent upserts during the write
-    // don't race with the serialisation.
-    const snapshot = this.serializeForWrite(Array.from(this.index.values()))
-    this.dirty = false
-    this.writing = this.writing.then(() => writeAtomic(this.dir, this.file, snapshot)).catch((err) => {
+    this.writing = this.writing.then(async () => {
+      await this.withWriteLock(async () => {
+        // The merge and the snapshot share one critical section so another
+        // process cannot replace the file between them.
+        await this.prepareSnapshot()
+        const items = Array.from(this.index.values())
+        const snapshot = this.serializeForWrite(items)
+        // Any upsert before this point is included in `items`; an upsert
+        // during the write sets dirty again and is scheduled by the tail.
+        this.dirty = false
+        await writeAtomic(this.dir, this.file, snapshot)
+        this.afterWrite(items)
+      })
+    }).catch((err) => {
       // Re-mark dirty so the next schedule retries. Log but don't throw —
       // persistence failures should never crash the server.
       this.dirty = true

@@ -40,7 +40,7 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { hostname } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { createLogger } from '../../../log.js'
 import { NativeSessionStorageError } from './errors.js'
 import { nativeSessionLockPath, nativeSessionLocksDir, nativeSessionLogPath } from './paths.js'
@@ -82,6 +82,10 @@ export interface NativeSessionWriteLease {
    *  never thrown through a session teardown. */
   release(): void
 }
+
+/** The same gate/OS-lock lease, used by host-owned files such as the shared
+ *  session index. */
+export type FileWriteLease = NativeSessionWriteLease
 
 interface GateRecord {
   v: typeof GATE_VERSION
@@ -165,10 +169,8 @@ function isFresh(mtimeMs: number, now: number): boolean {
   return now - mtimeMs < GATE_GRACE_MS
 }
 
-function canonicalLockPath(stateDir: string, id: string): string {
-  // nativeSessionLockPath validates the id before it becomes a path segment.
-  const requested = nativeSessionLockPath(stateDir, id)
-  const directory = nativeSessionLocksDir(stateDir)
+function canonicalPath(requested: string): string {
+  const directory = dirname(requested)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   let canonicalDir: string
   try {
@@ -177,6 +179,15 @@ function canonicalLockPath(stateDir: string, id: string): string {
     canonicalDir = resolve(directory)
   }
   return join(canonicalDir, basename(requested))
+}
+
+function canonicalLockPath(stateDir: string, id: string): string {
+  // nativeSessionLockPath validates the id before it becomes a path segment.
+  const requested = nativeSessionLockPath(stateDir, id)
+  // Keep the session lock directory creation here: a session lock path is
+  // always under native-session-locks, which may not exist yet.
+  mkdirSync(nativeSessionLocksDir(stateDir), { recursive: true, mode: 0o700 })
+  return canonicalPath(requested)
 }
 
 /** Windows paths are case-insensitive; the in-process map and the named
@@ -574,7 +585,9 @@ class GateLease {
   }
 }
 
-function acquireFresh(lockPath: string, stateDir: string, id: string): GateLease {
+type HeldErrorFactory = (detail: string) => Error
+
+function acquireFresh(lockPath: string, onHeld: HeldErrorFactory): GateLease {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const now = currentTime()
     const created = tryCreateGate(lockPath, now)
@@ -582,7 +595,7 @@ function acquireFresh(lockPath: string, stateDir: string, id: string): GateLease
       const kernel = acquireKernel(lockPath)
       if (kernel.status === 'contended') {
         new GateLease(lockPath, created.fd, created.record, null).release()
-        throw lockedError(stateDir, id, lockPath, 'kernel lock is held')
+        throw onHeld('kernel lock is held')
       }
       if (kernel.status === 'acquired') {
         const current = readGate(lockPath)
@@ -602,15 +615,15 @@ function acquireFresh(lockPath: string, stateDir: string, id: string): GateLease
     const current = readGate(lockPath)
     const decision = classifyGate(current, lockPath, now)
     if (decision === 'held') {
-      throw lockedError(stateDir, id, lockPath, 'another process holds the gate')
+      throw onHeld('another process holds the gate')
     }
     const reaped = reapGate(lockPath)
     if (reaped === 'blocked') {
-      throw lockedError(stateDir, id, lockPath, 'stale gate could not be reclaimed')
+      throw onHeld('stale gate could not be reclaimed')
     }
     // 'missing' and 'reaped' both retry the O_EXCL create.
   }
-  throw lockedError(stateDir, id, lockPath, 'gate contention after retries')
+  throw onHeld('gate contention after retries')
 }
 
 function handleFor(key: string): NativeSessionWriteLease {
@@ -632,23 +645,34 @@ function handleFor(key: string): NativeSessionWriteLease {
   }
 }
 
+function acquireLeaseAt(
+  lockPath: string,
+  onHeld: HeldErrorFactory,
+  exclusive: boolean,
+): NativeSessionWriteLease {
+  const key = leaseKey(lockPath)
+  const existing = entries.get(key)
+  if (existing) {
+    if (exclusive) throw onHeld('a writer is active in this process')
+    if (existing.exclusive) throw onHeld('an exclusive operation is in progress')
+    existing.refs += 1
+    return handleFor(key)
+  }
+  const lease = acquireFresh(lockPath, onHeld)
+  entries.set(key, { refs: 1, exclusive, lease })
+  return handleFor(key)
+}
+
 export function acquireNativeSessionWriteLease(
   stateDir: string,
   id: string,
 ): NativeSessionWriteLease {
   const lockPath = canonicalLockPath(stateDir, id)
-  const key = leaseKey(lockPath)
-  const existing = entries.get(key)
-  if (existing) {
-    if (existing.exclusive) {
-      throw lockedError(stateDir, id, lockPath, 'an exclusive operation is in progress')
-    }
-    existing.refs += 1
-    return handleFor(key)
-  }
-  const lease = acquireFresh(lockPath, stateDir, id)
-  entries.set(key, { refs: 1, exclusive: false, lease })
-  return handleFor(key)
+  return acquireLeaseAt(
+    lockPath,
+    (detail) => lockedError(stateDir, id, lockPath, detail),
+    false,
+  )
 }
 
 /** Delete/import need exclusive ownership: no other writer in this process
@@ -658,13 +682,21 @@ export function acquireNativeSessionExclusiveLease(
   id: string,
 ): NativeSessionWriteLease {
   const lockPath = canonicalLockPath(stateDir, id)
-  const key = leaseKey(lockPath)
-  if (entries.has(key)) {
-    throw lockedError(stateDir, id, lockPath, 'a writer is active in this process')
-  }
-  const lease = acquireFresh(lockPath, stateDir, id)
-  entries.set(key, { refs: 1, exclusive: true, lease })
-  return handleFor(key)
+  return acquireLeaseAt(
+    lockPath,
+    (detail) => lockedError(stateDir, id, lockPath, detail),
+    true,
+  )
+}
+
+/** Cross-process lease for a host-owned file (for example the shared session
+ *  index). The caller supplies the contention error so a store keeps its own
+ *  error type; parent directories are created. */
+export function acquireFileWriteLease(
+  lockPath: string,
+  onHeld: (detail: string) => Error,
+): FileWriteLease {
+  return acquireLeaseAt(canonicalPath(lockPath), onHeld, false)
 }
 
 export function nativeSessionLockBackend(): NativeSessionLockBackend {

@@ -18,6 +18,7 @@ import type { EffortLevel, PermissionMode } from '../shared/sdk-shapes/index.js'
 import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { JsonFileStore, DEFAULT_DIR_NAME } from './json-file-store.js'
 import type { JsonFileStoreOptions } from './json-file-store.js'
+import { acquireFileWriteLease } from './providers/native/session-log/lease.js'
 import { createLogger } from './log.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { validateSessionHooksConfig, type SessionHooksConfig } from '../shared/hooks.js'
@@ -180,13 +181,170 @@ export type PersistenceOptions = JsonFileStoreOptions
  *   store.remove(id)
  *   await store.flush()  // typically on SIGINT
  */
+/** Contention on the shared sessions-index lock. The store waits briefly and
+ *  retries; the base flush re-marks dirty when the wait budget is exhausted. */
+class SessionStoreLockedError extends Error {
+  constructor(message = 'sessions index is locked by another process') {
+    super(message)
+    this.name = 'SessionStoreLockedError'
+  }
+}
+
+function sessionActivity(meta: SessionMeta): number {
+  // createdAt is shared by both copies and would make a tie look "newer";
+  // activity fields are the actual write order.
+  return Math.max(meta.lastActivityAt ?? 0, meta.lastTurnAt ?? 0)
+}
+
 export class SessionStore extends JsonFileStore<SessionMeta> {
+  /** Snapshot this store last loaded/wrote, used to distinguish a remote
+   *  deletion from an entry this host never knew about. */
+  private base = new Map<string, SessionMeta>()
+  private localUpserts = new Set<string>()
+  private localRemoves = new Set<string>()
+  private clearAllRequested = false
+  private pendingBase: Map<string, SessionMeta> | null = null
+  private pendingUpserts = new Set<string>()
+  private pendingRemoves = new Set<string>()
+
   constructor(opts: PersistenceOptions = {}) {
     super(opts, FILE_NAME, DEFAULT_DIR_NAME, 'persistence')
   }
 
   protected getKey(meta: SessionMeta): string {
     return meta.id
+  }
+
+  override upsert(meta: SessionMeta): void {
+    super.upsert(meta)
+    this.clearAllRequested = false
+    this.localUpserts.add(meta.id)
+    this.localRemoves.delete(meta.id)
+  }
+
+  override patch(key: string, partial: Partial<SessionMeta>): SessionMeta | undefined {
+    const merged = super.patch(key, partial)
+    if (merged !== undefined) {
+      this.clearAllRequested = false
+      this.localUpserts.add(key)
+      this.localRemoves.delete(key)
+    }
+    return merged
+  }
+
+  override remove(key: string): void {
+    const existed = this.has(key)
+    super.remove(key)
+    if (existed) {
+      this.localRemoves.add(key)
+      this.localUpserts.delete(key)
+    }
+  }
+
+  override async clearAll(): Promise<void> {
+    this.clearAllRequested = true
+    this.localUpserts.clear()
+    for (const id of this.index.keys()) this.localRemoves.add(id)
+    await super.clearAll()
+  }
+
+  /** Serialize the sessions index across host processes. The debounced flush
+   *  writes a full snapshot, so two hosts must read-merge-write under one
+   *  cross-process lock or one host's newly created session disappears. */
+  protected override async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+    const lockPath = join(this.dir, `${FILE_NAME}.lock`)
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      let lease
+      try {
+        lease = acquireFileWriteLease(lockPath, () => new SessionStoreLockedError())
+      } catch (err) {
+        if (!(err instanceof SessionStoreLockedError)) throw err
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        continue
+      }
+      try {
+        return await fn()
+      } finally {
+        lease.release()
+      }
+    }
+    throw new SessionStoreLockedError('sessions index lock is still held')
+  }
+
+  /** Merge the current on-disk index into this store before writing. Remote
+   *  entries this host has never seen are adopted; local upserts/removes win;
+   *  an entry present in `base` but gone from disk is a remote deletion. */
+  protected override async prepareSnapshot(): Promise<void> {
+    const remote = await this.readRemote()
+    const merged = new Map<string, SessionMeta>()
+    if (!this.clearAllRequested) {
+      for (const meta of remote) merged.set(meta.id, meta)
+    }
+    for (const [id, local] of this.index) {
+      if (this.localRemoves.has(id)) {
+        merged.delete(id)
+        continue
+      }
+      if (this.localUpserts.has(id)) {
+        merged.set(id, local)
+        continue
+      }
+      const remoteEntry = merged.get(id)
+      if (remoteEntry === undefined) {
+        // A previously known entry that the other host deleted; do not
+        // resurrect it. A never-known local entry (no base) stays.
+        if (!this.base.has(id)) merged.set(id, local)
+        continue
+      }
+      // Ties go to the on-disk copy: an untouched local entry is the older
+      // snapshot, while a locally touched one was handled above.
+      merged.set(id, sessionActivity(remoteEntry) >= sessionActivity(local) ? remoteEntry : local)
+    }
+    // Remote entries absent from the local index are still subject to a local
+    // removal (the base loop only visits ids that are present locally).
+    for (const id of this.localRemoves) merged.delete(id)
+    this.pendingBase = new Map(merged)
+    this.pendingUpserts = new Set(this.localUpserts)
+    this.pendingRemoves = new Set(this.localRemoves)
+    this.index.clear()
+    for (const [id, meta] of merged) this.index.set(id, meta)
+  }
+
+  protected override afterWrite(items: SessionMeta[]): void {
+    const written = new Map(items.map((meta) => [meta.id, meta]))
+    if (this.pendingBase !== null) this.base = this.pendingBase
+    for (const id of this.pendingUpserts) {
+      // A mutation during the write replaced the object; keep its local flag
+      // so the next merge cannot drop it.
+      if (this.index.get(id) === written.get(id)) this.localUpserts.delete(id)
+    }
+    // Pending removes are committed by this write; a re-add during the write
+    // is owned by localUpserts instead.
+    for (const id of this.pendingRemoves) this.localRemoves.delete(id)
+    this.pendingBase = null
+    this.pendingUpserts.clear()
+    this.pendingRemoves.clear()
+    this.clearAllRequested = false
+  }
+
+  private async readRemote(): Promise<SessionMeta[]> {
+    let raw: string
+    try {
+      raw = await fs.readFile(this.file, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw err
+    }
+    try {
+      return this.parseItems(raw)
+    } catch (err) {
+      // The file was not readable as a SessionMeta array. Writing the local
+      // state is still the least destructive recovery; log the reason.
+      log.warn(`could not parse ${this.file} during merge; treating it as empty: ${
+        err instanceof Error ? err.message : String(err)
+      }`)
+      return []
+    }
   }
 
   /** Parse the on-disk JSON array into SessionMeta entries. */
@@ -216,6 +374,10 @@ export class SessionStore extends JsonFileStore<SessionMeta> {
       const raw = await fs.readFile(this.file, 'utf8')
       const entries = this.parseItems(raw)
       this.initEntries(entries)
+      this.base = new Map(entries.map((meta) => [meta.id, meta]))
+      this.localUpserts.clear()
+      this.localRemoves.clear()
+      this.clearAllRequested = false
       return entries
     } catch (err) {
       const e = err as NodeJS.ErrnoException
