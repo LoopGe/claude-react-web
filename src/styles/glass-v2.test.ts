@@ -18,39 +18,9 @@ function inV2Scope(selector: string): boolean {
   return EXCLUDED_SKINS.every((attr) => selector.includes(`:not(${attr})`))
 }
 
-/** Floating surfaces as of the V2 adoption. Adding a new floating surface in
- *  the app means adding it here (and to the sheet); removing this roster
- *  entry is a deliberate material decision, not a silent regression. */
-const FLOATING_SURFACES = [
-  // glass.css-era roster
-  'modal',
-  'palette',
-  'settings-panel',
-  'git-panel',
-  'panel-overlay-card',
-  'perm-card',
-  'ctx-menu',
-  'model-picker',
-  'cmd-picker',
-  'file-picker',
-  'profile-switcher__menu',
-  'appearance-panel',
-  'hover-pop',
-  'toast',
-  'recap-window',
-  'todo-panel',
-  'monitor-bar',
-  // popovers adopted with V2
-  'schedule-picker',
-  'project-pop',
-  'effort-slider',
-  'subagent-swarm-pop',
-  'ctx-orb-pop',
-  'monitor-detail-pop',
-  'todo-detail-pop',
-  'quote-selection-toolbar',
-  'lightbox-toolbar',
-]
+// The floating roster lives in the design-language registry so the sheet,
+// the doc and this test share one list.
+import { FLOATING_SURFACES } from "./design-language.registry"
 
 function classesIn(selector: string): string[] {
   return [...selector.matchAll(/\.([a-z][a-z0-9_-]*)/g)].map((m) => m[1]!)

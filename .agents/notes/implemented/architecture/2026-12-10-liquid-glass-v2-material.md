@@ -48,6 +48,8 @@ The fill derives from each skin's `--bg-elev`, so Glow's accent-tinted rim/borde
 
 `src/styles/glass-v2.test.ts` derives every rule from the sheet and asserts: every `--v2-*` consumer carries the three skin exclusions; no `!important`; the base token vocabulary exists; the three transparency modes keep their material semantics; every surface on the floating roster appears in a V2-body rule; the `@supports not` fallback covers the whole roster; and the V1 surface aliases still point at the V2 tokens. `focus-indicator.test.ts` registers the V2 search wrappers (model/field/project picker, git filter) as `:focus-within` companion indicators after the redundant `outline: none` was dropped from the wrapper rule. Browser verification covered the default/Anthropic skins in light mode and the Anthropic skin in dark mode, including the composer, tab lenses, settings panel (switch/segmented/badge, form inputs), project popover, schedule picker, context-orb breakdown, and a static probe of the quote/lightbox/monitor/todo surfaces.
 
+The language is fixed as a contract: `.agents/docs/design-language.md` carries the rules, layers, roster and decision tree; `src/styles/design-language.registry.ts` is the single machine-readable roster; `src/styles/design-language.test.ts` fails when the sheet, the registry and the doc drift, and asserts paper/transcript surfaces never blur.
+
 ## Related
 
 - [Three-mode transparency](../feature/2026-11-16-three-mode-transparency.md) — the V1 transparency contract this sheet layers on top of.

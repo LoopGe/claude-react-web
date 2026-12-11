@@ -1,0 +1,138 @@
+// The design-language surface roster: the single source of truth shared by
+// the contract test (design-language.test.ts) and the documentation
+// (.agents/docs/design-language.md). Adding a surface to the material means
+// adding it here, styling it in glass-v2.css, and naming it in the doc — the
+// contract checks all three stay in sync.
+//
+// Entries are selector fragments, not full selectors: the test asserts the
+// fragment appears in the sheet and in the doc.
+
+/** Glass: floating surfaces and menus (fill + blur + rim + elevation chain). */
+export const FLOATING_SURFACES = [
+  // glass.css-era roster
+  'modal',
+  'palette',
+  'settings-panel',
+  'git-panel',
+  'panel-overlay-card',
+  'perm-card',
+  'ctx-menu',
+  'model-picker',
+  'cmd-picker',
+  'file-picker',
+  'profile-switcher__menu',
+  'appearance-panel',
+  'hover-pop',
+  'toast',
+  'recap-window',
+  'todo-panel',
+  'monitor-bar',
+  // popovers adopted with V2
+  'schedule-picker',
+  'project-pop',
+  'effort-slider',
+  'subagent-swarm-pop',
+  'ctx-orb-pop',
+  'monitor-detail-pop',
+  'todo-detail-pop',
+  'quote-selection-toolbar',
+  'lightbox-toolbar',
+  'tasks-panel',
+  'terminal-panel',
+  'dev-trace-menu',
+  'project-picker-menu',
+  'field-picker-menu',
+  'search-panel',
+] as const
+
+/** Paper: application-chrome cards at zero frost (edge + top rim). */
+export const PAPER_SURFACES = [
+  'side-card',
+  'settings-group',
+  'app-empty-state',
+  'setup-card',
+  'app-plugins-list',
+  'plugin-detail-head',
+  'marketplace-card',
+  'marketplace-plugin-row',
+  'snippet-row',
+  'settings-skill-result-row',
+  'settings-skill-frontmatter',
+  'settings-skill-picker-row',
+  'perm-preview',
+  'workflow-phase-group',
+  'lightbox-error',
+  'turn-minimap-card',
+] as const
+
+/** Message-stream cards: paper inside the transcript, never blurred. */
+export const MESSAGE_CARDS = [
+  'msg.assistant',
+  'tool-card',
+  'tool-group-card',
+  'subagent-card',
+  'workflow-card',
+  'findings-card',
+  'turn-changes-card',
+  'work-run-card',
+  'delivery-card',
+  'mention-card',
+] as const
+
+/** Text-entry controls: the recessed well (shared family + custom inputs). */
+export const TEXT_INPUTS = [
+  'input.input',
+  'textarea.textarea',
+  'select',
+  'git-commit-textarea',
+  'git-new-branch-input',
+  'tools-tab input',
+  'tools-tab textarea',
+  'question-other-input',
+  'elicit-input',
+  'perm-feedback-input',
+  'side-chat-drawer-input',
+  'schedule-custom input',
+  'palette-search-field',
+  'model-picker-search',
+  'field-picker-search',
+  'project-picker-search',
+  'search-panel-input-row',
+  'side-files-search',
+  'git-panel-filter-bar',
+] as const
+
+/** Selection: accent 10% fill + 1px 35% ring. */
+export const SELECTED_SURFACES = [
+  'palette-item.selected',
+  'model-picker-item.selected',
+  'subagent-swarm-row.selected',
+  'cmd-picker-item.active',
+  'file-picker-item.active',
+  'question-option.selected',
+  'question-inline-option.selected',
+  'profile-create-option.selected',
+  'appearance-skin-card.active',
+  'git-file-row.selected',
+] as const
+
+/** Hover: the neutral control plate; the accent stays reserved for selection. */
+export const HOVER_SURFACES = [
+  'palette-item:hover',
+  'project-picker-row:hover',
+  'field-picker-row:hover',
+  'file-picker-item:hover:not(.active)',
+  'cmd-picker-item:hover:not(.active)',
+  'git-file-row-line:hover::before',
+] as const
+
+/** Tab lenses positioned by useSlidingLens. */
+export const LENSES = [
+  'session-nav-lens',
+  'side-tab-lens',
+  'settings-group-lens',
+  'settings-leaf-lens',
+  'shortcut-help-lens',
+  'plugin-center-lens',
+  'session-list-halo',
+] as const

@@ -38,6 +38,7 @@ Detailed architecture lives in `.agents/docs/`. Read the matching file BEFORE ed
 | PDF preview | [pdf-preview](.agents/docs/pdf-preview.md) | |
 | In-process tool servers, single-file build, logging | [tooling-build-logging](.agents/docs/tooling-build-logging.md) | `build.mjs`, `dist/cli.mjs` |
 | Conventions worth knowing (read before any non-trivial change) | [conventions](.agents/docs/conventions.md) | |
+| Design language: material layers, surface roster, lenses, selection | [design-language](.agents/docs/design-language.md) | `src/styles/glass-v2.css`, `src/styles/design-language.registry.ts` |
 | App plugins (Mods), `plugins/` | [plugins](.agents/docs/plugins.md) | `plugins/`, `app-plugins-marketplace.json` |
 
 Core invariants (details in the docs above):
@@ -46,6 +47,7 @@ Core invariants (details in the docs above):
 - Native core speaks only the neutral vocabulary (`server/providers/native/vocabulary/`). SDK-shaped types are allowed only in the host adapter; the structural tests in `neutrality.test.ts` and `host-free.test.ts` enforce this.
 - One WebSocket per tab multiplexes all channels. Frame types are defined once in `shared/ws-protocol.ts`; `server/ws-protocol.ts` and `src/ws-types.ts` only bind generics.
 - Ephemeral streams (prompt suggestions, task state, terminal) bypass the history ring. A new durable system frame must be added to `BROADCAST_SYSTEM_SUBTYPES` (`server/history-utils.ts`) plus the client unhide and render branch.
+- The design language is material-only: glass on controls and floating surfaces, paper (the same edge grammar, no frost) on chrome and transcript cards — transcript surfaces never take a `backdrop-filter`. A new surface is added to `src/styles/design-language.registry.ts`, styled in `glass-v2.css` with the three skin exclusions, and named in `.agents/docs/design-language.md`; `design-language.test.ts` fails if the three drift.
 
 ## Agent Notes
 
