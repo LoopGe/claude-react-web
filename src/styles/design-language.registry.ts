@@ -152,6 +152,8 @@ export const CONTROLS = [
   'settings-skill-source-tabs',
   'settings-skill-source-btn',
   'git-panel-section-count',
+  'settings-scope-toggle',
+  'settings-scope-btn',
 ] as const
 
 /** Glass status strips inside the transcript (they are not floating). */

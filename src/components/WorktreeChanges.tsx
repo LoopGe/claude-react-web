@@ -50,6 +50,7 @@ import {
 import type { GitDiff, GitRangeFile, GitStatus } from '../../shared/git-types'
 import type { GitKey } from '../../shared/i18n/dictionaries/en/git'
 import { useT, type TFunction } from '../i18n/useT'
+import { useSlidingLens } from '../hooks/useSlidingLens'
 
 type Tab = 'uncommitted' | 'branch' | 'base'
 
@@ -120,6 +121,7 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
     [tab, cwd, baseRef, branchName, sessionId, openResource],
   )
   const tablistRef = useRef<HTMLDivElement>(null)
+  const { lensRef: tabLensRef, ready: tabLensReady } = useSlidingLens(tablistRef, '.git-tab.active', 2, 2)
   const scrollRef = useRef<HTMLDivElement>(null)
   const scrollContentRef = useRef<HTMLDivElement>(null)
   // Unique-per-instance tab ids: up to 3 panels can hold this overlay open at
@@ -199,6 +201,12 @@ export function WorktreeChanges({ sessionId, cwd, branchName, baseRef, displayNa
             ref={tablistRef}
             onKeyDown={handleTablistKeyDown}
           >
+            <span
+              className="git-tabs-lens"
+              ref={tabLensRef}
+              data-ready={tabLensReady ? 'true' : undefined}
+              aria-hidden="true"
+            />
             {TABS.map((entry) => (
               <button
                 key={entry.id}

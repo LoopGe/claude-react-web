@@ -20,6 +20,7 @@ The app chrome speaks one material language. The rules below are enforced by `sr
 6. Text entries sit in the recessed well (`--v2-field-fill` + `--v2-field-inset`); page-local focus halos layer on top of the inset.
 7. Tab rows use the sliding lens (`useSlidingLens`; `data-ready` gates the first placement). No filled active tabs, no underlines.
 8. Every V2 rule carries the three exclusions `:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"])`. The excluded skins keep their own languages; transparency (`data-transparency`) only changes the material's frost, never its rims or lenses.
+9. Empty states share one muted small-text note (no italic, context-owned padding, identical panel-level breathing room).
 
 ### Surface roster
 
@@ -37,11 +38,11 @@ The registry is the machine-checked list. A new surface is added there first, th
 
 **Hover:** `palette-item:hover`, `project-picker-row:hover`, `field-picker-row:hover`, `file-picker-item:hover:not(.active)`, `cmd-picker-item:hover:not(.active)`, `git-file-row-line:hover::before`
 
-**Controls (glass plates/chips):** `composer-card`, `prompt-suggestion-chip`, `attachment-chip`, `scheduled-chip`, `queued-msg`, `schedule-preset`, `file-preview-card`, `msg-file-chip`, `usage-action`, `hooks-event-badge`, `settings-skill-source-tabs`, `settings-skill-source-btn`, `git-panel-section-count`
+**Controls (glass plates/chips):** `composer-card`, `prompt-suggestion-chip`, `attachment-chip`, `scheduled-chip`, `queued-msg`, `schedule-preset`, `file-preview-card`, `msg-file-chip`, `usage-action`, `hooks-event-badge`, `settings-skill-source-tabs`, `settings-skill-source-btn`, `git-panel-section-count`, `settings-scope-toggle`, `settings-scope-btn`
 
 **Status strips (glass, in-transcript):** `working-bar`, `pinned-user-message`, `chat-older-float-pill`
 
-**Lenses:** `session-nav-lens`, `side-tab-lens`, `settings-group-lens`, `settings-leaf-lens`, `shortcut-help-lens`, `plugin-center-lens`, `side-git-lens`, `session-list-halo`
+**Lenses:** `session-nav-lens`, `side-tab-lens`, `settings-group-lens`, `settings-leaf-lens`, `shortcut-help-lens`, `plugin-center-lens`, `side-git-lens`, `git-tabs-lens`, `resource-tabs-lens`, `session-list-halo`
 
 ### Choosing a material
 

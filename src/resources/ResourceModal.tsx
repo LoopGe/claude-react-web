@@ -60,6 +60,7 @@ import type { ResourcePaneStore } from './tab-store'
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { resourceTabLabels } from './tab-labels'
 import { useT } from '../i18n/useT'
+import { useSlidingLens } from '../hooks/useSlidingLens'
 
 type ResourceModalProps = {
   sessionId: string
@@ -223,6 +224,7 @@ function ResourceModalSurface({
 }) {
   const t = useT('resources')
   const tablistRef = useRef<HTMLDivElement>(null)
+  const { lensRef: tabLensRef, ready: tabLensReady } = useSlidingLens(tablistRef, '.resource-tab-active')
   const baseId = useId()
   const panelId = `${baseId}-panel`
   const tabIdOf = (id: string) => `${baseId}-tab-${id}`
@@ -301,6 +303,12 @@ function ResourceModalSurface({
           ref={tablistRef}
           onKeyDown={handleTablistKeyDown}
         >
+          <span
+            className="resource-tabs-lens"
+            ref={tabLensRef}
+            data-ready={tabLensReady ? 'true' : undefined}
+            aria-hidden="true"
+          />
           {state.tabs.map((tab, index) => {
             const title = labelOf[index]
             const selected = tab.id === active.id
