@@ -780,12 +780,25 @@
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .app-plugins-list,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-detail-head,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-result-row,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-frontmatter,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-picker-row,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-preview,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .workflow-phase-group,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .marketplace-plugin-row,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-error,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .marketplace-card,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .snippet-row {
   border-color: var(--v2-glass-border);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .setup-card {
+  border-color: var(--v2-glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    var(--card-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .turn-minimap-card {
   border-color: var(--v2-glass-border);
   box-shadow:
     inset 0 1px 0 var(--v2-glass-rim-top),
@@ -1025,6 +1038,8 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .recap-window,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .terminal-overlay > .terminal-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .dev-trace-menu,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tasks-overlay > .tasks-panel,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-menu,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-menu {
@@ -1057,7 +1072,9 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-overlay > .git-panel,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay > .panel-overlay-card,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-overlay > .perm-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tasks-overlay > .tasks-panel {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tasks-overlay > .tasks-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .terminal-overlay > .terminal-panel,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .dev-trace-menu {
   box-shadow: var(--v2-surface-insets), var(--overlay-shadow);
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-panel {
@@ -1210,6 +1227,8 @@
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-detail-pop,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .quote-selection-toolbar,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-toolbar,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .terminal-overlay > .terminal-panel,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .dev-trace-menu,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tasks-overlay > .tasks-panel,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-menu,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-menu,
