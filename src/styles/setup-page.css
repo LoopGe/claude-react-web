@@ -24,7 +24,7 @@
      overflow is not part of the scrollable region — the title is cut off while
      the bottom still scrolls. Auto margins center when there is room and
      collapse to 0 when there is not, so a tall card (e.g. the web-import
-     pre-screen, which lists every MCP server and marketplace) stays fully
+     pre-screen, which lists every MCP server) stays fully
      reachable. Same idiom as `.empty-state` in layout.css. */
   margin: auto;
   padding: 40px 36px;

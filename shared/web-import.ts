@@ -32,33 +32,18 @@ export interface WebImportMcpView {
   importErrors: string[]
 }
 
-export interface WebImportMarketplaceView {
-  id: string
-  displayName: string
-  sourceUrl: string
-  ref?: string
-  pluginCount: number
-  /** 源的克隆目录还在磁盘上；false 时该行不可导入。 */
-  cloneExists: boolean
-  /** 桌面版已经有同 id 的市场。 */
-  exists: boolean
-}
-
 export interface WebImportEnumeration {
   /** 服务端实际探测的目录（不是猜的路径）。 */
   sourceDir: string
-  /** 三个可移植文件里至少有一个存在。false = 没有可导入的东西。 */
+  /** 可移植文件里至少有一个存在。false = 没有可导入的东西。 */
   exists: boolean
   credentials: WebImportCredentialsView | null
   /** 读源 config.json 失败时的原始错误；与 credentials: null 同时出现。 */
   credentialsError?: string
   mcp: WebImportMcpView[]
   /** 读源 mcp-config.json 失败时的原始错误；与 mcp: [] 同时出现。
-   *  逐栏失败隔离——它坏掉不影响另外两栏。 */
+   *  逐栏失败隔离——它坏掉不影响凭证那一栏。 */
   mcpError?: string
-  marketplaces: WebImportMarketplaceView[]
-  /** 读源 marketplaces.json 失败时的原始错误；与 marketplaces: [] 同时出现。 */
-  marketplacesError?: string
 }
 
 export interface WebImportCredentialsResult {
@@ -76,5 +61,4 @@ export interface WebImportCollectionResult {
 export interface WebImportResult {
   credentials: WebImportCredentialsResult | null
   mcp: WebImportCollectionResult
-  marketplaces: WebImportCollectionResult
 }

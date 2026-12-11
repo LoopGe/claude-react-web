@@ -44,10 +44,10 @@ vi.mock('../hooks/useOverlayScrollbar', () => ({ useOverlayScrollbar: () => () =
  *  one path (e.g. the pre-screen's enumeration) and delegate the rest here,
  *  instead of re-implementing the whole map. */
 function defaultGet(url: string): Promise<unknown> {
-  // 前置屏（SetupWebImport）的枚举探测：源目录里三份可移植文件一份都不在
+  // 前置屏（SetupWebImport）的枚举探测：源目录里两份可移植文件一份都不在
   // ⇒ 前置屏自己让位（onContinue），向导直接从 Auth Token 步开始。
   if (url === '/config/web-import')
-    return Promise.resolve({ sourceDir: '/tmp/.claude-react-web', exists: false, credentials: null, mcp: [], marketplaces: [] })
+    return Promise.resolve({ sourceDir: '/tmp/.claude-react-web', exists: false, credentials: null, mcp: [] })
   if (url === '/profiles') return Promise.resolve({ profiles: [], activeProfileId: 'default' })
   if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
   if (url === '/config/claude-defaults')
@@ -121,13 +121,11 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
             authTokenMasked: '****1234', baseUrl: 'https://api.example.com', modelCount: 1,
           },
           mcp: [],
-          marketplaces: [],
         })
         : defaultGet(url))
     vi.mocked(api.post).mockResolvedValue({
       credentials: { imported: true, configured: true },
       mcp: { imported: [], skipped: [], failed: [] },
-      marketplaces: { imported: [], skipped: [], failed: [] },
     })
 
     const SetupPage = await importDesktopSetupPage()
@@ -149,8 +147,7 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
     expect(onConfigured).toHaveBeenCalledTimes(1)
     expect(vi.mocked(api.post)).toHaveBeenCalledWith(
       '/config/web-import',
-      { credentials: true, mcp: [], marketplaces: [] },
-      { timeoutMs: 180_000 },
+      { credentials: true, mcp: [] },
     )
   })
 
@@ -167,7 +164,6 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
             authTokenMasked: '****1234', baseUrl: 'https://api.example.com', modelCount: 1,
           },
           mcp: [],
-          marketplaces: [],
         })
         : defaultGet(url))
     const SetupPage = await importDesktopSetupPage()

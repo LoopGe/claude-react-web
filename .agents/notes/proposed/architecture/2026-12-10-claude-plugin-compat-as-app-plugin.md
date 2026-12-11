@@ -55,10 +55,13 @@ per-plugin contribution sources, and contributes a plain-DOM settings page
 (rendered inside Plugin Center) for marketplace management. Core keeps only
 the neutral registry/catalog routes; the client plugin pickers read
 `/api/contribution-sources`. Known deferred items: the desktop web-import
-marketplace section now reports an empty list instead of delegating to the
-plugin; `crw marketplace` was removed without the generic
-`crw plugin command` replacement; and the `@plugin:` envelope block uses the
-descriptor's identity/description/MCP names (no per-plugin skills/ships scan).
+pre-screen no longer offers marketplaces at all — the enumeration/POST fields
+and the UI section were removed (credentials + MCP only), and a stale
+`marketplaces.json` no longer counts as importable content; if marketplace
+import returns, it must come from `claude-plugins`, not core. `crw marketplace`
+was removed without the generic `crw plugin command` replacement; and the
+`@plugin:` envelope block uses the descriptor's identity/description/MCP names
+(no per-plugin skills/ships scan).
 
 The Claude read-only auto-memory store follows the same rule: core's auto-memory
 port resolves the writable own store plus every plugin-provided

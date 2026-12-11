@@ -163,14 +163,6 @@ export const en = {
   'mcp.hint': 'Imported servers become global and are available to every new session.',
   'mcp.env': 'env: {keys}',
   'mcp.unavailable': 'MCP servers unavailable: {error}',
-
-  'marketplaces.label': 'Marketplaces ({count})',
-  'marketplaces.hint':
-    'Imported marketplaces are copied into this app together with their enabled plugins.',
-  'marketplaces.plugins.one': '{count} plugin',
-  'marketplaces.plugins.other': '{count} plugins',
-  'marketplaces.cloneMissing': 'clone missing',
-  'marketplaces.unavailable': 'Marketplaces unavailable: {error}',
 } as const
 
 export type SetupKey = keyof typeof en

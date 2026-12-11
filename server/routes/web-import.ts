@@ -18,12 +18,14 @@ import { coerceProfileEntries, maskToken, profileFromLegacyFields, resolveActive
 import { maskSecrets, validateMcpServer } from '../mcp-config.js'
 import type { McpConfigStore, StoredMcpServer } from '../mcp-config.js'
 import { readSourceCredentials, readSourceMcp, webStateDir, hasUsableProfileFields } from '../web-import.js'
-import type { WebImportCollectionResult, WebImportEnumeration, WebImportMarketplaceView, WebImportMcpView, WebImportResult } from '../../shared/web-import.js'
+import type { WebImportCollectionResult, WebImportEnumeration, WebImportMcpView, WebImportResult } from '../../shared/web-import.js'
 
 const log = createLogger('web-import')
 
-/** 三份可移植文件——`exists` 就是"这三者至少有一个在"。 */
-const PORTABLE_FILES = ['config.json', 'mcp-config.json', 'marketplaces.json'] as const
+/** 两份可移植文件——`exists` 就是"这两者至少有一个在"。Marketplace import
+ *  belongs to the claude-plugins App Plugin, so a stale marketplaces.json in the
+ *  web state dir no longer counts as importable content. */
+const PORTABLE_FILES = ['config.json', 'mcp-config.json'] as const
 
 export interface WebImportRouterDeps {
   configDir: string
@@ -43,14 +45,14 @@ function stringArrayOrThrow(value: unknown, field: string): string[] {
 
 const emptyCollection = (): WebImportCollectionResult => ({ imported: [], skipped: [], failed: [] })
 
-/** 打码文本里 `scheme://userinfo@` 的 userinfo —— 三处都会碰到它：市场的
- *  `sourceUrl`、远程 MCP 的 `url`、以及 stdio MCP 的 `command`
+/** 打码文本里 `scheme://userinfo@` 的 userinfo —— 两处会碰到它：远程 MCP 的
+ *  `url` 与 stdio MCP 的 `command`
  *  （`npx -y mcp-remote https://user:tok@host/mcp` 是常见形状）。
  *
  *  刻意**不做 URL 解析**：command 是一整条命令行，解析不了；而且"逐字保留"就是
  *  这里的契约——`new URL(…).toString()` 会给裸 host 补尾斜杠、归一化 `..` 段、
  *  重写百分号编码与主机大小写，屏上出现的就不再是源里那条串。所以只做一次扫描
- *  替换，userinfo 之外一个字符都不动（同一函数也保证三处的规则是同一个）。
+ *  替换，userinfo 之外一个字符都不动（同一函数也保证两处的规则是同一个）。
  *
  *  规则与 URL 语义一致，两个分支其实是**同一条规则**——userinfo 里**第一个** `:`
  *  之后的**全部**内容才是秘密（WHATWG 的 username / password 正是在第一个冒号处
@@ -89,8 +91,8 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
   app.get('/config/web-import', async (c) => {
     const sourceDir = sourceDirOf()
     const exists = PORTABLE_FILES.some((f) => existsSync(join(sourceDir, f)))
-    // 三栏各自 try/catch：源里任何一个文件读不动，只塌掉它自己那一栏，
-    // 另外两栏照常枚举（spec §7 的逐栏失败隔离）。不 500。
+    // 两栏各自 try/catch：源里任何一个文件读不动，只塌掉它自己那一栏，
+    // 另一栏照常枚举（spec §7 的逐栏失败隔离）。不 500。
     let credentials: WebImportEnumeration['credentials'] = null
     let credentialsError: string | undefined
     try {
@@ -109,8 +111,7 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
         ...(cred.present.modelList ? { modelCount: cred.modelList.length } : {}),
       }
     } catch (err) {
-      // 没有 / 读不动 源 config.json：这一栏不可用，但 MCP 与 marketplace
-      // 两栏照常枚举（它们各自独立）。
+      // 没有 / 读不动 源 config.json：这一栏不可用，但 MCP 栏照常枚举。
       credentialsError = (err as Error).message
       log.debug(`credentials unavailable: ${credentialsError}`)
     }
@@ -137,16 +138,11 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
         })
       }
     } catch (err) {
-      // 源 mcp-config.json 存在但读不动：这一栏为空 + 原始错误，凭证与
-      // marketplace 两栏不受影响。
+      // 源 mcp-config.json 存在但读不动：这一栏为空 + 原始错误，凭证栏
+      // 不受影响。
       mcpError = (err as Error).message
       log.debug(`mcp servers unavailable: ${mcpError}`)
     }
-
-    // Marketplace import moved into the claude-plugins App Plugin. Until the
-    // route delegates to its command, report an empty section rather than
-    // reading the legacy store from the host.
-    const marketplaces: WebImportMarketplaceView[] = []
 
     const body: WebImportEnumeration = {
       sourceDir,
@@ -155,7 +151,6 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
       ...(credentialsError ? { credentialsError } : {}),
       mcp,
       ...(mcpError ? { mcpError } : {}),
-      marketplaces,
     }
     return c.json(body)
   })
@@ -271,7 +266,7 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
   }
 
   app.post('/config/web-import', async (c) => {
-    const body = await safeJson<{ credentials?: unknown; mcp?: unknown; marketplaces?: unknown }>(c.req)
+    const body = await safeJson<{ credentials?: unknown; mcp?: unknown }>(c.req)
     if (body.credentials !== undefined && typeof body.credentials !== 'boolean') {
       throw new HttpError(400, 'credentials must be a boolean')
     }
@@ -292,7 +287,6 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
     const result: WebImportResult = {
       credentials,
       mcp: await importMcpServers(sourceDir, mcpNames),
-      marketplaces: emptyCollection(),
     }
     return c.json(result)
   })

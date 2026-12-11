@@ -11,7 +11,7 @@
 // 选择（人报的"勾了就撤不回来"），落盘只发生在 Import selected 那一次 POST 上。
 // 不新增 CSS，颜色只用主题变量。
 //
-// 源目录里三份可移植文件一份都不在时本屏**不出现**：探测到 `exists: false` 即
+// 源目录里两份可移植文件一份都不在时本屏**不出现**：探测到 `exists: false` 即
 // 让位（见下面的交接 effect）——没跑过网页版的用户不该多挨一屏讲"网页版"的步骤。
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -19,12 +19,12 @@ import { api } from '../hooks/useApi'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { IconCheck } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
-import type { WebImportEnumeration, WebImportMarketplaceView, WebImportMcpView, WebImportResult } from '../../shared/web-import'
+import type { WebImportEnumeration, WebImportMcpView, WebImportResult } from '../../shared/web-import'
 
 type RowStatus = 'idle' | 'importing' | 'imported' | 'exists' | 'failed'
 
 interface Props {
-  /** 用户按 Next 时服务端还没 configured（没导入凭证，或只导了 MCP / 市场）
+  /** 用户按 Next 时服务端还没 configured（没导入凭证，或只导了 MCP）
    *  → 走向导第一步。 */
   onContinue: () => void
   /** 用户按 Next 时服务端已 configured（本次导入写成的）→ 交给 SetupPage 走
@@ -32,19 +32,10 @@ interface Props {
   onConfigured: () => void | Promise<void>
 }
 
-/** 行 key：credentials / mcp:<name> / mp:<id> —— 一个字典管三栏的状态位，
+/** 行 key：credentials / mcp:<name> —— 一个字典管两栏的状态位，
  *  同一个 key 也是选择集里的成员标识。 */
 const CREDENTIALS_ROW = 'credentials'
 const mcpRow = (name: string) => `mcp:${name}`
-const mpRow = (id: string) => `mp:${id}`
-
-/** 这一次 POST 的超时。spec 把它定成"一次请求里要拷最多上百 MB"（本机 6 个
- *  市场共 122 MB），transport 的 30 s 默认值（src/transport/web.ts 的
- *  DEFAULT_TIMEOUT_MS）在慢盘 / 开着实时扫描的 Windows 上够得着。客户端一旦
- *  超时 abort，服务端**照旧跑完并落盘**（含 config.json），用户会停在超时文案上
- *  而 app 其实已经配好了——所以这个上限必须给足。180 s 与市场拉取
- *  （src/marketplace-update.ts 的 MARKETPLACE_PULL_TIMEOUT_MS）同量级。 */
-const WEB_IMPORT_TIMEOUT_MS = 180_000
 
 export function SetupWebImport({ onContinue, onConfigured }: Props) {
   const t = useT('setup')
@@ -78,11 +69,10 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
       .then((r) => {
         if (cancelled) return
         setData(r)
-        // 桌面版已有的 MCP / 市场直接落成终态，勾选框像 step 3 一样禁用。
+        // 桌面版已有的 MCP 直接落成终态，勾选框像 step 3 一样禁用。
         setStatus((prev) => {
           const next = { ...prev }
           for (const s of r.mcp) if (s.exists) next[mcpRow(s.name)] = 'exists'
-          for (const m of r.marketplaces) if (m.exists) next[mpRow(m.id)] = 'exists'
           return next
         })
       })
@@ -102,12 +92,12 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
     return () => { probeCancelRef.current?.() }
   }, [probe])
 
-  /** 探测成功、且源目录里三份可移植文件（config.json / mcp-config.json /
-   *  marketplaces.json）一份都不在（服务端 `exists`）→ 本屏无事可做：立刻进
-   *  向导 step 0，三栏与"没有可导入的东西"那一态都不渲染。没跑过网页版的用户
+  /** 探测成功、且源目录里两份可移植文件（config.json / mcp-config.json）
+   *  一份都不在（服务端 `exists`）→ 本屏无事可做：立刻进
+   *  向导 step 0，两栏与"没有可导入的东西"那一态都不渲染。没跑过网页版的用户
    *  因此不再多挨一屏讲"网页版"的步骤。
    *
-   *  判据必须是服务端的 `exists`，不是"三栏都没报错"：源 config.json 缺失时
+   *  判据必须是服务端的 `exists`，不是"两栏都没报错"：源 config.json 缺失时
    *  readSourceCredentials 会抛，`credentialsError` 恰好在"对面根本没配过"这个
    *  最常见的情形里被置上——按"没有错误"来判，正好会把本屏最需要跳过的那个场景
    *  挡在门外（`exists` 由 server/routes/web-import.ts 的
@@ -133,20 +123,16 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
    *  落底那一遍同时兜住"服务端没把某项列进任何桶"的情况（否则同样停在
    *  Importing…）。 */
   const settleStatuses = useCallback(
-    (sel: { credentials: boolean; mcp: string[]; marketplaces: string[] }, res: WebImportResult | null) => {
+    (sel: { credentials: boolean; mcp: string[] }, res: WebImportResult | null) => {
       setStatus((prev) => {
         const next = { ...prev }
         if (sel.credentials) next[CREDENTIALS_ROW] = 'failed'
         for (const n of sel.mcp) next[mcpRow(n)] = 'failed'
-        for (const id of sel.marketplaces) next[mpRow(id)] = 'failed'
         if (!res) return next
         if (sel.credentials) next[CREDENTIALS_ROW] = res.credentials?.imported ? 'imported' : 'failed'
         for (const n of res.mcp.imported) next[mcpRow(n)] = 'imported'
         for (const n of res.mcp.skipped) next[mcpRow(n)] = 'exists'
         for (const f of res.mcp.failed) next[mcpRow(f.name)] = 'failed'
-        for (const id of res.marketplaces.imported) next[mpRow(id)] = 'imported'
-        for (const id of res.marketplaces.skipped) next[mpRow(id)] = 'exists'
-        for (const f of res.marketplaces.failed) next[mpRow(f.name)] = 'failed'
         return next
       })
     },
@@ -157,7 +143,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
    *  而交出一整屏是一个导航决定，由用户按 Next 做出（见下面的 `handleNext`）。
    *  唯一带回来的是"服务端现在 configured 了吗"，它只改 `configured`，Next 再
    *  据此决定去哪。 */
-  const runImport = useCallback(async (sel: { credentials: boolean; mcp: string[]; marketplaces: string[] }) => {
+  const runImport = useCallback(async (sel: { credentials: boolean; mcp: string[] }) => {
     if (submitting) return
     setSubmitting(true)
     setError(null)
@@ -165,11 +151,10 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
       const next = { ...prev }
       if (sel.credentials) next[CREDENTIALS_ROW] = 'importing'
       for (const n of sel.mcp) next[mcpRow(n)] = 'importing'
-      for (const id of sel.marketplaces) next[mpRow(id)] = 'importing'
       return next
     })
     try {
-      const res = await api.post<WebImportResult>('/config/web-import', sel, { timeoutMs: WEB_IMPORT_TIMEOUT_MS })
+      const res = await api.post<WebImportResult>('/config/web-import', sel)
       settleStatuses(sel, res)
       // 逐项失败不弹错、不阻断：行上的 Failed 就是信号（与 step 3 一致）。
       // 请求没带凭证时 res.credentials 是 null（没有 configured 可言）。
@@ -215,10 +200,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
    *  `claudeMcp.some(...)` 是同一写法）——selection 算 payload、selectAllImportable
    *  算"全勾上"、anyImportable 算按钮能不能点，任何一个漂移都会让按钮变成一个
    *  点不动的空转、或者选进一个必然失败的项：
-   *    - importErrors 非空的 MCP：服务端会逐项判 failed（校验不过）；
-   *    - cloneExists 为 false 的市场：源的克隆目录不在了，导入必然
-   *      `clone dir is missing`（shared/web-import.ts 的 cloneExists 注释
-   *      也是这么约定的——该行不可导入）。
+   *    - importErrors 非空的 MCP：服务端会逐项判 failed（校验不过）。
    *  状态那一半只排除 doneOrRunning（imported / exists / importing），
    *  **failed 不排除**——这就是 step 3 的 rowDisabled 判据：一次导入把某行
    *  弄成 Failed 之后，那一行还能重试，Select all 也不会因为"没有 idle 的项"
@@ -229,8 +211,6 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
    *  字段都写不出来，判据与写入侧的 `imported` 是同一个函数。 */
   const mcpImportable = (s: WebImportMcpView) =>
     s.importErrors.length === 0 && !doneOrRunning(mcpRow(s.name))
-  const mpImportable = (m: WebImportMarketplaceView) =>
-    m.cloneExists && !doneOrRunning(mpRow(m.id))
   const credentialsImportable = data?.credentials != null && data.credentials.available
     && !doneOrRunning(CREDENTIALS_ROW)
 
@@ -241,13 +221,12 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
   const selection = {
     credentials: selected.has(CREDENTIALS_ROW) && credentialsImportable,
     mcp: (data?.mcp ?? []).filter((s) => selected.has(mcpRow(s.name)) && mcpImportable(s)).map((s) => s.name),
-    marketplaces: (data?.marketplaces ?? []).filter((m) => selected.has(mpRow(m.id)) && mpImportable(m)).map((m) => m.id),
   }
-  const selectedCount = (selection.credentials ? 1 : 0) + selection.mcp.length + selection.marketplaces.length
+  const selectedCount = (selection.credentials ? 1 : 0) + selection.mcp.length
 
   /** 任意一项可导入 ⇒ Select all 有活干（predicate 与 selection 的 filter 同构）。 */
   const anyImportable = data !== undefined && (
-    credentialsImportable || data.mcp.some(mcpImportable) || data.marketplaces.some(mpImportable)
+    credentialsImportable || data.mcp.some(mcpImportable)
   )
 
   const importing = submitting
@@ -270,7 +249,6 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
     const next = new Set<string>()
     if (credentialsImportable) next.add(CREDENTIALS_ROW)
     for (const s of data?.mcp ?? []) if (mcpImportable(s)) next.add(mcpRow(s.name))
-    for (const m of data?.marketplaces ?? []) if (mpImportable(m)) next.add(mpRow(m.id))
     setSelected(next)
   }
 
@@ -286,19 +264,18 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
   const allImportableSelected = data !== undefined && anyImportable
     && (credentialsImportable ? selected.has(CREDENTIALS_ROW) : true)
     && data.mcp.every((s) => !mcpImportable(s) || selected.has(mcpRow(s.name)))
-    && data.marketplaces.every((m) => !mpImportable(m) || selected.has(mpRow(m.id)))
 
   /** 只发选中的那些：按钮在 0 个选中时是禁用的，所以这里不必再挡一次。 */
   const importSelected = () => { void runImport(selection) }
 
-  /** 三栏全空 —— 明确说明，而不是渲染一张空清单。
-   *  `data.exists` 是这一态的可达条件：`exists === false`（三份可移植文件一份
+  /** 两栏全空 —— 明确说明，而不是渲染一张空清单。
+   *  `data.exists` 是这一态的可达条件：`exists === false`（两份可移植文件一份
    *  都不在）时本屏自己让位（见上面的交接 effect），一个渲染都不该出来；它只剩
    *  "源目录里有东西、却一行都导不进来"这一条路（例如只有一个空的
-   *  marketplaces.json）。
+   *  mcp-config.json）。
    *  措辞见下面 JSX 里的那段注释。 */
   const nothingToImport = data !== undefined && data.exists && !probeError && (
-    !data.credentials && data.mcp.length === 0 && data.marketplaces.length === 0
+    !data.credentials && data.mcp.length === 0
   )
 
   const statusLabel = (key: string) => {
@@ -314,9 +291,8 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
    * 行的勾选框：勾上 = "这次把它一起导"。
    *   - 已落定（imported / exists）→ 勾着 + 禁用（终态，与 step 3 一致）；
    *   - importing / 请求在飞 → 禁用；
-   *   - `unimportable`：这一项结构上就导不进去（MCP 校验不过 / 源的克隆目录
-   *     不在）→ 禁用，目标是"不要提供一个必然失败的点击"，而行上已把原因写着
-   *     （MCP 的 importErrors 行、市场的 `· clone missing`）。
+   *   - `unimportable`：这一项结构上就导不进去（MCP 校验不过）→ 禁用，目标是
+   *     "不要提供一个必然失败的点击"，而行上已把原因写着（MCP 的 importErrors 行）。
    *  aria-label 沿用 `Import <name>`（与 step 3 的行同名）：它描述的是"这一行
    *  会被导入"，而落盘动作只有底下那个 Import selected 一个。
    */
@@ -362,9 +338,9 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
           </div>
         )}
 
-        {/* 三栏全空 —— 明确说明，而不是渲染一张空清单。
-            措辞必须对两种情况都成立：真的是空的，以及三个源文件都读不动。
-            后者下面那三行 `…unavailable:` 会在同一屏里说清是**读不动**，所以
+        {/* 两栏全空 —— 明确说明，而不是渲染一张空清单。
+            措辞必须对两种情况都成立：真的是空的，以及两个源文件都读不动。
+            后者下面那两行 `…unavailable:` 会在同一屏里说清是**读不动**，所以
             这里只能断言"没有**能导入**的东西"，不能断言对面应用没有东西——
             "No Claude Web config found." 那种写法会与本屏的错误行自相矛盾。
             同理也不用 "Nothing to import from the web version."：文件读不动时
@@ -478,42 +454,6 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
               )}
             </div>
 
-            {/* ③ Marketplaces */}
-            <div style={styles.section}>
-              <label className="setup-label">{t('marketplaces.label', { count: data.marketplaces.length })}</label>
-              <p className="setup-hint">
-                {t('marketplaces.hint')}
-              </p>
-              {data.marketplaces.map((m) => (
-                <div
-                  key={m.id}
-                  // 克隆目录不在的行整行压暗，与上面的 invalid MCP 行同一处置。
-                  style={{ ...styles.row, opacity: !m.cloneExists ? 0.55 : 1 }}
-                >
-                  {checkbox(mpRow(m.id), t('mcp.importAria', { name: m.displayName }), !m.cloneExists)}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={styles.metaRow}>
-                      {/* 展示名，不是内部 id：设置面板里的市场行也用 displayName
-                          （`MarketplaceTab`），用 id 会让人在两个界面看到不同名字。
-                          导入仍按 id 走后端（importSelected 发的就是 id）。 */}
-                      <code style={{ ...styles.code, fontSize: 'var(--fs-sm)', ...styles.wrap }}>{m.displayName}</code>
-                      <span className="setup-hint" style={{ fontSize: 'var(--fs-xs)', ...styles.wrap }}>
-                        {t.plural('marketplaces.plugins', m.pluginCount)}
-                        {m.cloneExists ? null : <> · {t('marketplaces.cloneMissing')}</>}
-                      </span>
-                    </div>
-                    <p className="setup-hint" style={styles.subLine}>{m.sourceUrl}</p>
-                  </div>
-                  <span className="setup-hint" style={styles.rowStatus}>
-                    {statusLabel(mpRow(m.id))}
-                  </span>
-                </div>
-              ))}
-              {data.marketplacesError && (
-                <p className="setup-hint" style={styles.wrap}>{t('marketplaces.unavailable', { error: data.marketplacesError })}</p>
-              )}
-            </div>
-
             {/* 两个导入动作与离开按钮同排一行，所以它们住在页脚左侧（见下）；
                 此处不再放一份动作条。 */}
           </div>
@@ -566,7 +506,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
               // 同一个词——此时只剩"离开"这一个动作，`Skip` 读起来像"什么都没发生"；
               // 否则 `Skip`：不导入、离开本屏进向导 step 0。两种读法（跳过导入 /
               // 跳过剩下的向导）都不暗示"会导入"。
-              // 模型不变：什么都不自动导航，导完凭证还能接着导市场。
+              // 模型不变：什么都不自动导航，导完凭证还能接着导 MCP。
               style={{ ...styles.submitBtn, ...(submitting ? styles.submitBtnDisabled : null) }}
             >
               {configured ? t('footer.finish') : t('footer.skip')}
@@ -578,8 +518,8 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
   )
 }
 
-/** 规则是**每一行承载服务端文本的地方**都折行，不只是 URL：URL（市场的
- *  sourceUrl、远程 MCP 的 url / command）、用户选的 `--state-dir` 路径（Windows
+/** 规则是**每一行承载服务端文本的地方**都折行，不只是 URL：URL（远程 MCP 的
+ *  url / command）、用户选的 `--state-dir` 路径（Windows
  *  反斜杠串没有断点）、以及服务端报的原始错误（里面就是文件路径）。任一处漏掉
  *  都会把卡片顶宽、整页横向滚动。
  *  `overflow-wrap: anywhere` 与 messages.css 的 .md 正文同一处置：它是唯一
@@ -598,8 +538,8 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex', gap: 8, alignItems: 'flex-start', padding: '6px 8px',
     background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-xs)',
   },
-  /** 三类各成一节：`.setup-label` + `.setup-hint` 表头与行拉开一点距离，
-   *  否则节与节之间只剩 .setup-field 的 6px，看不出是三个分组。 */
+  /** 两类各成一节：`.setup-label` + `.setup-hint` 表头与行拉开一点距离，
+   *  否则节与节之间只剩 .setup-field 的 6px，看不出是两个分组。 */
   section: { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 },
   metaRow: { display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' },
   subLine: { fontSize: 'var(--fs-xs)', marginTop: 2, ...WRAP_ANYWHERE },

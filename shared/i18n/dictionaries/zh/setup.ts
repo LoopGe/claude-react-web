@@ -140,11 +140,4 @@ export const zh = {
   'mcp.hint': '导入的服务器会被设为全局，对所有新建会话可用。',
   'mcp.env': '环境变量：{keys}',
   'mcp.unavailable': 'MCP 服务器不可用：{error}',
-
-  'marketplaces.label': '插件市场（{count}）',
-  'marketplaces.hint': '导入的插件市场会连同其已启用的插件一起复制到本应用。',
-  'marketplaces.plugins.one': '{count} 个插件',
-  'marketplaces.plugins.other': '{count} 个插件',
-  'marketplaces.cloneMissing': '缺少本地克隆',
-  'marketplaces.unavailable': '插件市场不可用：{error}',
 } satisfies Record<SetupKey, string>

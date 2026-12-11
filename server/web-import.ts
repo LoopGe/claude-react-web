@@ -2,7 +2,7 @@
 //
 // 只读：本模块不写任何东西，也不读桌面版自己的 state 目录。
 // 值语义一律走既有 coercion（coerceProfileEntries / resolveActiveProfile /
-// McpConfigStore / MpStore），不另写一套解析——读写两侧漂移正是
+// McpConfigStore），不另写一套解析——读写两侧漂移正是
 // server/routes/config-routes.ts 的 /config/setup 注释里记的那个 P0 缺陷。
 
 import { readFile } from 'node:fs/promises'
