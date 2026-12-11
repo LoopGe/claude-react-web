@@ -39,6 +39,8 @@ The registry is the machine-checked list. A new surface is added there first, th
 
 **Controls (glass plates/chips):** `composer-card`, `prompt-suggestion-chip`, `attachment-chip`, `scheduled-chip`, `queued-msg`, `schedule-preset`, `file-preview-card`, `msg-file-chip`, `usage-action`, `hooks-event-badge`, `settings-skill-source-tabs`, `settings-skill-source-btn`
 
+**Status strips (glass, in-transcript):** `working-bar`, `pinned-user-message`, `chat-older-float-pill`
+
 **Lenses:** `session-nav-lens`, `side-tab-lens`, `settings-group-lens`, `settings-leaf-lens`, `shortcut-help-lens`, `plugin-center-lens`, `session-list-halo`
 
 ### Choosing a material

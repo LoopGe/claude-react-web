@@ -14,6 +14,7 @@ import {
   MESSAGE_CARDS,
   PAPER_SURFACES,
   SELECTED_SURFACES,
+  STATUS_STRIPS,
   TEXT_INPUTS,
 } from './design-language.registry'
 
@@ -30,6 +31,7 @@ const GROUPS: Record<string, readonly string[]> = {
   hover: HOVER_SURFACES,
   lenses: LENSES,
   controls: CONTROLS,
+  status: STATUS_STRIPS,
 }
 
 describe('design language contract', () => {
@@ -50,6 +52,15 @@ describe('design language contract', () => {
   it('has no duplicate roster entries', () => {
     const all = Object.values(GROUPS).flat()
     expect(new Set(all).size).toBe(all.length)
+  })
+
+  it('every backdrop-filter rule belongs to a registered glass surface', () => {
+    const glass = [...FLOATING_SURFACES, ...CONTROLS, ...STATUS_STRIPS]
+    const offenders = rules
+      .filter((rule) => Object.values(rule.decls).some((value) => value.includes('backdrop-filter')))
+      .filter((rule) => !rule.parts.some((part) => glass.some((entry) => part.includes(`.${entry}`))))
+      .map((rule) => rule.sel)
+    expect(offenders).toEqual([])
   })
 
   it('never blurs a paper or message surface', () => {

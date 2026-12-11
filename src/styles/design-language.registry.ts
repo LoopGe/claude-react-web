@@ -153,6 +153,13 @@ export const CONTROLS = [
   'settings-skill-source-btn',
 ] as const
 
+/** Glass status strips inside the transcript (they are not floating). */
+export const STATUS_STRIPS = [
+  'working-bar',
+  'pinned-user-message',
+  'chat-older-float-pill',
+] as const
+
 /** Tab lenses positioned by useSlidingLens. */
 export const LENSES = [
   'session-nav-lens',
