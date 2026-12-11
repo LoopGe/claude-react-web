@@ -706,6 +706,7 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-search,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-input-row,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-files-search,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-picker-search,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-filter-bar {
   background-color: var(--v2-field-fill);
   border: 1px solid var(--v2-glass-border);
@@ -728,6 +729,7 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-search:focus-within,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-search:focus-within,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-input-row:focus-within,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-picker-search:focus-within,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-filter-bar:focus-within,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-files-search:focus-visible {
   border-color: color-mix(in srgb, var(--accent) 48%, var(--v2-glass-border));
@@ -780,6 +782,13 @@
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .app-plugins-list,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-detail-head,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-option,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-inline-option,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-create-option,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-skin-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-readonly-value,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .mcp-app-frame,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-row,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-result-row,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-frontmatter,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-picker-row,
@@ -886,6 +895,43 @@
   display: none;
 }
 
+/* The skill-source picker is a segmented variant; the usage action is a
+   plain secondary plate; the hooks badge is a pill-family chip. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-source-tabs {
+  background-color: var(--v2-field-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-field-inset);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-source-btn:hover {
+  background-color: var(--v2-control-hover-fill);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-source-btn.active {
+  background-color: color-mix(in srgb, var(--accent) 12%, var(--v2-glass-fill));
+  background-image: var(--v2-glass-sheen);
+  box-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    inset 0 0 0 1px var(--v2-glass-rim);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-source-btn.active::after {
+  display: none;
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .usage-action {
+  background-color: var(--v2-glass-fill);
+  background-image: var(--v2-glass-sheen);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .usage-action:hover {
+  background-color: var(--v2-control-hover-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-control-hover-shadow);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .msg-file-chip,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .hooks-event-badge {
+  border-color: var(--v2-glass-border);
+  box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
+}
+
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .status-badge {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
@@ -948,6 +994,7 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tools-tab textarea,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-other-input,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .elicit-input,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-bg-url,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-feedback-input {
   background-color: var(--v2-field-fill);
   border-color: var(--v2-glass-border);
@@ -1033,6 +1080,7 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-option.selected,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-inline-option.selected,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-create-option.selected,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-mode-btn.active,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-skin-card.active {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
   background-color: var(--v2-selected-fill);
@@ -1064,6 +1112,7 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .terminal-overlay > .terminal-panel,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .dev-trace-menu,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-dialog,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-overlay > .search-panel,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tasks-overlay > .tasks-panel,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-menu,
@@ -1090,7 +1139,9 @@
 }
 
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-dialog {
   box-shadow: var(--v2-surface-insets), var(--modal-shadow);
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-overlay > .settings-panel,
@@ -1253,6 +1304,7 @@
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-detail-pop,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .quote-selection-toolbar,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-toolbar,
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-dialog,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-overlay > .search-panel,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .terminal-overlay > .terminal-panel,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .dev-trace-menu,

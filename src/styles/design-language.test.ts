@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { leafRules, readCss } from './contrast-test-utils'
 import {
+  CONTROLS,
   FLOATING_SURFACES,
   HOVER_SURFACES,
   LENSES,
@@ -28,6 +29,7 @@ const GROUPS: Record<string, readonly string[]> = {
   selected: SELECTED_SURFACES,
   hover: HOVER_SURFACES,
   lenses: LENSES,
+  controls: CONTROLS,
 }
 
 describe('design language contract', () => {

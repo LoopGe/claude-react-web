@@ -43,6 +43,7 @@ export const FLOATING_SURFACES = [
   'project-picker-menu',
   'field-picker-menu',
   'search-panel',
+  'plugin-dialog',
 ] as const
 
 /** Paper: application-chrome cards at zero frost (edge + top rim). */
@@ -63,6 +64,13 @@ export const PAPER_SURFACES = [
   'workflow-phase-group',
   'lightbox-error',
   'turn-minimap-card',
+  'question-option',
+  'question-inline-option',
+  'profile-create-option',
+  'appearance-skin-card',
+  'settings-readonly-value',
+  'mcp-app-frame',
+  'settings-skill-row',
 ] as const
 
 /** Message-stream cards: paper inside the transcript, never blurred. */
@@ -100,6 +108,8 @@ export const TEXT_INPUTS = [
   'search-panel-input-row',
   'side-files-search',
   'git-panel-filter-bar',
+  'appearance-bg-url',
+  'settings-skill-picker-search',
 ] as const
 
 /** Selection: accent 10% fill + 1px 35% ring. */
@@ -114,6 +124,7 @@ export const SELECTED_SURFACES = [
   'profile-create-option.selected',
   'appearance-skin-card.active',
   'git-file-row.selected',
+  'appearance-mode-btn.active',
 ] as const
 
 /** Hover: the neutral control plate; the accent stays reserved for selection. */
@@ -124,6 +135,22 @@ export const HOVER_SURFACES = [
   'file-picker-item:hover:not(.active)',
   'cmd-picker-item:hover:not(.active)',
   'git-file-row-line:hover::before',
+] as const
+
+/** Controls: glass plates and chips (composer, segmented variant, badges). */
+export const CONTROLS = [
+  'composer-card',
+  'prompt-suggestion-chip',
+  'attachment-chip',
+  'scheduled-chip',
+  'queued-msg',
+  'schedule-preset',
+  'file-preview-card',
+  'msg-file-chip',
+  'usage-action',
+  'hooks-event-badge',
+  'settings-skill-source-tabs',
+  'settings-skill-source-btn',
 ] as const
 
 /** Tab lenses positioned by useSlidingLens. */
