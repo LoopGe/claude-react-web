@@ -21,12 +21,17 @@
 // read observed, so a complete line committed by the previous writer survives
 // (dropping it would be silent data loss).
 
-import { mkdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, truncateSync, writeFileSync } from 'node:fs'
 import { open as openFile, readFile, rename, rm, stat } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { createLogger } from '../../../log.js'
 import { NativeSessionStorageError } from './errors.js'
+import {
+  acquireNativeSessionExclusiveLease,
+  acquireNativeSessionWriteLease,
+  type NativeSessionWriteLease,
+} from './lease.js'
 import {
   NATIVE_SESSION_LOG_VERSION,
   NATIVE_SESSION_LOG_V2,
@@ -95,6 +100,20 @@ export interface OpenNativeSessionLogOptions {
 }
 
 const writers = new Map<string, NativeSessionLog>()
+
+/** Canonical writers-registry key: two spellings of the same state dir
+ *  (Windows case, a POSIX symlink/junction alias) must not register two live
+ *  writers. The lease already canonicalizes its own key; this keeps the
+ *  in-process supersede registry on the same identity. */
+function writersKeyFor(path: string): string {
+  let key: string
+  try {
+    key = join(realpathSync.native(dirname(path)), basename(path))
+  } catch {
+    key = resolve(path)
+  }
+  return process.platform === 'win32' ? key.toLowerCase() : key
+}
 
 function isErrno(err: unknown, code: string): boolean {
   return (err as NodeJS.ErrnoException | undefined)?.code === code
@@ -223,17 +242,31 @@ export async function hasNativeSessionLog(stateDir: string, id: string): Promise
   }
 }
 
+/** Remove one session's log directory. The caller must already hold the
+ *  session's exclusive write lease; this is the no-lock half used by
+ *  `deleteNativeSessionLog` and the transcript publisher. */
+export async function removeNativeSessionLogDir(stateDir: string, id: string): Promise<void> {
+  await rm(nativeSessionDir(stateDir, id), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+}
+
 export async function deleteNativeSessionLog(stateDir: string, id: string): Promise<boolean> {
   const directory = nativeSessionDir(stateDir, id)
-  let existed = true
   try {
     await stat(directory)
   } catch (err) {
-    if (isErrno(err, 'ENOENT')) existed = false
-    else throw err
+    if (isErrno(err, 'ENOENT')) return false
+    throw err
   }
-  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-  return existed
+  // Exclusive: never remove a log while this process or another instance has
+  // a writer open on it. The permanent-delete path destroys its own session
+  // (awaitDestroy) before calling here.
+  const lease = acquireNativeSessionExclusiveLease(stateDir, id)
+  try {
+    await removeNativeSessionLogDir(stateDir, id)
+    return true
+  } finally {
+    lease.release()
+  }
 }
 
 /** Append a durable `session/title` event to a session's log, live or dormant.
@@ -249,7 +282,7 @@ export async function deleteNativeSessionLog(stateDir: string, id: string): Prom
 export async function appendSessionTitle(stateDir: string, id: string, title: string): Promise<void> {
   const path = nativeSessionLogPath(stateDir, id)
   const input = { type: 'session/title' as const, time: Date.now(), data: { title } }
-  const current = writers.get(resolve(path))
+  const current = writers.get(writersKeyFor(path))
   if (current) {
     await current.appendDurable(input)
     return
@@ -286,6 +319,7 @@ export class NativeSessionLog {
   }
 
   private readonly registryKey: string
+  private readonly lease: NativeSessionWriteLease
   // Buffered as raw UTF-8 bytes, not strings: a write that fails mid-codepoint
 // must be re-buffered byte-for-byte, and decoding a split sequence would
 // replace it with U+FFFD.
@@ -318,15 +352,30 @@ export class NativeSessionLog {
     path: string,
     private readonly stateDir: string,
     registryKey: string,
+    lease: NativeSessionWriteLease,
   ) {
     this.header = header
     this.events = events
     this.neutralEvents = neutralEvents
     this.path = path
     this.registryKey = registryKey
+    this.lease = lease
   }
 
   static open(opts: OpenNativeSessionLogOptions): NativeSessionLog {
+    const lease = acquireNativeSessionWriteLease(opts.stateDir, opts.id)
+    try {
+      return NativeSessionLog.openUnderLease(opts, lease)
+    } catch (err) {
+      lease.release()
+      throw err
+    }
+  }
+
+  private static openUnderLease(
+    opts: OpenNativeSessionLogOptions,
+    lease: NativeSessionWriteLease,
+  ): NativeSessionLog {
     const { stateDir, id, cwd, resume, seed } = opts
     const path = nativeSessionLogPath(stateDir, id)
 
@@ -402,10 +451,10 @@ export class NativeSessionLog {
       }
     }
 
-    const registryKey = resolve(path)
+    const registryKey = writersKeyFor(path)
     const previous = writers.get(registryKey)
     if (previous) previous.markSuperseded()
-    const log = new NativeSessionLog(header, events, neutralEvents, path, stateDir, registryKey)
+    const log = new NativeSessionLog(header, events, neutralEvents, path, stateDir, registryKey, lease)
     writers.set(registryKey, log)
     // Eager-at-open migration (R7): a RESUMED v1/v2 log upgrades to neutral v3
     // before the first durable append (a v3 writer cannot append neutral events
@@ -742,7 +791,11 @@ export class NativeSessionLog {
     this.migrationAppends = null
     this.migrationNeutralAppends = null
     this.migrationTargetVersion = null
-    await this.closeHandle()
+    try {
+      await this.closeHandle()
+    } finally {
+      this.lease.release()
+    }
   }
 
   private async closeHandle(): Promise<void> {
@@ -932,17 +985,28 @@ export class NativeSessionLog {
     try {
       await this.enqueueFlush(true)
     } finally {
-      if (this.handle) {
-        const handle = this.handle
-        this.handle = null
-        await handle.close()
+      try {
+        if (this.handle) {
+          const handle = this.handle
+          this.handle = null
+          await handle.close()
+        }
+      } finally {
+        if (writers.get(this.registryKey) === this) writers.delete(this.registryKey)
+        this.lease.release()
       }
-      if (writers.get(this.registryKey) === this) writers.delete(this.registryKey)
     }
   }
 
   private markSuperseded(): void {
     this.superseded = true
     this.pending = []
+    // Release this writer's lease reference as soon as its already-submitted
+    // write settles. The new writer acquired its own reference BEFORE this
+    // call, so the OS lock never drops across the handoff; a superseded writer
+    // that is never destroyed can no longer pin the cross-process lock.
+    void this.close().catch((err) => {
+      logger.warn(`[${this.header.id}] superseded session log writer close failed:`, err)
+    })
   }
 }

@@ -12,6 +12,7 @@ export const zh = {
   'app.deleteSessionFailed': '无法删除会话：{message}',
   'app.restartSessionFailed': '无法重启会话：{message}',
   'app.resumeSessionFailed': '无法恢复会话：{message}',
+  'app.sessionInUse': '该会话正在被另一个运行中的实例使用（网页版或桌面版），请关闭该实例后重试。',
   'app.sleepBusy': '当前回合仍在运行——请等它结束后再休眠',
   'app.sleepSessionFailed': '无法休眠会话：{message}',
   'app.terminalUnavailable': '此主机不支持终端',

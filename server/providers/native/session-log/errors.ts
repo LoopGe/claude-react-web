@@ -9,6 +9,7 @@ export type NativeSessionStorageErrorKind =
   | 'unsupported-version'
   | 'exists'
   | 'missing'
+  | 'locked'
   | 'fork-boundary'
 
 export class NativeSessionStorageError extends Error {

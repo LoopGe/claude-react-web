@@ -8424,6 +8424,9 @@ describe('NativeSession', () => {
         })
         expect(JSON.stringify(await readNativeHistoryEntries(dir, 'attachment-read', transcriptPort))).not.toContain(path)
 
+        // Permanent delete in the host always destroys the live session first;
+        // the cross-process lease refuses to remove a log under its writer.
+        await session.destroy()
         await provider.deleteTranscript('attachment-read')
         expect(uploadStore.attachmentReferences.hasReference('upload-1')).toBe(false)
       } finally {

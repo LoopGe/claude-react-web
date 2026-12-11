@@ -66,7 +66,13 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import('node:fs')
   return {
     ...actual,
-    readFileSync: ((path: string) => fsRead.stale ?? actual.readFileSync(path)) as typeof actual.readFileSync,
+    // Scope the stale snapshot to the session log under test: the cross-process
+// lease also reads its gate file through readFileSync, and a global stale
+// return would make the lease see the log bytes as a gate.
+    readFileSync: ((path: string) =>
+      fsRead.stale !== null && path.endsWith('session.v1.jsonl')
+        ? fsRead.stale
+        : actual.readFileSync(path)) as typeof actual.readFileSync,
     truncateSync: ((path: string, length: number) => {
       fsTruncate.calls.push({ path, length })
       actual.truncateSync(path, length)

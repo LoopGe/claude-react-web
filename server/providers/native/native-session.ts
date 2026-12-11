@@ -1389,6 +1389,17 @@ export class NativeSession implements NativeSessionCore {
       this.sessionStartInit = this.runSessionStart(initSource)
     } catch (err) {
       this._closed = true
+      // The log may already be open (and holding the cross-process lease) when
+      // a later constructor step throws. The provider's catch only owns the
+      // MCP connections, so release the writer here. Reflect bypasses the
+      // compiler's definite-assignment view: the field is genuinely absent on
+      // a throw before `this.log = ...`.
+      const openedLog = Reflect.get(this, 'log') as NativeSessionLog | undefined
+      if (openedLog) {
+        void openedLog.close().catch((closeErr) => {
+          log.warn(`[${this.opts.id}] failed to close session log after constructor failure:`, closeErr)
+        })
+      }
       throw err
     }
   }

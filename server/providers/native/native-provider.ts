@@ -43,6 +43,7 @@ import { TASK_OUTPUT_GUIDANCE } from './tools/task-output.js'
 import { TASK_STOP_GUIDANCE } from './tools/task-stop.js'
 import { nativeHistoryCache } from './session-log/cache.js'
 import { appendSessionTitle, deleteNativeSessionLog, hasNativeSessionLog } from './session-log/log.js'
+import { NativeSessionStorageError } from './session-log/errors.js'
 import { resolveNativeStateDir } from './session-log/paths.js'
 import { readNativeHistoryEntries, readNativeHistoryPage, readNativeHistorySnapshot } from './session-log/reader.js'
 import { readNativeSubagentTranscript } from './subagent-transcripts.js'
@@ -170,6 +171,20 @@ function renderSystem(
   registry.register(SKILL_SECTION)
   const rendered = registry.render()
   return opts.systemPromptAppend ? `${rendered}\n\n${opts.systemPromptAppend}` : rendered
+}
+
+/** The cross-process lease refuses a second writer. The HTTP layer and the
+ *  client branch on this stable code so the resume toast can explain the
+ *  other instance instead of surfacing a generic storage failure. */
+function sessionWriterHeldError(id: string): HttpError {
+  const message = `session ${id} is in use by another running instance (web or desktop). Close it and retry.`
+  return new HttpError(409, message, {
+    error: {
+      code: 'session/writer-held',
+      message,
+      hint: 'Close the other Claude React Web instance that has this session open, then retry.',
+    },
+  })
 }
 
 export class NativeProvider implements AgentProvider {
@@ -489,6 +504,9 @@ export class NativeProvider implements AgentProvider {
       return wrapNativeCore(core, hostCallbacks, configPort.nativeAttachmentFidelity ? {} : legacyInputProjection)
     } catch (err) {
       void mcp.closeAll()
+      if (err instanceof NativeSessionStorageError && err.kind === 'locked') {
+        throw sessionWriterHeldError(opts.id)
+      }
       throw err
     }
   }
@@ -570,7 +588,15 @@ export class NativeProvider implements AgentProvider {
   async deleteTranscript(id: string): Promise<boolean> {
     nativeHistoryCache.invalidate(id)
     invalidateNativeResumableCache(id)
-    const deleted = await deleteNativeSessionLog(this.stateDir, id)
+    let deleted: boolean
+    try {
+      deleted = await deleteNativeSessionLog(this.stateDir, id)
+    } catch (err) {
+      if (err instanceof NativeSessionStorageError && err.kind === 'locked') {
+        throw sessionWriterHeldError(id)
+      }
+      throw err
+    }
     this.attachmentReferences.removeSession(id)
     return deleted
   }

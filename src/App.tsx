@@ -2531,6 +2531,11 @@ export function App() {
         if (isSetupRequiredError(msg)) {
           notifySetupRequired()
           toast.error(tRuntime('setup.apiKeyRequired'))
+        } else if ((e as { code?: unknown }).code === 'session/writer-held') {
+          // Another live instance owns this session's write lease. The error
+          // is transient (close the other instance); never mark the session
+          // terminated or offer adoption from this branch.
+          toast.error(tRuntime('app.sessionInUse'))
         } else if (!/transcript file is missing/i.test(msg)) {
           // The 410 "transcript file is missing" path also flips the
           // session to terminated server-side and broadcasts a session-
@@ -4101,6 +4106,8 @@ export function App() {
         if (isSetupRequiredError(msg)) {
           notifySetupRequired()
           toast.error(tRuntime('setup.apiKeyRequired'))
+        } else if ((err as { code?: unknown }).code === 'session/writer-held') {
+          toast.error(tRuntime('app.sessionInUse'))
         } else if (!/transcript file is missing/i.test(msg)) {
         // Same rationale as `resumeSession`: transcript-missing already
         // surfaces in the panel via the terminated banner.

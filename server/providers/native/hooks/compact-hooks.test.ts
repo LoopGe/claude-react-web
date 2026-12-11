@@ -127,6 +127,10 @@ async function createNativeSession(): Promise<{ id: string; live: Session; core:
   // compactInPlace are required methods (optional only on the NativeSessionCore
   // contract) — narrow to the concrete class so spies and binds type cleanly.
   const core = nativeCoreOf(live.handle)! as NativeSession
+  // The constructor starts the SessionStart seam asynchronously. Await it so a
+  // spy installed by a test observes exactly the events it is about to drive,
+  // never a late startup dispatch.
+  await (core as unknown as { sessionStartInit: Promise<void> }).sessionStartInit
   return { id: info.id, live, core }
 }
 

@@ -14,6 +14,7 @@ export const en = {
   'app.deleteSessionFailed': "Couldn't delete session: {message}",
   'app.restartSessionFailed': "Couldn't restart session: {message}",
   'app.resumeSessionFailed': "Couldn't resume session: {message}",
+  'app.sessionInUse': 'This session is in use by another running instance (web or desktop). Close it there and retry.',
   'app.sleepBusy': 'The current turn is still running — try sleeping again after it finishes',
   'app.sleepSessionFailed': "Couldn't sleep session: {message}",
   'app.terminalUnavailable': 'Terminal is unavailable on this host',

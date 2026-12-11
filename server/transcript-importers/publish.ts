@@ -5,7 +5,9 @@
 // the temp artifact — never a header-only or partial final log.
 
 import { mkdir, open, rename, unlink } from 'node:fs/promises'
-import { hasNativeSessionLog, loadNativeSessionLog, deleteNativeSessionLog } from '../providers/native/session-log/log.js'
+import { hasNativeSessionLog, loadNativeSessionLog, removeNativeSessionLogDir } from '../providers/native/session-log/log.js'
+import { acquireNativeSessionExclusiveLease, type NativeSessionWriteLease } from '../providers/native/session-log/lease.js'
+import { NativeSessionStorageError } from '../providers/native/session-log/errors.js'
 import { serializeHeader, serializeEvent } from '../providers/native/session-log/format.js'
 import { nativeSessionLogPath, nativeSessionDir } from '../providers/native/session-log/paths.js'
 import type { NativeSessionEvent, NativeSessionHeader } from '../providers/native/vocabulary/session-event.js'
@@ -43,51 +45,64 @@ export async function publishTranscriptLog(opts: {
 }): Promise<PublishTranscriptLogResult> {
   const { stateDir, id, cwd, events } = opts
   const replaceTorn = opts.replaceTorn !== false
-  let replacedExisting = false
-  if (await hasNativeSessionLog(stateDir, id)) {
-    try {
-      const snapshot = await loadNativeSessionLog(stateDir, id)
-      if (snapshot && snapshot.totalBytes === snapshot.completeBytes) return { status: 'already' }
-    } catch {
-      // Corrupt header / torn tail: fall through to the replacement gate.
-    }
-    if (!replaceTorn) return { status: 'refused', reason: 'a native log already exists' }
-    log.warn(`[${id}] replacing torn native successor from intact imported source`)
-    await deleteNativeSessionLog(stateDir, id)
-    replacedExisting = true
-  }
-
-  const finalPath = nativeSessionLogPath(stateDir, id)
-  const tempPath = `${finalPath}${opts.tempSuffix ?? '.importing'}`
+  let lease: NativeSessionWriteLease
   try {
-    const header: NativeSessionHeader = {
-      type: 'session/header', v: 3, id, cwd,
-      createdAt: Date.now(), isSeeded: true, inheritedEventCount: 0,
-    }
-    let text = serializeHeader(header) + '\n'
-    let bytes = Buffer.byteLength(text)
-    for (let i = 0; i < events.length; i++) {
-      if (i > 0 && i % 200 === 0) await yieldToLoop()
-      const line = serializeEvent(events[i])
-      bytes += Buffer.byteLength(line) + 1
-      if (bytes > MAX_PUBLISHED_LOG_BYTES) {
-        return { status: 'refused', reason: 'successor exceeds the size cap' }
-      }
-      text += line + '\n'
-    }
-    await mkdir(nativeSessionDir(stateDir, id), { recursive: true })
-    const fh = await open(tempPath, 'w')
-    try { await fh.writeFile(text, 'utf8'); await fh.sync() } finally { await fh.close() }
-    if (await hasNativeSessionLog(stateDir, id)) {
-      // A racing publisher won. Its successor stands; drop our temp.
-      await unlink(tempPath)
-      return { status: 'already' }
-    }
-    await rename(tempPath, finalPath)
-    return { status: replacedExisting ? 'replaced' : 'published' }
+    lease = acquireNativeSessionExclusiveLease(stateDir, id)
   } catch (err) {
-    try { await unlink(tempPath) } catch { /* best-effort temp cleanup */ }
-    log.warn(`[${id}] successor publication failed:`, err)
-    return { status: 'refused', reason: 'successor publication failed' }
+    if (err instanceof NativeSessionStorageError && err.kind === 'locked') {
+      return { status: 'refused', reason: 'a session writer is active' }
+    }
+    throw err
+  }
+  try {
+    let replacedExisting = false
+    if (await hasNativeSessionLog(stateDir, id)) {
+      try {
+        const snapshot = await loadNativeSessionLog(stateDir, id)
+        if (snapshot && snapshot.totalBytes === snapshot.completeBytes) return { status: 'already' }
+      } catch {
+        // Corrupt header / torn tail: fall through to the replacement gate.
+      }
+      if (!replaceTorn) return { status: 'refused', reason: 'a native log already exists' }
+      log.warn(`[${id}] replacing torn native successor from intact imported source`)
+      await removeNativeSessionLogDir(stateDir, id)
+      replacedExisting = true
+    }
+
+    const finalPath = nativeSessionLogPath(stateDir, id)
+    const tempPath = `${finalPath}${opts.tempSuffix ?? '.importing'}`
+    try {
+      const header: NativeSessionHeader = {
+        type: 'session/header', v: 3, id, cwd,
+        createdAt: Date.now(), isSeeded: true, inheritedEventCount: 0,
+      }
+      let text = serializeHeader(header) + '\n'
+      let bytes = Buffer.byteLength(text)
+      for (let i = 0; i < events.length; i++) {
+        if (i > 0 && i % 200 === 0) await yieldToLoop()
+        const line = serializeEvent(events[i])
+        bytes += Buffer.byteLength(line) + 1
+        if (bytes > MAX_PUBLISHED_LOG_BYTES) {
+          return { status: 'refused', reason: 'successor exceeds the size cap' }
+        }
+        text += line + '\n'
+      }
+      await mkdir(nativeSessionDir(stateDir, id), { recursive: true })
+      const fh = await open(tempPath, 'w')
+      try { await fh.writeFile(text, 'utf8'); await fh.sync() } finally { await fh.close() }
+      if (await hasNativeSessionLog(stateDir, id)) {
+        // A racing publisher won. Its successor stands; drop our temp.
+        await unlink(tempPath)
+        return { status: 'already' }
+      }
+      await rename(tempPath, finalPath)
+      return { status: replacedExisting ? 'replaced' : 'published' }
+    } catch (err) {
+      try { await unlink(tempPath) } catch { /* best-effort temp cleanup */ }
+      log.warn(`[${id}] successor publication failed:`, err)
+      return { status: 'refused', reason: 'successor publication failed' }
+    }
+  } finally {
+    lease.release()
   }
 }
