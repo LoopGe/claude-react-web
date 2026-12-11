@@ -34,7 +34,7 @@ const GROUPS = [
   {
     canonical: 'status-pulse',
     retired: ['msg-queued-pulse', 'msg-processing-pulse', 'session-nav-pulse', 'titlebar-tab-pulse'],
-    references: { 'layout.css': 1, 'titlebar.css': 1, 'session-list.css': 1 },
+    references: { 'layout.css': 1, 'session-list.css': 1 },
   },
   {
     canonical: 'opacity-pulse-40',
@@ -44,7 +44,7 @@ const GROUPS = [
   {
     canonical: 'accent-wash-pulse',
     retired: ['session-nav-working-pulse', 'titlebar-tab-working-pulse'],
-    references: { 'layout.css': 1, 'titlebar.css': 1 },
+    references: { 'layout.css': 1 },
   },
   {
     canonical: 'overlay-backdrop-out',
