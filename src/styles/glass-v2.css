@@ -785,6 +785,12 @@
   border-color: var(--v2-glass-border);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
 }
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .setup-card {
+  border-color: var(--v2-glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--v2-glass-rim-top),
+    var(--card-shadow);
+}
 /* Message-stream cards are paper, not glass: they take the same V2 edge
    and 1px top rim as the chrome cards, with no backdrop-filter (the
    virtual list pays a paint pass only, never a composite layer). The user

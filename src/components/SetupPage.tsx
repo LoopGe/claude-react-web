@@ -745,6 +745,7 @@ export function SetupPage({ onConfigured }: Props) {
                     <HoverHint label={showToken ? t('token.hideHint') : t('token.showHint')} side="top">
                       <button
                         type="button"
+                        className="btn"
                         onClick={() => setShowToken(!showToken)}
                         style={styles.toggleBtn}
                         aria-pressed={showToken}
@@ -1370,27 +1371,21 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     gap: 8,
   },
+  // Material comes from the shared .input class (and its V2 well); the
+  // inline styles keep only this page's layout/typography overrides.
   input: {
     flex: 1,
     padding: '10px 12px',
     fontSize: 'var(--fs-lg)',
     fontFamily: 'var(--mono)',
-    background: 'var(--bg-elev-2)',
-    border: '1px solid var(--border)',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--fg)',
     minHeight: 44,
     boxSizing: 'border-box',
   },
+  // Material comes from .btn (the V2 secondary plate).
   toggleBtn: {
     padding: '0 14px',
     fontSize: 'var(--fs-sm)',
     fontFamily: 'inherit',
-    background: 'var(--bg-elev-2)',
-    border: '1px solid var(--border)',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--fg-muted)',
-    cursor: 'pointer',
     whiteSpace: 'nowrap',
     minHeight: 44,
     boxSizing: 'border-box',
