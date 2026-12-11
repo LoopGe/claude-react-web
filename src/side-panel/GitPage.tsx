@@ -4,9 +4,11 @@
 // second segment shows that worktree's own changes — the WorktreeChanges
 // view, docked.
 
+import { useRef } from 'react'
 import type { ReactNode } from 'react'
 import { WorktreeChanges } from '../components/WorktreeChanges'
 import { useT } from '../i18n/useT'
+import { useSlidingLens } from '../hooks/useSlidingLens'
 
 export interface DockedWorktreeView {
   cwd: string | null
@@ -37,10 +39,23 @@ export function GitPage({
 }) {
   const t = useT('chat')
   const shown: GitSegment = worktree ? segment : 'repo'
+  const segmentsRef = useRef<HTMLDivElement>(null)
+  const { lensRef: segmentLensRef, ready: segmentLensReady } = useSlidingLens(
+    segmentsRef,
+    '.side-git-segment.on',
+    2,
+    3,
+  )
   return (
     <div className="side-git-page">
       {worktree && (
-        <div className="side-git-segments" role="tablist" aria-label={t('sidePanel.gitScope')}>
+        <div className="side-git-segments" role="tablist" aria-label={t('sidePanel.gitScope')} ref={segmentsRef}>
+          <span
+            className="side-git-lens"
+            ref={segmentLensRef}
+            data-ready={segmentLensReady ? 'true' : undefined}
+            aria-hidden="true"
+          />
           <button
             type="button"
             role="tab"

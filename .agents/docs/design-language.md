@@ -37,11 +37,11 @@ The registry is the machine-checked list. A new surface is added there first, th
 
 **Hover:** `palette-item:hover`, `project-picker-row:hover`, `field-picker-row:hover`, `file-picker-item:hover:not(.active)`, `cmd-picker-item:hover:not(.active)`, `git-file-row-line:hover::before`
 
-**Controls (glass plates/chips):** `composer-card`, `prompt-suggestion-chip`, `attachment-chip`, `scheduled-chip`, `queued-msg`, `schedule-preset`, `file-preview-card`, `msg-file-chip`, `usage-action`, `hooks-event-badge`, `settings-skill-source-tabs`, `settings-skill-source-btn`
+**Controls (glass plates/chips):** `composer-card`, `prompt-suggestion-chip`, `attachment-chip`, `scheduled-chip`, `queued-msg`, `schedule-preset`, `file-preview-card`, `msg-file-chip`, `usage-action`, `hooks-event-badge`, `settings-skill-source-tabs`, `settings-skill-source-btn`, `git-panel-section-count`
 
 **Status strips (glass, in-transcript):** `working-bar`, `pinned-user-message`, `chat-older-float-pill`
 
-**Lenses:** `session-nav-lens`, `side-tab-lens`, `settings-group-lens`, `settings-leaf-lens`, `shortcut-help-lens`, `plugin-center-lens`, `session-list-halo`
+**Lenses:** `session-nav-lens`, `side-tab-lens`, `settings-group-lens`, `settings-leaf-lens`, `shortcut-help-lens`, `plugin-center-lens`, `side-git-lens`, `session-list-halo`
 
 ### Choosing a material
 

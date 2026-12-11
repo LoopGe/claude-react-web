@@ -464,11 +464,6 @@ body.resizing-col .side-panel {
 }
 
 /* ── Files page ─────────────────────────────────────────────────── */
-.side-page-files {
-  gap: var(--space-1);
-  padding: var(--space-2);
-}
-
 .side-files-bar {
   display: flex;
   align-items: center;

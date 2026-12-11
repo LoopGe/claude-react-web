@@ -151,6 +151,7 @@ export const CONTROLS = [
   'hooks-event-badge',
   'settings-skill-source-tabs',
   'settings-skill-source-btn',
+  'git-panel-section-count',
 ] as const
 
 /** Glass status strips inside the transcript (they are not floating). */
@@ -168,5 +169,6 @@ export const LENSES = [
   'settings-leaf-lens',
   'shortcut-help-lens',
   'plugin-center-lens',
+  'side-git-lens',
   'session-list-halo',
 ] as const

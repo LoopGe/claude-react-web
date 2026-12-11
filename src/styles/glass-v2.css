@@ -28,7 +28,8 @@
 .settings-group-lens,
 .settings-leaf-lens,
 .shortcut-help-lens,
-.plugin-center-lens {
+.plugin-center-lens,
+.side-git-lens {
   position: absolute;
   left: 0;
   top: 0;
@@ -43,7 +44,8 @@
 .settings-tab-groups,
 .settings-tab-leaves,
 .shortcut-help-tabs,
-.plugin-center-tabs {
+.plugin-center-tabs,
+.side-git-segments {
   position: relative;
 }
 /* The session list is vertical: the focused row's halo travels between
@@ -540,6 +542,15 @@
   border-bottom-color: transparent;
   color: var(--fg);
 }
+
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-segments .side-git-segment {
+  position: relative;
+  z-index: 1;
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-segment.on {
+  background: transparent;
+  color: var(--fg);
+}
 /* ── Session list halo ──────────────────────────────────────────────
    The focused row's old static halo becomes one travelling ring + glow.
    The row keeps its --bg-elev-2 fill and its hairline, so the halo reads
@@ -564,7 +575,8 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-lens {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-lens,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-lens {
   border-radius: var(--radius-pill);
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
@@ -577,7 +589,8 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens[data-ready="true"],
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens[data-ready="true"],
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-lens[data-ready="true"] {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-lens[data-ready="true"],
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-lens[data-ready="true"] {
   transition:
     left var(--motion-duration-moderate) var(--motion-ease-standard),
     width var(--motion-duration-moderate) var(--motion-ease-standard),
@@ -1028,6 +1041,7 @@
    the sidebar paper is already --bg-elev, so the V2 hover fill (which
    derives from --bg-elev) would be invisible here. The semantic mode
    badge keeps its tone tint; it is a state glyph, not a material chip. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-section-count,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .group-header-count {
   background-color: var(--v2-glass-fill);
   box-shadow:
