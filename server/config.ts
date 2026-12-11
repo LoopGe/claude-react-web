@@ -12,6 +12,7 @@ import { promises as fs } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { writeAtomic } from './json-file-store.js'
+import { acquireFileWriteLease } from './file-lease.js'
 import type { SkillLoadMode } from '../shared/skills.js'
 import type { ProviderProfile } from '../shared/profile.js'
 import type { RowGapPreset } from '../shared/row-gap.js'
@@ -1143,7 +1144,48 @@ export function updateConfigFile(
   return thisWrite
 }
 
+/** Cross-process contention on a config read-modify-write. The per-process
+ *  `configWriteQueue` serializes callers in one host; this gate serializes the
+ *  two hosts sharing the state root. */
+class ConfigFileLockedError extends Error {
+  constructor() {
+    super('config.json is locked by another process')
+    this.name = 'ConfigFileLockedError'
+  }
+}
+
+/** Run one config read-modify-write under the shared config lock. The critical
+ *  section is a small read + atomic write; a short retry budget covers it. If
+ *  it is still held (a wedged writer), fail with 409 instead of silently
+ *  overwriting the other host's fields. */
+async function withConfigLock<T>(stateDir: string, fn: () => Promise<T>): Promise<T> {
+  const lockPath = `${getConfigPath(stateDir)}.lock`
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    let lease
+    try {
+      lease = acquireFileWriteLease(lockPath, () => new ConfigFileLockedError())
+    } catch (err) {
+      if (!(err instanceof ConfigFileLockedError)) throw err
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      continue
+    }
+    try {
+      return await fn()
+    } finally {
+      lease.release()
+    }
+  }
+  throw new HttpError(409, 'config.json is being updated by another running instance; retry')
+}
+
 async function doUpdateConfigFile(
+  stateDir: string,
+  updates: Record<string, unknown>,
+): Promise<void> {
+  return withConfigLock(stateDir, () => doUpdateConfigFileLocked(stateDir, updates))
+}
+
+async function doUpdateConfigFileLocked(
   stateDir: string,
   updates: Record<string, unknown>,
 ): Promise<void> {
@@ -1199,6 +1241,13 @@ export function queueConfigWrite(
 }
 
 async function doRawConfigUpdate(
+  stateDir: string,
+  mutate: (existing: Record<string, unknown>) => Promise<void> | void,
+): Promise<void> {
+  return withConfigLock(stateDir, () => doRawConfigUpdateLocked(stateDir, mutate))
+}
+
+async function doRawConfigUpdateLocked(
   stateDir: string,
   mutate: (existing: Record<string, unknown>) => Promise<void> | void,
 ): Promise<void> {

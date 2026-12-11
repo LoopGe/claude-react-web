@@ -45,6 +45,11 @@ O_EXCL create; the record is only evidence about the owner.
 
 ### Two layers
 
+The gate/kernel mechanics are generic (`server/file-lease.ts`, shared with
+the host JSON stores and config); `server/providers/native/session-log/lease.ts`
+binds them to the session lock path and the `NativeSessionStorageError('locked')`
+contract.
+
 - **Gate:** all processes, with or without the optional native FFI, first own
   the gate. This is the cross-backend arbitration point.
 - **Kernel lock:** when koffi loads, the gate owner also takes a POSIX

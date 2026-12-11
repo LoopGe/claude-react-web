@@ -137,7 +137,8 @@ export async function prepareDesktopStateDir(
 }
 
 function isMeaningful(name: string): boolean {
-  return !EPHEMERAL.has(name)
+  // Store locks and atomic-write temporaries are not user data.
+  return !EPHEMERAL.has(name) && !name.endsWith('.lock') && !name.endsWith('.tmp')
 }
 
 async function entriesOf(dir: string): Promise<string[]> {
@@ -175,6 +176,7 @@ async function mergeIntoShared(legacyDir: string, sharedDir: string): Promise<vo
   const sharedEntries = new Set(await entriesOf(sharedDir))
   for (const name of await entriesOf(legacyDir)) {
     if (HANDLED.has(name) || sharedEntries.has(name)) continue
+    if (name.endsWith('.lock') || name.endsWith('.tmp')) continue
     await copyMissing(join(legacyDir, name), join(sharedDir, name))
   }
 }

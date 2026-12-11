@@ -102,11 +102,15 @@ export class UploadStore extends JsonFileStore<UploadEntry> {
     this.attachmentReferences = new NativeAttachmentReferenceIndex({ stateDir: this.getDir() })
   }
 
+  protected override get sharedAcrossProcesses(): boolean {
+    return true
+  }
+
   protected getKey(entry: UploadEntry): string {
     return entry.id
   }
 
-  private rebuildDigestIndex(): void {
+  protected rebuildDigestIndex(): void {
     this.byDigest.clear()
     for (const entry of this.list()) {
       if (entry.digest === undefined) continue
@@ -114,6 +118,10 @@ export class UploadStore extends JsonFileStore<UploadEntry> {
       if (bucket) bucket.push(entry)
       else this.byDigest.set(entry.digest, [entry])
     }
+  }
+
+  protected override onEntriesMerged(): void {
+    this.rebuildDigestIndex()
   }
 
   /** Remove one entry from its digest bucket, dropping the bucket when it

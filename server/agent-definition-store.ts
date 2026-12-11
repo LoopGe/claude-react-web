@@ -60,6 +60,10 @@ export class AgentDefinitionStore extends JsonFileStore<StoredAgentDefinition> {
   constructor(opts: AgentDefinitionStoreOptions = {}) {
     super(opts, 'agent-definitions.json', DEFAULT_DIR_NAME, 'agent-definitions')
   }
+  protected override get sharedAcrossProcesses(): boolean {
+    return true
+  }
+
   protected getKey(def: StoredAgentDefinition): string {
     return def.name
   }

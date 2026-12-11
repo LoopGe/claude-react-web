@@ -28,6 +28,12 @@ class TestStore extends JsonFileStore<TestEntry> {
   }
 }
 
+/** Same store with the shared-file opt-in (the production stores that share a
+ *  state root between hosts). */
+class SharedTestStore extends TestStore {
+  protected override get sharedAcrossProcesses(): boolean { return true }
+}
+
 // ─── Tests ───────────────────────────────────────────────────────────
 
 describe('JsonFileStore', () => {
@@ -158,6 +164,55 @@ describe('JsonFileStore', () => {
     it('load() handles missing file gracefully', async () => {
       await store.load()
       expect(store.list()).toHaveLength(0)
+    })
+
+    it('merges entries written by another shared store', async () => {
+      const a = new SharedTestStore({ stateDir: tmpDir }, 'shared.json', undefined, 'shared')
+      const b = new SharedTestStore({ stateDir: tmpDir }, 'shared.json', undefined, 'shared')
+      await a.load()
+      await b.load()
+      a.upsert({ id: 'a', value: '1' })
+      await a.flush()
+      b.upsert({ id: 'b', value: '2' })
+      await b.flush()
+
+      const data = JSON.parse(readFileSync(join(tmpDir, 'shared.json'), 'utf-8')) as TestEntry[]
+      expect(data.map((entry) => entry.id).sort()).toEqual(['a', 'b'])
+    })
+
+    it('does not resurrect an entry the other shared store removed', async () => {
+      const a = new SharedTestStore({ stateDir: tmpDir }, 'shared.json', undefined, 'shared')
+      await a.load()
+      a.upsert({ id: 'a', value: '1' })
+      await a.flush()
+
+      const b = new SharedTestStore({ stateDir: tmpDir }, 'shared.json', undefined, 'shared')
+      await b.load()
+      a.remove('a')
+      await a.flush()
+      b.upsert({ id: 'b', value: '2' })
+      await b.flush()
+
+      const data = JSON.parse(readFileSync(join(tmpDir, 'shared.json'), 'utf-8')) as TestEntry[]
+      expect(data.map((entry) => entry.id)).toEqual(['b'])
+    })
+
+    it('keeps a local reorder when merging remote entries', async () => {
+      const a = new SharedTestStore({ stateDir: tmpDir }, 'shared.json', undefined, 'shared')
+      await a.load()
+      a.upsert({ id: 'a', value: '1' })
+      a.upsert({ id: 'b', value: '2' })
+      await a.flush()
+      a.reorder(['b', 'a'])
+      await a.flush()
+
+      const b = new SharedTestStore({ stateDir: tmpDir }, 'shared.json', undefined, 'shared')
+      await b.load()
+      b.upsert({ id: 'c', value: '3' })
+      await b.flush()
+
+      const data = JSON.parse(readFileSync(join(tmpDir, 'shared.json'), 'utf-8')) as TestEntry[]
+      expect(data.map((entry) => entry.id)).toEqual(['b', 'a', 'c'])
     })
   })
 

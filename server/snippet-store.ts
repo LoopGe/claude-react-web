@@ -65,6 +65,10 @@ export class SnippetStore extends JsonFileStore<StoredSnippet> {
     super(opts, 'composer-snippets.json', DEFAULT_DIR_NAME, 'composer-snippets')
   }
 
+  protected override get sharedAcrossProcesses(): boolean {
+    return true
+  }
+
   protected getKey(snippet: StoredSnippet): string {
     return snippet.id
   }

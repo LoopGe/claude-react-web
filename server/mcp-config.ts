@@ -159,6 +159,10 @@ export class McpConfigStore extends JsonFileStore<StoredMcpServer> {
     this.onDiskFile = this.file
   }
 
+  protected override get sharedAcrossProcesses(): boolean {
+    return true
+  }
+
   protected getKey(server: StoredMcpServer): string {
     return server.name
   }

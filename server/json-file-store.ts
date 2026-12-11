@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto'
 import { createLogger, type Logger } from './log.js'
 import { DEBOUNCE_MS } from './constants.js'
 import { DEFAULT_DIR_NAME } from '../shared/transcript-format.js'
+import { acquireFileWriteLease } from './file-lease.js'
 
 // Re-exported for the store subclasses that reference it via this module.
 export { DEBOUNCE_MS }
@@ -22,6 +23,15 @@ export { DEFAULT_DIR_NAME }
 export interface JsonFileStoreOptions {
   /** Override the state directory (CLI --state-dir). */
   stateDir?: string
+}
+
+/** Cross-process contention on a store's `<file>.lock`. The writer waits a
+ *  short budget for the holder, then the base flush re-marks dirty and logs. */
+export class StoreFileLockedError extends Error {
+  constructor(message = 'store file is locked by another process') {
+    super(message)
+    this.name = 'StoreFileLockedError'
+  }
 }
 
 /**
@@ -48,11 +58,28 @@ export abstract class JsonFileStore<T> {
   /** Scope logger created from `this.label`. */
   private readonly storeLog: Logger
 
+  /** Merge bookkeeping, used only when `sharedAcrossProcesses` is true. */
+  private base = new Map<string, T>()
+  private localUpserts = new Set<string>()
+  private localRemoves = new Set<string>()
+  private clearAllRequested = false
+  private orderDirty = false
+  private pendingBase: Map<string, T> | null = null
+  private pendingUpserts = new Set<string>()
+  private pendingRemoves = new Set<string>()
+  private pendingOrderDirty = false
+
   constructor(opts: JsonFileStoreOptions, fileName: string, defaultDirName = DEFAULT_DIR_NAME, label?: string) {
     this.dir = resolvePath(opts.stateDir ?? join(homedir(), defaultDirName))
     this.file = join(this.dir, fileName)
     this.label = label ?? fileName
     this.storeLog = createLogger(this.label)
+  }
+
+  /** Whether this store's file is shared by multiple host processes. Opt-in
+   *  subclasses get the cross-process lock and read-merge-write behavior. */
+  protected get sharedAcrossProcesses(): boolean {
+    return false
   }
 
   // ─── Template methods ────────────────────────────────────────────
@@ -97,7 +124,13 @@ export abstract class JsonFileStore<T> {
 
   /** Insert or replace an entry. Triggers a debounced flush. */
   upsert(item: T): void {
-    this.index.set(this.getKey(item), { ...item } as T)
+    const key = this.getKey(item)
+    this.index.set(key, { ...item } as T)
+    if (this.sharedAcrossProcesses) {
+      this.clearAllRequested = false
+      this.localUpserts.add(key)
+      this.localRemoves.delete(key)
+    }
     this.schedule()
   }
 
@@ -115,16 +148,30 @@ export abstract class JsonFileStore<T> {
       else next[field] = value
     }
     this.index.set(key, next as T)
+    if (this.sharedAcrossProcesses) {
+      this.clearAllRequested = false
+      this.localUpserts.add(key)
+      this.localRemoves.delete(key)
+    }
     this.schedule()
     return next as T
   }
 
   remove(key: string): void {
-    if (this.index.delete(key)) this.schedule()
+    const existed = this.index.delete(key)
+    if (existed && this.sharedAcrossProcesses) {
+      this.localRemoves.add(key)
+      this.localUpserts.delete(key)
+    }
+    if (existed) this.schedule()
   }
 
   /** Remove every entry and flush to disk. */
   async clearAll(): Promise<void> {
+    if (this.sharedAcrossProcesses) {
+      this.clearAllRequested = true
+      this.localUpserts.clear()
+    }
     this.index.clear()
     this.dirty = true
     await this.flush()
@@ -166,6 +213,7 @@ export abstract class JsonFileStore<T> {
     if (!changed) return
     this.index.clear()
     for (const [key, item] of next) this.index.set(key, item)
+    if (this.sharedAcrossProcesses) this.orderDirty = true
     this.schedule()
   }
 
@@ -173,6 +221,13 @@ export abstract class JsonFileStore<T> {
   protected initEntries(entries: T[]): void {
     for (const entry of entries) {
       this.index.set(this.getKey(entry), entry)
+    }
+    if (this.sharedAcrossProcesses) {
+      this.base = new Map(entries.map((entry) => [this.getKey(entry), entry]))
+      this.localUpserts.clear()
+      this.localRemoves.clear()
+      this.clearAllRequested = false
+      this.orderDirty = false
     }
   }
 
@@ -186,21 +241,151 @@ export abstract class JsonFileStore<T> {
     this.timer.unref?.()
   }
 
-  /** Optional cross-process hooks. Defaults are no-ops: only stores that
-   *  explicitly share their file between processes (the SessionStore) override
-   *  them. `withWriteLock` wraps the read-merge-write section; `prepareSnapshot`
-   *  may merge the file's current entries into `this.index`; `afterWrite`
-   *  commits whatever bookkeeping the merge prepared. */
+  /** Cross-process stores take a `<file>.lock` gate. The critical section is a
+   *  short read-merge-write; contention waits briefly, then the base flush
+   *  re-marks dirty and retries on the debounce. */
   protected async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
-    return fn()
+    if (!this.sharedAcrossProcesses) return fn()
+    const lockPath = `${this.file}.lock`
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      let lease
+      try {
+        lease = acquireFileWriteLease(
+          lockPath,
+          () => new StoreFileLockedError(`${this.label} is locked by another process`),
+        )
+      } catch (err) {
+        if (!(err instanceof StoreFileLockedError)) throw err
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        continue
+      }
+      try {
+        return await fn()
+      } finally {
+        lease.release()
+      }
+    }
+    throw new StoreFileLockedError(`${this.label} lock is still held`)
   }
 
+  /** The conflict rule for an entry both copies have and neither touched
+   *  locally. Defaults to the on-disk copy (it is the newest write); stores
+   *  with their own ordering signal (SessionStore's activity) override it. */
+  protected mergeEntry(_local: T, remote: T): T {
+    return remote
+  }
+
+  /** Hook for subclasses with derived indexes after a merge replaces the map. */
+  protected onEntriesMerged(): void {
+    // No-op by default.
+  }
+
+  private async readRemoteEntries(): Promise<Array<[string, T]>> {
+    let raw: string
+    try {
+      raw = await fs.readFile(this.file, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw err
+    }
+    try {
+      return this.parseItems(raw).map((item) => [this.getKey(item), item])
+    } catch (err) {
+      // The file is not a valid store document. Writing the local state is
+      // still the least destructive recovery; log the reason.
+      this.storeLog.warn(
+        `could not parse ${this.file} during merge; treating it as empty: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      )
+      return []
+    }
+  }
+
+  /** Merge the current on-disk snapshot into this store before writing.
+   *  Remote-only entries are adopted; local upserts/removes win; an entry in
+   *  `base` that the remote file no longer has is a remote deletion. */
   protected async prepareSnapshot(): Promise<void> {
-    // No-op for the default single-writer store.
+    if (!this.sharedAcrossProcesses) return
+    const remote = await this.readRemoteEntries()
+    const merged = new Map<string, T>()
+    if (!this.clearAllRequested) {
+      for (const [key, item] of remote) merged.set(key, item)
+    }
+    for (const [key, local] of this.index) {
+      if (this.localRemoves.has(key)) {
+        merged.delete(key)
+        continue
+      }
+      if (this.localUpserts.has(key)) {
+        merged.set(key, local)
+        continue
+      }
+      const remoteEntry = merged.get(key)
+      if (remoteEntry === undefined) {
+        // A previously known entry that the other host deleted; do not
+        // resurrect it. A never-known local entry (no base) stays.
+        if (!this.base.has(key)) merged.set(key, local)
+        continue
+      }
+      merged.set(key, this.mergeEntry(local, remoteEntry))
+    }
+    // Remote entries absent from the local index are still subject to a local
+    // removal (the loop above only visits ids present locally).
+    for (const key of this.localRemoves) merged.delete(key)
+
+    let ordered: Array<[string, T]>
+    if (this.orderDirty) {
+      // A local reorder wins for the ids it still has; remote-only entries
+      // append in their on-disk order.
+      ordered = []
+      const seen = new Set<string>()
+      for (const [key] of this.index) {
+        const entry = merged.get(key)
+        if (entry === undefined) continue
+        ordered.push([key, entry])
+        seen.add(key)
+      }
+      for (const [key, entry] of merged) {
+        if (!seen.has(key)) ordered.push([key, entry])
+      }
+    } else {
+      ordered = [...merged]
+    }
+
+    this.pendingBase = new Map(ordered)
+    this.pendingUpserts = new Set(this.localUpserts)
+    this.pendingRemoves = new Set(this.localRemoves)
+    this.pendingOrderDirty = this.orderDirty
+    this.index.clear()
+    for (const [key, entry] of ordered) this.index.set(key, entry)
+    this.onEntriesMerged()
   }
 
-  protected afterWrite(_items: T[]): void {
-    // No-op for the default single-writer store.
+  protected afterWrite(items: T[]): void {
+    if (!this.sharedAcrossProcesses) return
+    const written = new Map(items.map((item) => [this.getKey(item), item]))
+    if (this.pendingBase !== null) this.base = this.pendingBase
+    for (const key of this.pendingUpserts) {
+      // A mutation during the write replaced the object; keep its local flag
+      // so the next merge cannot drop it.
+      if (this.index.get(key) === written.get(key)) this.localUpserts.delete(key)
+    }
+    // Pending removes are committed by this write; a re-add during the write
+    // is owned by localUpserts instead.
+    for (const key of this.pendingRemoves) this.localRemoves.delete(key)
+    if (this.pendingOrderDirty) {
+      const writtenKeys = items.map((item) => this.getKey(item)).join(' ')
+      const currentKeys = [...this.index.keys()].join(' ')
+      if (writtenKeys === currentKeys) this.orderDirty = false
+    }
+    if (this.clearAllRequested && items.length === 0 && this.index.size === 0) {
+      this.clearAllRequested = false
+    }
+    this.pendingBase = null
+    this.pendingUpserts.clear()
+    this.pendingRemoves.clear()
+    this.pendingOrderDirty = false
   }
 
   /** Write immediately; safe to call from shutdown paths. */
