@@ -63,6 +63,13 @@ describe('design language contract', () => {
     expect(offenders).toEqual([])
   })
 
+  it('honours the system accessibility switches', () => {
+    expect(css).toContain('@media (prefers-reduced-transparency: reduce)')
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)')
+    expect(css).toContain('--v2-glass-blur: none')
+    expect(css).toContain('.session-list-halo[data-ready="true"]')
+  })
+
   it('never blurs a paper or message surface', () => {
     for (const entry of [...PAPER_SURFACES, ...MESSAGE_CARDS]) {
       const offenders = rules

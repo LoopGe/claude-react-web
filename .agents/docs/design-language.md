@@ -21,6 +21,7 @@ The app chrome speaks one material language. The rules below are enforced by `sr
 7. Tab rows use the sliding lens (`useSlidingLens`; `data-ready` gates the first placement). No filled active tabs, no underlines.
 8. Every V2 rule carries the three exclusions `:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"])`. The excluded skins keep their own languages; transparency (`data-transparency`) only changes the material's frost, never its rims or lenses.
 9. Empty states share one muted small-text note (no italic, context-owned padding, identical panel-level breathing room).
+10. System preferences win: `prefers-reduced-transparency: reduce` drops the frost exactly like the no-frost state; `prefers-reduced-motion: reduce` turns the lens/halo travel into a jump (the opacity fade stays).
 
 ### Surface roster
 

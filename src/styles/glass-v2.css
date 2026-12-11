@@ -604,14 +604,14 @@
   box-shadow: var(--v2-control-shadow);
   transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-tabs-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-tabs-lens[data-ready="true"],
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .resource-tabs-lens[data-ready="true"] {
   transition:
     left var(--motion-duration-moderate) var(--motion-ease-standard),
@@ -1394,5 +1394,37 @@
     background-color: var(--bg-elev);
     background-image: none;
     border-color: var(--border);
+  }
+}
+
+/* ── System preferences ─────────────────────────────────────────────
+   The OS-level accessibility switches win over the in-app material
+   defaults: reduced transparency drops the frost exactly the way the
+   no-frost control does (rims, insets and lenses stay), and reduced
+   motion turns the lens/halo travel into a jump while keeping the
+   opacity fade. Unsupported browsers ignore both queries. */
+@media (prefers-reduced-transparency: reduce) {
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]),
+  :root[data-theme="light"]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+    --v2-glass-fill: var(--bg-elev);
+    --v2-glass-blur: none;
+    --v2-glass-sheen: none;
+    --v2-glass-grain: none;
+    --v2-field-fill: var(--bg-elev-2);
+    --v2-control-hover-fill: var(--btn-hover-bg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-tabs-lens[data-ready="true"],
+  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .resource-tabs-lens[data-ready="true"],
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-list-halo[data-ready="true"] {
+    transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
   }
 }
