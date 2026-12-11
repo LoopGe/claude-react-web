@@ -129,7 +129,7 @@ export const zh = {
   'models.hint': '第一个模型为默认。逐个添加模型 ID。',
   'models.add': '添加',
   'models.newLabel': '新模型 ID',
-  'models.addPlaceholder': '模型 ID（如 claude-sonnet-4-20250514）',
+  'models.addPlaceholder': '模型 ID',
   'models.duplicate': '已添加过：{model}',
   'models.remove': '移除',
   'models.removeAria': '移除 {model}',

@@ -167,7 +167,7 @@ export const en = {
   'models.hint': 'First model is the default. Add model IDs one at a time.',
   'models.add': 'Add',
   'models.newLabel': 'New model ID',
-  'models.addPlaceholder': 'model-id (e.g. claude-sonnet-4-20250514)',
+  'models.addPlaceholder': 'model-id',
   'models.duplicate': 'Already added: {model}',
   'models.remove': 'Remove',
   'models.removeAria': 'Remove {model}',
