@@ -111,7 +111,10 @@
   display: flex;
   align-items: center;
   gap: var(--space-0-5);
-  padding: 0 var(--space-3) var(--space-1-5);
+  /* The header's padding-bottom sits INSIDE the header, above its border;
+     without this the pills would read as glued to the header rule. The body
+     below already starts with its own 10px inset, so the bottom stays tight. */
+  padding: var(--space-2) var(--space-3) 0;
   flex-shrink: 0;
 }
 
