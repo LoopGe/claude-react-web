@@ -1,6 +1,6 @@
 {
   "name": "@claude-react-web/plugin-api",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Authoring SDK and public types for Claude React Web App Plugins (manifest v2).",
   "type": "module",
   "main": "./dist/index.js",

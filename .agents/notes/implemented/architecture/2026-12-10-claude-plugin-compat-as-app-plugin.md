@@ -1,6 +1,6 @@
 # Agent Note: Claude plugin compatibility as an App Plugin
 
-Status: proposed
+Status: implemented
 
 ## Problem
 
@@ -15,7 +15,7 @@ The blocking question was where a plugin may inject agent-visible content.
 agent, hook, MCP server) and its own comment names "later an app plugin" as the
 intended producer, but the public plugin API exposed no registration path.
 
-## Proposal
+## Decision
 
 Expose the registry through `ctx.contributions` and a manifest family:
 
@@ -73,6 +73,41 @@ imports `claudeConfigDir` or a Claude-named slug for memory; the shared
 guard rejects any external store directory rather than a Claude config dir.
 Disabling the plugin removes the store row; the own store and AGENTS.md remain.
 
+## Phase 4 final state
+
+The final sweep removed the dead CLI-transcript re-exports from
+`server/compat/claude-compat.ts` (the native fallbacks that still locate CLI
+JSONL files are pinned by the guard test's allowlist), pinned the core files
+that still import `claude-config-dir` directly as an explicit allowlist, fixed
+the bundled-plugin roster (`claude-plugins` was missing from
+`BUNDLED_PLUGIN_IDS`, which failed the catalog test and marked its contribution
+sources as installed rather than bundled), synced
+`@claude-react-web/plugin-api` to 2.3.0 and the bundled catalog's
+`claude-memory` entry (a new catalog test now pins entry versions to the plugin
+manifests), and restored the plugin-api README (a 2.2 commit had globally
+replaced `t` with `h`, breaking every link). Assistant-facing tool-status copy
+now says "the assistant" instead of "Claude".
+
+The remaining Claude CLI compatibility is deliberately confined to one seam
+(`server/claude-config-dir.ts` + `server/compat/claude-compat.ts`) and its
+call sites:
+
+- setup prefill (`/config/claude-defaults`) and MCP import
+  (`/mcp-config/claude-import`) — both need a host-side setup-importer API that
+  does not exist yet;
+- the user skills root (`~/.claude/skills`) — changing it would move existing
+  users' skills;
+- custom `.claude/commands` discovery — moving it to a contribution source would
+  rename every slash command (`/<plugin>:<name>`), so the neutral core keeps a
+  host-supplied `commandsUserRoot`;
+- the opt-in `claudeHooksPath` settings-file hooks bridge;
+- the `claude.projects` transcript root for `claude-adoption` and the native
+  transcript-reader fallbacks.
+
+These are documented gaps, not marketplace/memory knowledge leaking back into
+core: core names Claude only where it still talks to the CLI's files on the
+user's behalf.
+
 ## Alternatives considered
 
 **Keep compatibility in core but hide it behind a setting.** Rejected: the
@@ -88,31 +123,22 @@ a cleaner end state.
 would add its full timeout to every turn. Parallel fetch + ordered merge keeps
 first-wins dedupe and the conflict report deterministic.
 
-## Acceptance criteria
+## Consequences
 
-- A service plugin declaring `contributionSources` + `agent.contributions` can
-  register sources, and a live native session receives their skills, commands,
-  agents, hooks, and MCP servers after one debounced reload.
-- A source without the permission, without a declared family, or with an
-  unprefixed id is refused with a diagnostic; a revoked grant stops the next
-  list.
-- `GET /api/contribution-sources` returns the active catalog; the per-session
-  toggle pins/clears the opaque selection without any marketplace knowledge in
-  core.
-- Phase 2 removes `.claude-plugin` / `mp-store` knowledge from `server/`,
-  `shared/`, and `src/` (except tests/docs), and uninstalling
-  `claude-plugins` removes the capability without affecting the App Plugin
-  marketplace, MCP, or `AGENTS.md` memory.
-
-## Risks
-
+- The cutover shipped: `claude-plugins` owns the marketplace store, parser,
+  ops, contribution sources, `marketplace-tools`, and the Plugin Center settings
+  page. Uninstalling it removes the marketplace capability and its agent
+  contributions without affecting the App Plugin marketplace, MCP, or
+  `AGENTS.md` memory.
 - `agent.contributions` is a published, long-lived API (`packages/plugin-api`,
   `plugin-testkit`, `schemas/app-plugin-v2.json`); it must stay stable.
-- An App Plugin can now change the agent surface (commands/agents/hooks/MCP).
-  The permission is consent UX, not a sandbox; the trust model is unchanged.
+- An App Plugin can change the agent surface (commands/agents/hooks/MCP). The
+  permission is consent UX, not a sandbox; the trust model is unchanged.
 - `ctx.contributions` is server-only; client-only manifests cannot declare it.
 - A hung source costs up to the timeout on a turn start; the per-source timeout
   bounds it but does not cancel the underlying work (no cancellation contract
   yet).
-- Phase 1 adds an API with no production consumer until Phase 2; it must not be
-  documented as generally available before the cutover ships.
+- Phase 1 shipped one release before its production consumer, so the API was
+  documented as available only after Phase 2 landed.
+- The remaining Claude CLI compatibility list is in "Phase 4 final state"; moving
+  those surfaces needs new plugin APIs or would change user-visible identifiers.

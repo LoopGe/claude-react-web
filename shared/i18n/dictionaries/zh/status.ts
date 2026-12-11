@@ -85,9 +85,9 @@ export const zh = {
   'git.chip.untracked': '未跟踪',
   'git.chip.openPanel': '点击打开 Git 面板',
 
-  'tool.status.running.title': '工具仍在运行——Claude 尚未收到结果。',
+  'tool.status.running.title': '工具仍在运行——助手尚未收到结果。',
   'tool.status.success.title': '工具已成功完成。',
-  'tool.status.error.title': '工具失败——Claude 收到错误结果，可能会重试或中止回合。',
+  'tool.status.error.title': '工具失败——助手收到错误结果，可能会重试或中止回合。',
   'tool.status.running.label': '运行中',
   'tool.status.success.label': '完成',
   'tool.status.error.label': '失败',

@@ -95,10 +95,10 @@ export const en = {
   'git.chip.openPanel': 'Click to open Git panel',
 
   // Tool cards
-  'tool.status.running.title': 'Tool is still running — Claude has not yet received the result.',
+  'tool.status.running.title': 'Tool is still running — the assistant has not yet received the result.',
   'tool.status.success.title': 'Tool completed successfully.',
   'tool.status.error.title':
-    'Tool failed — Claude received an error result and may retry or abort the turn.',
+    'Tool failed — the assistant received an error result and may retry or abort the turn.',
   'tool.status.running.label': 'running',
   'tool.status.success.label': 'done',
   'tool.status.error.label': 'failed',

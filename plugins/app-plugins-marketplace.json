@@ -34,8 +34,8 @@
     {
       "name": "claude-memory",
       "dir": "claude-memory",
-      "description": "Load Claude CLI memory files (CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md and the user CLAUDE.md) into native sessions. Read-only.",
-      "version": "1.0.0"
+      "description": "Load Claude CLI memory files (CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md and the user CLAUDE.md) into native sessions, and expose the CLI project auto-memory store read-only. Read-only.",
+      "version": "1.1.0"
     },
     {
       "name": "claude-plugins",

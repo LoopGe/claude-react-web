@@ -1,4 +1,4 @@
-// Pin for the Claude compatibility seam (plugin-center plan, Phase 0).
+// Pin for the Claude compatibility seam.
 //
 // Same house style as `server/providers/seam-neutrality.test.ts`: read the
 // SOURCE TEXT rather than the loaded module graph, so type-only imports are
@@ -65,11 +65,7 @@ describe('claude compat seam', () => {
     expect(fns).toEqual([
       'claudeCompatConfigDir',
       'claudeCompatUserConfigPath',
-      'deleteClaudeCompatTranscript',
-      'deleteClaudeCompatTranscripts',
       'discoverClaudeCompatCommands',
-      'findClaudeCompatTranscript',
-      'readClaudeCompatLastPrompt',
       'resolveClaudeCompatUserConfigPath',
     ])
   })
@@ -82,9 +78,10 @@ describe('claude compat seam', () => {
   })
 
   it('keeps CLI transcript readers inside an explicit allowlist', () => {
-    // Files that still read CLI transcripts directly. This list is the Phase
-    // 4b checklist: port one, delete it here. Set equality keeps it honest
-    // in both directions (no new importer sneaks in, no stale entry lingers).
+    // Files that still read CLI transcripts directly: the native history page
+    // cache, host subagent transcript reads, and permanent delete. Set equality
+    // keeps the list honest in both directions (no new importer sneaks in, no
+    // stale entry lingers). The compat seam itself no longer re-exports them.
     const CLI_FILE_SYMBOLS = [
       'findTranscriptFile',
       'readTurnAnchorsFromDisk',
@@ -97,10 +94,27 @@ describe('claude compat seam', () => {
       .map(repoPath)
       .sort()
     expect(callers).toEqual([
-      'server/compat/claude-compat.ts',
       'server/jsonl-cache.ts',
       'server/session-manager.ts',
       'server/subagent-transcripts.ts',
+    ])
+  })
+
+  it('keeps direct claude-config-dir importers on an explicit allowlist', () => {
+    // The remaining core surfaces that still talk to the CLI's config dir.
+    // Set equality keeps the fence honest: a new direct import must either go
+    // through the compat seam or join this list deliberately.
+    const callers = productionSources()
+      .filter(p => importSpecifiers(p).some(s => s.endsWith('/claude-config-dir.js') || s === './claude-config-dir.js'))
+      .map(repoPath)
+      .sort()
+    expect(callers).toEqual([
+      'server/compat/claude-compat.ts',
+      'server/history-reader.ts',
+      'server/routes/config-routes.ts',
+      'server/session-manager.ts',
+      'server/skills.ts',
+      'server/subagent-watcher.ts',
     ])
   })
 

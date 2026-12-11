@@ -1,4 +1,4 @@
-// Claude compatibility seam (plugin-center plan, Phase 0).
+// Claude compatibility seam — the host's one CLI-facing fence.
 //
 // This module is the ONE place the host reaches into artifacts that belong to
 // the Claude CLI rather than to this app:
@@ -8,13 +8,16 @@
 //   2. commands       — `<cwd>/.claude/commands/*.md` + `<userRoot>/commands`.
 //   3. memory         — moved to the bundled claude-memory plugin (the
 //                       CLAUDE.md chain is a `memorySources` contribution).
-//   4. transcripts    — CLI JSONL: locate, preview, delete. Parsing/adoption
-//                       moved to the bundled claude-adoption plugin (Phase B).
+//   4. transcripts    — parsing/adoption moved to claude-adoption; the native
+//                       fallbacks that still locate CLI JSONL files (history
+//                       page cache, subagent reads, permanent delete) are pinned
+//                       by an allowlist in claude-compat.test.ts.
 //
-// Phase 0 keeps behaviour identical on purpose: every export below forwards
-// to the existing implementation, which stays where it is. Phase 4b moves
-// those implementations behind this seam (the adoption pilot owns them),
-// so the call sites migrated here never change again.
+// Every export forwards to the existing implementation; the implementation
+// modules stay where their other callers need them. Closing the remaining gap
+// (setup import, user skills, custom commands, the hooks path) needs new plugin
+// APIs or would change user-visible identifiers — see the Phase 4 final state
+// in .agents/notes/implemented/architecture/2026-12-10-claude-plugin-compat-as-app-plugin.md.
 //
 // WHAT THIS SEAM IS NOT
 //
@@ -30,13 +33,6 @@
 
 import { claudeConfigDir, claudeUserConfigPath, resolveClaudeUserConfigPath } from '../claude-config-dir.js'
 import { discoverCommands, type NativeCommand } from '../providers/native/commands.js'
-import {
-  deleteTranscriptFile,
-  deleteTranscriptFiles,
-  findTranscriptFile,
-  readLastUserPrompt,
-  type TranscriptFile,
-} from '../history-reader.js'
 
 /** Module specifiers this seam is allowed to depend on. The guard test
  *  compares the file's real import list against this set, so growing the
@@ -44,7 +40,6 @@ import {
 export const CLAUDE_COMPAT_MODULES = [
   '../claude-config-dir.js',
   '../providers/native/commands.js',
-  '../history-reader.js',
 ] as const
 
 // ── 1. config dir ────────────────────────────────────────────────────
@@ -85,29 +80,9 @@ export async function discoverClaudeCompatCommands(cwd: string | undefined, user
 // The CLAUDE.md chain moved to the bundled claude-memory plugin (a
 // `memorySources` contribution). The host keeps only its AGENTS.md reader.
 
-// ── 4. CLI transcript files ───────────────────────────────────────
+// ── 4. CLI transcript files ────────────────────────────────────────
 //
-// Locate/preview/delete CLI JSONL files. Parsing and adoption are plugin-owned
-// now; the host keeps only validation/publication.
-
-export type { TranscriptFile }
-
-/** Locate a CLI transcript by session id (scans every `projects/` dir). */
-export async function findClaudeCompatTranscript(sessionId: string, opts?: { strict?: boolean }): Promise<TranscriptFile | null> {
-  return findTranscriptFile(sessionId, opts)
-}
-
-/** Tail-read the CLI's `last-prompt` entry (picker row preview). */
-export async function readClaudeCompatLastPrompt(sessionId: string): Promise<string | undefined> {
-  return readLastUserPrompt(sessionId)
-}
-
-/** Delete just the main CLI transcript. */
-export async function deleteClaudeCompatTranscript(sessionId: string): Promise<boolean> {
-  return deleteTranscriptFile(sessionId)
-}
-
-/** Delete the main transcript plus its companion dirs (subagents etc.). */
-export async function deleteClaudeCompatTranscripts(sessionId: string): Promise<boolean> {
-  return deleteTranscriptFiles(sessionId)
-}
+// Locating/previewing/deleting CLI JSONL files stays in the native fallbacks
+// that still need it (jsonl page cache, host subagent transcripts, permanent
+// delete); claude-compat.test.ts pins that allowlist. The seam no longer
+// re-exports those readers — they are not a plugin-facing surface.
